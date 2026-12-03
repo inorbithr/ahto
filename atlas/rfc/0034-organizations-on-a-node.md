@@ -332,8 +332,8 @@ Decided:
   `cli/settings.go` by `p2pOps`) call the same two functions. REST, gRPC and MCP get
   `CreateInvite` (`POST /v1/p2p/networks/{network}/invites`) and `JoinNetwork`
   (`POST /v1/p2p/networks:join`), so an agent has what the UI has. `p2p` is admin only.
-- Secrets. The invite and the one-time code are never logged: the `secret` tool hint
-  (`Secret` in `src/protocol/mcp.go`) makes the call log keep neither arguments nor result for these two tools. The UI
+- Secrets. The invite and the grant key are never logged: the `secret` tool hint
+  (`Secret` in `src/protocol/mcp.go`) makes the call log keep neither arguments nor result for these tools. The UI
   keeps them in one card's state, shows them once with a copy button, and never writes them to
   the address or localStorage. The CA key is not a REST argument: the service reads the node's
   own key file.
@@ -351,8 +351,8 @@ Built: the backend above with `TestP2PServiceInviteAndJoin` and `TestCallLogKeep
 `app.tsx`, and `test/networks.test.ts`.
 
 Not built, from the issue: live peer updates over the WatchPeers stream (the page polls),
-admitting a joined peer from the UI (the log's admit is still `ahto p2p admit`), editing shares,
-and revoking members.
+editing shares, and revoking members. Admitting, publishing and finishing a join are built (see
+"A UI-only join" below).
 
 ### Review round 2026-12-03: create from the UI, secret RPCs, one key path
 
@@ -377,8 +377,28 @@ INTERNAL (`p2p.Coded`), not INVALID_ARGUMENT; `editNetworks` holds a process loc
 do not lose one; `createNetwork` makes the key before it saves the settings, so a key failure leaves no
 network naming a missing key; the Created card hides the empty-list banner while it is open.
 
-The invite's one-time Code is the pre-shared-key path and is isolated in `InviteShown`/`JoinCard`;
-the psk grant (issue 374, `admit --grant`, `join --grant`) replaces it when that lands.
+A UI-only join (2026-12-03). The one-time code is gone: the psk grant (issue 374) replaced it
+and its code was removed. `CreateInvite` returns `needs_psk` (field 6) for a psk network;
+`JoinNetwork` returns `grant_key` (field 7), the joiner's x25519 public key. The old code
+fields stay reserved in the proto. Three more RPCs let a person with only the UI finish the
+join, each the same function the CLI calls (`p2pOps` in `cli/p2p_invite.go`, `signEntry` and
+`publishLog` in `cli/p2p_members.go`, `finishJoin` in `cli/p2p_grant.go`):
+
+- `AdmitMember` (`POST /v1/p2p/networks/{network}/members`, admin, secret): signs the peer into
+  the log; with a grant key it also returns the psk sealed to that node and bound to the admit
+  entry. Needs the CA key on this node.
+- `PublishLog` (`POST /v1/p2p/networks/{network}/log:publish`, admin): sends the log to the
+  given peers; with none it uses the peers this node is connected to now (the CLI uses the
+  bootstrap list). Reports ok or error per target.
+- `FinishJoin` (`POST /v1/p2p/networks:finish-join`, secret): the joiner opens the grant and
+  writes the psk file.
+
+`AdmitMember` and `FinishJoin` carry grants, so the call log keeps neither arguments nor
+results. The UI shows a grant once, with a copy button. A psk works over TCP only.
+
+Proven live on 2026-12-03 with two isolated gateways on loopback: the joiner joined by REST,
+the admin admitted it with the grant key, published the log, the joiner finished with the
+grant and connected. UI: the Admit card on the network page, the Finish card on the list page.
 
 UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
 join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,

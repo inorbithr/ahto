@@ -534,6 +534,14 @@
   },
   {
     "tag": "p2p",
+    "name": "AdmitMember",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/members",
+    "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; INTERNAL for a failure reading or writing local files.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/invites",
@@ -546,6 +554,14 @@
     "method": "POST",
     "path": "/v1/p2p/networks",
     "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION\nfor a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL\nwhen the key or the settings file cannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "FinishJoin",
+    "method": "POST",
+    "path": "/v1/p2p/networks:finish-join",
+    "description": "Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`\ndoes: opens the grant the admin's AdmitMember made for this node, checks it against\nthis node's membership log and writes the key file. The grant is not stored or logged.\nThe network starts, or restarts, at the next restart of the gateway. Errors:\nINVALID_ARGUMENT for a grant that does not read, open or match this node's log, an\nexpired one, or for a network this node has not joined.",
+    "secret": true
   },
   {
     "tag": "p2p",
@@ -589,6 +605,13 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers",
     "description": "Lists the peers connected in one network, by peer ID, with their name, addresses,\ndirection and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for\na network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishLog",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/log:publish",
+    "description": "Hands the membership log to `to`, or when it is empty to the peers this node is connected\nto now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`\ndoes, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT\nfor no log, no target or a target that does not read; UNAVAILABLE when no peer took it."
   },
   {
     "tag": "p2p",

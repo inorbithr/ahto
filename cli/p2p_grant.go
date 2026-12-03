@@ -22,7 +22,6 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	ucli "github.com/urfave/cli/v3"
 )
@@ -319,21 +318,43 @@ func loadGrantPSK(s p2p.Settings, n p2p.Network) ([]byte, error) {
 	return p2p.LoadPSK(s.PSKPath(n))
 }
 
-// grantHook is run by `admit --grant` around the entry: before it is signed, so a missing psk or
-// a bad key stops the admit, and after, when the entry's index and hash are known and the grant
-// can be bound to them. The text the second step returns is printed after the entry.
+// grantHook is `admit --grant`: grantHookFor with the flags, and the text the command prints.
 func grantHook(cmd *ucli.Command) signHook {
 	pubText := strings.TrimSpace(cmd.String("grant"))
 	if pubText == "" {
 		return nil
 	}
+	ttl, ttlErr := grantTTL(cmd)
+	var grant string
+	hook := grantHookFor(pubText, ttl, &grant)
 	return func(ca crypto.PrivKey, s p2p.Settings, n p2p.Network, id peer.ID) (func(added p2p.Entry, hash string) (string, error), error) {
-		ttl, err := grantTTL(cmd)
+		if ttlErr != nil {
+			return nil, ttlErr
+		}
+		after, err := hook(ca, s, n, id)
 		if err != nil {
 			return nil, err
 		}
+		return func(added p2p.Entry, hash string) (string, error) {
+			if _, err := after(added, hash); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("\ngrant: %s\nSend the grant to the node (it opens on that node only, within %s). There: ahto p2p join --grant <grant>\n", grant, ttl), nil
+		}, nil
+	}
+}
+
+// grantHookFor is run by an admit (the command, and the gateway's AdmitMember) around the
+// entry: before it is signed, so a missing psk or a bad key stops the admit, and after, when
+// the entry's index and hash are known and the grant can be bound to them. The second step
+// stores the grant text in *out.
+func grantHookFor(pubText string, ttl time.Duration, out *string) signHook {
+	return func(ca crypto.PrivKey, s p2p.Settings, n p2p.Network, id peer.ID) (func(added p2p.Entry, hash string) (string, error), error) {
+		if ttl <= 0 || ttl > inviteMaxTTL {
+			return nil, fmt.Errorf("p2p: the grant ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
+		}
 		if _, err := base64.RawURLEncoding.DecodeString(pubText); err != nil {
-			return nil, fmt.Errorf("p2p: --grant: the grant key does not read: %w", err)
+			return nil, fmt.Errorf("p2p: the grant key does not read: %w", err)
 		}
 		if _, err := loadGrantPSK(s, n); err != nil {
 			return nil, err
@@ -343,7 +364,8 @@ func grantHook(cmd *ucli.Command) signHook {
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("\ngrant: %s\nSend the grant to the node (it opens on that node only, within %s). There: ahto p2p join --grant <grant>\n", text, ttl), nil
+			*out = text
+			return "", nil
 		}, nil
 	}
 }
@@ -392,10 +414,20 @@ func JoinGrant(s p2p.Settings, text string, now time.Time) (network, pskPath str
 	return n.ID, s.PSKPath(n), nil
 }
 
+// finishJoin is the one implementation of `join --grant` and the gateway's FinishJoin: it
+// reads the grant's network from the running settings or, for a network joined since the
+// gateway started, from the saved file, then runs JoinGrant.
+func finishJoin(ctx context.Context, text string) (network, pskPath string, err error) {
+	g, err := decodeGrant(text)
+	if err != nil {
+		return "", "", err
+	}
+	return JoinGrant(settingsWithSaved(ctx, g.Network), text, time.Now())
+}
+
 // p2pJoinGrant is `join --grant`.
 func p2pJoinGrant(ctx context.Context, cmd *ucli.Command) error {
-	cfg, _ := config.FromContext[Settings](ctx)
-	id, path, err := JoinGrant(cfg.P2P, cmd.String("grant"), time.Now())
+	id, path, err := finishJoin(ctx, cmd.String("grant"))
 	if err != nil {
 		return err
 	}

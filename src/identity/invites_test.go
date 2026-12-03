@@ -206,6 +206,35 @@ func TestInviteAuthorize(t *testing.T) {
 	}
 }
 
+// The calls that finish a join are admin-only: a member is refused, an admin passes.
+func TestP2PJoinCallsAdminOnly(t *testing.T) {
+	f := newFixture(t)
+	pl, err := p2p.NewServer(nil, nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
+		Version: "test", Environment: "development", Logger: f.logger,
+		Local: []protocol.Local{f.svc.Local(), pl}, Authorize: f.svc.Authorize,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	m := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
+	a := caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
+	for _, name := range []string{"p2p.AdmitMember", "p2p.PublishLog", "p2p.FinishJoin"} {
+		rpc, ok := g.Lookup(name)
+		if !ok {
+			t.Fatalf("no rpc %s", name)
+		}
+		_, err := f.svc.Authorize(m, rpc, nil)
+		code(t, err, codes.PermissionDenied)
+		_, err = f.svc.Authorize(a, rpc, nil)
+		code(t, err, codes.OK)
+	}
+}
+
 // An invite's token reaches no log: not the membership log, not the gateway's, not slog;
 // only the answer that made it.
 func TestInviteNotLogged(t *testing.T) {

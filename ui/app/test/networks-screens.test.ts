@@ -121,3 +121,34 @@ test("join screen: the form posts invite, fingerprint and listen; the card shows
   assert.match(done, /12D3KooWjoin/);
   assert.ok(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })).includes("GRANT-KEY"));
 });
+
+test("admit and finish screens: the admin admits with the grant key and publishes; the joiner pastes the grant", async () => {
+  const form = text(html(createElement(ui.AdmitCard, { id: "acme" })));
+  assert.match(form, /Admit a joiner/);
+  assert.match(form, /Paste the joiner.{1,8}s peer ID\./);
+  assert.doesNotMatch(form, /ahto p2p/);
+  const { admitMember, publishLog, finishJoin } = await import("../src/networks.ts");
+  const admitted = { network: "acme", peer_id: "12D3KooWjoin", entry_index: "4", roles: ["member"], expires: null, log_entries: "5", grant: "GRANT-TEXT", grant_expires: "2026-12-04T00:00:00Z" };
+  let seen = await withFetch(admitted, () => admitMember("acme", " 12D3KooWjoin ", " laptop ", "i1", " GKEY "));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks/acme/members", method: "POST", body: { peer_id: "12D3KooWjoin", name: "laptop", invite_id: "i1", grant_key: "GKEY", grant_ttl_seconds: 0 } }]);
+  const shown = html(createElement(ui.AdmittedShown, { id: "acme", done: admitted, onDone: () => {} }));
+  assert.ok(shown.includes("GRANT-TEXT"));
+  assert.match(text(shown), /Shown once/);
+  assert.match(text(shown), /Publish the log/);
+  const none = html(createElement(ui.AdmittedShown, { id: "acme", done: { ...admitted, grant: "", grant_expires: null }, onDone: () => {} }));
+  assert.doesNotMatch(none, /Shown once/);
+  seen = await withFetch({ targets: [], log_entries: "5", head: "h", fingerprint: "f" }, () => publishLog("acme"));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks/acme/log:publish", method: "POST", body: { to: [] } }]);
+  seen = await withFetch({ network: "acme", psk_file: "/x/acme.psk", restart_required: true }, () => finishJoin(" GRANT-TEXT "));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks:finish-join", method: "POST", body: { grant: "GRANT-TEXT" } }]);
+  const fin = text(html(createElement(ui.FinishCard)));
+  assert.match(fin, /Finish joining/);
+  assert.match(fin, /Paste the grant the admin sent back\./);
+  const joined = { network: "acme", fingerprint: "f", peer_id: "p", invite_id: "i", settings: "/x", restart_required: true, grant_key: "GK" };
+  const j = text(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })));
+  assert.doesNotMatch(j, /ahto p2p/);
+  assert.match(j, /Finish/);
+  const done = text(html(createElement(ui.FinishedShown, { done: { network: "acme", psk_file: "/x/acme.psk", restart_required: true }, onDone: () => {} })));
+  assert.match(done, /Finished joining acme/);
+  assert.match(done, /\/x\/acme\.psk/);
+});

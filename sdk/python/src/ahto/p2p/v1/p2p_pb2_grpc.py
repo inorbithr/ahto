@@ -31,6 +31,21 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
                 _registered_method=True)
+        self.AdmitMember = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/AdmitMember',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberResponse.FromString,
+                _registered_method=True)
+        self.PublishLog = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/PublishLog',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogResponse.FromString,
+                _registered_method=True)
+        self.FinishJoin = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/FinishJoin',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinResponse.FromString,
+                _registered_method=True)
         self.ListNetworks = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListNetworks',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListNetworksRequest.SerializeToString,
@@ -103,6 +118,41 @@ class P2PServiceServicer:
         for an invite that does not read, verify or match the fingerprint, an expired one;
         ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
         for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AdmitMember(self, request, context):
+        """Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+        with the CA key on this node: it adds the entry (or changes the member), and for a
+        network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+        and returns it as `grant`. The running node reads the new entry at once; PublishLog
+        sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+        a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+        no log or no psk here; INTERNAL for a failure reading or writing local files.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PublishLog(self, request, context):
+        """Hands the membership log to `to`, or when it is empty to the peers this node is connected
+        to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+        does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+        for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishJoin(self, request, context):
+        """Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+        does: opens the grant the admin's AdmitMember made for this node, checks it against
+        this node's membership log and writes the key file. The grant is not stored or logged.
+        The network starts, or restarts, at the next restart of the gateway. Errors:
+        INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+        expired one, or for a network this node has not joined.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -188,6 +238,21 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     servicer.JoinNetwork,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.SerializeToString,
+            ),
+            'AdmitMember': grpc.unary_unary_rpc_method_handler(
+                    servicer.AdmitMember,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberResponse.SerializeToString,
+            ),
+            'PublishLog': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishLog,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogResponse.SerializeToString,
+            ),
+            'FinishJoin': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishJoin,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinResponse.SerializeToString,
             ),
             'ListNetworks': grpc.unary_unary_rpc_method_handler(
                     servicer.ListNetworks,
@@ -303,6 +368,87 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/JoinNetwork',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AdmitMember(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/AdmitMember',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.AdmitMemberResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishLog(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/PublishLog',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.PublishLogResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishJoin(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/FinishJoin',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishJoinResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -63,6 +63,43 @@ service P2PService {
       body: "*"
     };
   }
+  // Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+  // with the CA key on this node: it adds the entry (or changes the member), and for a
+  // network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+  // and returns it as `grant`. The running node reads the new entry at once; PublishLog
+  // sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+  // a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+  // no log or no psk here; INTERNAL for a failure reading or writing local files.
+  rpc AdmitMember(AdmitMemberRequest) returns (AdmitMemberResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/members"
+      body: "*"
+    };
+  }
+  // Hands the membership log to `to`, or when it is empty to the peers this node is connected
+  // to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+  // does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+  // for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+  rpc PublishLog(PublishLogRequest) returns (PublishLogResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/log:publish"
+      body: "*"
+    };
+  }
+  // Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+  // does: opens the grant the admin's AdmitMember made for this node, checks it against
+  // this node's membership log and writes the key file. The grant is not stored or logged.
+  // The network starts, or restarts, at the next restart of the gateway. Errors:
+  // INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+  // expired one, or for a network this node has not joined.
+  rpc FinishJoin(FinishJoinRequest) returns (FinishJoinResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks:finish-join"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -368,4 +405,93 @@ message CreateNetworkResponse {
   string settings = 3;
   // Always true: the gateway starts the network at its next restart.
   bool restart_required = 4;
+}
+
+// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
+message AdmitMemberRequest {
+  // The network id.
+  string network = 1;
+  // The peer ID to admit: what JoinNetwork returned on the joining node.
+  string peer_id = 2;
+  // A label for logs and status.
+  string name = 3;
+  // member, bootstrap, relay or client. Empty is member.
+  repeated string roles = 4;
+  // The invite id JoinNetwork returned: it spends the invite, and the log refuses a second
+  // peer under it.
+  string invite_id = 5;
+  // When the membership ends. Unset is never.
+  google.protobuf.Timestamp expires = 6;
+  // For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
+  // node. The key is sealed to that node.
+  string grant_key = 7;
+  // How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
+  int64 grant_ttl_seconds = 8;
+}
+
+// AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
+message AdmitMemberResponse {
+  // The network id.
+  string network = 1;
+  // The admitted peer.
+  string peer_id = 2;
+  // The log entry's index.
+  int64 entry_index = 3;
+  // The member's roles after the entry.
+  repeated string roles = 4;
+  // The member's expiry after the entry. Unset when never.
+  google.protobuf.Timestamp expires = 5;
+  // The log's length after the entry.
+  int64 log_entries = 6;
+  // The pre-shared key sealed to the joining node: give it to that node's FinishJoin. Empty
+  // when no grant_key was given.
+  string grant = 7;
+  // When the grant stops opening. Unset without a grant.
+  google.protobuf.Timestamp grant_expires = 8;
+}
+
+// PublishLogRequest is the input of PublishLog.
+message PublishLogRequest {
+  // The network id.
+  string network = 1;
+  // Peer multiaddrs ending in /p2p/<peer id>. Empty is the peers this node is connected to now, or the network's bootstrap.
+  repeated string to = 2;
+}
+
+// PublishLogResponse is the output of PublishLog.
+message PublishLogResponse {
+  // One per target, in order.
+  repeated PublishTarget targets = 1;
+  // The log's length.
+  int64 log_entries = 2;
+  // The log's head hash.
+  string head = 3;
+  // The network's fingerprint.
+  string fingerprint = 4;
+}
+
+// PublishTarget is one peer PublishLog handed the log to.
+message PublishTarget {
+  // The target's peer ID.
+  string peer_id = 1;
+  // True when the peer took the log.
+  bool ok = 2;
+  // Why it did not.
+  string error = 3;
+}
+
+// FinishJoinRequest is the input of FinishJoin. It holds a secret.
+message FinishJoinRequest {
+  // The grant the admin's AdmitMember made for this node.
+  string grant = 1;
+}
+
+// FinishJoinResponse is the output of FinishJoin.
+message FinishJoinResponse {
+  // The network id.
+  string network = 1;
+  // Where the key was written.
+  string psk_file = 2;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 3;
 }

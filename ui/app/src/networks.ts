@@ -4,8 +4,9 @@
 // Timestamp as RFC 3339). The helpers at the end are pure, so test/networks.test.ts checks them alone.
 //
 // An invite's grant key is a secret. It is held in the page's state for as long as the card is open and
-// is never written to the address, localStorage or a log: `createInvite` and `joinNetwork` take it in a
-// body only, and the gateway keeps neither the arguments nor the answer in its call log.
+// is never written to the address, localStorage or a log: `createInvite`, `joinNetwork`, `admitMember` and
+// `finishJoin` take or answer it in a body only, and the gateway keeps neither the arguments nor the answer
+// of the calls marked secret in its call log. The grant `admitMember` answers is a secret too.
 import { call } from "./api.ts";
 
 export type Share = { repo: string; access: string };
@@ -36,6 +37,10 @@ export type Self = {
 export type Peer = { peer_id: string; name: string; addrs: string[]; direction: string; latency_ms: number };
 export type Member = { peer_id: string; name: string; roles: string[]; expires: string | null; revoked: boolean; live: boolean; connected: boolean };
 export type Invite = { network: string; invite: string; fingerprint: string; needs_psk: boolean; expires: string | null };
+export type Admitted = { network: string; peer_id: string; entry_index: string; roles: string[]; expires: string | null; log_entries: string; grant: string; grant_expires: string | null };
+export type PublishTarget = { peer_id: string; ok: boolean; error: string };
+export type Published = { targets: PublishTarget[]; log_entries: string; head: string; fingerprint: string };
+export type Finished = { network: string; psk_file: string; restart_required: boolean };
 export type Created = { network: string; peer_id: string; settings: string; restart_required: boolean };
 export type Joined = { network: string; fingerprint: string; peer_id: string; invite_id: string; settings: string; restart_required: boolean; grant_key: string };
 
@@ -54,6 +59,20 @@ export const createInvite = (id: string, ttlSeconds: number, bootstrap: string[]
   post<Invite>(`${base(id)}/invites`, { ttl_seconds: String(ttlSeconds), bootstrap });
 export const joinNetwork = (invite: string, fingerprint: string, listen: string[]) =>
   post<Joined>("/v1/p2p/networks:join", { invite: invite.trim(), fingerprint: fingerprint.trim(), listen });
+/** Admits a joiner into the log (the CLI's `ahto p2p admit`). With the joiner's grant key (a psk network) the
+ *  answer carries the sealed grant to send back; without one `grant` is empty. */
+export const admitMember = (id: string, peerId: string, name: string, inviteId: string, grantKey: string, grantTtlSeconds = 0) =>
+  post<Admitted>(`${base(id)}/members`, {
+    peer_id: peerId.trim(),
+    name: name.trim(),
+    invite_id: inviteId.trim(),
+    grant_key: grantKey.trim(),
+    grant_ttl_seconds: grantTtlSeconds,
+  });
+/** Sends the log to the peers (the CLI's `ahto p2p publish`); `to` empty means every peer this node knows. */
+export const publishLog = (id: string, to: string[] = []) => post<Published>(`${base(id)}/log:publish`, { to });
+/** Finishes a psk join on the joiner with the grant the admin sent back (the CLI's `ahto p2p join --grant`). */
+export const finishJoin = (grant: string) => post<Finished>("/v1/p2p/networks:finish-join", { grant: grant.trim() });
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
 
@@ -104,6 +123,13 @@ export function joinProblem(invite: string, fingerprint: string): string {
   if (fingerprint.trim() === "") return "Paste the fingerprint the admin sent with it, apart from the invite.";
   return "";
 }
+
+/** Why the admit form cannot be sent yet, or "" when it can. The grant key is optional: only a network with a
+ *  pre-shared key sends one back. */
+export const admitProblem = (peerId: string): string => (peerId.trim() === "" ? "Paste the joiner's peer ID." : "");
+
+/** Why the finish form cannot be sent yet, or "" when it can. */
+export const finishProblem = (grant: string): string => (grant.trim() === "" ? "Paste the grant the admin sent back." : "");
 
 /** What a member's row says about it. */
 export const memberState = (m: Pick<Member, "revoked" | "live" | "connected">) => (m.revoked ? "revoked" : !m.live ? "expired" : m.connected ? "connected" : "offline");

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"io/fs"
 	"os"
 	"slices"
@@ -257,7 +258,8 @@ Send the peer ID%s%s to the network's admin: ahto p2p admit %s --network %s%s%s 
 }
 
 // joinParams is what a join is made from: the arguments of `ahto p2p join`, or the fields
-// of P2PService.JoinNetwork. Code is read only when the invite carries a pre-shared key.
+// of P2PService.JoinNetwork. A network with a pre-shared key needs nothing more here: the key
+// arrives later, as a grant (finishJoin).
 type joinParams struct {
 	Invite, Fingerprint string
 	Listen              []string
@@ -506,6 +508,41 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	return tracer.SavedFile, nil
 }
 
+// settingsWithSaved is the running p2p settings plus network id when only the saved file
+// names it: a gateway that joined the network after it started has it there alone. The paths
+// are defaulted, as serve will see them at its next start.
+func settingsWithSaved(ctx context.Context, id string) p2p.Settings {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s := cfg.P2P
+	if _, err := s.Network(id); err == nil {
+		return s
+	}
+	tracer, ok := config.FromContext[Tracer](ctx)
+	if !ok || tracer.SavedFile == "" {
+		return s
+	}
+	data, err := os.ReadFile(tracer.SavedFile)
+	if err != nil {
+		return s
+	}
+	var doc struct {
+		P2P struct {
+			Networks []p2p.Network `yaml:"networks"`
+		} `yaml:"p2p"`
+	}
+	if err := config.LoadDocument(data, &doc); err != nil {
+		return s
+	}
+	s.Networks = slices.Clone(s.Networks)
+	for _, n := range doc.P2P.Networks {
+		if n.ID == id {
+			s.Networks = append(s.Networks, n)
+		}
+	}
+	s.SetDefaults()
+	return s
+}
+
 // settingsMu serializes the edits of the saved settings file in this process.
 var settingsMu sync.Mutex
 
@@ -583,5 +620,76 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			}
 			return &p2pv1.JoinNetworkResponse{Network: res.Network, Fingerprint: res.Fingerprint, PeerId: res.PeerID, InviteId: res.InviteID, Settings: res.Saved, RestartRequired: true, GrantKey: res.GrantKey}, nil
 		},
+		Admit: func(_ context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
+			return admitMember(ctx, r)
+		},
+		Publish: func(c context.Context, r *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error) {
+			s, n, err := networkByID(ctx, r.GetNetwork())
+			if err != nil {
+				return nil, err
+			}
+			res, err := publishLog(c, s, n, r.GetTo())
+			out := &p2pv1.PublishLogResponse{LogEntries: int64(res.Len), Head: res.Head, Fingerprint: res.Fingerprint}
+			for _, t := range res.Targets {
+				pt := &p2pv1.PublishTarget{PeerId: t.ID.String(), Ok: t.Err == nil}
+				if t.Err != nil {
+					pt.Error = t.Err.Error()
+				}
+				out.Targets = append(out.Targets, pt)
+			}
+			if err != nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		Finish: func(_ context.Context, r *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error) {
+			id, path, err := finishJoin(ctx, r.GetGrant())
+			if err != nil {
+				return nil, err
+			}
+			return &p2pv1.FinishJoinResponse{Network: id, PskFile: path, RestartRequired: true}, nil
+		},
 	}
+}
+
+// admitMember is AdmitMember: the admit command's work, from the request's fields.
+func admitMember(ctx context.Context, r *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
+	id, err := peer.Decode(r.GetPeerId())
+	if err != nil {
+		return nil, fmt.Errorf("p2p admit: peer id: %w", err)
+	}
+	s, n, err := networkByID(ctx, r.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	e := p2p.Entry{Action: p2p.ActAdmit, Name: r.GetName(), Roles: r.GetRoles(), Invite: r.GetInviteId()}
+	if r.GetExpires() != nil {
+		e.Expires = r.GetExpires().AsTime()
+	}
+	var hook signHook
+	var grant string
+	if gk := strings.TrimSpace(r.GetGrantKey()); gk != "" {
+		ttl := inviteTTL
+		if r.GetGrantTtlSeconds() != 0 {
+			ttl = time.Duration(r.GetGrantTtlSeconds()) * time.Second
+		}
+		hook = grantHookFor(gk, ttl, &grant)
+	}
+	res, err := signEntry(s, n, caKeyOr("", s, n), id, e, hook)
+	if err != nil {
+		return nil, err
+	}
+	out := &p2pv1.AdmitMemberResponse{
+		Network: n.ID, PeerId: res.Added.Peer, EntryIndex: int64(res.Added.Index), Roles: res.Member.Roles,
+		LogEntries: int64(res.Len), Grant: grant,
+	}
+	if !res.Member.Expires.IsZero() {
+		out.Expires = timestamppb.New(res.Member.Expires)
+	}
+	if grant != "" {
+		if g, err := decodeGrant(grant); err == nil {
+			out.GrantExpires = timestamppb.New(time.Unix(g.Expires, 0).UTC())
+		}
+	}
+	return out, nil
 }

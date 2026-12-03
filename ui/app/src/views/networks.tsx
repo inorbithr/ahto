@@ -13,10 +13,16 @@ import { useState } from "react";
 import { ApiError, useLoad } from "../api.ts";
 import {
   addrsOf,
+  admitMember,
+  admitProblem,
+  type Admitted,
   type Created,
   createInvite,
   createNetwork,
   createProblem,
+  finishJoin,
+  finishProblem,
+  type Finished,
   getSelf,
   type Invite,
   type Joined,
@@ -28,6 +34,8 @@ import {
   listNetworks,
   listPeers,
   type Peer,
+  type Published,
+  publishLog,
   memberState,
   type Network,
   networkFromRest,
@@ -109,6 +117,7 @@ export function NetworkListScreen({ nets, error }: { nets: Network[] | null; err
       })}
       <CreateCard onShown={setCreated} />
       <JoinCard />
+      <FinishCard />
     </>
   );
 }
@@ -170,6 +179,7 @@ function NetworkView({ id }: { id: string }) {
         membersLoading={members.loading}
       />
       <InviteCard id={id} />
+      {nets.data?.find((n) => n.id === id)?.admission === "members" ? <AdmitCard id={id} /> : null}
     </>
   );
 }
@@ -430,8 +440,9 @@ export function InviteShown({ made, onDone }: { made: Invite; onDone: () => void
       <Secret label="Fingerprint" value={made.fingerprint} />
       {made.needs_psk ? (
         <p className="text-muted-foreground text-[12.5px]">
-          This network has a pre-shared key. The joiner sends back a grant key;
-          run <code className="font-mono">ahto p2p admit --grant &lt;key&gt;</code> with it.
+          This network has a pre-shared key. The joiner sends back their peer ID
+          and a grant key: paste both into Admit a joiner below, and send back
+          the grant it makes.
         </p>
       ) : null}
       {made.expires ? (
@@ -640,14 +651,200 @@ export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void
       {done.grant_key ? (
         <>
           <p>
-            This network has a pre-shared key. Give the admin this grant key;
-            they run <code className="font-mono">ahto p2p admit --grant</code>{" "}
-            with it and send back a grant, which you finish with{" "}
-            <code className="font-mono">ahto p2p join --grant</code>.
+            This network has a pre-shared key. Give the admin this grant key
+            with the peer ID. They admit you and send back a grant: paste it
+            below to finish.
           </p>
           <Secret label="Grant key" value={done.grant_key} />
+          <FinishForm />
         </>
       ) : null}
+      <div>
+        <button type="button" className={outlineButton} onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The admin's half of a join: admits a pending joiner by peer ID (with the joiner's grant key when the network
+ *  has a pre-shared key, which answers the grant to send back) and publishes the log so the joiner can see it. */
+export function AdmitCard({ id }: { id: string }) {
+  const [peer, setPeer] = useState("");
+  const [name, setName] = useState("");
+  const [invite, setInvite] = useState("");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<Admitted | null>(null);
+  const problem = admitProblem(peer);
+  const send = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setDone(await admitMember(id, peer, name, invite, key));
+      setKey("");
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card
+      title="Admit a joiner"
+      description="The joiner sends back their peer ID after joining. A network with a pre-shared key also gets their grant key, and this makes the grant to send back."
+    >
+      {done ? (
+        <AdmittedShown id={id} done={done} onDone={() => setDone(null)} />
+      ) : (
+        <form
+          className="flex flex-col gap-3"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!problem) void send();
+          }}
+        >
+          <Field label="Peer ID" value={peer} onChange={setPeer} />
+          <Field label="Name (optional)" value={name} onChange={setName} />
+          <Field label="Invite ID (optional; spends that invite)" value={invite} onChange={setInvite} />
+          <Field label="Grant key (only for a pre-shared key network)" value={key} onChange={setKey} />
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" className={primaryButton} disabled={busy || !!problem}>
+              <UserPlus className="size-3.5" /> {busy ? "Admitting…" : "Admit"}
+            </button>
+            {problem ? <span className="text-muted-foreground text-[12.5px]">{problem}</span> : null}
+            {err ? <span className="text-destructive text-[12.5px]">{err}</span> : null}
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/** What an admit shows: the grant once (a psk network only), and a Publish button that sends the log on. */
+export function AdmittedShown({ id, done, onDone }: { id: string; done: Admitted; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [pub, setPub] = useState<Published | null>(null);
+  const publish = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setPub(await publishLog(id));
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <p>
+        Admitted <b>{shortPeer(done.peer_id)}</b> to <b>{done.network}</b> (log entry {done.entry_index}).
+      </p>
+      {done.grant ? (
+        <>
+          <p className="text-warning text-[12.5px]">
+            Shown once. Send this grant to the joiner on a channel apart from the invite; it opens on their machine
+            only{done.grant_expires ? `, until ${new Date(done.grant_expires).toLocaleString()}` : ""}.
+          </p>
+          <Secret label="Grant" value={done.grant} />
+        </>
+      ) : null}
+      <p className="text-muted-foreground text-[12.5px]">
+        Publish the log so the other peers learn of the new member.
+      </p>
+      {pub ? (
+        <ul className="text-[12.5px]">
+          {pub.targets.map((t) => (
+            <li key={t.peer_id} className="flex justify-between gap-3 py-0.5">
+              <span className="font-mono" title={t.peer_id}>{shortPeer(t.peer_id)}</span>
+              <Pill tone={t.ok ? "live" : "warn"}>{t.ok ? "received" : t.error || "failed"}</Pill>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={primaryButton} disabled={busy} onClick={() => void publish()}>
+          {busy ? "Publishing…" : pub ? "Publish again" : "Publish the log"}
+        </button>
+        <button type="button" className={outlineButton} onClick={onDone}>
+          Done
+        </button>
+        {err ? <span className="text-destructive text-[12.5px]">{err}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+/** The joiner's last step on a pre-shared key network: the grant the admin sent back opens here, writes the
+ *  network's key file and asks for a restart. Also on the list page, for a joiner who closed the join card. */
+export function FinishCard() {
+  return (
+    <Card
+      title="Finish joining"
+      description="For a network with a pre-shared key: paste the grant the admin sent back. It opens on this machine only."
+    >
+      <FinishForm />
+    </Card>
+  );
+}
+
+export function FinishForm() {
+  const [grant, setGrant] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<Finished | null>(null);
+  const problem = finishProblem(grant);
+  const send = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setDone(await finishJoin(grant));
+      setGrant("");
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (done) return <FinishedShown done={done} onDone={() => setDone(null)} />;
+  return (
+    <form
+      className="flex flex-col gap-3"
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!problem) void send();
+      }}
+    >
+      <Field label="Grant" value={grant} onChange={setGrant} area />
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" className={primaryButton} disabled={busy || !!problem}>
+          {busy ? "Finishing…" : "Finish"}
+        </button>
+        {problem ? <span className="text-muted-foreground text-[12.5px]">{problem}</span> : null}
+        {err ? <span className="text-destructive text-[12.5px]">{err}</span> : null}
+      </div>
+    </form>
+  );
+}
+
+export function FinishedShown({ done, onDone }: { done: Finished; onDone: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <p>
+        Finished joining <b>{done.network}</b>. The key is saved to{" "}
+        <code className="font-mono break-all">{done.psk_file}</code>.
+        {done.restart_required ? (
+          <>
+            {" "}Restart <code className="font-mono">ahto serve</code> to connect.
+          </>
+        ) : null}
+      </p>
       <div>
         <button type="button" className={outlineButton} onClick={onDone}>
           Done

@@ -25,7 +25,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/p2p.proto.
  */
 export const file_ahto_p2p_v1_p2p: GenFile = /*@__PURE__*/
-  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOChNDcmVhdGVJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEwoLdHRsX3NlY29uZHMYAiABKAMSEQoJYm9vdHN0cmFwGAMgAygJIpgBChRDcmVhdGVJbnZpdGVSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRITCgtmaW5nZXJwcmludBgDIAEoCRIrCgdleHBpcmVzGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgluZWVkc19wc2sYBiABKAhKBAgEEAVSBGNvZGUiVQoSSm9pbk5ldHdvcmtSZXF1ZXN0Eg4KBmludml0ZRgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIOCgZsaXN0ZW4YBCADKAlKBAgDEARSBGNvZGUingEKE0pvaW5OZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIPCgdwZWVyX2lkGAMgASgJEhEKCWludml0ZV9pZBgEIAEoCRIQCghzZXR0aW5ncxgFIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAYgASgIEhEKCWdyYW50X2tleRgHIAEoCSI3ChRDcmVhdGVOZXR3b3JrUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg4KBmxpc3RlbhgCIAMoCSJlChVDcmVhdGVOZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhAKCHNldHRpbmdzGAMgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBCABKAgy9AgKClAyUFNlcnZpY2UScwoNQ3JlYXRlTmV0d29yaxIhLmFodG8ucDJwLnYxLkNyZWF0ZU5ldHdvcmtSZXF1ZXN0GiIuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1Jlc3BvbnNlIhuC0+STAhU6ASoiEC92MS9wMnAvbmV0d29ya3MSiAEKDENyZWF0ZUludml0ZRIgLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlcXVlc3QaIS5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXNwb25zZSIzwvMYAiABgtPkkwInOgEqIiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9pbnZpdGVzEngKC0pvaW5OZXR3b3JrEh8uYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXF1ZXN0GiAuYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXNwb25zZSImwvMYAiABgtPkkwIaOgEqIhUvdjEvcDJwL25ldHdvcmtzOmpvaW4ScAoMTGlzdE5ldHdvcmtzEiAuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVxdWVzdBohLmFodG8ucDJwLnYxLkxpc3ROZXR3b3Jrc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9wMnAvbmV0d29ya3MScAoHR2V0U2VsZhIbLmFodG8ucDJwLnYxLkdldFNlbGZSZXF1ZXN0GhwuYWh0by5wMnAudjEuR2V0U2VsZlJlc3BvbnNlIiqQAgGC0+STAiESHy92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3NlbGYSdwoJTGlzdFBlZXJzEh0uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVxdWVzdBoeLmFodG8ucDJwLnYxLkxpc3RQZWVyc1Jlc3BvbnNlIiuQAgGC0+STAiISIC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzEn8KCldhdGNoUGVlcnMSHi5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVxdWVzdBofLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXNwb25zZSIugtPkkwIoEiYvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9wZWVycy93YXRjaDABEn8KC0xpc3RNZW1iZXJzEh8uYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXF1ZXN0GiAuYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXNwb25zZSItkAIBgtPkkwIkEiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzEowBCgtHZXRNZW1iZXJBdBIfLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVxdWVzdBogLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVzcG9uc2UiOpACAYLT5JMCMRIvL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycy97cGVlcl9pZH0vYXRCNFoyZ2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9wMnAvdjE7cDJwdjFiBnByb3RvMw", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOChNDcmVhdGVJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEwoLdHRsX3NlY29uZHMYAiABKAMSEQoJYm9vdHN0cmFwGAMgAygJIpgBChRDcmVhdGVJbnZpdGVSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRITCgtmaW5nZXJwcmludBgDIAEoCRIrCgdleHBpcmVzGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgluZWVkc19wc2sYBiABKAhKBAgEEAVSBGNvZGUiVQoSSm9pbk5ldHdvcmtSZXF1ZXN0Eg4KBmludml0ZRgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIOCgZsaXN0ZW4YBCADKAlKBAgDEARSBGNvZGUingEKE0pvaW5OZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIPCgdwZWVyX2lkGAMgASgJEhEKCWludml0ZV9pZBgEIAEoCRIQCghzZXR0aW5ncxgFIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAYgASgIEhEKCWdyYW50X2tleRgHIAEoCSI3ChRDcmVhdGVOZXR3b3JrUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg4KBmxpc3RlbhgCIAMoCSJlChVDcmVhdGVOZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhAKCHNldHRpbmdzGAMgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBCABKAgiwQEKEkFkbWl0TWVtYmVyUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRINCgVyb2xlcxgEIAMoCRIRCglpbnZpdGVfaWQYBSABKAkSKwoHZXhwaXJlcxgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJZ3JhbnRfa2V5GAcgASgJEhkKEWdyYW50X3R0bF9zZWNvbmRzGAggASgDIt8BChNBZG1pdE1lbWJlclJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRITCgtlbnRyeV9pbmRleBgDIAEoAxINCgVyb2xlcxgEIAMoCRIrCgdleHBpcmVzGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtsb2dfZW50cmllcxgGIAEoAxINCgVncmFudBgHIAEoCRIxCg1ncmFudF9leHBpcmVzGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIwChFQdWJsaXNoTG9nUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEgoKAnRvGAIgAygJInkKElB1Ymxpc2hMb2dSZXNwb25zZRIrCgd0YXJnZXRzGAEgAygLMhouYWh0by5wMnAudjEuUHVibGlzaFRhcmdldBITCgtsb2dfZW50cmllcxgCIAEoAxIMCgRoZWFkGAMgASgJEhMKC2ZpbmdlcnByaW50GAQgASgJIjsKDVB1Ymxpc2hUYXJnZXQSDwoHcGVlcl9pZBgBIAEoCRIKCgJvaxgCIAEoCBINCgVlcnJvchgDIAEoCSIiChFGaW5pc2hKb2luUmVxdWVzdBINCgVncmFudBgBIAEoCSJRChJGaW5pc2hKb2luUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIQCghwc2tfZmlsZRgCIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAMgASgIMv0LCgpQMlBTZXJ2aWNlEnMKDUNyZWF0ZU5ldHdvcmsSIS5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVxdWVzdBoiLmFodG8ucDJwLnYxLkNyZWF0ZU5ldHdvcmtSZXNwb25zZSIbgtPkkwIVOgEqIhAvdjEvcDJwL25ldHdvcmtzEogBCgxDcmVhdGVJbnZpdGUSIC5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXF1ZXN0GiEuYWh0by5wMnAudjEuQ3JlYXRlSW52aXRlUmVzcG9uc2UiM8LzGAIgAYLT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vaW52aXRlcxJ4CgtKb2luTmV0d29yaxIfLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVxdWVzdBogLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVzcG9uc2UiJsLzGAIgAYLT5JMCGjoBKiIVL3YxL3AycC9uZXR3b3Jrczpqb2luEoUBCgtBZG1pdE1lbWJlchIfLmFodG8ucDJwLnYxLkFkbWl0TWVtYmVyUmVxdWVzdBogLmFodG8ucDJwLnYxLkFkbWl0TWVtYmVyUmVzcG9uc2UiM8LzGAIgAYLT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKAAQoKUHVibGlzaExvZxIeLmFodG8ucDJwLnYxLlB1Ymxpc2hMb2dSZXF1ZXN0Gh8uYWh0by5wMnAudjEuUHVibGlzaExvZ1Jlc3BvbnNlIjGC0+STAis6ASoiJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2xvZzpwdWJsaXNoEnwKCkZpbmlzaEpvaW4SHi5haHRvLnAycC52MS5GaW5pc2hKb2luUmVxdWVzdBofLmFodG8ucDJwLnYxLkZpbmlzaEpvaW5SZXNwb25zZSItwvMYAiABgtPkkwIhOgEqIhwvdjEvcDJwL25ldHdvcmtzOmZpbmlzaC1qb2luEnAKDExpc3ROZXR3b3JrcxIgLmFodG8ucDJwLnYxLkxpc3ROZXR3b3Jrc1JlcXVlc3QaIS5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXNwb25zZSIbkAIBgtPkkwISEhAvdjEvcDJwL25ldHdvcmtzEnAKB0dldFNlbGYSGy5haHRvLnAycC52MS5HZXRTZWxmUmVxdWVzdBocLmFodG8ucDJwLnYxLkdldFNlbGZSZXNwb25zZSIqkAIBgtPkkwIhEh8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9zZWxmEncKCUxpc3RQZWVycxIdLmFodG8ucDJwLnYxLkxpc3RQZWVyc1JlcXVlc3QaHi5haHRvLnAycC52MS5MaXN0UGVlcnNSZXNwb25zZSIrkAIBgtPkkwIiEiAvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9wZWVycxJ/CgpXYXRjaFBlZXJzEh4uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1JlcXVlc3QaHy5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVzcG9uc2UiLoLT5JMCKBImL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMvd2F0Y2gwARJ/CgtMaXN0TWVtYmVycxIfLmFodG8ucDJwLnYxLkxpc3RNZW1iZXJzUmVxdWVzdBogLmFodG8ucDJwLnYxLkxpc3RNZW1iZXJzUmVzcG9uc2UiLZACAYLT5JMCJBIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKMAQoLR2V0TWVtYmVyQXQSHy5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlcXVlc3QaIC5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlc3BvbnNlIjqQAgGC0+STAjESLy92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMve3BlZXJfaWR9L2F0QjRaMmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vcDJwL3YxO3AycHYxYgZwcm90bzM", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListNetworksRequest is the input of ListNetworks. It takes no fields.
@@ -891,6 +891,310 @@ export const CreateNetworkResponseSchema: GenMessage<CreateNetworkResponse> = /*
   messageDesc(file_ahto_p2p_v1_p2p, 22);
 
 /**
+ * AdmitMemberRequest is the input of AdmitMember. It holds secrets.
+ *
+ * @generated from message ahto.p2p.v1.AdmitMemberRequest
+ */
+export type AdmitMemberRequest = Message<"ahto.p2p.v1.AdmitMemberRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The peer ID to admit: what JoinNetwork returned on the joining node.
+   *
+   * @generated from field: string peer_id = 2;
+   */
+  peerId: string;
+
+  /**
+   * A label for logs and status.
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * member, bootstrap, relay or client. Empty is member.
+   *
+   * @generated from field: repeated string roles = 4;
+   */
+  roles: string[];
+
+  /**
+   * The invite id JoinNetwork returned: it spends the invite, and the log refuses a second
+   * peer under it.
+   *
+   * @generated from field: string invite_id = 5;
+   */
+  inviteId: string;
+
+  /**
+   * When the membership ends. Unset is never.
+   *
+   * @generated from field: google.protobuf.Timestamp expires = 6;
+   */
+  expires?: Timestamp | undefined;
+
+  /**
+   * For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
+   * node. The key is sealed to that node.
+   *
+   * @generated from field: string grant_key = 7;
+   */
+  grantKey: string;
+
+  /**
+   * How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
+   *
+   * @generated from field: int64 grant_ttl_seconds = 8;
+   */
+  grantTtlSeconds: bigint;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.AdmitMemberRequest.
+ * Use `create(AdmitMemberRequestSchema)` to create a new message.
+ */
+export const AdmitMemberRequestSchema: GenMessage<AdmitMemberRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 23);
+
+/**
+ * AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
+ *
+ * @generated from message ahto.p2p.v1.AdmitMemberResponse
+ */
+export type AdmitMemberResponse = Message<"ahto.p2p.v1.AdmitMemberResponse"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The admitted peer.
+   *
+   * @generated from field: string peer_id = 2;
+   */
+  peerId: string;
+
+  /**
+   * The log entry's index.
+   *
+   * @generated from field: int64 entry_index = 3;
+   */
+  entryIndex: bigint;
+
+  /**
+   * The member's roles after the entry.
+   *
+   * @generated from field: repeated string roles = 4;
+   */
+  roles: string[];
+
+  /**
+   * The member's expiry after the entry. Unset when never.
+   *
+   * @generated from field: google.protobuf.Timestamp expires = 5;
+   */
+  expires?: Timestamp | undefined;
+
+  /**
+   * The log's length after the entry.
+   *
+   * @generated from field: int64 log_entries = 6;
+   */
+  logEntries: bigint;
+
+  /**
+   * The pre-shared key sealed to the joining node: give it to that node's FinishJoin. Empty
+   * when no grant_key was given.
+   *
+   * @generated from field: string grant = 7;
+   */
+  grant: string;
+
+  /**
+   * When the grant stops opening. Unset without a grant.
+   *
+   * @generated from field: google.protobuf.Timestamp grant_expires = 8;
+   */
+  grantExpires?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.AdmitMemberResponse.
+ * Use `create(AdmitMemberResponseSchema)` to create a new message.
+ */
+export const AdmitMemberResponseSchema: GenMessage<AdmitMemberResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 24);
+
+/**
+ * PublishLogRequest is the input of PublishLog.
+ *
+ * @generated from message ahto.p2p.v1.PublishLogRequest
+ */
+export type PublishLogRequest = Message<"ahto.p2p.v1.PublishLogRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * Peer multiaddrs ending in /p2p/<peer id>. Empty is the peers this node is connected to now, or the network's bootstrap.
+   *
+   * @generated from field: repeated string to = 2;
+   */
+  to: string[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishLogRequest.
+ * Use `create(PublishLogRequestSchema)` to create a new message.
+ */
+export const PublishLogRequestSchema: GenMessage<PublishLogRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 25);
+
+/**
+ * PublishLogResponse is the output of PublishLog.
+ *
+ * @generated from message ahto.p2p.v1.PublishLogResponse
+ */
+export type PublishLogResponse = Message<"ahto.p2p.v1.PublishLogResponse"> & {
+  /**
+   * One per target, in order.
+   *
+   * @generated from field: repeated ahto.p2p.v1.PublishTarget targets = 1;
+   */
+  targets: PublishTarget[];
+
+  /**
+   * The log's length.
+   *
+   * @generated from field: int64 log_entries = 2;
+   */
+  logEntries: bigint;
+
+  /**
+   * The log's head hash.
+   *
+   * @generated from field: string head = 3;
+   */
+  head: string;
+
+  /**
+   * The network's fingerprint.
+   *
+   * @generated from field: string fingerprint = 4;
+   */
+  fingerprint: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishLogResponse.
+ * Use `create(PublishLogResponseSchema)` to create a new message.
+ */
+export const PublishLogResponseSchema: GenMessage<PublishLogResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 26);
+
+/**
+ * PublishTarget is one peer PublishLog handed the log to.
+ *
+ * @generated from message ahto.p2p.v1.PublishTarget
+ */
+export type PublishTarget = Message<"ahto.p2p.v1.PublishTarget"> & {
+  /**
+   * The target's peer ID.
+   *
+   * @generated from field: string peer_id = 1;
+   */
+  peerId: string;
+
+  /**
+   * True when the peer took the log.
+   *
+   * @generated from field: bool ok = 2;
+   */
+  ok: boolean;
+
+  /**
+   * Why it did not.
+   *
+   * @generated from field: string error = 3;
+   */
+  error: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.PublishTarget.
+ * Use `create(PublishTargetSchema)` to create a new message.
+ */
+export const PublishTargetSchema: GenMessage<PublishTarget> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 27);
+
+/**
+ * FinishJoinRequest is the input of FinishJoin. It holds a secret.
+ *
+ * @generated from message ahto.p2p.v1.FinishJoinRequest
+ */
+export type FinishJoinRequest = Message<"ahto.p2p.v1.FinishJoinRequest"> & {
+  /**
+   * The grant the admin's AdmitMember made for this node.
+   *
+   * @generated from field: string grant = 1;
+   */
+  grant: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.FinishJoinRequest.
+ * Use `create(FinishJoinRequestSchema)` to create a new message.
+ */
+export const FinishJoinRequestSchema: GenMessage<FinishJoinRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 28);
+
+/**
+ * FinishJoinResponse is the output of FinishJoin.
+ *
+ * @generated from message ahto.p2p.v1.FinishJoinResponse
+ */
+export type FinishJoinResponse = Message<"ahto.p2p.v1.FinishJoinResponse"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * Where the key was written.
+   *
+   * @generated from field: string psk_file = 2;
+   */
+  pskFile: string;
+
+  /**
+   * Always true: the gateway starts the network at its next restart.
+   *
+   * @generated from field: bool restart_required = 3;
+   */
+  restartRequired: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.FinishJoinResponse.
+ * Use `create(FinishJoinResponseSchema)` to create a new message.
+ */
+export const FinishJoinResponseSchema: GenMessage<FinishJoinResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 29);
+
+/**
  * P2PService reports this node's networks, its own state in each, its peers and the
  * members its network's log names.
  *
@@ -945,6 +1249,50 @@ export const P2PService: GenService<{
     methodKind: "unary";
     input: typeof JoinNetworkRequestSchema;
     output: typeof JoinNetworkResponseSchema;
+  },
+  /**
+   * Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+   * with the CA key on this node: it adds the entry (or changes the member), and for a
+   * network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+   * and returns it as `grant`. The running node reads the new entry at once; PublishLog
+   * sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+   * a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+   * no log or no psk here; INTERNAL for a failure reading or writing local files.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.AdmitMember
+   */
+  admitMember: {
+    methodKind: "unary";
+    input: typeof AdmitMemberRequestSchema;
+    output: typeof AdmitMemberResponseSchema;
+  },
+  /**
+   * Hands the membership log to `to`, or when it is empty to the peers this node is connected
+   * to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+   * does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+   * for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.PublishLog
+   */
+  publishLog: {
+    methodKind: "unary";
+    input: typeof PublishLogRequestSchema;
+    output: typeof PublishLogResponseSchema;
+  },
+  /**
+   * Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+   * does: opens the grant the admin's AdmitMember made for this node, checks it against
+   * this node's membership log and writes the key file. The grant is not stored or logged.
+   * The network starts, or restarts, at the next restart of the gateway. Errors:
+   * INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+   * expired one, or for a network this node has not joined.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.FinishJoin
+   */
+  finishJoin: {
+    methodKind: "unary";
+    input: typeof FinishJoinRequestSchema;
+    output: typeof FinishJoinResponseSchema;
   },
   /**
    * Lists every network this node runs, in config order, with this node's peer ID, the

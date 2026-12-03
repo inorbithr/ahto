@@ -254,3 +254,89 @@ class CreateNetworkResponse(_message.Message):
     settings: str
     restart_required: bool
     def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+
+class AdmitMemberRequest(_message.Message):
+    __slots__ = ("network", "peer_id", "name", "roles", "invite_id", "expires", "grant_key", "grant_ttl_seconds")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLES_FIELD_NUMBER: _ClassVar[int]
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    GRANT_KEY_FIELD_NUMBER: _ClassVar[int]
+    GRANT_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    peer_id: str
+    name: str
+    roles: _containers.RepeatedScalarFieldContainer[str]
+    invite_id: str
+    expires: _timestamp_pb2.Timestamp
+    grant_key: str
+    grant_ttl_seconds: int
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., invite_id: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., grant_key: _Optional[str] = ..., grant_ttl_seconds: _Optional[int] = ...) -> None: ...
+
+class AdmitMemberResponse(_message.Message):
+    __slots__ = ("network", "peer_id", "entry_index", "roles", "expires", "log_entries", "grant", "grant_expires")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_INDEX_FIELD_NUMBER: _ClassVar[int]
+    ROLES_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    LOG_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    GRANT_EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    peer_id: str
+    entry_index: int
+    roles: _containers.RepeatedScalarFieldContainer[str]
+    expires: _timestamp_pb2.Timestamp
+    log_entries: int
+    grant: str
+    grant_expires: _timestamp_pb2.Timestamp
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., entry_index: _Optional[int] = ..., roles: _Optional[_Iterable[str]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., log_entries: _Optional[int] = ..., grant: _Optional[str] = ..., grant_expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class PublishLogRequest(_message.Message):
+    __slots__ = ("network", "to")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    TO_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    to: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, network: _Optional[str] = ..., to: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class PublishLogResponse(_message.Message):
+    __slots__ = ("targets", "log_entries", "head", "fingerprint")
+    TARGETS_FIELD_NUMBER: _ClassVar[int]
+    LOG_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    targets: _containers.RepeatedCompositeFieldContainer[PublishTarget]
+    log_entries: int
+    head: str
+    fingerprint: str
+    def __init__(self, targets: _Optional[_Iterable[_Union[PublishTarget, _Mapping]]] = ..., log_entries: _Optional[int] = ..., head: _Optional[str] = ..., fingerprint: _Optional[str] = ...) -> None: ...
+
+class PublishTarget(_message.Message):
+    __slots__ = ("peer_id", "ok", "error")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    OK_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    ok: bool
+    error: str
+    def __init__(self, peer_id: _Optional[str] = ..., ok: _Optional[bool] = ..., error: _Optional[str] = ...) -> None: ...
+
+class FinishJoinRequest(_message.Message):
+    __slots__ = ("grant",)
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    grant: str
+    def __init__(self, grant: _Optional[str] = ...) -> None: ...
+
+class FinishJoinResponse(_message.Message):
+    __slots__ = ("network", "psk_file", "restart_required")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PSK_FILE_FIELD_NUMBER: _ClassVar[int]
+    RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    psk_file: str
+    restart_required: bool
+    def __init__(self, network: _Optional[str] = ..., psk_file: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
