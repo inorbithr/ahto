@@ -10,6 +10,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	checkrun "github.com/inorbithr/ahto/src/check"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/source"
@@ -46,7 +47,7 @@ func write(t *testing.T, path, body string) {
 // a new untracked test file's package whole, nothing for a change no test reaches; a
 // failing test fails the command, and the plain check subcommands still reach checkrun.
 func TestCheckAffected(t *testing.T) {
-	needArrow(t)
+	duckdbtest.NeedArrow(t)
 	ahto, lakeDir, work := affectedFixture(t)
 	// A failing run's exit code goes to OsExiter; keep the test process alive.
 	exited := -1

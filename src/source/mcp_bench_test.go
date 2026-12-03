@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -198,6 +199,7 @@ func mcpTools(repo string) []mcpTool {
 // correct one must (checkMCPAnswer), a cached answer is the cold one byte for byte (but
 // its run), and it is not sent twice (as text and as structuredContent).
 func TestMCPCallPayload(t *testing.T) {
+	duckdbtest.NeedArrow(t)
 	w := benchRepo(t)
 	srv, repo := benchServer(t, w)
 	want, err := os.ReadFile(filepath.Join(w, benchTargetPath))
@@ -240,6 +242,7 @@ func TestMCPCallPayload(t *testing.T) {
 // and function server (off the clock) for a new cache. get_file has no answer cache, so it
 // has no cold arm.
 func BenchmarkMCPCall(b *testing.B) {
+	duckdbtest.NeedArrow(b)
 	w := benchRepo(b)
 	srv, repo := benchServer(b, w)
 	want, err := os.ReadFile(filepath.Join(w, benchTargetPath))

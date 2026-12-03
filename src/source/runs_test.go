@@ -23,6 +23,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -132,9 +133,7 @@ func (f *runFixture) call(t *testing.T, name string, args map[string]string) ([]
 // table and a public gateway are refused with 403 by RunQuery, StreamQuery and the run
 // built-ins, and the Arrow query route and a function's SQL never read them.
 func TestRunTablePermissions(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 	_, resp, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT id, state FROM runs ORDER BY created_at", Limit: 10})
 	if got := fmt.Sprint(resp.GetRows()); !strings.Contains(got, f.done) || !strings.Contains(got, f.failed) {
@@ -232,9 +231,7 @@ func TestRunsWithoutLake(t *testing.T) {
 // run_changes and run_summary answer the run table in a few bounded rows, through the
 // function service with no repository, and with every secret, login and address masked.
 func TestRunBuiltins(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 
 	rows, err := f.call(t, "run_changes", map[string]string{"run_id": f.done, "limit": "5"})
@@ -411,9 +408,7 @@ func TestRunModelCost(t *testing.T) {
 // gets an empty answer, a run with no started_by (made with identity off, or before the
 // column) is an admin's only, and SQL over the run views stays an admin's.
 func TestRunBuiltinsOfAMember(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 	ctx := t.Context()
 	start := func(by string) string {

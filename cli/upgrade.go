@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -47,11 +45,8 @@ func UpgradeCommand() *ucli.Command {
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			exe, err := os.Executable()
+			exe, err := upgrade.Executable()
 			if err != nil {
-				return err
-			}
-			if exe, err = filepath.EvalSymlinks(exe); err != nil {
 				return err
 			}
 			r, err := runUpgrade(ctx, upgrade.Client{}, upgrade.DpkgInfo, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
