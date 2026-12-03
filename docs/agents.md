@@ -263,7 +263,7 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 - A run on a peer may declare its edit paths (`--edit-path`, repeatable; `edit_paths` in the
   API): path prefixes or files relative to the repo root. `pkg/a` admits `pkg/a/x.go` and
   not `pkg/ab/x.go`; a rename counts both its old and new path. A declared path that is
-  absolute or has `..` is refused at start. When the patch arrives, the paths outside the
+  absolute or has `..`, or more than 64 of them, is refused at start. When the patch arrives, the paths outside the
   declaration are recorded in the run's events (`refused_paths`), and `--apply` refuses
   such a patch before it writes anything. No declared paths means no limit. A run without
   `--on` has no patch, so `--edit-path` is refused there.

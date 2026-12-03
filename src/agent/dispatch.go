@@ -41,6 +41,10 @@ const DefaultProvider = "firecracker"
 // MaxEgressHosts is the most egress_hosts a dispatched run may name.
 const MaxEgressHosts = 16
 
+// MaxEditPaths is the most edit_paths a dispatched run may declare. Each changed path is
+// checked against every declared one, so the list is kept short.
+const MaxEditPaths = 64
+
 // DispatchOptions is what runs agents on other peers and for them (RFC 0030).
 type DispatchOptions struct {
 	// Providers are the sandbox providers this peer runs dispatched runs in, by name.
@@ -142,6 +146,9 @@ func checkDispatch(req task) error {
 		if err := egressName(h); err != nil {
 			return bad("%v", err)
 		}
+	}
+	if len(req.GetEditPaths()) > MaxEditPaths {
+		return bad("at most %d edit_paths", MaxEditPaths)
 	}
 	if _, err := workspace.ParseScope(req.GetEditPaths()); err != nil {
 		return bad("edit_paths: %v", err)

@@ -238,6 +238,7 @@ func TestCheckDispatch(t *testing.T) {
 		"edit path in":    func(r *agentv1.RunRequest) { r.EditPaths = []string{"pkg/../x"} },
 		"edit path abs":   func(r *agentv1.RunRequest) { r.EditPaths = []string{"/etc/passwd"} },
 		"edit path empty": func(r *agentv1.RunRequest) { r.EditPaths = []string{""} },
+		"too many paths":  func(r *agentv1.RunRequest) { r.EditPaths = slices.Repeat([]string{"pkg"}, MaxEditPaths+1) },
 	} {
 		r := ok()
 		mut(r)
