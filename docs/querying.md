@@ -164,8 +164,13 @@ of a function never read the run views.
 Two built-in functions answer the common questions in a few rows, so an agent does not
 read every event: `run_summary` (one row per run with its model, tokens and cost, filtered by `state` and `since`) and
 `run_changes` (one run's fields, files, commands and hosts, each list cut at `limit` with
-a row that says how many were left out). They are for a network admin only, like the
-views, take no repository, and run on the gateway: the MCP tool `function_call`, or
+a row that says how many were left out). A network admin reads every run. Anyone else
+who is signed in reads only the runs they started: each run keeps `started_by`, the person the
+gateway signed in, and these two built-ins add `started_by = ?` for them. Another
+person's `run_id` answers exactly the `not_found` row of an id that does not exist, and
+with no `run_id` `run_changes` answers the caller's latest run. A run with no `started_by`
+(made with identity off, or before the column) is an admin's only, and the SQL views
+above stay admin-only. They take no repository, and run on the gateway: the MCP tool `function_call`, or
 `POST /v1/functions/{name}/call` with the arguments, such as
 `{"args": {"run_id": "01M8QBPTSDQPMEB2Y91CWF2QGM", "limit": "20"}}` for `run_changes`.
 `ahto function call` runs functions over this machine's lake, where there is no run

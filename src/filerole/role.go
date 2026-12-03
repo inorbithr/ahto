@@ -65,6 +65,13 @@ var (
 	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
 )
 
+// VendorDir says whether p is inside a folder that holds someone else's copy of code:
+// vendor, third_party, node_modules, Pods and the like. It is the narrow directory rule
+// only; go-enry's wider linguist patterns (dist/, cache/, deps/, external/, debian/,
+// minified files) are part of Of but not of this, for callers that must not drop a real
+// project's own dist/ or deps/ folder.
+func VendorDir(p string) bool { return vendorDir.MatchString(p) }
+
 // Of is the role of the file at p (a path from the repository root, slash separated)
 // whose go-enry language is language ("" when none) and whose content go-enry called
 // generated. The first rule that holds wins, in the order of Roles.
@@ -73,7 +80,7 @@ func Of(p, language string, generated bool) string {
 	ext := strings.ToLower(path.Ext(base))
 	typ := enry.GetLanguageType(language)
 	switch {
-	case vendorDir.MatchString(p):
+	case VendorDir(p):
 		return Vendor
 	case generated:
 		return Generated

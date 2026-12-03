@@ -447,3 +447,21 @@ func TestSurvivesReopen(t *testing.T) {
 		t.Fatalf("list %d", len(list))
 	}
 }
+
+// A run keeps the person that started it, and a run with none keeps NULL, read back as "".
+func TestRunStartedBy(t *testing.T) {
+	st := openAt(t, filepath.Join(t.TempDir(), "runs", "runs.duckdb"), newClock())
+	by, err := st.Create(t.Context(), New{Agent: "claude", StartedBy: "p-alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := st.Create(t.Context(), New{Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{by.ID: "p-alice", none.ID: ""} {
+		if r, err := st.Get(t.Context(), id); err != nil || r.StartedBy != want {
+			t.Errorf("run %s started_by %q %v; want %q", id, r.StartedBy, err, want)
+		}
+	}
+}
