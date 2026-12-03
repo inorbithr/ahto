@@ -38,3 +38,5 @@ answer size, so the perf work on answer content is not undone, but a client on t
 list gets no outputSchema; that is a follow-up. The full list grows (numbers in RFC 0042).
 
 Built 2026-12-02 (issue 377): the outputSchema now covers every tool in the full list, streaming ones included, and the function row shape matches the MCP answer. The brief default still sends none.
+
+Built 2026-12-03 (issue 387): the brief default still sends none, by design; `?tools=schema` is the opt-in brief list with outputSchemas and structuredContent (RFC 0042).

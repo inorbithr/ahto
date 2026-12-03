@@ -20,6 +20,7 @@ import (
 // backends updates each, so a session that stays open is told of the change.
 type view struct {
 	brief  bool
+	schema bool   // a brief list that also has each tool's outputSchema and sends structuredContent (?tools=schema)
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
 }
 
@@ -34,6 +35,7 @@ var groupWord = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 type toolEntry struct {
 	rpc         *transcode.Rpc
 	full, brief *mcp.Tool
+	briefOut    *mcp.Tool       // brief with the outputSchema of full: the brief list of ?tools=schema
 	call        mcp.ToolHandler // the handler of the brief view
 	fullCall    mcp.ToolHandler // the handler of the full view: also sends structuredContent
 }
@@ -49,8 +51,8 @@ func (v view) has(name string) bool {
 	return v.groups == "" || slices.Contains(strings.Split(v.groups, ","), toolGroup(name))
 }
 
-// requestView is the view a request asks for with ?tools=: a comma list of brief, full
-// and group names, where the last of brief and full wins and no group keeps every
+// requestView is the view a request asks for with ?tools=: a comma list of brief, full,
+// schema and group names, where the last of brief and full wins and no group keeps every
 // tool. brief is the default when neither is named. A group no tool has keeps nothing.
 func requestView(r *http.Request, brief bool) (view, error) {
 	v := view{brief: brief}
@@ -65,12 +67,15 @@ func requestView(r *http.Request, brief bool) (view, error) {
 			v.brief = true
 		case w == "full":
 			v.brief = false
+		case w == "schema":
+			v.schema = true
 		case groupWord.MatchString(w):
 			groups = append(groups, w)
 		default:
-			return v, fmt.Errorf("tools: %q is not brief, full or a tool group (the part of a tool name before the first _, such as source)", w)
+			return v, fmt.Errorf("tools: %q is not brief, full, schema or a tool group (the part of a tool name before the first _, such as source)", w)
 		}
 	}
+	v.schema = v.schema && v.brief // the full list has the outputSchemas already
 	slices.Sort(groups)
 	v.groups = strings.Join(slices.Compact(groups), ",")
 	return v, nil
@@ -116,6 +121,9 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 		tool, call := e.full, e.fullCall
 		if v.brief {
 			tool, call = e.brief, e.call
+			if v.schema {
+				tool, call = e.briefOut, e.fullCall
+			}
 		}
 		s.AddTool(tool, call)
 		listed[tool.Name] = e.rpc

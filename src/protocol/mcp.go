@@ -32,7 +32,7 @@ func (g *Gateway) buildMCP(t *table) {
 			continue
 		}
 		tool := g.tool(rpc)
-		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), call: g.call(rpc, false), fullCall: g.call(rpc, true)})
+		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), briefOut: briefToolOut(tool), call: g.call(rpc, false), fullCall: g.call(rpc, true)})
 		t.tools = append(t.tools, tool)
 	}
 	g.setEntries(entries)

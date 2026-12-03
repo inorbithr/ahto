@@ -48,7 +48,7 @@ func TestMCPStructuredContent(t *testing.T) {
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
 
-	full, brief := mcpSession(t, f.url, "?tools=full", nil), mcpSession(t, f.url, "", nil)
+	full, brief, schema := mcpSession(t, f.url, "?tools=full", nil), mcpSession(t, f.url, "", nil), mcpSession(t, f.url, "?tools=schema", nil)
 	schemas := map[string]*jsonschema.Resolved{}
 	list, err := full.ListTools(t.Context(), nil)
 	if err != nil {
@@ -65,6 +65,17 @@ func TestMCPStructuredContent(t *testing.T) {
 		}
 	}
 
+	// A client of the brief list of ?tools=schema gets the outputSchema of every tool.
+	if sl, err := schema.ListTools(t.Context(), nil); err != nil || len(sl.Tools) == 0 {
+		t.Fatal(err)
+	} else {
+		for _, tool := range sl.Tools {
+			if tool.Name != protocol.DescribeTools && tool.OutputSchema == nil {
+				t.Errorf("%s: no outputSchema in the schema list", tool.Name)
+			}
+		}
+	}
+
 	calls := []struct {
 		tool string
 		args map[string]any
@@ -73,6 +84,7 @@ func TestMCPStructuredContent(t *testing.T) {
 		{"source_get_file", map[string]any{"repo": repo, "path": "a.go"}},
 		{"base_watch", map[string]any{"count": 3, "interval_ms": 1}},
 		{"base_ping", map[string]any{"message": "hi"}},
+		{"source_run_query", map[string]any{"sql": "SELECT 1 AS a, 'x' AS b, NULL AS c"}},
 	}
 	if duckdb.ArrowBuilt { // a built-in runs over Arrow
 		calls = append(calls, struct {
@@ -106,7 +118,21 @@ func TestMCPStructuredContent(t *testing.T) {
 		if err := schemas[c.tool].Validate(plain); err != nil {
 			t.Errorf("%s: structuredContent does not validate against its outputSchema: %v\n%v", c.tool, err, obj)
 		}
-		// The brief list sends the same answer as text only.
+		// The brief list of ?tools=schema sends the same answer with structuredContent that
+		// validates too (issue 387).
+		if res, err := schema.CallTool(t.Context(), &mcp.CallToolParams{Name: c.tool, Arguments: c.args}); err != nil || res.IsError {
+			t.Errorf("%s schema: %v", c.tool, err)
+		} else if obj, ok := res.StructuredContent.(map[string]any); !ok {
+			t.Errorf("%s schema: structuredContent is %T", c.tool, res.StructuredContent)
+		} else {
+			raw, _ := json.Marshal(obj)
+			var plain map[string]any
+			_ = json.Unmarshal(raw, &plain)
+			if err := schemas[c.tool].Validate(plain); err != nil {
+				t.Errorf("%s schema: %v", c.tool, err)
+			}
+		}
+		// The brief default sends the same answer as text only.
 		if res, err := brief.CallTool(t.Context(), &mcp.CallToolParams{Name: c.tool, Arguments: c.args}); err != nil || res.IsError || res.StructuredContent != nil {
 			t.Errorf("%s brief: structuredContent %v, %v", c.tool, res != nil && res.StructuredContent != nil, err)
 		}
