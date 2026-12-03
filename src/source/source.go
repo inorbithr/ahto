@@ -356,6 +356,10 @@ func (s *Server) feedsVersion() string {
 
 // swap makes st current and retires the state it replaces once its calls are done.
 func (s *Server) swap(st *state) {
+	if st.engine != nil {
+		st.users.Add(1) // retire waits for the warm-up as for a call
+		go s.warmHeads(st)
+	}
 	s.mu.Lock()
 	old := s.cur
 	s.cur = st
@@ -367,6 +371,27 @@ func (s *Server) swap(st *state) {
 	// A held cat-file process finds objects added after it started, but a new manifest
 	// may follow a gc that repacked the mirror: start over.
 	s.blobs.reset()
+}
+
+// warmHeads fills the new state's head_reach in the background (query.WarmHeads), and
+// stops when the state is replaced.
+func (s *Server) warmHeads(st *state) {
+	defer st.users.Done()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-st.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	start := time.Now()
+	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head_reach warm-up")
+		return
+	}
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.
@@ -455,6 +480,25 @@ func (st *state) repo(name string) (*query.Repo, error) {
 		return nil, status.Errorf(codes.NotFound, "%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
 	return r, nil
+}
+
+// repoAt is repo, except that a request that names no repository but a commit id while
+// the lake has several reads the one repository holding that commit: an agent that read
+// the id from one answer often leaves the repository out of the next call. A commit of
+// none or of several repositories keeps repo's error.
+func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, error) {
+	r, err := st.repo(name)
+	if err == nil || name != "" || commit == "" || commit == "HEAD" {
+		return r, err
+	}
+	ids, herr := st.engine.HoldersOf(ctx, commit)
+	if herr != nil || len(ids) != 1 {
+		return nil, err
+	}
+	if h, ok := st.repos[ids[0]]; ok {
+		return h, nil
+	}
+	return nil, err
 }
 
 // grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad

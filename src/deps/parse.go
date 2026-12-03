@@ -23,11 +23,9 @@ import (
 // lines name the lowest Go that may build the module, not the one that does, so every
 // stdlib advisory fixed since would be reported against a module built with a newer Go.
 func parseGoMod(data []byte, _ Sibling) ([]Dependency, error) {
-	f, err := modfile.Parse("go.mod", data, nil)
-	if err != nil { // a directive this module version does not know yet
-		if f, err = modfile.ParseLax("go.mod", data, nil); err != nil {
-			return nil, err
-		}
+	f, err := goModFile(data)
+	if err != nil {
+		return nil, err
 	}
 	type mod struct {
 		path, version string
@@ -63,6 +61,16 @@ func parseGoMod(data []byte, _ Sibling) ([]Dependency, error) {
 		out = append(out, Dependency{Name: m.path, Version: strings.TrimPrefix(m.version, "v"), Direct: !r.Indirect, Local: m.local})
 	}
 	return out, nil
+}
+
+// goModFile parses a go.mod, laxly when it has a directive this module version does not
+// know yet.
+func goModFile(data []byte) (*modfile.File, error) {
+	f, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return modfile.ParseLax("go.mod", data, nil)
+	}
+	return f, nil
 }
 
 // packageJSON is the part of a package.json that names direct dependencies.

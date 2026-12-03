@@ -474,6 +474,8 @@ export const findFiles = (repo: string, commit: string, text = "", limit = 1000)
 /** When the lake last said it does not serve Search; it is asked again a minute later, not on every key. */
 let searchUnservedAt = 0;
 const SEARCH_RETRY_MS = 60_000;
+/** How long the search field lets code search run per repository while someone types. */
+const SEARCH_TIMEOUT = "0.150s";
 
 /** Search: files, symbols, commits, people (names, never emails) and lines of code that hold `text`, in
  *  `repo` or the whole lake (""), each kind a group of its first `limit` hits, best first. `kinds` empty asks
@@ -482,7 +484,8 @@ const SEARCH_RETRY_MS = 60_000;
 export async function search(text: string, repo = "", kinds: SearchKind[] = [], limit = 8, signal?: AbortSignal): Promise<SearchResponse> {
   if (Date.now() - searchUnservedAt < SEARCH_RETRY_MS) throw new Error("no route matches the path: search, asked again in a minute");
   try {
-    const q = { text, repo, kinds: kinds.map((k) => SearchKindSchema.value[k]?.name ?? String(k)), limit };
+    // SEARCH_TIMEOUT: the field searches while someone types, so its code search stops early and says partial.
+    const q = { text, repo, kinds: kinds.map((k) => SearchKindSchema.value[k]?.name ?? String(k)), limit, timeout: SEARCH_TIMEOUT };
     return parse(SearchResponseSchema, await call<JsonValue>(address("search", q), { signal }));
   } catch (e) {
     if (unserved(e)) searchUnservedAt = Date.now();

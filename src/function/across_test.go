@@ -2,6 +2,7 @@ package function
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -159,5 +160,33 @@ func TestMergeAcrossCut(t *testing.T) {
 	}
 	if _, _, err := mergeAcross([]string{"x"}, []*functionv1.CallResponse{{Rows: &functionv1.Batch{Columns: []*functionv1.Column{{Name: "repository", Type: Text}}}}}, 9); err == nil {
 		t.Error("a repository column of its own is merged")
+	}
+}
+
+// A commit with no repository is resolved to the repository that holds it, so an agent
+// that has only a commit id still calls; with no resolver it is an invalid argument.
+func TestResolveCommitWithoutRepository(t *testing.T) {
+	ctx := context.Background()
+	s := &Server{}
+	if _, _, err := s.resolve(ctx, "", "abc1234"); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("no resolver: %v, want InvalidArgument", err)
+	}
+	var gotRepo string
+	s.opts.Resolve = func(_ context.Context, repo, commit string) (string, string, error) {
+		gotRepo = repo
+		if commit == "nope" {
+			return "", "", errors.New("no commit nope")
+		}
+		return "repo-1", strings.Repeat("ab", 20), nil
+	}
+	id, full, err := s.resolve(ctx, "", "abc1234")
+	if err != nil || id != "repo-1" || len(full) != 40 || gotRepo != "" {
+		t.Errorf("resolve(, abc1234) = %q, %q, %v (resolver got repo %q)", id, full, err, gotRepo)
+	}
+	if _, _, err := s.resolve(ctx, "", "nope"); status.Code(err) != codes.NotFound {
+		t.Errorf("unknown commit: %v, want NotFound", err)
+	}
+	if id, full, err := s.resolve(ctx, "", ""); err != nil || id != "" || full != "" {
+		t.Errorf("no repository and no commit: %q %q %v, want none", id, full, err)
 	}
 }

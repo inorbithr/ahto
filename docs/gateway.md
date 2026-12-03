@@ -204,6 +204,15 @@ session would read before its first call. `/mcp?tools=full` lists them in full;
 `protocol.mcp.brief: false` makes full the default, and then `/mcp?tools=brief` gives the
 brief list. stdio follows `protocol.mcp.brief`. Every tool can be called either way.
 
+`/mcp?tools=core` lists the 9 tools an agent answering questions about code and history
+calls (`source_list_repositories`, `source_run_query`, `source_list_history`,
+`source_list_authors`, `source_get_blame`, `source_get_file`, `source_find_files`,
+`source_search`, `function_call`) with short descriptions, and no `describe_tools`: the
+instructions and the `source_run_query` description say what a model needs about the tables.
+The list is about 4.4 KB against 24.3 KB for the brief one. It combines with `schema` (the
+brief list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the
+core tools of the `source` group. A tool left out is still callable by name.
+
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or

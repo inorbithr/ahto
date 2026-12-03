@@ -44,7 +44,11 @@ func TestSessionRPCs(t *testing.T) {
 	if err != nil || len(rest.GetSessions()) != 1 || rest.GetSessions()[0].GetId() != ids[0] || rest.GetNextPageToken() != "" {
 		t.Fatalf("second page: %v %v", rest, err)
 	}
-	_, err = f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: 201})
+	// An oversized page is the largest one (AIP-158); a negative size is refused.
+	if all, err := f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: 201}); err != nil || len(all.GetSessions()) != 3 {
+		t.Fatalf("oversized page: %v %v", all, err)
+	}
+	_, err = f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: -1})
 	code(t, err, codes.InvalidArgument)
 	// The token is the one paging rule's (ADR 0004), not a bare offset.
 	_, err = f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: 2, PageToken: "2"})
