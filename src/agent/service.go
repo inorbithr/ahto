@@ -35,6 +35,8 @@ type Server struct {
 	runs *Runs
 	// dispatch is what runs agents on other peers and for them (SetDispatch).
 	dispatch DispatchOptions
+	// afterAccept is a test seam: Dispatch calls it after the accepted message, before the fetch.
+	afterAccept func()
 	// live are the dispatched runs running here, by the caller's person and run id: one
 	// more than agents.dispatch.max_runs, or a second of the same run, is refused.
 	liveMu  sync.Mutex
