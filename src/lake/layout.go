@@ -148,7 +148,7 @@ func (l *Lake) readMarker() error {
 		}
 		b, err = json.Marshal(marker{LakeID: id.String(), Format: Format})
 		if err == nil {
-			err = atomicfile.WriteIn(l.root, markerFile, append(b, '\n'))
+			err = atomicfile.WriteInShared(l.root, markerFile, append(b, '\n'))
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {

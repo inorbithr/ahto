@@ -65,6 +65,9 @@ Wants=network-online.target
 User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
+# New lake files come out group-readable (0640, dirs 0750): ahto-bundle.service reads the
+# lake as ahto-publish through the ahto group.
+UMask=0027
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml serve
 Restart=always
 RestartSec=2
@@ -92,6 +95,7 @@ Type=oneshot
 User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
+UMask=0027
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error security sync
 MemoryMax=3G
 CPUWeight=20
@@ -164,6 +168,9 @@ EOF
 id ahto-publish >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto-publish --create-home --shell /usr/sbin/nologin --groups ahto ahto-publish
 install -d -o ahto-publish -g ahto-publish -m 700 /var/lib/ahto-publish
 chmod g+rx /var/lib/ahto
+# Lake files written before UMask=0027 (and before the lake wrote 0640) may be owner-only:
+# open the lake, and only the lake, to the group once, before the timer is enabled. Idempotent.
+[[ -d /var/lib/ahto/lake ]] && chmod -R g+rX /var/lib/ahto/lake
 cat >/etc/systemd/system/ahto-bundle.service <<'EOF'
 [Unit]
 Description=ahto language bundles to S3-compatible storage

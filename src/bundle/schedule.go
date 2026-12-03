@@ -27,7 +27,7 @@ type State struct {
 }
 
 // TipsOf names the tips the lake holds complete history for: a digest of every live
-// repository's complete tips. It changes when a crawl moved a tip, and not otherwise.
+// repository's complete tips, or "" when there are none. It changes when a crawl moved a tip, and not otherwise.
 func TipsOf(lm lake.Manifest) string {
 	var all []string
 	for id, r := range lm.Repos {
@@ -38,6 +38,9 @@ func TipsOf(lm lake.Manifest) string {
 			all = append(all, id+"@"+t)
 		}
 	}
+	if len(all) == 0 {
+		return ""
+	}
 	slices.Sort(all)
 	return digest.Hex(digest.Full, []byte(fmt.Sprint(all)))
 }
@@ -46,6 +49,8 @@ func TipsOf(lm lake.Manifest) string {
 // lake with no tips yet is never due; a first publish (no state) is due at once.
 func (s State) Due(tips string, now time.Time, minInterval time.Duration) (bool, string) {
 	switch {
+	case tips == "":
+		return false, "the lake holds no complete tips yet"
 	case s.Tips == "":
 		return true, ""
 	case s.Tips == tips:
@@ -83,10 +88,40 @@ func (s State) Save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, derr := os.Open(filepath.Dir(path)); derr == nil { // best effort: the rename's own durability
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+// Add returns ids with id appended last. An id already listed moves to the end instead of
+// repeating, so a reused --id can never make Prune delete the newest bundle's manifest.
+func (s State) Add(id string) []string {
+	ids := make([]string, 0, len(s.IDs)+1)
+	for _, x := range s.IDs {
+		if x != id {
+			ids = append(ids, x)
+		}
+	}
+	return append(ids, id)
 }
 
 // Prune deletes the manifest and signature of the oldest ids until keep remain, and

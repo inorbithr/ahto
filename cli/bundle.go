@@ -166,7 +166,7 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if _, err = p.Publish(ctx, m); err != nil || statePath == "" {
 		return err
 	}
-	state = bundle.State{Tips: bundle.TipsOf(l.Current()), PublishedAt: time.Now().UTC(), IDs: append(state.IDs, id)}
+	state = bundle.State{Tips: bundle.TipsOf(l.Current()), PublishedAt: time.Now().UTC(), IDs: state.Add(id)}
 	if err := state.Save(statePath); err != nil {
 		return err
 	}

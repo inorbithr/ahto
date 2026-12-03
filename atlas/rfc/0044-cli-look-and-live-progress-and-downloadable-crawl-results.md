@@ -590,3 +590,18 @@ prune against a fake bucket, and a CLI run through crawl, publish, skip, skip to
 publish and prune. Not proven live: the owner's bucket and key do not exist, and the demo
 holds one lake, so the per-language lake directories in `AHTO_PUBLISH_BUNDLES` must exist
 first.
+
+2026-12-03, demo timer review fixes (#546): the review found the group read of the lake was
+not real. The lake's folders were 0750 but every file went through `atomicfile.Create`, which
+is 0600, so the `ahto-publish` user could not read a parquet file, a manifest or a seen
+index. Decision: `atomicfile.CreateShared` and `WriteInShared` (0640 less the umask) for the
+lake's own files (parquet writer, manifests, `current`, marker, seen indexes); the lock file
+and every other durable file (keys, sessions, caches) stay 0600. `UMask=0027` on `ahto.service`
+and `ahto-advisories.service` covers files DuckDB's COPY writes, and `demo-server.sh` runs
+`chmod -R g+rX` on `/var/lib/ahto/lake` only (not the identity files beside it) once before the
+timer is enabled. Proven by `TestLakeIsGroupReadable` (a crawl under umask 027: every folder
+group-enterable, every file but the lock group-readable) and `TestSharedModeIsGroupReadable`.
+Also: an empty lake is never due (`TipsOf` returns "" and `Due` refuses it), `State.Add`
+moves a reused id to the end so `Prune` cannot delete the newest bundle, and `State.Save`
+syncs the temporary file and the folder before and after the rename. A failed-unit alert for
+`ahto-bundle.service` is a follow-up issue, not built.

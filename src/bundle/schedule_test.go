@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -29,6 +30,8 @@ func TestTipsOfAndDue(t *testing.T) {
 		tips string
 		want bool
 	}{
+		{"empty lake, no state", State{}, TipsOf(lake.Manifest{}), false},
+		{"empty lake, with state", st, "", false},
 		{"first publish", State{}, TipsOf(a), true},
 		{"tip unchanged", st, TipsOf(a), false},
 		{"moved and old enough", st, TipsOf(c), true},
@@ -89,5 +92,18 @@ func TestPruneKeepsLastN(t *testing.T) {
 	}
 	if left, _ := r.publisher().Prune(ctx, []string{"r3"}, 3); len(left) != 1 {
 		t.Error("nothing to prune under keep")
+	}
+}
+
+func TestStateAddDedupes(t *testing.T) {
+	s := State{IDs: []string{"a", "b", "c"}}
+	if got := fmt.Sprint(s.Add("b")); got != "[a c b]" {
+		t.Errorf("Add(b) = %s, want [a c b]", got)
+	}
+	if got := fmt.Sprint(s.Add("d")); got != "[a b c d]" {
+		t.Errorf("Add(d) = %s, want [a b c d]", got)
+	}
+	if len(s.IDs) != 3 {
+		t.Errorf("Add changed the receiver: %v", s.IDs)
 	}
 }
