@@ -74,8 +74,9 @@ func TestLakeSettings(t *testing.T) {
 		s.Limits.QueryTime != 10*time.Second || s.Limits.QueryRunning != 4 || s.Limits.QueryWait != 2*time.Second || s.Limits.SlowCall != 250*time.Millisecond || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
 		t.Errorf("defaults = %+v", s)
 	}
-	t.Setenv("XDG_DATA_HOME", "/data")
-	if d := DefaultDir(); d != filepath.Join("/data", "ahto", "lake") {
+	data := t.TempDir() // absolute on every OS; "/data" is not absolute on Windows
+	t.Setenv("XDG_DATA_HOME", data)
+	if d := DefaultDir(); d != filepath.Join(data, "ahto", "lake") {
 		t.Errorf("DefaultDir with XDG_DATA_HOME = %q", d)
 	}
 	bad := s
