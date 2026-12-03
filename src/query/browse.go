@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
@@ -98,6 +99,26 @@ type Repo struct {
 	heads    *lrucache.Cache[git.OID]
 	trees    *lrucache.Cache[string]
 	hasFiles *lrucache.Cache[bool]
+
+	// hf is the files of the default branch head's root tree, once IndexHeads read them.
+	hf atomic.Pointer[headFiles]
+}
+
+// headFiles is every path under one root tree that is not a tree, from tree_files, and
+// every directory that holds one. It never changes once built.
+type headFiles struct {
+	tree  string
+	files map[string]Entry
+	dirs  map[string]struct{}
+}
+
+// has reports whether path is a file or a directory of the tree.
+func (h *headFiles) has(path string) bool {
+	if _, ok := h.files[path]; ok {
+		return true
+	}
+	_, ok := h.dirs[path]
+	return ok
 }
 
 // chain is a first-parent chain held in the engine's fp_chain table: oids[0] is its head
@@ -311,8 +332,10 @@ func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) 
 	if err != nil || path == "" {
 		return nil, err
 	}
-	// at is each tree reached so far and the repositories that reach it.
+	// at is each tree reached so far and the repositories that reach it; indexed is the
+	// repositories IndexHeads answers for, with no query.
 	at := map[string][]string{}
+	var indexed []string
 	endHeads := perf.Span(ctx, "holders.heads")
 	if err := e.ResolveHeads(ctx, repos); err != nil {
 		return nil, err
@@ -324,6 +347,12 @@ func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) 
 		}
 		tree, err := r.commitTree(ctx, head)
 		if err != nil {
+			continue
+		}
+		if hf := r.hf.Load(); hf != nil && hf.tree == tree {
+			if hf.has(path) {
+				indexed = append(indexed, r.Row.RepoID)
+			}
 			continue
 		}
 		at[tree] = append(at[tree], r.Row.RepoID)
@@ -357,7 +386,7 @@ WHERE e.name = ?`, trees, part)
 		}
 		at = next
 	}
-	var out []string
+	out := indexed
 	for _, ids := range at {
 		out = append(out, ids...)
 	}
@@ -365,9 +394,91 @@ WHERE e.name = ?`, trees, part)
 	return slices.Compact(out), ctx.Err()
 }
 
-// KeepFrom takes old's default branch, heads and commit trees when old is the same
-// repository at the same snapshot, as on a new manifest of a sync that found nothing new:
-// all three are fixed by the snapshot, and reading them again on a fresh engine costs
+// IndexHeads reads, in one query, the files of the default branch head's root tree of
+// every repository in repos that ResolveHeads resolved, from tree_files, and keeps them on
+// each: HoldersOfPath then answers those repositories with no query, and FileTimed takes
+// the entry of a file at the head from them instead of walking the tree, one query per part
+// of the path. A first read with a path and no repository on a local lake spent 61 to
+// 92 ms in the walk and about 45 ms more in the walk again and the entry (#644,
+// 2026-12-03). A root tree_files does not have is left to the walk.
+func (e *Engine) IndexHeads(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "heads.index")()
+	byTree := map[string][]*Repo{}
+	var trees []string
+	for _, r := range repos {
+		// The tree of the head commit, as HoldersOfPath finds it: Head may have kept only
+		// the commit; after ResolveHeads the tree is kept too and costs no query.
+		c, ok := r.heads.Get("commit")
+		if !ok || r.hf.Load() != nil {
+			continue
+		}
+		t, err := r.commitTree(ctx, c)
+		if err != nil {
+			continue // a read of the head says why
+		}
+		if _, ok := byTree[t]; !ok {
+			trees = append(trees, t)
+		}
+		byTree[t] = append(byTree[t], r)
+	}
+	if len(trees) == 0 {
+		return nil
+	}
+	res, err := e.SQL(ctx, `SELECT tree_oid, path, kind, mode, oid FROM tree_files
+WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL`, trees)
+	if err != nil {
+		return err
+	}
+	idx := map[string]*headFiles{}
+	for _, row := range res.Rows {
+		t, path := row[0].(string), row[1].(string)
+		h := idx[t]
+		if h == nil {
+			h = &headFiles{tree: t, files: map[string]Entry{}, dirs: map[string]struct{}{}}
+			idx[t] = h
+		}
+		name := path
+		if i := strings.LastIndexByte(path, '/'); i >= 0 {
+			name = path[i+1:]
+		}
+		h.files[path] = Entry{Name: name, Path: path, Kind: row[2].(string), Mode: row[3].(string), OID: row[4].(string)}
+		for d := path; ; {
+			i := strings.LastIndexByte(d, '/')
+			if i < 0 {
+				break
+			}
+			d = d[:i]
+			if _, ok := h.dirs[d]; ok {
+				break
+			}
+			h.dirs[d] = struct{}{}
+		}
+	}
+	for t, h := range idx {
+		for _, r := range byTree[t] {
+			r.hf.Store(h)
+		}
+	}
+	return ctx.Err()
+}
+
+// headEntry is the entry of the file at path when commit is the default branch head and
+// IndexHeads has its files.
+func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
+	hf := r.hf.Load()
+	if hf == nil {
+		return Entry{}, false
+	}
+	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+		return Entry{}, false
+	}
+	e, ok := hf.files[path]
+	return e, ok
+}
+
+// KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
+// old is the same repository at the same snapshot, as on a new manifest of a sync that
+// found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs
 // about five queries of 10 to 25 ms each (#644). hasFiles is not taken: tree_files can
 // gain a root tree after the snapshot.
 func (r *Repo) KeepFrom(old *Repo) {
@@ -375,6 +486,15 @@ func (r *Repo) KeepFrom(old *Repo) {
 		return
 	}
 	r.heads, r.trees = old.heads, old.trees
+	r.hf.Store(old.hf.Load())
+	old.mmMu.Lock()
+	mm, mmRead, ak, akRead := old.mm, old.mmRead, old.ak, old.akRead
+	old.mmMu.Unlock()
+	r.mmMu.Lock()
+	if !r.mmRead {
+		r.mm, r.mmRead, r.ak, r.akRead = mm, mmRead, ak, akRead
+	}
+	r.mmMu.Unlock()
 	old.branchMu.Lock()
 	b := old.branch
 	old.branchMu.Unlock()
@@ -911,7 +1031,10 @@ func (r *Repo) WarmChain(ctx context.Context) error {
 		return err
 	}
 	release()
-	return nil
+	// The .mailmap and the authors it maps, which the counts of a file's entry read first:
+	// about 20 ms of a first read (#644).
+	_, err = r.authorKey(ctx, "")
+	return err
 }
 
 func (r *Repo) releaser(c *chain) func() {
@@ -1151,19 +1274,26 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 	if i := strings.LastIndexByte(path, '/'); i >= 0 {
 		dir, name = path[:i], path[i+1:]
 	}
-	o, err := r.Lookup(ctx, commit, dir)
-	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
+	es, err := r.indexedEntry(ctx, commit, dir, path)
 	if err != nil {
 		return FileInfo{}, err
 	}
-	if o.Kind != "tree" {
-		return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
+	if es == nil {
+		endLookup := perf.Span(ctx, "file.lookup")
+		o, err := r.Lookup(ctx, commit, dir)
+		endLookup()
+		ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
+		if err != nil {
+			return FileInfo{}, err
+		}
+		if o.Kind != "tree" {
+			return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
+		}
+		if es, err = r.entries(ctx, commit, o, name); err != nil {
+			return FileInfo{}, err
+		}
 	}
-	es, err := r.entries(ctx, commit, o, name)
 	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Entries })
-	if err != nil {
-		return FileInfo{}, err
-	}
 	if len(es) == 0 {
 		return FileInfo{}, notFound("%s is not in the tree of %s", path, commit)
 	}
@@ -1221,6 +1351,35 @@ WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
 		info.CoChanges = append(info.CoChanges, CoChange{Path: row[0].(string), Commits: row[1].(int64)})
 	}
 	return info, nil
+}
+
+// indexedEntry is the entry at path, in directory dir, of commit, as entries answers it,
+// when commit is the default branch head and IndexHeads has the path: the entry is taken
+// from the head's files and only the counts are read. It is nil otherwise, and for a blob
+// path_changes has no facts for, which entries reads from the tree.
+func (r *Repo) indexedEntry(ctx context.Context, commit git.OID, dir, path string) ([]Entry, error) {
+	if !r.e.derived {
+		return nil, nil
+	}
+	e, ok := r.headEntry(commit, path)
+	if !ok {
+		return nil, nil
+	}
+	prefix := ""
+	if dir != "" {
+		prefix = dir + "/"
+	}
+	out := []Entry{e}
+	endStats := perf.Span(ctx, "entries.stats")
+	err := r.stats(ctx, commit, prefix, e.Name, out)
+	endStats()
+	if err != nil {
+		return nil, err
+	}
+	if blobKind(out[0].Kind) && out[0].Size == nil {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // entries lists the tree dir (o, at path o.Path) of commit, or only its entry only when

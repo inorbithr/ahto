@@ -1185,14 +1185,60 @@ origin/main at 16aac06 on the same lake.
 Left: the walk is now the largest part, one `tree_entries` query per part of the path at
 15 to 25 ms each, then `entries.tree` (about 18 ms) and `path_changes` (15 to 27 ms).
 
+### A head file index (#644, 2026-12-03)
+
+Asked: after the schema-grouped reads and the warmed chain, bring the first read with a
+path and no repository under 100 ms.
+
+Found: after the warm-up, the walk was the largest part: `HoldersOfPath` ran one
+`tree_entries` query per part of the path in every repository (15 to 25 ms each, 57 to
+98 ms for a path of 3 or 4 parts), and `FileTimed` then looked up the same entry again
+(`file.lookup`, `entries.tree`, about 18 ms). The head trees do not change between syncs,
+and `tree_files` already holds every path under a root tree.
+
+Decided and built:
+
+- `Engine.IndexHeads` reads, in one `tree_files` query, every path that is not a tree under
+  the default branch head's root tree of each repository, with its kind, mode and object
+  id, and keeps them on the repository with every directory that holds one. Repositories
+  that share a head tree share one index. The head tree comes from the head commit through
+  `commitTree`, since `Repo.Head` may have kept only the commit.
+- The gateway's background warm-up builds it right after `ResolveHeads`; an error is
+  logged and leaves the walk in place. `KeepFrom` carries it to the next state when the
+  repository and its snapshot are the same.
+- `HoldersOfPath` answers an indexed repository from the index with no query; a repository
+  whose head moved or that has no index still walks.
+- `FileTimed` takes the entry of a file at the indexed head from the index and runs only
+  the stats; anything else (another commit, a path the index lacks) falls back to the walk.
+
+Proof: `TestFirstReadLake` with `AHTO_FIRSTREAD_WARM=1`, three runs on the same lake and
+machine, same day. Before is the warmed column of the section above.
+
+| Read, fresh state | Before, warmed | Head index, warmed | Walk | Same process, first read | Named, fresh |
+|---|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs` | 200 to 276 ms | 42 to 43 ms | 0 parts | 40 to 49 ms | 43 to 49 ms |
+| golang/go `src/strings/builder.go` | 148 to 166 ms | 37 to 42 ms | 0 parts | 32 to 41 ms | 38 to 63 ms |
+| `README.md`, in 10 repositories | 42 to 49 ms | 0.04 to 0.06 ms | 0 parts | 0.04 to 0.05 ms | 35 to 41 ms |
+| a missing path | 15 to 27 ms | 0.05 to 0.06 ms | 0 parts | 0.02 ms | - |
+
+The warm-up waited 1.4 to 2.6 s per fresh state, as before. `README.md` answers the
+ambiguous-path error and the missing path the not-found error, both from the index.
+`TestGetFileRangeRepoFromCommit` checks the holders from the index (a directory, a file,
+a missing path, a path under a file), that a read at an indexed head runs no
+`holders.part`, `file.lookup` or `entries.tree`, and that its answer equals the walked one.
+`go test ./src/query/... ./src/source/...` and `golangci-lint` pass.
+
+Left: what remains of a file read is `entries.stats` (`path_changes`, 14 to 31 ms) and the
+blob read.
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
   above.
 - `commits_of` with a commit id, and `exported_api` and `source_find_files` with no
   repository.
-- The first read with a path and no repository after the warm-up: 148 to 276 ms, most of
-  it the walk, one `tree_entries` query per part of the path (#644).
+- The first read of a file after the warm-up: 37 to 43 ms, most of it the `path_changes`
+  query behind the file's stats (#644).
 
 ## Not done
 

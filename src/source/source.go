@@ -406,8 +406,9 @@ func (s *Server) warmHeads(st *state) {
 		case <-ctx.Done():
 		}
 	}()
-	// The heads, commit graphs and default branch chains first: a read with no repository
-	// needs them all (#644), and together they cost less than head_reach.
+	// The heads, the files of each head, commit graphs and default branch chains first: a
+	// read with no repository needs them all (#644), and together they cost less than
+	// head_reach.
 	start := time.Now()
 	repos := make([]*query.Repo, 0, len(st.repos))
 	for _, r := range st.repos {
@@ -415,6 +416,9 @@ func (s *Server) warmHeads(st *state) {
 	}
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
+	}
+	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	for _, r := range repos {
 		if ctx.Err() != nil {
