@@ -1,4 +1,4 @@
-sym 0 type Multiplier in=- exported sig=(n) doc=Multiplier multiplies two signals.
+sym 0 type Multiplier in=- exported sig=(n) lines=6..7 doc=Multiplier multiplies two signals.
 sym 1 field a in=Multiplier exported sig=-
 sym 2 field b in=Multiplier exported sig=-
 sym 3 field c in=Multiplier exported sig=-

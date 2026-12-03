@@ -111,13 +111,15 @@ func (g *Group) Checkpoint(key crypto.Signer, timeout time.Duration) error {
 	return err
 }
 
-// CommitCheckpoint commits raw, a checkpoint entry the CA signed on another machine from
-// LogV2.CheckpointUnsigned (p2p.SignCheckpoint), through the group, on the leader: the key
-// never reaches this node. Any other kind of entry is refused. p2p.ErrFork or p2p.ErrGap
-// means another entry took its index and a new draft is needed.
-func (g *Group) CommitCheckpoint(raw []byte, timeout time.Duration) error {
-	if e, err := p2p.ParseV2(raw); err != nil || e.Kind != p2p.KindCheckpoint {
-		return fmt.Errorf("%w: not a checkpoint entry", p2p.ErrBadEntry)
+// CommitSigned commits raw, an entry a key kept off this node signed on another machine from
+// LogV2.Unsigned (p2p.SignOffline), through the group, on the leader:
+// the key never reaches this node. It takes only the kinds the caller lists, a checkpoint
+// for the checkpoint command, a delegation or a rekey proof for the rekey command; any other
+// kind is refused. p2p.ErrFork or p2p.ErrGap means another entry took its index and a new
+// draft is needed.
+func (g *Group) CommitSigned(raw []byte, timeout time.Duration, kinds ...byte) error {
+	if e, err := p2p.ParseV2(raw); err != nil || !slices.Contains(kinds, e.Kind) {
+		return fmt.Errorf("%w: not an entry of a kind this call takes", p2p.ErrBadEntry)
 	}
 	return g.commit(raw, timeout)
 }
@@ -292,12 +294,8 @@ func (g *Group) Close() (err error) {
 // Add signs d with key as the next entry of the log and commits it through the group, on
 // the leader. It answers the committed entry, or its refusal, or p2p.ErrFork (p2p.ErrGap
 // for a log ahead of the group) when another entry committed at its index first and d must
-// be signed again. A time past now and p2p.WallSkew is refused: the log takes no
-// entry dated before the last, so one dated ahead would hold back every entry after it.
+// be signed again. Every commit path refuses a time past now and p2p.WallSkew (commit), the only way an entry reaches the group's log.
 func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error) {
-	if d.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
-		return nil, fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, d.Time, p2p.WallSkew)
-	}
 	raw, err := g.log.Seal(key, d)
 	if err != nil {
 		return nil, err
@@ -308,12 +306,23 @@ func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]by
 	return raw, nil
 }
 
-// commit applies the sealed entry raw through the group and answers its refusal.
+// commit applies the sealed entry raw through the group and answers its refusal. It is the
+// one place every path (Add, CommitSigned, the founding log) passes, so it holds the wall
+// clock bound: a time past now and p2p.WallSkew is refused, because the log takes no entry
+// dated before the last, and one dated ahead would hold back every entry after it and let
+// a leaked CA run a guardian's open rekey out of time.
 func (g *Group) commit(raw []byte, timeout time.Duration) error {
+	e, err := p2p.ParseV2(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %w", p2p.ErrBadEntry, err)
+	}
+	if e.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
+		return fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, e.Time, p2p.WallSkew)
+	}
 	f := g.Apply(raw, timeout)
 	if err := f.Error(); err != nil {
 		return err
 	}
-	err, _ := f.Response().(error)
+	err, _ = f.Response().(error)
 	return err
 }

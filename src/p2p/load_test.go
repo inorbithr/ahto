@@ -93,7 +93,7 @@ func TestLoadKeyChecked(t *testing.T) {
 	raws := loadFrames(t, f)
 	who := []byte{0, 0, 0, 'p'}
 	for name, key := range map[string][]byte{"small order": weakKeys(t)["identity"], "real": ed25519.NewKeyFromSeed(hashOf([]byte("x"))).Public().(ed25519.PublicKey)} {
-		d := Draft{Kind: KindCredential, Time: uint64(time.Now().Unix()), F: [][]byte{who, append([]byte{KeyEd25519}, key...), nil, nil}}
+		d := Draft{Kind: KindCredential, Time: uint64(time.Now().Unix()), F: [][]byte{who, TagEd25519(key), nil, nil}}
 		raw, err := newDomainV2("acme").seal(f.ca, good.Len(), good.Head(), d)
 		if err != nil {
 			t.Fatal(err)

@@ -229,7 +229,19 @@ func (s *Service) current(ctx context.Context) (*session, bool) {
 		return nil, false
 	}
 	idle, life := s.limits()
-	return s.sessions.get(id, s.now(), idle, life)
+	return s.session(id, idle, life)
+}
+
+// session is the live session id names, or nil. A session opened at or before the time the
+// log replaced its CA is void: the rekey is the answer to a leaked key, and a session may
+// have been opened with one. It is ended, so it cannot come back.
+func (s *Service) session(id [32]byte, idle, life time.Duration) (*session, bool) {
+	cur, stale := s.sessions.get(id, s.now(), idle, life)
+	if rt := int64(s.log.Snapshot().Rotation().Time); cur != nil && rt != 0 && cur.created <= rt {
+		_, _ = s.sessions.end(cur.id)
+		return nil, false
+	}
+	return cur, stale
 }
 
 // parseID is a session id from its hex.
