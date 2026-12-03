@@ -169,14 +169,15 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 		return pk, nil
 	}
 	b := &h.g.broker
-	var client string
-	ctx := h.g.ctx
-	if vc, ok := cl.Net.Conn.(visitConn); ok {
-		client = vc.client
-		if vc.caller != nil {
-			ctx = WithCaller(ctx, vc.caller)
-		}
+	// A connection without the caller of its upgrade request would run its calls with no
+	// caller, which the write gate lets pass, so such a publish is dropped. Every
+	// connection the handler accepts is a visitConn with a caller (the guard sets it).
+	vc, ok := cl.Net.Conn.(visitConn)
+	if !ok || vc.caller == nil {
+		return pk, packets.ErrRejectPacket
 	}
+	client := vc.client
+	ctx := WithCaller(h.g.ctx, vc.caller)
 	call := mqttCall{
 		g:           h.g,
 		ctx:         ctx,

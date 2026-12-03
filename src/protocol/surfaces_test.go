@@ -487,6 +487,21 @@ func TestMQTTWriteGate(t *testing.T) {
 	}
 }
 
+// A connection that is not the handler's own (no caller of an upgrade request) is refused
+// a publish, never run with no caller.
+func TestMQTTPublishFailsClosed(t *testing.T) {
+	g, _ := serveWith(t, Settings{WriteToken: "tok"}, Options{Local: []Local{echo(t, "echo")}})
+	h := &mqttHook{g: g}
+	pk := packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: MQTTTopic + "echo.Say", Payload: []byte(`{"text":"x"}`)}
+	for name, conn := range map[string]net.Conn{"plain": &net.TCPConn{}, "no caller": visitConn{}} {
+		cl := &mqtt.Client{}
+		cl.Net.Conn = conn
+		if _, err := h.OnPublish(cl, pk); !errors.Is(err, packets.ErrRejectPacket) {
+			t.Errorf("%s: err = %v, want ErrRejectPacket", name, err)
+		}
+	}
+}
+
 func TestMQTTStreamLimit(t *testing.T) {
 	_, url := serve(t, Settings{Streams: Streams{MaxItems: 2}})
 	write, read := mqttClient(t, url, "limit")
