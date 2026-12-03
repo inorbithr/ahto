@@ -1168,7 +1168,7 @@ type hiddenItem struct {
 // by its whole path in the file (self:: and crate:: lead nothing) and the item. A use of
 // other::imp::Foo does not name this imp. A member (a method or field) follows its type.
 // pub(crate) use does not count. A pub use in another file, of a module in another file,
-// is read when the tables are joined (rustReexportsSQL in src/source).
+// is read when the tables are joined (rustHiddenSQL in src/query/rustmod.go).
 func (t *tsx) rustReexport() {
 	if len(t.hiddenPub) == 0 || len(t.pubUse) == 0 {
 		return
