@@ -662,6 +662,37 @@ The Python, Rust and TypeScript SDKs pick up `oldest_first` with the next
 folder is not named like it, a crate without `src/`. The crawl times are from different
 runs and caches; they do not compare the two builds.
 
+## A cached answer outlived a parse (2026-12-03)
+
+### Asked
+
+After the Rust callers fix, the gateway still answered no caller for `explain_symbol
+consume_budget` on tokio.
+
+### Found
+
+The answer was the cached one from before the re-parse: `cached: true`, 0 ms. A built-in's
+cache key has the full commit id but nothing that moves when a parse or a read model
+rewrites that commit's rows. 17 lake built-ins were affected, `explain_symbol`,
+`explain_change`, `impact`, `relevant_tests` and `symbol_history` among them.
+
+### Decided and built
+
+ADR 0052: every lake built-in's Version is the lake snapshot, joined with what else it reads.
+Set once in `Server.lake`.
+
+### Proof
+
+Test `TestAnswerVersionMovesWithTheLake` crawls a fixture without parsing, asks
+`explain_symbol Open` (no definition), parses, and checks the definition is answered and
+every Pure built-in's Version moved. Old code: 17 failures. Now: passes in 1.5 s. The
+source and function tests that touch the built-ins pass in 17 s.
+
+### Not done
+
+`ahto sync` skips the parse when the refs did not move, so a parser version bump still
+needs one `ahto parse`.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

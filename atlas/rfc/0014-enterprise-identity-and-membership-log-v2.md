@@ -3669,6 +3669,40 @@ Second half (RPC, CLI, session void), same issue:
   went from 200 to 401 "sign in first"; the old admin key was refused a write; after
   `--redelegate` a new admin session and write worked. Open files under the user data
   directory: 0.
+- Live run, three nodes (2026-12-03; issue 539; `mise run rekey:live`, `scripts/rekey-live.sh`):
+  three real gateways on loopback formed one authority group (voters a, b and c, each with its
+  own home and data dirs). A 3 of 4 guardian set was made, an admin on node a wrote an invite
+  (nodes b and c showed it), node a opened the rekey, the three guardians signed with no
+  session, node c was killed while the rekey was open, and `--prove` changed the CA (rekeyed at
+  entry 20). Result: on nodes a, b and c the same CA at the same entry 20 and 23 entries; the
+  old sessions on a, b and c all got 401; node a's old admin key signed in but its write was
+  refused with a 400 ("the membership log refused the entry"), and on node b, which does not
+  lead the log, the same write was a 503 ("this node may not lead it"; node c is down at that
+  point by design, so it is not asked); after `--redelegate` the admin wrote
+  again and node b and, after its restart, node c held the same two invites; node c came back
+  from the stopped state to the same CA and entry. A guardian-signed entry dated ten minutes
+  ahead was refused with a 400 on nodes a, b and c ("time ... is past now and 5m0s") and left each log
+  as it was. After stopping the nodes, no listener on the test ports remained and the work
+  dir (a `mktemp -d` dir; `REKEY_KEEP=1` keeps it and the nodes) was gone. The status and
+  message checks were made exact after a review; a wrong expected status fails the run at that
+  check (shown on 2026-12-03 by expecting 401 for the 400 and getting FAIL). Not proven live: the passkey path and a node on another machine
+  (all three share one clock, so a clock skew between nodes is only covered by unit tests).
+  The `AdmitWorkload` REST method answers 501 on this build (issue 564), so the admin write in
+  the run is an invite. The sign-in on nodes b and c needs a small signer
+  (`scripts/rekey-live`), because `ahto ui` signs only for its own gateway; it now calls the
+  new `identity.SignInHTTP` (the HTTP form of `identity.SignIn`) and `p2p.LoadEd25519`, which
+  `nodeKey` in `cli/ui.go` and `guardian sign` use as well. `ownerSession` and `mintCode` keep
+  the one-time-code route. `guardian list -o json` drops the request payload (issue 565).
+  After a second review (2026-12-03): a `REKEY_WORK` dir must be new or empty and the script
+  never removes it (only the `mktemp -d` dir is removed; a refusal on a non-empty scratch dir
+  left its file in place). `caHolder` now uses `p2p.LoadEd25519` and `p2p.FormatCA`, the same
+  check as `p2p.PublicCA` without the second key derivation. `cli`'s `callProto` and
+  `identity.postJSON` are one `identity.CallJSON` (1 MiB limit, session cookie, a typed
+  `*identity.StatusError` that `cli` reads with `errors.As`), with a unit test; `cli` keeps a
+  three-line `callProto` only to add the "is `ahto serve` running?" hint to a refused
+  connection. The windows build of `./cli` already fails on main inside the duckdb bindings
+  (`undefined: IdxT`), so only src/identity, src/p2p and scripts/rekey-live were built for
+  windows and linux.
 
 - Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; a first run of 30 on this branch had one failure that no later run reproduced. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
 - Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and

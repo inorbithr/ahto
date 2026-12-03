@@ -3,9 +3,13 @@ package identity
 import (
 	"context"
 	"crypto"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -13,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -148,5 +153,87 @@ func TestSignInRelay(t *testing.T) {
 	}
 	if dev.signed != 1 || rewritten.session != "" || status.Code(rewritten.err) != codes.Unauthenticated {
 		t.Errorf("B took a signature over A's id: %d signatures, session %q, %v", dev.signed, rewritten.session, rewritten.err)
+	}
+}
+
+// SignInHTTP signs in over the HTTP routes: it reads the session from the cookie, and a
+// challenge for another network or peer is refused before the key signs anything.
+func TestSignInHTTP(t *testing.T) {
+	nonce := []byte("0123456789abcdef0123456789abcdef")
+	var verified *identityv1.VerifySignInRequest
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/identity/signin/challenge", func(w http.ResponseWriter, _ *http.Request) {
+		b, _ := protojson.Marshal(&identityv1.CreateSignInChallengeResponse{Nonce: nonce, NetworkFingerprint: "fp", Audience: testSelf})
+		_, _ = w.Write(b)
+	})
+	mux.HandleFunc("/v1/identity/signin", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		verified = &identityv1.VerifySignInRequest{}
+		if err := protojson.Unmarshal(b, verified); err != nil {
+			http.Error(w, `{"message":"bad"}`, http.StatusBadRequest)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: protocol.SessionCookie, Value: "secret"})
+		_, _ = w.Write([]byte("{}"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	_, priv, _ := ed25519.GenerateKey(nil)
+	dev := &countingSigner{Signer: priv}
+	ctx := context.Background()
+
+	if _, err := SignInHTTP(ctx, srv.URL, dev, "other", testSelf); !errors.Is(err, ErrOtherNetwork) || dev.signed != 0 {
+		t.Errorf("another network: %v, %d signatures", err, dev.signed)
+	}
+	if _, err := SignInHTTP(ctx, srv.URL, dev, "fp", testOther); !errors.Is(err, ErrOtherPeer) || dev.signed != 0 {
+		t.Errorf("another peer: %v, %d signatures", err, dev.signed)
+	}
+	sess, err := SignInHTTP(ctx, srv.URL, dev, "fp", testSelf)
+	if err != nil || sess != "secret" || verified.GetKey() == nil || dev.signed != 1 {
+		t.Fatalf("sign in: %q %v, %d signatures", sess, err, dev.signed)
+	}
+	if _, err := SignInHTTP(ctx, srv.URL+"/nowhere", dev, "", testSelf); err == nil {
+		t.Error("a refusing gateway signed in")
+	}
+}
+
+func TestCallJSON(t *testing.T) {
+	var gotMethod, gotHeader, gotBody string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotMethod, gotHeader, gotBody = r.Method, r.Header.Get(protocol.SessionHeader), string(b)
+		http.SetCookie(w, &http.Cookie{Name: protocol.SessionCookie, Value: "secret"})
+		_, _ = w.Write([]byte("{}"))
+	})
+	mux.HandleFunc("/refused", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"no way"}`))
+	})
+	mux.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", http.StatusBadGateway) })
+	mux.HandleFunc("/huge", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"nonce":"` + strings.Repeat("A", 2<<20) + `"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx := context.Background()
+
+	in := &identityv1.CreateSignInChallengeRequest{}
+	sess, err := CallJSON(ctx, http.MethodPut, srv.URL+"/ok", "mine", in, &identityv1.CreateSignInChallengeResponse{})
+	if err != nil || sess != "secret" || gotMethod != http.MethodPut || gotHeader != "mine" || gotBody != "{}" {
+		t.Errorf("ok: %q %v, %s header %q body %q", sess, err, gotMethod, gotHeader, gotBody)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/ok", "", nil, &identityv1.CreateSignInChallengeResponse{}); err != nil || gotBody != "" || gotHeader != "" {
+		t.Errorf("no body, no session: %v, body %q header %q", err, gotBody, gotHeader)
+	}
+	se := (*StatusError)(nil)
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/refused", "", nil, &identityv1.CreateSignInChallengeResponse{}); !errors.As(err, &se) || se.Status != http.StatusForbidden || se.Message != "identity: no way" {
+		t.Errorf("refused: %v", err)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/plain", "", nil, &identityv1.CreateSignInChallengeResponse{}); !errors.As(err, &se) || se.Status != http.StatusBadGateway {
+		t.Errorf("plain refusal: %v", err)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/huge", "", nil, &identityv1.CreateSignInChallengeResponse{}); err == nil {
+		t.Error("an answer past 1 MiB was read whole")
 	}
 }

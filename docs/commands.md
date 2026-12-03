@@ -79,7 +79,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
 | `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
-| `bundle publish`, `bundle key` | upload the lake as content-addressed objects to S3-compatible storage (R2), then the signed manifest last; `--dry-run` prints the plan and sends nothing. Settings are `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION` (default `auto`) and `AHTO_PUBLISH_KEY_FILE`, read from the environment only |
+| `bundle publish`, `bundle key` | upload the lake as content-addressed objects to S3-compatible storage (R2), then the signed manifest last; files over 64 MiB go up as a multipart upload in parts of 64 MiB (more for a file that would need over 10,000 parts), each with its own sha256; a run that stopped resumes by part, skipping the parts the bucket already has; `--dry-run` prints the plan and sends nothing. Settings are `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION` (default `auto`) and `AHTO_PUBLISH_KEY_FILE`, read from the environment only |
 | `bench run`, `bench history` | the History bench: ask a coding agent questions about a repository's history with files and git, with ahto, or with both, and grade each answer against what git computes |
 | `sandbox host`, `sandbox stop` | the root sandbox host that runs a gateway's Firecracker sandboxes on Linux, and stopping it ([agents](agents.md#run-on-another-peer)) |
 
