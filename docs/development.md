@@ -56,10 +56,12 @@ Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linu
 on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
 binary reports the tag, and publishes a GitHub release with one `ahto-<os>-<arch>.tar.gz`
 archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), the raw `ahto-<os>-<arch>`
-binaries beside them for a transition, `SHA256SUMS` (all of them and `get.sh`), `get.sh` and a
+binaries beside them for a transition, `ahto-windows-amd64.zip` (`ahto.exe` inside; built on a
+Windows runner by `.github/workflows/windows.yml`, which also runs on pull requests that touch
+the Windows path), `SHA256SUMS` (all of them, `get.sh` and `get.ps1`), `get.sh`, `get.ps1` and a
 build provenance attestation per file. Asset names and the archive layout are one file,
-`scripts/assets.txt`; `build.sh` reads it, `get.sh` carries a copy and a test keeps both equal
-to `upgrade.Asset`.
+`scripts/assets.txt`; `build.sh` reads it, `get.sh` carries a copy, `get.ps1` names the Windows
+pair, and a test keeps them equal to `upgrade.Asset`.
 
 The Linux binaries are static: they build inside a pinned Alpine Go image with
 `AHTO_STATIC=1 scripts/build.sh` and link against musl, so one file runs on any Linux, old

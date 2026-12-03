@@ -201,5 +201,19 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   still two implementations; folding them
   means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
   done here.
-- **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
+- **Windows (issue #585, 2026-12-03).** Built natively on a `windows-2025` runner, not
+  cross-compiled: duckdb-go ships `libduckdb/windows-amd64` for MinGW-w64, the runner has MinGW
+  gcc, and `scripts/build.sh windows/amd64` runs under Git Bash, so no zig or mingw cross
+  toolchain is needed. Result `ahto-windows-amd64.zip` (`ahto.exe` inside) in `SHA256SUMS`, and
+  `scripts/get.ps1` (Windows PowerShell 5.1 and later) verifies the sum before `Expand-Archive`,
+  installs into `%LOCALAPPDATA%\ahto\bin` and adds it to the user PATH. The job is
+  `.github/workflows/windows.yml`, one definition that runs on pull requests and is called
+  from `release.yml` (`build-windows`), so the release job and the proof are the same steps. It
+  found three Windows faults the Unix builds could not: `mise exec` cannot run a script (use
+  `bash scripts/build.sh`), a folder cannot be fsynced (`atomicfile.SyncDir` does nothing on
+  Windows), and the lake needed a Windows file lock (`src/lake/lock_windows.go`, `LockFileEx`
+  on one byte far past the pid line, sharing the retry loop in `lock.go` with Unix).
+  Proof: the job's steps `version`, `doctor`, a crawl of the checkout and a `query sql`, the
+  lake and upgrade Go tests, `get.ps1` install and bad-sum refusal, `ahto upgrade`.
+- **Follow-ups.** Homebrew tap, a Windows MSI/winget, APT.
 

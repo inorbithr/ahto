@@ -23,6 +23,16 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
+On Windows, run PowerShell and use the installer from the release, which checks the zip
+against `SHA256SUMS` before it unpacks (Windows PowerShell 5.1 or PowerShell 7):
+
+```powershell
+irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
+```
+
+It installs `ahto.exe` into `%LOCALAPPDATA%\ahto\bin` and adds that folder to your user PATH;
+`scripts/get.ps1 -DryRun` shows the steps first.
+
 `ahto upgrade` later replaces the binary with the newest release. To register ahto with your
 coding agents in the same step, add `-s -- --setup` after `sh` (see
 [connect a coding agent](#connect-a-coding-agent)).
