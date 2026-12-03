@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,8 +38,9 @@ type fakeS3 struct {
 	puts    []string
 	failKey func(key string) bool
 	// token, when set, is the session token every request must carry and sign.
-	token string
-	seen  int
+	token  string
+	seen   int
+	tokens map[string]int
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +88,14 @@ func (f *fakeS3) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	auth := r.Header.Get("Authorization")
+	if t := r.Header.Get("X-Amz-Security-Token"); t != "" {
+		f.mu.Lock()
+		if f.tokens == nil {
+			f.tokens = map[string]int{}
+		}
+		f.tokens[t]++
+		f.mu.Unlock()
+	}
 	if f.token != "" {
 		if r.Header.Get("X-Amz-Security-Token") != f.token || !strings.Contains(auth, "x-amz-security-token") {
 			f.t.Errorf("%s %s lacks the signed session token", r.Method, r.URL.Path)
@@ -107,7 +118,7 @@ func (f *fakeS3) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	u := &url.URL{Host: r.Host, Path: r.URL.Path}
-	want := objstore.Authorization(objstore.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret, SessionToken: f.token}, "auto", "s3", r.Method, u, h, hash, ts)
+	want := objstore.Authorization(objstore.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret, SessionToken: r.Header.Get("X-Amz-Security-Token")}, "auto", "s3", r.Method, u, h, hash, ts)
 	return auth == want
 }
 
@@ -313,5 +324,36 @@ func TestPublishSignsSessionToken(t *testing.T) {
 	}
 	if _, ok := r.obj("crawls/latest.json"); !ok {
 		t.Error("latest.json was not written")
+	}
+}
+
+// The credentials expire mid-publish: the next request must be signed with fresh ones.
+func TestPublishRenewsExpiredCredentials(t *testing.T) {
+	r := newRig(t)
+	var issued atomic.Int32
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := issued.Add(1)
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"success":true,"result":{"accessKeyId":%q,"secretAccessKey":%q,"sessionToken":"tok%d"}}`, testAccess, testSecret, n)))
+	}))
+	defer cf.Close()
+	var ticks atomic.Int64
+	base := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	now := func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 10 * time.Minute) }
+	src := &objstore.TempSource{Now: now, Request: objstore.TempRequest{APIBase: cf.URL, APIToken: "t", AccountID: "a",
+		ParentAccessKeyID: "p", Bucket: "bkt", Prefixes: []string{"objects/", "crawls/"}, TTL: time.Hour}}
+	if err := src.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p := r.publisher()
+	p.Jobs = 1
+	p.Client.Now = now
+	p.Client.Source = src.Get
+	if _, err := p.Publish(context.Background(), r.m); err != nil {
+		t.Fatal(err)
+	}
+	r.fs.mu.Lock()
+	defer r.fs.mu.Unlock()
+	if issued.Load() < 2 || len(r.fs.tokens) < 2 {
+		t.Errorf("credentials issued %d times, the bucket saw tokens %v; want a fresh token after expiry", issued.Load(), r.fs.tokens)
 	}
 }

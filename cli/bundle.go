@@ -33,7 +33,7 @@ const (
 	envPublishKeyFile   = EnvPrefix + "PUBLISH_KEY_FILE"
 )
 
-// publishTempTTL is how long the temporary credentials live: long enough for one publish.
+// publishTempTTL is how long one set of temporary credentials lives; the source renews it.
 const publishTempTTL = time.Hour
 
 // BundleCommand is `ahto bundle`: publish a crawl as a signed, downloadable bundle
@@ -59,8 +59,8 @@ func BundleCommand() *ucli.Command {
 					"  " + envPublishSecretKey + "  secret access key (same)\n" +
 					"  " + envPublishRegion + "     default auto\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
-					"With the three R2 settings, publish asks Cloudflare for object-read-write credentials that last " +
-					"one hour and reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
+					"With the three R2 settings, publish asks Cloudflare for credentials that last " +
+					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
 					"--dry-run needs none of them.",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "prefix", Value: "crawls", Usage: "key prefix in the bucket"},
@@ -101,6 +101,29 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	return err
 }
 
+// publishSettings checks the environment of a real publish and says whether it uses R2
+// temporary credentials (any of the three R2 settings set) or the key pair. The error names
+// the missing variables and never a value.
+func publishSettings(getenv func(string) string) (temp bool, err error) {
+	temp = getenv(envPublishAPIToken) != "" || getenv(envPublishAccountID) != "" || getenv(envPublishParentKey) != ""
+	need := []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile}
+	if temp {
+		need = append(need, envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+	} else {
+		need = append(need, envPublishAccessKey, envPublishSecretKey)
+	}
+	var missing []string
+	for _, n := range need {
+		if getenv(n) == "" {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return temp, errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	}
+	return temp, nil
+}
+
 func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	out := cmd.Root().Writer
 	if out == nil {
@@ -134,21 +157,9 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		bundle.Describe(out, m, prefix, id)
 		return nil
 	}
-	temp := os.Getenv(envPublishAPIToken) != "" || os.Getenv(envPublishAccountID) != "" || os.Getenv(envPublishParentKey) != ""
-	need := []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile}
-	if temp {
-		need = append(need, envPublishAPIToken, envPublishAccountID, envPublishParentKey)
-	} else {
-		need = append(need, envPublishAccessKey, envPublishSecretKey)
-	}
-	var missing []string
-	for _, n := range need {
-		if os.Getenv(n) == "" {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	temp, err := publishSettings(os.Getenv)
+	if err != nil {
+		return err
 	}
 	k, _, err := p2p.LoadKey(os.Getenv(envPublishKeyFile), false)
 	if err != nil {
@@ -162,23 +173,25 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if region == "" {
 		region = "auto"
 	}
-	creds := objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)}
+	client := &objstore.Client{
+		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
+		Creds: objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)},
+	}
 	if temp {
-		creds, err = objstore.TempCredentials(ctx, objstore.TempRequest{
+		src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
 			APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
 			ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
 			Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
-		})
-		if err != nil {
+		}}
+		// Fetch once now so a refused exchange stops the publish before any upload.
+		if err := src.Start(); err != nil {
 			return err
 		}
+		client.Source = src.Get
 	}
 	p := &bundle.Publisher{
-		Client: &objstore.Client{
-			Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-			Creds: creds,
-		},
-		Key: priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
+		Client: client,
+		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
 	}
 	_, err = p.Publish(ctx, m)
 	return err

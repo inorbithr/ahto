@@ -28,7 +28,7 @@ func TestTempCredentialsScope(t *testing.T) {
 	if path != "/accounts/acct1/r2/temp-access-credentials" || auth != "Bearer cf-token" {
 		t.Errorf("path %q auth %q", path, auth)
 	}
-	want := map[string]any{"bucket": "bkt", "parentAccessKeyId": "parent1", "permission": "object-read-write",
+	want := map[string]any{"bucket": "bkt", "parentAccessKeyId": "parent1", "actions": []any{"HeadObject", "GetObject", "PutObject", "CreateMultipartUpload", "UploadPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts", "ListMultipartUploads"},
 		"ttlSeconds": float64(3600), "prefixes": []any{"objects/", "crawls/"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("scope sent %v, want %v", got, want)

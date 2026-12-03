@@ -41,6 +41,9 @@ type Client struct {
 	// Region is "auto" for R2.
 	Region string
 	Creds  Credentials
+	// Source, when set, is asked for the credentials of every request, so short-lived ones
+	// can be renewed during a long upload; Creds is then ignored. It must not block long.
+	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
 	// tried; 0 is 3. Sleep waits between tries; nil is time.Sleep.
@@ -78,7 +81,7 @@ func (c *Client) validate() error {
 	switch {
 	case c.Endpoint == "" || c.Bucket == "":
 		return errors.New("objstore: endpoint and bucket are required")
-	case c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == "":
+	case c.Source == nil && (c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == ""):
 		return errors.New("objstore: access key id and secret are required")
 	}
 	return nil
@@ -238,14 +241,18 @@ func (c *Client) sign(req *http.Request, payloadHash string) {
 	t := now().UTC()
 	req.Header.Set("X-Amz-Date", t.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
-	if c.Creds.SessionToken != "" {
-		req.Header.Set("X-Amz-Security-Token", c.Creds.SessionToken)
+	creds := c.Creds
+	if c.Source != nil {
+		creds = c.Source()
+	}
+	if creds.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", creds.SessionToken)
 	}
 	region := c.Region
 	if region == "" {
 		region = "auto"
 	}
-	req.Header.Set("Authorization", Authorization(c.Creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
+	req.Header.Set("Authorization", Authorization(creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
 }
 
 // Authorization is the Authorization header of a Signature V4 request. Every header in h
