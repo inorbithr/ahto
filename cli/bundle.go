@@ -247,9 +247,10 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	return state.Save(statePath)
 }
 
-// bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
 // errNoBundleKey is the one "nothing to trust" case, apart from a key that does not parse.
 var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+
+// bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
 
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
@@ -305,5 +306,5 @@ func bundleURLFlag(name string) ucli.Flag {
 }
 
 func bundleKeyFlag(name string) ucli.Flag {
-	return &ucli.StringSliceFlag{Name: name, Usage: "trusted publisher public key, ed25519:<base64> (repeat for more)"}
+	return &ucli.StringSliceFlag{Name: name, Usage: "trusted publisher public key, ed25519:<base64> (repeat for more; also " + envBundleKeys + ")"}
 }

@@ -561,3 +561,29 @@ func TestPreviewReportsTheManifestAndRequestsNoObject(t *testing.T) {
 		t.Errorf("no key: error = %v", err)
 	}
 }
+
+func TestFetchPinnedToThePreviewedManifest(t *testing.T) {
+	lr := newLakeRig(t)
+	pre, err := lr.fetcher().Preview(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moved := lr.fetcher()
+	moved.Pin = sha("a manifest the user was not shown") // latest.json now points elsewhere
+	if _, err := moved.Fetch(t.Context()); err == nil || !strings.Contains(err.Error(), "moved") {
+		t.Fatalf("error = %v, want a refusal that latest moved", err)
+	}
+	if _, err := os.Lstat(lr.dest); err == nil {
+		t.Fatal("a refused pin left a lake behind")
+	}
+
+	f := lr.fetcher()
+	f.Pin = pre.Latest.ManifestSHA256
+	if _, err := f.Fetch(t.Context()); err != nil {
+		t.Fatalf("a matching pin: %v", err)
+	}
+	if _, err := os.Lstat(lr.dest); err != nil {
+		t.Fatal("a matching pin installed nothing")
+	}
+}
