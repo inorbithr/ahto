@@ -1,23 +1,17 @@
 package deps
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/inorbithr/ahto/src/filerole"
-)
-
-// A vendored path is vendored in deps the way filerole says it is.
-func TestSkipFollowsFilerole(t *testing.T) {
-	for _, p := range []string{"third_party/x/package.json", "a/vendor/b/go.mod", "web/node_modules/x/package.json",
-		"web/bower_components/x/package.json", "ios/Pods/x/Podfile.lock", "go.mod", "web/package.json", "svc/Cargo.toml", "dist/package.json", "docs/package.json"} {
-		if got, want := Skip(p), filerole.Of(p, "", false) == filerole.Vendor; got != want {
-			t.Errorf("Skip(%q) = %v, filerole vendor = %v", p, got, want)
+func TestSkipVendored(t *testing.T) {
+	for p, want := range map[string]bool{
+		"vendor/x/go.mod": true, "web/node_modules/x/package.json": true, "third_party/x/go.mod": true,
+		"ios/Pods/x/Podfile.lock": true, "web/bower_components/x/package.json": true,
+		"pkg/testdata/go.mod": true, "lib/.venv/x/requirements.txt": true,
+		"go.mod": false, "web/package.json": false, "dist/package.json": false,
+		"external/foo/go.mod": false, "deps/go.mod": false, "debian/control": false,
+	} {
+		if got := Skip(p); got != want {
+			t.Errorf("Skip(%q) = %v, want %v", p, got, want)
 		}
-	}
-	if !Skip("third_party/x/go.mod") || Skip("go.mod") {
-		t.Error("third_party")
-	}
-	if !Skip("pkg/testdata/go.mod") || !Skip("lib/.venv/x/requirements.txt") {
-		t.Error("fixtures and installs stay skipped")
 	}
 }

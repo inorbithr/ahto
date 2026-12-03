@@ -253,7 +253,7 @@ func bestSuffix(file string, files []*sourcev1.FileMatch, repoName string) strin
 // vendored rule is src/filerole's; the module cache and module@version folders are only
 // known to a runtime path, so they stay here.
 func thirdParty(elems []string) bool {
-	if filerole.Of(strings.Join(elems, "/"), "", false) == filerole.Vendor {
+	if filerole.VendorDir(strings.Join(elems, "/")) {
 		return true // vendor/, third_party/, node_modules/ and the other vendored copies
 	}
 	for i, e := range elems {

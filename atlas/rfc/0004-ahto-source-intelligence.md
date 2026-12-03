@@ -3318,14 +3318,20 @@ a Dockerfile is not code.
 - Found: the two lists named `vendor`, `third_party`, `node_modules` (debug) and
   `node_modules`, `vendor`, `bower_components` (deps). filerole already covers all of them,
   plus `Pods`, `Carthage`, `.yarn`, `jspm_packages` and go-enry's minified copies.
-- Decided: both ask `filerole.Of(path, "", false) == filerole.Vendor`. What filerole does
-  not know stays local, with a comment: debug keeps the Go module cache (`pkg/mod`) and
-  `module@version` folders (runtime paths only); deps keeps `testdata`, fixtures,
-  `site-packages`, `.venv` and `.git` (not vendored, but not the project's own manifests).
-- Built: `thirdParty` and `deps.Skip` call filerole. Tests: `TestSkipFollowsFilerole`
-  and `TestThirdPartyMatchesDeps` (a `third_party/` path is vendored in both).
-- Behaviour change: both now also treat `Pods/`, `Carthage/`, `.yarn/`, `jspm_packages/`
-  and go-enry's vendor paths as vendored; a `third_party/` manifest is now skipped by deps.
+- Decided: `filerole.VendorDir(path)` exports the narrow directory rule (vendor,
+  third_party, node_modules, bower_components, Pods, Carthage, .yarn, jspm_packages);
+  `Of` uses it too, so there is one list. Both callers use `VendorDir`, not
+  `Of(...) == Vendor`: `Of` also applies go-enry's linguist patterns (`dist/`, `cache/`,
+  `deps/`, `external/`, `debian/`, `*.min.js`), which would drop a project's own manifests
+  in deps and call `/app/dist/` frames third-party in debug. What filerole does not know
+  stays local, with a comment: debug keeps the Go module cache (`pkg/mod`) and
+  `module@version` folders; deps keeps `testdata`, fixtures, `site-packages`, `.venv`, `.git`.
+- Built: `thirdParty` and `deps.Skip` call `VendorDir`. Tests: `TestVendorDir`,
+  `TestSkipVendored`, `TestThirdPartyVendorDir`, with explicit true and false cases.
+- Behaviour change: both now also treat `Pods/`, `Carthage/`, `.yarn/` and
+  `jspm_packages/` as vendored; deps now skips `third_party/` manifests.
+- Duplicate left for later: `src/debug/rewrite/toolexec/toolexec.go` checks `/vendor/` and
+  `/pkg/mod/` on its own.
 
 ## Lake locations (built 2026-11-24)
 

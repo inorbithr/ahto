@@ -26,8 +26,6 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
-	"github.com/inorbithr/ahto/src/deps"
-	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -580,12 +578,15 @@ func TestREST(t *testing.T) {
 	}
 }
 
-// third_party is vendored in debug and in deps alike, since both ask src/filerole.
-func TestThirdPartyMatchesDeps(t *testing.T) {
-	for _, p := range []string{"third_party/x/y.go", "/app/third_party/x/y.go", "/app/vendor/x/y.go", "src/y.go"} {
-		want := filerole.Of(strings.TrimPrefix(p, "/"), "", false) == filerole.Vendor
-		if got := thirdParty(strings.Split(strings.Trim(p, "/"), "/")); got != want || got != deps.Skip(strings.TrimPrefix(p, "/")) {
-			t.Errorf("%s: thirdParty %v, filerole %v, deps.Skip %v", p, got, want, deps.Skip(strings.TrimPrefix(p, "/")))
+// thirdParty uses filerole's vendor directory rule, not go-enry's wider patterns.
+func TestThirdPartyVendorDir(t *testing.T) {
+	for p, want := range map[string]bool{
+		"third_party/x/y.go": true, "/app/third_party/x/y.go": true, "/app/vendor/x/y.go": true,
+		"/app/node_modules/x/y.js": true, "/go/pkg/mod/x/y.go": true, "/go/x@v1.0.0/y.go": true,
+		"src/y.go": false, "/app/dist/server.js": false, "/app/cache/x.go": false, "/app/external/x.go": false,
+	} {
+		if got := thirdParty(strings.Split(strings.Trim(p, "/"), "/")); got != want {
+			t.Errorf("thirdParty(%q) = %v, want %v", p, got, want)
 		}
 	}
 }

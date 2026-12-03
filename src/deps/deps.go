@@ -79,13 +79,14 @@ func Kind(p string) (string, bool) {
 
 // skipped are directories whose manifests are not the project's own and that filerole's
 // vendor rule does not name: test fixtures, Python installs and git's own folder. Vendored
-// copies (vendor, node_modules, bower_components, third_party) are filerole.Vendor.
+// copies (vendor, node_modules, bower_components, third_party) are filerole.VendorDir (not
+// filerole.Of, whose go-enry patterns also match a project's own dist/, deps/ or external/).
 var skipped = map[string]bool{"testdata": true, ".git": true, "site-packages": true, ".venv": true,
 	"__fixtures__": true, "fixtures": true}
 
 // Skip says whether a manifest at p belongs to something other than the project.
 func Skip(p string) bool {
-	if filerole.Of(p, "", false) == filerole.Vendor {
+	if filerole.VendorDir(p) {
 		return true
 	}
 	for d := range strings.SplitSeq(path.Dir(p), "/") {
