@@ -1683,12 +1683,13 @@ pub struct SearchRequest {
     /// The kinds to find. Empty finds every kind.
     #[prost(enumeration="SearchKind", repeated, tag="3")]
     pub kinds: ::prost::alloc::vec::Vec<i32>,
-    /// The most hits of each kind: 8 when 0, at most 100.
+    /// The most hits of each kind: 8 when 0, at most 100 (more is taken as 100).
     #[prost(int32, tag="4")]
     pub limit: i32,
     /// How long the search of code may run in each repository, a duration such as "2s":
-    /// 150 ms when unset (the UI searches while someone types), at most 10 s. A big
-    /// repository needs seconds; when the time runs out the CODE group is partial.
+    /// 2 s when unset, at most 10 s (a longer one is taken as 10 s). The UI's search field
+    /// sends 150 ms, since it searches while someone types. When the time runs out the CODE
+    /// group is partial.
     #[prost(message, optional, tag="5")]
     pub timeout: ::core::option::Option<::prost_types::Duration>,
 }
@@ -1894,7 +1895,8 @@ pub struct RunQueryResponse {
 /// GetSchemaRequest is the input of GetSchema.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetSchemaRequest {
-    /// One table by name. Empty lists every table.
+    /// One table by name, or several separated by commas ("commits,repo_commits") to read
+    /// every table a query joins in one call. Empty lists every table.
     #[prost(string, tag="1")]
     pub table: ::prost::alloc::string::String,
 }
@@ -2007,6 +2009,11 @@ pub struct GetBlameRequest {
     /// without hunks or commits.
     #[prost(bool, tag="6")]
     pub authors_only: bool,
+    /// With authors_only: the most authors to answer, those with the most lines; 0 means
+    /// every author on gRPC and REST. An MCP call that names no limit gets 10, so an agent's
+    /// answer stays short. authors_total says how many there are.
+    #[prost(int32, tag="7")]
+    pub limit: i32,
 }
 /// GetBlameResponse is the output of GetBlame.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -2026,9 +2033,12 @@ pub struct GetBlameResponse {
     /// With truncated: the start_line that reads on from where the hunks stopped.
     #[prost(int32, tag="5")]
     pub next_start_line: i32,
-    /// With authors_only: each author of the range once, by most lines first.
+    /// With authors_only: each author of the range once, by most lines first, up to limit.
     #[prost(message, repeated, tag="6")]
     pub authors: ::prost::alloc::vec::Vec<BlameAuthor>,
+    /// With authors_only: how many authors the range has, answered or not.
+    #[prost(int32, tag="7")]
+    pub authors_total: i32,
 }
 /// BlameAuthor is how many lines of a blame one author last changed.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
