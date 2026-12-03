@@ -3074,7 +3074,6 @@ key; with it, the log grows by one and its checkpoint age is zero).
 Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
 draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
 
-<<<<<<< HEAD
 ## A guardian-quorum CA rekey (2026-12-03, issue 441)
 
 Status: design only. No Go code changes with this section.
@@ -3299,8 +3298,7 @@ should start after both merge. It then takes `VerifyVersion` 3 and builds on the
   (option B), as today.
 - Retroactive removal of entries the leaked key made before the rekey (see above).
 - A `--from` index that would start distrust earlier than `r`.
-||||||| 6b0fdb35
-=======
+
 ## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
 
 Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
@@ -3339,4 +3337,3 @@ submit end to end on a node with no CA key).
 Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
 entry, so a busy network may need a retry; the draft is not checked by the CA machine
 beyond kind and key, since it cannot see the log (it signs what the gateway shows).
->>>>>>> origin/main
