@@ -63,7 +63,7 @@ type held struct {
 type view struct {
 	person string
 	roles  RoleSet
-	scoped []Scope
+	scoped *[]Scope // nil for the many with none: a slice header would make the view 48 bytes, not 32
 }
 
 // grant is h as the Grant the API returns; the zero held is the zero Grant.
@@ -71,7 +71,11 @@ func (h held) grant() Grant {
 	if h.by == nil {
 		return Grant{}
 	}
-	return Grant{Person: h.by.person, Roles: h.by.roles, Scoped: h.by.scoped, Transport: h.transport, Expires: h.exp, Live: h.live}
+	g := Grant{Person: h.by.person, Roles: h.by.roles, Transport: h.transport, Expires: h.exp, Live: h.live}
+	if h.by.scoped != nil {
+		g.Scoped = *h.by.scoped
+	}
+	return g
 }
 
 // Scope is the roles a grant gives for the resources Glob matches (path.Match syntax). For a
@@ -407,12 +411,70 @@ type principal struct {
 	id     string   // the key it is under in state.who; its bindings name it through this one string
 	adm    [32]byte // hash of the entry that admitted it; a revoke names this
 	live   bool
-	roles  RoleSet            // the union of its network-wide grants
-	scoped map[string]RoleSet // by resource glob, the union of its grants on the glob
-	grants []roleGrant        // few per principal, so a slice: a map costs about 500 bytes for one
+	roles  RoleSet     // the union of its network-wide grants
+	grants []roleGrant // few per principal, so a slice: a map costs about 500 bytes for one
 	exp    uint64
-	peers  []peer.ID // the nodes and credential keys bound under it, so a change to it
-	creds  []string  // marks theirs; one rebound since stays listed, which only re-marks it
+	peer0  peer.ID // the nodes and credential keys bound under it, so a change to it marks
+	cred0  string  // theirs; one rebound since stays listed, which only re-marks it. The first
+	more   *extra  // of each is inline, since most persons have one, and a slice costs 40 bytes (#439)
+}
+
+// extra is what most principals lack, so that they do not pay for it (#439): the nodes and
+// credential keys past the first of each, and the roles that hold for a resource glob only.
+type extra struct {
+	peers  []peer.ID
+	creds  []string
+	scoped map[string]RoleSet // by resource glob, the union of its grants on the glob
+}
+
+// scopes is the principal's roles by resource glob; nil for none.
+func (p *principal) scopes() map[string]RoleSet {
+	if p.more == nil {
+		return nil
+	}
+	return p.more.scoped
+}
+
+// addPeer lists the node id under p.
+func (p *principal) addPeer(id peer.ID) {
+	if p.peer0 == "" {
+		p.peer0 = id
+		return
+	}
+	if p.more == nil {
+		p.more = &extra{}
+	}
+	p.more.peers = append(p.more.peers, id)
+}
+
+// addCred lists the credential key under p.
+func (p *principal) addCred(k string) {
+	if p.cred0 == "" {
+		p.cred0 = k
+		return
+	}
+	if p.more == nil {
+		p.more = &extra{}
+	}
+	p.more.creds = append(p.more.creds, k)
+}
+
+// mark puts every node and credential key of p in d.
+func (p *principal) mark(d dirty) {
+	if p.peer0 != "" {
+		d.peers[p.peer0] = struct{}{}
+	}
+	if p.cred0 != "" {
+		d.creds[p.cred0] = struct{}{}
+	}
+	if p.more != nil {
+		for _, id := range p.more.peers {
+			d.peers[id] = struct{}{}
+		}
+		for _, k := range p.more.creds {
+			d.creds[k] = struct{}{}
+		}
+	}
 }
 
 // roleGrant is what one entry granted, by the entry's hash: a grant, or the join's invite.
@@ -438,12 +500,15 @@ func (p *principal) set(glob string, r RoleSet) {
 	case glob == "":
 		p.roles = r
 	case r == 0:
-		delete(p.scoped, glob)
+		delete(p.scopes(), glob)
 	default:
-		if p.scoped == nil {
-			p.scoped = map[string]RoleSet{}
+		if p.more == nil {
+			p.more = &extra{}
 		}
-		p.scoped[glob] = r
+		if p.more.scoped == nil {
+			p.more.scoped = map[string]RoleSet{}
+		}
+		p.more.scoped[glob] = r
 	}
 }
 
@@ -452,10 +517,10 @@ func (p *principal) set(glob string, r RoleSet) {
 type binding struct {
 	p         *principal
 	adm       [32]byte
-	live      bool
 	exp       uint64
+	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key
 	transport RoleSet
-	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key, which keeps the binding at 64 bytes
+	live      bool // the small fields share the last word: 64 bytes, not 72 that rounds to a 80-byte object (#439)
 }
 
 type state struct {
@@ -466,6 +531,7 @@ type state struct {
 	cert      Cert
 	certStale bool                // the guardian set changed after the certificate in force was made
 	admins    map[string][]uint64 // per key, the indices at which it became an admin or stopped
+	keys      keys                // the strings below are keyed by, packed
 	who       map[string]*principal
 	peers     map[peer.ID]*binding
 	creds     map[string]*binding
@@ -517,24 +583,6 @@ func put[K comparable](m map[K]struct{}, k K) {
 func putBytes[K ~string](m map[K]struct{}, k []byte) {
 	if m != nil {
 		m[K(k)] = struct{}{}
-	}
-}
-
-// backrefs lists under each principal the keys of m bound to it, in one array for all.
-// Only marks need them, so the first snapshot builds them here rather than every entry
-// of a replay allocating its own.
-func backrefs[K comparable](m map[K]*binding, of func(*principal) *[]K) {
-	n := make(map[*principal]int, len(m))
-	for _, b := range m {
-		n[b.p]++
-	}
-	slab := make([]K, len(m))
-	for p, c := range n {
-		*of(p), slab = slab[:0:c], slab[c:]
-	}
-	for k, b := range m {
-		l := of(b.p)
-		*l = append(*l, k)
 	}
 }
 
@@ -611,10 +659,14 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 		v, ok := views[b.p]
 		if !ok {
 			v = &view{person: b.p.id, roles: b.p.roles}
-			for glob, r := range b.p.scoped {
-				v.scoped = append(v.scoped, Scope{Glob: glob, Roles: r})
+			if sc := b.p.scopes(); len(sc) > 0 {
+				l := make([]Scope, 0, len(sc))
+				for glob, r := range sc {
+					l = append(l, Scope{Glob: glob, Roles: r})
+				}
+				slices.SortFunc(l, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
+				v.scoped = &l
 			}
-			slices.SortFunc(v.scoped, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
 			views[b.p] = v
 		}
 		return held{by: v, transport: b.transport, exp: earliest(b.exp, b.p.exp), live: s.usable(b)}
@@ -633,12 +685,7 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	} else {
 		d := s.dirty
 		for p := range d.who {
-			for _, id := range p.peers {
-				d.peers[id] = struct{}{}
-			}
-			for _, k := range p.creds {
-				d.creds[k] = struct{}{}
-			}
+			p.mark(d)
 		}
 		n.peers, n.creds, n.pass = l.peers.next(d.peers, peerOf), l.creds.next(d.creds, credOf), l.pass.next(d.pass, passOf)
 		n.inv, n.invites = l.inv.next(d.inv, invOf), l.invites.next(d.invites, inviteOf)
@@ -646,8 +693,12 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	s.dirty.clear()
 	if s.dirty.who == nil {
 		s.dirty = newDirty()
-		backrefs(s.peers, func(p *principal) *[]peer.ID { return &p.peers })
-		backrefs(s.creds, func(p *principal) *[]string { return &p.creds })
+		for k, b := range s.peers {
+			b.p.addPeer(k)
+		}
+		for k, b := range s.creds {
+			b.p.addCred(k)
+		}
 	}
 	s.last = n
 	return n
@@ -743,16 +794,17 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		who := string(e.F[2])
 		if who == "" {
-			who = string(f0) // a workload is its own principal
+			who = s.keys.of(f0) // a workload is its own principal
 			s.who[who] = &principal{id: who, adm: h, live: true, exp: e.Expires}
 		}
 		p := s.who[who]
 		if p == nil {
 			return errors.New("the person is not admitted")
 		}
-		s.peers[peer.ID(f0)] = &binding{p: p, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
+		id := peer.ID(s.keys.of(f0))
+		s.peers[id] = &binding{p: p, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
 		if s.dirty.who != nil {
-			p.peers = append(p.peers, peer.ID(f0))
+			p.addPeer(id)
 		}
 		putBytes(s.dirty.peers, f0)
 	case KindPerson:
@@ -761,7 +813,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		p := s.who[string(f0)]
 		if p == nil || !p.live {
-			p = &principal{id: string(f0)}
+			p = &principal{id: s.keys.of(f0)}
 		}
 		p.adm, p.live, p.exp = h, true, e.Expires
 		s.who[p.id] = p
@@ -964,9 +1016,10 @@ func (s *state) bind(e EntryV2, h [32]byte, p *principal, at int) error {
 			return err
 		}
 	}
-	s.creds[string(key)] = b
+	k := s.keys.of(key)
+	s.creds[k] = b
 	if s.dirty.who != nil {
-		p.creds = append(p.creds, string(key))
+		p.addCred(k)
 	}
 	putBytes(s.dirty.creds, key)
 	if pk {
