@@ -2967,7 +2967,6 @@ its peer.ID key and map slot (~169 B), the credentials binding, 64 B of grant ba
 grant, the `held` layers (3 to 4 MB), the backrefs slab (0.75 MB) and the entries offset
 index (0.77 MB). Go map string keys also cost one allocation each. Reaching 10 MB needs a
 slab or arena layout with fixed-size keys, an open follow-up.
-||||||| ecf11be9
 
 ## Signed checkpoint entry (2026-12-03, issue 405)
 
