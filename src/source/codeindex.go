@@ -306,8 +306,9 @@ func codeIndexKey(repo string, commit git.OID) string {
 // index is the value of key in Server.codeIndexes when it is built; else it starts build
 // (once, shared like a code scan, holding st) and returns nil, and the caller runs its
 // slow path. wait makes it wait for the build instead, as Server.warm does. The code index
-// and the search index share this cache and its byte bound (ADR 0045).
-func (s *Server) index(ctx context.Context, st *state, key, what string, wait bool, build func(context.Context) (any, error)) (any, error) {
+// and the search index share this cache and its byte bound (ADR 0045). slot names what key
+// replaces: one slot keeps one entry, so a stored index drops the one before it (#482).
+func (s *Server) index(ctx context.Context, st *state, key, slot, what string, wait bool, build func(context.Context) (any, error)) (any, error) {
 	if s.codeIndexes == nil {
 		return nil, nil
 	}
@@ -318,7 +319,19 @@ func (s *Server) index(ctx context.Context, st *state, key, what string, wait bo
 	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
 		return build(ctx)
-	}, func(v any) { s.codeIndexes.add(key, v) })
+	}, func(v any) {
+		s.codeIndexes.add(key, v)
+		s.slotMu.Lock()
+		old := s.slots[slot]
+		if s.slots == nil {
+			s.slots = map[string]string{}
+		}
+		s.slots[slot] = key
+		s.slotMu.Unlock()
+		if old != "" && old != key {
+			s.codeIndexes.del(old)
+		}
+	})
 	if !started {
 		st.users.Done()
 	}
@@ -337,7 +350,7 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
+	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
 		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.codeIndexLimit)
 		if err != nil {
