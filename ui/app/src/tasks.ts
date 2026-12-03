@@ -83,7 +83,7 @@ export const setState = (id: string, m: Move) =>
 export type PlanItem = { task_id: string; title: string; hours: number; ends: boolean; due_on: string };
 export type PlanDay = { day: string; hours: number; items: PlanItem[] };
 export type Miss = { task: Pick<Task, "id" | "title">; reason: string; ends_on: string; task_ids: string[]; due_on: string };
-export type Plan = { days: PlanDay[]; misses: Miss[]; planned: number; unestimated: number; ends_on: string };
+export type Plan = { days: PlanDay[]; misses: Miss[]; planned: number; unestimated: number; ends_on: string; truncated?: boolean };
 
 /** The plan of the open tasks under `root` (every open task when empty), every page of days (PlanTasks, GET /v1/tasks/plan). */
 export async function planTasks(root: string, pages = 10): Promise<Plan> {
@@ -97,8 +97,12 @@ export async function planTasks(root: string, pages = 10): Promise<Plan> {
     out.unestimated = r.unestimated ?? 0;
     out.ends_on = r.ends_on ?? "";
     token = r.next_page_token ?? "";
-    if (!token) break;
+    if (!token || !(r.days ?? []).length) {
+      token = ""; // the end, or a page with no days, which would never end
+      break;
+    }
   }
+  if (token) out.truncated = true; // the page cap was reached with more to read
   return out;
 }
 
@@ -303,3 +307,25 @@ export function opLine(op: Pick<Op, "kind" | "body">, title: (id: string) => str
   return op.kind;
 }
 const linkWord = (k: string) => (/relates/i.test(k) ? "Relates to" : /duplicates/i.test(k) ? "Duplicates" : "Needs");
+
+/** What the plan view shows in place of a plan: the load error or the wait. Empty when there is a plan. */
+export const planNote = (plan: Plan | null, err: string) => (plan ? "" : err ? `The plan did not load: ${err}` : "Planning the open tasks…");
+
+/** Move a task next to a sibling. A lost race is retried once at the version the server names. Resolves to "" when
+ *  moved, else the notice for the page (the caller puts the old order back). */
+export async function moveSettled(t: Pick<Task, "id" | "title" | "version">, args: Omit<Place, "expected_version">): Promise<string> {
+  let version = t.version;
+  for (let i = 0; ; i++) {
+    try {
+      await moveTask(t.id, { expected_version: version, ...args });
+      return "";
+    } catch (e) {
+      const v = conflictOf(e);
+      if (v && i === 0) {
+        version = v;
+        continue;
+      }
+      return `${t.title} was not moved: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+}

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../src/api.ts";
-import { closed, columns, conflictOf, dueTone, fieldGuards, missText, moveTask, opLine, planTasks, prLabel, refusalOf, reordered, reorderArgs, rollups, siblingBeside, stateEnum, stateKey, type Task } from "../src/tasks.ts";
+import { closed, columns, conflictOf, dueTone, fieldGuards, missText, moveSettled, moveTask, opLine, planNote, planTasks, prLabel, refusalOf, reordered, reorderArgs, rollups, siblingBeside, stateEnum, stateKey, type Task } from "../src/tasks.ts";
 
 const task = (o: Partial<Task>): Task => ({
   id: "", parent_id: "", rank: "", title: "", body: "", state: "STATE_BACKLOG", size: "", hours: 0, start_on: "", due_on: "",
@@ -150,4 +150,62 @@ test("order inside a column: a drop or a nudge places a card next to a sibling",
   }
   assert.match(sent!.url, /\/v1\/tasks\/a\/move$/);
   assert.deepEqual(JSON.parse(sent!.body), { expected_version: "3", parent_id: "p", after_id: "c" });
+});
+
+test("the plan stops on an empty page and says when the page cap cut it short", async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = (async () => {
+      calls++;
+      return json({ days: [], planned: 0, next_page_token: "more" });
+    }) as typeof fetch;
+    const empty = await planTasks("r");
+    assert.equal(calls, 1); // an empty page with a token would never end
+    assert.notEqual(empty.truncated, true);
+
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return json({ days: [{ day: `2026-12-0${calls}`, hours: 1, items: [] }], next_page_token: "more" });
+    }) as typeof fetch;
+    const capped = await planTasks("r", 3);
+    assert.equal(calls, 3);
+    assert.equal(capped.days.length, 3);
+    assert.equal(capped.truncated, true);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("a refused move gives the notice, a lost race is retried once, and a failed plan says so", async () => {
+  const real = globalThis.fetch;
+  const bodies: string[] = [];
+  const t = { id: "a", title: "Alpha", version: "1" };
+  const fail = (status: number, code: string, details: unknown[]) => new Response(JSON.stringify({ code, message: code, details }), { status, headers: { "content-type": "application/json" } });
+  try {
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
+      bodies.push(String(init?.body));
+      return bodies.length === 1 ? fail(409, "aborted", [{ "@type": "type.googleapis.com/ahto.task.v1.Conflict", current: { version: "7" } }]) : json({ task: { id: "a" } });
+    }) as typeof fetch;
+    assert.equal(await moveSettled(t, { parent_id: "p", after_id: "c" }), "");
+    assert.equal(bodies.length, 2);
+    assert.equal(JSON.parse(bodies[1]).expected_version, "7"); // the retry uses the server's version
+
+    bodies.length = 0;
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
+      bodies.push(String(init?.body));
+      return fail(409, "aborted", [{ "@type": "type.googleapis.com/ahto.task.v1.Conflict", current: { version: "7" } }]);
+    }) as typeof fetch;
+    assert.match(await moveSettled(t, { parent_id: "p", after_id: "c" }), /^Alpha was not moved: /);
+    assert.equal(bodies.length, 2); // retried once, then gave up
+
+    globalThis.fetch = (async () => fail(400, "failed_precondition", [])) as typeof fetch;
+    assert.match(await moveSettled(t, { parent_id: "p", before_id: "c" }), /^Alpha was not moved: /);
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(planNote(null, "boom"), "The plan did not load: boom");
+  assert.equal(planNote(null, ""), "Planning the open tasks…");
+  assert.equal(planNote({ days: [], misses: [], planned: 0, unestimated: 0, ends_on: "" }, ""), "");
 });

@@ -15,6 +15,8 @@ import {
   closed,
   columns,
   conflictOf,
+  moveSettled,
+  planNote,
   connectTasks,
   dueTone,
   fieldGuards,
@@ -24,7 +26,6 @@ import {
   listNext,
   listTree,
   missText,
-  moveTask,
   opLine,
   planTasks,
   prLabel,
@@ -249,23 +250,13 @@ function Board({ scope }: { scope: string }) {
         let i = 0;
         return ts.map((x) => (x.parent_id === t.parent_id ? order[i++] : x));
       });
-      let version = t.version;
-      for (let i = 0; i < 2; i++) {
-        try {
-          await moveTask(t.id, { expected_version: version, ...args });
-          void load();
-          return;
-        } catch (e) {
-          const v = conflictOf(e);
-          if (v && i === 0) {
-            version = v;
-            continue;
-          }
-          setTasks(before);
-          setNotice(`${t.title} was not moved: ${msg(e)}`);
-          return;
-        }
+      const failed = await moveSettled(t, args);
+      if (failed) {
+        setTasks(before);
+        setNotice(failed);
+        return;
       }
+      void load();
     },
     [tasks, mode, scope, picked, load],
   );
@@ -660,7 +651,7 @@ function Card({
 
 /** The plan: what PlanTasks lays out day by day (the same reader as ahto task plan), with what cannot fit above it. */
 function PlanView({ plan, err, open, onOpen }: { plan: Plan | null; err: string; open: string; onOpen: (id: string) => void }) {
-  if (!plan) return <Note>{err ? `The plan did not load: ${err}` : "Planning the open tasks…"}</Note>;
+  if (!plan) return <Note>{planNote(plan, err)}</Note>;
   if (!plan.days.length && !plan.misses.length) return <Note>Nothing open to plan. Tasks that are done or dropped are left out.</Note>;
   const row = (key: string, id: string, text: ReactNode, aside: ReactNode) => (
     <li key={key}>
@@ -681,6 +672,7 @@ function PlanView({ plan, err, open, onOpen }: { plan: Plan | null; err: string;
         {plan.planned} planned{plan.unestimated ? `, ${plan.unestimated} without hours` : ""}
         {plan.ends_on ? `, ends ${plan.ends_on}` : ""}
       </p>
+      {plan.truncated ? <p data-plan="truncated" className="text-destructive text-[12.5px]">The plan is cut short: only the first days are shown.</p> : null}
       {plan.misses.length ? (
         <section aria-label="Cannot fit" data-plan="misses" className="bg-muted/30 rounded-xl border px-3 py-2.5">
           <h2 className="text-destructive text-[13px] font-semibold">Cannot fit ({plan.misses.length})</h2>
