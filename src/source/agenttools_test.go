@@ -302,6 +302,32 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
+	// section answers only the sections named, with the rows the full answer has; empty answers all of them.
+	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": ""})); !reflect.DeepEqual(got, all) {
+		t.Errorf("explain_symbol section= changed the answer: %v, want %v", got, all)
+	}
+	for _, sections := range []string{"caller,test", "definition", "history, owner", "co_change,security"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": sections}))
+		var want []map[string]string
+		for _, r := range all {
+			if slices.Contains(listItems(sections), r["section"]) {
+				want = append(want, r)
+			}
+		}
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("explain_symbol section=%s = %v, want %v", sections, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,test"})); !has(got, map[string]string{"section": "test", "name": "TestOpen", "detail": "1 use(s)"}) {
+		t.Errorf("explain_symbol section=caller,test = %v, want TestOpen with its uses", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope", "section": "test"})); len(got) != 1 || got[0]["section"] != "not_found" {
+		t.Errorf("explain_symbol Nope section=test = %v, want the not_found row", got)
+	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
+		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
+	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
 	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {

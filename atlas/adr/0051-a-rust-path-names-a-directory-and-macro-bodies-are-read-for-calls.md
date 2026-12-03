@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 50
+number: 51
 title: A Rust path names a directory, and macro bodies are read for calls
 status: accepted
 date: 2026-12-03

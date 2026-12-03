@@ -557,11 +557,35 @@ languages got their own parser version, so the change re-parses them and leaves 
 New parser samples: a Rust `#[track_caller] #[inline] pub fn` and a Java `@Override`
 method; the existing Python `@property` golden moved to the `def` line.
 
+## explain_symbol answers only the sections asked for (2026-12-03)
+
+A call-count question paid for the whole `explain_symbol` answer: the commit history,
+owners, co-change and security came back with the two sections it needed. `section`
+(ADR 0050, RFC 0004) builds only the sections named; empty answers all of them as before.
+
+The CLI (`ahto function call ... explain_symbol`), at golang/go `c58fec1c` and tokio
+`d64421a1`, two runs each, main against the branch, on one machine:
+
+| Call | main, full | branch, full | branch, `section=caller,test` |
+|---|---|---|---|
+| `url.ParseRequestURI` `limit=500` | 133,154 B, 594 rows, 9.85 / 9.97 s | same bytes and rows, 7.16 / 5.38 s | 1,488 B, 8 rows, 2.81 / 2.29 s |
+| `url.ParseRequestURI` | 21,481 B, 76 rows, 4.49 / 3.94 s | same, 3.92 / 4.47 s | 1,488 B, 8 rows, 3.11 / 3.12 s |
+| `time.ParseDuration` | 25,313 B, 98 rows, 11.32 / 9.29 s | same, 7.14 / 6.66 s | 4,674 B, 26 rows, 3.51 / 3.58 s |
+| tokio `consume_budget` | 7,124 B, 35 rows, 3.55 / 3.38 s | same, 5.98 / 6.99 s | 3 B, 0 rows, 2.65 / 1.82 s |
+
+- The full answers are the same bytes on both builds. Their run times moved both ways
+  because the machine was running a test suite at the same time; only the drop to the
+  section answer is the change.
+- tokio `consume_budget` has no caller rows on either build: its 14 calls are path
+  qualified (`coop::consume_budget`), re-exported or inside macros, which the Rust callers
+  do not resolve yet. That is a separate fix.
+
 ## Rust callers through paths, re-exports and macros (2026-12-03)
 
 ### Asked
 
-`explain_symbol consume_budget` at tokio `d64421a1` lists no caller; a grep finds 14.
+`explain_symbol consume_budget` at tokio `d64421a1` lists no caller; a grep finds 14 (the
+separate fix the section above names).
 
 ### Found
 
@@ -572,7 +596,7 @@ macro token trees (`tokio::join!`, `tokio::select!`, `rt_test!`, `async_assert_f
 
 ### Decided and built
 
-ADR 0050: the parser reads calls and `use` declarations in a macro's token tree
+ADR 0051: the parser reads calls and `use` declarations in a macro's token tree
 (`TreeSitterVersion` 4), and the callers and references joins follow a Rust module path to
 the directory or file and through `pub use`. `addUses` folds the two duplicated
 callers/refs pairs into one.

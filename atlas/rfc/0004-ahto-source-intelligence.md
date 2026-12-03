@@ -3804,6 +3804,12 @@ when the crawl found nothing new.
   job is done within the wait, the server refreshes before it answers.
 - Composite agent tools, as built-ins (`src/source/agenttools.go`):
   - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+    - The optional `section` param (comma-separated; definition, doc, caller, callee,
+      reference, test, history, owner, co_change, security) answers only those sections.
+      An unknown name is refused with the valid names; empty answers all. A section left
+      out is not built: no history table for the four history sections, no callers or
+      references table when no section reads them (ADR 0050). A test row says its calls
+      apart from references, so `section=caller,test` counts call sites.
   - `impact`;
   - `similar_code`, matched by body hash;
   - `symbol_history`.
@@ -4400,7 +4406,7 @@ and `callProto` (`cli/ui.go`) stay: they are REST with `http.DefaultClient`, a s
 and the `gatewayError` status type, and their error text ("ui: is `ahto serve` running?")
 is user visible.
 
-## Rust module paths and macro bodies (2026-12-03, ADR 0050)
+## Rust module paths and macro bodies (2026-12-03, ADR 0051)
 
 A Rust path `crate::a::b::f()` or `<crate>::a::b::f()` names the module `a::b`: the
 directory `src/a/b` (with `mod.rs`) or the file `src/a/b.rs`. The callers and references
