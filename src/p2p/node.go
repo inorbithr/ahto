@@ -353,6 +353,10 @@ func (nd *Node) handleSync(st network.Stream) {
 	}
 	defer nd.wg.Done()
 	from := st.Conn().RemotePeer()
+	if nd.cutIfDenied(nd.g.policy.Load(), from) {
+		_ = st.Reset()
+		return
+	}
 	_, added, err := exchange(st, nd.log, nd.saveLog)
 	if added > 0 {
 		nd.changed(from)

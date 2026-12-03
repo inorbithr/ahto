@@ -566,6 +566,39 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
 }
 
+// A peer the log has revoked gets no members log from a sync stream it opens, even before
+// the node's enforce has closed its connection.
+func TestSyncChecksAccessPerStream(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	// The revoke reaches a's log without enforce running, as in the window before it does.
+	if _, err := na.log.Merge(l.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := nb.Sync(t.Context(), na.ID()); err == nil {
+		t.Fatal("a served its members log to revoked b on a new sync stream")
+	}
+}
+
 // A sync that saves the log file takes in what an admin tool appended to it (saveLog).
 // If that sync wins the race with ReloadLog, ReloadLog sees no new entry; the revoke must
 // still cut the peer at once, not at the next 30s tick (issue 408).
