@@ -1100,6 +1100,7 @@ func (l *LogV2) OnChange(f func()) {
 
 // publish makes s the current snapshot and tells the OnChange hook.
 func (l *LogV2) publish(s *Snapshot) {
+	warnWeakSet(l.network, l.snap.Load(), s)
 	l.snap.Store(s)
 	if f := l.changed.Load(); f != nil {
 		(*f)()

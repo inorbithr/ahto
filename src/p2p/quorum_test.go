@@ -10,6 +10,8 @@ import (
 	"filippo.io/edwards25519"
 	"fmt"
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -258,29 +260,82 @@ func TestQuorumRehearsal(t *testing.T) {
 	}
 }
 
-// The log takes a guardian change only when the set can recover: k < n and 2k - n > 1,
-// the rule RecoveryReady holds (#442). CheckGuardians alone took 2 of 3, 3 of 3 and 1 of 1.
-// The genesis set and a rehearsal's one key stay under CheckGuardians alone.
+// The recovery rule on k and n (k < n and 2k - n > 1, the rule RecoveryReady holds, #442) is
+// not a rule of the log: apply and replay take every set CheckGuardians takes, on every
+// version, so an old log with a weaker set still loads and Raft cannot fork over it. The rule
+// is asked where one node chooses: Signable (a guardian signing) and CheckNewGuardians
+// (proposing). A rehearsal's one key is always signable.
 func TestGuardianChangeMustRecover(t *testing.T) {
-	f := newQuorum(t)
 	_, next := p2ptest.Guardians(40)
 	for _, c := range []struct{ n, k int }{{1, 1}, {2, 2}, {3, 2}, {3, 3}, {4, 4}, {5, 3}} {
-		_, err := f.open(KindGuardians, next[:c.n*keySize], "", uint64(c.k), f.t0, day)
-		refused(t, fmt.Sprintf("%d of %d", c.k, c.n), err)
-		if err == nil || RecoverableSet(c.n, c.k) == nil || CheckNewGuardians(next[:c.n*keySize], uint64(c.k)) == nil {
-			t.Errorf("%d of %d: the log and the rule disagree", c.k, c.n)
+		f := newQuorum(t)
+		keys := next[:c.n*keySize]
+		id, err := f.open(KindGuardians, keys, "", uint64(c.k), f.t0, day)
+		if err != nil {
+			t.Fatalf("%d of %d: the log refused what CheckGuardians takes: %v", c.k, c.n, err)
+		}
+		if f.request(t, id).Signable() == nil || CheckNewGuardians(keys, uint64(c.k)) == nil {
+			t.Errorf("%d of %d: a guardian would sign it or it could be proposed", c.k, c.n)
 		}
 	}
 	for _, c := range []struct{ n, k int }{{4, 3}, {5, 4}, {6, 4}, {7, 5}, {32, 17}} {
-		if _, err := f.open(KindGuardians, next[:c.n*keySize], "", uint64(c.k), f.t0, day); err != nil {
-			t.Errorf("%d of %d: %v", c.k, c.n, err)
+		f := newQuorum(t)
+		keys := next[:c.n*keySize]
+		id, err := f.open(KindGuardians, keys, "", uint64(c.k), f.t0, day)
+		if err != nil {
+			t.Fatalf("%d of %d: %v", c.k, c.n, err)
+		}
+		if err := f.request(t, id).Signable(); err != nil {
+			t.Errorf("%d of %d: a guardian would refuse a set that recovers: %v", c.k, c.n, err)
 		}
 		if err := RecoveryReady(c.n, c.k, true); err != nil {
-			t.Errorf("%d of %d: the log took it and RecoveryReady refuses: %v", c.k, c.n, err)
+			t.Errorf("%d of %d: signable but RecoveryReady refuses: %v", c.k, c.n, err)
 		}
 	}
-	if _, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0, day); err != nil {
-		t.Errorf("a rehearsal's one key: %v", err)
+	f := newQuorum(t)
+	id, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0, day)
+	if err != nil {
+		t.Fatalf("a rehearsal's one key: %v", err)
+	}
+	if err := f.request(t, id).Signable(); err != nil {
+		t.Errorf("a guardian refused a rehearsal: %v", err)
+	}
+}
+
+// A log whose guardian set cannot recover (written before the rule, here by its genesis)
+// loads and applies as ever, and says so in the log once: k of n, cannot recover, rotate.
+func TestWeakGuardianSetWarns(t *testing.T) {
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	weak := func(n, k int) string {
+		_, ca, _ := ed25519.GenerateKey(rand.Reader)
+		_, keys := p2ptest.Guardians(n)
+		l := NewLogV2("acme", nil, testMethods)
+		caKey, _ := KeyV2(ca)
+		if _, err := l.Add(ca, Draft{Kind: KindGenesis, Arg: uint64(k), F: [][]byte{caKey, keys}}); err != nil {
+			t.Fatalf("%d of %d: the log refused a set CheckGuardians takes: %v", k, n, err)
+		}
+		path := filepath.Join(t.TempDir(), "log")
+		if err := l.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if _, err := LoadLogV2(path, "acme", nil, testMethods); err != nil {
+			t.Fatalf("%d of %d: a weak set stopped the log loading: %v", k, n, err)
+		}
+		return out.String()
+	}
+	for _, c := range []struct{ n, k int }{{3, 2}, {3, 3}} {
+		got := weak(c.n, c.k)
+		if !strings.Contains(got, "cannot recover") || !strings.Contains(got, "rotate") || !strings.Contains(got, fmt.Sprintf("k=%d", c.k)) {
+			t.Errorf("%d of %d: no warning on load:\n%s", c.k, c.n, got)
+		}
+	}
+	if got := weak(4, 3); strings.Contains(got, "cannot recover") {
+		t.Errorf("3 of 4 warned:\n%s", got)
 	}
 }
 

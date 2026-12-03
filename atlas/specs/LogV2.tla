@@ -13,10 +13,12 @@
 (*     differs is ErrFork when its signer is an admin at that index in     *)
 (*     this log, ErrBadEntry when not. ErrGap (an entry past the next      *)
 (*     index) is not modelled; an entry at the next index must chain.      *)
-(*   - CheckNewGuardians asks of a guardian set CheckGuardians and          *)
-(*     RecoverableSet, the rule RecoveryReady holds (openQuorum). The      *)
-(*     genesis set and a rehearsal's one key need only CheckGuardians. A   *)
-(*     new set clears the rehearsal.                                       *)
+(*   - CheckGuardians is all the log asks of a guardian set (openQuorum,   *)
+(*     in apply and replay, the same on every version). RecoverableSet,    *)
+(*     the rule RecoveryReady holds, is asked where one node chooses: the  *)
+(*     proposer (identity.SetGuardians) and the guardian signing           *)
+(*     (Quorum.Signable). A set from before the rule may sit in the log;   *)
+(*     the log warns on load. A new set clears the rehearsal.              *)
 (*   - Genesis (snapshot.go:663) fixes the CA. No entry kind changes it.   *)
 (*                                                                         *)
 (* GuardianQuorum.tla models the quorum protocol (open, sign, cancel,      *)
@@ -65,9 +67,10 @@ VARIABLES
     rehSet,     \* the set the last rehearsal passed under
     compromised,\* the CA key is compromised
     quiet,      \* a fork was classified as a bad entry
+    weak,       \* honest guardians completed a change to a set RecoverableSet refuses
     misclass    \* a differing entry was classified against its signer's status at its index
 
-vars == <<log, fl, gn, gk, rehearsed, rehSet, compromised, quiet, misclass>>
+vars == <<log, fl, gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
 
 -----------------------------------------------------------------------------
 (* state.adminAt, setAdmin, apply *)
@@ -98,8 +101,10 @@ Genesis0 == [k \in Keys |-> IF k = CA THEN <<1>> ELSE <<>>]
 Init ==
     /\ log = [n \in Nodes |-> <<Genesis>>]
     /\ fl = [n \in Nodes |-> Genesis0]
-    /\ gn = 1 /\ gk = 1 /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
-    /\ compromised = FALSE /\ quiet = FALSE /\ misclass = FALSE
+    \* the set may already be one the rule refuses: a log from before it, or the genesis
+    /\ gn \in 1..MaxN /\ gk \in 1..MaxN /\ 2 * gk > gn /\ gk <= gn
+    /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
+    /\ compromised = FALSE /\ quiet = FALSE /\ weak = FALSE /\ misclass = FALSE
 
 -----------------------------------------------------------------------------
 (* Actions *)
@@ -111,7 +116,7 @@ Sign(n, e) ==
     /\ Ok(log[n], fl[n], e, i)
     /\ log' = [log EXCEPT ![n] = Append(@, e)]
     /\ fl' = [fl EXCEPT ![n] = Effect(@, e, i)]
-    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, misclass>>
+    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
 
 \* LogV2.append of the entry node a holds at index i, offered to node b.
 Offer(a, b, i) ==
@@ -127,17 +132,20 @@ Offer(a, b, i) ==
           /\ LET fork == AdminAt(fl[b], e.by, i) IN
              /\ quiet' = (quiet \/ ~fork)
              /\ misclass' = (misclass \/ (fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
-          /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised>>
+          /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
        \/ \* the next index: it must chain on the head and pass apply
           /\ i = h + 1 /\ i <= MaxLen
           /\ IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
           /\ Ok(log[b], fl[b], e, i)
           /\ log' = [log EXCEPT ![b] = Append(@, e)]
           /\ fl' = [fl EXCEPT ![b] = Effect(@, e, i)]
-          /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, misclass>>
+          /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
 
-\* A guardian set enters the log. CheckNewGuardians (quorum.go): CheckGuardians (0 < k <= n,
-\* k above half of n) and RecoverableSet (k < n, 2k - n > 1), the rule RecoveryReady holds.
+\* A guardian set enters the log when old guardians sign a request for it. The log takes any
+\* CheckGuardians set (0 < k <= n, k above half of n), a weak one included, so an old log
+\* replays alike on every version; a request for a weak set may be opened but not completed
+\* here. Honest guardians refuse to sign a set RecoverableSet refuses (k < n, 2k - n > 1, the
+\* rule RecoveryReady holds): the Recoverable conjunct below. Without it, the weak flag trips.
 Recoverable(n, k) == k < n /\ 2 * k - n > 1
 SetGuardians(n, k) ==
     /\ n \in 1..MaxN /\ 2 * k > n /\ k <= n
@@ -145,19 +153,20 @@ SetGuardians(n, k) ==
     /\ (n # gn \/ k # gk)
     /\ gn' = n /\ gk' = k
     /\ rehearsed' = FALSE
+    /\ weak' = (weak \/ ~Recoverable(n, k))
     /\ UNCHANGED <<log, fl, rehSet, compromised, quiet, misclass>>
 
 \* A rehearsal passes under the current set.
 Rehearse ==
     /\ ~rehearsed
     /\ rehearsed' = TRUE /\ rehSet' = <<gn, gk>>
-    /\ UNCHANGED <<log, fl, gn, gk, compromised, quiet, misclass>>
+    /\ UNCHANGED <<log, fl, gn, gk, compromised, quiet, weak, misclass>>
 
 \* The CA's key leaks.
 Compromise ==
     /\ ~compromised
     /\ compromised' = TRUE
-    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, quiet, misclass>>
+    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, quiet, weak, misclass>>
 
 Next ==
     \/ \E n \in Nodes, e \in Entries : Sign(n, e)
@@ -172,7 +181,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ \A n \in Nodes : log[n] \in Seq(Entries \cup {Genesis}) /\ Len(log[n]) <= MaxLen
-    /\ {rehearsed, compromised, quiet, misclass} \subseteq BOOLEAN
+    /\ {rehearsed, compromised, quiet, weak, misclass} \subseteq BOOLEAN
     /\ gn \in 1..MaxN /\ gk \in 1..MaxN
 
 \* Every entry is signed by the CA, or by a key the CA delegated in the entries before it
@@ -209,9 +218,10 @@ ClassifiedByIndex == ~misclass
 \* A new guardian set clears the rehearsal, which proved the old set.
 NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 
-\* The log takes only a guardian set that survives one lost and one compromised guardian
-\* (RecoveryReady: k < n, 2k - n > 1). The genesis set (1 of 1 here) is the one exception.
-NewSetRecoverable == (gn = 1 /\ gk = 1) \/ Recoverable(gn, gk)
+\* No weak set is completed by honest signers: every set a change installs survives one lost
+\* and one compromised guardian (RecoveryReady: k < n, 2k - n > 1). The set the log starts
+\* with may be weak; it stays so until a recoverable one replaces it.
+NewSetRecoverable == ~weak
 
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)

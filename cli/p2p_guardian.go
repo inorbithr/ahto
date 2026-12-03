@@ -343,6 +343,11 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 	if hex.EncodeToString(q.ID[:]) != id {
 		return nil, nil, fmt.Errorf("guardian sign: the payload is request %x, not %s", q.ID, id)
 	}
+	// A guardian does not complete a change to a set recovery cannot use (#442). The log
+	// still applies one, so this refusal is the guardians' own choice.
+	if err = q.Signable(); err != nil {
+		return nil, nil, fmt.Errorf("guardian sign: refusing to sign: %w", err)
+	}
 	if err = describeQuorum(cmd.ErrWriter, q, network); err != nil {
 		return nil, nil, err
 	}

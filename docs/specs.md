@@ -160,7 +160,7 @@ What each `LogV2` property means:
 | `ClassifiedByIndex` | An entry offered at a held index is a fork when its signer is an admin there and it differs. | Kept |
 | `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
 | `ForkAlwaysIncident` | Every fork is reported as a fork, checked for a signer delegated only on the other branch (the same window as v1, kept in v2). | Window, `LogV2.forkclass` |
-| `NewSetRecoverable` | Every guardian set the log accepts after the genesis passes the rule `RecoveryReady` holds (`k < n`, `2k - n > 1`; 3 of 4 is the smallest). Fixed in #442: `CheckNewGuardians` asks it of a `KindGuardians` entry. A rehearsal's one key and the genesis set need only `CheckGuardians`. Shown to fail against the model of the old check. | Kept, `LogV2.recovery` |
+| `NewSetRecoverable` | No weak set is completed by honest signers: a change installs only a set that passes the rule `RecoveryReady` holds (`k < n`, `2k - n > 1`; 3 of 4 is the smallest). The log still takes any `CheckGuardians` set, so old logs replay alike; the proposer (`identity.SetGuardians`) and the guardian signing (`Quorum.Signable`) refuse a weak set, and a node warns on loading one (#442). The model may start weak. Shown to fail when the signer refusal is dropped. | Kept, `LogV2.recovery` |
 | `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
 
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at

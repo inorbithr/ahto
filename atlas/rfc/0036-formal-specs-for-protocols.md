@@ -404,8 +404,8 @@ recovery (#286).
   has one caller, `src/agent/dispatch.go:362`.
 - The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
   (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
-  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differed
-  (fixed in #442, see below), and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
+  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` and `RecoveryReady` differed
+  (handled in #442 at the proposer and the signer, see below), and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
 - No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
   re-signing after a compromise.
 
@@ -428,7 +428,7 @@ not describe an attack):
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
 3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
 4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
-5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below).
+5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below): honest guardians do not complete a weak set.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
    after the genesis; tracked in #441.
 
@@ -437,33 +437,48 @@ The state checkpoint in `src/p2p/checkpoint.go` holds no entry. `KindCheckpoint`
 **Left.** The repository-serving code of RFC 0008 chunk 5 must keep `RepoOnlyShared` and its
 spec must follow it. Leases and co-signing keep the Go model as their check.
 
-## Built: the log refuses a guardian set recovery cannot use (2026-12-03, issue #442)
+## Built: a guardian set recovery cannot use is refused where one node chooses (2026-12-03, issue #442)
 
-**Asked.** The log's `apply` took any guardian set `CheckGuardians` accepts (1 to 32 distinct
-Ed25519 keys, `n/2 < k <= n`), while `RecoveryReady` refuses `k >= n` and `2k - n <= 1`.
-A 2 of 3 or 3 of 3 set could become authoritative and then never be recoverable.
+**Asked.** The log took any guardian set `CheckGuardians` accepts (1 to 32 distinct Ed25519
+keys, `n/2 < k <= n`), while `RecoveryReady` refuses `k >= n` and `2k - n <= 1`. A 2 of 3 or
+3 of 3 set could become authoritative and then never be recoverable.
 
 **Found.** The model window `NewSetRecoverable` (`LogV2.recovery`) reproduced it. In the code
 the two rules lived in two places: `CheckGuardians` in `openQuorum`, and an inline n and k
 test inside `RecoveryReady`, asked by the CLI alone. A rehearsal uses one throwaway key with
-`k = 1`, so it cannot take the stricter rule. The genesis set is checked by `CheckGuardians`
-at the genesis and tests and dev networks start from 1 of 1 and 2 of 3.
+`k = 1`, so it cannot take the stricter rule. A set changes only when the old guardians sign
+it (`signQuorum`), so a weak set is an administrator mistake, not an attacker path.
 
-**Decided.** One new rule, folded from `RecoveryReady`: `RecoverableSet(n, k)`.
-`CheckNewGuardians` is `CheckGuardians` plus `RecoverableSet`; `openQuorum` asks it for a
-`KindGuardians` entry and `SetGuardians` (`src/identity/guardians.go`) asks it before it builds
-the entry. `RecoveryReady` calls `RecoverableSet` and then checks the rehearsal. The genesis
-and `KindRehearsal` keep `CheckGuardians`. For a log that already holds a weak
-`KindGuardians` entry the choice is to reject on apply, as for any rule a load checks:
-replay stops at that entry with `ErrBadEntry`, so no weak set can ever be authoritative. Entry
-times are not wall-clock checked, so a cutoff that spares old entries could be bypassed, and
-no state-free test tells an old entry from a new one. `VerifyVersion` is now 2, so every node
-re-checks its held entries once. A log with such an entry must be cut at it or rebuilt.
+**First attempt, withdrawn (draft #456 at 928024e5).** It made `openQuorum` refuse a weak
+set and bumped `VerifyVersion` to 2. Review found that `openQuorum` runs in replicated apply
+(`src/p2p/snapshot.go:909`, reached from `LogV2.append` :1207 and from the authority FSM,
+`src/p2p/authority/fsm.go:25`) and in load, `Restore` and `startSigned`. A stricter apply check
+is not safe to ship: an old weak entry stops a member from starting, a changed `VerifyVersion`
+splits nodes that hold a signed checkpoint (they skip replay) from those that replay, and in a
+mixed cluster a new follower rejects an entry the old leader committed, so Raft forks. A
+cancelled or expired weak request never changed the set, yet replay would still reject it.
 
-**Built.** `RecoverableSet` and `CheckNewGuardians` (`src/p2p/quorum.go`), the `SetGuardians`
-call, `VerifyVersion = 2`, `TestGuardianChangeMustRecover` and the weak cases in
-`TestSetGuardiansRefused`; the existing quorum tests now use 3 of 4 sets. `LogV2.tla` has
-`Recoverable(n, k)` as a guard on `SetGuardians`, no `weak` variable, and `NewSetRecoverable`
-as a state invariant; `LogV2.recovery.cfg` expects a pass. Against the old model
-(`git show HEAD:atlas/specs/LogV2.tla`) `mise run spec:check LogV2.recovery` reported
-"NewSetRecoverable violated"; against the new one it passes (3592 states).
+**Decided.** Apply and replay must not reject anything they accepted before, so `openQuorum`
+stays on `CheckGuardians` and `VerifyVersion` stays 1. A weak set is refused only where one
+node chooses, which cannot fork: when it is proposed (`identity.SetGuardians`, through
+`CheckNewGuardians`) and when a guardian signs (`Quorum.Signable`, asked by `ahto p2p guardian
+sign` before the key signs). A request for a weak set can still be opened by an old node, but
+it cannot complete while guardians refuse to sign. The rule is one function, `RecoverableSet`,
+folded from the inline test in `RecoveryReady`. A node that loads or applies a log whose
+current set fails it warns once per set in its log (k of n, cannot recover, rotate it), from
+`LogV2.publish`, so an old weak set stays readable. No new entry kind is needed. A CA-signed
+cut-over entry that replaces a weak set without the old guardians would work, and is a
+follow-up. The signing check sits in the CLI because `Guardian.SignQuorum` is in the authority
+package, held by another PR; moving it there is a follow-up.
+
+**Built.** `RecoverableSet`, `CheckNewGuardians` and `Quorum.Signable` (`src/p2p/quorum.go`),
+the warning (`warnWeakSet`), the `signRequest` refusal (`cli/p2p_guardian.go`) and the
+`SetGuardians` call. Tests: `TestGuardianChangeMustRecover` (the log still opens weak
+requests; signing and proposing refuse them), `TestWeakGuardianSetWarns` (a weak-set log
+loads and warns), the refusal in `TestP2PGuardianCommands` (fails without the check: "a
+guardian signed a weak change"), and the weak cases in `TestSetGuardiansRefused`. `LogV2.tla`
+may start weak, takes any `CheckGuardians` set in the log, and lets a change complete only
+under `Recoverable`, modelling honest guardians who refuse to sign a weak set;
+`NewSetRecoverable` is `~weak`, and `LogV2.recovery.cfg` expects a pass (12529 states).
+With the `Recoverable` conjunct removed, `mise run spec:check LogV2.recovery` reports the
+invariant violated.

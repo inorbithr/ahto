@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -17,7 +18,9 @@ import (
 // KindQuorumSign entry. The log checks every rule when it applies the entry, so a replica
 // that replays the log decides alike and no RPC can skip one:
 //
-//   - the set is 1 to maxGuardians distinct 32-byte Ed25519 keys and n/2 < k <= n;
+//   - the set is 1 to maxGuardians distinct 32-byte Ed25519 keys and n/2 < k <= n (the
+//     recovery rule on top of it, RecoverableSet, is not a log rule: every version must
+//     apply the same entries, so it is kept where one node chooses, see CheckNewGuardians);
 //   - a request expires after its entry's time and at most MaxQuorumAge after it;
 //   - a signer is a guardian of the set in force or, for a change, a key it proposes that is
 //     not in force yet; it signs once, and its signature verifies
@@ -94,7 +97,8 @@ func (s *Snapshot) Recovery() Recovery {
 // guardian set: 1 to maxGuardians distinct keys, at most 32 so a certificate's signer bitmap
 // holds them, and n/2 < k <= n. Any two quorums of k then share a guardian, so two
 // certificates of one epoch, or two changes of the set, cannot both be signed by honest
-// guardians who each sign once.
+// guardians who each sign once. It is the whole of what the log asks of a set, in apply and
+// replay on every version; whether a set can recover is asked elsewhere (CheckNewGuardians).
 func CheckGuardians(keys []byte, k uint64) error {
 	n := uint64(len(keys) / keySize)
 	if n == 0 || n > maxGuardians || len(keys)%keySize != 0 || k > n || 2*k <= n {
@@ -112,8 +116,11 @@ func CheckGuardians(keys []byte, k uint64) error {
 }
 
 // CheckNewGuardians is CheckGuardians plus the recovery rule on k and n (RecoverableSet): the
-// check for a set a KindGuardians entry installs, in the log and where the entry is built.
-// The genesis set and a rehearsal's throwaway key take CheckGuardians alone.
+// check for a set a KindGuardians request proposes, where the request is built
+// (identity.SetGuardians) and where a guardian signs it (Quorum.Signable). It is not a rule
+// of the log's apply or replay, which stay on CheckGuardians so that every node, old or new,
+// applies the same entries. The genesis set and a rehearsal's throwaway key take
+// CheckGuardians alone.
 func CheckNewGuardians(keys []byte, k uint64) error {
 	if err := CheckGuardians(keys, k); err != nil {
 		return err
@@ -132,6 +139,34 @@ func RecoverableSet(n, k int) error {
 		return QuorumError(fmt.Sprintf("%d of %d guardians: one compromised guardian could sign two answers; raise k (3 of 4 is the smallest set that recovers)", k, n))
 	}
 	return nil
+}
+
+// Signable reports why a guardian must not sign q: a change to a set RecoverableSet refuses.
+// Refusing to sign is one node's choice and changes no entry, so it cannot fork the log; a
+// weak set cannot complete once enough guardians refuse. A rehearsal is always signable.
+func (q Quorum) Signable() error {
+	if q.Kind != KindGuardians {
+		return nil
+	}
+	return RecoverableSet(len(q.Keys)/keySize, q.K)
+}
+
+// warnWeakSet warns, once per change of set, that the guardian set in force at next cannot
+// recover the network: a log may hold one from before the recovery rule, and it stays
+// readable. prev is the snapshot before, nil on a load.
+func warnWeakSet(network string, prev, next *Snapshot) {
+	keys, k := next.Guardians()
+	if len(keys) == 0 {
+		return
+	}
+	if prev != nil {
+		if pk, pn := prev.Guardians(); pn == k && bytes.Equal(pk, keys) {
+			return
+		}
+	}
+	if err := RecoverableSet(len(keys)/keySize, k); err != nil {
+		slog.Warn("p2p: the guardian set is k of n and cannot recover the network; rotate it with ahto p2p guardian set", "network", network, "k", k, "n", len(keys)/keySize, "err", err)
+	}
 }
 
 // RecoveryReady reports why n guardians with threshold k, rehearsed or not, cannot yet be
@@ -229,11 +264,9 @@ func ParseQuorum(b []byte) (Quorum, string, error) {
 // everything before it changes anything.
 func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 	keys, names := e.F[0], e.F[1]
-	check := CheckGuardians // a rehearsal's one throwaway key is no recoverable set
-	if e.Kind == KindGuardians {
-		check = CheckNewGuardians
-	}
-	if err := check(keys, e.Arg); err != nil {
+	// Replicated: every node, whatever its version, applies the same entries, so the set is
+	// held to CheckGuardians alone (RecoverableSet is asked where one node chooses).
+	if err := CheckGuardians(keys, e.Arg); err != nil {
 		return err
 	}
 	var labels []string
