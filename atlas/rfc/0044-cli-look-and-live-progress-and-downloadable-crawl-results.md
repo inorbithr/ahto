@@ -601,6 +601,55 @@ re-run skips present objects; no secret in output; sign/verify tamper, wrong key
 separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
 
+2026-12-03, download side (closes #535 and #526): `ahto bundle fetch` and `bundle.Fetcher`.
+It reads `latest.json`, checks `ManifestSHA256` against the fetched manifest, verifies both
+signatures with `VerifyLatest` and `Verify` against trusted keys, checks the manifest (kind,
+schema, path safety, sizes, lake manifest present), downloads files in parallel into a staging
+directory next to the destination with a size and sha256 check and a retry, runs `Lake.Verify`
+on the staging directory, then swaps it in (see the review round below).
+Plain http is accepted only for loopback. `src/objstore` is untouched; a small reader lives in
+`src/bundle` (its client timeout is being changed on another branch). Keys come from `--key`,
+`AHTO_BUNDLE_TRUSTED_KEYS` or a compiled-in list that is empty until the publisher key exists
+(open question 2). Proven with a real crawled lake served by an HTTP test server: a good fetch
+opens and verifies; refused with the old directory unchanged and nothing left beside it: bad
+signature, wrong manifest hash, manifest edited after signing, corrupted object of the right
+size, truncated object, interrupted download, missing object, no `latest.json`, no trusted key,
+plain http to a remote host. Incremental crawl after a download: the test adds two commits to
+the source and crawls into the downloaded lake; the crawl re-fetches the full history (the
+bundle has no mirror) but reads and writes only the two new commits. Not built: the setup
+prompt (needs chunk 3's prompt code, so there is no `ahto setup --download` yet) and a
+free-disk check before downloading.
+
+2026-12-03, review round on the download side (PR #549). Redirects: the HTTP client now
+applies the base URL's scheme rule to every redirect target (https, or http to loopback), so
+an https base cannot be sent to plain http on a remote host. Race: a fetch takes an flock on
+`<parent>/.fetch-<name>.lock` (the lake's own lock helper, now exported as `lake.LockFile`)
+from before the first request until after the install, so two fetches into one destination
+run one after the other; a waiting fetch gives up when its context ends. The install swaps an
+existing destination with the staged directory in one step (`renameat2` RENAME_EXCHANGE on
+Linux, `renamex_np` RENAME_SWAP on macOS), so destination is never absent there; where the swap
+is not available it moves the old one aside and puts it back on failure, which leaves a short
+window without the directory (the lock still stops other fetches, not other programs). The
+lock file is left in place on purpose (removing it would reopen a race). Not guaranteed: a
+program that reads or writes the destination while a fetch replaces it is not locked out.
+Data dir: one derivation in `lakedir` (`Bundles`, `DefaultWriteToken`) on `datadir.Join`.
+
+2026-12-03, second review round (PR #549). Windows: the lake lock was a stub there that always
+failed, so a fetch on Windows died with a misleading "another fetch is running". The lock is now
+one wait loop in `src/lake/lock.go` with a per-system `tryLock`: `flock` on unix, `LockFileEx`
+(exclusive, fail immediately, one byte far past any data so the holder note stays readable) on
+Windows, and on any other system an error that says file locking is not supported there. The
+lake writer takes the same lock (`layout.go`), so it had the same Windows gap and is fixed by
+the same change; other Windows gaps in the writer were not checked. Tests: the install fallback
+(the one-step swap forced to fail) is tested both ways: the old lake is moved aside and
+removed, and when the second rename fails the old lake is back whole. The lock proof is
+`TestFetchWaitsForTheDestinationLock`, which now fails if the lock is skipped or its error
+ignored (it checks the error names the running fetch and that no request was made while the
+lock was held); the concurrent-fetch test passes without the lock and proves only that two
+fetches end in a whole lake.
+No key: the error names `--key` and `AHTO_BUNDLE_TRUSTED_KEYS`. Follow-ups filed: #557 setup
+prompt, #558 free-disk check, #559 compile in the publisher key, #560 one retry helper.
+
 2026-12-03, demo timer (chunk 6, #534, closes it): `ahto bundle publish` was missing the
 three things a timer needs, so they are in the command, in Go, tested, not in shell.
 `--state-file` remembers the last publish (a digest of every live repository's complete tips,

@@ -28,14 +28,27 @@ const (
 // else $HOME/.local/share/ahto/lake; "" when neither is set.
 func Default() string { return datadir.Join("lake") }
 
+// DefaultWriteToken is the write token file beside the default lake, "" when there is no
+// data dir. It is the one place that derives the path from the data folder.
+func DefaultWriteToken() string { return datadir.Join("write-token") }
+
+// Bundles is the folder a downloaded lake with the given prefix (such as "crawls/ahto")
+// is installed in by default, below the data folder; "" when there is no data dir.
+func Bundles(prefix string) string {
+	return datadir.Join("bundles", filepath.FromSlash(prefix))
+}
+
 // WriteToken is the file beside a lake that keeps the write token a loopback gateway
 // without identity requires in the Ahto-Write header (atlas/studies/0036): the gateway
 // mints it, and a client on the same machine, such as the bench, reads it.
 func WriteToken(lake string) string { return filepath.Join(filepath.Dir(lake), "write-token") }
 
 // ReadWriteToken is the write token kept beside lake, or "" when there is none yet.
-func ReadWriteToken(lake string) string {
-	b, err := os.ReadFile(WriteToken(lake))
+func ReadWriteToken(lake string) string { return ReadToken(WriteToken(lake)) }
+
+// ReadToken is the write token in the file at path, or "" when there is none.
+func ReadToken(path string) string {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
