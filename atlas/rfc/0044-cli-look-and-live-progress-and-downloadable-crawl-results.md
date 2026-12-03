@@ -591,7 +591,6 @@ re-run skips present objects; no secret in output; sign/verify tamper, wrong key
 separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
 
-<<<<<<< HEAD
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
 checks signatures with the query string, signed body hashes and part checksums; the bundle
@@ -604,8 +603,7 @@ ListParts, page its listings and fail Complete inside a 200; resume resends part
 cannot vouch for; the upload listing is paged; the file read is bounded by the signed size;
 transport errors no longer show the internal query marker; and two AWS documentation vectors
 check the signer. Not proven live (#551, #552).
-||||||| cbfb8c66
-=======
+
 2026-12-03, renderer (PR #530, closes #525): `src/ui` is the one renderer: the colour rule
 (`Colors`: terminal, NO_COLOR unset, TERM not dumb), `Renderer` with one live line (spinner,
 step, bar), ok/warn/fail marks, ANSI-256 theme colours, Plain and JSON modes, and the v1
@@ -614,4 +612,3 @@ progress event with a `Tracker`. `--progress=auto|plain|json` (env `AHTO_PROGRES
 its colour from the renderer's mode, so plain and json never colour log lines. Theme kept to
 the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui` and
 `src/logger` tests and the cli crawl view tests; not run in other terminal emulators or on Windows. Not folded (follow-ups): `cli/bench.go` `confirmRun`, `cli/setup.go` (#526).
->>>>>>> origin/main
