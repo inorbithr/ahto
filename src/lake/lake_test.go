@@ -163,7 +163,7 @@ func TestAnswerBudget(t *testing.T) {
 // search_memory is the code indexes' bound in bytes: the default when empty or invalid
 // (Validate refuses invalid), 0 when off.
 func TestSearchBytes(t *testing.T) {
-	for in, want := range map[string]int64{"": 512 << 20, "lots": 512 << 20, "0MiB": 0, "1GiB": 1 << 30, "64MiB": 64 << 20} {
+	for in, want := range map[string]int64{"": 1 << 30, "lots": 1 << 30, "0MiB": 0, "2GiB": 2 << 30, "64MiB": 64 << 20} {
 		if got := (Limits{SearchMemory: in}).SearchBytes(); got != want {
 			t.Errorf("SearchBytes(%q) = %d, want %d", in, got, want)
 		}

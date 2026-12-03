@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/inorbithr/ahto/sdk/go/probe"
 )
 
 const sample = `package shop
@@ -356,6 +358,57 @@ func Run(o order, l linked, w withSlice, err error, f failer, bad *order) error 
 }
 `
 
+func TestFieldDepthIsProbeDepth(t *testing.T) {
+	if maxFieldDepth != probe.MaxDepth {
+		t.Errorf("maxFieldDepth %d, probe.MaxDepth %d", maxFieldDepth, probe.MaxDepth)
+	}
+}
+
+const deepSrc = `package deep
+
+type n3 struct{ p *int }
+type n2 struct{ in n3 }
+type n1 struct{ in n2 }
+type n0 struct{ in n1 }
+
+type wide struct {
+	a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 *int
+}
+
+type big struct {
+	w0, w1, w2, w3, w4, w5, w6 wide
+}
+
+func Run(d n0, b big) {
+	x := 1
+	_ = x
+}
+`
+
+// A struct nests only maxFieldDepth levels of fields, and one variable adds at most
+// maxSlots slots, so a guard stays short.
+func TestFieldDepthAndSlotLimits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("type-checks against the standard library source")
+	}
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	res, err := Package([]Source{{Name: "/b/deep/run.go", Src: []byte(deepSrc)}}, Options{Path: "deep", Importer: imp})
+	if err != nil || res[0].Err != nil {
+		t.Fatalf("%v %v", err, res)
+	}
+	out := string(res[0].Out)
+	if want := `_ahtoprobe.Group("d", false, _ahtoprobe.Group("in", false, _ahtoprobe.Group("in", false, _ahtoprobe.String("in", "n3"))))`; !strings.Contains(out, want) {
+		t.Errorf("a fourth struct level is not shown by type, want %s in:\n%s", want, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, `_ahtoprobe.Group("b"`) {
+			if n := strings.Count(line, "_ahtoprobe.Ptr("); n > maxSlots || n == 0 {
+				t.Errorf("%d slots for one variable, want 1 to %d", n, maxSlots)
+			}
+		}
+	}
+}
+
 func TestPackageCapturesErrorsAndStructs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("type-checks against the standard library source")
@@ -372,8 +425,8 @@ func TestPackageCapturesErrorsAndStructs(t *testing.T) {
 			vars = s.Vars
 		}
 	}
-	if got := strings.Join(vars, ","); got != "bad,err,f,o" {
-		t.Errorf("captures %q, want bad,err,f,o (a struct with a pointer or a slice is left out, checked below)", got)
+	if got := strings.Join(vars, ","); got != "bad,err,f,l,o,w" {
+		t.Errorf("captures %q, want bad,err,f,l,o,w (a struct with a pointer or a slice goes field by field, checked below)", got)
 	}
 	out := string(res[0].Out)
 	for _, want := range []string{`_ahtoprobe.Any("o", o)`, `_ahtoprobe.Err("err", error(err))`, `_ahtoprobe.Err("f", error(f))`, `_ahtoprobe.Ptr("bad", bad)`} {
@@ -383,7 +436,12 @@ func TestPackageCapturesErrorsAndStructs(t *testing.T) {
 	}
 	for _, no := range []string{`"l"`, `"w"`} {
 		if strings.Contains(out, "_ahtoprobe.Any("+no) {
-			t.Errorf("%s is captured but holds a pointer or slice", no)
+			t.Errorf("%s is copied into an any but holds a pointer or slice", no)
+		}
+	}
+	for _, want := range []string{`_ahtoprobe.Group("l", false, _ahtoprobe.Group("next", l.next == nil, _ahtoprobe.Group("next", _ahtoprobe.Deref(l.next).next == nil, _ahtoprobe.Ref("next", _ahtoprobe.Deref(_ahtoprobe.Deref(l.next).next).next))))`, `_ahtoprobe.Group("w", false, _ahtoprobe.Int("xs.len", len(w.xs)))`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in the output", want)
 		}
 	}
 	fset := token.NewFileSet()
@@ -423,6 +481,27 @@ func Sum(xs []int, label string, scale float64, t *T, pr pair, err error) (total
 	}
 	_ = pr
 	return total + buf[0], s
+}
+
+type mixed struct {
+	n    int
+	name string
+	p    *T
+	xs   []int
+	m    map[string]int
+	i    namer
+	f    func()
+	e    error
+	in   holder
+	c    chan int
+}
+
+func Fields(v mixed, pv *mixed) int {
+	k := 0
+	if v.p != nil && pv != nil {
+		k = len(v.xs) + len(pv.m)
+	}
+	return k
 }
 
 func Refs(h *holder, fn func(int) int, nm namer, pi *int, t *T) int {
@@ -472,7 +551,12 @@ func TestSitesDoNotEscape(t *testing.T) {
 	if !strings.Contains(string(res[0].Out), `_ahtoprobe.Int("xs.len"`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Any("pr", pr)`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Err("err", error(err))`) {
 		t.Fatal("no variables captured")
 	}
-	for _, want := range []string{`_ahtoprobe.Ptr("t", t)`, `_ahtoprobe.Ptr("pi", pi)`, `_ahtoprobe.Ref("h", h)`, `_ahtoprobe.Type("nm", any(nm))`, `_ahtoprobe.Func("fn", fn, fn != nil)`} {
+	for _, want := range []string{`_ahtoprobe.Ptr("t", t)`, `_ahtoprobe.Ptr("pi", pi)`, `_ahtoprobe.Group("h", h == nil, _ahtoprobe.Group("next", _ahtoprobe.Deref(h).next == nil, _ahtoprobe.Group("next", _ahtoprobe.Deref(_ahtoprobe.Deref(h).next).next == nil, _ahtoprobe.Ref("next", _ahtoprobe.Deref(_ahtoprobe.Deref(_ahtoprobe.Deref(h).next).next).next)))`, `_ahtoprobe.Type("nm", any(nm))`, `_ahtoprobe.Func("fn", fn, fn != nil)`} {
+		if !strings.Contains(string(res[0].Out), want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	for _, want := range []string{`_ahtoprobe.Group("v", false, `, `_ahtoprobe.Group("pv", pv == nil, `, `_ahtoprobe.Int("xs.len", len(v.xs))`, `_ahtoprobe.Int("m.len", len(_ahtoprobe.Deref(pv).m))`, `_ahtoprobe.Ptr("p", v.p)`, `_ahtoprobe.Type("i", any(v.i))`, `_ahtoprobe.Func("f", v.f, v.f != nil)`, `_ahtoprobe.Err("e", error(v.e))`, `_ahtoprobe.Group("in", false, _ahtoprobe.Group("next", v.in.next == nil, `} {
 		if !strings.Contains(string(res[0].Out), want) {
 			t.Fatalf("missing %s", want)
 		}

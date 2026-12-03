@@ -319,6 +319,38 @@ The design the issue asked for, and the part of it built. `src/debug/rewrite` is
 - **Why not `-toolexec` yet.** A wrapper over `compile` must also add the probe package to the `-importcfg` of every package it rewrites, so it must build that package and its export data first (Orchestrion does the same). That is its own piece with its own risks (build cache keys, `-trimpath`, vet). Tracked as a follow-up.
 - **Proof.** The rewritten sample and the package's own source parse and type-check against the real SDK (`go/types` with the source importer); a test of `SiteAt` with a stub gateway shows an early site and a late site follow the agent and go off on Close.
 
+### Structs with pointers, field by field (2026-12-03, issue 479)
+
+Asked: capture a struct with a pointer, slice, map, interface or func field, and the
+pointee of a pointer to one, without copying into an `any` what they point to (follow-up
+of #468; pointers, interfaces and funcs landed in #480).
+
+Found: the `any` copy is the leak, because escape analysis ignores the `if site.On()`
+branch. A field read as a typed slot (`Int`, `Ref`, `Type`, `Func`) leaks nothing, so the
+rewriter can build the slots itself.
+
+Decided and built:
+
+- `src/debug/rewrite/capture.go`: `slot` is now `slotOf(name, expr, type, depth,
+  budget)`, so a field is built by the same code as a variable. A struct that is not plain
+  becomes `probe.Group(name, isNil, slots...)`, one slot per field, recursively. A pointer
+  to a struct under 1 KB becomes a Group read through `probe.Deref(p)` (the zero value for
+  nil, so the expression never panics); other pointers stay `Ref`. Limits: `maxFieldDepth`
+  3 (a test pins it to `probe.MaxDepth`; a struct deeper than that is shown by type) and
+  `maxSlots` 64 per variable. Unexported fields of another package are skipped, since a
+  guard cannot name them. `RewriterVersion` is 5.
+- `sdk/go/probe/capture.go`: `Group` and `Deref`. A hit copies the slots within
+  `MaxDepth` and its byte budget, and redacts a field whose name looks secret, the same
+  rule as a variable.
+
+Result: the escape test (`TestSitesDoNotEscape`, now with a struct holding every field
+kind and a pointer to it) finds no new "moved to heap". `BenchmarkSiteOffPointers` is flat,
+0.34 ns/op before and 0.35 ns/op after, 0 allocs. New `BenchmarkSiteOffGroups` (a Group and
+a nil Group pointer): 0.51 ns/op, 0 allocs.
+
+Not proven live: no run against a gateway with a probe on such a struct. A pointee is read
+without a lock, so a concurrent writer shows as a race under `-race`, as for `Ptr`.
+
 ## Open risks
 
 - **No site table yet.** The rewriter now returns each file's sites, but nothing delivers them to the gateway. Until it does, and the rewriter reports each build's sites, the code view offers Add probe on any line of a Go file, and a probe on a line with no site never fires.
@@ -335,6 +367,7 @@ The design the issue asked for, and the part of it built. `src/debug/rewrite` is
 - `Store.crashes()` scans the crash columns inline instead of reusing `scanCrash`.
 - The count past the last page is computed three ways. `findTraces` calls itself and discards a value, while `crashes` and `logs` use `st.count`.
 - RFC 0021 already lists the larger ones: the loopback checks (folded), pprof and the DuckDB profile, the shared migration set, the collector types, and `taskService`/`debugService`.
+- #479 added no second capture path: `slotOf` is the old `slot` taking an expression, and `Group` is read by the same `capture` budget and redaction as `Any`.
 - Probes add no new store. They reuse `debug.duckdb`, `addLogs`, `code.go` and the identity journal.
 - Found while building (2026-11-30):
   - No second tab row was added: the Probes tab is one more entry in the existing `TabNav` in `parts.tsx`, which now scrolls sideways with the same `[scrollbar-width:none]` the other sideways rows use, and `tabClass` gained an `inScroller` flag rather than a copy.
