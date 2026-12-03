@@ -70,10 +70,7 @@ func TestGetSyntax(t *testing.T) {
 	}
 
 	// After ahto parse the server reads the stored nodes.
-	l, err := lake.Open(t.Context(), f.s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := openWrite(t, f.s)
 	st, err := parse.Run(t.Context(), l, parse.RunOptions{})
 	_ = l.Close()
 	if err != nil || st.Parsed != 2 {

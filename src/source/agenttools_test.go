@@ -1058,10 +1058,7 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 	}
 	before := versions()
 
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := openWrite(t, s)
 	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		_ = l.Close()
 		t.Fatal(err)

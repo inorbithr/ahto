@@ -251,10 +251,7 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 		return "", ""
 	}
 	before, _ := stamp()
-	l, err := lake.Open(ctx, f.s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := openWrite(t, f.s)
 	if _, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		t.Fatal(err)
 	}
