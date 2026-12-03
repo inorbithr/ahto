@@ -40,10 +40,10 @@ func (m mapStore[K, V]) size() int            { return len(m) }
 func (m mapStore[K, V]) fold(top map[K]V) store[K, V] {
 	n := maps.Clone(m)
 	if n == nil {
-		n = make(map[K]V, len(top))
+		n = make(mapStore[K, V], len(top))
 	}
 	maps.Copy(n, top)
-	return mapStore[K, V](n)
+	return n
 }
 
 // strRec is one key and value of a strStore.
@@ -207,7 +207,7 @@ func getString[V any](m layered[string, V], k []byte) (V, bool) {
 	if len(k) == 0 {
 		return m.baseGet("")
 	}
-	return m.baseGet(unsafe.String(&k[0], len(k))) // read only, and not kept
+	return m.baseGet(unsafe.String(&k[0], len(k))) //nolint:gosec // read only, and not kept
 }
 
 // isqrt is the integer square root of n ≥ 0.
