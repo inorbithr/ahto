@@ -71,3 +71,32 @@ Once the lines came from memory, those compiles took longer than the lookup itse
 - `TestCodeIndexGrepMatchesGitGrep` compares the index with git grep on a fixture with
   CRLF lines, no final line feed, duplicate blobs, a binary file, a late NUL, a symlink,
   `-diff` attributes and non-ASCII text.
+
+## Update 2026-12-03: the file, symbol, commit and person kinds (issue 447)
+
+The other four kinds of `source_search` now read memory too, from one `query.SearchIndex`
+per head.
+
+- **What it holds.** The rows the four SQL statements read: the files of the head with
+  their language, the symbols joined to those files with their declaration line, and the
+  first-parent commits with their message and author. The person rows are counted from the
+  same commits, per author name, with the newest time, the forge noreply address and the
+  distinct emails.
+- **Same rows, same order.** `Files`, `Symbols`, `Commits` and `People` give the rows and
+  the total of `SearchFiles`, `SearchSymbols`, `SearchCommits` and `SearchPeople`, with the
+  same rank and sort keys. `TestSearchIndexMatchesSQL` compares them on 18 word sets and 4
+  limits, with upper case, non-ASCII names, a hex id prefix and several words.
+- **One matcher.** The code kind's `codeMatcher` moved to `query.Matcher`. The code kind
+  and the four new kinds share it, so exact, prefix, word-start and any-match rank the
+  same everywhere. It replaces the SQL `WordStart` regexp for these kinds.
+- **One cache, one flight, one warm path.** The index sits in the same LRU as the code
+  index, under `search_memory`, and is built through `Server.do` by the shared
+  `Server.index` (also now used by `codeIndex`). `Server.warm` builds it after the code
+  index. While it is not built, or when its rows pass the bound (`TooBig`), the SQL
+  answers as before.
+- **Staleness.** Symbols and history arrive after a head is first crawled, so the key holds
+  the commit and a hash of the table files the rows come from (`historyOf`). Logins change
+  without a new snapshot, so the account of a person is looked up at query time and is not
+  stored.
+- **Result (Apple M4 Pro, `BenchmarkSearchAll`, new search over every kind).** Index: about
+  12.4 ms before, about 38 µs after (git grep path with the index off: about 20 ms, unchanged).

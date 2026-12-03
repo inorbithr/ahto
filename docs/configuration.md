@@ -98,9 +98,10 @@ wasm function results, the source state cache, kept scans, lapses and Arrow answ
 together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
 entry counts still apply; `0MiB` turns the byte bound off (RFC 0043).
 
-`search_memory` bounds the code indexes of search: the text files of each repository's
+`search_memory` bounds the indexes of search: the text files of each repository's
 head, read once after a crawl, so `source_search` finds code lines in memory in a few
-milliseconds instead of running `git grep` on every call. One repository whose text is larger
+milliseconds instead of running `git grep` on every call. It also holds the files,
+symbols, commits and authors of the head, which answer those kinds without a query. One repository whose text is larger
 than it keeps using `git grep`; `0MiB` turns the indexes off (ADR 0045).
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs

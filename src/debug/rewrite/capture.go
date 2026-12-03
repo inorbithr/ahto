@@ -62,11 +62,16 @@ func (w *walker) scopeOf(ft *ast.FuncType) *types.Scope {
 //
 //   - integers, floats, bools and strings (and types built on them) by value, in the
 //     typed slot probe.Int64, Float, Bool or String;
-//   - slices, maps and channels by length, as "name.len", never the elements.
+//   - slices, maps and channels by length, as "name.len", never the elements;
+//   - an error (a static type that has Error) as its type and Error() text, in
+//     probe.Err, nil when it is nil;
+//   - a struct that holds no pointer, slice, map, interface or func, in probe.Any, so
+//     its fields (unexported ones too) are read by reflection within probe.MaxDepth and
+//     the hit's byte budget. A struct over maxStructBytes is left out.
 //
-// A pointer, a struct, an interface or a function is left out: handing one to Hit as
-// an any would make what it points to escape to the heap in every run, probed or not
-// (checked with -gcflags=-m, rewrite_test.go).
+// A pointer, an interface (but error), a function or a struct that holds one is left
+// out: handing one to Hit as an any would make what it points to escape to the heap in
+// every run, probed or not (checked with -gcflags=-m, rewrite_test.go).
 func (w *walker) capture(pos token.Pos) []capVar {
 	if w.ti == nil || w.fscope == nil {
 		return nil
@@ -115,8 +120,47 @@ func (w *walker) slot(name string, t types.Type, pos token.Pos) (expr, label str
 		}
 	case *types.Slice, *types.Map, *types.Chan:
 		return fmt.Sprintf("_ahtoprobe.Int("+strconv.Quote(name+".len")+", len(%s))", name), name + ".len", w.free("len", pos)
+	case *types.Interface:
+		if types.Implements(t, errorIface) {
+			return fmt.Sprintf("_ahtoprobe.Err("+q+", error(%s))", name), name, w.free("error", pos)
+		}
+	case *types.Struct:
+		if plain(u) && stdSizes.Sizeof(u) <= maxStructBytes {
+			return fmt.Sprintf("_ahtoprobe.Any("+q+", %s)", name), name, true
+		}
 	}
 	return "", "", false
+}
+
+// maxStructBytes is the largest struct a site copies by value.
+const maxStructBytes = 1024
+
+var (
+	stdSizes   = &types.StdSizes{WordSize: 8, MaxAlign: 8}
+	errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface) //nolint:forcetypeassert // error is an interface
+)
+
+// plain says whether t holds only values: numbers, bools, strings, arrays and structs of
+// them. Copying such a value into an any moves nothing else to the heap. time.Time
+// counts: its location is never on a stack.
+func plain(t types.Type) bool {
+	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time" {
+		return true
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer && u.Info()&types.IsUntyped == 0
+	case *types.Array:
+		return plain(u.Elem())
+	case *types.Struct:
+		for f := range u.Fields() {
+			if !plain(f.Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // free says whether the predeclared identifier id means what it does in the universe at
