@@ -72,7 +72,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	stale := false
 	if c != nil && c.HasSession {
 		idle, life := s.limits()
-		cur, stale = s.sessions.get(c.Session, s.now(), idle, life)
+		cur, stale = s.session(c.Session, idle, life)
 	}
 	if cur == nil {
 		if s.Public && !own && !adminOnly(m) && protocol.ReadOnly(rpc) {

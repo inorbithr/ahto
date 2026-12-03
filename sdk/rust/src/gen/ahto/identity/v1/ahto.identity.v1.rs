@@ -952,13 +952,14 @@ pub struct Guardian {
     #[prost(message, optional, tag="5")]
     pub last_signed_at: ::core::option::Option<::prost_types::Timestamp>,
 }
-/// A change that needs the guardians' signatures: a new guardian set or a rehearsal.
+/// A change that needs the guardians' signatures: a new guardian set, a rehearsal or a
+/// replacement of the CA.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QuorumRequest {
     /// The request's id: 64 hex digits.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
-    /// Whether it changes the guardians or rehearses a recovery.
+    /// Whether it changes the guardians, rehearses a recovery or replaces the CA.
     #[prost(enumeration="quorum_request::Kind", tag="2")]
     pub kind: i32,
     /// The exact tagged bytes each guardian signs. A guardian checks them and builds the
@@ -980,6 +981,9 @@ pub struct QuorumRequest {
     /// Why it failed.
     #[prost(string, tag="8")]
     pub error: ::prost::alloc::string::String,
+    /// For a CA rekey: whether the new key has proved it holds its private half.
+    #[prost(bool, tag="10")]
+    pub proved: bool,
 }
 /// Nested message and enum types in `QuorumRequest`.
 pub mod quorum_request {
@@ -989,6 +993,7 @@ pub mod quorum_request {
         Unspecified = 0,
         GuardianChange = 1,
         Rehearsal = 2,
+        CaRekey = 3,
     }
     impl Kind {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -1000,6 +1005,7 @@ pub mod quorum_request {
                 Self::Unspecified => "KIND_UNSPECIFIED",
                 Self::GuardianChange => "KIND_GUARDIAN_CHANGE",
                 Self::Rehearsal => "KIND_REHEARSAL",
+                Self::CaRekey => "KIND_CA_REKEY",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1008,6 +1014,7 @@ pub mod quorum_request {
                 "KIND_UNSPECIFIED" => Some(Self::Unspecified),
                 "KIND_GUARDIAN_CHANGE" => Some(Self::GuardianChange),
                 "KIND_REHEARSAL" => Some(Self::Rehearsal),
+                "KIND_CA_REKEY" => Some(Self::CaRekey),
                 _ => None,
             }
         }
@@ -1123,6 +1130,54 @@ pub struct CheckpointLogResponse {
     /// signs (`ahto p2p ca checkpoint --sign`). Stale once another entry is appended.
     #[prost(bytes="vec", tag="2")]
     pub draft: ::prost::alloc::vec::Vec<u8>,
+}
+/// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate and
+/// signed; none asks for the status.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RekeyCaRequest {
+    /// The new CA's tagged public key: opens the rekey request.
+    #[prost(bytes="vec", tag="1")]
+    pub new_ca: ::prost::alloc::vec::Vec<u8>,
+    /// The new CA's signature over the SHA-256 of the open request's payload. With draft set,
+    /// answers the unsigned proof entry for the new CA to sign.
+    #[prost(bytes="vec", tag="2")]
+    pub proof: ::prost::alloc::vec::Vec<u8>,
+    /// A tagged admin key to make a delegate of the new CA. With draft set, answers the
+    /// unsigned delegation entry for the new CA to sign.
+    #[prost(bytes="vec", tag="3")]
+    pub delegate: ::prost::alloc::vec::Vec<u8>,
+    /// Answer the unsigned entry that proof or delegate names instead of appending anything.
+    #[prost(bool, tag="4")]
+    pub draft: bool,
+    /// A proof or delegation entry the new CA signed offline from a draft; the node commits
+    /// it.
+    #[prost(bytes="vec", tag="5")]
+    pub signed: ::prost::alloc::vec::Vec<u8>,
+}
+/// RekeyCAResponse is the output of RekeyCA.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RekeyCaResponse {
+    /// The open rekey request, when there is one.
+    #[prost(message, optional, tag="1")]
+    pub request: ::core::option::Option<QuorumRequest>,
+    /// The unsigned entry, when the request asked for a draft.
+    #[prost(bytes="vec", tag="2")]
+    pub draft: ::prost::alloc::vec::Vec<u8>,
+    /// How many entries the log holds.
+    #[prost(uint64, tag="3")]
+    pub entries: u64,
+    /// The CA in force: its tagged public key.
+    #[prost(bytes="vec", tag="4")]
+    pub ca: ::prost::alloc::vec::Vec<u8>,
+    /// The log's minimum reader version.
+    #[prost(uint64, tag="5")]
+    pub min_reader: u64,
+    /// The index of the entry that completed the last rekey; 0 when none has.
+    #[prost(uint64, tag="6")]
+    pub rekey_at: u64,
+    /// The tagged admin keys that the last rekey ended, which the new CA may delegate again.
+    #[prost(bytes="vec", repeated, tag="7")]
+    pub former_admins: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
 }
 /// SignQuorumRequestRequest is the input of SignQuorumRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -105,6 +105,25 @@ type Snapshot struct {
 	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
 	auth      PasskeyPolicy
 	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
+	rot       Rotation
+}
+
+// Rotation is what a snapshot knows of the CA and its rekeys (RFC 0014, "A guardian-quorum
+// CA rekey").
+type Rotation struct {
+	CA        []byte   // the tagged CA key in force
+	At        uint64   // the index of the last completed rekey, 0 for none
+	Time      uint64   // that entry's time, 0 for none: a session made before it is void
+	MinReader uint64   // the reader version the log requires; a rekey needs 4
+	Fenced    [][]byte // the admin keys the last rekey ended, tagged and sorted
+}
+
+// Rotation is the CA in force and the last rekey. The zero Rotation for a nil snapshot.
+func (s *Snapshot) Rotation() Rotation {
+	if s == nil {
+		return Rotation{}
+	}
+	return s.rot
 }
 
 // Passkey is what the log holds of a WebAuthn credential beside its key: the id the
@@ -552,6 +571,8 @@ type state struct {
 	genesisCA []byte        // the CA the genesis named, the pin a checkpoint must match
 	cas       [][]byte      // every CA the log has had, oldest first; the last is ca
 	rekeyAt   uint64        // the index of the last completed rekey, 0 for none
+	rekeyTime uint64        // that entry's time: a session made before it is void
+	fenced    [][]byte      // the admins the last rekey ended, tagged keys, sorted
 	rekey     *Quorum       // the open rekey request, nil for none
 	opened    []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
 	reader    uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
@@ -637,7 +658,8 @@ func earliest(a, b uint64) int64 {
 // snapshot is the state as an immutable Snapshot. After the first it builds on the last
 // one, copying only what changed since (dirty), so an entry costs O(√n), not O(n).
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > s.readerV(), need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
+	n := &Snapshot{rot: Rotation{CA: s.ca, At: s.rekeyAt, Time: s.rekeyTime, MinReader: s.minReader, Fenced: s.fenced},
+		blocked: s.minReader > s.readerV(), need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites), auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
 	if n.idle == nil {
@@ -1136,29 +1158,51 @@ func (l *LogV2) checkpointDraft() (Draft, Checkpoint) {
 
 // CheckpointUnsigned is CheckpointDraft's entry as bytes ready to sign, with its index, the
 // previous entry's hash, its time and the CA's key as the signer, so the CA's key can sign
-// it on another machine (SignCheckpoint) and the group take the result (Group.CommitCheckpoint).
+// it on another machine (SignOffline) and the group take the result (Group.CommitSigned).
 // It needs the log's genesis, which names the CA key. The entry is stale once another one lands first.
 func (l *LogV2) CheckpointUnsigned() ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	d, _ := l.checkpointDraft()
+	return l.unsigned(l.st.ca, d)
+}
+
+// Unsigned is d as an entry at the log's next index, as bytes ready to sign by signer, a
+// tagged key: the same offline step as CheckpointUnsigned for the other entries a key that
+// is kept off the gateway writes (SignOffline takes a checkpoint, a delegation and a rekey
+// proof). It is stale once another entry lands first.
+func (l *LogV2) Unsigned(signer []byte, d Draft) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.unsigned(signer, d)
+}
+
+// unsigned is Unsigned's work; the caller holds the lock.
+func (l *LogV2) unsigned(signer []byte, d Draft) ([]byte, error) {
 	if len(l.st.ca) == 0 {
 		return nil, errors.New("p2p: the log has no genesis, so no CA key")
 	}
-	d, _ := l.checkpointDraft()
+	if len(signer) == 0 {
+		return nil, errors.New("p2p: no signer")
+	}
 	d.Time = max(uint64(time.Now().Unix()), l.st.time)
-	return l.dom.body(l.st.ca, uint64(l.ents.len()), l.head, d)
+	return l.dom.body(signer, uint64(l.ents.len()), l.head, d)
 }
 
-// SignCheckpoint signs body, a CheckpointUnsigned answer, with key, the CA's key, for the
-// log of network, and answers the entry. It signs nothing but a checkpoint entry made for
-// key: the one thing an offline CA machine is asked to sign here.
-func SignCheckpoint(network string, key crypto.Signer, body []byte) ([]byte, error) {
+// OfflineKinds are the entry kinds SignOffline signs: the three a key kept off the gateway
+// writes.
+var OfflineKinds = []byte{KindCheckpoint, KindDelegate, KindRekeyProof}
+
+// SignOffline signs body, an Unsigned or CheckpointUnsigned answer, with key, for the log of
+// network, and answers the entry. It signs nothing but an entry of an OfflineKinds kind
+// made for key as the signer.
+func SignOffline(network string, key crypto.Signer, body []byte) ([]byte, error) {
 	signer, err := KeyV2(key)
 	if err != nil {
 		return nil, err
 	}
-	if len(body) <= hdrLen || body[0] != 2 || body[1] != KindCheckpoint || !bytes.HasSuffix(body, signer) {
-		return nil, fmt.Errorf("%w: not a checkpoint draft for this key", ErrBadEntry)
+	if len(body) <= hdrLen || body[0] != 2 || !slices.Contains(OfflineKinds, body[1]) || !bytes.HasSuffix(body, signer) {
+		return nil, fmt.Errorf("%w: not a checkpoint, delegation or rekey proof draft for this key", ErrBadEntry)
 	}
 	sig, err := sign(key, signer[0], newDomainV2(network).digest(body))
 	if err != nil {

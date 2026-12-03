@@ -32,7 +32,7 @@ func (c *fakeCheckpointer) Checkpoint(key crypto.Signer, _ time.Duration) error 
 	return nil
 }
 
-func (c *fakeCheckpointer) CommitCheckpoint(raw []byte, _ time.Duration) error {
+func (c *fakeCheckpointer) CommitSigned(raw []byte, _ time.Duration, _ ...byte) error {
 	c.signed = raw
 	return c.commit
 }

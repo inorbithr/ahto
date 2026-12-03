@@ -441,6 +441,13 @@
   },
   {
     "tag": "identity",
+    "name": "RekeyCA",
+    "method": "POST",
+    "path": "/v1/identity/ca/rekey",
+    "description": "Replaces the network's CA by a quorum of guardians (RFC 0014, \"A guardian-quorum CA\nrekey\"). Admins only. With new_ca set, opens the one rekey request for that tagged\npublic key, after writing the minimum reader version 4 entry the rekey kinds need;\nthe guardians then sign it through SignQuorumRequest. With proof set, answers the\nunsigned entry (draft) or commits the signed one (signed) by which the new key shows\nit holds its private half; with delegate set, the same for the entry that makes an\nadmin key a delegate of the new CA, which only the new CA key can sign. Signing\nhappens offline (`ahto p2p ca rekey`), so the new key never sits on a gateway. With\nnothing set, answers the open request and the rotation in force."
+  },
+  {
+    "tag": "identity",
     "name": "Revoke",
     "method": "POST",
     "path": "/v1/identity/revoke",

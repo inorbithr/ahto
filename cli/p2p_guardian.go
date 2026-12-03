@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -371,8 +372,15 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 // threshold and every key it names, with its label.
 func describeQuorum(w io.Writer, q p2p.Quorum, network string) error {
 	kind := "guardian change"
-	if q.Kind == p2p.KindRehearsal {
+	switch q.Kind {
+	case p2p.KindRehearsal:
 		kind = "rehearsal"
+	case p2p.KindRekey:
+		// One tagged key, not a set: say it, and what it ends, before a guardian signs.
+		_, err := fmt.Fprintf(w, "signing CA rekey %x for network %q: the new CA key is ed25519:%s, expires %s\n"+
+			"  it replaces the CA key in force, ends every delegation and every admin signing key, and voids every session opened before it completes\n",
+			q.ID, network, base64.StdEncoding.EncodeToString(q.Keys[1:]), time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
+		return err
 	}
 	n := len(q.Keys) / ed25519.PublicKeySize
 	_, err := fmt.Fprintf(w, "signing %s %x for network %q: %d of %d guardians, expires %s\n",

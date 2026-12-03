@@ -297,6 +297,11 @@ func (s *state) encode() []byte {
 		w.bs(c)
 	}
 	w.u(s.rekeyAt)
+	w.u(s.rekeyTime)
+	w.u(uint64(len(s.fenced)))
+	for _, k := range s.fenced {
+		w.bs(k)
+	}
 	w.bs(s.opened)
 	w.t(s.rekey != nil)
 	if s.rekey != nil {
@@ -444,7 +449,14 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 			s.cas[i] = r.bs()
 		}
 	}
-	s.rekeyAt, s.opened = r.u(), r.bs()
+	s.rekeyAt, s.rekeyTime = r.u(), r.u()
+	if n := r.n(); n > 0 {
+		s.fenced = make([][]byte, n)
+		for i := range s.fenced {
+			s.fenced[i] = r.bs()
+		}
+	}
+	s.opened = r.bs()
 	if r.t() {
 		q := r.quorum()
 		s.rekey = &q

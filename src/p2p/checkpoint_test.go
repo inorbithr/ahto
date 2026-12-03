@@ -363,7 +363,7 @@ func TestOfflineCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := SignCheckpoint(f.log.Network(), f.ca, body)
+	raw, err := SignOffline(f.log.Network(), f.ca, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestOfflineCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.add(t, f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
-	raw, err = SignCheckpoint(f.log.Network(), f.ca, stale)
+	raw, err = SignOffline(f.log.Network(), f.ca, stale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,11 +390,11 @@ func TestOfflineCheckpoint(t *testing.T) {
 	}
 
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	if _, err := SignCheckpoint(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
+	if _, err := SignOffline(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another key: %v", err)
 	}
-	body[1] = KindDelegate
-	if _, err := SignCheckpoint(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
+	body[1] = KindPolicy
+	if _, err := SignOffline(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another kind: %v", err)
 	}
 }

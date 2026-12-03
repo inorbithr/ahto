@@ -550,19 +550,19 @@ func TestOfflineCheckpointCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := p2p.SignCheckpoint("acme", ca, body)
+	raw, err := p2p.SignOffline("acme", ca, body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := log.Len()
-	if err := g.CommitCheckpoint(raw, time.Second); err != nil || log.Len() != n+1 {
+	if err := g.CommitSigned(raw, time.Second, p2p.KindCheckpoint); err != nil || log.Len() != n+1 {
 		t.Fatalf("len %d, %v", log.Len(), err)
 	}
-	if err := g.CommitCheckpoint(raw, time.Second); err != nil && !errors.Is(err, p2p.ErrFork) {
+	if err := g.CommitSigned(raw, time.Second, p2p.KindCheckpoint); err != nil && !errors.Is(err, p2p.ErrFork) {
 		t.Fatalf("the same entry again: %v", err)
 	}
 	person, _ := log.Seal(ca, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}})
-	if err := g.CommitCheckpoint(person, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+	if err := g.CommitSigned(person, time.Second, p2p.KindCheckpoint); !errors.Is(err, p2p.ErrBadEntry) {
 		t.Fatalf("a person entry: %v", err)
 	}
 }

@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -8,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -275,6 +277,56 @@ func TestRekeyCheckpointAndPin(t *testing.T) {
 	if err := pinned.Restore(f.log.Encode()); err != nil || string(pinned.st.ca) != string(f.key) {
 		t.Fatalf("a pinned log did not follow the rekey: %v", err)
 	}
+}
+
+// A completed rekey tells the snapshot the new CA, its entry's index and time, and the admin
+// keys it fenced; the new CA delegates one again through an unsigned draft it signs offline,
+// and a node started from the state checkpoint knows all of it.
+func TestRekeyRotation(t *testing.T) {
+	f := newRekey(t)
+	if r := f.log.Snapshot().Rotation(); r.At != 0 || r.Time != 0 || len(r.Fenced) != 0 || r.MinReader != rekeyReader {
+		t.Fatalf("before a rekey: %+v", r)
+	}
+	f.done(t)
+	adminKey, _ := KeyV2(f.admin)
+	r := f.log.Snapshot().Rotation()
+	if string(r.CA) != string(f.key) || r.At == 0 || r.Time != f.at || len(r.Fenced) == 0 || !slices.ContainsFunc(r.Fenced, func(k []byte) bool { return bytes.Equal(k, adminKey) }) {
+		t.Fatalf("after a rekey: %+v at %d", r, f.at)
+	}
+	draft, err := f.log.Unsigned(r.CA, Draft{Kind: KindDelegate, Time: f.tick(), F: [][]byte{adminKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SignOffline("acme", f.ca, draft); err == nil {
+		t.Fatal("the old CA signed a draft made for the new one")
+	}
+	if _, err := SignOffline("acme", f.next, append(bytes.Clone(draft), 0)); err == nil {
+		t.Fatal("a draft with trailing bytes was signed")
+	}
+	raw, err := SignOffline("acme", f.next, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(raw); err != nil {
+		t.Fatalf("the signed delegation: %v", err)
+	}
+	if _, err := SignOffline("acme", f.next, mustUnsigned(t, f.log, r.CA, Draft{Kind: KindPolicy, Time: f.tick(), F: [][]byte{[]byte("enterprise"), {0}}})); err == nil {
+		t.Fatal("a policy draft was signed offline")
+	}
+	caKey, _ := KeyV2(f.ca)
+	st, err := decodeState(f.log.st.encode(), "acme", caKey)
+	if err != nil || st.rekeyTime != r.Time || len(st.fenced) != len(r.Fenced) {
+		t.Fatalf("the rekey time and fenced keys did not round trip: %v time %d fenced %d", err, st.rekeyTime, len(st.fenced))
+	}
+}
+
+func mustUnsigned(t *testing.T, l *LogV2, signer []byte, d Draft) []byte {
+	t.Helper()
+	b, err := l.Unsigned(signer, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // The proof field of any key type fits: P-256 and ML-DSA-65 new keys complete a rekey.

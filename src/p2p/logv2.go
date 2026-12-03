@@ -99,6 +99,9 @@ const mldsaReader = 3
 // rekeyReader is the reader version that knows the CA rekey kinds; apply refuses them
 // before the log's KindMinReader is this high. maxReader is the newest version the code
 // names: a KindMinReader above it is refused, so a leaked CA cannot fence every node.
+// RekeyReader is rekeyReader, for the service that writes the entry which requires it.
+const RekeyReader = rekeyReader
+
 const (
 	rekeyReader = 4
 	maxReader   = ReaderVersion

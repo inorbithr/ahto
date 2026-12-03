@@ -156,6 +156,18 @@ func RecoverableSet(n, k int) error {
 	return nil
 }
 
+// CheckKeys checks the keys a request names: a guardian set for a change or a rehearsal, one
+// strong tagged Ed25519 key for a rekey.
+func (q Quorum) CheckKeys() error {
+	if q.Kind != KindRekey {
+		return CheckGuardians(q.Keys, uint64(q.K))
+	}
+	if len(q.Keys) != 1+keySize || q.Keys[0] != KeyEd25519 || !strongKey(q.Keys[1:]) {
+		return QuorumError("a rekey names one strong tagged Ed25519 key")
+	}
+	return nil
+}
+
 // Signable reports why a guardian must not sign q: a change to a set RecoverableSet refuses.
 // Refusing to sign is one node's choice and changes no entry, so it cannot fork the log; a
 // weak set cannot complete once enough guardians refuse. A rehearsal is always signable.
@@ -204,6 +216,7 @@ func (q Quorum) Payload(network string) []byte {
 	case KindRehearsal:
 		tag = tagRehearsal
 	case KindRekey:
+		tag = tagRekey
 		// ahto-rkc ... u8 len, network | u16 len, the new key; the key is u16 because a
 		// tagged ML-DSA-65 key is 1953 bytes.
 		b := make([]byte, 0, len(tag)+1+32+8+1+len(network)+2+len(q.Keys))
@@ -538,7 +551,7 @@ func (s *state) signRekey(e EntryV2, rk Quorum) error {
 	rk.Signers = append(rk.Signers[:len(rk.Signers):len(rk.Signers)], key...)
 	rk.Times = append(rk.Times[:len(rk.Times):len(rk.Times)], int64(e.Time))
 	s.signedAt[g] = int64(e.Time)
-	return s.stepRekey(e.Index, rk)
+	return s.stepRekey(e.Index, e.Time, rk)
 }
 
 // proveRekey applies a KindRekeyProof entry: the new CA key's signature of the request's
@@ -557,12 +570,14 @@ func (s *state) proveRekey(e EntryV2) error {
 	}
 	q := *rk
 	q.Proof = true
-	return s.stepRekey(e.Index, q)
+	return s.stepRekey(e.Index, e.Time, q)
 }
 
-// stepRekey keeps rk, or completes it at entry index r when k guardians of the set in force
-// and the new key have signed, whichever entry made it so.
-func (s *state) stepRekey(r uint64, rk Quorum) error {
+// stepRekey keeps rk, or completes it at entry index r, made at time t, when k guardians of
+// the set in force and the new key have signed, whichever entry made it so. It keeps t, so
+// a session made before it can be refused, and the keys it fenced off, so the new CA can
+// delegate the honest ones again.
+func (s *state) stepRekey(r, t uint64, rk Quorum) error {
 	if !rk.complete(s.guardians, s.threshold) {
 		s.rekey = &rk
 		return nil
@@ -571,14 +586,17 @@ func (s *state) stepRekey(r uint64, rk Quorum) error {
 	s.cas = append(s.cas[:len(s.cas):len(s.cas)], s.ca)
 	// Every delegation ends at r, and the old CA stops being an admin: a leaked key may have
 	// delegated keys the network does not know about.
+	s.fenced = nil
 	for k, f := range s.admins {
 		if f.now() {
 			s.admins[k] = f.set(r, false)
+			s.fenced = append(s.fenced, []byte(k))
 		}
 	}
+	slices.SortFunc(s.fenced, bytes.Compare)
 	s.admins[string(s.ca)] = s.admins[string(s.ca)].set(r, true)
 	// The guardians are unchanged, so the rehearsal and the certificate stand; the open
 	// guardian-change requests were made while the old CA could open them, so none applies.
-	s.quorums, s.rekey, s.opened, s.rekeyAt = nil, nil, nil, r
+	s.quorums, s.rekey, s.opened, s.rekeyAt, s.rekeyTime = nil, nil, nil, r, t
 	return nil
 }
