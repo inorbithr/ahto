@@ -69,6 +69,7 @@ type Task struct {
 	Since string `json:"since,omitempty"` // hot_spot: the window, committer dates, RFC 3339
 	Until string `json:"until,omitempty"`
 	Last  int    `json:"last,omitempty"` // lookup recent_hot: the last N non-merge commits
+	Lang  string `json:"lang,omitempty"` // lookup: "rust" for a Rust repository; empty is Go
 
 	With []RepoAt `json:"with,omitempty"` // cross_repo: the other repositories, each at its pin
 }

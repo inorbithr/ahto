@@ -613,3 +613,38 @@ func plain(rows []map[string]string) []map[string]string {
 	}
 	return out
 }
+
+// TestImportCallersUnderASourceRoot: in a tree laid out as GOROOT, import "net/url" is
+// the directory src/net/url, and its callers are listed. A directory that only ends in
+// the import path (src/cmd/internal/net/url) is not the package imported.
+func TestImportCallersUnderASourceRoot(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/go.mod", "module std\n\ngo 1.24\n", "module")
+	gittest.Commit(t, w, "src/net/url/url.go", "package url\n\n// Parse parses.\nfunc Parse() {}\n", "url")
+	gittest.Commit(t, w, "src/cmd/internal/net/url/url.go", "package url\n\nfunc Parse() {}\n", "a look-alike")
+	gittest.Commit(t, w, "src/net/http/h.go", "package http\n\nimport \"net/url\"\n\nfunc Get() { url.Parse() }\n", "http")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	for _, c := range []struct {
+		name, path string
+		want       bool
+	}{
+		{"Parse", "src/net/url", true},
+		{"Parse", "src/cmd/internal/net/url", false},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "path": c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := has(rows, map[string]string{"section": "caller", "path": "src/net/http/h.go", "name": "Get"}); got != c.want {
+			t.Errorf("explain_symbol %s under %s: caller Get in src/net/http = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}

@@ -122,10 +122,14 @@ FROM m ORDER BY m.rank, length(m.path), m.path`
 	return out, total, nil
 }
 
-// DeclLineSQL is the SQL of the line a symbol s declares its name on: start_line counts
-// from its doc comment, so the line after the last line of that comment, else start_line.
+// DeclLineSQL is the SQL of the line a symbol s declares its name on: name_line, the line
+// of the name itself. start_line counts from the doc comment, and a Rust attribute, a Java
+// or TypeScript annotation or a Python decorator can sit between that comment and the name,
+// so "the line after the comment" can be the attribute's line. Rows of an older parse have
+// no name_line: for them it is the line after the last line of the doc comment, else
+// start_line. s must carry name_line.
 func DeclLineSQL(s string) string {
-	return `coalesce((SELECT max(dc.end_line) + 1 FROM comments dc WHERE dc.blob_oid = ` + s + `.blob_oid AND dc.symbol_idx = ` +
+	return `coalesce(` + s + `.name_line, (SELECT max(dc.end_line) + 1 FROM comments dc WHERE dc.blob_oid = ` + s + `.blob_oid AND dc.symbol_idx = ` +
 		s + `.idx), ` + s + `.start_line)::BIGINT`
 }
 
@@ -156,7 +160,7 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	// narrow it (650 ms against 260 ms on golang/go, 2026-12-02). The doc-comment line is read
 	// for the limit rows only.
 	lim := a.add(limit)
-	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.signature, s.exported, ` + rank + ` AS rank
+	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, s.exported, ` + rank + ` AS rank
   FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
   WHERE f.path IS NOT NULL AND ` + cond + `),
 t AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)

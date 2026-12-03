@@ -1,6 +1,6 @@
 sym 0 type coin in=- exported sig=-
 sym 1 constant MAX in=- sig=-
-sym 2 struct Coin in=- sig=- doc=A coin.
+sym 2 struct Coin in=- sig=- lines=7..8 doc=A coin.
 sym 3 field value in=Coin sig=-
 sym 4 function mint in=- exported sig=(account: &signer, value: u64): Coin
 sym 5 function helper in=- sig=(v: u64): u64

@@ -1016,6 +1016,7 @@ lines.
 | container | VARCHAR | enclosing symbol names joined with `.`, else NULL |
 | start_byte, end_byte, start_line, end_line | INTEGER | |
 | name_start_byte | INTEGER | |
+| name_line | INTEGER | the line of `name_start_byte`: the declaration's own line, after its doc comment and any attribute, annotation or decorator (`#[track_caller]`, `@Override`, `@property`). NULL in rows parsed before it was added (2026-12-03); queries then fall back to the line after the doc comment |
 | body_hash | VARCHAR | FNV-1a 64 (`hash/fnv`) of the body with whitespace runs collapsed, hex |
 | doc | VARCHAR | `@doc` text, at most 4 KiB |
 
@@ -2418,7 +2419,9 @@ Decided:
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
     `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
-    `predeclared` (calls only) or `none`. Local variables, fields, predeclared names and
+    `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
+    name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
+    ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and
     names that a call already holds are not in `symbol_refs`.
   - `imports` gains `name` (the name the file uses: the alias, else the last path element
     without a `/vN` suffix, a `.vN` suffix, a `go-` prefix or a `-go` suffix), `end_byte` and
