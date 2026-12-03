@@ -169,7 +169,7 @@ u8    key_type    1 ed25519, 2 P-256
     migration certificate.
   - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
   - `guardians`: a new guardian set, signed by the current quorum.
-  - `rekey`: a new CA key, signed by the guardian quorum (designed, not built: see "A guardian-quorum CA rekey" below).
+  - `rekey`: a new CA key, signed by the guardian quorum (built 2026-12-03: see "A guardian-quorum CA rekey" below).
   - `person`: a person ID, optional name hash, the invite it came from.
   - `credential`: person, kind, key type, public key, transport role (device keys only),
     AAGUID (passkeys).
@@ -3519,10 +3519,9 @@ to 2.
 
 ### What was built (2026-12-03, issue 441)
 
-Built: the log rule, the checkpoint fields, the audit names and the specs. Not built: the
-RPC, the CLI (`ahto p2p ca rekey`, `--prove`, `--redelegate`) and the session void. They are
-follow-ups below, so the guardians can complete a rekey in the log, but no command writes one
-yet.
+Built: the log rule, the checkpoint fields, the audit names, the specs, the RPC, the CLI
+(`ahto p2p ca rekey`, `--prove`, `--redelegate`) and the session void. Live run 2026-12-03
+on loopback ports 18321 to 18330 only, never the shared gateway.
 
 - `KindRekey` (25) and `KindRekeyProof` (26), `ReaderVersion` 4 (`rekeyReader`), `maxReader`.
   `apply` refuses both kinds below `minReader` 4 and with `FlagNonCritical`, and refuses
@@ -3553,13 +3552,45 @@ Deviations and edges, decided while building:
 - The spec's `quorum` names the key the quorum agreed on (or none), not a bare flag, so
   `RekeyConverges` is meaningful. A rekey in the spec may take the slot past `MaxLen`.
 
+Second half (RPC, CLI, session void), same issue:
+
+- One RPC, `RekeyCA` (`identity.v1`), reusing the quorum flow: status, open, cancel, prove and
+  redelegate are fields of one request. It uses the guardian code paths (`openReq`,
+  `SignQuorumRequest`, `CancelQuorumRequest`) and the offline-signing path that the
+  checkpoint already had. `SignCheckpoint` and `CommitCheckpoint` became `SignOffline` and
+  `Group.CommitSigned`, for the kinds in `OfflineKinds` (checkpoint, delegate, rekey proof);
+  `CheckpointUnsigned` became `Unsigned`. The CLI `describeQuorum` and the service `request()`
+  had the kinds hard-coded and now handle `KindRekey`.
+- `Snapshot.Rotation()` returns the CA in force, the entry index and time of the rekey, the
+  minimum reader and the fence. `Quorum.CheckKeys` is the one key check; `SignQuorum` calls it.
+- The rekey opens only after `minReader` is 4. The CLI writes the `KindMinReader` entry
+  itself when it is lower and says so.
+- Session void: `Service.session()` refuses any session created at or before the rekey
+  entry's time (unix seconds), as Unauthenticated. The CLI waits one second after the rekey
+  completes so a new sign-in is later than the entry. Admin identity grants survive a rekey,
+  so an admin signs in again by one-time code.
+- After the rekey the new CA signs delegates offline: `--redelegate` takes the signed
+  delegate entries through the `signed` field of the request. The old admin keys are fenced
+  and listed by the CLI.
+- Bug found while building: `Quorum.Payload` tagged a rekey payload with the guardians tag,
+  so `ParseQuorum` refused it ("not a quorum payload: label"). It now uses the rekey tag.
+- Limit, by design of the gateway: a guardian-authored rekey open is accepted by the log
+  (`TestRekeyGuardianAuthored`) but cannot be sent through the gateway, which holds admin
+  keys only. A guardian signs a request an admin opened, which is the path built.
+- Tests: `TestRekeyRotation` (`src/p2p`), `TestRekeyCA`, `TestRekeyCancel`,
+  `TestRekeyRedelegate`, `TestRekeyVoidsSessions` (`src/identity`; the last fails without the
+  `session()` check: got nil, want Unauthenticated) and `TestRekeyCLI` (`cli`: flag errors,
+  status, open, guardian list and sign, `--prove`, rotation, `--redelegate`, wrong key).
+- Live run: a 3 of 4 guardian set, rekey opened by an admin (0 of 3), signed by three
+  guardians, `--prove` printed "ca in force ... (rekeyed at entry 17)"; the old session
+  went from 200 to 401 "sign in first"; the old admin key was refused a write; after
+  `--redelegate` a new admin session and write worked. Open files under the user data
+  directory: 0.
+
 Follow-ups:
 
-- RPC and CLI for `ahto p2p ca rekey` (open, `--prove`, `--redelegate`), with the proto and
-  SDK regeneration through the generate task, and `TestRekeyCLI`.
-- The session void (`TestRekeyVoidsSessions`): the snapshot keeps the rekey index, but a
-  session records a time, so the entry time of the rekey must be kept too.
-- A live two-node run.
+- Guardian-authored open through a gateway, and a multi-node cluster run.
+- The python, rust and ts SDK packages (BSR regeneration).
 
 Sources: this section, `src/p2p/snapshot.go` and `quorum.go` on origin/main 58c91b0c (read
 2026-12-03), TLC 1.7.4 through `scripts/spec-check.sh`.
