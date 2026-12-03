@@ -60,10 +60,14 @@ type Stats struct {
 // language, as for FunC), with mode a regular file, and a blob a
 // tree_files row names with a path of one of Extensions() that no file
 // version has: a shallow crawl (--depth) writes no file_versions, so its snapshot is
-// read from the trees of the crawled refs. A blob is generated when any path that holds
-// it is (a tree_files blob has no scan, so never). version is the highest extraction
-// version parse_status holds for the blob (the " v<n>" that ends parse_status.parser, 0
-// when it has none), NULL when it has no row. tip is true for a blob at a ref tip or a
+// read from the trees of the crawled refs. A blob is generated when every path that holds
+// it is (a tree_files blob has no scan, so never): golang/go vendors golang.org/x/net's
+// httpcommon/request.go under src/vendor and holds the same blob at
+// src/net/http/internal/httpcommon, where it is the package's own code. version is the
+// highest extraction version parse_status holds for the blob (the " v<n>" that ends
+// parse_status.parser, 0 when it has none), NULL when it has no row. skipped_generated is
+// true when its row says it was skipped as generated: a path added later that is not
+// generated makes it stale. tip is true for a blob at a ref tip or a
 // head a crawl selected (any tree_files row names it).
 func candidatesQuery() string {
 	var langs, exts []string
@@ -77,7 +81,8 @@ func candidatesQuery() string {
 	}
 	byExt += " END"
 	return `WITH p AS (
-  SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version
+  SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
+    bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
   FROM parse_status GROUP BY blob_oid),
 g AS (
   SELECT blob_oid, is_generated, language FROM (
@@ -89,8 +94,9 @@ g AS (
   SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
     WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
   WHERE e IN (` + strings.Join(exts, ", ") + `))
-SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version,
-  min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip
+SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
+  min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
+  bool_or(p.skipped_generated) AS skipped_generated
 FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
 LEFT JOIN (SELECT DISTINCT oid FROM tree_files) t ON t.oid = v.blob_oid
 GROUP BY v.blob_oid ORDER BY v.blob_oid`
@@ -344,6 +350,10 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 		}
 		c.lang, _ = row[4].(string)
 		c.tip, _ = row[5].(bool)
+		// Skipped as generated while every path that held it was; a path since is not.
+		if skipped, _ := row[6].(bool); skipped && !c.generated {
+			c.stale = true
+		}
 		out = append(out, c)
 	}
 	return out, nil

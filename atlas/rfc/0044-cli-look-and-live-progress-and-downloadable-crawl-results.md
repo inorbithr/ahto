@@ -1,0 +1,570 @@
+---
+kind: rfc
+number: 44
+title: "CLI look and live progress, and downloadable crawl results"
+status: draft
+date: 2026-12-03
+public: false
+summary: "Two asks in one RFC. First, ahto's terminal output (crawl, parse, setup, downloads) gets the look of the iohr CLI or better: one event contract for progress, one renderer with live bars, spinners that end ok, warn or fail, and the InOrbit colours, with plain fallbacks for pipes, CI, NO_COLOR and TERM=dumb. Second, prebuilt crawl results on Cloudflare R2, `ahto/` and `languages/`, each with a signed manifest (sha256, size, source commit, storage schema version), verified before the lake is opened, so a user downloads instead of crawling. `ahto setup` asks to download ahto's own crawl (default yes); the big ones are opt-in with their size shown. The renderer is hand-rolled on golang.org/x/term, which is already a dependency. Docs only until this RFC is reviewed."
+---
+
+# CLI look and live progress, and downloadable crawl results
+
+## Asked (owner, 2026-12-03)
+
+A. ahto's terminal output should look as good as the iohr CLI or better: live progress,
+spinners that end ok, warn or fail, themed colours. It covers crawl, parse, setup and
+downloads. Model it on iohr's printed look and theme.
+
+B. Prebuilt crawl results on Cloudflare R2, so users download instead of crawling:
+`ahto/` (ahto's own repository) and `languages/` (go, rust, kernel, more later).
+`ahto setup` asks whether to download ahto's own crawl (default yes). The big ones are
+opt-in, with their size shown.
+
+Scope of this PR: one design RFC, docs only, no code. The bucket and its credentials are the
+owner's to create.
+
+## What exists (read 2026-12-03, ahto main at fd65a3a)
+
+### Progress and output in ahto
+
+- **`src/crawl/progress.go`**: `crawl.Progress{Input, Stage, Done, Total, Detail}` and eleven
+  stages: discover, fetch, keep, list, read, diff, blobs, write, publish, derive, parse.
+  A `reporter` throttles to one report per 100 ms. Crawl, `syncer.Refresh` (derive, parse)
+  and `bench` all feed it.
+- **`cli/progress.go`** (215 lines): `statusWriter` keeps one status line at the bottom of
+  stderr, and a log line clears it and redraws it. `crawlView` draws one live line per stage,
+  redraws every second, leaves a line with the stage time when it ends, and off a terminal
+  logs each stage start and end (progress at most once a minute). It cuts to the width with
+  `x/term`. It has no colour, no bar, no spinner, no ok/warn/fail end mark.
+- **Colour today**: `src/logger/logger.go` honours NO_COLOR for log lines only.
+- **`cli/setup.go`** (366 lines): `agentSetup` prints plain lines with `say`. It asks nothing.
+  `ahto setup` has `--dry-run` and `--agent`.
+- **Other places that print progress their own way** (duplicates, see below):
+  `cli/security.go` (advisory feeds: its own `status.println` and `status.status` lines over
+  `advisory.Progress{Feed, Phase, Status, Records}`), `cli/agent.go` `printEvent` (run events
+  as `> tool` and `! error` lines), `cli/bench.go` (a `Run? [y/N]` read from stdin).
+
+### Downloads, hashes, atomic writes
+
+- **`src/internal/httpcache`**: `Fetch(ctx, client, dir, Source, now)` keeps local copies of
+  HTTP documents and refreshes them by ETag. `src/advisory` is its client. It handles whole
+  documents of feed size, not 30 GB lakes: no range resume, no per-file verify, no progress.
+- **`src/internal/digest`**: `Hex`, `Tagged`, `Reader` (sha256 and size of a stream).
+- **`src/internal/atomicfile`**: temp name then rename, `SyncDir`.
+- **`src/internal/tick`**: a job on a ticker until the context ends. The redraw loop in
+  `crawlView.tick` re-implements this.
+- **Release job** (`.github/workflows/release.yml`): builds per target, then writes
+  `SHA256SUMS` and a build-provenance attestation, then creates the release with `gh`. It is
+  where ahto's own crawl would be built and published (read only; .github is not touched by
+  this PR).
+
+### The lake on disk
+
+- `lake.Manifest` (`src/lake/manifest.go`) names every published file: `format`,
+  `schema_version`, `lake_id`, `seq`, `tables` (each file with path, rows, bytes), `seen`
+  (index files), `repos` (per repository `last_snapshot`, `complete_tips`, `diffed`),
+  `functions`, and a `checksum` of the document. `lake.SchemaVersion` is 1
+  (`src/lake/settings.go`). `Open` refuses a lake whose schema is newer than the binary
+  (`src/lake/layout.go`).
+- `Lake.Verify` (`src/lake/verify.go`) checks each file exists with the footer rows and the
+  byte size the manifest says, and each seen index opens. It does not hash file contents.
+- A **location** (`src/lake/locations.go`, `docs/lake.md`) is a whole lake of its own with its
+  own marker, lock, manifest, mirrors and tables, so a downloaded lake can sit beside the
+  user's own lake without a merge. Nothing in the code merges two lakes.
+- Bare git mirrors live in `git/<repo_id>.git` inside the lake (`Lake.MirrorDir`).
+
+### Identity and signing
+
+- Each network has an ed25519 node key (`p2p.LoadKey`, `p2p.Ed25519`). Signatures are made
+  over a domain prefix of their own, for example `ahto/p2p-invite/v1` (RFC 0034), and RFC
+  0037 signs a node stats snapshot the same way. RFC 0014 is the key-based identity.
+  Nothing yet signs a file for download.
+- RFC 0013 (`src/cas`) moves content-addressed blobs between peers over libp2p. A lake
+  published to R2 is a different channel (a public bucket, no peer needed), but the verify
+  step should reuse the same digest helper.
+
+### Cost numbers already measured
+
+From `atlas/studies/0007-demo-server.md` (8 vCPU, 16 GB server, 2026-11-24): kernel crawl
+57m7s wall, 1h19m52s CPU, lake 33 GB (blobs 36m47s of it); golang/go 5m7s wall; rust-lang/rust
+about 13 minutes (19:58:57Z to 20:11:53Z). The study also lists the Go lake's row counts
+(26,066,309 changes, 1,577,356 commits, 3,496,889 blobs). The Go and Rust lake sizes on disk
+are not in the study; chunk 4 measures them.
+
+### The iohr look (read 2026-12-03)
+
+Sources: `cli/crates/iohr/src/ui.rs` (a copy of the SDK's file, 2777 lines),
+`cli/docs/terminal-theme.md`, `cli/crates/iohr/src/commands/theme/themes.json`,
+`cli/crates/iohr/src/commands/init_crawl/progress.rs`, all on inorbithr/sdk main.
+
+- `ui.rs` wraps cliclack (intro and outro, spinners ending ok, warn or fail, a menu, a
+  question, a confirm and a note box) and indicatif bars with themed marks. Everything for a
+  person goes to stderr, data goes to stdout.
+- `fancy_for` is a pure function of: a terminal on stderr, not `--json`, `NO_COLOR` unset or
+  empty, `TERM` neither unset nor `dumb`. When it is false, every call prints a plain line, a
+  decoration prints nothing, and a question is never asked: the caller reads the flag and
+  takes its own path, so scripts and CI keep exact, stable output.
+- The `inorbit` theme (`themes.json`, generated from the Mac app's `term-config.ts`):
+  background `#0a0a0a`, foreground `#ededed`, accent `#ff9e1b` (cursor and bright yellow),
+  green `#4ade80`, red `#f87171`, yellow `#fbbf24`, blue `#60a5fa`, cyan `#22d3ee`, muted
+  `#737373`. Colours are 24-bit where `COLORTERM` says so, else the nearest of 256.
+- The crawler's progress is one JSON line per event on stderr: `{"event":"progress","v":1,
+  "scope":...,"phase":...,"read":...,"failed":...,"queued":...,"total":...,"cap":...}`. Fields
+  are only ever added, `total` is absent until known, a reader defaults every field and
+  ignores unknown ones, and a line that is not a progress line is skipped.
+
+No code from the paid Admin Kit is used or copied. The colours are the open brand tokens and
+the values in `themes.json`.
+
+## Duplicates found (and what unifies them)
+
+| Duplicate | Where | Fold into |
+|---|---|---|
+| Three progress printers: crawl view, advisory feed lines, agent `printEvent` | `cli/progress.go`, `cli/security.go`, `cli/agent.go` | One renderer (`src/ui`) fed by one event type |
+| `Run? [y/N]` read from stdin | `cli/bench.go` | The renderer's `Confirm` |
+| NO_COLOR rule in the logger only | `src/logger/logger.go` | One `Mode` that the logger and the renderer both ask |
+| Redraw ticker | `cli/progress.go` `tick` | `src/internal/tick` |
+| Elapsed time and size formatting | `duration` in `cli/progress.go`; sizes in other printers | One formatter beside the renderer |
+| Two "download a document" paths if R2 got its own | `src/internal/httpcache` | Extend httpcache with range resume, verify and progress; do not add a second client |
+| Two sha256 helpers | `src/internal/digest`, `lake.Manifest.Checksum` | `digest` only |
+
+## Part A: the look
+
+### The progress event contract
+
+One event type, versioned, as JSON lines. It is what `crawl.Progress` already is, with the
+iohr shape where it fits. A crawl run with `--progress=json` writes one line per event on
+stderr, so another tool (the UI, the site, a CI log) can read it.
+
+```json
+{"event":"progress","v":1,"scope":"github.com/inorbithr/ahto","phase":"blobs",
+ "done":120000,"total":3496889,"failed":0,"queued":0,"bytes":0,"detail":"files"}
+```
+
+Rules, copied from iohr's contract:
+
+- `event` is `progress`. `v` is 1. Fields are only added, never renamed or removed. A reader
+  defaults a missing field and ignores an unknown one.
+- `total` is absent until known. A bar needs it; without it the renderer shows a spinner
+  and a count.
+- `scope` is the input without credentials (`git.Redact`, as `crawl.Progress.Input` today).
+  A line holds counts and the input, never a file path from the repository or a secret.
+- Other events: `{"event":"phase_end","phase":...,"status":"ok|warn|fail","took_ms":...}`
+  closes a phase, so the renderer can print its end mark and a log can keep it. A `warn` is
+  for a phase that finished with a problem the run survives (the crawl warns today when the
+  derive fails; it should say so in this mark).
+
+Phases map to the stages ahto has, grouped into the five the owner named, so the display is
+short and the detail stays in `detail`:
+
+| Phase | Stages it covers | Done and total count |
+|---|---|---|
+| `clone` | discover, fetch, keep, list | git's own `(n/m)`; objects listed |
+| `blobs` | read, diff, blobs | commits, trees, blobs read |
+| `parse` | parse | files |
+| `derive` | derive | rows or functions |
+| `publish` | write, publish | tables written |
+
+A new phase is also used by downloads, see Part B: `download` and `verify`, with `bytes` and
+`total` in bytes. The `Stage` constants stay as they are (they are the finer grain that
+`detail` and the logs keep); a `Phase` field is added to `crawl.Progress`, and the old fields
+are unchanged, so nothing that reads them breaks.
+
+### The renderer and the fallbacks
+
+One package, `src/ui` (name open), with a small surface, all on stderr:
+
+- `Mode`: `Fancy` or `Plain`, from the same pure rule as iohr: stderr is a terminal, not
+  `--json`, `NO_COLOR` unset or empty, `TERM` neither unset nor `dumb`. One place; the logger
+  asks it too. `--progress=auto|plain|json` overrides it, default `auto`.
+- Fancy: an intro line, a spinner per phase that ends with an ok, warn or fail mark and the
+  time, a bar when `total` is known (cells, percent, rate, ETA), a note box for the summary at
+  the end, and `Confirm` and `Select` for questions. Log lines go above the live area, as
+  `statusWriter` does today.
+- Plain: one line per phase start and end, progress at most once a minute (what `crawlView`
+  does off a terminal today). No escape codes, no questions.
+- JSON: the event lines above, nothing else on stderr from the renderer.
+- stdout stays data only. A pipe, `--json` or CI never sees a question; a command that needs
+  one takes a flag (`--yes`, `--no-download`) and fails with a clear message if it would have
+  had to ask.
+- Colours: the `inorbit` theme from iohr's `themes.json` (table above), 24-bit when
+  `COLORTERM` is `truecolor` or `24bit`, else the nearest of 256, else none. Accent amber
+  `#ff9e1b` for the active phase and the bar, green ok, yellow warn, red fail, muted grey for
+  detail and time. Marks: a check, a warning triangle, a cross, and a Braille spinner; each
+  has an ASCII fallback (`ok`, `warn`, `fail`, `-\|/`) for `LANG` without UTF-8 and for
+  Windows consoles that cannot draw them.
+- Width: cut to the terminal width as `crawlView.fit` does, and redraw on a resize signal.
+- Windows: a modern console needs virtual terminal processing turned on once
+  (`SetConsoleMode` through `golang.org/x/sys/windows`, which `x/term` already imports on
+  Windows); where it cannot be turned on the mode is Plain.
+
+### Setup prompts
+
+`ahto setup` today only wires agents. It gets, in order, and only in Fancy mode with a
+terminal on stdin:
+
+1. The agent registration it has now, with a spinner per agent and an ok, warn or fail mark.
+2. "Download ahto's own crawl (about N MB)? [Y/n]", default yes. It is the small one.
+3. A multi-select of the large ones: `golang/go (about N GB)`, `rust-lang/rust`,
+   `torvalds/linux`, each off by default, each with its size from the manifest.
+4. A note box at the end: what was done, where, and the next command to try.
+
+Non-interactive: `ahto setup --download ahto` and `--download languages/go,languages/rust`
+(or `--no-download`); with neither and no terminal, nothing is downloaded and nothing asks.
+`--dry-run` lists what would be downloaded and the sizes.
+
+### Which library
+
+Checked on proxy.golang.org on 2026-12-03:
+
+| Option | Latest | Notes |
+|---|---|---|
+| Hand-rolled on `golang.org/x/term` | v0.48.0 (2026-11-09), already in go.mod | no new dependency; `cli/progress.go` already does the status line, width and redraw |
+| `charmbracelet/huh` | v1.0.1 (2026-11-30) | forms; pulls bubbletea, bubbles, lipgloss and the rest of the Charm stack |
+| `charmbracelet/lipgloss` | v1.1.1 (2026-11-30) | styles and layout only; brings its colour-profile and width libraries |
+| `charmbracelet/bubbletea` | v1.3.11 (2026-11-30) | a full-screen event loop; fights with log lines written to stderr by other goroutines |
+| `charmbracelet/bubbles` | v1.0.1 (2026-11-30) | spinner, progress, on top of bubbletea |
+| `mattn/go-isatty` | v0.0.24 (2026-07-23), already indirect | x/term does the same |
+
+Recommendation: **hand-roll the renderer on `x/term`**, with no Charm dependency.
+
+- ahto builds a static binary and ships it per target (SDK ADR 0010 style packaging is later
+  work). Fewer dependencies keep the binary, the SBOM and the supply-chain review small. The
+  binary-size cost of the Charm stack is not measured here; chunk 0 measures it on the real
+  build before this recommendation is final, and it is the first thing that would change it.
+- Output is not a screen. ahto's commands write logs, progress and data while they run, from
+  several goroutines. A bubbletea program owns the terminal and wants every write to go
+  through its model; `statusWriter` already solves the one thing we need (a live area under
+  the log lines) in 40 lines.
+- The surface we need is small: styled text, one status area, a bar, a spinner, one Confirm
+  and one multi-select. The multi-select and Confirm need raw key input; `x/term` has
+  `MakeRaw` and `ReadPassword` on every platform ahto targets, and ahto reads nothing else.
+- NO_COLOR and `TERM=dumb` are a few lines in `Mode`, in one place, and the logger can share
+  it. A library's own colour detection is a second opinion that can disagree.
+- Windows: `x/term` and `x/sys/windows` are enough for raw mode and VT enable. A library does
+  not remove the need to test on a real console.
+- Cost of this choice: we write and test the key handling for the two prompts ourselves. If
+  prompts grow beyond setup (a wizard like iohr's `init`), re-open this and take `huh` for the
+  forms only, behind the `Mode` check, so a pipe never loads it.
+
+## Part B: downloadable crawl results
+
+### What is published
+
+Two prefixes in one R2 bucket, public read through a custom domain on Cloudflare (no
+egress fee, see Cost):
+
+```
+ahto/<version>/manifest.json
+ahto/<version>/manifest.sig
+ahto/<version>/files/<lake-relative path>      (the parquet files and seen indexes)
+ahto/latest.json                               (signed pointer: the newest version)
+
+languages/<name>/<commit>/manifest.json
+languages/<name>/<commit>/manifest.sig
+languages/<name>/<commit>/files/<lake-relative path>
+languages/<name>/latest.json
+languages/index.json                           (names, sizes, commits; for the setup menu)
+```
+
+`<version>` is ahto's release tag. `<name>` is `go`, `rust`, `kernel`, more later.
+`<commit>` is the source repository's commit that the crawl's default branch pointed at.
+Files are the lake's own published files, not a tarball: they are immutable and named by run,
+so a later version re-uses unchanged objects (the uploader skips a key that exists with the
+same sha256), a download can run in parallel and resume per file, and each file is verified as
+it lands.
+
+### The manifest
+
+`manifest.json` is a new, small document (not `lake.Manifest`, which is the lake's own):
+
+```json
+{
+  "kind": "ahto.crawl.bundle", "v": 1,
+  "name": "go", "source": "github.com/golang/go", "source_commit": "<40 hex>",
+  "crawled_at": "2026-12-03T00:00:00Z",
+  "ahto_version": "v0.1.6", "storage_schema_version": 1, "lake_format": 1,
+  "bytes_total": 7500000000, "rows_total": 0,
+  "files": [{"path": "tables/commits/run-x.parquet", "bytes": 123, "sha256": "<64 hex>"}],
+  "lake_manifest": "manifest/00000012.json"
+}
+```
+
+- `storage_schema_version` is `lake.SchemaVersion` of the ahto that built it. The client
+  refuses a bundle whose number is newer than its own (the same rule as `lake.Open`), and
+  for an older one says how to upgrade it or fetch a newer bundle. This is the field that
+  keeps a bundle from being opened by a binary that would misread it.
+- Fields are only added. A client ignores what it does not know, and refuses a bundle whose
+  `v` is higher than it reads.
+- The listing `languages/index.json` carries each bundle's `bytes_total` so setup can show
+  the size before anything is downloaded.
+
+### Signing
+
+The publisher signs the exact bytes of `manifest.json` with an ed25519 key over its own
+domain prefix, `ahto/crawl-bundle/v1` (the pattern of `ahto/p2p-invite/v1`), and writes the
+signature to `manifest.sig` with the key id. `latest.json` and `index.json` are signed the
+same way, with their own prefixes, so a signature for one cannot pass for another.
+
+Which key: the release job and the demo server publish as ahto, not as a user, so the key is
+a **publisher key** held by InOrbit, not a network member's node key. It uses the same
+primitives as RFC 0014's key-based identity (`p2p.Ed25519`, the fingerprint format with its
+type byte) so there is one key format in ahto. The public key is compiled into the ahto
+binary and listed in the release notes, so a client does not trust the bucket for it. Rotation
+is a new binary with the old and new key both accepted for one release. Whether the publisher
+key becomes a member of a guardian-quorum network (RFC 0014) or stays a plain key is an open
+question for the owner.
+
+Why sign at all, with sha256 in the manifest: a bucket (or a custom domain, or a token) that
+is taken over could serve a manifest with matching hashes of bad files. The signature ties the
+list of hashes to a key the bucket does not hold.
+
+### Verify before open
+
+The client, in order, writing to a staging directory next to the lake, never into it:
+
+1. Fetch `latest.json` (or the named version) and `manifest.json` and `manifest.sig`; verify the
+   signature against the compiled-in key. Fail: stop, nothing written.
+2. Check `storage_schema_version`, `v`, `ahto_version` floor and free disk space against
+   `bytes_total` (and say so before the download starts).
+3. Download each file (parallel, range-resumable, ETag as `httpcache` does), hashing as it
+   streams (`digest.Reader`), and compare size and sha256 with the manifest. A mismatch
+   deletes that file and retries once, then fails.
+4. Run `Lake.Verify` on the staged lake (rows and sizes against the lake manifest), on top of
+   the sha256 check.
+5. Only then `atomicfile`-style rename the staged directory to its place (a new location, see
+   below), and sync the directory. A killed download leaves only the staging directory, which
+   the next run resumes or removes.
+
+A bundle that fails any step is never opened.
+
+### Where a download goes
+
+As a **location** (`src/lake/locations.go`): a whole lake of its own beside the user's own
+lake, for example `<data>/bundles/ahto` and `<data>/bundles/languages/go`. No merge of two
+lakes is needed, and nothing the user crawled is touched. `OpenAll` already reads many lakes.
+Whether queries across the user's lake and a downloaded one work without extra work is not
+checked here and is chunk 5's first test.
+
+### Incremental crawl after a download
+
+**Does it work today? Partly, by reading the code; not run.** What is true from the code
+(`src/crawl/crawl.go`, `src/crawl/ingest.go`, `src/lake/manifest.go`, read 2026-12-03):
+
+- A lake that ships `repos[id].complete_tips`, `diffed` and the `seen` indexes carries what a
+  later crawl uses to skip work: it lists only objects not reachable from the complete tips
+  (`RevListObjects` with those tips excluded, `ingest.go` line 210 and after), and a commit
+  already in the seen index is not diffed or written again.
+- A crawl always fetches into the bare mirror `git/<repo_id>.git` first
+  (`crawl.go`, fetch stage, `InitMirror` then `Fetch`). A bundle without that mirror starts
+  with an empty one, so the first crawl after a download **fetches the whole history again**
+  (a full clone, 7 GB class of transfer for the kernel; minutes for go) before it excludes
+  the tips. It then reads and writes only the new commits. So the result is right, the
+  network cost is a full fetch, and the parse cost is the increment.
+- The short-cut at `crawl.go` line 137 (nothing new: publish the same state) needs the mirror
+  not to be shallow and the snapshot to match; with a fresh mirror it will not fire.
+- If a complete tip is gone from the remote (force-push), the exclude has an object that no
+  mirror can have. What `RevListObjects` does with an unknown exclude is not tested here.
+
+So: **correct, but it pays a full fetch, and one edge (a vanished tip) is unverified.** Options,
+for the owner to pick in the open questions:
+
+1. Ship the bare mirror as a second, optional file set (`mirror/`), always for `ahto/` (it is
+   small), opt-in for the big ones. A download then continues like a normal lake.
+2. Ship no mirror; fetch with a depth or a `--shallow-since` bounded by the bundle's
+   `source_commit` date. That needs the crawl to treat a shallow mirror with complete tips
+   correctly, which `crawl.go` line 137 and `ingest.go` lines 234 to 243 handle only for
+   shallow commits, not for this case.
+3. Say plainly that a downloaded bundle is a snapshot at its commit, and a crawl of the same
+   repository goes into the user's own lake.
+
+Recommendation: 1 for `ahto/`, 3 for the big ones in the first release, and chunk 5 proves
+the claim above with a real test (download, crawl, count the rows read) before anything is
+promised in the docs.
+
+### Who publishes
+
+- **`ahto/<version>/`**: the release job (`.github/workflows/release.yml`), after the binaries
+  are built. It crawls ahto's own repository at the release tag with the built binary, so
+  the bundle's `storage_schema_version` is exactly the binary's, signs the manifest, and
+  uploads. The signing key and the R2 token are repository secrets the owner creates. The job
+  change needs a workflow audit before it is merged (the `.github` rule), so it is its own PR.
+- **`languages/<name>/<commit>/`**: the demo server (`atlas/studies/0007-demo-server.md`),
+  which already crawls go, rust and the kernel on an hourly lake schedule. A timer job
+  publishes a bundle when a language's tip moved and a minimum interval has passed (default
+  weekly), and keeps the last N. The kernel crawl is 57 minutes and a 33 GB lake, so it runs
+  rarely and never during a deploy. The job reads the lake read-only and never exposes the
+  signing key to the web process.
+- A manifest from either publisher is the same document; only the key and the job differ.
+
+### Cost (R2 prices read 2026-12-03 on developers.cloudflare.com/r2/pricing)
+
+- Storage: $0.015 per GB-month, standard. Free tier: 10 GB-month. Egress to the internet: no
+  charge. Class A (writes): $4.50 per million. Class B (reads): $0.36 per million; free tier
+  1 million and 10 million a month.
+- Storage, steady: the kernel lake at 33 GB, one kept version, is about $0.50 a month
+  ($0.015 x 33). Three languages with two kept versions each is on the order of 100 GB, about
+  $1.50 a month. `ahto/` per release is small (the Go and Rust sizes still to measure). These
+  are estimates from the 2026-11-24 lake size; chunk 4 replaces them with measured numbers.
+- Requests: one download is one request per file (thousands for a big lake). A hundred
+  downloads of the kernel a month is well under the free Class B allowance. Uploads are
+  Class A, once per version, and skipped for unchanged files.
+- No egress charge is the reason R2 fits: a 33 GB download costs the project nothing in
+  bandwidth. A bucket behind a public custom domain should have a rate limit and a cache rule
+  on Cloudflare so a scraper cannot run the request count up.
+
+## Not in scope
+
+- Building any of it. This is the design; chunks below are the build, each its own PR.
+- Hosting other users' lakes, or any upload from a user. Only InOrbit's publisher key signs.
+- Merging a downloaded lake into the user's lake (no code merges two lakes today).
+- Private repositories. Only public repositories are published.
+- A new UI page. The web UI may later read the same progress lines; it is not designed here.
+- Creating the bucket, the domain, the token or the key. They are the owner's.
+- Packaging (Homebrew, APT, winget). That stays with the release-packaging plan.
+- Replacing the logger. The logger shares the `Mode` rule and keeps its own format.
+
+## Owner's read and the publisher design (2026-12-03)
+
+The owner read this RFC on 2026-12-03 and approved the direction. The bucket, the domain,
+the tokens and the publisher key are the owner's to create; this repository holds none of
+them. The public base URL is **`lake.ahto.dev`**: `https://lake.ahto.dev/<key>` for every key
+in this document. Two more asks came with the approval: look at how the other InOrbit
+projects push to R2 and do it better if we can, and keep the theme work small.
+
+### How the InOrbit side pushes to R2 (finding, 2026-12-03)
+
+- The company infrastructure repository keeps Terraform state in an R2 bucket in the EU
+  jurisdiction, through the S3 backend. Credentials are an access key id and a secret in the
+  environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), kept in a cluster Secret and
+  never on disk or on a command line. The endpoint is the account's `r2.cloudflarestorage.com`
+  S3 URL (the EU jurisdiction has its own `eu.` form of it).
+- The packages host is already on R2 (RFC 0021 there). The websites are not: they go to
+  Cloudflare Workers static assets with `wrangler deploy`, not into a bucket.
+- A search of the build server found nothing that pushes to R2 from a system path.
+- So the existing practice is: the S3 API, one scoped key pair, credentials from the
+  environment, never in a flag. There is no content-addressed uploader, no skip of objects
+  already present, and no signed manifest anywhere. Those three are what ahto adds.
+
+### What ahto does better, and the publisher that follows
+
+| Existing practice | Publisher in chunk 6 | Why |
+| --- | --- | --- |
+| Overwrite by path | Objects named by content: `objects/<sha[:2]>/<sha256>` | An object never changes, so it is cached for a year, and two bundles that share a file share the object. |
+| Upload everything | HEAD first, skip an object that is there at the same size; PUT with `If-None-Match: *` for the rest | A re-run, or a resumed one, sends only what is missing. |
+| Trust the transfer | The sha256 of each body is signed into the request (`x-amz-content-sha256`) and R2 refuses a body that differs | A file that changes while uploading is never stored. |
+| State changes in place | Objects first, then `manifest.json` and `manifest.sig`, then `latest.json` last | `latest.json` is the only thing that moves. A failed run leaves unreferenced objects and no broken bundle. |
+| Tooling per case (Terraform, wrangler) | One small S3 V4 client in the standard library, tested against the AWS published vector | No cloud SDK added to a binary that has none. |
+
+This **replaces the `files/<lake-relative path>` layout** of "What is published" above. Files
+are stored once under `objects/`, and each bundle's manifest maps lake-relative paths to
+object hashes. Dedupe across versions and across languages is then free, and the "skip"
+check needs only a key and a size. The bundle layout becomes:
+
+```
+objects/<sha[:2]>/<sha256>                    (shared by every bundle; immutable)
+<prefix>/<id>/manifest.json                   (path -> sha256 and bytes; signed)
+<prefix>/<id>/manifest.sig
+<prefix>/latest.json                          (signed pointer; the only mutable key)
+```
+
+Signing keeps the key format ahto already has: the publisher key is a libp2p ed25519 key
+file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
+(`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
+a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
+pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
+environment variables, never from flags, and no output or error prints them.
+
+Known limits, recorded rather than hidden: one PUT holds at most 5 GiB (multipart upload is a
+follow-up; the kernel's biggest lake file is the case to check); R2 temporary scoped
+credentials would be better than a long-lived key pair and are a follow-up; the publisher
+has not been run against the live bucket.
+
+### Theme scope (owner: "careful with introducing it")
+
+From the iohr CLI look, ahto takes only:
+
+- the colours (the `inorbit` theme's palette, as plain ANSI-256 or truecolor values);
+- the ok, warn and fail marks;
+- one spinner and one bar;
+- the plain fallback for a non-TTY output, `NO_COLOR` and `TERM=dumb`;
+- the JSON progress events.
+
+Nothing else comes across: no layout engine, no pane or table system, no theme file format,
+no animation set. If a piece is not in that list it is not in chunk 1.
+
+## Open questions for the owner
+
+Answered on 2026-12-03 are marked **answered**. The rest stay open and block only the chunk
+named.
+
+1. **Bucket and credentials.** **Answered:** the owner creates the bucket, the domain
+   (`lake.ahto.dev`), the tokens and the publisher key. Still to settle with them: the
+   bucket's jurisdiction (EU, as the company state bucket, or default), one write token for
+   the release job and one for the demo server, and where the offline copy of the key lives.
+   I will not create or hold any of them.
+2. **Publisher key and RFC 0014.** Open. A plain compiled-in key, or a member of a
+   guardian-quorum network so a rekey has a defined path? The publisher reads a key file, so
+   either works; the reader side (chunk 5) is what needs the answer.
+3. **Incremental after a download.** Open. Option 1, 2 or 3 above? Do you want the mirror
+   shipped for `ahto/` (small), and is a snapshot-only bundle acceptable for the big ones?
+4. **Which languages first, and how many versions kept.** Open. go, rust and kernel from the
+   demo server; the rest later. How many commits per language stay in the bucket?
+5. **How often languages republish.** Open. Weekly by default in this RFC; the kernel monthly?
+6. **Setup default.** Open. Yes for ahto's own crawl, as asked. Should it be skipped when the
+   user already has `ahto` in their lake?
+7. **Library.** Open. Accept the hand-rolled renderer on `x/term`, pending the size
+   measurement in chunk 0? The theme scope above is the limit on what it draws.
+8. **Brand.** **Answered in part:** the owner wants only colours, marks, one spinner and one
+   bar, the plain fallback and JSON events from the iohr look. Confirm that the `inorbit`
+   theme colours are the ones to use.
+9. **Public base URL.** **Answered:** `lake.ahto.dev`.
+10. **Direction.** **Answered:** approved on 2026-12-03, with the shared `objects/` layout
+    above in place of `files/<path>`.
+
+## Chunk plan
+
+Each chunk is its own PR with a few grouped tests, in this order (each one ships value alone).
+
+0. **Measure.** Binary size and build time with and without the Charm stack on the real
+   build (one throwaway branch, deleted after); Go and Rust lake sizes on the demo server.
+   Output: numbers in this RFC. Settles the library question.
+1. **`src/ui` core.** `Mode`, theme, marks with ASCII fallbacks, status area (move
+   `statusWriter`), `Spinner` and `Bar`, a duration and size formatter. Logger asks `Mode`.
+   Tests: mode matrix (tty, `--json`, `NO_COLOR`, `TERM=dumb`, no `COLORTERM`), golden output
+   for plain and for fancy at fixed width.
+2. **Event contract.** Add `Phase`, the `phase_end` event, `--progress=json`; keep every old
+   field. Move `crawlView` onto `src/ui` (delete its own draw code); advisory and `agent`
+   `printEvent` use the same type. Tests: a JSON line parses with an unknown field added;
+   the five phases appear in order on a small crawl; the plain log lines are unchanged.
+3. **Prompts and setup.** `Confirm` and `Select` on `x/term` raw mode; replace `bench`'s
+   `Run? [y/N]`; `ahto setup` spinners, note box, `--yes`, `--no-download`. Tests: never asks
+   without a terminal, `--dry-run` output, a keystroke script through a pty.
+4. **Manifest and signing.** The bundle manifest type, `ahto/crawl-bundle/v1` signing and
+   verify with the compiled-in key, a `bundle` command to build a manifest from a lake (the
+   publisher side, no upload yet). Tests: tampered file, tampered manifest, wrong key, newer
+   schema, newer `v`, unknown field.
+5. **Download and verify.** Extend `httpcache` with range resume, per-file sha256 and
+   progress events; stage, verify (`Lake.Verify`), rename into a location; `ahto setup` and
+   `ahto bundle pull`. Tests against a local HTTP server: resume after a cut, bad hash, low
+   disk. First tests also answer: queries across two lakes, and a crawl after a download
+   (rows read, bytes fetched), which settle the incremental question for real.
+6. **Publishers.** The upload step for the release job (own PR, workflow audit) and the demo
+   server timer. Uses the owner's bucket and keys; not started before question 1 is answered.
+7. **Docs.** `docs/getting-started.md`, `docs/commands.md` and `docs/lake.md` get the new
+   flags and the download flow; the site's install page mentions it.
+
+## What was built
+
+2026-12-03, this RFC: the owner's read, the R2 finding, the publisher design and the theme
+scope (section above). Docs only.
+
+2026-12-03, publisher (PR #536, closes #527): `ahto bundle publish` and `ahto bundle key`;
+`src/objstore` (S3 V4 client, checked against the AWS published example); `src/bundle`
+(manifest from the lake, ed25519 signing with domain prefixes, `Publisher` with a worker pool,
+HEAD skip, fail-fast, dry run). Proven with a fake S3 that verifies every signature and body
+hash: objects before the manifest, `latest.json` last; a failed object means no manifest; a
+re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
+separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
+credentials, #534 demo timer, #535 download side.

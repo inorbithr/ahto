@@ -74,11 +74,14 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		}
 		return "", nil
 	}
+	if own && m.Name() == "RekeyCA" && s.rekeyByKey(rekeyRequest(req)) {
+		return "", nil // a guardian's own key proves the step, no session (RFC 0014)
+	}
 	var cur *session
 	stale := false
 	if c != nil && c.HasSession {
 		idle, life := s.limits()
-		cur, stale = s.sessions.get(c.Session, s.now(), idle, life)
+		cur, stale = s.session(c.Session, idle, life)
 	}
 	if cur == nil {
 		if s.Public && !own && !adminOnly(m) && protocol.ReadOnly(rpc) {
@@ -143,31 +146,48 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 // A long call, such as a dispatched agent run, asks it again while it runs, so a caller
 // removed or demoted midway is stopped (RFC 0030). With identity off it answers nil.
 func (s *Service) Recheck(ctx context.Context) error {
+	_, admin, err := s.Standing(ctx)
+	if err == nil && !admin {
+		return errDenied
+	}
+	return err
+}
+
+// Standing is who the caller of ctx is and what it holds, for a read that a member may
+// make of its own: the person, whether it holds admin network-wide, or why it holds
+// nothing (no live fresh session, a credential no longer in the log, no member role).
+// With identity off it answers no person and admin, as Recheck answers nil.
+func (s *Service) Standing(ctx context.Context) (person string, admin bool, err error) {
 	if !s.on() {
-		return nil
+		return "", true, nil
 	}
 	cur, stale := s.current(ctx)
 	if cur == nil {
-		return errNoSession
+		return "", false, errNoSession
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	switch {
 	case !ok:
 		_, _ = s.sessions.end(cur.id)
-		return errNoSession
+		return "", false, errNoSession
 	case stale:
-		return errReauth
-	case g.Roles&RoleAdmin == 0:
-		return errDenied
+		return "", false, errReauth
+	case g.Roles&RoleAdmin != 0:
+		return g.Person, true, nil
+	case g.Roles&RoleMember == 0:
+		return "", false, errDenied
 	}
-	return nil
+	return g.Person, false, nil
 }
 
-// adminRead is the fixed list of identity reads only an admin may call: they show other
-// people's invites and actions, and the guardians who can recover the network.
+// adminRead is the fixed list of identity calls only an admin session may make, not a member
+// on their own session: reads that show other people's invites and actions and the
+// guardians who can recover the network, and two that also write, RekeyCA (an admin opens a
+// rekey, redelegates) and CheckpointLog (an admin signs a checkpoint). The name stays for
+// the reads it began with. A guardian's own signed step skips this check (rekeyByKey).
 func adminRead(name protoreflect.Name) bool {
 	switch name {
-	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians":
+	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians", "RekeyCA", "CheckpointLog":
 		return true
 	}
 	return false
@@ -251,4 +271,18 @@ func pin(req proto.Message, name protoreflect.Name, v string) {
 func (s *Service) refused(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
 	s.note("call.denied", person, hex.EncodeToString(cred), string(m.FullName()), err)
 	return err
+}
+
+// rekeyRequest is req as the generated type: the gateway hands Authorize a dynamic message.
+func rekeyRequest(req proto.Message) *identityv1.RekeyCARequest {
+	if r, ok := req.(*identityv1.RekeyCARequest); ok {
+		return r
+	}
+	var r identityv1.RekeyCARequest
+	if req != nil {
+		if b, err := proto.Marshal(req); err == nil {
+			_ = proto.Unmarshal(b, &r)
+		}
+	}
+	return &r
 }

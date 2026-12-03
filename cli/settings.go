@@ -387,15 +387,16 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		},
 	})
 	// A network admin reads the table with SQL and the run built-ins (RFC 0033): the
-	// agent service's own check, and with identity on a fresh admin session.
-	src.SetRuns(st, func(ctx context.Context) error {
+	// agent service's own check, and with identity on a fresh admin session. A member
+	// reads the runs it started through the two run built-ins only (RFC 0042, G23).
+	src.SetRuns(st, func(ctx context.Context) (string, bool, error) {
 		if err := ags.Refuse(ctx); err != nil {
-			return err
+			return "", false, err
 		}
 		if m != nil {
-			return m.svc.Recheck(ctx)
+			return m.svc.Standing(ctx)
 		}
-		return nil
+		return "", true, nil
 	})
 	return func() { src.SetRuns(nil, nil); dec.SetLog(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
 }

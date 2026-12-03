@@ -57,3 +57,12 @@ func TestOf(t *testing.T) {
 		}
 	}
 }
+
+func TestVendorDir(t *testing.T) {
+	for p, want := range map[string]bool{"vendor/a/b.go": true, "x/node_modules/y.js": true, "third_party/a.go": true,
+		"ios/Pods/a.m": true, "dist/a.js": false, "cache/a.go": false, "deps/go.mod": false, "debian/control": false} {
+		if got := VendorDir(p); got != want {
+			t.Errorf("VendorDir(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/filerole"
 )
 
 // Ecosystem names, spelled as OSV spells them.
@@ -90,13 +92,18 @@ func Counts(p string, data []byte, sib Sibling) (direct, indirect int, err error
 	return direct, indirect, err
 }
 
-// skipped are directories whose manifests are not the project's own: installed packages,
-// vendored copies and test fixtures.
-var skipped = map[string]bool{"node_modules": true, "vendor": true, "testdata": true, ".git": true,
-	"bower_components": true, "site-packages": true, ".venv": true, "__fixtures__": true, "fixtures": true}
+// skipped are directories whose manifests are not the project's own and that filerole's
+// vendor rule does not name: test fixtures, Python installs and git's own folder. Vendored
+// copies (vendor, node_modules, bower_components, third_party) are filerole.VendorDir (not
+// filerole.Of, whose go-enry patterns also match a project's own dist/, deps/ or external/).
+var skipped = map[string]bool{"testdata": true, ".git": true, "site-packages": true, ".venv": true,
+	"__fixtures__": true, "fixtures": true}
 
 // Skip says whether a manifest at p belongs to something other than the project.
 func Skip(p string) bool {
+	if filerole.VendorDir(p) {
+		return true
+	}
 	for d := range strings.SplitSeq(path.Dir(p), "/") {
 		if skipped[d] {
 			return true

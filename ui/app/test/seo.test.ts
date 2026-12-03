@@ -115,7 +115,7 @@ test("the API explorer page lists every service and method without JavaScript", 
   const html = seoFiles(index, pages).get("docs/api.html")!;
   const text = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.equal([...html.matchAll(/href="\/docs\/api\/[^"]+"/g)].length, catalog.length);
-  assert.equal(catalog.length, 146);
+  assert.equal(catalog.length, 147);
   for (const tag of new Set(catalog.map((o) => o.tag))) assert.ok(html.includes(`id="tag-${tag}"`), tag);
   for (const o of [catalog[0]!, catalog[catalog.length - 1]!]) assert.ok(text.includes(o.name), o.name);
   assert.ok(text.split(" ").length > 2000, `${text.split(" ").length} words`);

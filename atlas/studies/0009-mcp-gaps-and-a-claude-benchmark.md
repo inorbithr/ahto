@@ -434,6 +434,24 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   finding).
 - Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
 
+### A vendored copy hid a file from the parser (2026-12-03)
+
+- Found on golang/go: `explain_symbol url.ParseRequestURI` at `c58fec1c` listed five callers
+  where the tree has six. The missing one is in
+  `src/net/http/internal/httpcommon/request.go`.
+- Cause: golang/go holds that file's blob twice, at the package's own path and at
+  `src/vendor/golang.org/x/net/internal/httpcommon/request.go`. go-enry's vendor rule marks the
+  second path generated. The parser's candidates took a blob as generated when *any* of its
+  paths was (`bool_or`), so the shared blob was `skipped_generated`: no symbols, calls or
+  imports for either path.
+- Fix (`src/parse/run.go`): a blob is generated only when *every* path that holds it is
+  (`bool_and`). A blob already `skipped_generated` that a non-generated path now holds is
+  stale, so the next `ahto parse` parses it without `--rebuild`.
+- Size in the local lake on 2026-12-03: 14,376 Go blobs were `skipped_generated`; 174 of them
+  also sit at a path that is not generated, and are parsed after this change.
+- Test: `TestRunSharedGeneratedBlob` (`src/parse/run_test.go`) fails on main (no blob is
+  parsed again) and passes with the fix. `go test ./src/parse/...` passes in 11.2 s.
+
 ### Callers through a Go import under src/ (2026-12-03)
 
 - Found while moving the History bench to golang/go: `explain_symbol` named no caller of
@@ -456,8 +474,8 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   The five, all under `src/`: `cmd/go/internal/auth/gitauth.go:105`,
   `cmd/go/internal/auth/userauth.go:68`, `net/http/cgi/child.go:116`,
   `net/http/cgi/host.go:366` and `net/http/request.go:1146`. A sixth, in
-  `net/http/internal/httpcommon/request.go`, waits on the parser fix in
-  "A vendored copy hid a file from the parser".
+  `net/http/internal/httpcommon/request.go`, is the parser fix in
+  "A vendored copy hid a file from the parser"; it shows after one `ahto parse` with both.
 - Tests: `TestImportCallersUnderASourceRoot` (a GOROOT-shaped repository: `Get` in
   `src/net/http` is a caller of `Parse` in `src/net/url`, and not of the look-alike in
   `src/cmd/internal/net/url`) passes in 1.08 s;

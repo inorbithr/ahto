@@ -60,6 +60,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
 | `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
 | `p2p status` | each network's peer ID, shares and connected peers, from the running gateway ([organizations](p2p.md#status-on-the-command-line)) |
+| `p2p ca rekey` | replace the network's CA key by guardian quorum: `--new-key`, then `--prove` and `--redelegate`; a guardian opens and signs with `--guardian-key` and no admin session; members the old CA admitted stay until revoked ([identity](identity.md#replace-the-ca-key)) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
 
 ## Look after ahto
@@ -78,6 +79,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
 | `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
+| `bundle publish`, `bundle key` | upload the lake as content-addressed objects to S3-compatible storage (R2), then the signed manifest last; `--dry-run` prints the plan and sends nothing. Settings are `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_REGION` (default `auto`) and `AHTO_PUBLISH_KEY_FILE`, read from the environment only |
 | `bench run`, `bench history` | the History bench: ask a coding agent questions about a repository's history with files and git, with ahto, or with both, and grade each answer against what git computes |
 | `sandbox host`, `sandbox stop` | the root sandbox host that runs a gateway's Firecracker sandboxes on Linux, and stopping it ([agents](agents.md#run-on-another-peer)) |
 
