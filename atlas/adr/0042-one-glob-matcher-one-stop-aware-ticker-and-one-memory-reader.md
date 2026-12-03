@@ -1,12 +1,14 @@
 ---
 kind: adr
-number: 39
+number: 42
 title: One glob matcher, one stop-aware ticker and one memory reader
 status: accepted
 date: 2026-12-02
 public: false
 summary: "repoglob is the only caller of path.Match, tick.Until is the one ticker loop that also waits on a stop channel, and perf.GoMemory is the one runtime/metrics memory reader that nodestats calls."
 ---
+
+> Renumbered 2026-12-03: this ADR was 0039, a number three ADRs took at once (issue 409). The MCP tool schemas ADR keeps 0039 because an open PR touches it. This one is now 0042.
 
 ## Context
 

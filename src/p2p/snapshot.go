@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"iter"
+	"log/slog"
 	"maps"
 	"math"
 	"os"
@@ -964,7 +965,7 @@ type LogV2 struct {
 	network string
 	ca      []byte // the CA key the log was opened with, nil to take the genesis's
 	dom     *domainV2
-	raws    [][]byte
+	ents    entries
 	head    [32]byte
 	st      state
 	snap    atomic.Pointer[Snapshot]
@@ -973,6 +974,10 @@ type LogV2 struct {
 	skipped int // the entries the last load took on trust
 	cp      atomic.Pointer[Checkpoint]
 	started int // the entries the last load took from a state checkpoint, 0 for none
+
+	signed   atomic.Pointer[Checkpoint] // the signed checkpoint the next Restore may start from
+	onSigned func(Checkpoint)           // told of each CA-signed checkpoint this log takes
+	lastCP   uint64                     // the entry count just after the last CA-signed checkpoint entry taken; 0 for none
 }
 
 // Trust is what this node itself verified: the log's first N entries, whose last hashes to
@@ -995,6 +1000,44 @@ func (l *LogV2) TrustNext(t *Trust) { l.trust.Store(t) }
 // other checkpoint is ignored and the entries are applied, so a checkpoint never changes
 // the answer. The next Restore clears it; nil clears it now.
 func (l *LogV2) CheckpointNext(c *Checkpoint) { l.cp.Store(c) }
+
+// SignedNext makes the next Restore start from c, the state a CA-signed KindCheckpoint
+// entry commits to, when this log knows its CA key. Unlike CheckpointNext it needs no
+// trust: the CA's signature over the entry, the entry's hash of the entry before it and
+// the chain of the entries before that bind c's state to the log. Any c that does not
+// fit is ignored and the entries are applied. The next Restore clears it; nil clears it now.
+func (l *LogV2) SignedNext(c *Checkpoint) { l.signed.Store(c) }
+
+// OnSigned sets f, called under the log's lock with the state each CA-signed KindCheckpoint
+// entry committed to, as the entry is appended. Entries loaded or restored do not call it.
+// Set it before the log is used.
+func (l *LogV2) OnSigned(f func(Checkpoint)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.onSigned = f
+}
+
+// CheckpointDraft is the entry that commits the group to the log's state now: a
+// KindCheckpoint whose F0 is the SHA-256 of the state's encoding, and that encoding. Seal
+// it with the CA's key (Add). The entry lands at c.N unless another entry gets there
+// first; then the state is stale and the caller asks again.
+func (l *LogV2) CheckpointDraft() (Draft, Checkpoint) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := sealCheckpoint(uint64(l.ents.len()), l.head, l.st.encode())
+	sum := sha256.Sum256(c.Raw[checkpointHdr:])
+	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
+}
+
+// CheckpointAge is how many entries the log took since its last CA-signed checkpoint entry,
+// or all of them when it took none (a log started from a marker or a state checkpoint knows
+// no earlier one). A scheduler that holds the CA key issues the next checkpoint when this
+// reaches its interval.
+func (l *LogV2) CheckpointAge() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return uint64(l.ents.len()) - l.lastCP
+}
 
 // Started is how many entries the last Restore took from a state checkpoint and did not
 // apply; 0 when it applied every entry.
@@ -1038,6 +1081,24 @@ func (l *LogV2) publish(s *Snapshot) {
 // Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
 func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
 
+// Spill moves the log's raw entries into a file at path, so the heap keeps only where each
+// entry starts, and every entry from then on is written there too (RFC 0014, "Raw entries
+// on disk"). The file is this node's own cache: a start empties it, and a restore or a
+// replay fills it again. Call it before Raft replays into the log. Close releases it.
+func (l *LogV2) Spill(path string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ents.spill(path)
+}
+
+// Close reads the entries back into memory and closes the file Spill opened, so the log
+// stays usable. It does nothing for a log that holds its entries in memory.
+func (l *LogV2) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ents.unspill()
+}
+
 // Network is the name of the network the log belongs to.
 func (l *LogV2) Network() string { return l.network }
 
@@ -1045,7 +1106,7 @@ func (l *LogV2) Network() string { return l.network }
 func (l *LogV2) Len() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return uint64(len(l.raws))
+	return uint64(l.ents.len())
 }
 
 // Trusted is how many entries the last Restore took on this node's own earlier check,
@@ -1068,12 +1129,16 @@ func (l *LogV2) HeadAt(n uint64) (h [32]byte, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
-	case n > uint64(len(l.raws)):
+	case n > uint64(l.ents.len()):
 		return h, false
-	case n == uint64(len(l.raws)):
+	case n == uint64(l.ents.len()):
 		return l.head, true
 	case n > 0:
-		return sha256.Sum256(l.raws[n-1]), true
+		raw, err := l.ents.at(int(n - 1))
+		if err != nil {
+			return h, false
+		}
+		return sha256.Sum256(raw), true
 	}
 	return h, true
 }
@@ -1088,15 +1153,16 @@ func (l *LogV2) Fingerprint() string {
 	return hex.EncodeToString(h[:])
 }
 
-// Since is the entries from index n on, nil when there are none. The entries are the
-// log's; the caller must not change them.
+// Since is the entries from index n on, nil when there are none, or when a spilled log's
+// file cannot be read. The caller must not change them.
 func (l *LogV2) Since(n uint64) [][]byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if n >= uint64(len(l.raws)) {
-		return nil
+	raws, err := l.ents.from(int(min(n, uint64(l.ents.len()))))
+	if err != nil {
+		slog.Error("p2p: reading the log's entries", "network", l.network, "err", err)
 	}
-	return slices.Clone(l.raws[n:])
+	return raws
 }
 
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
@@ -1114,10 +1180,14 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
 	}
-	n := uint64(len(l.raws))
+	n := uint64(l.ents.len())
 	switch {
 	case e.Index < n:
-		if sha256.Sum256(raw) == sha256.Sum256(l.raws[e.Index]) {
+		held, err := l.ents.at(int(e.Index))
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(raw, held) {
 			return false, nil
 		}
 		if l.dom.verify(e) != nil || !l.st.adminAt(e.Signer, e.Index) {
@@ -1130,10 +1200,20 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.dom.verify(e); err != nil {
 		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
+	var signed *Checkpoint
+	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		// The state before this entry is what its F0 commits to.
+		if c := sealCheckpoint(e.Index, l.head, l.st.encode()); sha256.Sum256(c.Raw[checkpointHdr:]) == [32]byte(e.F[0]) {
+			signed = &c
+		}
+	}
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
 	l.publish(l.st.snapshot(l.methods))
+	if signed != nil {
+		l.onSigned(*signed)
+	}
 	return true, nil
 }
 
@@ -1142,12 +1222,18 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	if !bytes.Equal(e.Prev, l.head[:]) {
 		return fmt.Errorf("%w %d: prev does not match", ErrBadEntry, e.Index)
 	}
+	if err := l.ents.add(e.Raw); err != nil {
+		return fmt.Errorf("p2p: keeping entry %d: %w", e.Index, err)
+	}
 	if err := l.st.apply(e, h); err != nil {
+		l.ents.pop()
 		return fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
 	l.st.time = e.Time
-	l.raws = append(l.raws, e.Raw)
 	l.head = h
+	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		l.lastCP = e.Index + 1
+	}
 	return nil
 }
 
@@ -1157,8 +1243,11 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 // replay stops at the first later entry. Nil when no entry is that old.
 func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	l.mu.Lock()
-	raws := slices.Clone(l.raws)
+	raws, err := l.ents.from(0)
 	l.mu.Unlock()
+	if err != nil {
+		return nil
+	}
 	past := NewLogV2(l.network, l.ca, l.methods)
 	for _, raw := range raws {
 		e, err := ParseV2(raw)
@@ -1169,7 +1258,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 			return nil
 		}
 	}
-	if len(past.raws) == 0 {
+	if past.ents.len() == 0 {
 		return nil
 	}
 	return past.st.snapshot(past.methods)
@@ -1203,7 +1292,7 @@ func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
 	if d.Time == 0 {
 		d.Time = max(uint64(time.Now().Unix()), l.st.time)
 	}
-	return l.dom.seal(key, uint64(len(l.raws)), l.head, d)
+	return l.dom.seal(key, uint64(l.ents.len()), l.head, d)
 }
 
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
@@ -1256,7 +1345,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	}
 	// The log keeps this array: take appends each entry's Raw, which is raws[i] itself, at i.
 	// A worker reads only its own block, and i is written only after its block is received.
-	l.raws = raws[:0]
+	l.ents.mem = raws[:0]
 	skip := 0
 	if t != nil && t.N > 0 && t.N <= uint64(len(raws)) && sha256.Sum256(raws[t.N-1]) == t.Head {
 		skip = int(t.N)
@@ -1269,9 +1358,16 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 		if c, body, err := ParseCheckpoint(cp.Raw); err == nil && c.N == cp.N && c.Head == cp.Head {
 			if st, err := decodeState(body, l.network, l.ca); err == nil {
 				l.st, l.head, from = *st, cp.Head, int(cp.N)
-				l.raws = raws[:from]
+				l.ents.mem = raws[:from]
 				l.started = from
 			}
+		}
+	}
+	if sc := l.signed.Load(); from == 0 && sc != nil {
+		if st := l.startSigned(raws, sc); st != nil {
+			l.st, l.head, from = *st, sc.Head, int(sc.N)
+			l.ents.mem = raws[:from]
+			l.started = from
 		}
 	}
 	blocks := (len(raws) - from + loadBlock - 1) / loadBlock
@@ -1327,8 +1423,8 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	for k := range blocks {
 		c := <-out[k]
 		for j, e := range c.ents[:c.n] {
-			if e.Index != uint64(len(l.raws)) {
-				return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, len(l.raws))
+			if e.Index != uint64(l.ents.len()) {
+				return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, l.ents.len())
 			}
 			if err := l.take(e, c.hashes[j]); err != nil {
 				return err
@@ -1345,50 +1441,87 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	return nil
 }
 
-// Save writes the log to path, one u32-length-framed entry after another.
-func (l *LogV2) Save(path string) error { return writeFile(path, l.Encode()) }
+// startSigned is the state c commits to, or nil when c does not fit raws: c must name the
+// entry at its N, which must be a KindCheckpoint signed by this log's CA key, carry the
+// body's sum and chain to c's head, and the entries before it must chain, each carrying
+// the hash of the one before. No other signature is checked here; the entries from N on are
+// checked by load as any entry is.
+func (l *LogV2) startSigned(raws [][]byte, c *Checkpoint) *state {
+	if l.ca == nil || c.N == 0 || c.N >= uint64(len(raws)) {
+		return nil
+	}
+	cc, body, err := ParseCheckpoint(c.Raw)
+	if err != nil || cc.N != c.N || cc.Head != c.Head {
+		return nil
+	}
+	e, err := ParseV2(raws[c.N])
+	sum := sha256.Sum256(body)
+	if err != nil || e.Kind != KindCheckpoint || e.N == 0 || !bytes.Equal(e.Signer, l.ca) ||
+		!bytes.Equal(e.F[0], sum[:]) || !bytes.Equal(e.Prev, c.Head[:]) || l.dom.verify(e) != nil {
+		return nil
+	}
+	var prev [32]byte
+	for i, raw := range raws[:c.N] {
+		p, err := ParseV2(raw)
+		if err != nil || p.Index != uint64(i) || (i > 0 && !bytes.Equal(p.Prev, prev[:])) {
+			return nil
+		}
+		prev = sha256.Sum256(raw)
+	}
+	if prev != c.Head {
+		return nil
+	}
+	st, err := decodeState(body, l.network, l.ca)
+	if err != nil {
+		return nil
+	}
+	return st
+}
 
-// Encode is the log in its file form, one u32-length-framed entry after another.
+// Save writes the log to path, one u32-length-framed entry after another.
+func (l *LogV2) Save(path string) error {
+	b, _, _, err := l.encode(false)
+	if err != nil {
+		return err
+	}
+	return writeFile(path, b)
+}
+
+// Encode is the log in its file form, one u32-length-framed entry after another; nil when
+// a spilled log's file cannot be read.
 func (l *LogV2) Encode() []byte {
-	b, _ := l.EncodeTrust()
+	b, _, _, _ := l.encode(false)
 	return b
 }
 
-// EncodeTrust is Encode with what it covers, taken under one lock. Every entry the log
-// holds was verified by this node when it was appended or loaded.
-func (l *LogV2) EncodeTrust() ([]byte, Trust) {
-	b, t, _ := l.encode(false)
-	return b, t
-}
+// EncodeAll is the log in its file form with what it covers and the state checkpoint of
+// the same entries, which costs one encode of the state, taken under one lock. Every entry
+// the log holds was verified by this node when it was appended or loaded. The error is a
+// spilled log's file that cannot be read.
+func (l *LogV2) EncodeAll() ([]byte, Trust, Checkpoint, error) { return l.encode(true) }
 
-// EncodeAll is EncodeTrust with the state checkpoint of the same entries, which costs one
-// encode of the state, taken under the same lock.
-func (l *LogV2) EncodeAll() ([]byte, Trust, Checkpoint) { return l.encode(true) }
-
-func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint) {
+func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	size := 0
-	for _, r := range l.raws {
-		size += 4 + len(r)
+	buf, err := l.ents.framed()
+	if err != nil {
+		return nil, Trust{}, Checkpoint{}, err
 	}
-	buf := make([]byte, 0, size)
-	for _, r := range l.raws {
-		buf = AppendFrame(buf, r)
-	}
+	n := uint64(l.ents.len())
 	var cp Checkpoint
-	if state && len(l.raws) > 0 {
-		cp = sealCheckpoint(uint64(len(l.raws)), l.head, l.st.encode())
+	if state && n > 0 {
+		cp = sealCheckpoint(n, l.head, l.st.encode())
 	}
-	return buf, Trust{N: uint64(len(l.raws)), Head: l.head}, cp
+	return buf, Trust{N: n, Head: l.head}, cp, nil
 }
 
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
 	n := NewLogV2(l.network, l.ca, l.methods)
+	n.signed.Store(l.signed.Swap(nil))
 	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
-	if err != nil && n.skipped > 0 {
+	if err != nil && (n.skipped > 0 || n.started > 0) {
 		n = NewLogV2(l.network, l.ca, l.methods)
 		err = n.load(b, nil, nil)
 	}
@@ -1397,7 +1530,10 @@ func (l *LogV2) Restore(b []byte) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.raws, l.head, l.st, l.skipped, l.started = n.raws, n.head, n.st, n.skipped, n.started
+	if err := l.ents.replace(n.ents.mem, b); err != nil {
+		return err
+	}
+	l.head, l.st, l.skipped, l.started, l.lastCP = n.head, n.st, n.skipped, n.started, n.lastCP
 	l.publish(n.snap.Load())
 	return nil
 }

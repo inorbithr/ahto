@@ -174,8 +174,22 @@ everything it started. Settings that run a program (every `command` and `binary`
 `agents.mcp.servers.<name>.command` and `agents.claude.binary`) follow the secret rule: they are not writable by remote
 callers (`Options.WriteSecrets` off), so they are set in the config file or their variable.
 
-Not built: asking the agent first and escalating to a person only when it abstains, and
-recording a person's answer as the outcome of the model's decision. Both can use this provider.
+### Escalation and the human outcome (built 2026-12-03, issue 379)
+
+Found: `Server.Decide` took one provider name, and `RecordOutcome` was the only way to store
+an outcome. Decided: a provider setting (`decide.provider` or `provider` on a call) may be an
+order, `agent,human`, with no proto change. The first provider answers all questions; each later
+one gets a request with only the questions the one before abstained on, so a person is asked
+only what the model could not decide. A name listed twice is refused, and a provider that is off
+fails the call as before.
+
+When the later provider is the human one, the person's replies are written as the outcome of
+the first provider's decision row, through the same `outcomesJSON` check and `SetOutcome` write
+`RecordOutcome` uses (`linkOutcome`). The row keeps the model's answers with their abstains, so
+how often the model abstained and what a person then chose can be measured. One row is logged
+per call; the response carries that row's `decision_id`, `provider: "agent,human"` and
+`calibrated: false`. Public mode and remote-without-a-person are refused first, for the whole
+order, so the command is never run.
 
 ## Open questions
 
@@ -212,5 +226,11 @@ decision informs and never authorizes.
   name a program to run are write-locked like secrets for remote callers. Tests: the
   environment, a grandchild dead after the timeout, and the settings refusal. Later the lock also
   covers `binary` settings and the firecracker block's program and image paths, and one `procgroup.Kill` serves the agent, the MCP servers and this command.
-- Not built: a batch call, a decision cache, any caller inside ahto, escalation from the agent to
-  the human provider, a human answer recorded as an outcome.
+- 2026-12-03: built the provider order (`agent,human`) and the human outcome link. Tests:
+  the person is asked only kind and risk when the agent is sure of urgent, the reply is the
+  outcome of the agent's row, a sure agent never asks, a duplicate is refused, public mode
+  refuses the order. They fail before (the order is an unknown provider) and pass after.
+- 2026-12-03: issue 416. The `provider` comments in decide.proto still listed one name; they
+  now state the order (first answers all, each later one gets what the one before abstained on)
+  and the generated Go and descriptor were regenerated. docs/configuration.md already said so.
+- Not built: a batch call, a decision cache, any caller inside ahto.

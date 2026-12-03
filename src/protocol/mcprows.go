@@ -85,6 +85,24 @@ func mcpJSON(out proto.Message) ([]byte, error) {
 	return writeMembers(answer), nil
 }
 
+// mcpRowsSchema is the outputSchema of an answer mcpJSON rewrites: schema, made from md,
+// with rows as a list of lists, a "columns" list of names and a run that keeps only some
+// of its fields. Any other message keeps schema.
+func mcpRowsSchema(md protoreflect.MessageDescriptor, schema map[string]any) map[string]any {
+	fields := md.Fields()
+	rowsField, runField := fields.ByName("rows"), fields.ByName("run")
+	if !isMessage(rowsField, batchMessage) {
+		return schema
+	}
+	props, _ := schema["properties"].(map[string]any)
+	props["columns"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	props["rows"] = map[string]any{"type": "array", "items": map[string]any{"type": "array"}}
+	if isMessage(runField, runMessage) {
+		props["run"] = map[string]any{"type": "object"}
+	}
+	return schema
+}
+
 // isMessage reports whether f is a singular field of the message type name.
 func isMessage(f protoreflect.FieldDescriptor, name protoreflect.FullName) bool {
 	return f != nil && f.Cardinality() != protoreflect.Repeated && f.Message() != nil && f.Message().FullName() == name

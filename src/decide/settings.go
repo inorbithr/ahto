@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -29,7 +31,8 @@ const (
 
 // Settings are the decide section of the config.
 type Settings struct {
-	// Provider answers a decision that names none: agent (default), local, jev or human.
+	// Provider answers a decision that names none: agent (default), local, jev or human, or an order such as agent,human: the first answers and
+	// each later one is asked only the questions the one before abstained.
 	Provider string `yaml:"provider"`
 	// BaseURL is the local sidecar's address, used only when provider is local. It must be on this machine. Default
 	// DefaultBaseURL.
@@ -91,18 +94,21 @@ func (s *Settings) SetDefaults() {
 func (s Settings) Validate() error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	switch s.Provider {
-	case Local, Jev, Agent, Human:
-	default:
-		bad("decide.provider: %q, want local, jev, agent or human", s.Provider)
+	names := strings.Split(s.Provider, ",")
+	for _, n := range names {
+		switch n {
+		case Local, Jev, Agent, Human:
+		default:
+			bad("decide.provider: %q, want local, jev, agent or human, or an order such as agent,human", n)
+		}
 	}
-	if s.Provider == Human && len(s.Human.Command) == 0 {
+	if slices.Contains(names, Human) && len(s.Human.Command) == 0 {
 		bad("decide.provider is human, but decide.human.command is not set")
 	}
 	if s.Human.Timeout < time.Second {
 		bad("decide.human.timeout %s is under 1s", s.Human.Timeout)
 	}
-	if s.Provider == Jev && s.Jev.APIKey == "" {
+	if slices.Contains(names, Jev) && s.Jev.APIKey == "" {
 		bad("decide.provider is jev, but decide.jev.api_key is not set")
 	}
 	switch s.Fallback {

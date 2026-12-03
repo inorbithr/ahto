@@ -2,7 +2,8 @@ package p2p
 
 import (
 	"testing"
-	"time"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // A peer the v2 log names is decided by the log alone: a v2 revoke beats a live v1 admit
@@ -10,7 +11,7 @@ import (
 // back to the older rules.
 func TestPolicyFollowsV2(t *testing.T) {
 	f, id, adm := admitted(t)
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	admit(t, l, key, id, "laptop")
 	other := randomID(t)
 	admit(t, l, key, other, "desk")
@@ -61,18 +62,10 @@ func TestFollowRevokeCloses(t *testing.T) {
 	}
 
 	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(b), hashOf(adm)}})
-	deadline := time.Now().Add(EnforceEvery / 10)
-	for connected(a, b) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if connected(a, b) {
-		t.Fatal("a revoked peer stayed connected")
-	}
+	testwait.Eventually(t, "a drops the revoked peer", func() bool { return !connected(a, b) })
 	// The revoked side sees the close a moment later. Until it does, its Connect reuses the
 	// dying connection and returns nil, so wait for it before the redial.
-	for connected(nb, a.ID()) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testwait.Eventually(t, "the revoked side sees the close", func() bool { return !connected(nb, a.ID()) })
 	if err := nb.Start(t.Context()); err == nil {
 		t.Error("a revoked peer got back in")
 	}
