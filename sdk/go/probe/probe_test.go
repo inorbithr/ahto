@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,6 +98,50 @@ func TestCapture(t *testing.T) {
 	render(&b, v, true)
 	if s := b.String(); strings.Contains(s, "hunter2") || strings.Contains(s, "tok-1") || strings.Contains(s, "s-1") || strings.Contains(s, "private note") {
 		t.Errorf("a secret leaked: %s", s)
+	}
+}
+
+type sub struct {
+	hidden int
+	Name   string
+}
+
+type outer struct {
+	ID    int
+	in    sub
+	Token string
+	deep  struct { //nolint:unused // read by reflection
+		a struct{ b struct{ c struct{ d int } } }
+	}
+}
+
+type panicErr struct{}
+
+func (*panicErr) Error() string { panic("boom") }
+
+func TestCaptureErrorAndStruct(t *testing.T) {
+	cp := capture{left: MaxBytes}
+	var b strings.Builder
+	render(&b, cp.value(Err("err", fmt.Errorf("load: %w", io.EOF))), true)
+	if got := b.String(); got != `{"type":"*fmt.wrapError","error":"load: EOF"}` {
+		t.Errorf("error = %s", got)
+	}
+	if got := cp.value(Err("err", nil)).GetStringValue(); got != "nil" {
+		t.Errorf("nil error = %q", got)
+	}
+	b.Reset()
+	render(&b, cp.value(Err("err", &panicErr{})), true)
+	if !strings.Contains(b.String(), "[Error panicked]") {
+		t.Errorf("a panicking Error = %s", b.String())
+	}
+	if got := cp.value(Err("token", io.EOF)).GetStringValue(); got != redacted {
+		t.Errorf("secret name = %q", got)
+	}
+	b.Reset()
+	render(&b, cp.value(Any("o", outer{ID: 7, in: sub{3, "x"}, Token: "t"})), true)
+	want := `{"ID":7,"in":{"hidden":3,"Name":"x"},"Token":"[redacted]","deep":{"a":{"b":"struct { c struct { d int } }"}}}`
+	if got := b.String(); got != want {
+		t.Errorf("struct = %s\nwant     %s", got, want)
 	}
 }
 

@@ -533,3 +533,21 @@ Chunk 1 is done when all of these hold:
 
     **Not re-measured:** Authorize, SessionGet and SeenHas on a full instrumented gateway build; the microbenchmark is
     the bound to expect, and the first one to rerun when a build with sites is next timed.
+||||||| 67d34c35
+  - **Asked (432, 2026-12-03):** typed capture left errors, structs and other non-plain values out. Add errors
+    (nil or message) and plain struct fields, without escapes or large cost.
+  - **Found:** the SDK already reads values by reflection (`probe.Any`: depth 3, 64 items, 16 KB per hit, secret names
+    redacted, `Error` called on errors), so no new capture path was needed. The rewriter was the gap: it never passed
+    such values. A pointer or a slice inside an `any` makes what it points to escape to the heap, which is the cost the
+    typed slots avoid.
+  - **Built (432):** the site table and the typed capture now pick two more kinds. (1) A static type with `Error`
+    (`error` or an interface that embeds it) goes in the new slot `probe.Err`, which reads the type and the `Error()`
+    text at once (a panicking `Error` gives `[Error panicked]`), keeps nothing, and shows `nil` for a nil error. It is
+    shown as `{"type":"*fmt.wrapError","error":"..."}`. (2) A struct that holds only numbers, bools, strings, arrays
+    and structs of them (and `time.Time`) and is at most 1 KB goes in `probe.Any`, so its fields, unexported ones too,
+    are read within the same depth, item and byte limits as any other value; a field whose name looks secret is
+    redacted. A struct with a pointer, slice, map, interface or func is still left out, as is a pointer.
+    `TestSitesDoNotEscape` now has a struct and an error parameter and still finds no new "moved to heap".
+  - **Decided (432):** a struct is copied only when it is plain, because a copy of one that holds a pointer would move
+    the pointee to the heap in every run. Pointers to structs, other interfaces and funcs stay out; they need a
+    different mechanism (see the follow-up).

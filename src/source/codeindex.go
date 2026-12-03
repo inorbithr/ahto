@@ -303,24 +303,41 @@ func codeIndexKey(repo string, commit git.OID) string {
 	return "codeindex\x00" + repo + "\x00" + string(commit)
 }
 
-// codeIndex is the code index of r at commit when it is built; else it starts the build
-// (once, shared like a code scan, holding st) and returns nil, and the caller runs git
-// grep. wait makes it wait for the build instead, as Server.warm does.
-func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*codeIndex, error) {
+// index is the value of key in Server.codeIndexes when it is built; else it starts build
+// (once, shared like a code scan, holding st) and returns nil, and the caller runs its
+// slow path. wait makes it wait for the build instead, as Server.warm does. The code index
+// and the search index share this cache and its byte bound (ADR 0045).
+func (s *Server) index(ctx context.Context, st *state, key, what string, wait bool, build func(context.Context) (any, error)) (any, error) {
 	if s.codeIndexes == nil {
 		return nil, nil
 	}
-	key := codeIndexKey(r.Row.RepoID, commit)
 	if v, ok := s.codeIndexes.get(key); ok {
-		return v.(*codeIndex), nil
+		return v, nil
+	}
+	st.users.Add(1)
+	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
+		defer st.users.Done()
+		return build(ctx)
+	}, func(v any) { s.codeIndexes.add(key, v) })
+	if !started {
+		st.users.Done()
+	}
+	if !wait {
+		return nil, nil
+	}
+	return f.wait(ctx, what, nil)
+}
+
+// codeIndex is the code index of r at commit when it is built, else nil (see index).
+func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*codeIndex, error) {
+	if s.codeIndexes == nil {
+		return nil, nil
 	}
 	dir, err := st.engine.MirrorDir(r.Row.RepoID)
 	if err != nil {
 		return nil, err
 	}
-	st.users.Add(1)
-	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
-		defer st.users.Done()
+	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
 		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.codeIndexLimit)
 		if err != nil {
@@ -331,15 +348,8 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 		s.logger.Info().Str("repo", r.Row.DisplayName).Int("files", len(x.files)).Int("bytes", len(x.text)).
 			Bool("too_big", x.tooBig).Dur("took", time.Since(start)).Msg("source: code index built")
 		return x, nil
-	}, func(v any) { s.codeIndexes.add(key, v) })
-	if !started {
-		st.users.Done()
-	}
-	if !wait {
-		return nil, nil
-	}
-	v, err := f.wait(ctx, "the code index of "+r.Row.DisplayName, nil)
-	if err != nil {
+	})
+	if v == nil || err != nil {
 		return nil, err
 	}
 	return v.(*codeIndex), nil

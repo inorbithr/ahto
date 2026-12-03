@@ -208,8 +208,8 @@ func (s *Server) warm(st *state) {
 		}
 		ev.Str("repo", row.DisplayName).Int64("manifest_seq", st.seq).Dur("took", time.Since(start)).Msg("source: security warmed")
 	}
-	// The code indexes last, one at a time: a code search finds its index ready instead
-	// of running git grep while the first one builds (ADR 0045).
+	// The search indexes last, one at a time: a search finds its indexes ready instead
+	// of running git grep and SQL while the first ones build (ADR 0045).
 	for _, row := range st.live {
 		select {
 		case <-st.gone:
@@ -229,9 +229,12 @@ func (s *Server) warm(st *state) {
 		if err == nil {
 			_, err = s.codeIndex(s.ctx, st, r, head, true)
 		}
+		if err == nil {
+			_, err = s.searchIndex(s.ctx, st, r, head, true)
+		}
 		st.users.Done()
 		if err != nil {
-			s.logger.Warn().Err(err).Str("repo", row.DisplayName).Msg("source: code index not warmed")
+			s.logger.Warn().Err(err).Str("repo", row.DisplayName).Msg("source: search indexes not warmed")
 		}
 	}
 }
@@ -241,6 +244,20 @@ func (s *Server) warm(st *state) {
 // write.
 func feedsOf(ms ...lake.Manifest) string {
 	return filesOf(func(t string) bool { return strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" }, ms...)
+}
+
+// historyOf names the files of the tables behind the file, symbol, commit and person kinds of
+// Search: the tree, history, symbol and comment files of the manifests (the logins are read
+// when a person is asked for, not built into the search index).
+func historyOf(ms ...lake.Manifest) string {
+	return filesOf(func(t string) bool {
+		switch t {
+		case lake.TableCommits, lake.TableCommitParents, lake.TableRepoCommits, lake.TableTrees, lake.TableTreeEntries, lake.TableTreeFiles,
+			lake.TableFileVersions, lake.TableSymbols, lake.TableComments:
+			return true
+		}
+		return false
+	}, ms...)
 }
 
 // loginsOf names the author_logins files of the manifests: the GitHub accounts a file's
