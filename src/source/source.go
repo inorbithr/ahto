@@ -95,6 +95,11 @@ type Server struct {
 	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
+	// bounded by lake.limits.search_memory; nil when that is 0. codeIndexLimit is the
+	// most text one index takes.
+	codeIndexes    *lru
+	codeIndexLimit int64
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -156,10 +161,14 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
+	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		workers: make(chan struct{}, workerSlots(s.Limits))}, nil
+		workers: make(chan struct{}, workerSlots(s.Limits))}
+	if n := s.Limits.SearchBytes(); n > 0 {
+		srv.codeIndexes, srv.codeIndexLimit = newLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+	}
+	return srv, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
