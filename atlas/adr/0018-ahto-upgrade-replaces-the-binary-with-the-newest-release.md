@@ -87,3 +87,27 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
   - A second `ahto upgrade` was answered by v0.1.2 itself, which has no `upgrade` command
     yet (it was tagged before this change). The first release that carries the command is
     the first one that can upgrade itself; until then `get.sh` installs it.
+
+## Transition from raw binaries to archives (2026-12-03, issue #578, PR #583 review)
+
+- **Problem.** v0.1.5 and older clients fetch the raw `ahto-<os>-<arch>` asset and look for its
+  line in `SHA256SUMS`. An archive-only release would make `ahto upgrade` fail for every
+  installed copy, with no way to repair itself.
+- **Decided.**
+  1. The release publishes the raw static binaries beside the archives, and `SHA256SUMS` lists
+     both (and `get.sh`). New clients read only the archives.
+  2. **When the raw files can go.** After the second release that carries an archive-aware
+     `ahto upgrade`: by then a client on the first one has had a release to move to the second,
+     and anyone left can run the `get.sh` of any release. Dropping them is a change to
+     `scripts/build.sh` (stop listing the raw name in `names`) and to the release workflow's
+     upload and attest paths; the first release without them should say so in its notes.
+  3. **A new client against a release before the archives is not made to work.** `upgrade
+     --version v0.1.5` fails in `Install` with "SHA256SUMS has no sum for ..." and now adds that
+     those releases have only raw binaries and that the `get.sh` of the release installs one.
+     A fallback to the raw name was weighed and left out: it needs its own download and verify
+     path with no unpack, for a downgrade to a release this client has no reason to want, and
+     the raw files are dropped later anyway. The hint costs one wrapped error.
+  4. Names and layout are in `scripts/assets.txt`; a test (`src/upgrade/assets_test.go`) holds
+     `upgrade.Asset` and `upgrade.Entry`, the copy inside `get.sh` and `build.sh` to it.
+- **Proof.** `go test -tags=duckdb_arrow ./src/upgrade ./cli` (the layout test and the archive
+  install tests).

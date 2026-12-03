@@ -52,7 +52,7 @@ func archive(t *testing.T, name string, bin []byte) []byte {
 	var b bytes.Buffer
 	zw := gzip.NewWriter(&b)
 	tw := tar.NewWriter(zw)
-	if err := tw.WriteHeader(&tar.Header{Name: strings.TrimSuffix(name, ".tar.gz") + "/ahto", Mode: 0o755, Size: int64(len(bin))}); err != nil {
+	if err := tw.WriteHeader(&tar.Header{Name: Entry(name), Mode: 0o755, Size: int64(len(bin))}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tw.Write(bin); err != nil {
