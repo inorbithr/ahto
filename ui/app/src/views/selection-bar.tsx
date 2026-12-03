@@ -11,7 +11,7 @@ import { RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameRange, blameTime } from "../blame.ts";
 import { formatCode, type Lines } from "../code-route.ts";
 import { parseCommitMessage } from "../commit-message.ts";
-import { dayText } from "../format.ts";
+import { dayText, oneLine } from "../format.ts";
 import { loadCard, type Target } from "../name-card.ts";
 import { useAllowed } from "../notifications.tsx";
 import { EYEBROW, HOVER_PANEL, useHoverPanel } from "../parts.tsx";
@@ -290,7 +290,7 @@ export function useSelectionBar(w: SelectionWhere) {
 /** The first paragraph of a commit body, cut to about three lines. */
 const firstParagraph = (body: string) => {
   const p = body.split(/\n\s*\n/).find((x) => x.trim()) ?? "";
-  const t = p.replace(/\s+/g, " ").trim();
+  const t = oneLine(p);
   return t.length > 320 ? `${t.slice(0, 317)}…` : t;
 };
 
