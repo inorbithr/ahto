@@ -86,6 +86,18 @@ func BundleCommand() *ucli.Command {
 				Action: bundlePublish,
 			},
 			{
+				Name:  "upload-apt",
+				Usage: "upload a built APT repository (scripts/apt.sh) under apt/ of the publish bucket",
+				Description: "Same settings and the same temporary credentials as publish, except the signing key file " +
+					"(the repository is signed by apt.sh), and the credentials reach only apt/. Package files go up " +
+					"first and never replace one already there (the pool is cached as immutable), then the indexes, " +
+					"the public key, and InRelease last, so a client never sees an index that names a file not there yet.",
+				Flags: []ucli.Flag{
+					&ucli.StringFlag{Name: "dir", Required: true, Usage: "the repository folder apt.sh wrote (pool/, dists/, ahto.gpg)"},
+				},
+				Action: bundleUploadAPT,
+			},
+			{
 				Name:  "fetch",
 				Usage: "download a signed bundle into a lake directory of its own",
 				Description: "Reads <url>/<prefix>/latest.json, checks its signature against the trusted key, checks the " +
@@ -131,9 +143,14 @@ var publishAPIBase string
 // publishSettings checks the environment of a real publish: the one place that reads the
 // publish settings. The error names the missing variables and never a value.
 func publishSettings(getenv func(string) string) error {
+	return requireEnv(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
+		envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+}
+
+// requireEnv fails naming every variable in names that is empty, never a value.
+func requireEnv(getenv func(string) string, names ...string) error {
 	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile,
-		envPublishAPIToken, envPublishAccountID, envPublishParentKey} {
+	for _, n := range names {
 		if getenv(n) == "" {
 			missing = append(missing, n)
 		}
@@ -142,6 +159,30 @@ func publishSettings(getenv func(string) string) error {
 		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
 	}
 	return nil
+}
+
+// publishClient is the one way to write to the publish bucket: a client whose credentials are
+// R2 temporary ones, scoped to prefixes, fetched once now (a refused exchange stops the run
+// before any upload) and renewed during a long one. bundle publish and bundle upload-apt both
+// use it; the returned source's Wrap decorates a final error.
+func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *objstore.TempSource, error) {
+	region := os.Getenv(envPublishRegion)
+	if region == "" {
+		region = "auto"
+	}
+	client := &objstore.Client{
+		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
+	}
+	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
+		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
+		Prefixes: prefixes, TTL: publishTempTTL,
+	}}
+	if err := src.Start(); err != nil {
+		return nil, nil, err
+	}
+	client.Source = src.Get
+	return client, src, nil
 }
 
 // bundlePublish builds the manifest, then uploads it with R2 temporary credentials.
@@ -196,23 +237,10 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	region := os.Getenv(envPublishRegion)
-	if region == "" {
-		region = "auto"
-	}
-	client := &objstore.Client{
-		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-	}
-	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
-		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
-		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
-		Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
-	}}
-	// Fetch once now so a refused exchange stops the publish before any upload.
-	if err := src.Start(); err != nil {
+	client, src, err := publishClient(ctx, "objects/", prefix+"/")
+	if err != nil {
 		return err
 	}
-	client.Source = src.Get
 	p := &bundle.Publisher{
 		Client: client,
 		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,

@@ -238,8 +238,10 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
      in the bucket's `pool/`.
   3. **Hosting: R2, in the lake bucket, under `apt/`.** Public at `https://lake.ahto.dev/apt`
      (RFC 0044, Part B: one bucket, a public custom domain, no egress charge). The `apt` job
-     reuses the `AHTO_PUBLISH_S3_*` secrets of the bundle job, so the owner creates one new
-     secret, the signing key. GitHub Pages was rejected: a `.deb` is 55 MB and a Pages site is
+     runs `ahto bundle upload-apt`, which mints the same short-lived R2 credentials as
+     `ahto bundle publish` (RFC 0044; one code path, scoped to `apt/`; no long-lived S3 key pair),
+     under `environment: release` with the bundle job's variables and secrets, so the owner
+     creates one new secret, the signing key. `AHTO_APT_KEY` is passed to the `apt.sh` step only. GitHub Pages was rejected: a `.deb` is 55 MB and a Pages site is
      limited to 1 GB with a soft 100 GB per month, and each release would have to commit or
      rebuild the whole pool. A separate `packages.ahto.dev` domain stays possible later because
      the apt line is the only place the host appears.
@@ -267,12 +269,16 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   a signed `file://` repository in `ubuntu:24.04`, checked against the exported key.
 - **Not proven.** A tag release run; a real pull request on the tap; the upload to R2 and the
   public domain; arm64 (`deb.sh` takes the arm64 archive the same way, but none was built).
-- **Owner creates (names only).** Repository secret `AHTO_TAP_TOKEN` (write on contents and pull
-  requests of `inorbithr/homebrew-tap`); repository secret `AHTO_APT_KEY` (an armored
-  signing-only key, no passphrase); the bucket, its secrets and `lake.ahto.dev` of RFC 0044.
+- **Owner creates (names only).** Secret `AHTO_TAP_TOKEN` in the `release` environment (write on contents and pull
+  requests of `inorbithr/homebrew-tap`); secret `AHTO_APT_KEY` in the `release` environment (an armored
+  signing-only key, no passphrase); the bucket, `lake.ahto.dev`, the variables
+  `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and the secrets
+  `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` of RFC 0044.
 - **Duplicates.** `scripts/tap.sh` repeats the SDK's `tap.sh` and `apt.sh` its `apt.sh`, in
-  another language of the same shape; the SDK repo is not ours to change. An S3 upload exists in
-  `ahto bundle publish` (Go) and the `apt` job uploads with the AWS CLI. `ahto upgrade` replaces
+  another language of the same shape; the SDK repo is not ours to change. The apt upload was
+  a second S3 path (AWS CLI, long-lived key pair); it is now `ahto bundle upload-apt`, sharing
+  the credential minting of `ahto bundle publish` (2026-12-03, workflow audit). Tag validation
+  is one script, `scripts/checktag.sh`, used by `tap.sh`, `formula.sh` and `deb.sh`. `ahto upgrade` replaces
   a binary a package manager owns (follow-up).
 
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)

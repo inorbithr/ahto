@@ -14,6 +14,7 @@ base="${3:-https://github.com/${GITHUB_REPOSITORY:-inorbithr/ahto}/releases/down
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=assets.txt
 . "$here/assets.txt"
+"$here/checktag.sh" "$tag"
 
 sum_of() { # sum_of <os-arch> : the SHA-256 of the archive of that target
 	s="$(awk -v n="$asset_prefix-$1$archive_ext" '$2 == n || $2 == "*" n { print $1 }' "$sums")"

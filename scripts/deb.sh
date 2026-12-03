@@ -16,6 +16,8 @@ tag="${1:?usage: deb.sh <tag> <ahto-linux-<arch>.tar.gz> <out-dir>}"
 archive="${2:?usage: deb.sh <tag> <archive> <out-dir>}"
 out="${3:?usage: deb.sh <tag> <archive> <out-dir>}"
 
+"$(cd "$(dirname "$0")" && pwd)/checktag.sh" "$tag"
+
 name="$(basename "$archive" "$archive_ext")" # ahto-linux-amd64
 case "$name" in
 "$asset_prefix"-linux-amd64) arch=amd64 ;;
