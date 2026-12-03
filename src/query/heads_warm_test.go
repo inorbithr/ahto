@@ -118,4 +118,82 @@ func TestWarmHeadsChangedRefsOnly(t *testing.T) {
 	if e5.headWalks != 1 {
 		t.Errorf("a repository back after removal walked %d, want 1", e5.headWalks)
 	}
+	if e5.headPrev != nil {
+		t.Error("inherited rows still held after the warm-up")
+	}
+}
+
+// A deleted branch and a changed default branch both change the snapshot id, so the
+// next warm-up walks the repository again instead of reusing stale rows.
+func TestWarmHeadsRefDeletedAndDefaultChanged(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "m1", "m1\n", "m1")
+	gittest.Git(t, src, "checkout", "-q", "-b", "dev")
+	gittest.Commit(t, src, "d1", "d1\n", "d1")
+	gittest.Commit(t, src, "d2", "d2\n", "d2")
+	gittest.Git(t, src, "checkout", "-q", "main")
+	crawlOnce := func() string {
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.RepoID
+	}
+	id := crawlOnce()
+	warm := func(prev *Engine) *Engine {
+		e, err := Open(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.LockDown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.InheritHeads(prev)
+		if err := e.WarmHeads(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	count := func(e *Engine) int64 {
+		r, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits_of('"+id+"', 'head')", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Rows[0][0].(int64)
+	}
+	e1 := warm(nil)
+	defer func() { _ = e1.Close() }()
+	if e1.headWalks != 1 || count(e1) != 1 {
+		t.Fatalf("first warm: walks %d rows %d, want 1, 1", e1.headWalks, count(e1))
+	}
+
+	// The default branch changes to dev: the head reaches three commits.
+	gittest.Git(t, src, "symbolic-ref", "HEAD", "refs/heads/dev")
+	crawlOnce()
+	e2 := warm(e1)
+	defer func() { _ = e2.Close() }()
+	if e2.headWalks != 1 || count(e2) != 3 {
+		t.Errorf("default branch change: walks %d rows %d, want 1, 3", e2.headWalks, count(e2))
+	}
+
+	// A branch is deleted (main): the ref list changes, so the repository is walked.
+	gittest.Git(t, src, "branch", "-q", "-D", "main")
+	crawlOnce()
+	e3 := warm(e2)
+	defer func() { _ = e3.Close() }()
+	if e3.headWalks != 1 || count(e3) != 3 {
+		t.Errorf("deleted ref: walks %d rows %d, want 1, 3", e3.headWalks, count(e3))
+	}
 }

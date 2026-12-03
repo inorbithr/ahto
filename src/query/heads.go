@@ -271,5 +271,10 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 			return err
 		}
 	}
+	// The inherited rows are copied into headKept by now: let the previous state's
+	// oid slices go.
+	e.headMu.Lock()
+	e.headPrev = nil
+	e.headMu.Unlock()
 	return nil
 }
