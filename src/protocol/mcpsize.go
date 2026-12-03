@@ -74,8 +74,8 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`per run and run_changes for what one run changed, rather than SQL over run_events. Any other count, `+
 	`ranking or question across many commits or files is source_run_query (DuckDB SQL, read only) after `+
 	`one source_get_schema call with table set to every table it needs, comma separated (commits,repo_commits); `+
-	`head_commits(repo_id or name) is the default branch's history, what git log lists, with a repo_id `+
-	`column; head_commits(NULL) is every repository's, so a question across repositories groups on repo_id `+
+	`commits_of(repo_id or name, 'head') is the default branch's history, what git log lists, with a `+
+	`repo_id column; commits_of(NULL, 'head') is every repository's, so a question across repositories groups on repo_id `+
 	`or uses INTERSECT in one query. Use it, not repo_commits, which holds every branch; in SQL `+
 	`a repository is repo_id IN (SELECT repo_id FROM repositories WHERE display_name LIKE '%%/name'), so a query `+
 	`needs no source_list_repositories first. function_list names the other built-ins. Reading `+
@@ -104,8 +104,8 @@ var coreDescriptions = map[string]string{
 		`author_name, author_email, author_ts, committer_ts, message); repositories(repo_id, display_name ` +
 		`host/path); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
 		`path_changes: changes plus author_name, author_email, author_ts, subject, line_count, language, ` +
-		`is_test; commit_parents(commit_oid, idx, parent_oid); head_commits(repo id or name) is git log's ` +
-		`history, with repo_id; head_commits(NULL) is every repository's, so group on repo_id ` +
+		`is_test; commit_parents(commit_oid, idx, parent_oid); commits_of(repo id or name, 'head') is git log's ` +
+		`history, with repo_id; commits_of(NULL, 'head') is every repository's, so group on repo_id ` +
 		`or INTERSECT. Paths start at the repository root. Times are Unix seconds: --since and ` +
 		`--until compare committer_ts, --no-merges is parent_count < 2. ` +
 		`author_email is a hash: group on it, show author_name.`,

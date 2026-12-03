@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
@@ -173,6 +174,7 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 		if err != nil {
 			return toolError(err), nil
 		}
+		mcpDefaults(msg)
 		raw, err := g.Call(ctx, SurfaceMCP, rpc, msg)
 		if err == nil && paged {
 			raw, err = g.pageLines(ctx, rpc, msg, raw, maxBytes)
@@ -188,6 +190,25 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 			return structuredResult(raw), nil
 		}
 		return toolResult(raw), nil
+	}
+}
+
+// blameAuthorsLimit is how many authors an authors_only blame answers over MCP when the
+// call names no limit: who owns a file is its first few authors, and a file of a
+// long-lived project can have dozens. gRPC and REST keep the field's meaning, every
+// author when 0 (authors_total says how many there are).
+const blameAuthorsLimit = 10
+
+// mcpDefaults sets the defaults only an agent's call has, in the one place every view
+// (brief, full, core) shares.
+func mcpDefaults(msg proto.Message) {
+	m := msg.ProtoReflect()
+	if m.Descriptor().FullName() != "ahto.source.v1.GetBlameRequest" {
+		return
+	}
+	only, limit := m.Descriptor().Fields().ByName("authors_only"), m.Descriptor().Fields().ByName("limit")
+	if only != nil && limit != nil && m.Get(only).Bool() && m.Get(limit).Int() == 0 {
+		m.Set(limit, protoreflect.ValueOfInt32(blameAuthorsLimit))
 	}
 }
 

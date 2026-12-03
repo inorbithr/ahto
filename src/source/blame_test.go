@@ -144,3 +144,21 @@ func TestBlameMatchGit(t *testing.T) {
 		}
 	}
 }
+
+// An authors_only blame of a file with more authors than the MCP default answers every
+// author for limit 0, as gRPC and REST say, and the first limit of them otherwise;
+// authors_total counts them all either way.
+func TestBlameAuthorsLimit(t *testing.T) {
+	b := &sourcev1.GetBlameResponse{TotalLines: 78}
+	for i := range 12 {
+		c := fmt.Sprintf("c%02d", i)
+		b.Commits = append(b.Commits, &sourcev1.BlameCommit{Commit: c, Author: fmt.Sprintf("a%02d", i), Email: c + "@x"})
+		b.Hunks = append(b.Hunks, &sourcev1.BlameHunk{Commit: c, Line: int32(i*10 + 1), Lines: int32(12 - i)})
+	}
+	for limit, want := range map[int]int{0: 12, 3: 3, 50: 12} {
+		got := blameAuthors(b, limit)
+		if len(got.GetAuthors()) != want || got.GetAuthorsTotal() != 12 || got.GetAuthors()[0].GetLines() != 12 {
+			t.Errorf("limit %d: %d authors of %d, first %v, want %d of 12", limit, len(got.GetAuthors()), got.GetAuthorsTotal(), got.GetAuthors()[0], want)
+		}
+	}
+}

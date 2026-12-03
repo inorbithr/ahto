@@ -167,14 +167,9 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 	return out, nil
 }
 
-// blameAuthorsLimit is how many authors an authors_only blame answers when the request
-// names no limit: who owns a file is its first few authors, and a file of a long-lived
-// project can have dozens.
-const blameAuthorsLimit = 10
-
 // blameAuthors sums a blame up by author: the lines each one last changed and the
-// commits they come from, most lines first, then by name, the first limit of them (0 is
-// blameAuthorsLimit). An author is their email, or their name where the email is hidden.
+// commits they come from, most lines first, then by name, the first limit of them (0 is every
+// author; the MCP gateway sets 10 for a call that names none). An author is their email, or their name where the email is hidden.
 func blameAuthors(b *sourcev1.GetBlameResponse, limit int) *sourcev1.GetBlameResponse {
 	by := map[string]*sourcev1.BlameCommit{}
 	for _, c := range b.GetCommits() {
@@ -210,11 +205,10 @@ func blameAuthors(b *sourcev1.GetBlameResponse, limit int) *sourcev1.GetBlameRes
 		}
 		return cmp.Compare(x.GetAuthor(), y.GetAuthor())
 	})
-	if limit <= 0 {
-		limit = blameAuthorsLimit
-	}
 	out.AuthorsTotal = int32(len(out.Authors))
-	out.Authors = out.Authors[:min(limit, len(out.Authors))]
+	if limit > 0 {
+		out.Authors = out.Authors[:min(limit, len(out.Authors))]
+	}
 	return out
 }
 
@@ -297,10 +291,13 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
 	out := &sourcev1.GetSchemaResponse{}
 	var names, derived []string
+	seen := map[string]bool{}
 	for _, n := range strings.Split(req.GetTable(), ",") {
-		if n = strings.TrimSpace(n); n == "" {
+		// A table named twice is listed once.
+		if n = strings.TrimSpace(n); n == "" || seen[n] {
 			continue
 		}
+		seen[n] = true
 		if strings.HasPrefix(n, lake.DerivedPrefix) {
 			derived = append(derived, n)
 		} else {
@@ -339,7 +336,7 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		return nil, err
 	}
 	defer release()
-	found := 0
+	found := map[string]bool{}
 	var docs map[string]map[string]string
 	if s.columnDocs != nil {
 		docs = s.columnDocs()
@@ -348,7 +345,7 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		if !all && !slices.Contains(derived, t) {
 			continue
 		}
-		found++
+		found[t] = true
 		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
 		if err != nil {
 			return nil, s.queryError(ctx, err)
@@ -365,8 +362,8 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		}
 		out.Tables = append(out.Tables, table)
 	}
-	if !all && found < len(derived) {
-		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(derived, ","))
+	if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return found[n] }); !all && len(missing) > 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
 	}
 	return out, nil
 }

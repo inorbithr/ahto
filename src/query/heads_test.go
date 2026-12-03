@@ -1,9 +1,11 @@
 package query
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -11,7 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 )
 
-// head_commits lists what git log lists at the default branch, where commits_of also has
+// commits_of head form lists what git log lists at the default branch, where commits_of also has
 // a crawled side branch's commits, on an open and on a locked engine; a call with a
 // subquery for the repository fills every repository, and NULL lists them all with
 // their repo_id.
@@ -70,36 +72,41 @@ func TestHeadCommits(t *testing.T) {
 		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", res.RepoID)); n != int64(5) {
 			t.Errorf("locked %v: commits_of has %v commits, want 5", locked, n)
 		}
-		got := count(fmt.Sprintf("SELECT string_agg(commit_oid, ' ' ORDER BY commit_oid) FROM head_commits('%s')", res.RepoID))
+		// The one-argument form takes a name too, with the same resolution as the head form.
+		dn, _ := count(fmt.Sprintf("SELECT display_name FROM repositories WHERE repo_id = '%s'", res.RepoID)).(string)
+		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", dn)); n != int64(5) {
+			t.Errorf("locked %v: commits_of(%q) has %v commits, want 5", locked, dn, n)
+		}
+		got := count(fmt.Sprintf("SELECT string_agg(commit_oid, ' ' ORDER BY commit_oid) FROM commits_of('%s', 'head')", res.RepoID))
 		if g, _ := got.(string); len(strings.Fields(g)) != len(want) || !sameSet(strings.Fields(g), want) {
-			t.Errorf("locked %v: head_commits = %v, git log = %v", locked, got, want)
+			t.Errorf("locked %v: commits_of head form = %v, git log = %v", locked, got, want)
 		}
 		// Twice, and through a subquery: head_reach is filled once per repository.
-		if n := count("SELECT count(*) FROM HEAD_COMMITS((SELECT repo_id FROM repositories))"); n != int64(len(want)) {
-			t.Errorf("locked %v: head_commits by subquery has %v commits, want %d", locked, n, len(want))
+		if n := count("SELECT count(*) FROM COMMITS_OF((SELECT repo_id FROM repositories), 'head')"); n != int64(len(want)) {
+			t.Errorf("locked %v: commits_of head form by subquery has %v commits, want %d", locked, n, len(want))
 		}
 		// By name, as agents write it: the display name and its last part list the same
 		// commits as the id.
 		name, _ := count(fmt.Sprintf("SELECT display_name FROM repositories WHERE repo_id = '%s'", res.RepoID)).(string)
 		for _, arg := range []string{name, name[strings.LastIndex(name, "/")+1:]} {
-			if n := count(fmt.Sprintf("SELECT count(*) FROM head_commits('%s')", arg)); n != int64(len(want)) {
-				t.Errorf("locked %v: head_commits(%q) has %v commits, want %d", locked, arg, n, len(want))
+			if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'head')", arg)); n != int64(len(want)) {
+				t.Errorf("locked %v: commits_of(%q, head) has %v commits, want %d", locked, arg, n, len(want))
 			}
 		}
 		// The id comes back by name too, and NULL is every repository's commits once, after
 		// calls by name filled the same repository again.
-		if id := count(fmt.Sprintf("SELECT min(repo_id) FROM head_commits('%s')", name)); id != res.RepoID {
-			t.Errorf("locked %v: head_commits(%q) repo_id = %v, want %s", locked, name, id, res.RepoID)
+		if id := count(fmt.Sprintf("SELECT min(repo_id) FROM commits_of('%s', 'head')", name)); id != res.RepoID {
+			t.Errorf("locked %v: commits_of(%q, head) repo_id = %v, want %s", locked, name, id, res.RepoID)
 		}
-		if n := count("SELECT count(*) FROM head_commits(NULL) WHERE repo_id = '" + res.RepoID + "'"); n != int64(len(want)) {
-			t.Errorf("locked %v: head_commits(NULL) has %v commits of the repository, want %d", locked, n, len(want))
+		if n := count("SELECT count(*) FROM commits_of(NULL, 'head') WHERE repo_id = '" + res.RepoID + "'"); n != int64(len(want)) {
+			t.Errorf("locked %v: commits_of(NULL, 'head') has %v commits of the repository, want %d", locked, n, len(want))
 		}
-		if n := count("SELECT count(*) FROM head_commits('no-such-repo')"); n != int64(0) {
-			t.Errorf("locked %v: head_commits of an unknown repository has %v rows", locked, n)
+		if n := count("SELECT count(*) FROM commits_of('no-such-repo', 'head')"); n != int64(0) {
+			t.Errorf("locked %v: commits_of head form of an unknown repository has %v rows", locked, n)
 		}
 		if locked {
-			if s := fmt.Sprint(count(fmt.Sprintf("SELECT min(author_email) FROM head_commits('%s')", res.RepoID))); strings.Contains(s, "@") {
-				t.Errorf("head_commits gives an address back: %s", s)
+			if s := fmt.Sprint(count(fmt.Sprintf("SELECT min(author_email) FROM commits_of('%s', 'head')", res.RepoID))); strings.Contains(s, "@") {
+				t.Errorf("commits_of head form gives an address back: %s", s)
 			}
 		}
 		_ = e.Close()
@@ -122,16 +129,130 @@ func sameSet(a, b []string) bool {
 	return true
 }
 
-func TestHeadCommitsArgs(t *testing.T) {
-	for q, want := range map[string]string{
-		"SELECT * FROM head_commits('a') JOIN HEAD_COMMITS ( 'b' ) USING (commit_oid)": "[a b]",
-		"SELECT * FROM head_commits(repo_id)":                                          "[]",
-		"SELECT * FROM head_commits('a'), head_commits((SELECT 'b'))":                  "[]",
-		"SELECT repo_id FROM head_commits(NULL)":                                       "[]",
+func TestRepoArgs(t *testing.T) {
+	for _, c := range []struct {
+		q            string
+		heads, names string
+		every, bad   bool
+	}{
+		{q: "SELECT * FROM commits_of('a', 'head') JOIN COMMITS_OF ( 'b' , 'HEAD' ) USING (commit_oid)", heads: "[a b]", names: "[]"},
+		{q: "SELECT * FROM commits_of('a'), commits_of('b')", heads: "[]", names: "[a b]"},
+		{q: "SELECT * FROM commits_of(repo_id, 'head')", heads: "[]", names: "[]", every: true},
+		{q: "SELECT * FROM commits_of('a', 'head'), commits_of((SELECT 'b'), 'head')", heads: "[a]", names: "[]", every: true},
+		{q: "SELECT repo_id FROM commits_of(NULL, 'head')", heads: "[]", names: "[]", every: true},
+		// A quote that is not followed by the end of the arguments is not the literal.
+		{q: "SELECT * FROM commits_of('a' || x, 'head')", heads: "[]", names: "[]", every: true},
+		{q: "SELECT * FROM commits_of('a'||'b', 'head')", heads: "[]", names: "[]", every: true},
+		{q: "SELECT * FROM commits_of('a'||'b')", heads: "[]", names: "[]"},
+		{q: "SELECT * FROM commits_of('a', 'tail')", bad: true},
 	} {
-		got := headCommitsArgs(q)
-		if fmt.Sprint(got) != want || (want == "[]") != (got == nil) {
-			t.Errorf("headCommitsArgs(%q) = %#v, want %s", q, got, want)
+		heads, names, every, err := repoArgs(c.q)
+		if c.bad {
+			if !errors.Is(err, ErrInvalid) {
+				t.Errorf("repoArgs(%q) error = %v, want ErrInvalid", c.q, err)
+			}
+			continue
 		}
+		if err != nil || fmt.Sprint(heads) != c.heads || fmt.Sprint(names) != c.names || every != c.every {
+			t.Errorf("repoArgs(%q) = %v %v %v %v, want %s %s %v", c.q, heads, names, every, err, c.heads, c.names, c.every)
+		}
+	}
+}
+
+// Two repositories with one name: commits_of by that name is an invalid argument, in both
+// forms, and not an empty answer; the id of either still works.
+func TestCommitsOfAmbiguousName(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	var ids []string
+	for range 2 {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, "a.txt", "one\n", "one")
+		gittest.Git(t, src, "tag", "v1")
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.RepoID)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	for _, q := range []string{
+		"SELECT count(*) FROM commits_of('repo')",
+		"SELECT count(*) FROM commits_of('repo', 'head')",
+	} {
+		if _, _, err := e.Select(t.Context(), q, 1); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: error = %v, want ErrInvalid", q, err)
+		}
+	}
+	res, _, err := e.Select(t.Context(), fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'head')", ids[0]), 1)
+	if err != nil || res.Rows[0][0] != int64(1) {
+		t.Errorf("commits_of by id = %v, %v, want 1", res, err)
+	}
+}
+
+// Two statements that fill head_reach and repo_arg at once fill each repository once: the
+// engine's mutex covers the append and the filled maps (run with -race).
+func TestHeadReachConcurrent(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	gittest.Commit(t, src, "b.txt", "two\n", "two")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	if err := e.makeMacros(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.headReach(t.Context(), []string{res.RepoID}); err != nil {
+				t.Error(err)
+			}
+			if err := e.fillArgs(t.Context(), "SELECT * FROM commits_of('"+res.RepoID+"', 'head')"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	r, _, err := e.Select(t.Context(), "SELECT count(*) FROM head_reach", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(2); r.Rows[0][0] != want {
+		t.Errorf("head_reach has %v rows, want %d (one fill)", r.Rows[0][0], want)
 	}
 }

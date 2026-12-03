@@ -1853,8 +1853,9 @@ message GetBlameRequest {
   // Answer only authors: the lines of the range each author last changed, most first,
   // without hunks or commits.
   bool authors_only = 6;
-  // With authors_only: the most authors to answer, those with the most lines; 0 means 10.
-  // authors_total says how many there are.
+  // With authors_only: the most authors to answer, those with the most lines; 0 means
+  // every author on gRPC and REST. An MCP call that names no limit gets 10, so an agent's
+  // answer stays short. authors_total says how many there are.
   int32 limit = 7;
 }
 

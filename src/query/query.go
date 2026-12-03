@@ -63,6 +63,7 @@ type Engine struct {
 	// on first use; headFilled holds the repositories it has rows for.
 	headMu     sync.Mutex
 	headFilled map[string]bool
+	argFilled  map[string]bool // the names repo_arg has been asked for
 
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
@@ -103,11 +104,14 @@ var latest = map[string]struct{ key, order string }{
 //     other, oid the blob or the commit of a gitlink. path is NULL when the path is not
 //     valid UTF-8 (tree_files keeps the bytes in path_raw).
 //   - commits_of(repo): the columns of commits, for each commit the repository reaches.
-//   - head_commits(repo): repo_id and the columns of commits, for each commit the default
-//     branch of the repository's last snapshot reaches: the commits git log lists at HEAD,
-//     where commits_of has every crawled branch's too (heads.go fills head_reach first).
-//     repo is an id or a name; NULL is every repository's, one row per repository and
-//     commit, so a query compares repositories by grouping on repo_id.
+//     repo is an id, or a name as crawl.Catalog.Find takes one (owner/name, a URL) when it
+//     is a literal (heads.go fills repo_arg first).
+//   - commits_of(repo, 'head'): repo_id and the columns of commits, for each commit the
+//     default branch of the repository's last snapshot reaches: the commits git log lists
+//     at HEAD, where the one-argument form has every crawled branch's too (heads.go fills
+//     head_reach first). repo is named as in the one-argument form; NULL is every
+//     repository's, one row per repository and commit, so a query compares repositories
+//     by grouping on repo_id.
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
 //     repository's last snapshot points at.
 //   - head_files(repo): the columns of files_at, for head_tree(repo).
@@ -129,18 +133,22 @@ WITH RECURSIVE walk(tree_oid, prefix) AS (
 SELECT w.prefix || e.name AS path, e.mode, e.kind, e.target_oid AS oid
 FROM walk w JOIN tree_entries e ON e.tree_oid = w.tree_oid
 WHERE e.kind <> 'tree')`,
+	// Two branches, not one OR: with an argument DuckDB cannot fold at bind time (a scalar
+	// subquery, a column) the OR kept it from a hash join, and a query over the head form
+	// of a subquery took 1.6 s where the same query over the literal took 40 ms. The
+	// second branch of the one-argument form is a name (repo_arg), the first an id.
 	`CREATE MACRO commits_of(repo) AS TABLE
 SELECT c.* FROM commits c JOIN repo_commits rc ON rc.commit_oid = c.commit_oid
-WHERE rc.repo_id = repo`,
-	// Two branches, not one OR: with an argument DuckDB cannot fold at bind time (a scalar
-	// subquery, a column) the OR kept it from a hash join, and a query over head_commits of
-	// a subquery took 1.6 s where the same query over the literal took 40 ms.
-	`CREATE MACRO head_commits(repo) AS TABLE
+WHERE rc.repo_id = repo
+UNION ALL
+SELECT c.* FROM commits c JOIN repo_commits rc ON rc.commit_oid = c.commit_oid
+JOIN repo_arg a ON a.repo_id = rc.repo_id WHERE a.arg = repo,
+(repo, mode) AS TABLE
 SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
-WHERE h.arg = repo
+WHERE mode = 'head' AND h.arg = repo
 UNION ALL
 SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
-WHERE repo IS NULL AND h.arg = h.repo_id`,
+WHERE mode = 'head' AND repo IS NULL AND h.arg = h.repo_id`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
@@ -153,7 +161,7 @@ SELECT * FROM files_at(head_tree(repo))`,
 }
 
 // macroNames are the names of macros, in lower case.
-var macroNames = []string{"files_at", "commits_of", "head_commits", "head_tree", "head_files"}
+var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
 
 // withMacros creates the macros once per engine when q may call one: q holds the name of
 // a macro in any case (a name in a string or a comment creates them too, which is harmless).
@@ -170,18 +178,18 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
 		return nil
 	}
-	if err := e.makeMacros(ctx); err != nil || !strings.Contains(lower, "head_commits") {
+	if err := e.makeMacros(ctx); err != nil || !strings.Contains(lower, "commits_of") {
 		return err
 	}
-	return e.headReach(ctx, headCommitsArgs(q))
+	return e.fillArgs(ctx, q)
 }
 
 // makeMacros creates head_reach and the macros, once per engine.
 func (e *Engine) makeMacros(ctx context.Context) error {
 	e.macroOnce.Do(func() {
 		ctx := context.WithoutCancel(ctx)
-		// head_commits binds head_reach, so the table is there before the macros.
-		if _, err := e.db.ExecContext(ctx, headReachTable); err != nil {
+		// commits_of binds head_reach and repo_arg, so the tables are there before the macros.
+		if _, err := e.db.ExecContext(ctx, headReachTable+";\n"+repoArgTable); err != nil {
 			e.macroErr = fmt.Errorf("query: head_reach: %w", err)
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -449,7 +450,7 @@ func TestCoreInstructionsSchema(t *testing.T) {
 		}
 	}
 	for _, m := range lists {
-		if m[1] == "head_commits" { // a table macro over commits, named with its argument
+		if m[1] == "commits_of" { // a table macro over commits, named with its arguments
 			continue
 		}
 		check(m[1], m[2])
@@ -509,5 +510,23 @@ func TestMCPCoreList(t *testing.T) {
 	}
 	if budget := 2100; n > budget {
 		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
+	}
+}
+
+// An MCP call of an authors_only blame with no limit gets 10; one that names a limit, or
+// is not authors_only, is left as it is (gRPC and REST never go through mcpDefaults).
+func TestMCPBlameDefault(t *testing.T) {
+	for _, c := range []struct {
+		in   *sourcev1.GetBlameRequest
+		want int32
+	}{
+		{&sourcev1.GetBlameRequest{AuthorsOnly: true}, 10},
+		{&sourcev1.GetBlameRequest{AuthorsOnly: true, Limit: 3}, 3},
+		{&sourcev1.GetBlameRequest{}, 0},
+	} {
+		mcpDefaults(c.in)
+		if c.in.GetLimit() != c.want {
+			t.Errorf("limit of %v = %d, want %d", c.in, c.in.GetLimit(), c.want)
+		}
 	}
 }

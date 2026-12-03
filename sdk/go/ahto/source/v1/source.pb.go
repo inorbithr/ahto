@@ -8542,8 +8542,9 @@ type GetBlameRequest struct {
 	// Answer only authors: the lines of the range each author last changed, most first,
 	// without hunks or commits.
 	AuthorsOnly bool `protobuf:"varint,6,opt,name=authors_only,json=authorsOnly,proto3" json:"authors_only,omitempty"`
-	// With authors_only: the most authors to answer, those with the most lines; 0 means 10.
-	// authors_total says how many there are.
+	// With authors_only: the most authors to answer, those with the most lines; 0 means
+	// every author on gRPC and REST. An MCP call that names no limit gets 10, so an agent's
+	// answer stays short. authors_total says how many there are.
 	Limit         int32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

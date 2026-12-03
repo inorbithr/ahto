@@ -330,7 +330,7 @@ var refused = map[string]string{
 // read_csv, glob, ...) would read the lake's files around the shadow, and a run view's
 // (run_changes()) its rows (atlas/adr/0028).
 var lockedFunctions = map[string]bool{
-	"commits_of": true, "head_commits": true, "head_files": true,
+	"commits_of": true, "head_files": true,
 	"range": true, "generate_series": true, "unnest": true, "json_each": true, "json_tree": true,
 }
 

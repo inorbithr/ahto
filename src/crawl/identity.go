@@ -122,6 +122,9 @@ func (c *Catalog) Remotes(repoID string) []lake.RemoteRow {
 	return out
 }
 
+// ErrAmbiguousName is the error of Find for a name that more than one repository has.
+var ErrAmbiguousName = errors.New("ambiguous repository name")
+
 // Find returns the repository that name names: its id, or its display name when exactly
 // one repository that is not removed has it. A name that is not a whole display name may
 // be its end, as owner/name or a URL is: github.com/owner/name is found by owner/name and
@@ -151,7 +154,7 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	case 1:
 		return found[0], nil
 	}
-	return lake.RepositoryRow{}, fmt.Errorf("%d repositories are named %q; name one by its id", len(found), name)
+	return lake.RepositoryRow{}, fmt.Errorf("%w: %d repositories are named %q; name one by its id", ErrAmbiguousName, len(found), name)
 }
 
 // Select is Find for a name, and for an empty name the one repository that is not
