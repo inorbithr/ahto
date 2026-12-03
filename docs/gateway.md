@@ -590,6 +590,11 @@ starts), `after_due` (the plan ends it after its due day), `dependency_cycle` or
 `GetChain` answers the chain with the most hours (fewer tasks between equals) and the ids of any
 dependency loop; `ListLate` answers the `overdue` and `after_due` misses.
 
+**In the UI.** The tasks page (`#/tasks/<id>`) has a Board and a Plan switch. Plan shows the days
+and the misses from `PlanTasks`, reading every page. On the board a card moves among its
+siblings by a drop on another card or by Alt+Up and Alt+Down; each calls `MoveTask` with
+`before_id` or `after_id`, and the order stays after a reload.
+
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
 refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
