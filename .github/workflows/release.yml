@@ -355,6 +355,13 @@ jobs:
           fi
       - if: steps.gate.outputs.run == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
+          grep ' ahto-linux-' "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
+      - if: steps.gate.outputs.run == 'true'
+        env:
           TAG: ${{ github.ref_name }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
@@ -373,7 +380,16 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
-          aws s3 cp --recursive dist/apt/pool "s3://$BUCKET/apt/pool" --cache-control "public, max-age=31536000, immutable"
+          # The pool is cached as immutable, so a file already there is never replaced; the .deb is
+          # reproducible (deb.sh), so a rerun of one tag has nothing to change.
+          for f in dist/apt/pool/main/a/ahto/*.deb; do
+            key="apt/pool/main/a/ahto/$(basename "$f")"
+            if aws s3api head-object --bucket "$BUCKET" --key "$key" >/dev/null 2>&1; then
+              echo "pool: $key exists, kept"
+            else
+              aws s3 cp "$f" "s3://$BUCKET/$key" --cache-control "public, max-age=31536000, immutable"
+            fi
+          done
           aws s3 cp --recursive dist/apt/dists "s3://$BUCKET/apt/dists" --exclude "*InRelease" --cache-control "public, max-age=60"
           aws s3 cp dist/apt/ahto.gpg "s3://$BUCKET/apt/ahto.gpg" --cache-control "public, max-age=300"
           aws s3 cp dist/apt/dists/stable/InRelease "s3://$BUCKET/apt/dists/stable/InRelease" --cache-control "public, max-age=60"

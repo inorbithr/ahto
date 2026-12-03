@@ -27,6 +27,8 @@ class Ahto < Formula
     end
   end
 
+  depends_on "git" # crawl runs git
+
   def install
     bin.install "ahto"
   end

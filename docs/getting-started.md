@@ -23,7 +23,8 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
-Or install it with a package manager (needs no Go):
+Or install it with a package manager (needs no Go). These are available from the first
+release that publishes them; until then use the one-line install above.
 
 ```sh
 brew install inorbithr/tap/ahto          # macOS and Linux, amd64 and arm64

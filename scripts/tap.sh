@@ -29,7 +29,7 @@ if [ -n "$existing" ]; then
 else
 	gh api -X PUT "repos/$tap/contents/$path" -f branch="$branch" -f message="ahto $tag" -f content="$content" >/dev/null
 fi
-if [ -z "$(gh pr list --repo "$tap" --head "$branch" --json number --jq '.[].number')" ]; then
+if [ -z "$(gh pr list --repo "$tap" --head "$branch" --state all --json number --jq '.[].number')" ]; then
 	gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" \
 		--body "The formula for ahto $tag, written from the release's SHA256SUMS by scripts/tap.sh in inorbithr/ahto." >/dev/null
 fi

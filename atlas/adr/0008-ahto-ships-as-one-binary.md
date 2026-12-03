@@ -204,6 +204,16 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
      (`ahto-<os>-<arch>.tar.gz`); the formula template, `deb.sh` and the workflow take the
      archive from there. #583 is moving the list into one shared file; `formula.sh` and `deb.sh`
      should read it when it lands (follow-up).
+  5. **git is a dependency.** `crawl` runs git, so the formula has `depends_on "git"` and the
+     `.deb` has `Recommends: git` (not `Depends`, so a machine that only queries a lake it
+     already has still installs it; apt installs recommends by default).
+  6. **Immutable pool, reproducible `.deb`.** Pool files are cached for a year. `deb.sh` clamps
+     file times to `SOURCE_DATE_EPOCH` (the tag commit's time) so one tag builds one byte
+     sequence, and the upload keeps a pool file that already exists rather than replacing it.
+     The apt job checks the Linux archives against the release's `SHA256SUMS` before `deb.sh`.
+  7. **Monitoring is deferred.** A skipped job is green, so a stale or failed `InRelease` would
+     go unseen; a probe of the published `InRelease` is a follow-up (the endpoint does not exist
+     yet).
 - **Proof.** A local render for darwin/arm64 pointing at a locally built archive: `brew
   install` from a scratch tap, `brew test` and `brew audit --formula` passed, then removed (a
   path to a loose `.rb` file is refused by current Homebrew, so the scratch tap is how a local
