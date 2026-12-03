@@ -246,20 +246,6 @@ func feedsOf(ms ...lake.Manifest) string {
 	return filesOf(func(t string) bool { return strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" }, ms...)
 }
 
-// historyOf names the files of the tables behind the file, symbol, commit and person kinds of
-// Search: the tree, history, symbol and comment files of the manifests (the logins are read
-// when a person is asked for, not built into the search index).
-func historyOf(ms ...lake.Manifest) string {
-	return filesOf(func(t string) bool {
-		switch t {
-		case lake.TableCommits, lake.TableCommitParents, lake.TableRepoCommits, lake.TableTrees, lake.TableTreeEntries, lake.TableTreeFiles,
-			lake.TableFileVersions, lake.TableSymbols, lake.TableComments:
-			return true
-		}
-		return false
-	}, ms...)
-}
-
 // loginsOf names the author_logins files of the manifests: the GitHub accounts a file's
 // owners and last change show, which a sync adds without a new snapshot (ResolveLogins).
 func loginsOf(ms ...lake.Manifest) string {

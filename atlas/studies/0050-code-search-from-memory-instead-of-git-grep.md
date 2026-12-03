@@ -104,3 +104,23 @@ took about 12.4 ms (the 35.5 ms above was on a busier machine), almost all of it
 DuckDB statements of the file, symbol, commit and person kinds. With a per-head
 `query.SearchIndex` for those four it takes about 38 µs. `TestSearchIndexMatchesSQL` holds
 the four to the rows, totals and order of their SQL. See ADR 0045, update 2026-12-03.
+
+## Update 2026-12-03: the search index key (issue 482)
+
+A gateway on a laptop over nine repositories rebuilt all nine search indexes (23 builds,
+145 s) after one local commit and seven `unchanged` syncs. The key held `state.history`, a
+hash of the paths of the lake's commits, trees, file_versions, symbols and comments files.
+Lake files are shared by all repositories, so any write changed every key, and the replaced
+entries stayed in the cache until the LRU evicted them.
+
+The key is now the repository, the commit, the repository's last snapshot (`Repo.Snapshot`,
+which an `unchanged` crawl keeps) and a stamp: the number of `symbols` and `file_versions`
+rows the head's files have (`Repo.SearchIndexStamp`, two counts, once per state). The parse
+step adds those rows after the crawl without a new snapshot, so the stamp is what makes the
+key move when this repository's symbols or languages land, and only then. The commit rows
+come with the crawl, so the snapshot covers them. A store also drops the entry its slot
+(one per repository and kind) held before, so a rebuild never holds both.
+`TestSearchIndexKeptAcrossOtherRepositoryWrites` fails before the change (another
+repository's write dropped the index) and passes after, and holds one search index per
+repository after two rebuilds. `TestSearchIndexStampMovesWhenSymbolsLand` holds the other
+direction. The budget sizing of issue 482 is not part of this change.

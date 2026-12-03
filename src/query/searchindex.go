@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -70,6 +71,27 @@ func (s *sizer) add(n int) error {
 		return errSearchIndexBig
 	}
 	return nil
+}
+
+// SearchIndexStamp names what the rows of the search index of head depend on, apart from head
+// and the snapshot: how many symbol and file_versions rows the files of head's tree have. The
+// parse step adds both after the crawl, with no new snapshot, so a repository whose symbols
+// or languages land gets a new stamp, and one whose lake files only grew because another
+// repository wrote them keeps its own. It runs two counts over the head's files, a share of
+// what a build reads.
+func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, error) {
+	from, args, err := r.filesOf(ctx, head)
+	if err != nil {
+		return "", err
+	}
+	files := `(SELECT DISTINCT oid FROM ` + from + `) f`
+	q := `SELECT (SELECT count(*) FROM ` + files + ` JOIN symbols s ON s.blob_oid = f.oid),
+(SELECT count(*) FROM ` + files + ` JOIN file_versions v ON v.blob_oid = f.oid)`
+	res, err := r.e.SQL(ctx, q, append(slices.Clone(args), args...)...)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%v.%v", res.Rows[0][0], res.Rows[0][1]), nil
 }
 
 // BuildSearchIndex reads the files, symbols and first-parent commits of head. When the rows

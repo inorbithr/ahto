@@ -100,3 +100,17 @@ per head.
   stored.
 - **Result (Apple M4 Pro, `BenchmarkSearchAll`, new search over every kind).** Index: about
   12.4 ms before, about 38 µs after (git grep path with the index off: about 20 ms, unchanged).
+
+## Update 2026-12-03: the key and the replaced entry (issue 482)
+
+- **Key.** The search index key was the repository, the commit and `state.history`, a hash
+  of the lake's table files. Lake files are shared by all repositories, so another
+  repository's sync (or an `unchanged` one) rebuilt every index. The key is now the
+  repository, the commit, the repository's last snapshot and a stamp of the symbol and
+  file_versions rows of the head's files (`query.Repo.SearchIndexStamp`). The stamp keeps
+  the earlier reason for the hash: symbols and languages land after the crawl with no new
+  snapshot, and then this repository's key changes. `historyOf` and `state.history` are
+  removed.
+- **One entry per repository.** `Server.index` takes a slot, the repository and kind. When
+  an index is stored it drops the entry its slot held, for the search index and the code
+  index alike, so a new commit or stamp does not leave the old index in the cache.
