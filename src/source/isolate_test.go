@@ -268,6 +268,9 @@ func TestQueryWorkerTimeoutBeforeStart(t *testing.T) {
 	if got := grpcstatus.Code(err); got != codes.DeadlineExceeded {
 		t.Errorf("startWorker past its deadline: %v, want DeadlineExceeded", err)
 	}
+	if !strings.Contains(err.Error(), "the query could not start its process") {
+		t.Errorf("startWorker past its deadline: %v, lost the message", err)
+	}
 	if len(f.srv.workers) != 0 {
 		t.Errorf("the worker slot was not given back")
 	}
