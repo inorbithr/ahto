@@ -516,6 +516,18 @@ func TestRecheck(t *testing.T) {
 		t.Errorf("no session: %v", err)
 	}
 
+	// Standing says who the caller is and whether it is an admin, for the run built-ins
+	// that let a member read its own runs (RFC 0042, G23).
+	if p, adm, err := f.svc.Standing(a); err != nil || p != "p-admin" || !adm {
+		t.Errorf("admin standing: %q %v %v", p, adm, err)
+	}
+	if p, adm, err := f.svc.Standing(m); err != nil || p != "p-member" || adm {
+		t.Errorf("member standing: %q %v %v", p, adm, err)
+	}
+	if _, _, err := f.svc.Standing(in("")); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("no session standing: %v", err)
+	}
+
 	// The admin's credential is revoked while its call runs.
 	h := sha256.Sum256(cred)
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, h[:]}})
@@ -529,6 +541,9 @@ func TestRecheck(t *testing.T) {
 	}
 	if err := off.Recheck(m); err != nil {
 		t.Errorf("off: %v", err)
+	}
+	if p, adm, err := off.Standing(m); err != nil || p != "" || !adm {
+		t.Errorf("off standing: %q %v %v", p, adm, err)
 	}
 }
 

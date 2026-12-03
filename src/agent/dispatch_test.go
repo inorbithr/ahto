@@ -606,7 +606,7 @@ func TestDispatchTwoPeers(t *testing.T) {
 	caller, callerSt := newCaller(t, peer, 0)
 	c := dial(t, caller)
 
-	stream, err := c.Run(ctx, &agentv1.RunRequest{
+	stream, err := c.Run(asPerson(ctx, "p-admin"), &agentv1.RunRequest{
 		Name: Claude, Prompt: "fix it", On: "linux", RepoUrl: testRepo, Commit: testCommit, EgressHosts: []string{"proxy.golang.org"},
 	})
 	if err != nil {
@@ -635,7 +635,7 @@ func TestDispatchTwoPeers(t *testing.T) {
 	}
 	id := msgs[0].GetRunId()
 	r, err := callerSt.Get(ctx, id)
-	if err != nil || r.State != runs.Finished || r.Peer != "linux" || r.BaseCommit != testCommit {
+	if err != nil || r.State != runs.Finished || r.Peer != "linux" || r.BaseCommit != testCommit || r.StartedBy != "p-admin" {
 		t.Fatalf("caller row %+v %v", r, err)
 	}
 	k, evs := eventKinds(t, c, id)

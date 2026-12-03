@@ -137,24 +137,38 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 // A long call, such as a dispatched agent run, asks it again while it runs, so a caller
 // removed or demoted midway is stopped (RFC 0030). With identity off it answers nil.
 func (s *Service) Recheck(ctx context.Context) error {
+	_, admin, err := s.Standing(ctx)
+	if err == nil && !admin {
+		return errDenied
+	}
+	return err
+}
+
+// Standing is who the caller of ctx is and what it holds, for a read that a member may
+// make of its own: the person, whether it holds admin network-wide, or why it holds
+// nothing (no live fresh session, a credential no longer in the log, no member role).
+// With identity off it answers no person and admin, as Recheck answers nil.
+func (s *Service) Standing(ctx context.Context) (person string, admin bool, err error) {
 	if !s.on() {
-		return nil
+		return "", true, nil
 	}
 	cur, stale := s.current(ctx)
 	if cur == nil {
-		return errNoSession
+		return "", false, errNoSession
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	switch {
 	case !ok:
 		_, _ = s.sessions.end(cur.id)
-		return errNoSession
+		return "", false, errNoSession
 	case stale:
-		return errReauth
-	case g.Roles&RoleAdmin == 0:
-		return errDenied
+		return "", false, errReauth
+	case g.Roles&RoleAdmin != 0:
+		return g.Person, true, nil
+	case g.Roles&RoleMember == 0:
+		return "", false, errDenied
 	}
-	return nil
+	return g.Person, false, nil
 }
 
 // adminRead is the fixed list of identity reads only an admin may call: they show other
