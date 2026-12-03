@@ -311,3 +311,6 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   the `check` gate and in ci/checks.json (inputs `.`, salt `commit`, like `secrets`). It
   matches `<<<<<<< `, `||||||| ` and `>>>>>>> ` at line start with `git grep -I`. The
   `=======` line is skipped because Markdown and RST use it as an underline.
+- Fail closed, built and tested 2026-12-03: a `git grep` error (exit 2 or 128, for example
+  a corrupt index) makes the script exit 2 instead of 0. A bare marker, a CRLF line end
+  and a last line with no newline also match. Tested in a scratch repo (see PR 507).

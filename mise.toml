@@ -273,13 +273,13 @@ run = "scripts/public-safety.sh"
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"
 
+[tasks."merge-markers"]
+description = "No tracked file holds a leftover git merge marker (a line starting with <<<<<<< or ||||||| or >>>>>>> and a space, or alone)"
+run = "scripts/merge-markers.sh"
+
 # The history scan reads the commits HEAD reaches, not every branch: CI's full checkout
 # fetches every open pull request's branch, and one branch's finding must fail that
 # branch's check, not every other one. Each branch is scanned by its own check.
-[tasks."merge-markers"]
-description = "No tracked file holds a leftover git merge marker (a line starting with <<<<<<< or ||||||| or >>>>>>> and a space)"
-run = "scripts/merge-markers.sh"
-
 [tasks.secrets]
 description = "Scan the git history that HEAD reaches and the working tree for secrets (gitleaks)"
 run = ["gitleaks git --redact --no-banner --log-opts=HEAD .", "gitleaks dir --redact --no-banner ."]
