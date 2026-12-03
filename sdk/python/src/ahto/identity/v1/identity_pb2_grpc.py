@@ -155,6 +155,11 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestResponse.FromString,
                 _registered_method=True)
+        self.RekeyCA = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/RekeyCA',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCARequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCAResponse.FromString,
+                _registered_method=True)
         self.ListAuditEvents = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/ListAuditEvents',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.ListAuditEventsRequest.SerializeToString,
@@ -443,6 +448,24 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RekeyCA(self, request, context):
+        """Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
+        rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+        signer, an admin opens the one rekey request for that tagged public key, after writing
+        the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+        signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+        with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+        checks the guardian's signature against the set in force, so no session is needed. With proof set,
+        answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+        key shows it holds its private half; with delegate set, the same for the entry that
+        makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+        happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+        answers the open request and the rotation in force.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListAuditEvents(self, request, context):
         """Lists audit events, newest first: who did what, with which outcome, never the
         request's content. Filter by action, person and time range (since, until). Admins
@@ -604,6 +627,11 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.CancelQuorumRequest,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestResponse.SerializeToString,
+            ),
+            'RekeyCA': grpc.unary_unary_rpc_method_handler(
+                    servicer.RekeyCA,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCARequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCAResponse.SerializeToString,
             ),
             'ListAuditEvents': grpc.unary_unary_rpc_method_handler(
                     servicer.ListAuditEvents,
@@ -1373,6 +1401,33 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/CancelQuorumRequest',
             ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.CancelQuorumRequestResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RekeyCA(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/RekeyCA',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCARequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.RekeyCAResponse.FromString,
             options,
             channel_credentials,
             insecure,
