@@ -374,7 +374,7 @@ jobs:
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
           . scripts/assets.txt
-          grep " $asset_prefix-linux-.*$archive_ext\$" "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
+          grep -F " $asset_prefix-linux-" "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}

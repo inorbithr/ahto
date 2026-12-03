@@ -384,7 +384,8 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
 - **Built.** The merge commit. `shellcheck -x -P SCRIPTDIR` is clean on the release scripts;
   `formula.sh` renders all four targets from a fake SHA256SUMS; Go tests for `src/upgrade`,
   `src/bundle`, `src/objstore` and `cli` pass.
-- **Not proven.** `deb.sh` end to end on Linux (it uses GNU `touch`, so it does not run on a
-  Mac), and the workflow itself. `.github/workflows/release.yml` still has the legacy raw
+- **Not proven.** `deb.sh` was proven in `debian:bookworm-slim` with a stub binary in the
+  archive (builds, `dpkg -i`, runs, `dpkg -r`), not with a real arm64 archive; it uses GNU
+  `touch`, so it does not run on a Mac. Neither is the workflow itself proven. `.github/workflows/release.yml` still has the legacy raw
   `ahto-linux-amd64` binary name in the publish and apt-upload steps (the transition names,
   ADR 0018).

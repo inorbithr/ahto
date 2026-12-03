@@ -27,6 +27,18 @@ func assetsFile(t *testing.T) (map[string]string, string) {
 	return kv, string(raw)
 }
 
+// The file is sourced as shell by build.sh, formula.sh, deb.sh and the release workflow, so
+// every line is a comment or a plain NAME=value with no quoting, spaces or substitutions.
+func TestAssetsFileIsPlainShellAssignments(t *testing.T) {
+	_, raw := assetsFile(t)
+	ok := regexp.MustCompile(`^[a-z_]+=[A-Za-z0-9._/-]+$`)
+	for _, l := range strings.Split(raw, "\n") {
+		if l != "" && !strings.HasPrefix(l, "#") && !ok.MatchString(l) {
+			t.Errorf("scripts/assets.txt line %q is not NAME=value of plain characters", l)
+		}
+	}
+}
+
 // Asset, Entry and the unpack rule are the layout scripts/assets.txt names; build.sh sources
 // that file and get.sh carries a copy of its lines, which must stay equal.
 func TestAssetLayoutMatchesAssetsFile(t *testing.T) {
