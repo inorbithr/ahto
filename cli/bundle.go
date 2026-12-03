@@ -38,10 +38,14 @@ const (
 // DefaultBundleURL is where the project publishes bundles (atlas/rfc/0044).
 const DefaultBundleURL = "https://lake.ahto.dev"
 
-// trustedBundleKeys are the publisher keys compiled into this build, as ed25519:<base64>.
-// None is set until the publisher key exists (atlas/rfc/0044, open question 2); until then
-// a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS.
-var trustedBundleKeys []string
+// publisherKey is the publisher key compiled into this build, as ed25519:<base64>. It is empty
+// unless the release build sets it (scripts/build.sh does, from AHTO_BUNDLE_KEY, with
+// -ldflags -X); the repository never holds a key (atlas/rfc/0044, open question 2). While
+// it is empty a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS. When it is set
+// the build trusts it with no argument, and `bundle fetch` still accepts only a bundle
+// whose latest.json and manifest carry a valid signature from a trusted key, so an
+// unsigned bundle is refused.
+var publisherKey string
 
 // publishTempTTL is how long one set of temporary credentials lives; the source renews it.
 const publishTempTTL = time.Hour
@@ -98,6 +102,18 @@ func BundleCommand() *ucli.Command {
 				Action: bundleUploadAPT,
 			},
 			{
+				Name:  "probe",
+				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
+				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
+					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
+					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
+					"It aborts its open uploads; temporary credentials cannot delete, so it names the keys it leaves " +
+					"(about 10 MiB, completed objects; the incomplete-upload lifecycle rule does not remove them, the owner does).\n\n" +
+					"Settings: " + envPublishEndpoint + ", " + envPublishBucket + ", " + envPublishAPIToken + ", " +
+					envPublishAccountID + ", " + envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
+				Action: bundleProbe,
+			},
+			{
 				Name:  "fetch",
 				Usage: "download a signed bundle into a lake directory of its own",
 				Description: "Reads <url>/<prefix>/latest.json, checks its signature against the trusted key, checks the " +
@@ -137,18 +153,15 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	return err
 }
 
-// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
-var publishAPIBase string
-
 // publishSettings checks the environment of a real publish: the one place that reads the
 // publish settings. The error names the missing variables and never a value.
 func publishSettings(getenv func(string) string) error {
-	return requireEnv(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
+	return needSettings(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
 		envPublishAPIToken, envPublishAccountID, envPublishParentKey)
 }
 
-// requireEnv fails naming every variable in names that is empty, never a value.
-func requireEnv(getenv func(string) string, names ...string) error {
+// needSettings is the error for the names among these that are empty.
+func needSettings(getenv func(string) string, names ...string) error {
 	var missing []string
 	for _, n := range names {
 		if getenv(n) == "" {
@@ -161,18 +174,18 @@ func requireEnv(getenv func(string) string, names ...string) error {
 	return nil
 }
 
-// publishClient is the one way to write to the publish bucket: a client whose credentials are
-// R2 temporary ones, scoped to prefixes, fetched once now (a refused exchange stops the run
-// before any upload) and renewed during a long one. bundle publish and bundle upload-apt both
-// use it; the returned source's Wrap decorates a final error.
+// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
+var publishAPIBase string
+
+// publishClient is the bucket client of a publish: it fetches R2 temporary credentials
+// limited to these key prefixes now, so a refused exchange stops before any request, and
+// renews them during a long run. Wrap the final error with the source's Wrap.
 func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *objstore.TempSource, error) {
 	region := os.Getenv(envPublishRegion)
 	if region == "" {
 		region = "auto"
 	}
-	client := &objstore.Client{
-		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-	}
+	client := &objstore.Client{Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region}
 	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
 		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
 		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
@@ -268,7 +281,9 @@ var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<b
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
 	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
-	all = append(all, trustedBundleKeys...)
+	if publisherKey != "" {
+		all = append(all, publisherKey)
+	}
 	var keys []ed25519.PublicKey
 	for _, k := range all {
 		pub, err := p2p.ParseCA(k)

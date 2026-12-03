@@ -63,6 +63,8 @@ type Fake struct {
 	partPage, uploadPage int
 	// completeCode, when set, makes Complete answer 200 with an <Error> of this code.
 	completeCode string
+	// ignoreIfNone makes Complete overwrite despite If-None-Match; denyDelete refuses DELETE with 403.
+	ignoreIfNone, denyDelete bool
 	// PartSizes records, per key, the sizes of the parts of the last completed upload.
 	partSizes map[string][]int
 	// token, when set, is the session token every request must carry and sign.
@@ -115,6 +117,20 @@ func (f *Fake) SetFail(fn func(key string) bool) { f.SetFailStatus(http.StatusFo
 func (f *Fake) SetFailStatus(status int, fn func(key string) bool) {
 	f.mu.Lock()
 	f.fail, f.failStatus = fn, status
+	f.mu.Unlock()
+}
+
+// IgnoreIfNoneMatch makes CompleteMultipartUpload ignore If-None-Match, as a server that lacks it.
+func (f *Fake) IgnoreIfNoneMatch(v bool) {
+	f.mu.Lock()
+	f.ignoreIfNone = v
+	f.mu.Unlock()
+}
+
+// DenyDelete makes DELETE of an object answer 403, as temporary publish credentials do.
+func (f *Fake) DenyDelete(v bool) {
+	f.mu.Lock()
+	f.denyDelete = v
 	f.mu.Unlock()
 }
 
@@ -286,6 +302,10 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(b)
 	case r.Method == http.MethodDelete:
+		if f.denyDelete {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		delete(f.objects, key)
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut:
@@ -430,7 +450,7 @@ func (f *Fake) complete(w http.ResponseWriter, r *http.Request, key, id string, 
 		http.Error(w, "MalformedXML", http.StatusBadRequest)
 		return
 	}
-	if _, ok := f.objects[key]; ok && r.Header.Get("If-None-Match") == "*" {
+	if _, ok := f.objects[key]; ok && r.Header.Get("If-None-Match") == "*" && !f.ignoreIfNone {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}

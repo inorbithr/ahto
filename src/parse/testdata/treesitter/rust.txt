@@ -4,7 +4,7 @@ sym 2 field y in=Point sig=-
 sym 3 interface Shape in=- exported sig=-
 sym 4 interface_method area in=Shape exported sig=(&self) -> f64
 sym 5 method name in=Shape exported sig=(&self) -> String
-sym 6 method area in=Point sig=(&self) -> f64
+sym 6 method area in=Point exported sig=(&self) -> f64
 sym 7 constant MAX in=- sig=-
 sym 8 function helper in=- sig=(v: i32) -> i32 lines=20..21 doc=helper doubles.
 sym 9 function twice in=- exported sig=(v: i32) -> i32 lines=28..31 doc=Twice the value.

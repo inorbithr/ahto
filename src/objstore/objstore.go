@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/digest"
-	"github.com/inorbithr/ahto/src/internal/tick"
+	"github.com/inorbithr/ahto/src/retry"
 )
 
 // MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Put
@@ -50,7 +50,7 @@ type Client struct {
 	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
-	// tried; 0 is 3. Sleep waits between tries; nil is time.Sleep.
+	// tried; 0 is 3 (see src/retry). Sleep waits between tries; nil waits on a timer that ends with ctx.
 	Attempts int
 	Sleep    func(time.Duration)
 	// Now is the signing clock; nil is time.Now.
@@ -197,37 +197,25 @@ var defaultHTTP = &http.Client{Timeout: 2 * time.Hour}
 
 // do sends one signed request, trying again on a transport error, 5xx or 429.
 func (c *Client) do(ctx context.Context, method, key string, h http.Header, payloadHash string, open func() (io.ReadCloser, error), size ...int64) (*http.Response, error) {
-	attempts, sleep, hc := c.Attempts, c.Sleep, c.HTTP
-	if attempts <= 0 {
-		attempts = 3
-	}
+	hc := c.HTTP
 	if hc == nil {
 		hc = defaultHTTP
 	}
 	if payloadHash == "" {
 		payloadHash = emptySHA256
 	}
-	var last error
-	for try := 1; try <= attempts; try++ {
-		if try > 1 {
-			d := time.Duration(try-1) * 250 * time.Millisecond
-			if sleep != nil {
-				sleep(d)
-			} else if err := tick.Sleep(ctx, d); err != nil {
-				return nil, err
-			}
-		}
+	var out *http.Response
+	err := retry.Policy{Attempts: c.Attempts, Sleep: c.Sleep}.Do(ctx, func() (bool, error) {
 		var body io.ReadCloser
 		if open != nil {
 			var err error
 			if body, err = open(); err != nil {
-				return nil, err
+				return false, err
 			}
 		}
-		u := c.objectURL(key)
-		req, err := http.NewRequestWithContext(ctx, method, u, body)
+		req, err := http.NewRequestWithContext(ctx, method, c.objectURL(key), body)
 		if err != nil {
-			return nil, fmt.Errorf("objstore: %s %s: bad request", method, key)
+			return false, fmt.Errorf("objstore: %s %s: bad request", method, key)
 		}
 		if body != nil && len(size) > 0 {
 			req.ContentLength = size[0]
@@ -238,21 +226,24 @@ func (c *Client) do(ctx context.Context, method, key string, h http.Header, payl
 		c.sign(req, payloadHash)
 		resp, err := hc.Do(req)
 		if err != nil {
-			// url.Error holds the URL only, not a header; the key is not a secret.
-			last = fmt.Errorf("objstore: %s %s: %w", method, key, errors.Unwrap(err))
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return false, ctx.Err()
 			}
-			continue
+			// url.Error holds the URL only, not a header; the key is not a secret.
+			return true, fmt.Errorf("objstore: %s %s: %w", method, key, errors.Unwrap(err))
 		}
 		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-			last = &Error{Op: method, Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
+			e := &Error{Op: method, Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
 			_ = resp.Body.Close()
-			continue
+			return true, e
 		}
-		return resp, nil
+		out = resp
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, last
+	return out, nil
 }
 
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

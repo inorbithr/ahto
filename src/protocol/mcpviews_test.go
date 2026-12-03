@@ -1,13 +1,72 @@
 package protocol
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// The bare /mcp lists the core tools and describe_tools only, yet every tool Allow and
+// Deny keep answers by name, and the call log records it; a denied tool stays unknown.
+func TestMCPCoreDefault(t *testing.T) {
+	calls := NewCallLog()
+	_, url := serveWith(t, Settings{MCP: MCP{Deny: []string{"base_get_*"}}}, Options{Calls: calls, Local: []Local{echo(t, "echo")}})
+	bare := connectTo(t, url+"/mcp")
+	names := toolNames(t, bare)
+	if !slices.Contains(names, DescribeTools) {
+		t.Errorf("bare /mcp has no %s: %v", DescribeTools, names)
+	}
+	for _, n := range names {
+		if n != DescribeTools && !slices.Contains(coreTools, n) {
+			t.Errorf("bare /mcp lists %s, not a core tool", n)
+		}
+	}
+	if all := toolNames(t, connectTo(t, url+"/mcp?tools=all")); !slices.Contains(all, "base_ping") || !slices.Contains(all, "echo_say") || len(all) <= len(names) {
+		t.Errorf("?tools=all: %v", all)
+	}
+
+	// Not listed, still called by name, in the view's brief answer form.
+	for _, c := range []struct {
+		name string
+		args map[string]any
+	}{{"base_ping", map[string]any{"message": "hi"}}, {"echo_say", map[string]any{"text": "hi"}}} {
+		if res, err := bare.CallTool(t.Context(), &mcp.CallToolParams{Name: c.name, Arguments: c.args}); err != nil || res.IsError {
+			t.Errorf("hidden %s on the bare /mcp: %+v, %v", c.name, res, err)
+		}
+	}
+	// Denied: unknown on every view, and not named by describe_tools.
+	if _, err := bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_get_info", Arguments: map[string]any{}}); err == nil {
+		t.Error("denied base_get_info answered")
+	}
+	res, err := bare.CallTool(t.Context(), &mcp.CallToolParams{Name: DescribeTools})
+	var described struct {
+		Names []string `json:"names"`
+	}
+	if err != nil || res.IsError || json.Unmarshal([]byte(text(t, res)), &described) != nil ||
+		!slices.Contains(described.Names, "base_ping") || !slices.Contains(described.Names, "echo_say") ||
+		slices.ContainsFunc(described.Names, func(n string) bool { return strings.HasPrefix(n, "base_get_") }) {
+		t.Errorf("describe_tools with no names: %v, %v", described.Names, err)
+	}
+
+	// The call log sees the hidden calls as it sees listed ones.
+	list := calls.Sessions()
+	if len(list) != 1 {
+		t.Fatalf("call log sessions: %+v", list)
+	}
+	_, logged, _ := calls.Session(list[0].ID)
+	var tools []string
+	for _, c := range logged {
+		tools = append(tools, c.Tool)
+	}
+	if !slices.Contains(tools, "base_ping") || !slices.Contains(tools, "echo_say") || !slices.Contains(tools, "base_get_info") {
+		t.Errorf("call log: %v", tools)
+	}
+}
 
 // ?tools= with group names lists only the tools of those groups, brief or full; a group
 // no tool has lists nothing, and a word that is no group name is refused.
@@ -70,16 +129,34 @@ func TestRequestView(t *testing.T) {
 		brief bool
 		want  view
 	}{
-		{"", true, view{brief: true}},
+		{"", true, view{brief: true, core: true}}, // no words: the default view
+		{" , ", false, view{core: true}},
 		{"full", true, view{}},
+		{"all", true, view{brief: true}},
+		{"brief", true, view{brief: true}},
 		{"source,full,brief", false, view{brief: true, groups: "source"}},
 		{"task, source ,TASK", true, view{brief: true, groups: "source,task"}},
 		{"core", false, view{core: true}},
 		{"core,brief,source", false, view{brief: true, core: true, groups: "source"}},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?tools="+strings.ReplaceAll(c.query, " ", "%20"), nil)
-		if got, err := requestView(r, c.brief); err != nil || got != c.want {
+		if got, err := requestView(r, view{brief: c.brief, core: true}); err != nil || got != c.want {
 			t.Errorf("%q: %+v, %v; want %+v", c.query, got, err, c.want)
+		}
+	}
+	// No ?tools= at all is the default view, which protocol.mcp.default_tools sets.
+	bare := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", nil)
+	for _, c := range []struct {
+		mcp  MCP
+		want view
+	}{
+		{MCP{}, view{brief: true, core: true}},
+		{MCP{DefaultTools: DefaultToolsCore}, view{brief: true, core: true}},
+		{MCP{DefaultTools: DefaultToolsAll}, view{brief: true}},
+		{MCP{DefaultTools: DefaultToolsAll, Brief: briefOff()}, view{}},
+	} {
+		if got, err := requestView(bare, c.mcp.defaultView()); err != nil || got != c.want {
+			t.Errorf("bare /mcp with %q: %+v, %v; want %+v", c.mcp.DefaultTools, got, err, c.want)
 		}
 	}
 	if v := (view{groups: "source,task"}); !v.has("task_get_task") || v.has("security_get_posture") || !(view{}).has("x") {

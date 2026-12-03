@@ -197,31 +197,33 @@ destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself
 option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
 does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
 
-By default `tools/list` is brief: each tool has its title, the first sentence of its
-description and the names and types of its fields, and a `describe_tools` tool gives any tool in
-full (schema and description). The full list of every tool is about 60 KB, which every
-session would read before its first call. `/mcp?tools=full` lists them in full;
-`protocol.mcp.brief: false` makes full the default, and then `/mcp?tools=brief` gives the
-brief list. stdio follows `protocol.mcp.brief`. Every tool can be called either way.
+By default `/mcp` and stdio list the core tools: the 9 an agent answering questions about
+code and history calls (`source_list_repositories`, `source_run_query`,
+`source_list_history`, `source_list_authors`, `source_get_blame`, `source_get_file`,
+`source_find_files`, `source_search`, `function_call`), each with its title, the first
+sentence of its description and the names and types of its fields, and `describe_tools`.
+The full list of every tool is about 60 KB, which every session would read before its first
+call. `describe_tools` with `names` gives those tools in full (schema and description), and
+with no names it answers the name of every tool the gateway serves. Every tool that
+`protocol.mcp.allow` and `deny` keep can be called by name on every list, listed or not; a
+tool `deny` drops is unknown everywhere.
 
-`/mcp?tools=core` lists the 9 tools an agent answering questions about code and history
-calls (`source_list_repositories`, `source_run_query`, `source_list_history`,
-`source_list_authors`, `source_get_blame`, `source_get_file`, `source_find_files`,
-`source_search`, `function_call`) with short descriptions, and no `describe_tools`: the
-instructions and the `source_run_query` description say what a model needs about the tables.
-The list is about 4.4 KB against 24.3 KB for the brief one. It combines with `schema` (the
-brief list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the
-core tools of the `source` group. A tool left out is still callable by name.
+`/mcp?tools=all` lists every tool, `/mcp?tools=full` every tool in full and
+`/mcp?tools=brief` every tool briefly. `protocol.mcp.default_tools: all` makes the bare
+`/mcp` and stdio list every tool, as before the core default; `core` (or unset) keeps the
+core list. `protocol.mcp.brief: false` makes every list full unless it says `brief`.
+`/mcp?tools=core` names the core list explicitly. It combines with `schema` (the brief
+list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
+tools of the `source` group.
 
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or
 `/mcp?tools=full,source`), and lists only those tools, so its model reads a shorter list.
 The resources follow the `source` tools. A group no tool has lists nothing, and a word that
-is not `brief`, `full` or a group name (lower case letters and digits) is refused with
-400. A session calls only the tools its list has; `describe_tools` still describes every
-tool. The gateway keeps one MCP server per list asked for, up to 64, and updates each when
-a backend loads.
+is not `all`, `brief`, `full`, `core`, `schema` or a group name (lower case letters and
+digits) is refused with 400. The gateway keeps one MCP server per list asked for, up to 64,
+and updates each when a backend loads.
 
 Two resources let a client attach context by URI. `ahto://schema` is the schema of every
 lake table (what `source_get_schema` answers), and the template

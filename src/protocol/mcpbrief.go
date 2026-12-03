@@ -73,16 +73,16 @@ func briefToolOut(full *mcp.Tool) *mcp.Tool {
 func describeTool() *mcp.Tool {
 	no := false
 	return &mcp.Tool{
-		Name:        DescribeTools,
-		Title:       "Describe tools",
-		Description: "The full description and input schema of the tools named, as the full tool list gives them.",
+		Name:  DescribeTools,
+		Title: "Describe tools",
+		Description: "The full description and input schema of the tools named, as the full tool list gives them. " +
+			"With no names, the names of every tool the server answers, listed or not: each can be called by name.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-					"description": "Tool names, as tools/list gives them."},
+					"description": "Tool names; empty for the names of every tool."},
 			},
-			"required":             []any{"names"},
 			"additionalProperties": false,
 		},
 		Annotations: &mcp.ToolAnnotations{Title: "Describe tools", ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
@@ -90,16 +90,33 @@ func describeTool() *mcp.Tool {
 }
 
 // describe answers describe_tools from the current table: the full tool of each name,
-// and the names it does not know.
+// and the names it does not know; with no names, the name of every tool, so a client of
+// a view that lists a few (core) can find the rest and call them by name.
 func (g *Gateway) describe(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var in struct {
 		Names []string `json:"names"`
 	}
-	if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || len(in.Names) == 0 {
-		return toolError(invalid(errors.New("names: give at least one tool name"))), nil //nolint:nilerr // a bad argument is a tool result the model reads
+	if len(req.Params.Arguments) > 0 {
+		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+			return toolError(invalid(errors.New("names: a list of tool names"))), nil //nolint:nilerr // a bad argument is a tool result the model reads
+		}
+	}
+	tools := g.table.Load().tools
+	if len(in.Names) == 0 {
+		names := make([]string, 0, len(tools))
+		for _, t := range tools {
+			names = append(names, t.Name)
+		}
+		raw, err := json.Marshal(struct {
+			Names []string `json:"names"`
+		}{names})
+		if err != nil {
+			return toolError(err), nil
+		}
+		return toolResult(raw), nil
 	}
 	byName := map[string]*mcp.Tool{}
-	for _, t := range g.table.Load().tools {
+	for _, t := range tools {
 		byName[t.Name] = t
 	}
 	out := struct {

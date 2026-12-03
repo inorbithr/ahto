@@ -66,6 +66,10 @@ run = "go run ./entrypoint --env development --log-level debug serve"
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
 run = "go run ./entrypoint serve"
 
+[tasks."r2:probe"]
+description = "Live check of the multipart upload against the real R2 bucket (issue 551): needs the AHTO_PUBLISH_S3_ENDPOINT, _S3_BUCKET and three AHTO_PUBLISH_R2_* settings in the environment; prints one line per answer"
+run = "go run ./entrypoint bundle probe"
+
 [tasks."mcp:tools"]
 description = "Print the MCP tools the gateway would list, as JSON"
 run = "go run ./entrypoint --log-level error mcp-tools"
@@ -258,6 +262,13 @@ run = "scripts/sandbox-image.sh"
 [tasks."spec:check"]
 description = "Model-check the TLA+ specs in atlas/specs with TLC: every cfg, or one spec by name (docs/specs.md)"
 run = "scripts/spec-check.sh"
+
+# Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
+# needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
+# apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
+[tasks."apt:probe:test"]
+description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
+run = "scripts/apt-probe-test.sh"
 
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
