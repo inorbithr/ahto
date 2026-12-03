@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/objstore/objstoretest"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
 )
@@ -325,31 +325,39 @@ func TestCrawlLocations(t *testing.T) {
 	}
 }
 
-// With the publish key pair set, doctor reads the bucket's lifecycle and warns when no rule
-// aborts incomplete multipart uploads; with nothing set it stays quiet.
+// With the publish API token, account id and bucket set, doctor reads the bucket's lifecycle
+// through the Cloudflare API and warns when no rule aborts incomplete multipart uploads; with
+// nothing set it stays quiet.
 func TestDoctorBucketLifecycle(t *testing.T) {
 	ctx := t.Context()
 	if _, ok := checkBucket(ctx, func(string) string { return "" }); ok {
 		t.Fatal("checkBucket ran with no publish settings")
 	}
-	f := objstoretest.New(t)
-	srv := httptest.NewServer(f)
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/accounts/acc/r2/buckets/lake/lifecycle" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("request %s auth %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(body))
+	}))
 	t.Cleanup(srv.Close)
-	cr := objstoretest.Creds()
-	env := map[string]string{
-		envPublishEndpoint: srv.URL, envPublishBucket: objstoretest.Bucket,
-		envPublishAccessKey: cr.AccessKeyID, envPublishSecretKey: cr.SecretAccessKey,
-	}
+	old := publishAPIBase
+	publishAPIBase = srv.URL
+	t.Cleanup(func() { publishAPIBase = old })
+	env := map[string]string{envPublishAPIToken: "tok", envPublishAccountID: "acc", envPublishBucket: "lake"}
 	get := func(k string) string { return env[k] }
-	rule := func(days int) string {
-		return fmt.Sprintf("<LifecycleConfiguration><Rule><Status>Enabled</Status><Filter><Prefix></Prefix></Filter>"+
-			"<AbortIncompleteMultipartUpload><DaysAfterInitiation>%d</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", days)
+	rule := func(secs int) string {
+		return fmt.Sprintf(`{"success":true,"result":{"rules":[{"enabled":true,"conditions":{"prefix":""},`+
+			`"abortMultipartUploadsTransition":{"condition":{"maxAge":%d,"type":"Age"}}}]}}`, secs)
 	}
-	for xml, want := range map[string]git.CheckLevel{"": git.CheckWarn, rule(3): git.CheckOK, rule(30): git.CheckWarn} {
-		f.SetLifecycle(xml)
+	for b, want := range map[string]git.CheckLevel{
+		`{"success":true,"result":{"rules":[]}}`: git.CheckWarn, rule(3 * 86400): git.CheckOK, rule(30 * 86400): git.CheckWarn,
+		`{"success":false,"errors":[{"message":"denied"}]}`: git.CheckWarn,
+	} {
+		body = b
 		c, ok := checkBucket(ctx, get)
 		if !ok || c.Level != want {
-			t.Errorf("lifecycle %q: %+v ok=%v, want %s", xml, c, ok, want)
+			t.Errorf("answer %q: %+v ok=%v, want %s", b, c, ok, want)
 		}
 	}
 }

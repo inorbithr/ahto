@@ -2,10 +2,10 @@ package objstore
 
 import (
 	"context"
-	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"net/url"
 )
 
 // MaxAbortDays is the most days an incomplete multipart upload may stay before a lifecycle
@@ -14,51 +14,47 @@ import (
 // scripts/r2-lifecycle.json shortens that to 3.
 const MaxAbortDays = 7
 
-type lifecycleXML struct {
-	Rules []struct {
-		ID     string `xml:"ID"`
-		Status string `xml:"Status"`
-		Prefix string `xml:"Prefix"`
-		Filter struct {
-			Prefix string `xml:"Prefix"`
-			And    struct {
-				Prefix string `xml:"Prefix"`
-			} `xml:"And"`
-		} `xml:"Filter"`
-		Abort struct {
-			Days int `xml:"DaysAfterInitiation"`
-		} `xml:"AbortIncompleteMultipartUpload"`
-	} `xml:"Rule"`
+// LifecycleRequest reads a bucket's lifecycle rules through the Cloudflare API, with
+// GET /accounts/{account}/r2/buckets/{bucket}/lifecycle. The S3 API cannot be used: the
+// temporary credentials publish signs with may not read bucket settings. The API token needs
+// the permission to read bucket settings. The API reference lists no permission for this
+// call (read 2026-12-03); setting rules needs Workers R2 Storage Write (R2 docs, same date),
+// so a token with that permission is the safe choice. A refusal shows up as a warning.
+type LifecycleRequest struct {
+	// APIBase is the Cloudflare API URL; empty is CloudflareAPI.
+	APIBase   string
+	APIToken  string
+	AccountID string
+	Bucket    string
+	HTTP      *http.Client
 }
 
-// AbortRule reads the bucket's lifecycle configuration (GetBucketLifecycleConfiguration) and
-// reports the days of the first enabled rule that covers every key (empty prefix) and aborts
-// incomplete multipart uploads. days is 0 when there is none, including a bucket with no
-// lifecycle configuration at all (S3 answers 404 NoSuchLifecycleConfiguration). Reading it
-// needs a key that may read the bucket's settings, which the publisher's scoped credentials
-// do not allow.
-func (c *Client) AbortRule(ctx context.Context) (days int, err error) {
-	if err := c.validate(); err != nil {
-		return 0, err
+// AbortRule returns the days after which the first enabled, bucket-wide rule aborts
+// incomplete multipart uploads, or 0 when no rule does.
+func AbortRule(ctx context.Context, r LifecycleRequest) (days int, err error) {
+	if r.APIToken == "" || r.AccountID == "" || r.Bucket == "" {
+		return 0, errors.New("objstore: api token, account id and bucket are required")
 	}
-	status, body, err := c.call(ctx, http.MethodGet, "", query("lifecycle", ""), nil, nil)
-	if err != nil {
-		return 0, err
+	var out struct {
+		Rules []struct {
+			Enabled    bool `json:"enabled"`
+			Conditions struct {
+				Prefix string `json:"prefix"`
+			} `json:"conditions"`
+			Abort *struct {
+				Condition struct {
+					MaxAge int64 `json:"maxAge"`
+				} `json:"condition"`
+			} `json:"abortMultipartUploadsTransition"`
+		} `json:"rules"`
 	}
-	switch {
-	case status == http.StatusNotFound:
-		return 0, nil
-	case status/100 != 2:
-		return 0, refused("GET lifecycle", "", status, body)
+	path := "/accounts/" + url.PathEscape(r.AccountID) + "/r2/buckets/" + url.PathEscape(r.Bucket) + "/lifecycle"
+	if err := cloudflareCall(ctx, r.HTTP, http.MethodGet, r.APIBase, r.APIToken, path, nil, &out); err != nil {
+		return 0, fmt.Errorf("objstore: bucket lifecycle: %w", err)
 	}
-	var lc lifecycleXML
-	if err := xml.Unmarshal(body, &lc); err != nil {
-		return 0, fmt.Errorf("objstore: GET lifecycle: unreadable answer")
-	}
-	for _, r := range lc.Rules {
-		prefix := r.Prefix + r.Filter.Prefix + r.Filter.And.Prefix
-		if strings.EqualFold(r.Status, "Enabled") && r.Abort.Days > 0 && prefix == "" {
-			return r.Abort.Days, nil
+	for _, rule := range out.Rules {
+		if rule.Enabled && rule.Conditions.Prefix == "" && rule.Abort != nil && rule.Abort.Condition.MaxAge > 0 {
+			return int((rule.Abort.Condition.MaxAge + 86399) / 86400), nil
 		}
 	}
 	return 0, nil

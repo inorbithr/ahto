@@ -63,26 +63,19 @@ func doctor(ctx context.Context, s lake.Settings) []check {
 	return checks
 }
 
-// checkBucket reads the publish bucket's lifecycle and warns when no enabled, bucket-wide rule
-// aborts incomplete multipart uploads (scripts/r2-lifecycle.json, atlas/rfc/0044). It runs only
-// when the key-pair settings of `ahto bundle publish` are all set, because reading bucket
-// settings needs a key that may do it; the temporary credentials publish uses for R2 cannot.
-// ok is false when it does not run, so doctor stays quiet for everyone who does not publish.
+// checkBucket reads the publish bucket's lifecycle through the Cloudflare API and warns when no
+// enabled, bucket-wide rule aborts incomplete multipart uploads (scripts/r2-lifecycle.json,
+// atlas/rfc/0044). It runs only when the API token, account id and bucket that `ahto bundle
+// publish` uses are set, so doctor stays quiet for everyone who does not publish.
 func checkBucket(ctx context.Context, getenv func(string) string) (check, bool) {
-	if getenv(envPublishEndpoint) == "" || getenv(envPublishBucket) == "" ||
-		getenv(envPublishAccessKey) == "" || getenv(envPublishSecretKey) == "" {
+	if getenv(envPublishAPIToken) == "" || getenv(envPublishAccountID) == "" || getenv(envPublishBucket) == "" {
 		return check{}, false
 	}
-	region := getenv(envPublishRegion)
-	if region == "" {
-		region = "auto"
-	}
-	c := &objstore.Client{
-		Endpoint: getenv(envPublishEndpoint), Bucket: getenv(envPublishBucket), Region: region,
-		Creds: objstore.Credentials{AccessKeyID: getenv(envPublishAccessKey), SecretAccessKey: getenv(envPublishSecretKey)},
-	}
 	out := check{Name: "bucket lifecycle"}
-	days, err := c.AbortRule(ctx)
+	days, err := objstore.AbortRule(ctx, objstore.LifecycleRequest{
+		APIBase: publishAPIBase, APIToken: getenv(envPublishAPIToken),
+		AccountID: getenv(envPublishAccountID), Bucket: getenv(envPublishBucket),
+	})
 	switch {
 	case err != nil:
 		out.Level, out.Message = git.CheckWarn, "cannot read the lifecycle: "+err.Error()
