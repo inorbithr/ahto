@@ -6,13 +6,13 @@
 (*   - the members stream: src/p2p/node.go:233 registers handleSync        *)
 (*     (node.go:349), which sends the log from the common index. It asks  *)
 (*     no Policy.Allowed of its own; the connection gater did, once.       *)
-(*   - Node.enforce and cutIfDenied (node.go:484, :498): close the peers   *)
+(*   - Node.enforce and cutIfDenied (node.go:496, :510): close the peers   *)
 (*     the log no longer allows. A close resets the peer's streams.        *)
 (*   - the authority stream: src/p2p/authority/transport.go:43 (voter) is  *)
-(*     asked when a stream opens; Layer.cut (transport.go:56) resets the   *)
+(*     asked when a stream opens; Layer.cut (transport.go:58) resets the   *)
 (*     streams of a peer that stopped being a voter, and its one caller    *)
 (*     is the lease loop (lease.go:200).                                   *)
-(*   - repository bytes: Shares.Allows (src/p2p/shares.go:51) has one      *)
+(*   - repository bytes: Shares.Allows (src/p2p/shares.go:105) has one      *)
 (*     caller today, Server.Dispatch (src/agent/dispatch.go), and Dispatch *)
 (*     models that. No code serves a repository to a peer yet (RFC 0008    *)
 (*     chunk 5), so ServeRepo is the rule the RFC states, with no Go to    *)
@@ -192,7 +192,7 @@ RemovalEndsAuth == (auth /\ ~voter) ~> ~auth
 NoLogAfterRevoke == ~late
 
 \* A peer that is pinned but not named is allowed (Policy.Allowed), and gets the log. This
-\* is how a joiner starts, and it is also how any pinned peer reads the member list.
+\* is how a joiner starts, and a pinned peer that the log does not name is served the same way.
 LogOnlyToNamed == ~unnamed
 
 \* Layer.cut has one caller, the lease loop, so a removed voter keeps its authority

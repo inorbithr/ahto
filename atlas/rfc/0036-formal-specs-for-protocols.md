@@ -396,15 +396,14 @@ recovery (#286).
 **Found** (main at 2026-12-03).
 - Data out has two real streams today. The members log is sent by `handleSync`
   (`src/p2p/node.go:349`, registered at :233); it has no per-stream `Allowed` check, and the
-  gater cuts a revoked peer in `enforce` (:484) and `cutIfDenied` (:498). The authority stream
-  is gated by `voter` (`src/p2p/authority/transport.go:43`) and ended by `cut` (:56), which has
+  gater cuts a revoked peer in `enforce` (:496) and `cutIfDenied` (:510). The authority stream
+  is gated by `voter` (`src/p2p/authority/transport.go:43`) and ended by `cut` (:58), which has
   one caller, `lease.go:200`.
-- Repository serving has no Go yet (RFC 0008 chunk 5). `Shares.Allows` (`src/p2p/shares.go:51`)
+- Repository serving has no Go yet (RFC 0008 chunk 5). `Shares.Allows` (`src/p2p/shares.go:105`)
   has one caller, `src/agent/dispatch.go:362`.
-- The v2 log: `adminAt` (`src/p2p/snapshot.go:526`) counts flips before an index; `apply`
-  (:636) checks time and signer; the genesis fixes the CA (:662); `Delegate` and `Undelegate`
-  (:694-707) are CA-only; `LogV2.append` (:1112) splits a fork from a bad entry (:1123) and a
-  gap (:1128). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
+- The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
+  (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
+  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
   and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
 - No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
   re-signing after a compromise.
@@ -422,14 +421,18 @@ three windows (`forkclass`, `recovery`, `carekey`). Meaning of each property and
 mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
 `ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
 
-**Gaps found against the code** (each cfg expects its violation):
-1. `NoLogAfterRevoke`: the log is sent to a revoked peer until `enforce`.
-2. `LogOnlyToNamed`: a bootstrap node sends the log to an unnamed peer, by design.
-3. `NoAuthAfterRemoval`: an authority stream outlives voter removal until the next `cut`.
-4. `ForkAlwaysIncident`: a key delegated only on the other branch gives a bad entry, not a fork.
-5. `NewSetRecoverable`: the log accepts a guardian set that `RecoveryReady` would refuse.
-6. `CompromisedCAReplaced`: there is no entry kind that replaces the CA. A candidate for its
-   own issue; this change does not fix it.
+**Known windows** (each cfg expects its violation; the model checks the property, it does
+not describe an attack):
+1. `NoLogAfterRevoke` (`DataOut.revoke`): tracked as a follow-up fix.
+2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
+3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
+4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
+5. `NewSetRecoverable` (`LogV2.recovery`): the log's guardian-set check and `RecoveryReady`
+   are two checks; tracked in #442.
+6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
+   after the genesis; tracked in #441.
+
+The state checkpoint merged after this spec (`src/p2p/checkpoint.go`) holds no entry and no trust of its own, so it adds no entry kind to `LogV2`.
 
 **Left.** The repository-serving code of RFC 0008 chunk 5 must keep `RepoOnlyShared` and its
 spec must follow it. Leases and co-signing keep the Go model as their check.

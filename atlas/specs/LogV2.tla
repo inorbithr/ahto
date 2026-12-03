@@ -2,22 +2,22 @@
 (***************************************************************************)
 (* The v2 membership log's admin timeline and its recovery rule (RFC 0036, *)
 (* chunk 5; RFC 0014). Modelled on src/p2p:                                *)
-(*   - state.adminAt (snapshot.go:526) and setAdmin (snapshot.go:534): a   *)
+(*   - state.adminAt (snapshot.go:527) and setAdmin (snapshot.go:538): a   *)
 (*     key's admin status is the parity of the flips recorded before an   *)
 (*     entry index, and a flip at index i takes effect from entry i+1.     *)
-(*   - state.apply (snapshot.go:636, :645): the time may not go back, and  *)
+(*   - state.apply (snapshot.go:633, :637, :646): the time may not go back, and  *)
 (*     the signer must be an admin at the entry's index. Delegate and      *)
-(*     Undelegate (snapshot.go:694-707) are the CA's alone and never name  *)
+(*     Undelegate (snapshot.go:695-708) are the CA's alone and never name  *)
 (*     the CA's own key.                                                   *)
-(*   - LogV2.append (snapshot.go:1112): an entry at a held index that      *)
+(*   - LogV2.append (snapshot.go:1167): an entry at a held index that      *)
 (*     differs is ErrFork when its signer is an admin at that index in     *)
-(*     this log, ErrBadEntry when not; an entry past the next index is     *)
-(*     ErrGap; an entry at the next index must chain on the head.          *)
+(*     this log, ErrBadEntry when not. ErrGap (an entry past the next      *)
+(*     index) is not modelled; an entry at the next index must chain.      *)
 (*   - CheckGuardians (quorum.go:97) is all the log asks of a guardian set *)
-(*     (openQuorum, quorum.go:209). RecoveryReady (quorum.go:117) is the   *)
+(*     (openQuorum, quorum.go:207). RecoveryReady (quorum.go:117) is the   *)
 (*     recovery rule; its only caller is cli/p2p_guardian.go:174. A new    *)
-(*     set clears the rehearsal (quorum.go:317).                           *)
-(*   - Genesis (snapshot.go:662) fixes the CA. No entry kind changes it.   *)
+(*     set clears the rehearsal (quorum.go:318).                           *)
+(*   - Genesis (snapshot.go:663) fixes the CA. No entry kind changes it.   *)
 (*                                                                         *)
 (* GuardianQuorum.tla models the quorum protocol (open, sign, cancel,      *)
 (* epochs, locks); this spec does not repeat it. It models what that spec  *)
@@ -212,18 +212,18 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
 \* Every fork is an ErrFork. The receiver asks whether the signer is an admin at the index in
-\* its own log (snapshot.go:1123). A key the other branch delegated is not, so that entry
+\* its own log (snapshot.go:1182). A key the other branch delegated is not, so that entry
 \* reads as a bad entry, a warning, and no fork incident is raised (the v1 window, kept).
 ForkAlwaysIncident == ~quiet
 
 \* The log takes only a guardian set that survives one lost and one compromised guardian
 \* (RecoveryReady: k < n, 2k - n > 1). CheckGuardians accepts any k above half of n, and
-\* RecoveryReady is asked by the CLI alone (cli/p2p_guardian.go:174), so the log takes
-\* a set it cannot recover with, and a rehearsal is no part of it.
+\* RecoveryReady is asked by the CLI alone (cli/p2p_guardian.go:174), so the log's check
+\* and the recovery rule are two checks, and a rehearsal is no part of the first.
 NewSetRecoverable == ~weak
 
 \* A compromised CA is replaced in the log. No kind sets the CA after the genesis
-\* (snapshot.go:672): recovery of the CA key is a new network, not an entry.
+\* (snapshot.go:673): the model has no CA replacement, which this window records.
 CompromisedCAReplaced ==
     compromised => \A n \in Nodes : log[n][1].subj # CA
 =============================================================================
