@@ -95,14 +95,24 @@ func fixture(t *testing.T) string {
 	return w
 }
 
-// crawlInto crawls src into the lake of s and, as ahto crawl does, derives the read
-// models when derive is set.
-func crawlInto(t testing.TB, s lake.Settings, src string, derive bool) {
+// openWrite opens the lake of s for writing. A fixtureServer on the same lake may still
+// hold the writer lock for its warm-up (warmHeads), so the open waits for it as a second
+// ahto process would with lake.lock_timeout, instead of failing at once.
+func openWrite(t testing.TB, s lake.Settings) *lake.Lake {
 	t.Helper()
+	s.LockTimeout = time.Minute
 	l, err := lake.Open(t.Context(), s, lake.Write)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return l
+}
+
+// crawlInto crawls src into the lake of s and, as ahto crawl does, derives the read
+// models when derive is set.
+func crawlInto(t testing.TB, s lake.Settings, src string, derive bool) {
+	t.Helper()
+	l := openWrite(t, s)
 	defer func() { _ = l.Close() }()
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
@@ -123,10 +133,7 @@ func crawlInto(t testing.TB, s lake.Settings, src string, derive bool) {
 func crawlParsed(t testing.TB, s lake.Settings, src string) {
 	t.Helper()
 	crawlInto(t, s, src, true)
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := openWrite(t, s)
 	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		_ = l.Close()
 		t.Fatal(err)

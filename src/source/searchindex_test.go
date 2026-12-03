@@ -251,10 +251,7 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 		return "", ""
 	}
 	before, _ := stamp()
-	l, err := lake.Open(ctx, f.s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := openWrite(t, f.s)
 	if _, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -623,6 +620,12 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 		"c/src/b.rs":   "pub struct S;\n",
 		"c/src/c.rs":   "use crate::a::S;\nimpl Tr for S { fn memb(&self) {} }\n",
 		"c/src/d.rs":   "use crate::b::S;\nimpl Tr for S { fn memb(&self) {} }\n",
+		// cross-file derive: a private mod x; hides a_priv.rs, whose pub fn dup is not exported,
+		// while z_open.rs is a plain pub mod; z_hid.rs is hidden too, but a pub use brings rx back.
+		"e/src/lib.rs":    "mod a_priv;\nmod z_hid;\npub use z_hid::rx;\npub mod z_open;\n",
+		"e/src/a_priv.rs": "pub fn dup() {}\npub fn rx() {}\n",
+		"e/src/z_hid.rs":  "pub fn rx() {}\n",
+		"e/src/z_open.rs": "pub fn dup() {}\n",
 	} {
 		gittest.Commit(t, w, path, src, path)
 	}
@@ -632,7 +635,15 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
-	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "e", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(rows, map[string]string{"path": "e/src/a_priv.rs", "name": "dup"}) || !has(rows, map[string]string{"path": "e/src/z_open.rs", "name": "dup"}) ||
+		has(rows, map[string]string{"path": "e/src/a_priv.rs", "name": "rx"}) || !has(rows, map[string]string{"path": "e/src/z_hid.rs", "name": "rx"}) {
+		t.Errorf("exported_api e: want z_open dup and z_hid rx only in\n%v", rows)
+	}
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,5 +670,15 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 	}
 	if got, _ := x.Symbols([]string{"memb"}, 10); len(got) != 2 || got[0].Path != "c/src/d.rs" {
 		t.Errorf("index memb = %v; want c/src/d.rs first", got)
+	}
+	// cross-file: the exported item ranks first although its path sorts later.
+	for _, c := range []struct{ word, want string }{{"dup", "e/src/z_open.rs"}, {"rx", "e/src/z_hid.rs"}} {
+		hits, _, err := r.SearchSymbols(t.Context(), head, []string{c.word}, 10)
+		if err != nil || len(hits) != 2 || hits[0].Path != c.want {
+			t.Errorf("SearchSymbols %s = %v, %v; want %s first", c.word, hits, err, c.want)
+		}
+		if got, _ := x.Symbols([]string{c.word}, 10); len(got) != 2 || got[0].Path != c.want {
+			t.Errorf("index %s = %v; want %s first", c.word, got, c.want)
+		}
 	}
 }
