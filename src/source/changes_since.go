@@ -8,9 +8,9 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
-// atVersion names the snapshot the lake is at (every lake's id and manifest sequence),
-// so an answer that names a ref (a branch or a tag moves with a crawl) is cached per
-// snapshot as well as per commit.
+// atVersion names the snapshot the lake is at (every lake's id and manifest sequence).
+// Every lake built-in's answer is cached per snapshot as well as per commit (lake), so a
+// ref that moved with a crawl or rows that a parse rewrote are read again.
 func (s *Server) atVersion() string {
 	if st := s.peek(); st != nil {
 		return st.at
@@ -22,7 +22,7 @@ func (s *Server) atVersion() string {
 // in one call.
 func (s *Server) changesSince() function.Builtin {
 	return s.lake(function.Builtin{
-		Name: "changes_since", Title: "Changes since a commit or tag", Category: function.CategoryHistory, Pure: true, Version: s.atVersion,
+		Name: "changes_since", Title: "Changes since a commit or tag", Category: function.CategoryHistory, Pure: true,
 		Description: "What changed since a commit, tag or branch, in one answer: the commits reachable from the commit and not from rev, merges left out, as git log --no-merges rev..HEAD lists them, " +
 			"newest first. Each row is a commit with its author (emails hidden), time, subject, body (the message after the subject, cut at 2048 characters, a cut body ends with …) and the files it changed. " +
 			"Ask it \"what changed since v1.4\" instead of reading git log. An unknown rev is an error that names it. With path, only the commits that change a file at or under it, and only those files; limit keeps the newest rows.",
