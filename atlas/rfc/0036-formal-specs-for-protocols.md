@@ -186,6 +186,7 @@ the property).
 3. **Data out (RFC 0034, chunk 5, with RFC 0008 chunk 5).** Announce, serve, fetch and
    dispatch with the share list: nothing leaves for a repository the node does not share, in
    every interleaving with a share removed by reload. Written before that code.
+   - **Built (2026-12-03, issue #286):** `DataOut`; see the last section.
 4. **Dispatch (RFC 0030).** A run is accepted, run and answered at most once per request,
    and a peer that loses its admission mid-run gets no result.
 5. **The v2 log and quorums (RFC 0014).** Guardian quorums, `adminAt` and recovery. Leases
@@ -194,6 +195,7 @@ the property).
    quorum: opening, cancelling and closing a quorum, and the epoch certificates it signs
    (`openQuorum`, `cancelQuorum` and `live` in `src/p2p/quorum.go`; `VerifyCert`, `Next`
    and `Renewal` in `src/p2p/epoch.go`).
+   - **Built (2026-12-03, issue #286):** `LogV2` for `adminAt`, delegation and recovery; see the last section.
    - **Built (2026-12-02):** `atlas/specs/GuardianQuorum.tla` with two kept cfgs and three
      windows. The main cfg (three keys, a set of two with k = 2, one request open) checks
      12 invariants and `ChangesOnlyByQuorum` over 544,227 distinct states in about 1m40s;
@@ -247,7 +249,7 @@ the property).
 - Running `spec:check` in `mise run ci`, `check` or `test`, or as a required check. The
   workflow in chunk 6 runs it on its own and is not required.
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
-- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4; dispatch is built, see the last section; data out is still open under #286).
+- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4; dispatch is built, see the last section; data out and the v2 log are built, see the last section).
 - PlusCal; the specs are plain TLA+.
 
 ## Built: chunk 6 (2026-12-02)
@@ -386,3 +388,52 @@ so `scripts/spec-check.sh` needed no change.
 
 **Left.** Data out (after RFC 0008 chunk 5 has code) and the v2 log with `adminAt` and
 recovery (#286).
+
+## Built: data out and the v2 log, chunks 3 and 5 (2026-12-03, issue #286)
+
+**Asked.** Issue #286: model the two remaining protocols, data out and the v2 membership log
+(`adminAt` and recovery), with one cfg per known window.
+
+**Found** (main at 2026-12-03).
+- Data out has two real streams today. The members log is sent by `handleSync`
+  (`src/p2p/node.go:349`, registered at :233); it has no per-stream `Allowed` check, and the
+  gater cuts a revoked peer in `enforce` (:496) and `cutIfDenied` (:510). The authority stream
+  is gated by `voter` (`src/p2p/authority/transport.go:43`) and ended by `cut` (:58), which has
+  one caller, `lease.go:200`.
+- Repository serving has no Go yet (RFC 0008 chunk 5). `Shares.Allows` (`src/p2p/shares.go:105`)
+  has one caller, `src/agent/dispatch.go:362`.
+- The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
+  (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
+  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
+  and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
+- No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
+  re-signing after a compromise.
+
+**Decided.** Two specs, one cfg set each, bounded to finish in seconds. A shared module,
+`Common.tla`, now holds `IsPrefix`, `Comparable` and `DelegatedAt`; `MembershipLog` and
+`LogV2` both extend it, so the three operators exist once. `RepoOnlyShared` is a design rule
+for code not yet written and cites no Go. The v2 main cfg uses a log of three entries, two
+times and two nodes (306,009 states, about 5 s); a log of four takes about a minute and was
+dropped to keep CI well inside its 120 s limit.
+
+**Built.** `atlas/specs/Common.tla`, `DataOut.tla` with `DataOut.cfg` and three windows
+(`revoke`, `unnamed`, `voter`), and `LogV2.tla` with `LogV2.cfg`, `LogV2.guardians.cfg` and
+three windows (`forkclass`, `recovery`, `carekey`). Meaning of each property and its
+mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
+`ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
+
+**Known windows** (each cfg expects its violation; the model checks the property, it does
+not describe an attack):
+1. `NoLogAfterRevoke` (`DataOut.revoke`): tracked as a follow-up fix.
+2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
+3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
+4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
+5. `NewSetRecoverable` (`LogV2.recovery`): the log's guardian-set check and `RecoveryReady`
+   are two checks; tracked in #442.
+6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
+   after the genesis; tracked in #441.
+
+The state checkpoint in `src/p2p/checkpoint.go` holds no entry. `KindCheckpoint` (`src/p2p/snapshot.go:808`) is a CA-signed entry whose `apply` only checks the length of its state hash; it changes neither the admin timeline nor the CA, so `LogV2` leaves it out.
+
+**Left.** The repository-serving code of RFC 0008 chunk 5 must keep `RepoOnlyShared` and its
+spec must follow it. Leases and co-signing keep the Go model as their check.
