@@ -53,6 +53,7 @@ type Stats struct {
 	Rows         map[string]int64 `json:"rows"`          // rows written, by table
 	Duration     time.Duration    `json:"duration_ns"`
 	SyntaxNodes  bool             `json:"syntax_nodes"` // whether syntax_nodes was written
+	rust         bool             // the lake holds a Rust blob
 }
 
 // candidatesQuery is the blobs of the lake in a language this build parses: a blob any
@@ -161,7 +162,11 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
-	// The module tree of a Rust crate reads the imports just parsed (issue 614).
+	// The module tree of a Rust crate reads the imports just parsed (issue 614). A lake with
+	// no Rust blob (the candidates list every one) pays no query for it.
+	if !st.rust {
+		return st, nil
+	}
 	d, err := query.DeriveRustHidden(ctx, l)
 	st.Rows[d.Table] += d.Rows
 	return st, err
@@ -181,6 +186,12 @@ func run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil || len(cands) == 0 {
 		st.Duration = time.Since(t0)
 		return st, err
+	}
+	for _, c := range cands {
+		if c.lang == "Rust" {
+			st.rust = true
+			break
+		}
 	}
 	old := map[string]*lake.Seen{} // by hash format, as the run began
 	defer func() {

@@ -56,51 +56,123 @@ func RustUseMod(file, up string) string {
 // record of an out-of-line mod x; (kind mod or pub_mod).
 const ImportRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
 
+// pathFile is the SQL of the file that a #[path = "f.rs"] value (i.path) names, from the
+// directory of the declaring file at path col, with ./ and up to 8 levels of ../ folded.
+func pathFile(i, col string) string {
+	x := DirOf(col) + ` || '/' || ` + i + `.path`
+	for n := 0; n < 4; n++ {
+		x = `regexp_replace(` + x + `, '(^|/)\./', '\1', 'g')`
+	}
+	for n := 0; n < 8; n++ {
+		x = `regexp_replace(` + x + `, '[^/.][^/]*/\.\./', '', 'g')`
+	}
+	return x
+}
+
+// modTarget is the SQL of the module key that the out-of-line module row i (kind mod or
+// pub_mod) of the file at path col is the file of. Its path is self::a::x, the module x below
+// the key of the file (below the inline module a, when there is one), or the value of a
+// #[path] attribute, read from the directory of the declaring file. A file that a #[path]
+// mounts (its key is in pathkeys) has its children in its own directory, as Rust reads them.
+func modTarget(i, tree, col string) string {
+	rel := `replace(regexp_replace(` + i + `.path, '^self::', ''), '::', '/')`
+	base := `(CASE WHEN (` + tree + `, ` + ModKey(col) + `) IN (SELECT tree_oid, k FROM pathkeys) THEN ` + DirOf(col) + ` ELSE ` + ModKey(col) + ` END)`
+	return `(CASE WHEN starts_with(` + i + `.path, 'self::') THEN ` + base + ` || '/' || ` + rel + ` ELSE ` + ModKey(pathFile(i, col)) + ` END)`
+}
+
 // rustHiddenSQL is, for the root trees %s (a list of quoted oids), the rows of rust_hidden.
-// mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key ModKey/x. hid is
-// the keys (mk) of the modules a private mod x; hides, and every module below one, even by a
-// pub mod. rex is the items that a plain pub use re-exports from a module (mk): the item
-// (name), or * for a glob, read by the path it is written with, so other::imp::Foo does not
-// name this imp. A pub use in a hidden module is not counted. A file of a hidden module is
-// a row with item ” and one row per item a pub use re-exports from it; a tree is also
-// a row with path ” and item ” (it is done), so a tree with nothing hidden is not read again.
+// mod x; in a file, or in an inline module of it, or with #[path], is the module of the file
+// it names (modTarget). hid is the keys (mk) of the modules a private mod x; hides, and
+// every module below one, even by a pub mod. rex is the items that a plain pub use
+// re-exports from a module (mk): the item (name), or * for a glob, read by the path it is
+// written with, so other::imp::Foo does not name this imp. A module is a file or an inline
+// module (the file's key, then the module path). A pub use in a hidden module counts only for
+// what that module itself exports, so a chain of pub use (and pub use ... as Alias) through
+// hidden files holds. rty is each type of a crate (root) with its module (mk) and whether it
+// is exported, for the members written elsewhere. The rows:
+//   - a file of a hidden module: item ” (hf), and one row per item a pub use brings back;
+//   - '!' || Type: the members of Type written in this file are not exported, because the
+//     type is crate-private (the type the impl names: its own module, or the one a use or
+//     the impl's path brings in; else the one of that name in the crate);
+//   - '+' || start_byte: the item at that byte, in an inline module of the file, is exported
+//     because a pub use of another file names the module;
+//   - path ” and item ” for the tree itself (it is done), so a tree with nothing to say is
+//     not read again.
 var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
 ri AS MATERIALIZED (
-  SELECT t.tree_oid, t.path, i.name, i.kind, i.path AS ipath
+  SELECT t.tree_oid, t.path AS fpath, t.oid, i.name, i.kind, i.path, i.start_byte
   FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN imports i ON i.blob_oid = t.oid
-  WHERE ` + ExtOf("t.path") + ` = '.rs' AND i.kind IN ('mod', 'pub_mod', 'pub_use')
+  WHERE ` + ExtOf("t.path") + ` = '.rs' AND (i.kind IN ('mod', 'pub_mod', 'pub_use', 'mod_item', 'impl_path')
+    OR (i.kind IS NULL AND i.path LIKE '%%::%%'))
+), pathkeys AS MATERIALIZED (
+  SELECT DISTINCT tree_oid, ` + ModKey(pathFile("m", "m.fpath")) + ` AS k
+  FROM ri m WHERE m.kind IN ('mod', 'pub_mod') AND NOT starts_with(m.path, 'self::')
 ), mods AS MATERIALIZED (
-  SELECT tree_oid, ` + ModKey("path") + ` AS pk, name, kind FROM ri WHERE kind IN ('mod', 'pub_mod')
-), hid(tree_oid, mk) AS MATERIALIZED (
-  SELECT tree_oid, pk || '/' || name FROM mods WHERE kind = 'mod'
+  SELECT m.tree_oid, ` + ModKey("m.fpath") + ` AS pk, ` + modTarget("m", "m.tree_oid", "m.fpath") + ` AS mk, m.kind
+  FROM ri m WHERE m.kind IN ('mod', 'pub_mod')
+), hid(tree_oid, mk) AS (
+  SELECT tree_oid, mk FROM mods WHERE kind = 'mod'
   UNION
-  SELECT m.tree_oid, m.pk || '/' || m.name FROM mods m JOIN hid h ON h.tree_oid = m.tree_oid AND h.mk = m.pk
-), rex AS MATERIALIZED (
-  SELECT u.tree_oid, ` + RustUseMod("u.path", "u.up") + ` AS mk, u.item FROM (
-    SELECT tree_oid, path, CASE WHEN name = '*' THEN ipath ELSE regexp_replace(ipath, '::[^:]*$', '') END AS up,
-      CASE WHEN name = '*' THEN '*' ELSE regexp_extract(ipath, '[^:]*$') END AS item
-    FROM ri
-    WHERE kind = 'pub_use' AND (name = '*' OR ipath LIKE '%%::%%')
-      AND (tree_oid, ` + ModKey("path") + `) NOT IN (SELECT tree_oid, mk FROM hid)) u
+  SELECT m.tree_oid, m.mk FROM mods m JOIN hid h ON h.tree_oid = m.tree_oid AND h.mk = m.pk
+), uses AS MATERIALIZED (
+  SELECT tree_oid, fpath, CASE WHEN name = '*' THEN path ELSE regexp_replace(path, '::[^:]*$', '') END AS up,
+    CASE WHEN name = '*' THEN '*' ELSE regexp_extract(path, '[^:]*$') END AS item,
+    (tree_oid, ` + ModKey("fpath") + `) IN (SELECT tree_oid, mk FROM hid) AS hidden
+  FROM ri WHERE kind = 'pub_use' AND (name = '*' OR path LIKE '%%::%%')
+), rex(tree_oid, mk, item) AS (
+  SELECT tree_oid, ` + RustUseMod("fpath", "up") + `, item FROM uses WHERE NOT hidden
+  UNION
+  SELECT u.tree_oid, ` + RustUseMod("u.fpath", "u.up") + `, CASE WHEN u.item = '*' THEN r.item ELSE u.item END
+  FROM uses u JOIN rex r ON r.tree_oid = u.tree_oid AND r.mk = ` + ModKey("u.fpath") + ` AND (r.item = '*' OR u.item = '*' OR r.item = u.item)
+  WHERE u.hidden
 ), hf AS (
   SELECT t.tree_oid, t.path FROM tree_files t JOIN hid h ON h.tree_oid = t.tree_oid AND h.mk = ` + ModKey("t.path") + `
   WHERE ` + ExtOf("t.path") + ` = '.rs'
+), mitok AS MATERIALIZED (
+  SELECT DISTINCT mi.tree_oid, mi.fpath AS path, s.start_byte
+  FROM ri mi JOIN symbols s ON s.blob_oid = mi.oid AND ltrim(coalesce(s.container, s.name), '*') = mi.name
+    AND mi.start_byte BETWEEN s.start_byte AND s.end_byte
+  JOIN rex ON rex.tree_oid = mi.tree_oid AND rex.mk = ` + ModKey("mi.fpath") + ` || '/' || replace(mi.path, '::', '/')
+    AND (rex.item = '*' OR rex.item = mi.name)
+  WHERE mi.kind = 'mod_item'
 ), rty AS MATERIALIZED (
-  SELECT t.tree_oid, ` + SrcRoot("t.path") + ` AS root, s.name,
-    bool_or(s.exported AND ((t.tree_oid, ` + ModKey("t.path") + `) NOT IN (SELECT tree_oid, mk FROM hid)
-      OR EXISTS (SELECT 1 FROM rex WHERE rex.tree_oid = t.tree_oid AND rex.mk = ` + ModKey("t.path") + ` AND (rex.item = '*' OR rex.item = s.name)))) AS ex
+  SELECT t.tree_oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, s.name,
+    bool_or((s.exported AND ((t.tree_oid, ` + ModKey("t.path") + `) NOT IN (SELECT tree_oid, mk FROM hid)
+      OR EXISTS (SELECT 1 FROM rex WHERE rex.tree_oid = t.tree_oid AND rex.mk = ` + ModKey("t.path") + ` AND (rex.item = '*' OR rex.item = s.name))))
+      OR (t.tree_oid, t.path, s.start_byte) IN (SELECT tree_oid, path, start_byte FROM mitok)) AS ex
   FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
   WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
   GROUP BY ALL
+), cand AS MATERIALIZED (
+  SELECT DISTINCT t.tree_oid, t.path, t.oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, ltrim(s.container, '*') AS name
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
+  WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NOT NULL
+), near AS MATERIALIZED (
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN rty r
+    ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = c.name AND r.mk = c.mk
+  UNION ALL
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN ri ui ON ui.tree_oid = c.tree_oid AND ui.fpath = c.path AND ui.name = c.name
+    AND (ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.path LIKE '%%::%%'
+  JOIN rty r ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = regexp_replace(ui.path, '^.*::', '')
+    AND r.mk = ` + RustUseMod("c.path", `regexp_replace(ui.path, '::[^:]*$', '')`) + `
+  UNION ALL
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN ri ui ON ui.tree_oid = c.tree_oid AND ui.fpath = c.path AND ui.kind = 'impl_path' AND ui.name = c.name
+  JOIN rty r ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = c.name AND r.mk = ` + RustUseMod("c.path", "ui.path") + `
+), nearv AS MATERIALIZED (
+  SELECT tree_oid, path, name, bool_or(ex) AS ex FROM near GROUP BY ALL
+), anyv AS MATERIALIZED (
+  SELECT tree_oid, root, name, bool_or(ex) AS ex FROM rty GROUP BY ALL
 )
 SELECT tree_oid, path, '' AS item FROM hf
 UNION
-SELECT DISTINCT t.tree_oid, t.path, '!' || ltrim(s.container, '*')
-FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
-JOIN rty ON rty.tree_oid = t.tree_oid AND rty.root = ` + SrcRoot("t.path") + ` AND rty.name = ltrim(s.container, '*')
-WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NOT NULL AND NOT rty.ex
+SELECT c.tree_oid, c.path, '!' || c.name FROM cand c
+  LEFT JOIN nearv n ON n.tree_oid = c.tree_oid AND n.path = c.path AND n.name = c.name
+  LEFT JOIN anyv a ON a.tree_oid = c.tree_oid AND a.root = c.root AND a.name = c.name
+WHERE (n.ex IS NOT NULL AND NOT n.ex) OR (n.ex IS NULL AND a.ex IS NOT NULL AND NOT a.ex)
 UNION
 SELECT hf.tree_oid, hf.path, rex.item FROM hf JOIN rex ON rex.tree_oid = hf.tree_oid AND rex.mk = ` + ModKey("hf.path") + `
+UNION
+SELECT tree_oid, path, '+' || start_byte FROM mitok
 UNION
 SELECT tree_oid, '', '' FROM roots
 `
@@ -176,7 +248,33 @@ func (r *Repo) ExportedSQL(ctx context.Context, commit git.OID, s, path string) 
 	if err != nil {
 		return "", err
 	}
+	has, err := r.hasRustRows(ctx, tree)
+	if err != nil {
+		return "", err
+	}
+	if !has {
+		return s + ".exported", nil
+	}
 	return exportedIn(tree, s, path), nil
+}
+
+// hasRustRows is whether rust_hidden has rows for tree besides the done row: a tree with
+// none (no Rust, or not derived yet) is read as the parser wrote it, with main's plain
+// query and no read of rust_hidden. A lake whose manifest has no rust_hidden rows at all
+// answers without a query; otherwise one indexed probe, kept per tree for the snapshot.
+func (r *Repo) hasRustRows(ctx context.Context, tree string) (bool, error) {
+	if r.e.m.Rows(lake.TableRustHidden) == 0 {
+		return false, nil
+	}
+	if v, ok := r.rustTree.Get(tree); ok {
+		return v, nil
+	}
+	res, err := r.e.SQL(ctx, "SELECT 1 FROM rust_hidden WHERE tree_oid = $1 AND path <> '' LIMIT 1", tree)
+	if err != nil {
+		return false, err
+	}
+	r.rustTree.Add(tree, len(res.Rows) > 0)
+	return len(res.Rows) > 0, nil
 }
 
 func exportedIn(tree, s, path string) string {
@@ -184,7 +282,8 @@ func exportedIn(tree, s, path string) string {
 	// per symbol cost 10 ms on a path with no Rust, 2026-12-03).
 	h := `(SELECT path, item FROM rust_hidden WHERE tree_oid = ` + duckdb.QuoteText(tree) + `)`
 	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
-	return `(` + s + `.exported AND (` + path + ` NOT IN (SELECT path FROM ` + h + ` WHERE item = '')
-    OR (` + path + `, '*') IN ` + h + ` OR (` + path + `, ` + item + `) IN ` + h + `)
+	return `(((` + s + `.exported AND (` + path + ` NOT IN (SELECT path FROM ` + h + ` WHERE item = '')
+    OR (` + path + `, '*') IN ` + h + ` OR (` + path + `, ` + item + `) IN ` + h + `))
+    OR (` + path + `, '+' || ` + s + `.start_byte) IN ` + h + `)
     AND NOT coalesce((` + path + `, '!' || ltrim(` + s + `.container, '*')) IN ` + h + `, false))`
 }

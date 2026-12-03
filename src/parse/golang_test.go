@@ -2,6 +2,7 @@ package parse
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -292,6 +293,28 @@ func TestImportName(t *testing.T) {
 	} {
 		if got := importName(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// A change to Rust rows bumps the Rust version only: a Rust blob parsed at the shared
+// tree-sitter version is stale, a blob of another language at that version is not.
+func TestVersionOfPerLanguage(t *testing.T) {
+	for _, lang := range []string{"Python", "TypeScript", "Cairo"} {
+		if v := versionOf(lang); v != TreeSitterVersion {
+			t.Errorf("versionOf(%s) = %d, want %d", lang, v, TreeSitterVersion)
+		}
+	}
+	if int64(TreeSitterVersion) >= int64(versionOf("Rust")) {
+		t.Errorf("a Rust blob at version %d is not stale (Rust is %d)", TreeSitterVersion, versionOf("Rust"))
+	}
+	if versionOf(Language) != Version {
+		t.Errorf("Go version = %d, want %d", versionOf(Language), Version)
+	}
+	for _, lang := range []string{"Rust", "Python"} {
+		want := " v" + strconv.Itoa(versionOf(lang))
+		if got := treeSitterParser(lang); !strings.HasSuffix(got, want) {
+			t.Errorf("treeSitterParser(%s) = %q, want suffix %q", lang, got, want)
 		}
 	}
 }

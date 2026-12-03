@@ -75,7 +75,7 @@ func loadGrammars() {
 			if v == "" {
 				v = ver(spec.module)
 			}
-			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(TreeSitterVersion)
+			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(versionOf(spec.name))
 			grammars[spec.name] = g
 		}
 	})
