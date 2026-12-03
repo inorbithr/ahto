@@ -274,6 +274,11 @@ pub mod get_authority_status_response {
         ServingLastVerified = 3,
         /// The network has no v2 log: identity is off and the gateway works as before.
         Off = 4,
+        /// This node is not in authority.voters, so it never holds a lease and will not
+        /// reconnect. Add its peer ID to authority.voters when the network is founded, or call a
+        /// voter. Added after v1 shipped: a client that does not know the value reads it as
+        /// an unknown enum number, as proto3 enums allow.
+        NotVoter = 5,
     }
     impl LeaseState {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -287,6 +292,7 @@ pub mod get_authority_status_response {
                 Self::Reconnecting => "LEASE_STATE_RECONNECTING",
                 Self::ServingLastVerified => "LEASE_STATE_SERVING_LAST_VERIFIED",
                 Self::Off => "LEASE_STATE_OFF",
+                Self::NotVoter => "LEASE_STATE_NOT_VOTER",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -297,6 +303,7 @@ pub mod get_authority_status_response {
                 "LEASE_STATE_RECONNECTING" => Some(Self::Reconnecting),
                 "LEASE_STATE_SERVING_LAST_VERIFIED" => Some(Self::ServingLastVerified),
                 "LEASE_STATE_OFF" => Some(Self::Off),
+                "LEASE_STATE_NOT_VOTER" => Some(Self::NotVoter),
                 _ => None,
             }
         }
