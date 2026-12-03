@@ -109,3 +109,18 @@ flowchart LR
   The same run also refreshed the agent, debug, function, source and task modules, which had
   drifted since the last run because `proto:sdk` is not checked in CI. No file was edited by hand.
 - Checked with `git diff --stat` only. The Rust crate, Python imports and `tsc` were not rerun.
+
+## Drift check covers every SDK output (2026-12-03, issue #463)
+
+- Asked: on main at 8bd7f5c, `mise run proto:sdk` changed python, rust and ts again (the decide and
+  p2p packages were missing). The first note on this page, "CI keeps checking Go only", is why:
+  nothing failed when a proto change landed without a `proto:sdk` run. `sdk/go` identity output
+  had drifted the same way before and was already current by the time of this fix.
+- Decided: `mise run proto:check` (part of `mise run check` and `ci`) now runs `proto` and
+  `proto:sdk` and fails when any file under `sdk/` changes. This replaces the "checked by hand"
+  consequence above. If buf.build cannot be reached, `proto:sdk` fails, the task prints a warning
+  and checks Go only, so an outage does not block every PR; any answer from the registry with a
+  diff fails. `ci/checks.json` now watches all of `sdk/`, not only `sdk/go`.
+- Built: regenerated `sdk/python`, `sdk/rust` and `sdk/ts` from main with `mise run proto:sdk`, no
+  hand edits. The API catalog did not change.
+- Not rerun: cargo check, Python imports and tsc on the new output.
