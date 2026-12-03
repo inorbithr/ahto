@@ -62,6 +62,12 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
+After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
+publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
+It needs these repository secrets: `AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_BUCKET`,
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID`, `AHTO_PUBLISH_S3_SECRET_ACCESS_KEY` and `AHTO_PUBLISH_KEY`
+(the signing key file's contents). Without them the job logs that it skipped and ends green.
+
 ### Release highlights
 
 The notes of a release start with the highlights you write by hand and go on with the notes
