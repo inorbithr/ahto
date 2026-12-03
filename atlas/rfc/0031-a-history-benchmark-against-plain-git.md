@@ -245,6 +245,13 @@ What changed:
   the version as written or without its `^`, `~` or `=`.
 - `lookup_test.go`: a Rust fixture (a workspace crate with a trait impl, a `where` clause, a `pub(crate)` method,
   a dependency table and target and dev dependencies) and five cases, one per Rust reader.
+- `call_sites` reads code only: a name inside a string, a raw string or a rune literal is not a call, and a `//`
+  inside a string no longer cuts the line (`codeOnly`). Before, golang/go's `url.ParseRequestURI` counted 11, two of
+  them inside test strings; git and a reading of the 9 lines say 9. The fixture has a Go file with the name in a
+  string, a raw string and after `"https://…"`, and a Rust `fn` with lifetimes and the name in a string; both cases
+  fail on the old grader (5 for 4, 4 for 3).
+- `lookup-tokio-02` asks for the most changed file in the last 40 commits, not 20: in the last 20 the top file led
+  by one commit, too close to grade fairly; in 40, `.github/workflows/ci.yml` leads with 7 against 5.
 
 Checked: `ahto bench history check` gives every one of the 62 tasks one answer or a named tie, with no empty
 truth. The tokio lookups were checked by hand against `git show` at the pin: `watch.rs` was added by `2b909d68`,

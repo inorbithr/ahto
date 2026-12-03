@@ -38,6 +38,8 @@ func lookupLake(t *testing.T) (lake, pin string) {
 		"pkg/store/store_test.go": "package store\n\nfunc (s *Store) TestOnly() {}\n\nvar _ = NewStore()\n",
 		"pkg/store/sub/sub.go":    "package sub\n\nimport \"example.com/m/pkg/store\"\n\nvar a, b = store.NewStore(), store.NewStore() // NewStore() twice\n\nfunc last() {}", // no final newline
 		"main.go":                 "package main\n\n// call NewStore() here\nfunc main() {}\n",
+		"cmd/run/run.go": "package run\n\nfunc run() {\n\tprintln(\"NewStore() in a string\", `NewStore()`, '(')\n" +
+			"\t_ = \"https://example\"; _ = store.NewStore()\n}\n",
 		// A Rust crate in rs/: the same questions asked of .rs files and a Cargo.toml.
 		"rs/Cargo.toml": "[package]\nname = \"m\"\n\n[dependencies]\nbytes = \"1.5.0\"\n" +
 			"tokio = { version = \"~1.47\", features = [\"full\"] }\n# a comment = \"no\"\npin-project-lite = \"0.2\"\n\n" +
@@ -49,7 +51,8 @@ func lookupLake(t *testing.T) (lake, pin string) {
 			"impl<T> Store<T>\nwhere\n    T: Default,\n{\n    pub fn reset(&mut self) {}\n}\n\n/// Makes a store.\n" +
 			"pub fn make_store() -> Store<u8> {\n    Store::new(0)\n}\n\npub trait Named {\n    fn name(&self) -> String;\n}\n",
 		"rs/src/lib.rs": "pub mod store;\n\npub fn run() {\n    let _a = store::make_store();\n" +
-			"    let _b = crate::store::make_store(); // not make_store() again\n}\n",
+			"    let _b = crate::store::make_store(); // not make_store() again\n}\n\n" +
+			"pub fn label<'a>(_x: &'a str) -> &'a str {\n    \"make_store() in a string\"\n}\n",
 		"rs/tests/it.rs": "#[test]\nfn it() {\n    m::store::make_store();\n}", // no final newline
 	}
 	for p, body := range files {
@@ -103,16 +106,17 @@ func TestLookupTruth(t *testing.T) {
 		{"first added", task(FirstAdded, "go.mod", "", 0), strings.TrimSpace(string(first))},
 		// 3 files; 10 + 5 + 7 lines, sub.go has 7 lines, its last with no newline (21 by wc -l).
 		{"package size", task(PackageSize, "pkg/store", "", 0), "files=3 lines=21|22"},
-		// Twice in sub.go, once in store_test.go; not the func line, not comments.
-		{"call sites", task(CallSites, "", "NewStore", 0), "3"},
+		// Twice in sub.go, once in store_test.go, once in run.go after a string holding //;
+		// not the func line, not comments, not inside a string or a raw string.
+		{"call sites", task(CallSites, "", "NewStore", 0), "4"},
 		{"requires", task(Requires, "go.mod", "example.com/two", 0), "count=2 version=0.4.0"},
 		// The free fn at column 0, not the method of the same name in the impl block.
 		{"rust definition", rust(Definition, "", "make_store"), "file=rs/src/store.rs line=31"},
 		// new, get (async), make_store and reset (an impl with a where clause); not hidden
 		// (pub(crate)), private, nor from (impl From<T> for Store<T>).
 		{"rust methods", rust(Methods, "rs/src", "Store"), "4"},
-		// 37 + 6 + 4 lines, it.rs's last with no newline.
-		{"rust package size", rust(PackageSize, "rs", ""), "files=3 lines=46|47"},
+		// 37 + 10 + 4 lines, it.rs's last with no newline.
+		{"rust package size", rust(PackageSize, "rs", ""), "files=3 lines=50|51"},
 		// store::make_store, crate::store::make_store and m::store::make_store; not the two fn
 		// lines, not the comment.
 		{"rust call sites", rust(CallSites, "", "make_store"), "3"},

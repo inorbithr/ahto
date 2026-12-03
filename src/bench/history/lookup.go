@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // The lookup family is Study 0009's first test: eight kinds of question a grep or a git log
@@ -323,7 +324,8 @@ func (m mirror) packageSize(ctx context.Context, dir, ext string) (Truth, error)
 }
 
 // callSites counts the calls to a function in the source files: name( not after func (or
-// Rust's fn), outside a // comment, qualified (pkg.Name, module::name) or not.
+// Rust's fn), outside a // comment and outside a string or rune literal, qualified
+// (pkg.Name, module::name) or not.
 func (m mirror) callSites(ctx context.Context, name string, lg lang) (Truth, error) {
 	hits, err := m.grep(ctx, name+"(", lg.ext)
 	if err != nil {
@@ -332,7 +334,7 @@ func (m mirror) callSites(ctx context.Context, name string, lg lang) (Truth, err
 	re := regexp.MustCompile(`(^|[^\w])` + regexp.QuoteMeta(name) + `\(`)
 	n := 0
 	for _, h := range hits {
-		code, _, _ := strings.Cut(h.text, "//")
+		code := codeOnly(h.text)
 		for _, loc := range re.FindAllStringIndex(code, -1) {
 			if !strings.HasSuffix(strings.TrimRight(code[:loc[0]+1], " \t("), lg.fn) {
 				n++
@@ -343,6 +345,45 @@ func (m mirror) callSites(ctx context.Context, name string, lg lang) (Truth, err
 		return Truth{}, fmt.Errorf("%w: no calls to %s", ErrNoTruth, name)
 	}
 	return Truth{Accept: []string{strconv.Itoa(n)}, Count: n}, nil
+}
+
+// codeOnly blanks a line's string and rune literals ("…", `…` on one line, 'x', '\n') with
+// spaces and drops it from a // comment on, so a name inside a string or a comment is not
+// read as code. A quote with no rune after it ('a in a Rust lifetime) is left as code.
+func codeOnly(line string) string {
+	b := []byte(line)
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case c == '/' && i+1 < len(b) && b[i+1] == '/':
+			return string(b[:i])
+		case c == '"' || c == '`':
+			j := i + 1
+			for ; j < len(b) && b[j] != c; j++ {
+				if c == '"' && b[j] == '\\' {
+					j++
+				}
+			}
+			for k := i + 1; k < j && k < len(b); k++ {
+				b[k] = ' '
+			}
+			i = j
+		case c == '\'':
+			j := i + 1
+			if j < len(b) && b[j] == '\\' {
+				j += 2
+			} else if j < len(b) {
+				_, size := utf8.DecodeRune(b[j:])
+				j += size
+			}
+			if j < len(b) && b[j] == '\'' {
+				for k := i + 1; k < j; k++ {
+					b[k] = ' '
+				}
+				i = j
+			}
+		}
+	}
+	return string(b)
 }
 
 // requires reads a go.mod: its direct requirements, and the version of one module.
