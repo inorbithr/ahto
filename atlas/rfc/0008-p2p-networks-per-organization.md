@@ -1252,9 +1252,17 @@ the peer id and the X25519 public key (the grant key). The admin runs
 
 The grant (`cli/p2p_grant.go`). The psk is sealed to the grant key: X25519 ECDH with an
 ephemeral admin key, HKDF-SHA256 (salt = ephemeral public key plus node public key, info =
-`ahto/p2p-grant-psk/v1`, network, peer id), AES-256-GCM with the network and peer id as
-additional data. The CA signs the whole grant under its own domain string
-`ahto/p2p-grant/v1`. The node checks the signature against the CA in its own settings, never
+`ahto/p2p-grant-psk/v2`, network, peer id, admit index, admit hash, expiry), AES-256-GCM with
+the same fields as additional data. The CA signs the whole grant under its own domain string
+`ahto/p2p-grant/v2`. Review hold (2026-12-03): the first version bound only network and peer,
+so a revoked node could still open an old unopened grant. The grant now carries the index and
+hash of the admit entry it follows and an expiry (default the invite TTL, 24h, `--grant-ttl`,
+at most 168h), signed and in the seal. `join --grant` refuses an expired grant. When the
+node's log has reached that index, the entry must be an admit of this peer with that hash and
+the peer must be live in the log (not revoked or expired); a log that has only the genesis
+cannot check, so a revoke the node has not yet seen does not stop it. The check is as fresh as
+the node's log, and the expiry is the bound on the rest. The grant version is 2 (the format
+was never released). The node checks the signature against the CA in its own settings, never
 one carried by the grant, then the network, then that the grant names its own peer id, then
 opens it. There is one AES-GCM path (`gcmSeal`, `gcmOpen`); the old `sealPSK` and `openPSK`
 were folded into it, and no second sealing path exists.
@@ -1268,6 +1276,9 @@ Remaining limit, stated plainly: the psk is still one key for the whole network.
 to a node fixes who can obtain it, not who can keep it; a revoked node that holds the psk
 keeps the pnet layer until the psk is rotated.
 
+Core functions for the gateway (no printing, no exit): `cli.AdmitGrant` (seal and sign for an
+added admit entry) and `cli.JoinGrant` (open, check and write the psk file).
+
 Tests (`cli/p2p_invite_test.go`; each fails on the old tree, where `makeGrant`, `openGrant`
 and `grantDomain` do not exist and the invite still has `PSK []byte`):
 `TestGrantOpensOnlyOnItsNode`, `TestGrantRefusesBadSignatureAndTampering`,
@@ -1275,12 +1286,20 @@ and `grantDomain` do not exist and the invite still has `PSK []byte`):
 writes nothing), `TestP2PJoinRefusesTheOldPSKInvite`, and the domain-prefix test extended
 with the two new domains. Mutation proof: with the signature check removed
 `TestGrantRefusesBadSignatureAndTampering` fails; with the peer check removed
-`TestP2PGrantFlow` and `TestGrantOpensOnlyOnItsNode` fail.
+`TestP2PGrantFlow` and `TestGrantOpensOnlyOnItsNode` fail. Hold-2 tests: `TestGrantExpires`,
+`TestCheckGrantLog` (genesis-only log passes, wrong index, wrong hash, after revoke refused),
+`TestP2PGrantAfterRevokeAndExpiry` (admit, revoke, log copied to the node, `join --grant`
+refused, no psk file; a ttl over 168h refused), and "index", "hash", "expires" added to the
+tamper table. With the expiry check, the log check and the AAD binding removed, the first
+three fail.
 
 Spec. `atlas/specs/InviteJoin.tla` gains `Grant` and `OpenGrant` and the invariant
 `PskOnlyToAdmittedNode`; `InviteJoin.cfg` keeps it (`Bound = TRUE`). The window
 `InviteJoin.unbound.cfg` (`Bound = FALSE`, a grant that opens on any node) expects it
-violated, so a change that drops the binding check fails the spec. It replaces the old
+violated, so a change that drops the binding check fails the spec. Hold 2 adds the constant
+`Checks`, grants as records (node, admit index, deadline), the invariant `GrantOpenedFresh`
+(every grant opened was unexpired and the node's own log showed no revoke) and the window
+`InviteJoin.nocheck.cfg` (`Checks = FALSE`), which expects it violated. It replaces the old
 `InviteJoin.psk.cfg` window and the stale `NoInviteForPsk`. `mise run spec:check InviteJoin`
 passes.
 

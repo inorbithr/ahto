@@ -48,7 +48,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | --- | --- | --- |
 | `MembershipLog` | 3 kept, 4 windows, about a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
-| `InviteJoin` | 1 kept (10 invariants), 1 window, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
+| `InviteJoin` | 1 kept (11 invariants), 2 windows, under a minute | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 | `DataOut` | 3 kept (4 invariants, 2 properties), 1 window (`DataOut.unnamed`), a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
 | `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |

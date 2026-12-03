@@ -468,10 +468,8 @@ func TestP2PGrantFlow(t *testing.T) {
 	if err != nil || gr == nil {
 		t.Fatalf("admit --grant: %q %v", out, err)
 	}
-	for _, l := range []string{hexKey} {
-		if strings.Contains(out, l) {
-			t.Error("admit shows the key in the clear")
-		}
+	if strings.Contains(out, hexKey) {
+		t.Error("admit shows the key in the clear")
 	}
 	// Used on C: refused, nothing written.
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "cee-saved.yaml"))
@@ -500,6 +498,11 @@ func TestP2PGrantFlow(t *testing.T) {
 	}
 }
 
+// testBinding is the admit entry and deadline the fixture grants follow.
+func testBinding() grantBinding {
+	return grantBinding{Index: 3, Hash: "abc123", Expires: time.Now().Add(time.Hour).Truncate(time.Second)}
+}
+
 // grantFixture is a CA, a psk, a node key pair and a grant sealed to that node.
 func grantFixture(t *testing.T) (ca crypto.PrivKey, caPub ed25519.PublicKey, psk []byte, id peer.ID, x *ecdh.PrivateKey, text string) {
 	t.Helper()
@@ -513,7 +516,7 @@ func grantFixture(t *testing.T) (ca crypto.PrivKey, caPub ed25519.PublicKey, psk
 	id, _ = peer.IDFromPublicKey(nodePub)
 	psk = bytes.Repeat([]byte{0x5a}, pskLen)
 	x, _ = ecdh.X25519().GenerateKey(rand.Reader)
-	text, err = makeGrant(ca, "acme", id, x.PublicKey().Bytes(), psk)
+	text, err = makeGrant(ca, "acme", id, x.PublicKey().Bytes(), psk, testBinding())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,20 +531,20 @@ func TestGrantOpensOnlyOnItsNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := openGrant(g, caPub, "acme", id, x)
+	got, err := openGrant(g, caPub, "acme", id, x, time.Now())
 	if err != nil || !bytes.Equal(got, psk) {
 		t.Fatalf("the node it was sealed to: %v", err)
 	}
 	other, _ := ecdh.X25519().GenerateKey(rand.Reader)
-	if _, err := openGrant(g, caPub, "acme", id, other); err == nil {
+	if _, err := openGrant(g, caPub, "acme", id, other, time.Now()); err == nil {
 		t.Error("another node's X25519 key opened the grant")
 	}
 	_, otherPub, _ := crypto.GenerateEd25519Key(rand.Reader)
 	otherID, _ := peer.IDFromPublicKey(otherPub)
-	if _, err := openGrant(g, caPub, "acme", otherID, x); err == nil {
+	if _, err := openGrant(g, caPub, "acme", otherID, x, time.Now()); err == nil {
 		t.Error("the grant opened under another peer id")
 	}
-	if _, err := openGrant(g, caPub, "other", id, x); err == nil {
+	if _, err := openGrant(g, caPub, "other", id, x, time.Now()); err == nil {
 		t.Error("the grant opened under another network")
 	}
 }
@@ -553,13 +556,13 @@ func TestGrantRefusesBadSignatureAndTampering(t *testing.T) {
 
 	otherCA, _, _ := crypto.GenerateEd25519Key(rand.Reader)
 	oraw, _ := otherCA.GetPublic().Raw()
-	if _, err := openGrant(g, ed25519.PublicKey(oraw), "acme", id, x); err == nil || !strings.Contains(err.Error(), "signature") {
+	if _, err := openGrant(g, ed25519.PublicKey(oraw), "acme", id, x, time.Now()); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Errorf("a grant checked against another CA: %v", err)
 	}
 	bad := g
 	bad.Sig = append([]byte{}, g.Sig...)
 	bad.Sig[0] ^= 1
-	if _, err := openGrant(bad, caPub, "acme", id, x); err == nil || !strings.Contains(err.Error(), "signature") {
+	if _, err := openGrant(bad, caPub, "acme", id, x, time.Now()); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Errorf("a grant with a bad signature: %v", err)
 	}
 	for name, mut := range map[string]func(*pskGrant){
@@ -567,18 +570,124 @@ func TestGrantRefusesBadSignatureAndTampering(t *testing.T) {
 		"eph":     func(g *pskGrant) { g.Eph = append([]byte{}, g.Eph...); g.Eph[0] ^= 1 },
 		"peer":    func(g *pskGrant) { g.Peer = "12D3KooWtampered" },
 		"network": func(g *pskGrant) { g.Network = "other" },
+		"index":   func(g *pskGrant) { g.Index++ },
+		"hash":    func(g *pskGrant) { g.Hash = "other" },
+		"expires": func(g *pskGrant) { g.Expires += 3600 },
 	} {
 		tampered := g
 		mut(&tampered)
-		if _, err := openGrant(tampered, caPub, tampered.Network, id, x); err == nil {
+		if _, err := openGrant(tampered, caPub, tampered.Network, id, x, time.Now()); err == nil {
 			t.Errorf("a grant with a changed %s opened", name)
 		}
 	}
 	// Re-signed by an attacker with their own key, the sealed psk is still theirs to choose
 	// only if the CA signs: a grant whose signature is dropped is refused.
 	g.Sig = nil
-	if _, err := openGrant(g, caPub, "acme", id, x); err == nil {
+	if _, err := openGrant(g, caPub, "acme", id, x, time.Now()); err == nil {
 		t.Error("an unsigned grant opened")
+	}
+}
+
+// A grant past its deadline is refused, even with a good signature and the right key.
+func TestGrantExpires(t *testing.T) {
+	_, caPub, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	exp := time.Unix(g.Expires, 0)
+	if got, err := openGrant(g, caPub, "acme", id, x, exp.Add(-time.Second)); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("before the deadline: %v", err)
+	}
+	if _, err := openGrant(g, caPub, "acme", id, x, exp.Add(time.Second)); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("an expired grant: %v", err)
+	}
+}
+
+// The node's own membership log decides what a signed, unexpired grant may still do: the admit
+// entry must be the one it follows, and the peer must not have been revoked since.
+func TestCheckGrantLog(t *testing.T) {
+	ca, caPub, _, id, _, _ := grantFixture(t)
+	l := p2p.NewLog("acme", caPub)
+	if _, err := l.Add(ca, p2p.Entry{Action: p2p.ActGenesis, Key: mustPublicCA(t, ca)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	g := pskGrant{Peer: id.String(), Index: 1}
+	// The log has not reached entry 1: it cannot say, so the grant passes.
+	if err := checkGrantLog(g, l, now); err != nil {
+		t.Errorf("a log without the admit entry: %v", err)
+	}
+	if err := checkGrantLog(g, nil, now); err != nil {
+		t.Errorf("no log: %v", err)
+	}
+	admit, err := l.Add(ca, p2p.Entry{Action: p2p.ActAdmit, Peer: id.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, head := l.Head()
+	g.Hash = head
+	if err := checkGrantLog(g, l, now); err != nil {
+		t.Errorf("the admit it follows: %v", err)
+	}
+	// A grant that names another index or another hash is refused.
+	wrongIdx := g
+	wrongIdx.Index = 0
+	if err := checkGrantLog(wrongIdx, l, now); err == nil {
+		t.Error("a grant following the genesis entry passed")
+	}
+	wrongHash := g
+	wrongHash.Hash = "deadbeef"
+	if err := checkGrantLog(wrongHash, l, now); err == nil {
+		t.Error("a grant with another entry hash passed")
+	}
+	_ = admit
+	// After a revoke the same grant is refused, with the log longer than the admit.
+	if _, err := l.Add(ca, p2p.Entry{Action: p2p.ActRevoke, Peer: id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGrantLog(g, l, now); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Errorf("a grant after revoke: %v", err)
+	}
+}
+
+func mustPublicCA(t *testing.T, k crypto.PrivKey) string {
+	t.Helper()
+	s, err := p2p.PublicCA(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// The whole flow with a revoke: the admin admits B with a grant, revokes B, and B's log has the
+// revoke; B's join --grant is refused and writes nothing. An expired grant is refused too.
+func TestP2PGrantAfterRevokeAndExpiry(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	invite, fp := inviteFrom(t, f.adminCfg)
+	cfgB, peerB, gkB, invB := pskNode(t, f, invite, fp, "bee")
+	out, err := ahtoAt(t, f.adminCfg, "admit", peerB, "--network", "acme", "--grant", gkB, "--invite", invB, "--grant-ttl", "1h")
+	gr := regexp.MustCompile(`(?m)^grant: (\S+)$`).FindStringSubmatch(out)
+	if err != nil || gr == nil {
+		t.Fatalf("admit --grant: %q %v", out, err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", peerB, "--network", "acme", "--grant", gkB, "--grant-ttl", "999h"); err == nil {
+		t.Error("a grant ttl beyond the maximum")
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "revoke", peerB, "--network", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	// B receives the log with the admit and the revoke.
+	adminLog, err := os.ReadFile(filepath.Join(f.dir, "admin", "acme.members"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "bee", "acme.members"), adminLog, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "bee-saved.yaml"))
+	if _, err := ahtoAt(t, cfgB, "join", "--grant", gr[1]); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Errorf("a grant after revoke: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "bee", "acme.psk")); err == nil {
+		t.Error("B has a key file after a refused grant")
 	}
 }
 

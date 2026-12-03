@@ -169,15 +169,20 @@ the admin admits the node, sealed to that node alone. Its bootstrap addresses mu
    half.
 2. On the admin, `ahto p2p admit <peer id> --network acme --invite <invite id> --grant <grant key>`
    admits the node and prints `grant: <text>`. The grant is the psk sealed to the grant key
-   (X25519, HKDF-SHA256, AES-256-GCM) and signed by the CA. It names the network and the peer.
-   A bad grant key or a missing psk file stops the admit before it signs anything.
+   (X25519, HKDF-SHA256, AES-256-GCM) and signed by the CA. It names the network and the peer,
+   the index and hash of the admit entry it follows, and a deadline, and all of them are inside
+   the seal. The deadline is 24 hours by default; `--grant-ttl` sets it, at most 168 hours. A bad
+   grant key or a missing psk file stops the admit before it signs anything.
 3. On the new node, `ahto p2p join --grant <text>` checks the CA's signature against the CA this
-   node joined with, that the grant names this node, and opens it with this node's X25519 key. It
-   writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
+   node joined with, that the grant names this node and has not expired, and opens it with this
+   node's X25519 key. If the node's membership log has reached the admit entry, that entry must be
+   the one the grant names and the peer must not have been revoked since, or the grant is refused.
+   A node whose log has not reached it yet (it holds only the genesis) cannot check, so a revoke
+   it has not seen does not stop the grant. It writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
    `psk_file` in the settings already. Restart `ahto serve`.
 
 A grant opens on the node it was sealed to and on no other: another node's key, another peer ID,
-another network and a changed byte are each refused, with an error that does not show the key.
+another network, an expired grant and a changed byte are each refused, with an error that does not show the key.
 The grant itself is safe to send over any channel, so the admin can paste it in a chat. Wrapping
 fixes who can obtain the psk; it does not make the psk per node. One psk serves the whole
 network, so a node that holds it can copy it, and removing one node means rotating the psk for
