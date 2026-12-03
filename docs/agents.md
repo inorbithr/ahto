@@ -234,8 +234,8 @@ needs claude in it (the `sandbox:image` task).
 
 The peer answers a laptop whose node is a live admin credential in the membership log, and only
 while it holds the authority lease. It refuses a run when `accept` is off, the repo is not in
-`repos`, no sandbox provider is configured on it (FAILED_PRECONDITION, while `accept` is off
-is PERMISSION_DENIED), the provider or agent is one it does not have, the lease the laptop gave has passed,
+`repos`, no sandbox provider is configured on it (FAILED_PRECONDITION; `accept` off is
+PERMISSION_DENIED), the provider or agent is one it does not have, the lease the laptop gave has passed,
 `dir` is set, the URL is a local path, `file:` or plain `http`, the commit is not a full hash,
 an egress host is not in `egress_hosts`, `max_runs` runs are running, or the same laptop run
 is running there already. While a run goes on the peer checks the laptop again at each

@@ -811,12 +811,16 @@ Found, stale pin: `scripts/sandbox-image.sh` pinned a git deb that the Ubuntu ar
 longer serves (curl answered 404). The pins for `git` and `git-man` moved to the 7.5 build,
 SHA-256 checked. The image then built in a scratch folder on the peer.
 
-Found, voters: the peer must be listed in `authority.voters` when the founding node runs
-`p2p ca init`. The group keys of the epoch certificate are fixed from that list. A peer
-outside it never gets a lease, and sign-in at it answers "the network authority is not
-reachable; remote calls wait for its lease". The run below founded the network with both
-machines as voters. The earlier section's single-voter setup worked only because its caller
-was the voter; the peer there held no lease of its own.
+Found, voters: a node that must hold a lease has to be in `authority.voters` when the
+founding node runs `p2p ca init`. The group keys of the epoch certificate are fixed from that
+list, and lease renewals are signed and answered by voters only (`src/p2p/authority/lease.go`,
+`renew` and `handle`). In this run the first founding listed only the caller; the peer then
+answered sign-in with "the network authority is not reachable; remote calls wait for its
+lease" (`src/identity/authorize.go`, `errLease`). The network was founded again with both
+machines as voters and the same sign-in passed. The two earlier sections say both nodes were
+"authority voters" without recording the `voters` list given at `ca init`, so this run
+does not say whether their peer held a lease through that list. The error text does not
+say that the peer is not a voter; that is issue 495.
 
 Setup: as in the previous section (throwaway CA, rogue CA, leaf for `localhost`, network `pt`,
 `allow_remote`, `protocol.tls`, `agents.dispatch.accept`), plus on the peer a root sandbox
@@ -844,7 +848,7 @@ AgentService/Dispatch code=ok person=owner
 ahto: ... peer box: signing in: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
 ```
 
-The test machine holds no Anthropic key by design, so the agent stopped at its first model
+The Linux test host holds no Anthropic key by design, so the agent stopped at its first model
 call. That still shows the path: the VM booted from the image, the guest agent ran the CLI,
 the sandbox relay saw the request to `api.anthropic.com` (the only allowed host), and the
 run record came back to the caller as a failed run with its patch.
@@ -854,12 +858,14 @@ token was accepted, `code=ok`); a Firecracker VM started by the peer's jailer; t
 network call passing the relay; the rogue CA refused before any call (the peer's Dispatch
 count stayed at one).
 
-Not proven: a direct network path. The test machine answers only on ssh through a
-router-forwarded port, TCP to it timed out, and the mesh VPN showed the peer as idle, so one
-ssh session carried the gateway and p2p ports (the gateway forward ended at the peer's own
-non-loopback address, so the peer saw a non-loopback caller). A model answer from a real key
-was not run. The new FAILED_PRECONDITION text was proven by the unit test only; no live peer
-without a provider was started.
+Not proven: a direct network route. There was none: the peer URL was `https://localhost:<port>`
+through an ssh forward. The Linux test host answers only on ssh through a router-forwarded
+port, TCP to it timed out, and the mesh VPN showed the peer as idle, so one ssh session
+carried the gateway and p2p ports. The gateway forward ended at the peer's own non-loopback
+address, so the peer saw a non-loopback caller, but the caller dialled loopback. Issues 372
+and 288 ask for a run that is not over a loopback forward, so they stay open. A model answer
+from a real key was not run. The new FAILED_PRECONDITION text was proven by the unit test
+only; no live peer without a provider was started.
 
 Cleanup: both gateways, the sandbox host (`ahto sandbox stop`, then `/run/ahto-sandbox` was
 gone) and the ssh session were stopped by their own pids; the scratch folders on both

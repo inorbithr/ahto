@@ -38,8 +38,10 @@ p2p:
 ```
 
 `voters` is read once, when the group starts in an empty folder. If it is left out, the group is
-this node alone. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
-keeps working as it is; v2 is what `authority.member` turns on.
+this node alone. Every node that must hold a lease must be in the list when the group is
+founded (`p2p ca init`); a node outside it gets no lease and refuses remote calls. A network
+at log version 1 (the `p2p admit` log in [networking](networking.md)) keeps working as it is;
+v2 is what `authority.member` turns on.
 
 ### Checkpoints
 
