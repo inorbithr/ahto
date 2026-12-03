@@ -602,10 +602,10 @@ func TestForkUsesAdminsAtIndex(t *testing.T) {
 	}
 }
 
-// A fork is classified by each branch's own admin timeline: an entry that chains on
-// another branch, signed by a key this log names as an admin, is a fork even where this
-// log delegated that key later; a key delegated later on this branch stays a bad entry
-// where the branches still share their history.
+// A fork is classified by our own admin timeline, at the entry where the branches part,
+// where the other branch chains on ours: a key this log delegated later is a bad entry
+// there. An entry further along the other branch chains on entries we lack, so it is only
+// diverged, whatever its signer, and a sync walks back to the parting entry.
 func TestForkUsesOwnBranchTimeline(t *testing.T) {
 	f := newV2(t)
 	late, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -619,6 +619,7 @@ func TestForkUsesOwnBranchTimeline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	parts := f.log.Len()
 	person := Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}
 	// This branch: the admin adds two entries, then the CA delegates late. The other: the
 	// CA delegates late first, and late signs.
@@ -632,20 +633,26 @@ func TestForkUsesOwnBranchTimeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.log.Append(theirs); !errors.Is(err, ErrFork) {
-		t.Fatalf("an entry of a delegate on another branch: %v, want %v", err, ErrFork)
+	if _, err := f.log.Append(theirs); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("an entry of a delegate on another branch: %v, want %v", err, ErrDiverged)
+	}
+	// The entry where the branches part is the CA's delegation, which we hold only later.
+	if _, err := f.log.Append(other.raws()[parts]); !errors.Is(err, ErrFork) {
+		t.Fatalf("the entry where the branches part: %v, want %v", err, ErrFork)
 	}
 }
 
-// A validly signed entry of a key this log never saw, on another branch, is a bad entry.
-func TestForkUnknownKeyIsBadEntry(t *testing.T) {
+// A validly signed entry of a key this log never saw, on another branch, is diverged, not
+// a bad entry: it may sit above a fork, which the parting entry shows. The same key at the
+// parting entry is a bad entry.
+func TestForkUnknownKeyIsDiverged(t *testing.T) {
 	f := newV2(t)
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
 	stranger := newV2(t)
 	stranger.add(t, stranger.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Cy")}})
-	if _, err := f.log.Append(stranger.log.raws()[2]); !errors.Is(err, ErrBadEntry) {
-		t.Fatalf("an unknown key's entry on another branch: %v, want %v", err, ErrBadEntry)
+	if _, err := f.log.Append(stranger.log.raws()[2]); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("an unknown key's entry on another branch: %v, want %v", err, ErrDiverged)
 	}
 }
 

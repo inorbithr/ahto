@@ -94,14 +94,74 @@ func TestLogForkUsesOwnBranchTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := admit(t, other, dkey, randomID(t), "c")
-	if _, err := l.Append(theirs); !errors.Is(err, ErrFork) {
-		t.Errorf("an entry of a delegate on another branch: %v, want %v", err, ErrFork)
+	// It chains on entries this log does not hold, so alone it says nothing: the sync
+	// walks back to the entry where the branches part (TestSyncFindsHiddenFork).
+	if _, err := l.Append(theirs); !errors.Is(err, ErrDiverged) {
+		t.Errorf("an entry of a delegate on another branch: %v, want %v", err, ErrDiverged)
+	}
+	// The entry where the branches part chains on ours, and our own timeline calls it.
+	if _, err := l.Append(other.Since(0)[1]); !errors.Is(err, ErrFork) {
+		t.Errorf("the entry where the branches part: %v, want %v", err, ErrFork)
 	}
 	// A stranger: its own log, its own CA, a valid signature, never named in ours.
 	skey, _, sl := testMeshCA(t)
 	admit(t, sl, skey, randomID(t), "s")
-	if _, err := l.Append(admit(t, sl, skey, randomID(t), "t")); !errors.Is(err, ErrBadEntry) {
-		t.Errorf("an unknown key's entry on another branch: %v, want %v", err, ErrBadEntry)
+	if _, err := l.Append(sl.Since(0)[0]); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a stranger's genesis: %v, want %v", err, ErrBadEntry)
+	}
+	if _, err := l.Append(admit(t, sl, skey, randomID(t), "t")); !errors.Is(err, ErrDiverged) {
+		t.Errorf("an unknown key's entry on another branch: %v, want %v", err, ErrDiverged)
+	}
+}
+
+// A fork below the entry a longer peer sends first is not hidden. The peer sends from our
+// last index, whose signer is a key only its branch delegated; the sync walks back to the
+// entry where the branches part and calls it, whatever the peer's version.
+func TestSyncFindsHiddenFork(t *testing.T) {
+	key, ca, base := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, base, key, a, "bootstrap-1")
+	admit(t, base, key, b, "server-b")
+	dkey, _, err := LoadKey(filepath.Join(t.TempDir(), "d.key"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpub, _ := PublicCA(dkey)
+	branch := func() *Log {
+		l := NewLog("acme", nil)
+		if _, err := l.Merge(base.Since(0)); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	// a's branch: the CA delegates dkey, which admits two peers. b's branch: the CA admits
+	// two peers itself, so the first entry a sends (index 4) is dkey's, which b never saw.
+	la, lb := branch(), branch()
+	if _, err := la.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	admit(t, la, dkey, randomID(t), "x")
+	admit(t, la, dkey, randomID(t), "y")
+	admit(t, lb, key, randomID(t), "p")
+	admit(t, lb, key, randomID(t), "q")
+	net := Network{ID: "acme", CA: ca}
+	if err := la.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	if err := lb.Save(sb.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+	if _, _, err := nb.Sync(t.Context(), na.ID()); !errors.Is(err, ErrFork) {
+		t.Fatalf("b syncing with a, whose branch parts from b's below the entry a sends first: %v, want %v", err, ErrFork)
 	}
 }
 
@@ -140,7 +200,7 @@ func TestLog(t *testing.T) {
 	if _, err := l3.Add(key, Entry{Action: ActGenesis, Key: ca, Time: time.Now().Add(-time.Hour).UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Append(admit(t, l3, key, c, "x")); !errors.Is(err, ErrFork) && !errors.Is(err, ErrBadEntry) {
+	if _, err := l.Append(admit(t, l3, key, c, "x")); !errors.Is(err, ErrDiverged) {
 		t.Errorf("an entry from another chain: %v", err)
 	}
 	wrongPrev := admit(t, l3, key, c, "y")

@@ -127,17 +127,16 @@ Offer(a, b, i) ==
     /\ \/ \* below the head and the same: already held
           /\ i <= h /\ log[b][i] = e
           /\ UNCHANGED vars
-       \/ \* below the head and different: on our branch a fork when the signer was an admin
-          \* there; on another branch a fork when we know the signer; else bad
+       \/ \* below the head and different: where the entry chains on ours a fork when the signer
+          \* was an admin there, else bad; where it chains elsewhere it is only diverged
+          \* (ErrDiverged), and the caller's walk back finds the entry where the branches part
           /\ i <= h /\ log[b][i] # e
           \* same: the entry chains on the entry b holds before it (the code compares Prev)
           /\ LET same == IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
-                 known == e.by = CA \/ \E j \in 1..h : log[b][j].subj = e.by
-                 fork == IF same THEN AdminAt(fl[b], e.by, i) ELSE known
+                 fork == AdminAt(fl[b], e.by, i)
              IN
-             /\ quiet' = (quiet \/ (~fork /\ known /\ (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
-             /\ misclass' = (misclass \/
-                    (fork # IF same THEN e.by = CA \/ DelegatedAt(log[b], e.by, i) ELSE known))
+             /\ quiet' = (quiet \/ (same /\ ~fork /\ (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
+             /\ misclass' = (misclass \/ (same /\ fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
           /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
        \/ \* the next index: it must chain on the head and pass apply
           /\ i = h + 1 /\ i <= MaxLen
@@ -213,7 +212,7 @@ GenesisFirst ==
 
 \* A differing entry is a fork exactly when its signer was an admin at its index in this
 \* log, not when it is one now: a key demoted since still counts for the index it signed at.
-\* Where the entry chains elsewhere, a fork exactly when this log names the signer.
+\* An entry that chains elsewhere is not judged: it is diverged.
 ClassifiedByIndex == ~misclass
 
 \* A new guardian set clears the rehearsal, which proved the old set.
@@ -223,10 +222,10 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
 \* A fork signed by a key this log names is reported as a fork (ErrFork, snapshot.go:1325).
-\* The receiver asks whether the signer was an admin at that index where the entry chains
-\* on ours, and whether it names the signer where the entry chains elsewhere. A key it
-\* never names reads as a bad entry, so a stranger cannot make a node log an incident.
-\* The v1 log has the same rule (MembershipLog.forkclass).
+\* The receiver asks whether the signer was an admin at that index in its own log, where
+\* the entry chains on ours; elsewhere it is diverged, so a stranger cannot make a node log
+\* an incident. The v1 log has the same rule, and its sync walks back to the parting entry
+\* (MembershipLog.forkclass, MembershipLog.nowalk).
 ForkAlwaysIncident == ~quiet
 
 \* The log takes only a guardian set that survives one lost and one compromised guardian

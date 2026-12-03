@@ -46,7 +46,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 
 | Spec | Runs | What it models |
 | --- | --- | --- |
-| `MembershipLog` | 3 kept, 3 windows, under a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
+| `MembershipLog` | 3 kept, 4 windows, about a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
@@ -108,6 +108,7 @@ Each kept property of `MembershipLog` was shown to fail when the rule behind it 
 | The gater admits a named peer without checking it is live | `GaterAdmission` (exit 12) |
 | An entry is valid without an admin's signature | `SignedByAdmin` (exit 12) |
 | A fork is classed by whether the signer is an admin now, as before 2026-12-03 | `ForksAlwaysIncident` (exit 12, `forkclass`) |
+| The sync does not walk back after a divergent entry (`MembershipLog.nowalk`) | `ForksAlwaysIncident` (exit 12, a kept window that proves the walk back is needed) |
 | A sync reports a fork as nothing new | `NoSilentSync` (exit 12) |
 | No fairness on `Enforce` (the tick never comes) | `RevokeTakesEffect` (exit 13) |
 
@@ -158,9 +159,9 @@ What each `LogV2` property means:
 | --- | --- | --- |
 | `SignedByAdmin`, `OnlyCADelegates`, `GenesisFirst`, `TimeMonotonic` | Each entry in an accepted log was signed by an admin at its index, only the CA delegates, the genesis is first and times do not go back. | Kept |
 | `AdminTimelineMatches` | The flip-count `adminAt` agrees with replaying the log. | Kept |
-| `ClassifiedByIndex` | An entry offered at a held index is a fork when its signer was an admin there on our branch, or when it chains elsewhere and the log names the signer. | Kept |
+| `ClassifiedByIndex` | An entry offered at a held index that chains on ours is a fork when its signer was an admin there, else a bad entry; one that chains elsewhere is only diverged, and is not judged. | Kept |
 | `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
-| `ForkAlwaysIncident` | A fork signed by a key the log names is reported as a fork, including one signed by a key later demoted, or one that chains elsewhere. A key the log never names reads as a bad entry. The v1 log has the same rule (`MembershipLog.forkclass`). | Kept, `LogV2.forkclass` |
+| `ForkAlwaysIncident` | A fork signed by a key that was an admin at that index in our log is reported as a fork, including one signed by a key later demoted. An entry that chains elsewhere is only diverged; the v1 sync walks back to the entry where the branches part (`MembershipLog.forkclass`, and `MembershipLog.nowalk` shows the fork stays quiet without the walk). | Kept, `LogV2.forkclass` |
 | `NewSetRecoverable` | Every guardian set the log accepts passes `RecoveryReady`. Window (#442): the two checks differ. | Window, `LogV2.recovery` |
 | `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
 

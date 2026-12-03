@@ -343,7 +343,34 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 	if added > 0 {
 		nd.changed(id)
 	}
+	if errors.Is(err, ErrDiverged) {
+		a2, err2 := nd.walkBack(ctx, id)
+		return sent, added + a2, err2
+	}
 	return sent, added, err
+}
+
+// walkBack settles an ErrDiverged: the peer's entry we met chains on entries we do not
+// hold, so it says nothing yet. It syncs again announcing a shorter log, half as far again
+// each time, until the peer sends from the entry where the branches part. That entry chains
+// on ours, so our own timeline calls it a fork or a bad entry. The steps are about
+// log2(entries) and end at the genesis, which always chains.
+func (nd *Node) walkBack(ctx context.Context, id peer.ID) (added int, err error) {
+	for back := uint64(1); ; back *= 2 {
+		n, _ := nd.log.Head()
+		st, serr := nd.h.NewStream(ctx, id, Proto(nd.n.ID, "members"))
+		if serr != nil {
+			return added, serr
+		}
+		_, a, err := exchangeBack(st, nd.log, nd.saveLog, back)
+		if a > 0 {
+			nd.changed(id)
+		}
+		added += a
+		if !errors.Is(err, ErrDiverged) || back >= n {
+			return added, err
+		}
+	}
 }
 
 // handleSync answers a peer's sync. Close waits for it, so no save follows Close; a
@@ -373,6 +400,17 @@ func (nd *Node) handleSync(st network.Stream) {
 	_, added, err := exchange(checked, nd.log, nd.saveLog)
 	if added > 0 {
 		nd.changed(from)
+	}
+	if errors.Is(err, ErrDiverged) {
+		// We cannot open the walk on this stream, so open it from here.
+		nd.goHeld(func() {
+			ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
+			defer cancel()
+			if _, err := nd.walkBack(ctx, from); err != nil && nd.ctx.Err() == nil {
+				nd.syncFailed(from, err)
+			}
+		})
+		return
 	}
 	if err != nil {
 		nd.syncFailed(from, err)

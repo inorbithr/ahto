@@ -112,21 +112,17 @@ Entitled(l, p) ==
     \/ p \in Bootstrap /\ \A i \in 1..Len(l) : l[i].subj # p
 
 -----------------------------------------------------------------------------
-\* Log.knows: the CA, or a key some entry of l names as a delegate or undelegate subject.
-Knows(l, k) ==
-    \/ k = CA
-    \/ \E j \in 1..Len(l) : l[j].act \in {"delegate", "undelegate"} /\ l[j].subj = k
-
 \* Log.append of entry i of s, whose prefix s[1..i-1] travels as its Prev hash.
-\* The result is "same", "add", or the error: "fork" (ErrFork), "bad" (ErrBadEntry) or
-\* "gap" (ErrGap).
+\* The result is "same", "add", or the error: "fork" (ErrFork), "bad" (ErrBadEntry),
+\* "div" (ErrDiverged) or "gap" (ErrGap).
 AppendOf(l, s, i) ==
     IF i <= Len(l) THEN
         IF SubSeq(l, 1, i) = SubSeq(s, 1, i) THEN "same"
-        \* On our branch: was the signer an admin at index i (Log.adminAt). On another
-        \* branch: does our log name the signer at all (Log.knows).
-        ELSE IF IF SubSeq(s, 1, i - 1) = SubSeq(l, 1, i - 1)
-                THEN IsAdmin(SubSeq(l, 1, i - 1), s[i].by) ELSE Knows(l, s[i].by) THEN "fork"
+        \* On our branch (it chains on our entry i - 1) our own timeline decides (classify):
+        \* an admin there signed a second history, anyone else is junk. On another branch our
+        \* timeline says nothing of the signer, so the entry only says "div" (ErrDiverged).
+        ELSE IF SubSeq(s, 1, i - 1) # SubSeq(l, 1, i - 1) THEN "div"
+        ELSE IF IsAdmin(SubSeq(l, 1, i - 1), s[i].by) THEN "fork"
         ELSE "bad"
     ELSE IF i > Len(l) + 1 THEN "gap"
     ELSE IF SubSeq(s, 1, i - 1) # l THEN "bad"     \* Prev does not match
@@ -146,16 +142,20 @@ MergeFrom(l, s, i, added) ==
 \* exchange's send rule: the other side is shorter, or as long with another head.
 Sends(s, r) == Len(s) > Len(r) \/ (Len(s) = Len(r) /\ Len(s) > 0 /\ s # r)
 
-\* What r examines of s in a sync that sends it: the entry at r's head, which differs from
-\* r's own, and whose signer r names. Recv starts there (Since(their.Len - 1)).
-Examined(r, s) ==
-    LET i == Max({Len(r), 1})
-    IN /\ Sends(s, r) /\ i <= Len(s) /\ i <= Len(r) /\ SubSeq(r, 1, i) # SubSeq(s, 1, i)
-       /\ Knows(r, s[i].by)
+\* The walk back after "div" (Node.walkBack): r syncs again announcing a shorter log, so the
+\* sender starts further back, until the entry where the branches part chains on r's own.
+\* The sender, old or new, sends from the entry before the announced length, so the walk
+\* needs no new protocol. Its end is a pass from the genesis; the common entries are "same".
+Walk(r, s, first) == MergeFrom(r, s, 1, 0)
+
+\* The same without the walk back, for MembershipLog.nowalk.cfg.
+NoWalk(r, s, first) == first
 
 \* What r makes of what s sends: everything from r's last index (Since(their.Len - 1)).
 Recv(r, s) ==
-    IF Sends(s, r) THEN MergeFrom(r, s, Max({Len(r), 1}), 0)
+    IF Sends(s, r)
+    THEN LET first == MergeFrom(r, s, Max({Len(r), 1}), 0)
+         IN IF first.err = "div" THEN Walk(r, s, first) ELSE first
     ELSE [log |-> r, err |-> "none", added |-> 0]
 
 \* Node.saveLog: when the log grew since the last write, take in the file first, ignoring
@@ -210,8 +210,7 @@ Sync(a, b) ==
            /\ silentSync' = (silentSync \/ (ra.err = "none" /\ rb.err = "none"
                                              /\ ~Comparable(ra.log, rb.log)))
            /\ quietFork' = (quietFork \/ (~Comparable(log[a], log[b])
-                                           /\ ra.err # "fork" /\ rb.err # "fork"
-                                           /\ (Examined(log[a], log[b]) \/ Examined(log[b], log[a]))))
+                                           /\ ra.err # "fork" /\ rb.err # "fork"))
            /\ fileDrop' = (fileDrop \/ sa.drop \/ sb.drop)
     /\ UNCHANGED conn
 
@@ -287,12 +286,12 @@ NoFork == \A n, m \in Nodes : Comparable(log[n], log[m])
 \* An entry an admin signed into a node's file is never dropped without an error.
 NoSilentFileDrop == ~fileDrop
 
-\* Every sync that meets a fork reports ErrFork, an incident, on at least one side, when a
-\* key the receiver already names signed the conflicting entry. The receiver classifies it
-\* by whether its signer is an admin in its own log when the entry chains on ours, and by
-\* whether its log names the signer when it chains elsewhere (v2 asks about the index,
-\* v1 about now). A key only the other branch names is a bad entry, so a stranger cannot
-\* make a node log an incident.
+\* Every sync that meets a fork reports ErrFork, an incident, on at least one side. An entry
+\* that chains on the receiver's log is classified by whether its signer was an admin at that
+\* index in the receiver's own log (v2 asks the same); one that chains elsewhere is only
+\* "div", and the walk back brings the first divergent entry to the receiver as one that
+\* chains on its own. MembershipLog.nowalk.cfg shows the fork stays quiet without the walk.
+\* A stranger's entry on our branch is a bad entry, so no stranger can make a node log an incident.
 ForksAlwaysIncident == ~quietFork
 
 \* For forkclass: one node holds a longest log at a time (a fork needs one side longer), and
