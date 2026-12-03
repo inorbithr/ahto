@@ -208,6 +208,7 @@ to an adapter yet.
 2. **The tag stays opt-in.** `arrow.go` is built with `duckdb_arrow`. `arrow_off.go` is
    built without it: its methods return `ErrArrowNotBuilt`, and `ArrowBuilt` says which
    build is running. `ErrArrowNotBuilt` is defined once, in `duckdb.go`, for both builds.
+   Tests that need Arrow skip when `!ArrowBuilt` (`needArrow` in `cli`, issue 636, 2026-12-03); `mise run test` sets the tag, so CI runs them.
 3. **`QueryArrow` holds its connection** until the last `Release` of the reader. `Retain`
    counts references, and a `Release` past zero does nothing.
 4. **`ImportArrow` runs in one transaction**:

@@ -1,0 +1,39 @@
+# Written by scripts/formula.sh for ahto @VERSION@; regenerated on every release, not edited by hand.
+class Ahto < Formula
+  desc "Ask questions of your code with SQL: crawl git repositories into a local lake"
+  homepage "https://ahto.dev"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "@BASE@/ahto-darwin-arm64.tar.gz"
+      sha256 "@SHA_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "@BASE@/ahto-darwin-amd64.tar.gz"
+      sha256 "@SHA_DARWIN_AMD64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "@BASE@/ahto-linux-arm64.tar.gz"
+      sha256 "@SHA_LINUX_ARM64@"
+    end
+    on_intel do
+      url "@BASE@/ahto-linux-amd64.tar.gz"
+      sha256 "@SHA_LINUX_AMD64@"
+    end
+  end
+
+  depends_on "git" # crawl runs git
+
+  def install
+    bin.install "ahto"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/ahto --version")
+  end
+end

@@ -38,7 +38,7 @@ func TestMCPSkills(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url + "/mcp", DisableStandaloneSSE: true}, nil)
+	c, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url + "/mcp?tools=all", DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

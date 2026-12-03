@@ -1282,6 +1282,32 @@ ready pull request, then deploy.
 - **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
   secret, token, home path, private marker, unmasked email or IPv4 address.
 
+## Demo at 198fd881: scheduled sync no longer publishes an unchanged manifest (2026-12-03)
+
+- **Shipped.** main 198fd881, which includes #633 (67635030, an unchanged scheduled sync
+  publishes no manifest) and #607 (ranged get_file lean).
+- **Deployed 15:58:34 UTC** from a `git archive` export with the UI.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The check was clean.
+
+## Demo at bb91cd76: MCP lists core tools by default (2026-12-03)
+
+- **Shipped.** main bb91cd76 (served version `v0.1.5-66-gbb91cd76`), which includes #637
+  (9feda5b6, MCP lists core tools by default) and #594 (Homebrew formula and signed APT
+  repository).
+- **Deployed 16:53:57 UTC** from a `git archive` export with the UI, after main CI passed on
+  that commit. An earlier try at 9feda5b6 was skipped because its main CI run was cancelled
+  when #594 landed on top.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live UI entry matched this build.
+- **Public safety.** Clean on both sites.
+- **MCP tools.** A bare MCP `tools/list` at `https://demo.ahto.dev/api/mcp` returns 10 tools
+  in 6022 bytes: describe_tools, function_call, source_find_files, source_get_blame,
+  source_get_file, source_list_authors, source_list_history, source_list_repositories,
+  source_run_query, source_search. A bare `/mcp` on the demo is a 404 page, because Caddy
+  proxies only `/api/*` to ahto.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built

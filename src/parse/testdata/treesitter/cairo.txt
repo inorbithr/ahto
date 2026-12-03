@@ -5,7 +5,7 @@ sym 3 field y in=Point sig=-
 sym 4 interface Shape in=- exported sig=-
 sym 5 interface_method area in=Shape exported sig=(self: @T) -> u32
 sym 6 type PointShape in=- sig=-
-sym 7 method area in=PointShape sig=(self: @Point) -> u32
+sym 7 method area in=PointShape exported sig=(self: @Point) -> u32
 sym 8 function helper in=- sig=(v: u32) -> u32 lines=18..19 doc=helper doubles.
 sym 9 type counter in=- sig=-
 sym 10 struct Storage in=- sig=-

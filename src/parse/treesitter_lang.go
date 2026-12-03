@@ -158,21 +158,24 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		}
 		c2 := c
 		c2.container, c2.class, c2.iface = t.text(name), true, false
+		c2.traitImpl = n.f("trait") != nil
 		return c2, true
+	case "mod_item":
+		return t.rustMod(n, c, false), true
 	case "trait_item":
-		idx := t.sym("interface", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
+		idx := t.sym("interface", n.f("name"), n, "", t.rustExported(n, c), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), true), true
 	case "struct_item", "union_item":
-		idx := t.sym("struct", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
+		idx := t.sym("struct", n.f("name"), n, "", t.rustExported(n, c), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), false), true
 	case "enum_item":
-		idx := t.sym("type", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
+		idx := t.sym("type", n.f("name"), n, "", t.rustExported(n, c), nil, nil, n.f("body"))
 		return enter(c, idx, false), true
 	case "type_item":
 		if c.fn >= 0 {
 			return c, true
 		}
-		idx := t.sym("type", n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("type"))
+		idx := t.sym("type", n.f("name"), n, memberContainer(c), t.rustExported(n, c), nil, nil, n.f("type"))
 		return enter(c, idx, false), true
 	case "const_item", "static_item":
 		if c.fn >= 0 {
@@ -182,15 +185,19 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if n.kind == "static_item" {
 			kind = "variable"
 		}
-		idx := t.sym(kind, n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("value"))
+		idx := t.sym(kind, n.f("name"), n, memberContainer(c), t.rustExported(n, c), nil, nil, n.f("value"))
 		return enter(c, idx, false), true
 	case "field_declaration":
 		if c.class {
-			t.sym("field", n.f("name"), n, c.container, t.rustPub(n), nil, nil, n.f("type"))
+			t.sym("field", n.f("name"), n, c.container, t.rustExported(n, c), nil, nil, n.f("type"))
 		}
 		return c, true
 	case "use_declaration":
+		first := len(t.res.Imports)
 		t.rustUse(n.f("argument"), "")
+		if t.rustPub(n) {
+			t.pubUse = append(t.pubUse, t.res.Imports[first:]...)
+		}
 		return c, false
 	case "extern_crate_declaration":
 		name := t.text(n.f("name"))
@@ -250,7 +257,7 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	case c.class || c.iface:
 		kind = "method"
 	}
-	exported := t.rustPub(n) || c.iface
+	exported := t.rustExported(n, c)
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
 	return inFn(c, idx)
 }
@@ -1118,6 +1125,88 @@ func javaVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 func (t *tsx) rustPub(n *tsn) bool {
 	k := n.kid("visibility_modifier")
 	return k != nil && strings.TrimSpace(t.text(k)) == "pub"
+}
+
+// rustExported says whether the item n, in the context c, is part of the crate's public
+// surface: nothing in a module that is not plain pub is, and otherwise the item is when it
+// is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
+// of their own and are public when the trait and the type are).
+func (t *tsx) rustExported(n *tsn, c tctx) bool {
+	if c.hidden {
+		// A pub item of a private module is still exported when a pub use re-exports it;
+		// rustReexport decides once the whole file is read.
+		if t.rustPub(n) || c.iface || c.traitImpl {
+			t.hiddenPub = append(t.hiddenPub, hiddenItem{start: n.start, mod: c.mod, container: c.container, name: t.text(n.f("name"))})
+		}
+		return false
+	}
+	return t.rustPub(n) || c.iface || c.traitImpl
+}
+
+// hiddenItem is an item that would be exported but for the private module it is in.
+type hiddenItem struct {
+	start     int32
+	mod       string // the innermost module it is in
+	container string // the type it is a member of, else empty
+	name      string
+}
+
+// rustReexport marks the items of a private module that a plain pub use of the same file
+// re-exports: pub use imp::Foo, pub use imp::{A, B} and pub use imp::* name the module's
+// last segment and the item. A member (a method or field) follows its type. pub(crate) use
+// does not count, and a use of a module in another file is not seen.
+func (t *tsx) rustReexport() {
+	if len(t.hiddenPub) == 0 || len(t.pubUse) == 0 {
+		return
+	}
+	type key struct{ mod, name string }
+	names, globs := map[key]bool{}, map[string]bool{}
+	for _, u := range t.pubUse {
+		if u.Name == "*" {
+			globs[lastSegment(u.Path, "::")] = true
+			continue
+		}
+		i := strings.LastIndex(u.Path, "::")
+		if i < 0 {
+			continue
+		}
+		names[key{lastSegment(u.Path[:i], "::"), u.Path[i+2:]}] = true
+	}
+	types := map[key]bool{}
+	mark := func(h hiddenItem) {
+		for i := range t.res.Symbols {
+			if s := &t.res.Symbols[i]; s.StartByte == h.start && s.Name == h.name {
+				s.Exported = true
+			}
+		}
+	}
+	for _, h := range t.hiddenPub {
+		if h.container == "" && (names[key{h.mod, h.name}] || globs[h.mod]) {
+			types[key{h.mod, h.name}] = true
+			mark(h)
+		}
+	}
+	for _, h := range t.hiddenPub {
+		if h.container != "" && types[key{h.mod, h.container}] {
+			mark(h)
+		}
+	}
+}
+
+// rustMod is the context inside the module n, which is also a symbol when asSym (Cairo
+// lists modules, Rust does not). A module that is not plain pub, or sits in one, hides
+// everything in it.
+func (t *tsx) rustMod(n *tsn, c tctx, asSym bool) tctx {
+	if c.fn >= 0 {
+		return c
+	}
+	if asSym {
+		idx := t.sym("type", n.f("name"), n, "", t.rustExported(n, c), nil, nil, n.f("body"))
+		c = enter(c, idx, false)
+	}
+	c.hidden = c.hidden || !t.rustPub(n)
+	c.mod = t.text(n.f("name"))
+	return c
 }
 
 func (t *tsx) phpPrivate(n *tsn) bool {

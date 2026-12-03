@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,9 +32,9 @@ func TestBundleKeysOrder(t *testing.T) {
 	e2, e2s := bundleTestKey(t)
 	c1, c1s := bundleTestKey(t)
 	t.Setenv(envBundleKeys, e1s+", "+e2s)
-	old := trustedBundleKeys
-	trustedBundleKeys = []string{c1s}
-	t.Cleanup(func() { trustedBundleKeys = old })
+	old := publisherKey
+	publisherKey = c1s
+	t.Cleanup(func() { publisherKey = old })
 
 	got, err := bundleKeys([]string{f1s})
 	if err != nil {
@@ -50,11 +51,29 @@ func TestBundleKeysOrder(t *testing.T) {
 	}
 }
 
+// A key compiled in with -ldflags -X makes a plain `ahto bundle fetch` work with no argument,
+// and a malformed one is refused rather than ignored.
+func TestBundleKeysFromTheBuild(t *testing.T) {
+	t.Setenv(envBundleKeys, "")
+	old := publisherKey
+	t.Cleanup(func() { publisherKey = old })
+	pub, s := bundleTestKey(t)
+	publisherKey = s
+	got, err := bundleKeys(nil)
+	if err != nil || len(got) != 1 || !got[0].Equal(pub) {
+		t.Fatalf("keys = %v, err = %v", got, err)
+	}
+	publisherKey = "ed25519:!!!"
+	if _, err := bundleKeys(nil); err == nil {
+		t.Error("a malformed compiled-in key was accepted")
+	}
+}
+
 func TestBundleKeysRefusals(t *testing.T) {
 	t.Setenv(envBundleKeys, "")
-	old := trustedBundleKeys
-	trustedBundleKeys = nil
-	t.Cleanup(func() { trustedBundleKeys = old })
+	old := publisherKey
+	publisherKey = ""
+	t.Cleanup(func() { publisherKey = old })
 
 	if _, err := bundleKeys([]string{"not-a-key"}); err == nil {
 		t.Error("a malformed key was accepted")
@@ -186,5 +205,55 @@ func TestPublishSettings(t *testing.T) {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err, name)
 		}
+	}
+}
+
+// `ahto bundle upload-apt` uses the same temporary credentials as publish, keeps pool files
+// that are already there, and puts InRelease last.
+func TestBundleUploadAPT(t *testing.T) {
+	bucket := objstoretest.New(t)
+	bucket.RequireToken("sess-tok")
+	srv := httptest.NewServer(bucket)
+	defer srv.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := objstoretest.Creds()
+		_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{"accessKeyId":"` + c.AccessKeyID +
+			`","secretAccessKey":"` + c.SecretAccessKey + `","sessionToken":"sess-tok"}}`))
+	}))
+	defer api.Close()
+	publishAPIBase = api.URL
+	defer func() { publishAPIBase = "" }()
+	repo := t.TempDir()
+	for name, body := range map[string]string{
+		"pool/main/a/ahto/ahto_1_amd64.deb": "deb", "dists/stable/Release": "rel",
+		"dists/stable/InRelease": "signed", "ahto.gpg": "key",
+	} {
+		p := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(envPublishEndpoint, srv.URL)
+	t.Setenv(envPublishBucket, objstoretest.Bucket)
+	t.Setenv(envPublishAPIToken, "cf-token")
+	t.Setenv(envPublishAccountID, "acct")
+	t.Setenv(envPublishParentKey, "parent")
+	out, err := runCLI(t, "", "bundle", "upload-apt", "--dir", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(out), "uploaded apt/dists/stable/InRelease") {
+		t.Errorf("InRelease is not last:\n%s", out)
+	}
+	for _, k := range []string{"apt/pool/main/a/ahto/ahto_1_amd64.deb", "apt/dists/stable/Release", "apt/ahto.gpg", "apt/dists/stable/InRelease"} {
+		if _, ok := bucket.Obj(k); !ok {
+			t.Errorf("%s was not uploaded", k)
+		}
+	}
+	if out, err = runCLI(t, "", "bundle", "upload-apt", "--dir", repo); err != nil || !strings.Contains(out, "kept apt/pool/main/a/ahto/ahto_1_amd64.deb") {
+		t.Errorf("a rerun replaced the pool file: %v\n%s", err, out)
 	}
 }
