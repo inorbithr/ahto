@@ -3584,6 +3584,5 @@ proto3 enum is wire compatible (an old client reads an unknown number), and the 
 fact about the lease, so it belongs in `lease_state`, where the UI and `WatchStatus` already
 look. Built: `Service.AuthorityStatus` returns `NOT_VOTER` from `Lease.Voter()`; `ahto p2p
 status` prints a line naming `authority.voters` for that state. Tests:
-`TestAuthorityStatus` (non-voter case), `TestP2PStatusNotVoter`. `mise run proto` regenerated
-`sdk/go` and the descriptor. The python, rust and ts SDKs come from `proto:sdk` (needs the
-Buf Schema Registry) and were not regenerated. The UI has no label for the value yet.
+`TestAuthorityStatus` (non-voter case), `TestP2PStatusNotVoter`. `mise run proto` and `mise run proto:sdk` regenerated
+`sdk/go`, the descriptor and the python, rust and ts SDKs. The UI has no label for the value yet.
