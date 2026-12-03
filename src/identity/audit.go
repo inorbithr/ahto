@@ -322,6 +322,11 @@ func audited(e p2p.EntryV2) (action, target string) {
 		return "quorum.sign", hex.EncodeToString(f0)
 	case p2p.KindQuorumCancel:
 		return "quorum.cancel", hex.EncodeToString(f0)
+	case p2p.KindRekey:
+		h := sha256.Sum256(e.Raw)
+		return "ca.rekey", hex.EncodeToString(h[:])
+	case p2p.KindRekeyProof:
+		return "ca.rekey_proof", hex.EncodeToString(f0)
 	}
 	return "unknown", ""
 }

@@ -4,7 +4,7 @@ sym 2 field amount in=Add exported sig=-
 sym 3 struct Point in=- exported sig=-
 sym 4 field x in=Point exported sig=-
 sym 5 field y in=Point exported sig=-
-sym 6 type Counter in=- exported sig=- doc=A counter.
+sym 6 type Counter in=- exported sig=- lines=10..11 doc=A counter.
 sym 7 field value in=Counter exported sig=-
 sym 8 method init in=Counter exported sig=()
 sym 9 method receive in=Counter exported sig=(msg: Add)

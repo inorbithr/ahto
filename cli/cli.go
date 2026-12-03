@@ -25,6 +25,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // EnvPrefix starts every environment variable ahto reads.
@@ -244,6 +245,7 @@ func Flags(o Options) []ucli.Flag {
 		&ucli.StringSliceFlag{Name: "config", Aliases: []string{"c"}, Usage: "a YAML file, or a directory of base.yaml and <environment>.yaml; repeat to layer (or " + p + "CONFIG)"},
 		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
 		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
+		&ucli.StringFlag{Name: "progress", Sources: ucli.EnvVars(p + "PROGRESS"), Usage: "how progress shows on stderr: auto (live on a terminal, lines elsewhere), plain, or json (one event per line)"},
 		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
 		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, heap, mutex and more) to this directory; add \",report\" for a table of spans and \",trace\" for an execution trace, or give \"report\" alone"},
 		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve Go's pprof on this loopback address, for example 127.0.0.1:6060"},
@@ -272,10 +274,14 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
 		}
 		base := *b.Base()
-		// Logs go through the status writer, so a live progress line (crawl) is cleared
+		// Logs go through the renderer, so a live progress line (crawl) is cleared
 		// before a log line and drawn again after it.
-		if _, ok := cmd.Root().ErrWriter.(*statusWriter); !ok {
-			cmd.Root().ErrWriter = newStatusWriter(cmd.Root().ErrWriter)
+		if _, ok := cmd.Root().ErrWriter.(*ui.Renderer); !ok {
+			mode, err := ui.ParseMode(cmd.String("progress"))
+			if err != nil {
+				return ctx, err
+			}
+			cmd.Root().ErrWriter = ui.New(cmd.Root().ErrWriter, ui.Options{Mode: mode})
 		}
 		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
 			return ctx, err

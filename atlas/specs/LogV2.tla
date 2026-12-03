@@ -22,7 +22,11 @@
 (*     proposer (identity.SetGuardians) and the guardian signing           *)
 (*     (Quorum.Signable). A set from before the rule may sit in the log;   *)
 (*     the log warns on load. A new set clears the rehearsal.              *)
-(*   - Genesis (snapshot.go:663) fixes the CA. No entry kind changes it.   *)
+(*   - Genesis (snapshot.go) names the first CA. A guardian-quorum rekey   *)
+(*     entry (KindRekey, quorum.go: startRekey, stepRekey) replaces it:    *)
+(*     the old CA and every delegate are admins no more from the entry on, *)
+(*     and the new key is the CA. A key the log has had as CA is never     *)
+(*     named again. GuardianQuorum.tla models the request and its cancel.  *)
 (*                                                                         *)
 (* GuardianQuorum.tla models the quorum protocol (open, sign, cancel,      *)
 (* epochs, locks); this spec does not repeat it. It models what that spec  *)
@@ -46,19 +50,25 @@ EXTENDS Naturals, Sequences, FiniteSets, Common
 CONSTANTS
     Nodes,      \* nodes, each with its own copy of the log
     Delegates,  \* keys the CA may delegate to
-    CA,         \* the CA key, fixed by the genesis
+    CA,         \* the first CA key, named by the genesis
+    Spares,     \* keys a rekey may name as the new CA
+    Fence,      \* TRUE: a rekey takes the old CA and every delegate off (the code)
     MaxLen,     \* the longest log, genesis included
     MaxT,       \* entry times are 1..MaxT
     MaxN        \* the most guardians in a set
 
-ASSUME CA \notin Delegates /\ MaxLen \in Nat \ {0} /\ MaxT \in Nat \ {0} /\ MaxN \in Nat \ {0}
+ASSUME CA \notin Delegates /\ Spares \cap (Delegates \cup {CA}) = {} /\ Fence \in BOOLEAN /\ MaxLen \in Nat \ {0} /\ MaxT \in Nat \ {0} /\ MaxN \in Nat \ {0}
 
-Keys == Delegates \cup {CA}
+Keys == Delegates \cup {CA} \cup Spares
+
+\* The signer a rekey entry carries: the guardians, not an admin key.
+GuardianSigner == "guardians"
 
 Entries ==
     {[act |-> a, subj |-> s, by |-> b, t |-> t] :
         a \in {"delegate", "undelegate"}, s \in Delegates, b \in Keys, t \in 1..MaxT}
     \cup {[act |-> "other", subj |-> CA, by |-> b, t |-> t] : b \in Keys, t \in 1..MaxT}
+    \cup {[act |-> "rekey", subj |-> s, by |-> GuardianSigner, t |-> t] : s \in Spares, t \in 1..MaxT}
 
 Genesis == [act |-> "genesis", subj |-> CA, by |-> CA, t |-> 1]
 
@@ -68,12 +78,15 @@ VARIABLES
     gn, gk,     \* the guardian set in the log: n guardians, threshold k
     rehearsed,  \* a rehearsal passed under the current set
     rehSet,     \* the set the last rehearsal passed under
-    compromised,\* the CA key is compromised
+    leaked,\* the CA key has leaked
+    ca,         \* ca[n]: the CA key in node n's log
+    cah,        \* cah[n]: every key node n's log has had as CA
+    quorum,     \* the guardian quorum has signed a rekey to this key, or "none"
     quiet,      \* a fork was classified as a bad entry
     weak,       \* honest guardians completed a change to a set RecoverableSet refuses
     misclass    \* a differing entry was classified against its signer's status at its index
 
-vars == <<log, fl, gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+vars == <<log, fl, gn, gk, rehearsed, rehSet, leaked, ca, cah, quorum, quiet, weak, misclass>>
 
 -----------------------------------------------------------------------------
 (* state.adminAt, setAdmin, apply *)
@@ -87,15 +100,43 @@ SetAdmin(f, k, i, on) ==
 
 LastT(l) == l[Len(l)].t
 
-\* The checks apply makes of an entry e at index i, after the genesis.
-Ok(l, f, e, i) ==
-    /\ e.t >= LastT(l)
-    /\ AdminAt(f, e.by, i)
-    /\ e.act \in {"delegate", "undelegate"} => e.by = CA
+\* The CA at index i of l: the key the last rekey before i named, else the genesis CA.
+CAAt(l, i) ==
+    LET js == {j \in 1..(i - 1) : l[j].act = "rekey"} IN
+    IF js = {} THEN CA ELSE l[CHOOSE j \in js : \A m \in js : m <= j].subj
+
+\* Key k was delegated at index i of l: DelegatedAt, where a rekey also ends every delegation.
+DelegatedV2(l, k, i) ==
+    \E j \in 1..(i - 1) :
+        /\ l[j].act = "delegate" /\ l[j].subj = k
+        /\ \A m \in (j + 1)..(i - 1) :
+              ~((l[m].act = "undelegate" /\ l[m].subj = k) \/ l[m].act = "rekey")
+
+\* Key k signs as an admin at index i of l, by the entries alone.
+AdminByLog(l, k, i) == k = CAAt(l, i) \/ DelegatedV2(l, k, i)
+
+\* A rekey is the guardians', not an admin's: it needs the quorum on that key, and a key the
+\* log never had as CA (stepRekey, startRekey). It may take the slot past MaxLen: the bound
+\* is the model's, and a leaked CA must always find room for its replacement.
+RekeyOk(n, s) ==
+    /\ quorum = s /\ s \in Spares /\ s \notin cah[n]
+    /\ Len(log[n]) <= MaxLen
+
+\* The checks apply makes of an entry e at index i of node n's log, after the genesis.
+Ok(n, e, i) ==
+    /\ e.t >= LastT(log[n])
+    /\ IF e.act = "rekey"
+          THEN RekeyOk(n, e.subj)
+          ELSE /\ AdminAt(fl[n], e.by, i)
+               /\ e.act \in {"delegate", "undelegate"} => e.by = ca[n]
+
+\* Every key off at index i: the fence of stepRekey.
+AllOff(f, i) == [k \in Keys |-> IF Len(f[k]) % 2 = 1 THEN Append(f[k], i) ELSE f[k]]
 
 \* The flips e leaves.
 Effect(f, e, i) ==
-    IF e.act = "delegate" THEN SetAdmin(f, e.subj, i, TRUE)
+    IF e.act = "rekey" THEN SetAdmin(IF Fence THEN AllOff(f, i) ELSE f, e.subj, i, TRUE)
+    ELSE IF e.act = "delegate" THEN SetAdmin(f, e.subj, i, TRUE)
     ELSE IF e.act = "undelegate" THEN SetAdmin(f, e.subj, i, FALSE)
     ELSE f
 
@@ -107,7 +148,8 @@ Init ==
     \* the set may already be one the rule refuses: a log from before it, or the genesis
     /\ gn \in 1..MaxN /\ gk \in 1..MaxN /\ 2 * gk > gn /\ gk <= gn
     /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
-    /\ compromised = FALSE /\ quiet = FALSE /\ weak = FALSE /\ misclass = FALSE
+    /\ ca = [n \in Nodes |-> CA] /\ cah = [n \in Nodes |-> {CA}] /\ quorum = "none"
+    /\ leaked = FALSE /\ quiet = FALSE /\ weak = FALSE /\ misclass = FALSE
 
 -----------------------------------------------------------------------------
 (* Actions *)
@@ -115,11 +157,30 @@ Init ==
 \* An admin signs e into node n's log (the admin tools call Log.Add, which runs apply).
 Sign(n, e) ==
     LET i == Len(log[n]) + 1 IN
-    /\ i <= MaxLen
-    /\ Ok(log[n], fl[n], e, i)
+    /\ i <= MaxLen /\ e.act # "rekey"
+    /\ Ok(n, e, i)
     /\ log' = [log EXCEPT ![n] = Append(@, e)]
     /\ fl' = [fl EXCEPT ![n] = Effect(@, e, i)]
-    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, leaked, ca, cah, quorum, quiet, weak, misclass>>
+
+\* The guardians sign a rekey to key s (GuardianQuorum.tla: open, sign to the threshold).
+Quorum(s) ==
+    /\ quorum = "none" /\ s \in Spares
+    /\ quorum' = s
+    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, leaked, ca, cah, quiet, weak, misclass>>
+
+\* The rekey entry lands in node n's log (stepRekey): with the fence, the old CA and every
+\* delegate are off from this index on; the new key is the CA.
+Rekey(n, newCA) ==
+    LET i == Len(log[n]) + 1
+        e == [act |-> "rekey", subj |-> newCA, by |-> GuardianSigner, t |-> LastT(log[n])]
+    IN
+    /\ RekeyOk(n, newCA)
+    /\ log' = [log EXCEPT ![n] = Append(@, e)]
+    /\ fl' = [fl EXCEPT ![n] = Effect(@, e, i)]
+    /\ ca' = [ca EXCEPT ![n] = newCA]
+    /\ cah' = [cah EXCEPT ![n] = @ \cup {newCA}]
+    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, leaked, quorum, quiet, weak, misclass>>
 
 \* LogV2.append of the entry node a holds at index i, offered to node b.
 Offer(a, b, i) ==
@@ -136,18 +197,24 @@ Offer(a, b, i) ==
           /\ i <= h /\ log[b][i] # e
           \* same: the entry chains on the entry b holds before it (the code compares Prev)
           /\ LET same == IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
-                 fork == AdminAt(fl[b], e.by, i)
+                 \* the guardians are no admin: a rekey entry that differs is bad, never a fork
+                 \* (the code classifies by admins only)
+                 fork == e.by \in Keys /\ AdminAt(fl[b], e.by, i)
+                 isAdminA == AdminByLog(log[a], e.by, i)
+                 isAdminB == AdminByLog(log[b], e.by, i)
              IN
-             /\ quiet' = (quiet \/ (same /\ ~fork /\ (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
-             /\ misclass' = (misclass \/ (same /\ fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
-          /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
+             /\ quiet' = (quiet \/ (same /\ ~fork /\ isAdminA))
+             /\ misclass' = (misclass \/ (same /\ fork # isAdminB))
+          /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, leaked, ca, cah, quorum, weak>>
        \/ \* the next index: it must chain on the head and pass apply
-          /\ i = h + 1 /\ i <= MaxLen
+          /\ i = h + 1 /\ (i <= MaxLen \/ e.act = "rekey")
           /\ IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
-          /\ Ok(log[b], fl[b], e, i)
+          /\ Ok(b, e, i)
           /\ log' = [log EXCEPT ![b] = Append(@, e)]
           /\ fl' = [fl EXCEPT ![b] = Effect(@, e, i)]
-          /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+          /\ ca' = [ca EXCEPT ![b] = IF e.act = "rekey" THEN e.subj ELSE @]
+          /\ cah' = [cah EXCEPT ![b] = IF e.act = "rekey" THEN @ \cup {e.subj} ELSE @]
+          /\ UNCHANGED <<gn, gk, rehearsed, rehSet, leaked, quorum, quiet, weak, misclass>>
 
 \* A guardian set enters the log when old guardians sign a request for it. The log takes any
 \* CheckGuardians set (0 < k <= n, k above half of n), a weak one included, so an old log
@@ -162,24 +229,26 @@ SetGuardians(n, k) ==
     /\ gn' = n /\ gk' = k
     /\ rehearsed' = FALSE
     /\ weak' = (weak \/ ~Recoverable(n, k))
-    /\ UNCHANGED <<log, fl, rehSet, compromised, quiet, misclass>>
+    /\ UNCHANGED <<log, fl, rehSet, leaked, ca, cah, quorum, quiet, misclass>>
 
 \* A rehearsal passes under the current set.
 Rehearse ==
     /\ ~rehearsed
     /\ rehearsed' = TRUE /\ rehSet' = <<gn, gk>>
-    /\ UNCHANGED <<log, fl, gn, gk, compromised, quiet, weak, misclass>>
+    /\ UNCHANGED <<log, fl, gn, gk, leaked, ca, cah, quorum, quiet, weak, misclass>>
 
 \* The CA's key leaks.
 Compromise ==
-    /\ ~compromised
-    /\ compromised' = TRUE
-    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, quiet, weak, misclass>>
+    /\ ~leaked
+    /\ leaked' = TRUE
+    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, ca, cah, quorum, quiet, weak, misclass>>
 
 Next ==
     \/ \E n \in Nodes, e \in Entries : Sign(n, e)
     \/ \E a, b \in Nodes, i \in 1..MaxLen : Offer(a, b, i)
     \/ \E n \in 1..MaxN, k \in 1..MaxN : SetGuardians(n, k)
+    \/ \E s \in Spares : Quorum(s)
+    \/ \E n \in Nodes, s \in Spares : Rekey(n, s)
     \/ Rehearse \/ Compromise
 
 Spec == Init /\ [][Next]_vars
@@ -188,9 +257,10 @@ Spec == Init /\ [][Next]_vars
 (* What the code keeps *)
 
 TypeOK ==
-    /\ \A n \in Nodes : log[n] \in Seq(Entries \cup {Genesis}) /\ Len(log[n]) <= MaxLen
-    /\ {rehearsed, compromised, quiet, weak, misclass} \subseteq BOOLEAN
+    /\ \A n \in Nodes : log[n] \in Seq(Entries \cup {Genesis}) /\ Len(log[n]) <= MaxLen + 1
+    /\ {rehearsed, leaked, quiet, weak, misclass} \subseteq BOOLEAN
     /\ gn \in 1..MaxN /\ gk \in 1..MaxN
+    /\ quorum \in Spares \cup {"none"}
 
 \* Every entry is signed by the CA, or by a key the CA delegated in the entries before it
 \* and has not taken back. Stated on the entries, not on the flips, so the flip rule is
@@ -198,18 +268,44 @@ TypeOK ==
 SignedByAdmin ==
     \A n \in Nodes : \A i \in 2..Len(log[n]) :
         LET e == log[n][i] IN
-        e.by = CA \/ DelegatedAt(log[n], e.by, i)
+        e.act = "rekey" \/ AdminByLog(log[n], e.by, i)
 
 \* Only the CA delegates or takes a delegation back, and never of its own key.
 OnlyCADelegates ==
     \A n \in Nodes : \A i \in 2..Len(log[n]) :
-        log[n][i].act \in {"delegate", "undelegate"} => log[n][i].by = CA /\ log[n][i].subj # CA
+        log[n][i].act \in {"delegate", "undelegate"} =>
+            log[n][i].by = CAAt(log[n], i) /\ log[n][i].subj \notin cah[n]
 
 \* The flip list reads the same as the entries: key k is an admin after the last entry
 \* exactly when the CA is k, or the entries delegated it last.
 AdminTimelineMatches ==
     \A n \in Nodes : \A k \in Keys :
-        AdminAt(fl[n], k, Len(log[n]) + 1) = (k = CA \/ DelegatedAt(log[n], k, Len(log[n]) + 1))
+        AdminAt(fl[n], k, Len(log[n]) + 1) = AdminByLog(log[n], k, Len(log[n]) + 1)
+
+\* ca[n] and cah[n] read the same as the entries.
+CAMatchesLog ==
+    \A n \in Nodes :
+        /\ ca[n] = CAAt(log[n], Len(log[n]) + 1)
+        /\ cah[n] = {CA} \cup {log[n][j].subj : j \in {i \in 2..Len(log[n]) : log[n][i].act = "rekey"}}
+
+\* A rekey entry is in a log only after the guardian quorum signed it, and the quorum names
+\* one key: every rekey entry in a log names that key.
+RekeyNeedsQuorum ==
+    \A n \in Nodes : \A i \in 2..Len(log[n]) :
+        log[n][i].act = "rekey" => quorum = log[n][i].subj
+
+\* No two nodes replace the CA with different keys: the logs that take a rekey agree on it.
+RekeyConverges ==
+    \A n, m \in Nodes : \A i \in 2..Len(log[n]) : \A j \in 2..Len(log[m]) :
+        (log[n][i].act = "rekey" /\ log[m][j].act = "rekey") => log[n][i].subj = log[m][j].subj
+
+\* From a rekey entry on, neither the old CA nor a delegate it had signs: no entry after a
+\* rekey is signed by the key the rekey replaced, or by a delegate not delegated since.
+OldCAFenced ==
+    \A n \in Nodes : \A j \in 2..Len(log[n]) : log[n][j].act = "rekey" =>
+        \A i \in (j + 1)..Len(log[n]) :
+            /\ log[n][i].by # CAAt(log[n], j)
+            /\ log[n][i].by \in Delegates => DelegatedV2(log[n], log[n][i].by, i)
 
 \* Entry times never go back.
 TimeMonotonic ==
@@ -228,7 +324,7 @@ ClassifiedByIndex == ~misclass
 NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 
 \* No weak set is completed by honest signers: every set a change installs survives one lost
-\* and one compromised guardian (RecoveryReady: k < n, 2k - n > 1). The set the log starts
+\* and one leaked guardian (RecoveryReady: k < n, 2k - n > 1). The set the log starts
 \* with may be weak; it stays so until a recoverable one replaces it.
 NewSetRecoverable == ~weak
 
@@ -242,8 +338,13 @@ NewSetRecoverable == ~weak
 \* (MembershipLog.forkclass, MembershipLog.nowalk).
 ForkAlwaysIncident == ~quiet
 
-\* A compromised CA is replaced in the log. No kind sets the CA after the genesis
-\* (snapshot.go:673): the model has no CA replacement, which this window records.
+\* A leaked CA is replaced once the guardians agree: while a quorum names a key and no log
+\* holds the rekey yet, the rekey can land in a log with room, so a leak always has a way
+\* out. This was a window until the rekey kind (RFC 0014, issue 441): no entry kind then
+\* set the CA after the genesis.
 CompromisedCAReplaced ==
-    compromised => \A n \in Nodes : log[n][1].subj # CA
+    leaked =>
+        \/ \E n \in Nodes : ca[n] # CA
+        \/ quorum = "none"
+        \/ \E n \in Nodes : RekeyOk(n, quorum)
 =============================================================================
