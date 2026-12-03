@@ -540,7 +540,6 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `winget validate`/install of the manifest, the submission to winget-pkgs, and any signing.
 - **Left for the owner.** A code-signing certificate (an OV or EV certificate or a cloud
   signing service) and, for winget, a token for a fork of microsoft/winget-pkgs.
-||||||| f5cd0969
 
 ## Follow-up: macOS link strips unused C code (2026-12-03, issue #578)
 
