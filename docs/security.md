@@ -50,6 +50,45 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 
+## Recording why a finding does not apply
+
+A repository can commit `.ahto/security.vex.yaml` with justified records. A finding that has a
+valid record is left out of the grade, the same way a `dangerous_call` is, but it stays listed,
+with its status, justification and evidence, and the posture counts it ("1 not affected (with
+evidence), listed, not graded").
+
+```yaml
+records:
+  - advisory: GHSA-mqr9-hjr8-2m9w        # matched against a finding's id, CVE, aliases and folded ids
+    package: github.com/libp2p/go-libp2p-kad-dht   # optional: only this package
+    status: not_affected                 # or accepted
+    justification: vulnerable_code_not_in_execute_path
+    evidence: where the code does not reach the flaw, with file and lines
+    author: ahto maintainers
+    date: 2026-12-03
+```
+
+- `not_affected` needs one of the CISA VEX justifications: `component_not_present`,
+  `vulnerable_code_not_present`, `vulnerable_code_not_in_execute_path`,
+  `vulnerable_code_cannot_be_controlled_by_adversary`, `inline_mitigations_already_exist`.
+  `accepted` takes free text (a risk taken on purpose).
+- Every record needs `advisory`, `status`, `justification`, `evidence`, `author` and a
+  `YYYY-MM-DD` `date`. Unknown keys are refused.
+- The file is read at the commit asked about (`--at`). An invalid file is refused whole: every
+  fault is named as `file:line`, nothing from it applies, and the posture says so.
+- A record that matches no finding at that commit is a warning (`file:line: id matches no
+  finding at this commit`), not an error.
+- A record changes the grade only. A package's worst severity and the posture's `max_severity` still count a finding the grade leaves out, as the finding is listed.
+- If both a `.yaml` and a `.yml` file exist, both are refused, naming each; keep one.
+- A file over 1 MiB or with more than 10,000 records is refused.
+- When a fix appears, an `accepted` record lapses: the finding is graded again and marked
+  `lapsed`. A `not_affected` record stays, because a fix does not change that the code is not
+  reachable; the fix remains visible as `fixed` and in the fixable count.
+
+`posture` (and the `GetPosture` RPC and `security_get_posture` MCP tool) carry a `vex` summary
+(source, counts, error, warnings); each finding carries a `vex` field (status, justification,
+evidence, author, date, source, lapsed).
+
 ## Checking files before they are published
 
 `ahto security scan` runs the same secret rules over files on this machine, with no lake,
