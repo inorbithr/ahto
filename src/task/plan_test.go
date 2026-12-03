@@ -216,11 +216,15 @@ func TestPlanReads(t *testing.T) {
 		{RootId: root, HoursPerDay: 25},
 		{RootId: root, HoursPerDay: -1},
 		{RootId: root, StartOn: "12/01/2026"},
-		{RootId: root, PageSize: 1001},
+		{RootId: root, PageSize: -1},
 	} {
 		if _, err := st.PlanTasks(ctx, req); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("PlanTasks(%v) = %v, want InvalidArgument", req, err)
 		}
+	}
+	// An oversized page is the largest one (AIP-158), not an error.
+	if _, err := st.PlanTasks(ctx, &taskv1.PlanTasksRequest{RootId: root, PageSize: 1001}); err != nil {
+		t.Errorf("PlanTasks(page_size 1001): %v", err)
 	}
 	if _, err := st.GetChain(ctx, &taskv1.GetChainRequest{RootId: "missing"}); status.Code(err) != codes.NotFound {
 		t.Errorf("chain of a missing root: %v", err)

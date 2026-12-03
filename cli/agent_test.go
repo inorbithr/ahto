@@ -126,6 +126,7 @@ func TestAgentRun(t *testing.T) {
 		"provider without on":  {"--provider", "firecracker", repo, "x"},
 		"commit without on":    {"--commit", head, repo, "x"},
 		"egress without on":    {"--egress-host", "proxy.golang.org", repo, "x"},
+		"edit-path without on": {"--edit-path", "a.txt", repo, "x"},
 		"patch without on":     {"--patch", patchFile, repo, "x"},
 		"apply on a URL":       {"--on", "linux", "--commit", head, "--apply", "https://example.com/acme/app.git", "x"},
 		"URL without on":       {"https://example.com/acme/app.git", "x"},
@@ -139,6 +140,50 @@ func TestAgentRun(t *testing.T) {
 	}
 	if len(f.reqs) != 2 {
 		t.Errorf("a refused command reached the gateway: %d requests", len(f.reqs))
+	}
+}
+
+// --edit-path goes to the peer, and --apply stages a diff only if every path it changes
+// is declared; a refused diff stages nothing.
+func TestAgentRunEditPath(t *testing.T) {
+	repo := gittest.Init(t)
+	gittest.Git(t, repo, "remote", "add", "origin", "https://example.com/acme/app.git")
+	head := gittest.Commit(t, repo, "a.txt", "one\n", "first")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff := gittest.Git(t, repo, "diff") + "\n"
+	gittest.Git(t, repo, "checkout", "--", "a.txt")
+	f := &fakeAgents{base: head, diff: diff}
+	addr := serveAgents(t, f)
+	run := func(paths ...string) error {
+		args := []string{"agent", "run", "claude", "--on", "linux", "--gateway", addr, "--apply"}
+		for _, p := range paths {
+			args = append(args, "--edit-path", p)
+		}
+		_, err := runCLI(t, "", append(args, repo, "change it")...)
+		return err
+	}
+	if err := run("b.txt"); err == nil || !strings.Contains(err.Error(), "outside the declared edit paths") || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("a diff outside the edit paths: %v", err)
+	}
+	if got := gittest.Git(t, repo, "diff", "--cached", "--name-only"); got != "" {
+		t.Errorf("a refused diff staged %q", got)
+	}
+	if err := run("../x"); err == nil {
+		t.Error("an escaping --edit-path was taken")
+	}
+	if len(f.reqs) != 1 {
+		t.Errorf("an escaping --edit-path reached the gateway: %d requests", len(f.reqs))
+	}
+	if err := run("b.txt", "a.txt/"); err != nil {
+		t.Fatalf("a diff inside the edit paths: %v", err)
+	}
+	if got := f.reqs[len(f.reqs)-1].GetEditPaths(); strings.Join(got, ",") != "b.txt,a.txt/" {
+		t.Errorf("edit paths sent: %v", got)
+	}
+	if got := gittest.Git(t, repo, "diff", "--cached", "--name-only"); got != "a.txt" {
+		t.Errorf("--apply staged %q", got)
 	}
 }
 

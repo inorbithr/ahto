@@ -74,6 +74,8 @@ func TestRequestView(t *testing.T) {
 		{"full", true, view{}},
 		{"source,full,brief", false, view{brief: true, groups: "source"}},
 		{"task, source ,TASK", true, view{brief: true, groups: "source,task"}},
+		{"core", false, view{core: true}},
+		{"core,brief,source", false, view{brief: true, core: true, groups: "source"}},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?tools="+strings.ReplaceAll(c.query, " ", "%20"), nil)
 		if got, err := requestView(r, c.brief); err != nil || got != c.want {
@@ -82,6 +84,12 @@ func TestRequestView(t *testing.T) {
 	}
 	if v := (view{groups: "source,task"}); !v.has("task_get_task") || v.has("security_get_posture") || !(view{}).has("x") {
 		t.Error("has")
+	}
+	if v := (view{core: true}); !v.has("source_run_query") || !v.has("function_call") || v.has("source_stream_history") || v.has("task_get_task") {
+		t.Error("core has")
+	}
+	if v := (view{core: true, groups: "function"}); v.has("source_run_query") || !v.has("function_call") {
+		t.Error("core with groups has")
 	}
 }
 

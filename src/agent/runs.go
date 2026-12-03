@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/workspace"
 )
 
 // Runs is the run table the service records its runs in (RFC 0024): every Run and Ask is
@@ -56,6 +58,9 @@ const (
 	// while it still ran (the machine slept, or the clock jumped). Lost is final, so the
 	// row stays lost, and this event keeps the outcome.
 	RunEventLateFinish = "late_finish"
+	// RunEventRefusedPaths lists the paths a run's patch changed outside the edit paths
+	// the run declared (Task.EditPaths); the patch event still carries every file.
+	RunEventRefusedPaths = "refused_paths"
 )
 
 // peer is the peer id this server's runs are assigned to; "" with no run table.
@@ -240,6 +245,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			// The event and the run_changes row land together (runs.Store.AddPatch).
 			_, err := r.st.AddPatch(bg, r.id, PatchText(patch), patch.Patch)
 			r.log(err)
+			r.refusePaths(bg, t, patch)
 		}
 		if r.held != nil && !r.held() {
 			// The peer stopped answering: it may still run the agent, so the run is not
@@ -275,6 +281,21 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		r.log(err)
 	}()
 	return out
+}
+
+// refusePaths records, as a refused_paths event, the files of patch outside the edit
+// paths t declared. A patch is held to them again when it is applied (workspace.ApplyIn).
+func (r *recorder) refusePaths(ctx context.Context, t Task, patch *Patch) {
+	scope, err := workspace.ParseScope(t.EditPaths)
+	if err != nil || scope.Empty() {
+		r.log(err)
+		return
+	}
+	if out := scope.Outside(slices.Values(patch.Files)); len(out) > 0 {
+		r.add(ctx, RunEventRefusedPaths, strings.Join(out, ", "))
+	} else if patch.ListsCut {
+		r.add(ctx, RunEventRefusedPaths, "not checked: the list of files is cut at its cap")
+	}
 }
 
 // lateFinish is the text of a RunEventLateFinish: the end the run would have moved to.

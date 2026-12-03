@@ -75,6 +75,12 @@ func (w *Workspace) Patch(ctx context.Context, dir string, base git.OID) ([]byte
 // not committed: the user reviews it with `git diff --cached` and commits it, or drops
 // it with `git reset --hard`.
 func (w *Workspace) Apply(ctx context.Context, repoDir string, base git.OID, patch []byte) error {
+	return w.ApplyIn(ctx, repoDir, base, patch, Scope{})
+}
+
+// ApplyIn is Apply that also refuses, with ErrOutOfScope and before anything is written,
+// a patch that changes a path outside scope (ParseScope); the zero Scope is Apply.
+func (w *Workspace) ApplyIn(ctx context.Context, repoDir string, base git.OID, patch []byte, scope Scope) error {
 	if int64(len(patch)) > w.maxPatch {
 		return fmt.Errorf("%w: %d bytes, the cap is %d", ErrPatchTooLarge, len(patch), w.maxPatch)
 	}
@@ -123,7 +129,7 @@ func (w *Workspace) Apply(ctx context.Context, repoDir string, base git.OID, pat
 	if err != nil {
 		return err
 	}
-	if err := w.check(ctx, r, base, tree); err != nil {
+	if err := w.check(ctx, r, base, tree, scope); err != nil {
 		return err
 	}
 	if _, err := w.git.Run(ctx, "", nil, "-C", r.top, "update-index", "-q", "--refresh"); err != nil {

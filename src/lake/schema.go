@@ -277,12 +277,12 @@ type CommitRow struct {
 	TreeOID        string  `parquet:"tree_oid" doc:"the root tree of the commit"`
 	ParentCount    int16   `parquet:"parent_count" doc:"number of parents"`
 	AuthorName     *string `parquet:"author_name,optional" doc:"author name, as UTF-8 (decoded by the encoding header, else ISO-8859-1, when not UTF-8); NULL when the line has no usual shape"`
-	AuthorEmail    *string `parquet:"author_email,optional" doc:"author email, as UTF-8 like the name"`
+	AuthorEmail    *string `parquet:"author_email,optional" doc:"author email, as UTF-8 like the name. Client SQL (MCP, API) sees the first 16 hex characters of its salted SHA-256, the same for the same address in every table and repository: group and join on it, name the person with author_name"`
 	AuthorRaw      []byte  `parquet:"author_raw,optional" doc:"the original author line bytes when the name or email had to be decoded or the line has no usual shape"`
 	AuthorTS       *int64  `parquet:"author_ts,optional" doc:"author time, Unix seconds"`
 	AuthorTZ       *int16  `parquet:"author_tz,optional" doc:"author time zone offset in minutes"`
 	CommitterName  *string `parquet:"committer_name,optional" doc:"committer name, as UTF-8 (decoded by the encoding header, else ISO-8859-1, when not UTF-8); NULL when the line has no usual shape"`
-	CommitterEmail *string `parquet:"committer_email,optional" doc:"committer email, as UTF-8 like the name"`
+	CommitterEmail *string `parquet:"committer_email,optional" doc:"committer email, as UTF-8 like the name. Client SQL (MCP, API) sees the first 16 hex characters of its salted SHA-256, the same for the same address in every table and repository: group and join on it, name the person with committer_name"`
 	CommitterRaw   []byte  `parquet:"committer_raw,optional" doc:"the original committer line bytes when the name or email had to be decoded or the line has no usual shape"`
 	CommitterTS    *int64  `parquet:"committer_ts,optional" doc:"commit time, Unix seconds"`
 	CommitterTZ    *int16  `parquet:"committer_tz,optional" doc:"committer time zone offset in minutes"`
@@ -304,7 +304,7 @@ type CommitParentRow struct {
 
 // RepoCommitRow is a row of repo_commits.
 type RepoCommitRow struct {
-	RepoID    string `parquet:"repo_id" doc:"the repository"`
+	RepoID    string `parquet:"repo_id" doc:"the repository id, a UUID; by name: repo_id IN (SELECT repo_id FROM repositories WHERE display_name LIKE '%/name'). People in every one of N repositories: join commits on commit_oid, GROUP BY author_email HAVING count(DISTINCT repo_id) = N"`
 	CommitOID string `parquet:"commit_oid" doc:"a commit the repository reaches"`
 	FirstRun  string `parquet:"first_run" doc:"the run that first saw the commit in the repository"`
 	Shallow   bool   `parquet:"shallow" doc:"whether the commit is a shallow boundary, its parents not fetched"`
@@ -318,7 +318,7 @@ type TagRow struct {
 	Name        *string `parquet:"name,optional" doc:"the tag name when valid UTF-8"`
 	NameRaw     []byte  `parquet:"name_raw,optional" doc:"the tag name bytes when not valid UTF-8"`
 	TaggerName  *string `parquet:"tagger_name,optional" doc:"tagger name, as UTF-8 (decoded as ISO-8859-1 when not UTF-8; a tag has no encoding header); NULL when the line has no usual shape"`
-	TaggerEmail *string `parquet:"tagger_email,optional" doc:"tagger email, as UTF-8 like the name"`
+	TaggerEmail *string `parquet:"tagger_email,optional" doc:"tagger email, as UTF-8 like the name. Client SQL (MCP, API) sees the first 16 hex characters of its salted SHA-256, the same for the same address in every table and repository: group and join on it, name the person with tagger_name"`
 	TaggerRaw   []byte  `parquet:"tagger_raw,optional" doc:"the original tagger line bytes when the name or email had to be decoded or the line has no usual shape"`
 	TaggerTS    *int64  `parquet:"tagger_ts,optional" doc:"tag time, Unix seconds"`
 	TaggerTZ    *int16  `parquet:"tagger_tz,optional" doc:"tagger time zone offset in minutes"`
@@ -439,7 +439,7 @@ type PathChangeRow struct {
 	NewMode         *string `parquet:"new_mode,optional" doc:"the mode after, NULL when deleted"`
 	NewOID          *string `parquet:"new_oid,optional" doc:"the object after, NULL when deleted"`
 	AuthorName      *string `parquet:"author_name,optional" doc:"the commit's author name"`
-	AuthorEmail     *string `parquet:"author_email,optional" doc:"the commit's author email"`
+	AuthorEmail     *string `parquet:"author_email,optional" doc:"the commit's author email. Client SQL (MCP, API) sees the first 16 hex characters of its salted SHA-256, the same for the same address in every table and repository: group and join on it, name the person with author_name"`
 	AuthorTS        *int64  `parquet:"author_ts,optional" doc:"the commit's author time, Unix seconds"`
 	Subject         *string `parquet:"subject,optional" doc:"the first line of the commit message"`
 	Size            *int64  `parquet:"size,optional" doc:"the new blob's size in bytes"`
@@ -460,7 +460,7 @@ type PathChangeRow struct {
 // newest file win per repository and email.
 type AuthorLoginRow struct {
 	RepoID      string  `parquet:"repo_id" doc:"the repository"`
-	AuthorEmail string  `parquet:"author_email" doc:"the author email, trimmed and lowercase"`
+	AuthorEmail string  `parquet:"author_email" doc:"the author email, trimmed and lowercase; hashed like commits.author_email"`
 	Login       *string `parquet:"login,optional" doc:"the GitHub login, NULL when the email is linked to no account"`
 	CommitOID   string  `parquet:"commit_oid" doc:"the commit GitHub was asked about"`
 	ResolvedAt  int64   `parquet:"resolved_at" doc:"when GitHub answered, unix microseconds"`

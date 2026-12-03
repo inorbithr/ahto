@@ -34,8 +34,9 @@ type entry struct {
 // executable or a symbolic link (a submodule); and a symbolic link that leads out of
 // the repository or into .git, followed through every other link in the tree. A link
 // base already had that led out is the user's own and is let be, unless the patch
-// changes it.
-func (w *Workspace) check(ctx context.Context, r repo, base, tree git.OID) error {
+// changes it. A path outside scope is refused with ErrOutOfScope (OutOfScopeError names
+// them), a renamed file under its old and new path; the zero scope admits every path.
+func (w *Workspace) check(ctx context.Context, r repo, base, tree git.OID, scope Scope) error {
 	before, err := w.entries(ctx, r, base)
 	if err != nil {
 		return err
@@ -65,6 +66,9 @@ func (w *Workspace) check(ctx context.Context, r repo, base, tree git.OID) error
 		if err := checkPath(p); err != nil {
 			return err
 		}
+	}
+	if out := scope.Outside(maps.Keys(changed)); len(out) > 0 {
+		return &OutOfScopeError{Paths: out}
 	}
 	if !links {
 		return nil

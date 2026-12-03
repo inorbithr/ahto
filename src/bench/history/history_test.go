@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +226,41 @@ func TestTruth(t *testing.T) {
 	}
 	if _, err := TruthOf(ctx, lake, at(func(t *Task) { t.Family, t.Text = SecurityFix, "CVE-1999-0000" })); !errors.Is(err, ErrNoTruth) {
 		t.Errorf("an unknown CVE: got %v", err)
+	}
+}
+
+// Both ahto arms get every read-only ahto tool and function_call, and no tool that writes;
+// the arm with git adds them to its git tools and is told to reach for ahto first.
+func TestArmsAhtoTools(t *testing.T) {
+	b := &bench{
+		clones:    map[string]string{"r": "/clone"},
+		ahtoTools: []string{"source_search", "source_add_repository", "function_call", "function_add"},
+		readOnly:  map[string]bool{"source_search": true},
+		lakeAbs:   "lake",
+	}
+	tk := Task{ID: "t", RepoID: "r"}
+	want := []string{"mcp__ahto__source_add_repository", "mcp__ahto__function_add"}
+	for _, arm := range []string{FilesGitAhto, AhtoOnly} {
+		at, _ := b.task(tk, arm)
+		if !slices.Contains(at.Allow, "mcp__ahto") {
+			t.Errorf("%s allows %v", arm, at.Allow)
+		}
+		for _, d := range want {
+			if !slices.Contains(at.Deny, d) {
+				t.Errorf("%s does not deny %s: %v", arm, d, at.Deny)
+			}
+		}
+		for _, d := range at.Deny {
+			if d == "mcp__ahto__source_search" || d == "mcp__ahto__function_call" {
+				t.Errorf("%s denies %s", arm, d)
+			}
+		}
+	}
+	at, _ := b.task(tk, FilesGitAhto)
+	if at.System != bothSystem || !slices.Contains(at.Allow, "Bash") || at.Dir != "/clone" {
+		t.Errorf("files_git_ahto: %+v", at)
+	}
+	if at, _ := b.task(tk, FilesGit); slices.ContainsFunc(at.Allow, func(s string) bool { return strings.HasPrefix(s, "mcp__") }) {
+		t.Errorf("files_git reaches ahto: %v", at.Allow)
 	}
 }

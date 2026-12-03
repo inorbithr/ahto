@@ -3,11 +3,17 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 func TestFit(t *testing.T) {
@@ -412,5 +418,115 @@ func TestMCPFitWideColumns(t *testing.T) {
 	}
 	if seen != 50 {
 		t.Errorf("read %d rows of 50", seen)
+	}
+}
+
+// The core view's source_run_query note lists tables and columns so an agent skips
+// source_get_schema; every one they name must be a column of that lake table, and the
+// columns path_changes lists after "the same rows with" must be its own.
+func TestCoreInstructionsSchema(t *testing.T) {
+	has := func(table, col string) bool {
+		cols, err := lake.Columns(table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cols {
+			if c.Name == col {
+				return true
+			}
+		}
+		return false
+	}
+	lists := regexp.MustCompile(`(\w+)\(([^)]*)\)`).FindAllStringSubmatch(coreDescriptions["source_run_query"], -1)
+	if len(lists) < 5 {
+		t.Fatalf("tables listed: %v", lists)
+	}
+	check := func(table, list string) {
+		for _, f := range strings.Split(list, ",") {
+			col := strings.Fields(f)[0]
+			if !has(table, col) {
+				t.Errorf("%s has no column %q", table, col)
+			}
+		}
+	}
+	for _, m := range lists {
+		if m[1] == "commits_of" { // a table macro over commits, named with its arguments
+			continue
+		}
+		check(m[1], m[2])
+	}
+	_, rest, ok := strings.Cut(coreDescriptions["source_run_query"], "path_changes: changes plus ")
+	if !ok {
+		t.Fatal("no path_changes list")
+	}
+	list, _, _ := strings.Cut(rest, ";")
+	check("path_changes", list)
+}
+
+// Every core description is about a tool the core view lists, and replaces its description
+// without changing the tool the full list serves.
+func TestCoreNotes(t *testing.T) {
+	for name := range coreDescriptions {
+		if !slices.Contains(coreTools, name) {
+			t.Errorf("note for %s, which the core view does not list", name)
+		}
+	}
+	full := &mcp.Tool{Name: "source_get_blame", Description: "Says who."}
+	got := coreTool(full)
+	if got.Description != coreDescriptions["source_get_blame"] || full.Description != "Says who." {
+		t.Errorf("coreTool: %q, full %q", got.Description, full.Description)
+	}
+	// The core view answers the first test's questions (Study 0009) in one call each, as the
+	// full instructions do: it names the built-in and its argument.
+	for _, hint := range []string{"explain_symbol with args.name", "hot_files", "exported_api with args.container",
+		"language_breakdown with args.path"} {
+		if !strings.Contains(coreDescriptions["function_call"], hint) {
+			t.Errorf("function_call's core note lacks %q", hint)
+		}
+	}
+	if other := (&mcp.Tool{Name: "source_get_tree"}); coreTool(other) != other {
+		t.Error("coreTool changed a tool with no note")
+	}
+}
+
+// A core view has no describe_tools, and what it says of its tools stays small: a client
+// sends the whole tool list with every turn of a conversation.
+func TestMCPCoreList(t *testing.T) {
+	_, url := serve(t, Settings{})
+	if names := toolNames(t, connectTo(t, url+"/mcp?tools=core")); slices.Contains(names, DescribeTools) {
+		t.Errorf("core view lists %s: %v", DescribeTools, names)
+	}
+	if names := toolNames(t, connectTo(t, url+"/mcp")); !slices.Contains(names, DescribeTools) {
+		t.Errorf("brief view lacks %s: %v", DescribeTools, names)
+	}
+	for _, name := range []string{"source_get_schema", "source_get_commit", "function_list"} {
+		if (view{core: true}).has(name) {
+			t.Errorf("core view has %s", name)
+		}
+	}
+	n := len(coreInstructions)
+	for _, note := range coreDescriptions {
+		n += len(note)
+	}
+	if budget := 2100; n > budget {
+		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
+	}
+}
+
+// An MCP call of an authors_only blame with no limit gets 10; one that names a limit, or
+// is not authors_only, is left as it is (gRPC and REST never go through mcpDefaults).
+func TestMCPBlameDefault(t *testing.T) {
+	for _, c := range []struct {
+		in   *sourcev1.GetBlameRequest
+		want int32
+	}{
+		{&sourcev1.GetBlameRequest{AuthorsOnly: true}, 10},
+		{&sourcev1.GetBlameRequest{AuthorsOnly: true, Limit: 3}, 3},
+		{&sourcev1.GetBlameRequest{}, 0},
+	} {
+		mcpDefaults(c.in)
+		if c.in.GetLimit() != c.want {
+			t.Errorf("limit of %v = %d, want %d", c.in, c.in.GetLimit(), c.want)
+		}
 	}
 }
