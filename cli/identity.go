@@ -128,14 +128,14 @@ func caHolder(s p2p.Settings, n p2p.Network) (ed25519.PrivateKey, error) {
 	if n.Authority.CheckpointEvery == 0 {
 		return nil, nil
 	}
-	k, _, err := p2p.LoadKey(s.CAKeyPath(n), false)
+	k, _, err := p2p.LoadEd25519(s.CAKeyPath(n), false)
 	if err != nil {
 		return nil, err
 	}
-	if pub, err := p2p.PublicCA(k); err != nil || (n.CA != "" && pub != n.CA) {
+	if n.CA != "" && p2p.FormatCA(k.Public().(ed25519.PublicKey)) != n.CA {
 		return nil, fmt.Errorf("p2p: the CA key at %s is not the config's ca for network %s", s.CAKeyPath(n), n.ID)
 	}
-	return p2p.Ed25519(k)
+	return k, nil
 }
 
 // founding hands g the founding log `ahto p2p ca init` wrote for n, when there is one, and

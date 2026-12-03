@@ -154,11 +154,7 @@ const rekeyPath = "/v1/identity/ca/rekey"
 // loadSigner is the Ed25519 key in a key file, made if create, and its tagged public half as
 // the log holds it.
 func loadSigner(file string, create bool) (ed25519.PrivateKey, []byte, error) {
-	key, _, err := p2p.LoadKey(file, create)
-	if err != nil {
-		return nil, nil, err
-	}
-	k, err := p2p.Ed25519(key)
+	k, _, err := p2p.LoadEd25519(file, create)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -25,8 +25,16 @@ const (
 	envPublishAccessKey = EnvPrefix + "PUBLISH_S3_ACCESS_KEY_ID"
 	envPublishSecretKey = EnvPrefix + "PUBLISH_S3_SECRET_ACCESS_KEY"
 	envPublishRegion    = EnvPrefix + "PUBLISH_S3_REGION"
+	// The R2 trio: with these set, publish swaps the parent key for temporary credentials
+	// scoped to the bucket and the bundle prefix (atlas/rfc/0044).
+	envPublishAPIToken  = EnvPrefix + "PUBLISH_R2_API_TOKEN"
+	envPublishAccountID = EnvPrefix + "PUBLISH_R2_ACCOUNT_ID"
+	envPublishParentKey = EnvPrefix + "PUBLISH_R2_PARENT_KEY_ID"
 	envPublishKeyFile   = EnvPrefix + "PUBLISH_KEY_FILE"
 )
+
+// publishTempTTL is how long one set of temporary credentials lives; the source renews it.
+const publishTempTTL = time.Hour
 
 // BundleCommand is `ahto bundle`: publish a crawl as a signed, downloadable bundle
 // (atlas/rfc/0044, Part B).
@@ -44,10 +52,15 @@ func BundleCommand() *ucli.Command {
 					"is resumed by running it again. Settings come from the environment, never from flags:\n\n" +
 					"  " + envPublishEndpoint + "   https://<account>.r2.cloudflarestorage.com\n" +
 					"  " + envPublishBucket + "     bucket name\n" +
-					"  " + envPublishAccessKey + "  access key id\n" +
-					"  " + envPublishSecretKey + "  secret access key\n" +
+					"  " + envPublishAPIToken + "     Cloudflare API token (creates temporary credentials)\n" +
+					"  " + envPublishAccountID + "   Cloudflare account id\n" +
+					"  " + envPublishParentKey + "   parent R2 access key id\n" +
+					"  " + envPublishAccessKey + "  access key id (MinIO, S3; unused with the R2 trio)\n" +
+					"  " + envPublishSecretKey + "  secret access key (same)\n" +
 					"  " + envPublishRegion + "     default auto\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
+					"With the three R2 settings, publish asks Cloudflare for credentials that last " +
+					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
 					"--dry-run needs none of them.",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "prefix", Value: "crawls", Usage: "key prefix in the bucket"},
@@ -76,16 +89,35 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	if path == "" {
 		return fmt.Errorf("set %s to the key file path", envPublishKeyFile)
 	}
-	k, _, err := p2p.LoadKey(path, true)
-	if err != nil {
-		return err
-	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(path, true)
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(cmd.Root().Writer, p2p.FormatCA(priv.Public().(ed25519.PublicKey)))
 	return err
+}
+
+// publishSettings checks the environment of a real publish and says whether it uses R2
+// temporary credentials (any of the three R2 settings set) or the key pair. The error names
+// the missing variables and never a value.
+func publishSettings(getenv func(string) string) (temp bool, err error) {
+	temp = getenv(envPublishAPIToken) != "" || getenv(envPublishAccountID) != "" || getenv(envPublishParentKey) != ""
+	need := []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile}
+	if temp {
+		need = append(need, envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+	} else {
+		need = append(need, envPublishAccessKey, envPublishSecretKey)
+	}
+	var missing []string
+	for _, n := range need {
+		if getenv(n) == "" {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return temp, errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	}
+	return temp, nil
 }
 
 func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
@@ -121,14 +153,11 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		bundle.Describe(out, m, prefix, id)
 		return nil
 	}
-	if err := checkPublishEnv(); err != nil {
-		return err
-	}
-	k, _, err := p2p.LoadKey(os.Getenv(envPublishKeyFile), false)
+	temp, err := publishSettings(os.Getenv)
 	if err != nil {
 		return err
 	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(os.Getenv(envPublishKeyFile), false)
 	if err != nil {
 		return err
 	}
@@ -136,27 +165,30 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if region == "" {
 		region = "auto"
 	}
+	client := &objstore.Client{
+		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
+		Creds: objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)},
+	}
+	var src *objstore.TempSource
+	if temp {
+		src = &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+			APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
+			ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
+			Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
+		}}
+		// Fetch once now so a refused exchange stops the publish before any upload.
+		if err := src.Start(); err != nil {
+			return err
+		}
+		client.Source = src.Get
+	}
 	p := &bundle.Publisher{
-		Client: &objstore.Client{
-			Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-			Creds: objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)},
-		},
-		Key: priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
+		Client: client,
+		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
 	}
 	_, err = p.Publish(ctx, m)
+	if src != nil {
+		err = src.Wrap(err)
+	}
 	return err
-}
-
-// checkPublishEnv names every required setting that is empty. It never prints a value.
-func checkPublishEnv() error {
-	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishAccessKey, envPublishSecretKey, envPublishKeyFile} {
-		if os.Getenv(n) == "" {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
-	}
-	return nil
 }

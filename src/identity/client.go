@@ -1,14 +1,20 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -57,4 +63,88 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 		return "", fmt.Errorf("identity: the gateway signed in without a session")
 	}
 	return v[0], nil
+}
+
+// SignInHTTP is SignIn over the gateway's HTTP/JSON routes at base (for example
+// http://127.0.0.1:8080): the same checks of network and peer before k signs, and the
+// session secret from the session cookie the gateway sets. A refusal is an error carrying
+// the HTTP status and the gateway's message.
+func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (string, error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return "", err
+	}
+	if network != "" && ch.GetNetworkFingerprint() != network {
+		return "", ErrOtherNetwork
+	}
+	if peer == "" || ch.GetAudience() != peer {
+		return "", ErrOtherPeer
+	}
+	// No Origin header goes out, so the challenge is bound to the empty origin.
+	proof, err := SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
+	if err != nil {
+		return "", err
+	}
+	req := &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
+	session, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
+	if err != nil {
+		return "", err
+	}
+	if session == "" {
+		return "", fmt.Errorf("identity: the gateway signed in without a session")
+	}
+	return session, nil
+}
+
+// StatusError is a gateway's answer other than 200: its HTTP status and what it said.
+type StatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *StatusError) Error() string { return e.Message }
+
+// CallJSON sends in (nil for none) to url as protobuf JSON with method, as the session whose
+// secret is given ("" for none, sent in the session header), reads the answer into out and
+// returns the session secret the gateway set in its session cookie, "" for none. A refusal
+// is a *StatusError carrying the HTTP status and the gateway's problem message.
+func CallJSON(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
+	var rd io.Reader
+	if in != nil {
+		b, err := protojson.Marshal(in)
+		if err != nil {
+			return "", err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if session != "" {
+		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode != http.StatusOK {
+		var p protocol.Problem
+		if json.Unmarshal(body, &p) != nil || p.Message == "" {
+			return "", &StatusError{res.StatusCode, fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
+		}
+		return "", &StatusError{res.StatusCode, "identity: " + p.Message}
+	}
+	for _, c := range res.Cookies() {
+		if c.Name == protocol.SessionCookie {
+			session = c.Value
+		}
+	}
+	return session, protojson.Unmarshal(body, out)
 }

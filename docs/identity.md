@@ -112,7 +112,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, network-wide or on a resource pattern |
 | `POST /v1/identity/revoke` | sign out a person, a credential or a workload |
 | `POST /v1/identity/credentials`, `GET` the same | add a device key or passkey, list them |
-| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) |
+| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, list machines (admins only) |
 | `GET`, `POST /v1/identity/policy` | the network's session policy |
 | `GET /v1/identity/session`, `/sessions`; `POST /sessions/revoke`, `/signout` | your sessions |
 | `GET /v1/identity/authority` | whether the group has a leader and is reachable |
@@ -198,6 +198,11 @@ with no gateway holding the key. The rekey ends every admin key the old CA deleg
 sign-in made before it: sign in again after `--prove`. Add more admin keys with
 `--redelegate --admin <key>`. The first rekey raises the log's minimum reader to 4, so nodes
 older than that stop following the log until they are updated.
+
+`mise run rekey:live` runs the whole rekey across three real nodes on loopback (a guardian set,
+a follower killed during the rekey, the old sessions and admin keys refused on every node, a
+write after `--redelegate`, an entry dated too far ahead refused). It is opt-in; it stops every
+process it starts and removes its temp dir.
 
 Members the leaked CA admitted before the rekey stay in the log. Revoke each one you do not
 trust with the usual revoke.
