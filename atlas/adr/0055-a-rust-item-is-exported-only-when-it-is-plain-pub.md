@@ -167,6 +167,8 @@ the old query, down from 1.9x. What is left is reading the crate's imports once.
 
 ### Resolved once, after parse (2026-12-03, bench gate, second round)
 
+> Superseded in round six (2026-12-03): the derive described here ran at sync and wrote a `rust_hidden` table. It now runs lazily on the reader, on the first query that needs a tree, and nothing is persisted (see "Lazy derive, round six"). The rules and the covered cases below still hold.
+
 The merge rule for parse and query changes is no slower than main on the bench. The
 cheaper CTEs were still 1.3x main on Rust paths and README.md paid for the `HasFileExt`
 lookup, so the cross-file answer moved out of the query.
@@ -204,6 +206,8 @@ and answers as the parser's `exported`.
 
 ### What the derive covers now (2026-12-03, round three)
 
+> Superseded in round six (2026-12-03): the rules below still hold, but they run lazily on the reader (first query on a tree), not at sync, and nothing is persisted (see "Lazy derive, round six").
+
 `rustHiddenSQL` writes rows for these rules, all at derive time, none in the query:
 
 - a file in a module hidden by a private `mod x;`, also when the `mod` sits inside an inline
@@ -218,6 +222,8 @@ and answers as the parser's `exported`.
 `exportedIn` (#622 is closed by that, so the ported search test lives in this PR).
 
 ### Reuse of rows across trees
+
+> Superseded in round six (2026-12-03): the derive described here ran at sync and wrote a `rust_hidden` table. It now runs lazily on the reader, on the first query that needs a tree, and nothing is persisted (see "Lazy derive, round six"). The rules and the covered cases below still hold.
 
 A blob is parsed once, but the layout answer is per root tree, so every tree that has
 `.rs` files was derived again. `DeriveRustHidden` now builds a signature per tree (md5 of
@@ -260,6 +266,8 @@ CTEs at query time instead of the derived table, and pays for it at query time: 
 That is the cost the second-round gate rejected, so this PR keeps the derived table.
 
 ### Cutting the cost (2026-12-03, round four)
+
+> Superseded in round six (2026-12-03): the derive described here ran at sync and wrote a `rust_hidden` table. It now runs lazily on the reader, on the first query that needs a tree, and nothing is persisted (see "Lazy derive, round six"). The rules and the covered cases below still hold.
 
 Asked: the gate allows no regression against main, and round three measured tokio parse
 +3.0%, parse RSS +11%, sync +0.27 s and exported_api +23%.
@@ -315,6 +323,8 @@ Not reached, and why:
 
 ### Closing the last two gaps (2026-12-03, round five)
 
+> Superseded in round six (2026-12-03): the sync cost described here (+0.09 s sync, +0.2 s parse) is gone: nothing derives at sync any more (see "Lazy derive, round six").
+
 Asked: no regression for parse and query PRs, so close inside this PR the exported_api
 +9 ms on a Rust path and the derive fixed cost (+0.2 s tokio parse, +0.09 s sync).
 
@@ -361,11 +371,57 @@ crate would cut at most the part outside the touched crate, and in tokio the tou
 is most of the files; left out for that reason. The measurements on the loaded server have
 about 0.05 s of noise on the sync and 5 ms on the reader.
 
+### Lazy derive, round six (2026-12-03)
+
+Asked: the owner's rule is no speed regression for parse PRs, and stability comes first.
+Round five still added +0.23 s to a one-.rs sync. Take the Rust derive off the sync path.
+
+Decided (option A): derive lazily. The reader runs `rustHiddenSQL` for one tree, on the
+reader connection, on the first query that needs that tree's Rust rules. The rows are cached
+per tree (`rustFull`, an LRU of 4 whole-tree row sets; `rustTree` keeps the per-path sets).
+The first call is single-flight (`rustMu` plus a second check in `rustAll`), so eight
+concurrent first calls derive once. Nothing is persisted: no `rust_hidden` table, no derive
+call in parse, sync or storage. The derive SQL is the single copy. Option B (a background
+pass after the sync commits) was not needed because the gate held.
+
+Bug found and fixed: a snapshot can show the crawled files before their parse status is
+written. Deriving then returned "no hidden items" and the empty answer was cached, so a
+later query after the parse leaked a hidden member (`TestExportedAPIFirstQueriesRace` failed
+under `-race -count 3`). `rustHiddenFor` now reports `ready=false` while any .rs blob of the
+tree is missing from `parse_status`; nothing is cached then and the query answers as the
+parser's `exported`. A tree with no .rs files is ready with no rows and that is cached.
+After the fix the test passed `-race -count 5`.
+
+Numbers (nevio-server, 8 cores pinned, GOMAXPROCS=8, interleaved main, main2 and branch;
+main2 is a copy of main and gives the noise band; load 9 to 17, so not perfectly quiet):
+
+| Measure | main / main2 | branch |
+|---|---|---|
+| tokio parse wall, 5 rounds | 7.05 to 7.25 s | 7.09 to 7.25 s |
+| etcd parse wall, 3 rounds | 11.23 to 11.45 s | 11.25 to 11.37 s |
+| one-.rs sync, 5 rounds | 0.83 to 0.87 s | 0.84 to 0.88 s |
+| exported_api tokio/src/sync, cached p50 | 51 to 52 ms | 54 ms |
+| exported_api etcd server/etcdserver, cached p50 | 59 to 60 ms | 60 ms |
+| first exported_api call, tokio | 98 to 110 ms | 216 ms |
+| first exported_api call, etcd | 99 to 113 ms | 118 ms |
+| MCP smoke, 150 calls over tokio and etcd | 0 errors | 0 errors |
+
+The branch is inside main's band on parse and sync. The cost moved to the first
+`exported_api` call on a new tree: about +110 ms on tokio (the derive), once per tree and
+per server process; later calls hit `rustFull` and are at the cached p50. A tree with no
+Rust (etcd) pays about +5 ms.
+
+Method change: the sync bench no longer matches round five (2.46 s), so those sync numbers
+are not comparable. Setup now: a local bare clone of tokio crawled as a `file:` path, one
+commit appended that touches `tokio/src/sync`; each version parses its own base lake first
+(the tree-sitter version differs between builds, so a shared lake would make the branch
+re-parse everything).
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
   as the parser's `exported`.
 - `impl Trait for X` where X is a crate-private type in another file.
 - Macro-generated items and `cfg`-gated modules are read as written.
-- A tree whose `.rs` files changed is derived in full (about 0.2 s on tokio), not
-  incrementally.
+- A tree is derived in full on the first `exported_api` query (about +110 ms on tokio),
+  not incrementally; it is cached per tree in memory and not persisted.
