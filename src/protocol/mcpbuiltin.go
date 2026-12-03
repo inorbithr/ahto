@@ -17,7 +17,7 @@ import (
 )
 
 // functionCall is the rpc the direct built-in tools forward to, and the one whose Call of a
-// built-in needs no write token (callsBuiltin).
+// built-in needs no write token (ChangesNothing).
 const functionCall = "/ahto.function.v1.FunctionService/Call"
 
 // directBuiltin is a built-in of the function service that the MCP lists as a tool of its
@@ -194,15 +194,18 @@ func argText(v json.RawMessage) (string, error) {
 	return "", fmt.Errorf("must be a string, a number or a list of strings (got %s)", strconv.Quote(string(v)))
 }
 
-// callsBuiltin says whether the call is FunctionService.Call of a built-in: it reads the
-// lake and changes nothing, so it needs no write token, as every other read does. A function
-// a person added (wasm) can do more, so a Call of it stays a write. Built-in names are
-// reserved, so a function cannot take one.
-func (g *Gateway) callsBuiltin(rpc *transcode.Rpc, req proto.Message) bool {
-	if g.opts.Builtin == nil || rpc.FullMethod() != functionCall {
+// ChangesNothing is the one per-call answer to "does this call change nothing": the rpc is
+// read-only (ReadOnly), or it is FunctionService.Call of a function the builtin hook names.
+// It reads the request's name field. A nil hook answers as ReadOnly alone, so a wasm function
+// stays a write. Invoke and the identity checks (public visitor, member) all use it.
+func ChangesNothing(rpc *transcode.Rpc, req proto.Message, builtin func(string) bool) bool {
+	if ReadOnly(rpc) {
+		return true
+	}
+	if builtin == nil || rpc.FullMethod() != functionCall {
 		return false
 	}
 	m := req.ProtoReflect()
 	f := m.Descriptor().Fields().ByName("name")
-	return f != nil && g.opts.Builtin(m.Get(f).String())
+	return f != nil && builtin(m.Get(f).String())
 }

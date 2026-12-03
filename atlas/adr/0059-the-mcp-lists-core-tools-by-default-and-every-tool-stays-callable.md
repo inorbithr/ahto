@@ -77,16 +77,21 @@ Decided:
   `FunctionService.Call` with its name. It reuses the view, `toolEntry` and `hiddenCall`
   machinery; it is a view onto the built-in in `src/source/agenttools.go`, not a second
   definition. They are in the `function` group, with `function_call`.
-- The per-call write check treats a Call of a built-in as read-only
-  (`Options.Builtin`, wired to `function.Server.IsBuiltin`; `callsBuiltin` in `Invoke`).
-  A Call of a wasm function stays gated, because its name is not a built-in (built-in names
-  are reserved, so `function add` cannot take one). `ReadOnly(rpc)`, which looks only at
-  the rpc, is unchanged, so `function_call` keeps its listed hints, and identity-mode
-  `Authorize` still sees `Call` as a write (a follow-up).
+- One per-call answer to "does this call change nothing": `protocol.ChangesNothing(rpc,
+  req, builtin)` is `ReadOnly(rpc)` or a `FunctionService.Call` of a built-in (the hook is
+  `function.Server.IsBuiltin`, set on `Options.Builtin` and on `identity.Service.Builtin`).
+  `Invoke` and `identity.Service.Authorize` use it, both for a public visitor with no
+  session and for a member, so a public gateway serves `explain_symbol` and a member role
+  no longer sees it as a write. A Call of a wasm function stays a write in all three places,
+  because its name is not a built-in (built-in names are reserved, so `function add` cannot
+  take one). `ReadOnly(rpc)` itself is unchanged, so `function_call` keeps its listed hints.
 - Cost: on the real catalog the core list grows from 10 tools and 5,988 B to 16 tools and
   8,497 B (+2,509 B), still about 4% of the 57-65 KB full list. The core notes budget in
-  `TestMCPCoreList` moves from 2,100 to 2,300 B for the two short notes added.
+  `TestMCPCoreList` moves from 2,100 to 2,300 B for the two short notes added; instructions
+  plus notes are 2,223 B. The prompts, instructions, AGENTS.md and the skill name the direct
+  tools, not `function_call`, for these four.
 
 Tests: `TestMCPDirectBuiltins` (listed with read-only hints; explain_symbol and
 function_call of a built-in pass with a write token set and no header; a wasm function Call
-is refused), `TestMCPDirectBuiltinsNeedHook`, `TestCoreNotes`, `TestMCPCoreList`.
+is refused), `TestAuthorize` (public and member: built-in Call allowed, wasm Call refused),
+`TestMCPDirectBuiltinsNeedHook`, `TestCoreNotes`, `TestMCPCoreList`.

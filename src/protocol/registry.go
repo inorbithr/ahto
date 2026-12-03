@@ -74,7 +74,7 @@ type Options struct {
 	Calls *CallLog
 	// Builtin says whether a function name is a built-in of the function service
 	// (function.Server.IsBuiltin). A Call of a built-in reads the lake and changes nothing,
-	// so it needs no write token (callsBuiltin); a call of any other function does. Nil
+	// so it needs no write token (ChangesNothing); a call of any other function does. Nil
 	// treats every Call as a write.
 	Builtin func(name string) bool
 }

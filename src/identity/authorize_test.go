@@ -17,6 +17,7 @@ import (
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/crawl"
@@ -117,6 +118,10 @@ func TestAuthorize(t *testing.T) {
 			}
 			return &transcode.Rpc{Backend: "decide", Method: md, Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
 		}
+		if name == "function.Call" {
+			md := functionv1.File_ahto_function_v1_service_proto.Services().ByName("FunctionService").Methods().ByName("Call")
+			return &transcode.Rpc{Backend: "function", Method: md, Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
+		}
 		r, ok := g.Lookup(name)
 		if !ok {
 			t.Fatalf("no rpc %s", name)
@@ -124,6 +129,9 @@ func TestAuthorize(t *testing.T) {
 		return r
 	}
 	f.svc.Resolve = scopeCatalog().resolve
+	f.svc.Builtin = func(name string) bool { return name == "explain_symbol" }
+	builtin := &functionv1.CallRequest{Name: "explain_symbol"}
+	wasm := &functionv1.CallRequest{Name: "mine"}
 	member := f.person(t, "p1", RoleMember, "")
 	admin := f.person(t, "p2", RoleAdmin, "")
 	scoped := f.person(t, "p3", RoleAdmin, "github.com/acme/*")
@@ -173,6 +181,8 @@ func TestAuthorize(t *testing.T) {
 		{"member revoke own", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: mine}, "p1", codes.OK},
 		{"member revoke other", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: theirs}, "", codes.PermissionDenied},
 		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
+		{"member built-in call", m, "function.Call", builtin, "p1", codes.OK},
+		{"member wasm call", m, "function.Call", wasm, "", codes.PermissionDenied},
 		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
 		{"member list workloads", m, "identity.ListWorkloads", &identityv1.ListWorkloadsRequest{}, "", codes.PermissionDenied},
 		{"member sign out", m, "identity.SignOut", nil, "p1", codes.OK},
@@ -239,6 +249,8 @@ func TestAuthorize(t *testing.T) {
 		{"public identity read", anon, "identity.ListPersons", nil, "", codes.Unauthenticated},
 		{"public run read", anon, "agent.ListRuns", nil, "", codes.Unauthenticated},
 		{"public write", anon, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
+		{"public built-in call", anon, "function.Call", builtin, "", codes.OK},
+		{"public wasm call", anon, "function.Call", wasm, "", codes.Unauthenticated},
 	})
 	f.svc.Public = false
 

@@ -61,6 +61,9 @@ type Service struct {
 
 	// Public lets callers without a session read the public surface; never identity.
 	Public bool
+	// Builtin names the functions a call of changes nothing (protocol.ChangesNothing), so a
+	// visitor or a member may call them; nil makes every function Call a write.
+	Builtin func(name string) bool
 	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
 	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
 	Owner []byte

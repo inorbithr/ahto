@@ -55,7 +55,7 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`another commit. Resources: ahto://schema is the lake schema, and ahto://{repo}/{commit}/{+path} a file `+
 	`(commit HEAD or - for the head). skill://ahto-mcp/SKILL.md is the skill for these tools (which one when, and what not to `+
 	`do); skills/list names the skills. Which tool, when: start with source_list_repositories, since the other `+
-	`tools take the repository id it answers. Most questions are one function_call to a built-in (args are `+
+	`tools take the repository id it answers. Most questions are one call: explain_symbol, impact, relevant_tests or another built-in through function_call (its args are `+
 	`strings; a built-in that ranks takes args.limit, the most rows it answers, so set it to the number the `+
 	`question asks for). Where a symbol is defined (line is its func line, after the doc comment), who calls `+
 	`it (one caller row per call, tests included; a more row says how many were left out), its tests and `+
