@@ -145,6 +145,9 @@ self_review:
   nightly: false   # true, or AHTO_SELF_REVIEW_NIGHTLY=true, turns the nightly run on
 ```
 
+On the demo server `scripts/demo-server.sh` installs `ahto-self-review.service` and its timer but
+does not enable the timer. Turn it on with `systemctl enable --now ahto-self-review.timer`.
+
 ## Runs
 
 The run table keeps every agent run `ahto serve` starts, with its events

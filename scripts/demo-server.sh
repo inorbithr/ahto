@@ -210,6 +210,46 @@ RandomizedDelaySec=30min
 WantedBy=timers.target
 EOF
 
+# Nightly self-review (issue 514, atlas/rfc/0040 step 3): `ahto self-review --nightly` files
+# the top findings into the task tree. The unit and timer are installed but the timer is NOT
+# enabled below, and the command is a no-op until self_review.nightly is true in the config.
+# Both are the owner's, after the spot check in atlas/studies/0051 agrees on four of five.
+# To go live: systemctl enable --now ahto-self-review.timer  (and self_review.nightly: true).
+cat >/etc/systemd/system/ahto-self-review.service <<'EOF'
+[Unit]
+Description=ahto self-review nightly run (files the top findings as tasks)
+After=network-online.target ahto.service
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+UMask=0027
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly
+TimeoutStartSec=2h
+MemoryMax=3G
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto
+EOF
+
+cat >/etc/systemd/system/ahto-self-review.timer <<'EOF'
+[Unit]
+Description=run the ahto self-review every night (not enabled until the spot check agrees)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
 # answering for the address and any other name, so the demo stays reachable by IP.
 cat >/etc/caddy/Caddyfile <<EOF
