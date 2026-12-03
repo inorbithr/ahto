@@ -299,3 +299,41 @@ func TestRekeyProof(t *testing.T) {
 		}
 	}
 }
+
+// An old-CA entry competing for an index the rekey already passed is a fork; one for an
+// index after the rekey is a bad entry, because its signer was not an admin there.
+func TestRekeyForkClass(t *testing.T) {
+	f := newRekey(t)
+	before, err := f.log.Seal(f.ca, Draft{Kind: KindDelegate, Time: f.tick(), F: [][]byte{f.key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.done(t)
+	if _, err := f.log.Append(before); !errors.Is(err, ErrFork) {
+		t.Fatalf("an old-CA entry for an index before the rekey: %v, want %v", err, ErrFork)
+	}
+	after, err := f.log.Seal(f.ca, Draft{Kind: KindDelegate, Time: f.tick(), F: [][]byte{f.key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(after); !errors.Is(err, ErrBadEntry) || errors.Is(err, ErrFork) {
+		t.Fatalf("an old-CA entry for an index after the rekey: %v, want %v", err, ErrBadEntry)
+	}
+}
+
+// A leaked CA cannot stop the guardians: an unknown critical kind and a reader above the
+// newest are refused, the node keeps appending, and a rekey still completes, also on replay.
+func TestRekeyUnknownCriticalNoHalt(t *testing.T) {
+	f := newRekey(t)
+	if _, err := f.log.Add(f.ca, Draft{Kind: 99, Time: f.tick()}); !errors.Is(err, errCritical) {
+		t.Fatalf("unknown critical kind 99: %v, want %v", err, errCritical)
+	}
+	if _, err := f.log.Add(f.ca, Draft{Kind: KindMinReader, Time: f.tick(), Arg: 99}); err == nil {
+		t.Fatal("KindMinReader 99 was taken")
+	}
+	f.done(t)
+	re := NewLogV2("acme", nil, testMethods)
+	if err := re.Restore(f.log.Encode()); err != nil || string(re.st.ca) != string(f.key) {
+		t.Fatalf("replay after the refused entries: %v", err)
+	}
+}

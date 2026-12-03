@@ -3517,6 +3517,53 @@ to 2.
 - Retroactive removal of entries the leaked key made before the rekey (see above).
 - A `--from` index that would start distrust earlier than `r`.
 
+### What was built (2026-12-03, issue 441)
+
+Built: the log rule, the checkpoint fields, the audit names and the specs. Not built: the
+RPC, the CLI (`ahto p2p ca rekey`, `--prove`, `--redelegate`) and the session void. They are
+follow-ups below, so the guardians can complete a rekey in the log, but no command writes one
+yet.
+
+- `KindRekey` (25) and `KindRekeyProof` (26), `ReaderVersion` 4 (`rekeyReader`), `maxReader`.
+  `apply` refuses both kinds below `minReader` 4 and with `FlagNonCritical`, and refuses
+  `KindMinReader` above `maxReader`. A node that reads less than `minReader` refuses every
+  append with `errStale`. There is no `halted` flag.
+- `stepRekey` fences every admin off at the rekey index and sets the new CA. A key the log
+  has had as CA is refused. An admin cannot cancel a guardian-opened rekey. A guardian key
+  opens one rekey per rotation. All of it is decided from log content alone.
+- The checkpoint carries the CA in force, the earlier CAs, the rekey index and the open
+  rekey. `LogV2.ca` stays the genesis pin. `VerifyVersion` is 2.
+- Audit names `ca.rekey` and `ca.rekey_proof` (`src/identity/audit.go`).
+- Tests in `src/p2p/rekey_test.go`: `TestRekeyQuorum`, `TestRekeyNeedsAll`,
+  `TestRekeyGuardianAuthored`, `TestRekeyOneOpen`, `TestRekeyNonCritical`,
+  `TestRekeyReaderGate`, `TestRekeyCheckpointAndPin`, `TestRekeyProof`, `TestRekeyForkClass`
+  and `TestRekeyUnknownCriticalNoHalt`.
+- Specs: `LogV2.tla` has `rekey` entries, `ca[n]`, `quorum`, `Rekey(n,newCA)`, `leaked` and
+  the invariants `OldCAFenced`, `RekeyNeedsQuorum` and `RekeyConverges`. `LogV2.carekey.cfg`
+  passes and `LogV2.rekeyearly.cfg` expects `OldCAFenced` violated. `GuardianQuorum.tla`
+  models the rekey request and the Cancel guard, with `GuardianQuorum.admincancel.cfg`
+  expecting `AdminCannotCancelRekey` violated. `scripts/spec-check.sh` also reads a violated
+  action property. All 28 spec runs pass (2026-12-03).
+
+Deviations and edges, decided while building:
+
+- `maxField` goes from 2048 to 4096, so a P-256 or ML-DSA-65 proof fits in an entry.
+- A guardian-signed entry that competes with another is classified `ErrBadEntry`, not
+  `ErrFork`, because the code classifies by admin timelines only. The spec models this.
+- The spec's `quorum` names the key the quorum agreed on (or none), not a bare flag, so
+  `RekeyConverges` is meaningful. A rekey in the spec may take the slot past `MaxLen`.
+
+Follow-ups:
+
+- RPC and CLI for `ahto p2p ca rekey` (open, `--prove`, `--redelegate`), with the proto and
+  SDK regeneration through the generate task, and `TestRekeyCLI`.
+- The session void (`TestRekeyVoidsSessions`): the snapshot keeps the rekey index, but a
+  session records a time, so the entry time of the rekey must be kept too.
+- A live two-node run.
+
+Sources: this section, `src/p2p/snapshot.go` and `quorum.go` on origin/main 58c91b0c (read
+2026-12-03), TLC 1.7.4 through `scripts/spec-check.sh`.
+
 ## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
 
 Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
