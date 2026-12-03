@@ -4440,3 +4440,10 @@ Answers do not change; a cold blame of a 4500-line file on golang/go takes 0.5 s
 exactly `pub`. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` are crate
 internal and false. `exported_api` on tokio's `Notify` answers its 7 public methods.
 `TreeSitterVersion` is 5.
+
+## A ranged file read is lean (2026-12-03, ADR 0057)
+
+`source_get_file` with `start_line` or `end_line` answers the lines, the entry and the
+commit, without `owners` and `co_changes`; the whole-file read keeps them. The ranged read
+skips the commit walk that finds them, and its cached answer is kept apart from the whole
+read's, under `GetFileEntry`.
