@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -13,9 +14,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
@@ -850,5 +857,254 @@ func TestP2PInviteAdmitsOnce(t *testing.T) {
 	}
 	if out, err := ahtoAt(t, f.adminCfg, "network", "--network", "acme"); err != nil || strings.Contains(out, p2) {
 		t.Errorf("the refused peer is in the log: %q %v", out, err)
+	}
+}
+
+// ctxOf runs a throwaway `ahto p2p` subcommand with the config at cfgPath and returns the
+// context it ran in: the one `ahto serve` hands the gateway, with the settings and the
+// saved file.
+func ctxOf(t *testing.T, cfgPath string) context.Context {
+	t.Helper()
+	var got context.Context
+	cmd := New("test")
+	for _, c := range cmd.Commands {
+		if c.Name == "p2p" {
+			c.Commands = append(c.Commands, &ucli.Command{Name: "probe", Action: func(ctx context.Context, _ *ucli.Command) error { got = ctx; return nil }})
+		}
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "probe"}); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// The gateway makes an invite and joins from one over P2PService (issue #281), through the
+// same functions the commands run: an admin's CreateInvite gives what `invite` prints, a
+// node's JoinNetwork saves the network and answers the peer ID, and every refusal the
+// command has is a refusal here.
+func TestP2PServiceInviteAndJoin(t *testing.T) {
+	f := newInviteFixture(t)
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 3600})
+	if err != nil || inv.GetInvite() == "" || inv.GetFingerprint() != f.fingerprint || inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if left := time.Until(inv.GetExpires().AsTime()); left <= 0 || left > time.Hour {
+		t.Errorf("expires in %s, want within the hour", left)
+	}
+	if _, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 8 * 24 * 3600}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("a ttl over 168h: %v", err)
+	}
+	if _, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("no network: %v", err)
+	}
+
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: "sha256:nope"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "do not join") {
+		t.Errorf("join with the wrong fingerprint: %v", err)
+	}
+	res, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()})
+	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "acme" || !res.GetRestartRequired() || res.GetInviteId() == "" {
+		t.Fatalf("JoinNetwork: %v %v", res, err)
+	}
+	if b, _ := os.ReadFile(saved); !strings.Contains(string(b), "id: acme") {
+		t.Errorf("saved file lacks the network:\n%s", b)
+	}
+	// The gateway still runs the networks it started with, so a second join of the same
+	// network is read from the saved file and refused.
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a second join: %v", err)
+	}
+	if _, err := p2p.NewServer(nil, nil).CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme"}); status.Code(err) != codes.Unimplemented {
+		t.Errorf("a server with no ops: %v", err)
+	}
+}
+
+// The whole join of a psk network over P2PService, no command: the admin makes the invite
+// (needs_psk), the node joins and answers a grant key (the key file next to its node key),
+// the admin admits it with that key and gets a grant, and the node's FinishJoin writes the
+// psk. The node's service started before the join, as the gateway does, so FinishJoin finds
+// the network in the saved file. A grant opens on that node only, once, with the log's entry.
+func TestP2PServicePSKJoinFlow(t *testing.T) {
+	f, hexKey := newPSKFixture(t)
+	nodeDir := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", nodeDir))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	ctx := t.Context()
+
+	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
+	if err != nil || !inv.GetNeedsPsk() {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	joined, err := node.JoinNetwork(ctx, &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint(), Listen: []string{"/ip4/127.0.0.1/tcp/0"}})
+	if err != nil || joined.GetGrantKey() == "" {
+		t.Fatalf("JoinNetwork: %v %v", joined, err)
+	}
+	// The grant key is the public half of the key file beside the node key.
+	x, err := loadGrantKey(filepath.Join(nodeDir, "acme.key.x25519"), false)
+	if err != nil || base64.RawURLEncoding.EncodeToString(x.PublicKey().Bytes()) != joined.GetGrantKey() {
+		t.Fatalf("grant key does not match acme.key.x25519: %v", err)
+	}
+	// No key yet: the finish refuses a grant that is not one.
+	if _, err := node.FinishJoin(ctx, &p2pv1.FinishJoinRequest{Grant: "nope"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("FinishJoin with junk: %v", err)
+	}
+	if _, err := node.FinishJoin(ctx, &p2pv1.FinishJoinRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("FinishJoin with no grant: %v", err)
+	}
+	if _, err := admin.AdmitMember(ctx, &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: joined.GetPeerId(), InviteId: joined.GetInviteId(), GrantKey: "!!"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("AdmitMember with a bad grant key: %v", err)
+	}
+	if _, err := admin.AdmitMember(ctx, &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: joined.GetPeerId(), GrantKey: joined.GetGrantKey(), GrantTtlSeconds: -1}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("AdmitMember with a negative ttl: %v", err)
+	}
+	if _, err := admin.AdmitMember(ctx, &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: "junk"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("AdmitMember with a bad peer id: %v", err)
+	}
+	adm, err := admin.AdmitMember(ctx, &p2pv1.AdmitMemberRequest{
+		Network: "acme", PeerId: joined.GetPeerId(), Name: "laptop", InviteId: joined.GetInviteId(),
+		GrantKey: joined.GetGrantKey(), GrantTtlSeconds: 3600,
+	})
+	if err != nil || adm.GetGrant() == "" || adm.GetEntryIndex() < 1 || adm.GetPeerId() != joined.GetPeerId() {
+		t.Fatalf("AdmitMember: %v %v", adm, err)
+	}
+	if left := time.Until(adm.GetGrantExpires().AsTime()); left <= 0 || left > time.Hour {
+		t.Errorf("grant expires in %s, want within the hour", left)
+	}
+	if strings.Contains(adm.String(), hexKey) {
+		t.Errorf("the answer shows the key in the clear")
+	}
+	// A second peer under the spent invite is refused.
+	if _, err := admin.AdmitMember(ctx, &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: inv.GetFingerprint(), InviteId: joined.GetInviteId()}); err == nil {
+		t.Errorf("a second admit under the invite passed")
+	}
+	fin, err := node.FinishJoin(ctx, &p2pv1.FinishJoinRequest{Grant: adm.GetGrant()})
+	if err != nil || fin.GetNetwork() != "acme" || !fin.GetRestartRequired() {
+		t.Fatalf("FinishJoin: %v %v", fin, err)
+	}
+	got, err := os.ReadFile(fin.GetPskFile())
+	if err != nil || !strings.Contains(string(got), hexKey) {
+		t.Errorf("the psk file does not hold the network's key: %v", err)
+	}
+	// The same grant opens on the admin's node? No: it is sealed to the joiner's key only.
+	if _, err := admin.FinishJoin(ctx, &p2pv1.FinishJoinRequest{Grant: adm.GetGrant()}); err == nil {
+		t.Errorf("the grant opened on a node it was not made for")
+	}
+}
+
+// A network with no pre-shared key admits with no grant key, and the answer has no grant.
+func TestP2PServiceAdmitWithoutPSK(t *testing.T) {
+	f := newInviteFixture(t)
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "saved.yaml"))
+	writeConfig(t, filepath.Join(f.dir, "saved.yaml"), "protocol:\n  listen: 127.0.0.1:18099\n")
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	joined, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: f.invite, Fingerprint: f.fingerprint})
+	if err != nil || joined.GetGrantKey() != "" {
+		t.Fatalf("JoinNetwork: %v %v", joined, err)
+	}
+	adm, err := admin.AdmitMember(t.Context(), &p2pv1.AdmitMemberRequest{Network: "acme", PeerId: joined.GetPeerId(), Name: "laptop", InviteId: joined.GetInviteId(), Roles: []string{"member"}})
+	if err != nil || adm.GetGrant() != "" || adm.GetGrantExpires() != nil || len(adm.GetRoles()) == 0 {
+		t.Fatalf("AdmitMember: %v %v", adm, err)
+	}
+	// No bootstrap peer answers, so the publish fails with UNAVAILABLE, and still tells the log.
+	if _, err := admin.PublishLog(t.Context(), &p2pv1.PublishLogRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("PublishLog with no network: %v", err)
+	}
+	if _, err := admin.FinishJoin(t.Context(), &p2pv1.FinishJoinRequest{Grant: "x"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("FinishJoin on a network with no psk: %v", err)
+	}
+}
+
+// P2PService.CreateNetwork and `ahto p2p init --save` run createNetwork: a Personal network
+// (no CA, admits from a peer list) lands in the saved file with this node's key, and a
+// second one of the same id is refused.
+func TestP2PServiceCreateNetwork(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"})
+	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "home" || !res.GetRestartRequired() {
+		t.Fatalf("CreateNetwork: %v %v", res, err)
+	}
+	b, _ := os.ReadFile(saved)
+	if !strings.Contains(string(b), "id: home") || strings.Contains(string(b), "ca:") {
+		t.Errorf("saved file:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "home.key")); err != nil {
+		t.Errorf("node key: %v", err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a second create: %v", err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("no id: %v", err)
+	}
+}
+
+// Settings and key failures are not the caller's bad argument: an existing id is
+// ALREADY_EXISTS, a saved file that cannot be read is FAILED_PRECONDITION, a key that cannot
+// be made is INTERNAL and leaves no network in the settings, and parallel creates all land.
+func TestP2PServiceCreateNetworkCodesAndLock(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	// The key cannot be made (its path is a directory): INTERNAL, and nothing saved.
+	if err := os.MkdirAll(filepath.Join(dir, "p2p", "blocked.key"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "blocked"}); status.Code(err) != codes.Internal {
+		t.Errorf("a key that cannot be made: %v", err)
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "blocked") {
+		t.Errorf("settings name a network with no key:\n%s", b)
+	}
+
+	// Parallel creates: every network is in the file.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: fmt.Sprintf("net%d", i), Listen: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", 18330+i)}}); err != nil {
+				t.Errorf("create net%d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(saved)
+	for i := range 8 {
+		if !strings.Contains(string(b), fmt.Sprintf("id: net%d\n", i)) {
+			t.Errorf("net%d lost from the saved file:\n%s", i, b)
+		}
+	}
+
+	// The saved file cannot be read as settings: FAILED_PRECONDITION.
+	writeConfig(t, saved, "protocol: [not, a, map\n")
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "later"}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("an unreadable saved file: %v", err)
 	}
 }

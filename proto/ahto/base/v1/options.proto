@@ -20,6 +20,10 @@ message ToolHints {
   optional bool destructive = 2;
   // Calling the rpc twice with the same arguments does what calling it once does.
   optional bool idempotent = 3;
+  // The request or the answer holds a secret (an invite, a one-time code): no replay
+  // store keeps the answer and the call log keeps no arguments or result. Every
+  // identity_ tool is secret without it.
+  optional bool secret = 4;
 }
 
 extend google.protobuf.MethodOptions {
