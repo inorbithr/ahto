@@ -52,14 +52,14 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		if err != nil {
 			return nil, err
 		}
-		ca = append([]byte{p2p.KeyEd25519}, pub...)
+		ca = p2p.TagEd25519(pub)
 	}
 	caKey, err := caHolder(s, n)
 	if err != nil {
 		return nil, err
 	}
 	if caKey != nil && ca == nil {
-		ca = append([]byte{p2p.KeyEd25519}, caKey[ed25519.SeedSize:]...)
+		ca = p2p.TagEd25519(caKey[ed25519.SeedSize:])
 	}
 	boot, err := authorityVoters(n, nd.ID())
 	if err != nil {

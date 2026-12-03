@@ -22,7 +22,7 @@ import (
 
 const (
 	checkpointTag     = "ahCP"
-	checkpointVersion = 1
+	checkpointVersion = 2
 	checkpointHdr     = len(checkpointTag) + 1 + 8 + 32 + sha256.Size
 )
 
@@ -296,34 +296,39 @@ func (s *state) encode() []byte {
 	}
 	w.u(uint64(len(s.quorums)))
 	for _, q := range s.quorums {
-		w.b = append(w.b, q.Kind)
-		w.h(q.ID)
-		w.bs(q.Keys)
-		w.u(uint64(q.K))
-		w.u(uint64(len(q.Labels)))
-		for _, v := range q.Labels {
-			w.s(v)
-		}
-		w.i(q.Created)
-		w.i(q.Expires)
-		w.bs(q.Signers)
-		w.u(uint64(len(q.Times)))
-		for _, v := range q.Times {
-			w.i(v)
-		}
+		w.quorum(q)
 	}
 	w.i(s.rehearsed)
+	// The CA rekey (issue 441): the pin, every CA the log has had, where the last rekey
+	// completed, the guardians that opened one since, and the open request.
+	w.bs(s.genesisCA)
+	w.u(uint64(len(s.cas)))
+	for _, c := range s.cas {
+		w.bs(c)
+	}
+	w.u(s.rekeyAt)
+	w.u(s.rekeyTime)
+	w.u(uint64(len(s.fenced)))
+	for _, k := range s.fenced {
+		w.bs(k)
+	}
+	w.bs(s.opened)
+	w.t(s.rekey != nil)
+	if s.rekey != nil {
+		w.quorum(*s.rekey)
+	}
 	return w.b
 }
 
 // decode reads what encode wrote into a state with no snapshot yet; the first snapshot
-// rebuilds the rest. The network and the CA must be the ones the log was opened with.
+// rebuilds the rest. The network and the genesis CA, the pin, must be the ones the log was
+// opened with; the CA in force may be a later one (a rekey).
 func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	r := &cpr{b: b}
 	st := newState()
 	s := &st
 	s.network, s.ca = r.s(), r.bs()
-	if r.err == nil && (s.network != network || ca != nil && string(s.ca) != string(ca)) {
+	if r.err == nil && s.network != network {
 		return nil, fmt.Errorf("%w: another network or CA", ErrCheckpoint)
 	}
 	s.guardians = r.bs()
@@ -480,29 +485,32 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	if n := r.n(); n > 0 {
 		s.quorums = make([]Quorum, n)
 		for i := range s.quorums {
-			q := &s.quorums[i]
-			if len(r.b) < 1 {
-				r.fail(errShort)
-				break
-			}
-			q.Kind, r.b = r.b[0], r.b[1:]
-			q.ID, q.Keys, q.K = r.h(), r.bs(), int(r.u())
-			if n := r.n(); n > 0 {
-				q.Labels = make([]string, n)
-				for j := range q.Labels {
-					q.Labels[j] = r.s()
-				}
-			}
-			q.Created, q.Expires, q.Signers = r.i(), r.i(), r.bs()
-			if n := r.n(); n > 0 {
-				q.Times = make([]int64, n)
-				for j := range q.Times {
-					q.Times[j] = r.i()
-				}
-			}
+			s.quorums[i] = r.quorum()
 		}
 	}
 	s.rehearsed = r.i()
+	s.genesisCA = r.bs()
+	if n := r.n(); n > 0 {
+		s.cas = make([][]byte, n)
+		for i := range s.cas {
+			s.cas[i] = r.bs()
+		}
+	}
+	s.rekeyAt, s.rekeyTime = r.u(), r.u()
+	if n := r.n(); n > 0 {
+		s.fenced = make([][]byte, n)
+		for i := range s.fenced {
+			s.fenced[i] = r.bs()
+		}
+	}
+	s.opened = r.bs()
+	if r.t() {
+		q := r.quorum()
+		s.rekey = &q
+	}
+	if r.err == nil && ca != nil && string(s.genesisCA) != string(ca) {
+		return nil, fmt.Errorf("%w: another network or CA", ErrCheckpoint)
+	}
 	if r.err == nil && len(r.b) != 0 {
 		r.fail(errors.New("bytes follow the state"))
 	}
@@ -560,4 +568,51 @@ func ParseCheckpoint(b []byte) (Checkpoint, []byte, error) {
 		return Checkpoint{}, nil, fmt.Errorf("%w: the body does not match its sum", ErrCheckpoint)
 	}
 	return c, body, nil
+}
+
+// quorum writes a request: the open requests and the open rekey share this form.
+func (w *cpw) quorum(q Quorum) {
+	w.b = append(w.b, q.Kind)
+	w.h(q.ID)
+	w.bs(q.Keys)
+	w.u(uint64(q.K))
+	w.u(uint64(len(q.Labels)))
+	for _, v := range q.Labels {
+		w.s(v)
+	}
+	w.i(q.Created)
+	w.i(q.Expires)
+	w.bs(q.Signers)
+	w.u(uint64(len(q.Times)))
+	for _, v := range q.Times {
+		w.i(v)
+	}
+	w.t(q.Proof)
+	w.t(q.ByGuardian)
+}
+
+// quorum reads a request as cpw.quorum wrote it.
+func (r *cpr) quorum() Quorum {
+	var q Quorum
+	if len(r.b) < 1 {
+		r.fail(errShort)
+		return q
+	}
+	q.Kind, r.b = r.b[0], r.b[1:]
+	q.ID, q.Keys, q.K = r.h(), r.bs(), int(r.u())
+	if n := r.n(); n > 0 {
+		q.Labels = make([]string, n)
+		for j := range q.Labels {
+			q.Labels[j] = r.s()
+		}
+	}
+	q.Created, q.Expires, q.Signers = r.i(), r.i(), r.bs()
+	if n := r.n(); n > 0 {
+		q.Times = make([]int64, n)
+		for j := range q.Times {
+			q.Times[j] = r.i()
+		}
+	}
+	q.Proof, q.ByGuardian = r.t(), r.t()
+	return q
 }

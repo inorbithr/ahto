@@ -2452,7 +2452,10 @@ Decided:
 - The root `File` node spans the blob, from 0 to its size.
 - Candidates are the blobs of `file_versions` with `language = 'Go'` and a regular file mode.
   Blobs larger than `lake.parse.max_bytes` (default 4 MiB, at most 1 GiB so every offset fits int32) are `skipped_size`; blobs go-enry
-  marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false.
+  marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false. A blob
+  is generated only when every path that holds it is (ADR 0048): one held at a vendor path and
+  at the package's own path is parsed. A blob skipped as generated is parsed again once a path
+  that is not generated holds it.
 - `GetSyntax` reads syntax_tree when parse_status says the blob was parsed with nodes,
   and parses the blob on demand otherwise; the answer says which (`stored`).
 
