@@ -35,6 +35,7 @@ import (
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/inorbithr/ahto/src/selfreview"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/inorbithr/ahto/src/task"
@@ -86,6 +87,9 @@ type Settings struct {
 	// Runs is the node's run table: every agent run the gateway starts is a row with
 	// its events; see package runs and atlas/rfc/0024. Only `ahto serve` opens its file.
 	Runs runs.Settings `yaml:"runs"`
+
+	// SelfReview is the nightly self-review switch; see atlas/rfc/0040. Off by default.
+	SelfReview selfreview.Settings `yaml:"self_review"`
 }
 
 // PublicMode reports public mode, for what runs before the gateway is built (startPerf).

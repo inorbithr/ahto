@@ -102,3 +102,33 @@ func TestSelfReviewCommand(t *testing.T) {
 		t.Errorf("epic holds %d tasks, want %d:\n%s", rows, len(doc.Items), list)
 	}
 }
+
+// The nightly run is off by default and files nothing; with self_review.nightly on it runs as
+// --write-tasks (RFC 0040 rollout step 3, issue 514).
+func TestSelfReviewNightly(t *testing.T) {
+	lakeDir := filepath.Join(t.TempDir(), "lake")
+	ahtoOn(t, lakeDir)("crawl", "--all-branches", reviewFixture(t))
+	tasks := "tasks:\n  path: " + filepath.Join(t.TempDir(), "t.duckdb") + "\n"
+	run := func(conf string, args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, conf, append([]string{"--lake", lakeDir}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out
+	}
+
+	if out := run(tasks, "self-review", "--nightly"); !strings.Contains(out, "off") || strings.Contains(out, "tasks:") || strings.Contains(out, "RANK") {
+		t.Errorf("default run is not a no-op:\n%s", out)
+	}
+	if out := run(tasks+"self_review:\n  nightly: false\n", "self-review", "--nightly"); strings.Contains(out, "tasks:") {
+		t.Errorf("nightly false filed tasks:\n%s", out)
+	}
+	on := run(tasks+"self_review:\n  nightly: true\n", "self-review", "--nightly", "--top", "0")
+	if !strings.Contains(on, "tasks:") || strings.Contains(on, "tasks: 0 added") {
+		t.Errorf("nightly on did not file tasks:\n%s", on)
+	}
+	if again := run(tasks+"self_review:\n  nightly: true\n", "self-review", "--nightly", "--top", "0"); !strings.Contains(again, "tasks: 0 added, 0 updated, 0 closed") {
+		t.Errorf("second nightly run is not idempotent:\n%s", again)
+	}
+}

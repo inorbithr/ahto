@@ -11,6 +11,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/selfreview"
@@ -34,6 +35,7 @@ func SelfReviewCommand() *ucli.Command {
 			repoFlag(), atFlag(), outputFlag(),
 			&ucli.IntFlag{Name: "top", Value: 10, Usage: "keep the best N items; 0 is all"},
 			&ucli.BoolFlag{Name: "write-tasks", Usage: "file the top N into the task tree and retire the cleared ones"},
+			&ucli.BoolFlag{Name: "nightly", Usage: "the scheduled run: does nothing unless self_review.nightly is on (AHTO_SELF_REVIEW_NIGHTLY), then acts as --write-tasks"},
 			gatewayFlag("with --write-tasks, host:port of a running gateway to call instead of opening the store"),
 		},
 		Action: selfReview,
@@ -63,6 +65,17 @@ type reviewDoc struct {
 }
 
 func selfReview(ctx context.Context, cmd *ucli.Command) error {
+	write := cmd.Bool("write-tasks")
+	if cmd.Bool("nightly") {
+		// The one switch for the scheduled run: until the owner's spot check agrees (Study 0051)
+		// a timer or cron line that calls --nightly is a no-op.
+		cfg, _ := config.FromContext[Settings](ctx)
+		if !cfg.SelfReview.Nightly {
+			_, _ = fmt.Fprintln(cmd.Root().Writer, "self-review --nightly: off (set self_review.nightly: true after the spot check agrees)")
+			return nil
+		}
+		write = true
+	}
 	// Security findings come from the analysis, which opens the lake itself: read them first,
 	// so the lake is closed again before the function service opens it.
 	sec := &reviewBackend{}
@@ -93,7 +106,7 @@ func selfReview(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	doc := reviewDoc{Repo: repo, Notes: map[string]string{}, Items: []reviewItem{}}
-	if cmd.Bool("write-tasks") {
+	if write {
 		err = withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 			f, err := selfreview.File(ctx, tc, repo, res.Ranked, res.Complete, top, time.Now())
 			doc.Filed = &f

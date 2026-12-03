@@ -134,6 +134,17 @@ tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
 ```
 
+## Self-review
+
+`ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the
+owner turns it on, after the spot check of the top five agrees (RFC 0040). Then it files the top
+tasks like `--write-tasks`.
+
+```yaml
+self_review:
+  nightly: false   # true, or AHTO_SELF_REVIEW_NIGHTLY=true, turns the nightly run on
+```
+
 ## Runs
 
 The run table keeps every agent run `ahto serve` starts, with its events
