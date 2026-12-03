@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,14 @@ func TestFirstReadLake(t *testing.T) {
 		for _, r := range rec.Records() {
 			by[r.Name] += r.Wall
 		}
-		t.Logf("  stats: chain %v, sql %v", by["stats.chain"].Round(10*time.Microsecond), by["stats.sql"].Round(10*time.Microsecond))
+		names := make([]string, 0, len(by))
+		for k := range by {
+			names = append(names, k)
+		}
+		slices.Sort(names)
+		for _, k := range names {
+			t.Logf("  span %-24s %v", k, by[k].Round(10*time.Microsecond))
+		}
 		t.Logf("same process, first read of %-40s %v [heads %v, walk %v, entries.tree %v, entries.stats %v] err=%v", p, d.Round(10*time.Microsecond),
 			by["holders.heads"].Round(10*time.Microsecond), by["holders.part"].Round(10*time.Microsecond),
 			by["entries.tree"].Round(10*time.Microsecond), by["entries.stats"].Round(10*time.Microsecond), err != nil)

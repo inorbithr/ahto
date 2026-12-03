@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
@@ -350,11 +351,13 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 		}
 	}
 	// Without a commit (or with HEAD) the one repository whose head has the path answers.
+	var walked *sourcev1.GetFileResponse
 	for _, c := range []string{"", "HEAD"} {
 		out, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: c, Path: "net/openConn.go", StartLine: 1, EndLine: 4})
 		if err != nil {
 			t.Fatalf("commit %q, no repository: %v", c, err)
 		}
+		walked = out
 		if !strings.HasPrefix(out.GetText(), "package net") || out.GetTotalLines() != 10 {
 			t.Fatalf("commit %q: text %q, %d lines", c, out.GetText(), out.GetTotalLines())
 		}
@@ -417,7 +420,41 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 			t.Fatalf("Head ran %s after ResolveHeads", r.Name)
 		}
 	}
+
+	// IndexHeads keeps each head's files: the holders of a path and the entry of a file at
+	// the head come from them with no walk of the tree, and answer as the walk does (#644).
+	live := make([]*query.Repo, 0, len(st.repos))
+	for _, r := range st.repos {
+		live = append(live, r)
+	}
+	if err := st.engine.IndexHeads(ctx, live); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	irec := perf.NewRecorder()
+	ictx := perf.WithRecorder(ctx, irec)
+	for path, want := range map[string]int{"net": 1, "docs": 2, "docs/conn.md": 2, "net/nope": 0, "other.go/x": 0} {
+		ids, err := f.srv.holdersOfPath(ictx, st, path)
+		if err != nil || len(ids) != want {
+			release()
+			t.Fatalf("holders of %s from the head files: %v, %v; want %d", path, ids, err, want)
+		}
+	}
+	indexed, err := f.srv.GetFile(ictx, &sourcev1.GetFileRequest{Path: "net/openConn.go", StartLine: 1, EndLine: 4})
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	if !proto.Equal(indexed, walked) {
+		release()
+		t.Fatalf("read from the head files:\n%v\nwant, as the walk read it:\n%v", indexed, walked)
+	}
 	release()
+	for _, r := range irec.Records() {
+		if r.Name == "holders.part" || r.Name == "file.lookup" || r.Name == "entries.tree" {
+			t.Fatalf("a read at an indexed head ran %s", r.Name)
+		}
+	}
 
 	// A new manifest whose crawl moved no head keeps the heads and the holders of a path.
 	if _, err := f.srv.holdersOfPath(ctx, st, "other.go"); err != nil {
@@ -453,8 +490,11 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	if _, err := f.srv.holdersOfPath(rctx2, st2, "other.go"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.srv.GetFile(rctx2, &sourcev1.GetFileRequest{Path: "net/openConn.go", StartLine: 1, EndLine: 4}); err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range rec2.Records() {
-		if strings.HasPrefix(r.Name, "head.") || strings.HasPrefix(r.Name, "holders.") {
+		if strings.HasPrefix(r.Name, "head.") || strings.HasPrefix(r.Name, "holders.") || r.Name == "file.lookup" {
 			t.Fatalf("the new manifest ran %s again", r.Name)
 		}
 	}
