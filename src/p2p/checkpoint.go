@@ -310,7 +310,7 @@ func (s *state) encode() []byte {
 // rebuilds the rest. The network and the CA must be the ones the log was opened with.
 func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	r := &cpr{b: b}
-	s := &state{admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
+	s := &state{admins: map[string]flips{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{}, pass: map[string]Passkey{}}
 	s.network, s.ca = r.s(), r.bs()
 	if r.err == nil && (s.network != network || ca != nil && string(s.ca) != string(ca)) {
