@@ -774,6 +774,37 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 
 2026-12-03, R2 settings only (#562): the release job's `bundle` steps pass `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and `AHTO_PUBLISH_R2_PARENT_KEY_ID` (to the publish step and the presence gate only; the crawl step has none) instead of the key pair, and the gate names them when unset. The key pair is removed from the code too: `publishSettings` in `cli/bundle.go` is the one reader (six names, one error that names the missing ones and no value), and `bundlePublish` always takes temporary credentials through the existing `objstore.TempSource` and `objstore.TempRequest` (r2temp.go, #545), so nothing was added to `src/objstore` and there is no second reader. Decided: a no-API storage path (MinIO, S3) is not a use case for the release or the demo timer, and two credential paths doubled the settings to test; a later need can come back as its own issue. The schedule test now runs through the `objstoretest` fake plus a small Cloudflare API fake and proves the session token signs every request. `docs/development.md`, `docs/commands.md`, `scripts/bundle-publish.sh` and the demo study name the new settings. The three R2 secrets already exist in the repository (checked by name, 2026-12-03). The same check found the endpoint and bucket are repository variables, not secrets, so the job now reads them as `vars.` (it read `secrets.` and would have skipped); `AHTO_PUBLISH_KEY` is not set yet. Not proven live: a tagged release.
 
+2026-12-03, live check of the multipart upload (#551, Refs, not Closes). The three open
+questions of #551 now have a check the owner or the release job runs once the bucket and the
+tokens exist: `ahto bundle probe` (`mise run r2:probe`). It needs the same settings as publish
+except the signing key file (`AHTO_PUBLISH_S3_ENDPOINT`, `_S3_BUCKET`, `AHTO_PUBLISH_R2_API_TOKEN`,
+`_R2_ACCOUNT_ID`, `_R2_PARENT_KEY_ID`; names only, no value is read into this repository), and it
+takes its short-lived credentials from `objstore.TempSource` limited to `objects/`. The
+code is `objstore.Probe` (`src/objstore/probe.go`); the command reuses `publishClient` and
+`needSettings`, which publish now shares. Under `objects/probe-<random>/` it
+sends about 20 MiB in 5 MiB parts (5 for the list test, 5 for the failed Complete, two objects of 5 MiB + 1 KiB; about 10 MiB stay behind per run) and prints one line per question:
+
+| Question | How it is asked | A "no" means |
+| --- | --- | --- |
+| ListParts returns ChecksumSHA256 | open an upload, send one part with `x-amz-checksum-sha256`, ListParts | resume resends every part (safe, slower) |
+| Complete honours If-None-Match: * | store an object by multipart with IfAbsent, then store another to the same key with IfAbsent; expect 412 (ErrExists) and the first object kept | an IfAbsent publish of a large object can overwrite |
+| a failed Complete answers with a refusal the client maps | Complete with a wrong ETag; report status and code | the client would not abort, or would store a bad object |
+
+An error inside a 200 answer to Complete cannot be provoked on demand, so that third question
+forces the nearest failure and reports the status and code R2 returns (expected: 400
+InvalidPart). The mapping of an in-200 `<Error>` to InternalError, ServiceUnavailable and
+SlowDown (kept for resume) and any other code (aborted) is proven against the fake
+(`Fake.FailComplete`, existing tests); it stays unobserved live until R2 sends one, and the
+probe will not claim it. Temporary credentials have no delete right, so the probe aborts its
+open uploads, tries to delete the completed objects, and when refused names the keys it
+left (cleanup line, not a failure); the owner removes
+`objects/probe-*`. The #552 lifecycle rule (`scripts/r2-lifecycle.json`) does not clean them: it aborts only incomplete multipart uploads, and the probe aborts its own open uploads, while the objects it leaves are completed; a rule that expires `objects/probe-` by age would (#613). Exit status is non-zero when an answer is not yes. Proven in a normal test run
+against the fake: `src/objstore/probe_test.go` (all yes; no checksums gives "no"; ignored
+If-None-Match gives "no"; undeletable keys are named) and `cli/bundle_probe_test.go` (the command
+with the Cloudflare API faked and a session token required). **Pending: the live answers.**
+Nothing has run against R2; the three answers go in this section, with the date, after the
+owner's first run, and the decision on resume and IfAbsent follows from them.
+
 2026-12-03, release environment (#597, refs #590, #562): the bundle job in `release.yml` runs in the `release` environment (`environment: release`; nothing else in the workflow changed). The four secrets are the ones #590 introduced: `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY`. The owner creates the environment with a tag rule `v*` and moves those four into it. The R2 endpoint and bucket stay repository variables (`vars.AHTO_PUBLISH_S3_ENDPOINT`, `vars.AHTO_PUBLISH_S3_BUCKET`), which still reach an environment job. Not proven live: the owner sets up the environment.
 
 2026-12-03, multipart lifecycle (#552, refs #527, #532): finding, R2 already has a default rule that expires incomplete multipart uploads 7 days after they start (Cloudflare "Object lifecycles", read 2026-12-03), so nothing leaks without ours; the explicit rule shortens it to 3 days. Decision: config is `scripts/r2-lifecycle.json` in the format of the R2 lifecycle API (`abortMultipartUploadsTransition`, `maxAge` in seconds, empty prefix = every key), applied by the owner with `wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json` (wrangler is how the company already manages Cloudflare; `set` replaces all rules, documented in `docs/development.md`). Rework after #590 removed the S3 key pair: the owner can also apply the same file with `curl -X PUT` on `/accounts/{account}/r2/buckets/{bucket}/lifecycle` (token from env, nothing printed). Check: `ahto doctor` gets a "bucket lifecycle" line, only when the publish API token, account id and bucket are set. It reads the rules with `GET` on that path through `objstore.AbortRule`, which shares one Cloudflare round trip (`cloudflareCall`) with `TempCredentials`, and `publishAPIBase` is the test seam; no second API client and no S3 read (the scoped temporary credentials cannot read bucket settings). It warns on none, on a rule over 7 days, or on a refused read. The API reference lists no token permission for the read (read 2026-12-03); setting needs Workers R2 Storage Write. No new command. Proven: httptest fake of the Cloudflare API (answer shape from the API reference), cases 3 days, rounding up, disabled, narrow prefix, no rules, other rule only, a refusal that does not leak the token, and the doctor levels. The earlier local RustFS run covered the S3 form of the rule and the removed S3 read, so it is not a proof of this check. Not proven live: the owner's bucket does not exist, neither the wrangler nor the curl apply has been run, and whether the publish token may read lifecycle is not known.
