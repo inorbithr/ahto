@@ -56,7 +56,7 @@ only locally, because the deployment they describe will soon change to a product
 - A new atlas document follows the same rules. Before a commit, search `atlas/` for swear
   words, session ids, home paths, emails, IP addresses and the provider names.
 
-- `IO.md`, `inorbit.toml`, `AGENTS.md` and `.inorbit/memory` sit outside `atlas/` and still
+- `IO.md`, `inorbit.toml` and `AGENTS.md` sit outside `atlas/` and still
   name internal tools. They were not part of this cleanup. `coordination.toml` was removed on
   2026-11-27 (ADR 0013).
 
@@ -69,3 +69,17 @@ only locally, because the deployment they describe will soon change to a product
   internal private repository was replaced, in `atlas/` and in Go comments, by what was found
   and on which date; session names in PRD 0002 became "the backend"; `coordination.toml` was
   removed.
+
+## Update 2026-12-03: `.inorbit/` stays local, and `canvas/` and `models/` leave the atlas
+
+Asked: `.inorbit/` is a local folder for now, so it must not be in the repository, and the
+atlas folders `canvas/` and `models/` should go, with the READMEs updated.
+
+Found: 85 files of `.inorbit/` (memory notes and the space link) were tracked. `atlas/canvas/`
+held one sample board and `atlas/models/` held only a README. No code under `src/` or `cli/`
+reads either folder. The only links were in `atlas/README.md` and two sentences in RFC 0006.
+
+Done: `.inorbit/` is untracked and `/.inorbit/` is in `.gitignore`, so a local copy is never
+committed again. `atlas/canvas/` and `atlas/models/` are deleted. `atlas/README.md`,
+`AGENTS.md`, `IO.md`, `inorbit.toml`, `.dockerignore`, `ci/checks.json` and RFC 0006 no longer
+point at them. The old files stay in git history; nothing was rewritten.
