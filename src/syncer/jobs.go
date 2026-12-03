@@ -518,11 +518,9 @@ func (y *Syncer) OpenWrite(ctx context.Context) (*lake.Lake, func(), error) {
 			}
 			return nil, nil, err
 		}
-		select {
-		case <-time.After(lockPoll):
-		case <-ctx.Done():
+		if err := tick.Sleep(ctx, lockPoll); err != nil {
 			<-y.write
-			return nil, nil, ctx.Err()
+			return nil, nil, err
 		}
 	}
 }
