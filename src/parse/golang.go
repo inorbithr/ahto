@@ -32,10 +32,19 @@ const Version = 2
 // exports the items of an impl of a trait, and none inside a module that is not plain pub.
 const TreeSitterVersion = 6
 
+// RustVersion is TreeSitterVersion plus the rows only Rust changed since: 7 adds imports.kind
+// (pub_use, mod, pub_mod), 8 mod_item rows and mod x; inside an inline module and #[path],
+// 9 impl_path rows (impl Tr for a::S), so those changes parse Rust blobs again and no other
+// language's (issue 614).
+const RustVersion = TreeSitterVersion + 3
+
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
-	if lang == Language {
+	switch lang {
+	case Language:
 		return Version
+	case "Rust":
+		return RustVersion
 	}
 	return TreeSitterVersion
 }

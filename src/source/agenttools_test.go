@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -722,6 +723,298 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 	} {
 		if got := has(rows, map[string]string{"section": "caller", "path": c.path, "name": c.name}); got != c.want {
 			t.Errorf("caller %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestExportedAPIAcrossRustFiles: a Rust item is exported only when plain pub on the whole
+// path from the crate root. An out-of-line mod x; that is private (or sits in one) hides
+// the file; a pub use in another file brings an item back, matched on the module path and
+// the item name (issue 614).
+func TestExportedAPIAcrossRustFiles(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":         "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\npub mod ext;\nmod ptype;\n",
+		"c/src/ptype.rs":       "pub struct Priv;\n",
+		"c/src/ext.rs":         "impl Priv { pub fn member(&self) {} }\npub fn free() {}\n",
+		"c/src/hidden.rs":      "pub fn leak() {}\npub mod deep;\n",
+		"c/src/hidden/deep.rs": "pub fn deeper() {}\n",
+		"c/src/api.rs":         "pub fn open() {}\nfn private() {}\n",
+		"c/src/imp.rs":         "pub struct Kept;\nimpl Kept { pub fn go(&self) {} }\npub struct Other;\npub struct Stray;\n",
+		"c/src/glob.rs":        "pub fn from_glob() {}\n",
+		"c/src/other/mod.rs":   "pub mod imp;\n",
+		"c/src/other/imp.rs":   "pub struct Stray;\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"c/src/hidden.rs", "leak", false},
+		{"c/src/hidden/deep.rs", "deeper", false},
+		{"c/src/api.rs", "open", true},
+		{"c/src/api.rs", "private", false},
+		{"c/src/imp.rs", "Kept", true},
+		{"c/src/imp.rs", "go", true},
+		{"c/src/imp.rs", "Other", false},
+		{"c/src/glob.rs", "from_glob", true},
+		// pub use other::imp::Stray names c/src/other/imp.rs, not c/src/imp.rs.
+		{"c/src/imp.rs", "Stray", false},
+		{"c/src/other/imp.rs", "Stray", true},
+		// A member written in another file counts only when its type is exported.
+		{"c/src/ext.rs", "member", false},
+		{"c/src/ext.rs", "free", true},
+	} {
+		if got := has(rows, map[string]string{"path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+	// A commit that touches no .rs file is a new root tree with the same .rs files: the derive
+	// copies the rows of the tree it has, and the answers hold.
+	gittest.Commit(t, w, "README.md", "hello\n", "docs")
+	crawlParsed(t, s, w)
+	// The poller may still hold a state the crawl published before the derive wrote the new
+	// tree's files, which answers as the parser does (a tree not derived yet): read the lake
+	// as it is now.
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": false, "open": true, "Kept": true, "member": false} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a docs commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
+	// A comment appended to a .rs file moves no declaration: the tree takes the rows of the
+	// derived tree it shares the files with (structuralTwin). A change to the module tree
+	// does not: the rules run and the item comes back.
+	gittest.Commit(t, w, "c/src/api.rs", "pub fn open() {}\nfn private() {}\n// bench\n", "comment")
+	crawlParsed(t, s, w)
+	f = serveSettings(t, w, s)
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": false, "open": true, "Kept": true, "member": false} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a comment commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
+	gittest.Commit(t, w, "c/src/lib.rs", "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\npub mod ext;\nmod ptype;\npub use hidden::leak;\n", "re-export")
+	crawlParsed(t, s, w)
+	f = serveSettings(t, w, s)
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": true, "deeper": false, "open": true} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a re-export commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
+}
+
+// TestExportedAPIRustModuleForms: #619 (a member of a crate-private type in another file is
+// not exported), #620 (#[path] and mod x; inside an inline module), #621 (a pub use names an
+// inline module of another file, and a chain of pub use through hidden files).
+func TestExportedAPIRustModuleForms(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\npub mod f;\npub mod h;\npub mod i;\npub mod j;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
+			"pub use cyc_a::*;\npub use chain::Link;\npub use inl::api::Shown;\npub use ali::Orig as Renamed;\n",
+		"c/src/types.rs":            "pub(crate) struct Inner;\npub struct Outer;\nimpl Inner { pub fn inherent(&self) {} }\nimpl Outer { pub fn mine(&self) {} }\n",
+		"c/src/impls.rs":            "impl std::fmt::Debug for Inner {}\nimpl Clone for Outer { fn clone(&self) -> Outer { Outer } }\nimpl Tr for Inner { fn tm(&self) {} }\n",
+		"c/src/elsewhere/real.rs":   "mod kid;\npub fn via_path() {}\n",
+		"c/src/elsewhere/kid.rs":    "pub fn in_kid() {}\n",
+		"c/src/d1/mod.rs":           "mod d2;\n#[path = \"../up1.rs\"]\nmod up1;\n",
+		"c/src/d1/d2/mod.rs":        "#[path = \"../../up2.rs\"]\nmod up2;\n",
+		"c/src/up1.rs":              "pub fn in_up1() {}\n",
+		"c/src/up2.rs":              "pub fn in_up2() {}\n",
+		"c/src/x/y.rs":              "pub fn in_up3() {}\n",
+		"c/src/pp/real.rs":          "pub fn in_pubpath() {}\n",
+		"c/src/cyc_a.rs":            "pub use crate::cyc_b::*;\npub fn in_cyc_a() {}\n",
+		"c/src/cyc_b.rs":            "pub use crate::cyc_a::*;\npub fn in_cyc_b() {}\n",
+		"c/go/p.go":                 "package p\n\nfunc Plain() {}\n",
+		"c/src/a.rs":                "struct S;\n",
+		"c/src/b.rs":                "pub struct S;\n",
+		"c/src/c.rs":                "use crate::a::S;\nimpl Tr for S { fn m1(&self) {} }\n",
+		"c/src/d.rs":                "use crate::b::S;\nimpl Tr for S { fn m2(&self) {} }\n",
+		"c/src/e.rs":                "struct S;\nimpl Tr for S { fn m3(&self) {} }\n",
+		"c/src/f.rs":                "use crate::a::S as T;\nimpl Tr for T { fn m4(&self) {} }\n",
+		"c/src/h.rs":                "use crate::b::S as U;\nimpl Tr for U { fn m6(&self) {} }\n",
+		"c/src/i.rs":                "impl Tr for crate::a::S { fn m7(&self) {} }\n",
+		"c/src/j.rs":                "impl Tr for crate::b::S { fn m8(&self) {} }\n",
+		"c/src/ali.rs":              "pub struct Orig;\npub struct Other;\n",
+		"c/src/chain.rs":            "mod deeper;\npub use deeper::Link;\n",
+		"c/src/chain/deeper.rs":     "pub struct Link;\npub struct NotLink;\n",
+		"c/src/inl.rs":              "pub mod api { pub struct Shown; pub struct Unshown; }\nmod nested { mod inner; }\n",
+		"c/src/inl/nested/inner.rs": "pub fn in_nested() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		// 619: Inner is crate-private in types.rs, so its impls in another file are not exported.
+		{"c/src/types.rs", "mine", true},
+		{"c/src/types.rs", "inherent", false},
+		{"c/src/impls.rs", "tm", false},
+		{"c/src/impls.rs", "clone", true},
+		// 620: #[path] mounts a file, and a private inline module hides the mod x; in it.
+		{"c/src/elsewhere/real.rs", "via_path", false},
+		{"c/src/inl/nested/inner.rs", "in_nested", false},
+		// a #[path] file's own mod x; is read from the directory of that file (630, 631).
+		{"c/src/elsewhere/kid.rs", "in_kid", false},
+		// pub use a::Orig as Renamed re-exports Orig, not the rest of ali.
+		// ../ and ./ in a #[path] value are folded, one and two levels, and ./a/./b.
+		{"c/src/up1.rs", "in_up1", false},
+		{"c/src/up2.rs", "in_up2", false},
+		{"c/src/x/y.rs", "in_up3", false},
+		// pub mod with #[path] is not hidden; a cycle of glob pub use ends and exports both.
+		{"c/src/pp/real.rs", "in_pubpath", true},
+		{"c/src/cyc_a.rs", "in_cyc_a", true},
+		{"c/src/cyc_b.rs", "in_cyc_b", true},
+		// a file that is not Rust is read by the parser's exported alone.
+		{"c/go/p.go", "Plain", true},
+		// 630: two types named S, the impl means the one its use names.
+		{"c/src/c.rs", "m1", false},
+		{"c/src/d.rs", "m2", true},
+		// the type in the impl's own module, with no use, though a public S is elsewhere.
+		{"c/src/e.rs", "m3", false},
+		// use ... as T, then impl T: the type is the aliased one.
+		{"c/src/f.rs", "m4", false},
+		{"c/src/h.rs", "m6", true},
+		// an impl written with a path names the type in that module.
+		{"c/src/i.rs", "m7", false},
+		{"c/src/j.rs", "m8", true},
+		{"c/src/ali.rs", "Orig", true},
+		{"c/src/ali.rs", "Other", false},
+		// 621: a pub use of an inline module of a hidden file, and a chain through a hidden file.
+		{"c/src/inl.rs", "Shown", true},
+		{"c/src/inl.rs", "Unshown", false},
+		{"c/src/chain/deeper.rs", "Link", true},
+		{"c/src/chain/deeper.rs", "NotLink", false},
+	} {
+		if got := has(rows, map[string]string{"path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestExportedAPIFirstQueriesRace: the Rust rules of a tree are derived by the first query
+// that needs them, so queries that arrive together (a snapshot nobody has asked yet) must
+// all get the same, correct rows (run with -race).
+func TestExportedAPIFirstQueriesRace(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
+		"c/src/hidden.rs": "pub fn leak() {}\n",
+		"c/src/api.rs":    "pub fn open() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	id := repos.GetRepositories()[0].GetId()
+	const n = 8
+	got := make([][]map[string]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], errs[i] = callBuiltin(t, f.srv.Builtins(), id, "exported_api", map[string]string{"path": "c", "limit": "100"})
+		}()
+	}
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if !has(got[i], map[string]string{"path": "c/src/api.rs", "name": "open"}) || has(got[i], map[string]string{"path": "c/src/hidden.rs", "name": "leak"}) {
+			t.Errorf("query %d: wrong rows %v", i, got[i])
+		}
+	}
+}
+
+// TestExportedAPIIsAPlainQuery: the module tree is resolved once per tree, on the first
+// query (Repo.rustRows), so exported_api is main's plain query with constants for the tree's
+// rows: no CTEs and no read of imports, whatever the path. A path with no Rust (Go, Markdown)
+// answers as the parser's exported says; a Rust crate beside it does not change that.
+func TestExportedAPIIsAPlainQuery(t *testing.T) {
+	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
+	q := exportedAPISQL(call, "s.exported")
+	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") {
+		t.Fatalf("exported_api is not the plain query:\n%s", q)
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":    "mod hidden;\n",
+		"c/src/hidden.rs": "pub fn leak() {}\n",
+		"g/main.go":       "package g\n\nfunc Exported() {}\n",
+		"README.md":       "# readme\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	for path, want := range map[string]map[string]bool{"g": {"Exported": true}, "README.md": {}, "c": {"leak": false}} {
+		rows, err := runTool(t, f, "exported_api", map[string]string{"path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, w := range want {
+			if got := has(rows, map[string]string{"name": name}); got != w {
+				t.Errorf("exported_api %s: %s = %v, want %v in %v", path, name, got, w, rows)
+			}
 		}
 	}
 }

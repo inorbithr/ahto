@@ -150,6 +150,10 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	if err != nil {
 		return nil, 0, err
 	}
+	exp, err := r.ExportedSQL(ctx, head, "s", "f.path")
+	if err != nil {
+		return nil, 0, err
+	}
 	a := &sqlArgs{}
 	from = a.renumber(from, files)
 	full := "lower(coalesce(s.container || '.', '') || s.name)"
@@ -160,7 +164,7 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	// narrow it (650 ms against 260 ms on golang/go, 2026-12-02). The doc-comment line is read
 	// for the limit rows only.
 	lim := a.add(limit)
-	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, s.exported, ` + rank + ` AS rank
+	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + exp + ` AS exported, ` + rank + ` AS rank
   FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
   WHERE f.path IS NOT NULL AND ` + cond + `),
 t AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)
