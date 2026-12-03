@@ -11,7 +11,7 @@ import (
 
 // bundleUploadAPT is `ahto bundle upload-apt`: it sends the repository scripts/apt.sh built.
 func bundleUploadAPT(ctx context.Context, cmd *ucli.Command) error {
-	if err := requireEnv(os.Getenv, envPublishEndpoint, envPublishBucket,
+	if err := needSettings(os.Getenv, envPublishEndpoint, envPublishBucket,
 		envPublishAPIToken, envPublishAccountID, envPublishParentKey); err != nil {
 		return err
 	}

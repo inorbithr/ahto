@@ -264,7 +264,26 @@ func TestJobs(t *testing.T) {
 	if !busy || scheduled.Trigger != TriggerSchedule {
 		t.Fatalf("the schedule did not queue a sync when due: %+v", scheduled)
 	}
-	wait(t, y, scheduled.ID)
+	seq := y.lakeSeq(t)
+	if scheduled = wait(t, y, scheduled.ID); scheduled.Result == nil || scheduled.Result.Status != crawl.StatusUnchanged || scheduled.Result.RunID != "" {
+		t.Fatalf("scheduled sync with nothing new = %+v", scheduled.Result)
+	}
+	// It published nothing, so a gateway keeps the lake it has open, and the schedule
+	// counts from when it checked.
+	if got := y.lakeSeq(t); got != seq {
+		t.Fatalf("an unchanged scheduled sync published manifest %d after %d", got, seq)
+	}
+	checked, ok := y.Checked(repo)
+	if !ok || !checked.Equal(scheduled.Finished) {
+		t.Fatalf("checked = %s %v, want %s", checked, ok, scheduled.Finished)
+	}
+	if next = y.Next(repo, last[repo]); !next.Equal(checked.Add(time.Hour)) {
+		t.Fatalf("next sync after an unchanged scheduled one = %s, want %s", next, checked.Add(time.Hour))
+	}
+	y.tick(next.Add(-time.Second))
+	if _, busy := y.ActiveJob(repo); busy {
+		t.Fatal("the schedule queued again right after an unchanged scheduled sync")
+	}
 
 	row, err := y.Remove(t.Context(), repo)
 	if err != nil || row.RepoID != repo {
@@ -311,4 +330,15 @@ func TestRefreshStopped(t *testing.T) {
 	if strings.Contains(out.String(), `"level":"warn"`) || !strings.Contains(out.String(), "crawl: stopped while") {
 		t.Fatalf("a stopped refresh logged:\n%s", out.String())
 	}
+}
+
+// lakeSeq is the sequence of the lake's current manifest.
+func (y *Syncer) lakeSeq(t *testing.T) int64 {
+	t.Helper()
+	l, err := lake.Open(t.Context(), y.settings, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Current().Seq
 }

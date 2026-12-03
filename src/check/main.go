@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ const Usage = `ahto check: run a repository's checks and skip the ones whose inp
                                       also write misses=, needs= and need_<cache>= there
   ahto check key [flags] NAME...      print each check's key and whether it is stored
   ahto check mtime                    set each tracked file's time to its last commit
+  ahto check affected [flags]         run the tests the change since the base can reach
+                                      (ahto check affected --help for its flags)
 
 Flags (before the names):
   -f FILE     the checks file (default ci/checks.json in the repository root)
@@ -51,7 +54,10 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	root, err := topLevel(ctx)
+	if sub == "affected" {
+		return errors.New("affected reads the lake, so it needs the ahto binary: ahto check affected")
+	}
+	root, err := TopLevel(ctx)
 	if err != nil {
 		return err
 	}
@@ -109,7 +115,7 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 		}
 		return nil
 	}
-	return fmt.Errorf("unknown subcommand %q (run, plan, key, mtime)", sub)
+	return fmt.Errorf("unknown subcommand %q (run, plan, key, mtime, affected)", sub)
 }
 
 func runCmd(ctx context.Context, r *Repo, f *File, checks []Check, jobs int, stdout io.Writer) error {
@@ -169,16 +175,4 @@ func appendFile(path, s string) error {
 		return err
 	}
 	return f.Close()
-}
-
-func topLevel(ctx context.Context) (string, error) {
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	out, err := (&Repo{Dir: wd}).git(ctx, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
 }

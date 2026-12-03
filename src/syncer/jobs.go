@@ -149,8 +149,12 @@ type Syncer struct {
 	jobs   map[string]*job
 	order  []string             // job ids, oldest first
 	failed map[string]time.Time // repository id: the last scheduled sync that failed
-	queue  chan string
-	write  chan struct{} // the write slot: jobs and Remove take it in turn
+	// checked maps a repository id to the last scheduled sync that found nothing new. Such
+	// a sync writes no crawl_runs row (crawl.Options.SkipUnchanged), so Next counts from
+	// whichever is later. It is lost on a restart, which costs one fetch per repository.
+	checked map[string]time.Time
+	queue   chan string
+	write   chan struct{} // the write slot: jobs and Remove take it in turn
 	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
 	changed broadcast.Signal
 
@@ -175,7 +179,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{},
+	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{}, checked: map[string]time.Time{},
 		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	y.allowLocal.Store(o.AllowLocal)
 	y.SetLocalRoots(o.LocalRoots)
@@ -450,6 +454,9 @@ func (y *Syncer) run(id string) {
 		}
 		j.State, j.Result = StateDone, &res
 		delete(y.failed, j.Repo)
+		if res.Status == crawl.StatusUnchanged && res.RunID == "" {
+			y.checked[j.Repo] = j.Finished
+		}
 	})
 	ev := y.opt.Logger.Info()
 	if err != nil {
@@ -469,6 +476,7 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		if _, in, o, err = Again(l, j.Repo, y.opt.Version); err != nil {
 			return crawl.Result{}, err
 		}
+		o.SkipUnchanged = j.Trigger == TriggerSchedule
 	}
 	y.update(j, func(j *job) { j.Stage = "crawling" })
 	// The job's stage keeps its three values (SyncJob.stage); the crawl's own stages are
@@ -627,7 +635,17 @@ func (y *Syncer) ActiveJob(repoID string) (Job, bool) {
 	return Job{}, false
 }
 
-// Next is when the schedule syncs a repository next, given its last crawl run; zero when
+// Checked is when the last scheduled sync of a repository found nothing new and so wrote
+// no crawl run, since this process started; false when none has.
+func (y *Syncer) Checked(repoID string) (time.Time, bool) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	t, ok := y.checked[repoID]
+	return t, ok
+}
+
+// Next is when the schedule syncs a repository next, given its last crawl run or the
+// last scheduled sync that found nothing new (Checked), whichever is later; zero when
 // it has no schedule. A scheduled sync that failed is tried again after the interval or
 // retryAfter, whichever is shorter.
 func (y *Syncer) Next(repoID string, last lake.CrawlRunRow) time.Time {
@@ -635,10 +653,14 @@ func (y *Syncer) Next(repoID string, last lake.CrawlRunRow) time.Time {
 	if d == 0 {
 		return time.Time{}
 	}
-	next := micros(last.FinishedTS).Add(d)
+	from := micros(last.FinishedTS)
 	y.mu.Lock()
 	failed, ok := y.failed[repoID]
+	if checked := y.checked[repoID]; checked.After(from) {
+		from = checked
+	}
 	y.mu.Unlock()
+	next := from.Add(d)
 	if retry := failed.Add(min(d, retryAfter)); ok && retry.After(next) {
 		next = retry
 	}
