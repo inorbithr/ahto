@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // File is a file written under a temporary name that appears under its name only at
@@ -151,8 +152,13 @@ func (f *File) Abort() error {
 	return cerr
 }
 
-// SyncDir syncs the folder dir of root, so a rename in it survives a power loss.
+// SyncDir syncs the folder dir of root, so a rename in it survives a power loss. Windows
+// cannot flush a folder (opening it for Sync fails with "Access is denied"), and NTFS
+// journals the rename itself, so there it does nothing.
 func SyncDir(root *os.Root, dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	d, err := root.Open(dir)
 	if err != nil {
 		return err

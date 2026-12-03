@@ -262,7 +262,21 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   still two implementations; folding them
   means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
   done here.
-- **Follow-ups.** Homebrew tap and APT (next section, #584 and #586), Windows (zip and MSI).
+- **Windows (issue #585, 2026-12-03).** Built natively on a `windows-2025` runner, not
+  cross-compiled: duckdb-go ships `libduckdb/windows-amd64` for MinGW-w64, the runner has MinGW
+  gcc, and `scripts/build.sh windows/amd64` runs under Git Bash, so no zig or mingw cross
+  toolchain is needed. Result `ahto-windows-amd64.zip` (`ahto.exe` inside) in `SHA256SUMS`, and
+  `scripts/get.ps1` (Windows PowerShell 5.1 and later) verifies the sum before `Expand-Archive`,
+  installs into `%LOCALAPPDATA%\ahto\bin` and adds it to the user PATH. The job is
+  `.github/workflows/windows.yml`, one definition that runs on pull requests and is called
+  from `release.yml` (`build-windows`), so the release job and the proof are the same steps. It
+  found three Windows faults the Unix builds could not: `mise exec` cannot run a script (use
+  `bash scripts/build.sh`), a folder cannot be fsynced (`atomicfile.SyncDir` does nothing on
+  Windows), and the lake needed a Windows file lock (`src/lake/lock_windows.go`, `LockFileEx`
+  on one byte far past the pid line, sharing the retry loop in `lock.go` with Unix).
+  Proof: the job's steps `version`, `doctor`, a crawl of the checkout and a `query sql`, the
+  lake and upgrade Go tests, `get.ps1` install and bad-sum refusal, `ahto upgrade`.
+- **Follow-ups.** Homebrew tap and APT (next section, #584 and #586), a Windows MSI/winget.
 
 ## Follow-up: Homebrew tap and APT repository (2026-12-03, issues #584 and #586)
 
@@ -389,3 +403,18 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   `touch`, so it does not run on a Mac. Neither is the workflow itself proven. `.github/workflows/release.yml` still has the legacy raw
   `ahto-linux-amd64` binary name in the publish and apt-upload steps (the transition names,
   ADR 0018).
+
+## Note 2026-12-03: self-repository syntax for the Windows reusable workflow
+
+`release.yml` calls `windows.yml` with `uses: $/.github/workflows/windows.yml` instead of
+`./.github/workflows/windows.yml`. Reason: zizmor's `self-repository` audit (code-scanning alert
+17) flags the workspace-relative form. GitHub added the `$/` form on 2026-07-30 (changelog
+"Reference same-repository actions with self-repository syntax"; runner 2.336.0 or newer; works
+for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint 1.7.12 (latest,
+2026-03-30) rejects `$/` in `jobs.<id>.uses`; CI does not run actionlint, so nothing fails.
+
+## Follow-up: #609 merged with main after #591 landed (2026-12-03)
+
+- **Found.** #591 (1aed5711) put Windows on main and added a self-repository note to this ADR.
+  Only this ADR conflicted; both notes are kept. `release.yml`, `scripts/assets.txt` and
+  `assets_test.go` merged cleanly, so there is still one asset list.

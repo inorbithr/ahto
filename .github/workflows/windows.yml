@@ -1,0 +1,119 @@
+# Builds ahto for Windows on a Windows runner and proves the archive: ahto-windows-amd64.zip
+# (ahto.exe inside, scripts/build.sh), installed with scripts/get.ps1 after its SHA256SUMS
+# check, and `ahto upgrade` replacing an ahto.exe from that zip. It is the one definition of
+# the Windows build: release.yml calls it for a tag (job build-windows, web-app true, so the
+# zip embeds the web app) and it runs on its own for a pull request that touches what it
+# proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows.
+#
+# Why native: ahto uses cgo for DuckDB (atlas/adr/0003); duckdb-go ships a prebuilt
+# windows-amd64 library for MinGW-w64 (go.duckdb.org/libduckdb/windows-amd64), and the
+# Windows runner has MinGW-w64 gcc, so the build needs no cross-compiler. Actions are pinned
+# to the commits release.yml uses.
+name: windows
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows.yml
+      - scripts/build.sh
+      - scripts/get.ps1
+      - src/upgrade/**
+      - src/lake/**
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      web-app:
+        description: "embed the web app from the artifact web-app (built by the calling workflow)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  build:
+    name: build windows/amd64
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scripts/version.sh stamps the tag
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go
+          cache: false
+      - if: ${{ inputs.web-app }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-app
+          path: ui/app/dist
+      - name: toolchain
+        run: |
+          gcc --version | head -1
+          mise exec -- go version
+      - name: build
+        run: |
+          echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
+          mise exec -- bash scripts/build.sh windows/amd64
+          ls -l dist
+          cat dist/SHA256SUMS
+      - name: smoke, the binary
+        run: |
+          exe=dist/ahto-windows-amd64.exe
+          "$exe" version
+          got="$("$exe" --version)"
+          test "$got" = "ahto version $want" || { echo "says '$got', want 'ahto version $want'" >&2; exit 1; }
+          "$exe" --help | head -5
+          if [ -f ui/app/dist/index.html ]; then
+            entry="$(find src/webui/dist/assets -name 'index-*.js' -exec basename {} \; | head -1)"
+            grep -q "$entry" "$exe" || { echo "no web app in $exe" >&2; exit 1; }
+          fi
+          # A tiny query: DuckDB loads and answers (the doctor loads it too).
+          export XDG_DATA_HOME="$RUNNER_TEMP\\ahto-data"
+          "$exe" doctor | grep -E '^duckdb +ok'
+          # A real crawl of this checkout (local path, newest commit, no parse) makes a lake.
+          "$exe" crawl --depth 1 --no-parse "$GITHUB_WORKSPACE"
+          "$exe" query sql "select count(*) as commits from commits" | tee query.out
+          grep -qE "[1-9]" query.out
+      - name: smoke, the lake lock (LockFileEx)
+        run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade
+      # get.ps1 in Windows PowerShell 5.1, the one every Windows has.
+      - name: smoke, get.ps1 installs the zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:RUNNER_TEMP 'installed'
+          .\scripts\get.ps1 -From dist -BinDir $bin -NoDoctor -NoPath
+          $got = & (Join-Path $bin 'ahto.exe') --version
+          Write-Host $got
+          if ($got -ne "ahto version $env:want") { throw "installed ahto says '$got'" }
+      - name: smoke, get.ps1 refuses a wrong sum
+        shell: powershell
+        run: |
+          $bad = Join-Path $env:RUNNER_TEMP 'bad'
+          New-Item -ItemType Directory $bad | Out-Null
+          Copy-Item dist\ahto-windows-amd64.zip $bad
+          ('0' * 64 + '  ahto-windows-amd64.zip') | Set-Content (Join-Path $bad 'SHA256SUMS')
+          $out = Join-Path $env:RUNNER_TEMP 'refused'
+          $failed = $false
+          try { .\scripts\get.ps1 -From $bad -BinDir $out -NoDoctor -NoPath } catch { $failed = $true; Write-Host $_.Exception.Message }
+          if (-not $failed) { throw 'get.ps1 installed a zip that does not match SHA256SUMS' }
+          if (Test-Path (Join-Path $out 'ahto.exe')) { throw 'ahto.exe was written after a bad sum' }
+      - name: smoke, ahto upgrade replaces ahto.exe from the zip
+        run: |
+          cp dist/ahto-windows-amd64.exe "$RUNNER_TEMP/old.exe"
+          # --force: a build from source is replaced only with it. The running old.exe is
+          # renamed aside by `ahto upgrade`, and the new file moved in.
+          "$RUNNER_TEMP/old.exe" upgrade --from dist --force
+          "$RUNNER_TEMP/old.exe" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ahto-windows
+          path: dist/ahto-windows-amd64.zip
+          if-no-files-found: error
