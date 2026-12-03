@@ -60,11 +60,11 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 		x.persons[p.id] = p
 	case p2p.KindGrant:
 		if p := x.persons[string(f0)]; p != nil {
-			p.grants = append(p.grants, grantRow{h: h, glob: string(f1), roles: p2p.RoleSet(e.Arg)})
+			p.grants = addGrant(p.grants, h, string(f1), e.Arg)
 		}
 	case p2p.KindUngrant:
 		if p := x.persons[string(f0)]; p != nil {
-			p.grants = slices.DeleteFunc(p.grants, func(g grantRow) bool { return bytes.Equal(g.h[:], f1) })
+			p.grants = dropGrant(p.grants, f1)
 		}
 	case p2p.KindRevokePerson:
 		if p := x.persons[string(f0)]; p != nil && bytes.Equal(p.adm[:], f1) {
@@ -73,25 +73,44 @@ func (x *netIndex) track(e p2p.EntryV2, seq uint64, h [32]byte) {
 	}
 }
 
+// addGrant is gs with the grant h (a glob, role bits arg) at its end.
+func addGrant(gs []grantRow, h [32]byte, glob string, arg uint64) []grantRow {
+	return append(gs, grantRow{h: h, glob: glob, roles: p2p.RoleSet(arg)})
+}
+
+// dropGrant is gs without the grant whose entry hash is h.
+func dropGrant(gs []grantRow, h []byte) []grantRow {
+	return slices.DeleteFunc(gs, func(g grantRow) bool { return bytes.Equal(g.h[:], h) })
+}
+
+// grantsPB is gs as the API's grants of the principal id.
+func grantsPB(gs []grantRow, id string) (out []*identityv1.Grant) {
+	for _, g := range gs {
+		out = append(out, &identityv1.Grant{Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob})
+	}
+	return out
+}
+
+// stateOf is the state of a principal that is live or revoked, with an expiry exp (unix
+// seconds, 0 never), at unix time now.
+func stateOf(live bool, exp uint64, now int64) identityv1.State {
+	switch {
+	case !live:
+		return identityv1.State_STATE_REVOKED
+	case exp != 0 && uint64(now) >= exp: //nolint:gosec // now is after 1970
+		return identityv1.State_STATE_EXPIRED
+	}
+	return identityv1.State_STATE_ACTIVE
+}
+
 // pb is the API's person for p at unix time now.
 func (x *netIndex) pb(p *personRow, now int64) *identityv1.Person {
 	out := &identityv1.Person{
-		Id: p.id, Owner: p.id == x.owner && p.live, State: identityv1.State_STATE_ACTIVE,
-		CreatedAt: stamp(time.Unix(p.created, 0)),
+		Id: p.id, Owner: p.id == x.owner && p.live, State: stateOf(p.live, p.exp, now),
+		CreatedAt: stamp(time.Unix(p.created, 0)), Grants: grantsPB(p.grants, p.id),
 	}
 	if p.name != p.id {
 		out.DisplayName = p.name // the founding person's name is its id; a join has none
-	}
-	switch {
-	case !p.live:
-		out.State = identityv1.State_STATE_REVOKED
-	case p.exp != 0 && uint64(now) >= p.exp: //nolint:gosec // now is after 1970
-		out.State = identityv1.State_STATE_EXPIRED
-	}
-	for _, g := range p.grants {
-		out.Grants = append(out.Grants, &identityv1.Grant{
-			Id: hex.EncodeToString(g.h[:]), PrincipalId: p.id, Role: rolePB(g.roles), Resource: g.glob,
-		})
 	}
 	return out
 }

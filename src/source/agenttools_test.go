@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -724,6 +725,77 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 	} {
 		if got := has(rows, map[string]string{"section": "caller", "path": c.path, "name": c.name}); got != c.want {
 			t.Errorf("caller %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestAnswerVersionMovesWithTheLake: a built-in's cached answer is keyed on the lake
+// snapshot. An explain_symbol answered before the parse (no definition) must not be the
+// answer after it at the same commit, so the parse must change every lake built-in's
+// Version, explain_symbol's (which also names the advisory files) among them.
+func TestAnswerVersionMovesWithTheLake(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow")
+	}
+	w := agentFixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	f := serveSettings(t, w, s)
+	definitions := func() int {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range rows {
+			if r["section"] == "definition" {
+				n++
+			}
+		}
+		return n
+	}
+	versions := func() map[string]string {
+		out := map[string]string{}
+		for _, b := range f.srv.Builtins() {
+			if b.Pure && b.Version != nil {
+				out[b.Name] = b.Version()
+			}
+		}
+		return out
+	}
+	if n := definitions(); n != 0 {
+		t.Fatalf("before the parse: %d definitions of Open", n)
+	}
+	before := versions()
+
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
+		_ = l.Close()
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := definitions(); n == 0 {
+		t.Fatal("after the parse: no definition of Open")
+	}
+	after := versions()
+	for _, b := range f.srv.Builtins() {
+		if !b.Pure {
+			continue
+		}
+		if b.Version == nil {
+			t.Errorf("%s is cached with no Version: its answer outlives a parse", b.Name)
+		} else if before[b.Name] == after[b.Name] {
+			t.Errorf("%s: Version %q did not change with the parse", b.Name, after[b.Name])
 		}
 	}
 }

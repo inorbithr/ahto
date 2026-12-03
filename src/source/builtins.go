@@ -21,7 +21,7 @@ func (s *Server) Builtins() []function.Builtin {
 	return append([]function.Builtin{
 		// Observability: the files of the tree and their history, from StatsQuery.
 		s.lake(function.Builtin{
-			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true, Version: s.atVersion,
+			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
 			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster. " +
 				"With since or until, every commit reachable from the commit counts, side branches too, merges not, by commit time in [since, until), as git log --no-merges --since --until counts them; a file deleted since still shows, with no language or lines. " +
 				"A since that is not a time is a commit, tag or branch: only the commits reachable from the commit and not from it count, as git log --no-merges since..HEAD (a number is always Unix seconds). " +
@@ -415,7 +415,17 @@ type lakeQuery func(ctx context.Context, r *query.Repo, commit git.OID, call fun
 // lake makes b run q: it holds the lake state, resolves the repository and the commit
 // (the head when the call names none), and answers the rows as Arrow. Releasing the
 // reader frees the query and the state.
+//
+// A cached answer is keyed on the lake snapshot as well as on the commit: a parse or a
+// sync that rewrites the rows of a commit (a parser upgrade, a read model built later)
+// makes a new snapshot, so the answer from before it is not served again. b.Version,
+// when set, names what else the answer reads (the advisory files).
 func (s *Server) lake(b function.Builtin, q lakeQuery) function.Builtin {
+	if v := b.Version; v != nil {
+		b.Version = func() string { return s.atVersion() + "\x00" + v() }
+	} else {
+		b.Version = s.atVersion
+	}
 	b.Run = func(ctx context.Context, call function.BuiltinCall) (_ array.RecordReader, err error) {
 		st, release, err := s.acquire(ctx)
 		if err != nil {
