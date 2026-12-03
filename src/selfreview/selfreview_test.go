@@ -177,3 +177,66 @@ func TestKeyIsStable(t *testing.T) {
 		t.Errorf("line key = %q", k)
 	}
 }
+
+func TestCompleteFlagsPerSignal(t *testing.T) {
+	res := func(f Caller, opt Options) Result {
+		r, err := Sense(context.Background(), f, "repo", "", opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := res(fixture(), Options{}); !r.Complete[Hotspot] || !r.Complete[Duplicate] || !r.Complete[WeakTest] || !r.Complete[Risk] {
+		t.Errorf("clean run complete = %v", r.Complete)
+	}
+	// A list that comes back exactly at its limit may be cut short.
+	if r := res(fixture(), Options{HotLimit: 3}); r.Complete[Hotspot] {
+		t.Errorf("hot_files at its limit must be incomplete: %v", r.Complete)
+	}
+	// One explain_symbol failing leaves the weak-test pass incomplete.
+	f := fixture()
+	f.errs = map[string]error{"explain_symbol": errors.New("boom")}
+	if r := res(f, Options{}); r.Complete[WeakTest] {
+		t.Error("a failed explain_symbol must make weak-test incomplete")
+	}
+	// parse_errors failing leaves risk incomplete; so does no security source.
+	f = fixture()
+	f.errs = map[string]error{"parse_errors": errors.New("boom")}
+	if r := res(f, Options{}); r.Complete[Risk] {
+		t.Error("a failed parse_errors must make risk incomplete")
+	}
+	if r := res(&noSec{fixture()}, Options{}); r.Complete[Risk] {
+		t.Error("risk without a security source must be incomplete")
+	}
+}
+
+func TestCollidingKeysAreDisambiguated(t *testing.T) {
+	f := fixture()
+	// Two FIXMEs in one file, two security findings with one rule on one line, and one lone.
+	f.rows["todo_comments"] = []Row{
+		{"path": "src/a.go", "line": int64(12), "tag": "FIXME", "text": "one"},
+		{"path": "src/a.go", "line": int64(40), "tag": "FIXME", "text": "two"},
+	}
+	f.sec = []Row{
+		{"severity": "high", "rule": "G101", "path": "src/a.go", "line": int64(10), "title": "same"},
+		{"severity": "high", "rule": "G101", "path": "src/a.go", "line": int64(10), "title": "same"},
+	}
+	res, err := Sense(context.Background(), f, "repo", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, r := range res.Ranked {
+		if seen[r.Key()] {
+			t.Errorf("duplicate key %s", r.Key())
+		}
+		seen[r.Key()] = true
+	}
+	// The untouched findings keep their plain key.
+	if !seen["selfreview:weak-test:src/a.go:Untested"] {
+		t.Error("a finding that does not collide must keep its plain key")
+	}
+	if len(res.Ranked) != 9 { // 2 hotspots, 1 duplicate, 1 weak test, 5 risks: nothing merged away
+		t.Errorf("ranked %d, findings were lost", len(res.Ranked))
+	}
+}

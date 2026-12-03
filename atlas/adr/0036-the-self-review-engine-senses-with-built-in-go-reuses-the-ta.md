@@ -53,6 +53,8 @@ and never ship a parallel version of something that exists.
 
 - 2026-12-01: accepted alongside RFC 0040, after the reconnaissance that found all four signals
   already exist as built-ins. Implements PRD 0010.
-- 2026-12-03: built as decided. The command reuses `analyse`, `selectRepo`, `openBackends`,
+- 2026-12-03: implemented as decided in PR 270 (not yet merged). The command reuses `analyse`, `selectRepo`, `openBackends`,
   `callRows`, `withTasks` and `printRecords`; the only new store code is the label-keyed upsert in
   `src/selfreview/file.go`, over the existing task service.
+- 2026-12-03: review fix. Reconcile closes a task only when its signal's pass completed, so the
+  engine's "only writes tasks" guarantee also means it never retires work it could not verify.

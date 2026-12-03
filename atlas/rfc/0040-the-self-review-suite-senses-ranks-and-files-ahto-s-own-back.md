@@ -70,15 +70,22 @@ human can see *why* an item is where it is.
 
 ### Filing into the PRD 0004 task tree
 
-A stable **key** per finding = `selfreview:<signal>:<file>:<symbol>`. On a `--write-tasks` run:
+A stable **key** per finding = `selfreview:<signal>:<file>:<symbol>`. Keys are unique: when two
+findings would share one (a rule id, a tag or `parse-error` repeating in a file, an overloaded
+name), only those get a salt, a short hash of their detail, then the line, then their position;
+`File` refuses a list with a duplicate key. On a `--write-tasks` run:
 
 - ensure a `self-review` project/epic exists (created once);
 - for each top-N ranked item, **upsert** a task under it keyed by the stable key — create if
   absent, else update score/evidence/body in place (no duplicate on re-run); evidence rows and the
   query string attach as the task's evidence;
-- **reconcile**: any open `self-review:*` task whose key did not reappear in this run has had its
-  signal clear — mark it done with evidence "signal cleared on <date>, was <old score>". This is
-  the close-the-loop mechanism: a landed fix that removes the signal retires its own task.
+- **reconcile**: any open `self-review:*` task whose key did not reappear in this run, and whose
+  signal's pass completed (no error, no list limit or probe cap reached), has had its signal
+  clear — mark it done with evidence "signal cleared on <date>: <key> no longer appears in the
+  self-review run". No old score is stored: the score is relative to the rest of the run (min-max),
+  so it is left out of the task body too, and a stable finding is not rewritten on every run.
+  This is the close-the-loop mechanism: a landed fix that removes the signal retires its own
+  task. A task of an incomplete pass stays open and is reported as held.
 
 Tasks are filed `ready` with no dependency, so `task_list_next` surfaces the top of the backlog
 with zero new code on the read side.
@@ -126,9 +133,16 @@ with zero new code on the read side.
   before the lake is handed to the function service, then runs the passes through `callRows`.
   Decisions: a task is closed only when its key is absent from the whole ranked list, never
   because it ranks below the top N; a symbol the tree does not define is skipped in the weak-test
-  pass, so a missing symbol is not read as an untested one. Known limit: the weak-test and
-  hotspot passes are capped (80 symbols, 50 files), so a task whose symbol drops out of a cap is
-  closed as cleared on that run and reopened as a new task if it returns. Tests: pass and rank
+  pass, so a missing symbol is not read as an untested one. Tests: pass and rank
   unit tests on a fake Caller, filing tests on an in-process task store, and a CLI test that
   crawls a fixture repo and files its list twice (second run adds nothing). The nightly schedule
   and the owner's top-five spot check (Study 0044) are still open.
+- 2026-12-03 (review fixes, PR 270): an independent review found three defects, all fixed.
+  Keys could collide (see Filing): findings now carry a salt only when they collide, and `File`
+  fails loudly on a duplicate key. A capped or failed pass could close live tasks (issue 513):
+  `Sense` now returns a per-signal complete flag (`Result.Complete`) that is false when the pass
+  errored, any list came back at its limit (50 hot files, 1000 functions, 50 duplicate
+  clusters, 500 exported symbols, 100 parse errors, 200 comments), the weak-test probe cap was
+  hit or an explain call failed, or the security source was absent or failed; `File` closes only
+  tasks whose signal is complete. The score is no longer in the task body. Open: the nightly
+  schedule (issue 514) and the owner's top-five spot check (Study 0044).

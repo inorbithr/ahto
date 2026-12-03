@@ -18,19 +18,28 @@ type SecuritySource interface {
 	Findings(ctx context.Context, repo, at string) ([]Row, error)
 }
 
+// Limits the passes ask the built-ins for. A pass whose list comes back exactly this long may
+// have been cut short, so it is not complete (see Result.Complete).
+const (
+	fnLimit    = 1000 // largest_functions
+	apiLimit   = 500  // exported_api
+	parseLimit = 100  // parse_errors
+	todoLimit  = 200  // todo_comments
+)
+
 // senseHotspots composes hot_files (churn) with largest_functions (complexity): a file that is
 // both busy and intricate sorts first. Raw = commits * the longest function's length, anchored
 // at that function. Neither built-in is reimplemented.
-func senseHotspots(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, error) {
+func senseHotspots(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, bool, error) {
 	limit := strconv.Itoa(opt.hotLimit())
 	hot, err := c.Builtin(ctx, "hot_files", repo, at, map[string]string{"limit": limit})
 	if err != nil {
-		return nil, "", fmt.Errorf("hot_files: %w", err)
+		return nil, "", false, fmt.Errorf("hot_files: %w", err)
 	}
 	// Longest function per file, from one largest_functions call over the whole repo.
-	fns, err := c.Builtin(ctx, "largest_functions", repo, at, map[string]string{"limit": "1000"})
+	fns, err := c.Builtin(ctx, "largest_functions", repo, at, map[string]string{"limit": strconv.Itoa(fnLimit)})
 	if err != nil {
-		return nil, "", fmt.Errorf("largest_functions: %w", err)
+		return nil, "", false, fmt.Errorf("largest_functions: %w", err)
 	}
 	type fn struct {
 		name string
@@ -61,7 +70,12 @@ func senseHotspots(ctx context.Context, c Caller, repo, at string, opt Options) 
 			Call:     fmt.Sprintf("hot_files(limit=%s) x largest_functions(path=%s)", limit, path),
 		})
 	}
-	return out, fmt.Sprintf("%d hot files with a parsed function", len(out)), nil
+	complete := len(hot) < opt.hotLimit() && len(fns) < fnLimit
+	note := fmt.Sprintf("%d hot files with a parsed function", len(out))
+	if !complete {
+		note += "; a list hit its limit, so absent files are not proven cleared"
+	}
+	return out, note, complete, nil
 }
 
 // placeRe parses one "path:line name" entry of duplicate_functions' places column.
@@ -70,12 +84,12 @@ var placeRe = regexp.MustCompile(`^(.+?):(\d+)\s+(.*)$`)
 // senseDuplicates composes duplicate_functions: exact body-hash copies, already ordered
 // copies*lines. One finding per cluster, anchored at its first place; Raw = copies * lines.
 // Exact-signal only, so it never cries wolf.
-func senseDuplicates(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, error) {
+func senseDuplicates(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, bool, error) {
 	rows, err := c.Builtin(ctx, "duplicate_functions", repo, at, map[string]string{
 		"min_lines": "6", "limit": strconv.Itoa(opt.hotLimit()),
 	})
 	if err != nil {
-		return nil, "", fmt.Errorf("duplicate_functions: %w", err)
+		return nil, "", false, fmt.Errorf("duplicate_functions: %w", err)
 	}
 	var out []Finding
 	for _, r := range rows {
@@ -95,7 +109,12 @@ func senseDuplicates(ctx context.Context, c Caller, repo, at string, opt Options
 			Call:     fmt.Sprintf("duplicate_functions(min_lines=6, limit=%d)", opt.hotLimit()),
 		})
 	}
-	return out, fmt.Sprintf("%d duplicated clusters (>=6 lines)", len(out)), nil
+	complete := len(rows) < opt.hotLimit()
+	note := fmt.Sprintf("%d duplicated clusters (>=6 lines)", len(out))
+	if !complete {
+		note += "; list hit its limit, so absent clusters are not proven cleared"
+	}
+	return out, note, complete, nil
 }
 
 func firstPlace(places string) (file string, line int, sym string) {
@@ -125,14 +144,14 @@ var isTestPath = regexp.MustCompile(`(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.
 // reach it" section: an exported function or method no test reaches is a finding, scored by its
 // caller count so the untested code the most things rely on sorts first. Bounded by Options.TestCap
 // explain_symbol probes (noted), and restricted to functions and methods.
-func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, error) {
-	api, err := c.Builtin(ctx, "exported_api", repo, at, map[string]string{"documented": "any", "limit": "500"})
+func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, bool, error) {
+	api, err := c.Builtin(ctx, "exported_api", repo, at, map[string]string{"documented": "any", "limit": strconv.Itoa(apiLimit)})
 	if err != nil {
-		return nil, "", fmt.Errorf("exported_api: %w", err)
+		return nil, "", false, fmt.Errorf("exported_api: %w", err)
 	}
 	cap := opt.testCap()
 	var out []Finding
-	probed, truncated := 0, false
+	probed, truncated, failed := 0, false, 0
 	for _, r := range api {
 		kind, path, name := str(r, "kind"), str(r, "path"), str(r, "name")
 		if kind != "function" && kind != "method" {
@@ -151,7 +170,8 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 			"name": name, "path": path, "line": strconv.Itoa(line),
 		})
 		if err != nil {
-			continue // one symbol failing to explain does not sink the pass
+			failed++ // one symbol failing to explain does not sink the pass, but it is not complete
+			continue
 		}
 		tests, callers, missing := 0, 0, false
 		for _, s := range secs {
@@ -181,7 +201,13 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 	if truncated {
 		note += fmt.Sprintf("; cap %d reached, deeper symbols unprobed", cap)
 	}
-	return out, note, nil
+	if failed > 0 {
+		note += fmt.Sprintf("; %d symbol(s) failed to explain", failed)
+	}
+	if len(api) >= apiLimit {
+		note += fmt.Sprintf("; exported_api hit its limit %d", apiLimit)
+	}
+	return out, note, !truncated && failed == 0 && len(api) < apiLimit, nil
 }
 
 // severityRaw maps a security severity name to a comparable 0..100 raw.
@@ -204,9 +230,10 @@ func severityRaw(sev string) float64 {
 // one) lead, scored by their own severity; parse_errors (broken source) and FIXME/HACK/XXX
 // comments fold in as hygiene on a comparable scale. If no SecuritySource is wired the pass
 // yields only hygiene and says so.
-func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, error) {
+func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]Finding, string, bool, error) {
 	var out []Finding
 	secNote := "no security source wired"
+	complete := false // without the security source the pass cannot prove a security finding gone
 	if ss, ok := c.(SecuritySource); ok {
 		rows, err := ss.Findings(ctx, repo, at)
 		if err != nil {
@@ -222,10 +249,12 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 				})
 			}
 			secNote = fmt.Sprintf("%d security findings", len(rows))
+			complete = true
 		}
 	}
 	// parse_errors: broken source is serious hygiene.
-	if pe, err := c.Builtin(ctx, "parse_errors", repo, at, map[string]string{"limit": "100"}); err == nil {
+	if pe, err := c.Builtin(ctx, "parse_errors", repo, at, map[string]string{"limit": strconv.Itoa(parseLimit)}); err == nil {
+		complete = complete && len(pe) < parseLimit
 		for _, r := range pe {
 			out = append(out, Finding{
 				Signal: Risk, File: str(r, "path"), Line: 1, Symbol: "parse-error",
@@ -235,9 +264,12 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 				Call:     "parse_errors(limit=100)",
 			})
 		}
+	} else {
+		complete = false
 	}
 	// FIXME/HACK/XXX only: TODO is too noisy to file (RFC: never cry wolf).
-	if td, err := c.Builtin(ctx, "todo_comments", repo, at, map[string]string{"tag": "any", "limit": "200"}); err == nil {
+	if td, err := c.Builtin(ctx, "todo_comments", repo, at, map[string]string{"tag": "any", "limit": strconv.Itoa(todoLimit)}); err == nil {
+		complete = complete && len(td) < todoLimit
 		for _, r := range td {
 			tag := strings.ToUpper(str(r, "tag"))
 			raw := 0.0
@@ -257,6 +289,12 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 				Call:     "todo_comments(tag=any, limit=200)",
 			})
 		}
+	} else {
+		complete = false
 	}
-	return out, "security: " + secNote + "; plus parse_errors and FIXME/HACK/XXX hygiene", nil
+	note := "security: " + secNote + "; plus parse_errors and FIXME/HACK/XXX hygiene"
+	if !complete {
+		note += "; incomplete, so absent risks are not proven cleared"
+	}
+	return out, note, complete, nil
 }

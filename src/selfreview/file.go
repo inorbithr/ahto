@@ -31,9 +31,10 @@ type Tasks = taskv1.TaskServiceClient
 type Filed struct {
 	Epic    string   // id of the self-review parent task
 	Created []string // task ids added
-	Updated []string // task ids whose score, body or evidence changed
+	Updated []string // task ids whose title, body or evidence changed
 	Closed  []string // task ids retired because their signal cleared
 	Kept    int      // open tasks already current
+	Held    int      // open tasks not in the run whose signal was incomplete, so left open
 }
 
 // open states a self-review task can be in before it is closed.
@@ -46,9 +47,19 @@ var openStates = []taskv1.State{
 // and every open self-review task whose key is not anywhere in ranked has had its signal
 // clear, so it is marked done with that as its evidence. Items below the top N stay as they
 // are: a task is retired only when the signal is gone, not when it merely ranks lower.
-// repo is the repository id the tasks are about; now dates the close evidence.
-func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, top int, now time.Time) (Filed, error) {
+// A task is closed only when its signal's pass is in complete (Result.Complete): a pass that
+// failed or hit a cap cannot prove a finding gone, so those tasks stay open and are counted
+// as Held. Two findings with one key are a bug in the caller and fail loudly before anything
+// is written. repo is the repository id the tasks are about; now dates the close evidence.
+func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, complete map[Signal]bool, top int, now time.Time) (Filed, error) {
 	var out Filed
+	seen := map[string]bool{}
+	for _, r := range ranked {
+		if seen[r.Key()] {
+			return out, fmt.Errorf("selfreview: duplicate key %s: two findings would share one task", r.Key())
+		}
+		seen[r.Key()] = true
+	}
 	epic, err := ensureEpic(ctx, tc)
 	if err != nil {
 		return out, err
@@ -63,10 +74,6 @@ func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, top int, 
 		if k := keyOf(t); k != "" {
 			byKey[k] = t
 		}
-	}
-	seen := map[string]bool{}
-	for _, r := range ranked {
-		seen[r.Key()] = true
 	}
 	n := len(ranked)
 	if top > 0 && top < n {
@@ -110,6 +117,10 @@ func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, top int, 
 		if seen[key] {
 			continue
 		}
+		if !complete[signalOf(t)] {
+			out.Held++
+			continue
+		}
 		_, err := tc.SetState(ctx, &taskv1.SetStateRequest{
 			Id: t.GetId(), ExpectedVersion: t.GetVersion(), State: taskv1.State_STATE_DONE,
 			Reason:   "signal cleared",
@@ -124,6 +135,16 @@ func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, top int, 
 	return out, nil
 }
 
+// signalOf is the signal a task carries as its "signal:<name>" label ("" when it has none).
+func signalOf(t *taskv1.Task) Signal {
+	for _, l := range t.GetLabels() {
+		if s, ok := strings.CutPrefix(l, "signal:"); ok {
+			return Signal(s)
+		}
+	}
+	return ""
+}
+
 // keyOf is the finding key a task carries as a label ("" when it has none).
 func keyOf(t *taskv1.Task) string {
 	for _, l := range t.GetLabels() {
@@ -135,7 +156,7 @@ func keyOf(t *taskv1.Task) string {
 }
 
 // taskOf is the task a ranked finding becomes: the same finding always yields the same
-// title and body for the same score, so an unchanged problem is left alone.
+// title and body, so an unchanged problem is left alone.
 func taskOf(r Ranked, repo string) *taskv1.Task {
 	where := r.File
 	if r.Line > 0 {
@@ -147,7 +168,9 @@ func taskOf(r Ranked, repo string) *taskv1.Task {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n", r.Detail)
-	fmt.Fprintf(&b, "- score: %.3f\n- signal: %s\n- where: %s\n", r.Score, r.Signal, where)
+	// The score is left out on purpose: it moves with every other finding (min-max
+	// normalization), so putting it here would update a stable finding on every run.
+	fmt.Fprintf(&b, "- signal: %s\n- where: %s\n", r.Signal, where)
 	if len(r.Related) > 0 {
 		names := make([]string, len(r.Related))
 		for i, s := range r.Related {

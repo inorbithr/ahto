@@ -8,6 +8,8 @@ package selfreview
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -47,6 +49,7 @@ type Finding struct {
 	Detail   string // one line a human reads: what and why
 	Evidence []Row  // the built-in's rows that produced this finding
 	Call     string // the exact built-in call, e.g. `largest_functions(path=src/x.go)`
+	Salt     string // set by Sense only when two findings would share a key (see Disambiguate)
 }
 
 // Key is the stable identity used to upsert and reconcile the task that carries this finding.
@@ -57,7 +60,47 @@ func (f Finding) Key() string {
 	if sym == "" {
 		sym = fmt.Sprintf("L%d", f.Line)
 	}
-	return fmt.Sprintf("selfreview:%s:%s:%s", f.Signal, f.File, sym)
+	k := fmt.Sprintf("selfreview:%s:%s:%s", f.Signal, f.File, sym)
+	if f.Salt != "" {
+		k += "~" + f.Salt
+	}
+	return k
+}
+
+// Disambiguate makes every key unique. Most symbols are unique per file, but a rule id, a tag,
+// "parse-error" or an overloaded name can repeat in one file. Only the findings that collide
+// get a salt: first a short hash of their detail, then (if still equal) their line, then their
+// position in the group. A finding that does not collide keeps its plain key, so keys stay
+// stable across runs for everything else.
+func Disambiguate(fs []Finding) {
+	for _, step := range []func(i int, f *Finding){
+		func(_ int, f *Finding) { f.Salt = shortHash(f.Detail) },
+		func(_ int, f *Finding) { f.Salt += fmt.Sprintf("@L%d", f.Line) },
+		func(i int, f *Finding) { f.Salt += fmt.Sprintf("#%d", i) },
+	} {
+		groups := map[string][]int{}
+		for i := range fs {
+			groups[fs[i].Key()] = append(groups[fs[i].Key()], i)
+		}
+		changed := false
+		for _, idx := range groups {
+			if len(idx) < 2 {
+				continue
+			}
+			for n, i := range idx {
+				step(n, &fs[i])
+			}
+			changed = true
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+func shortHash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])[:6]
 }
 
 // Ranked is a Finding with its place in the backlog: Score is the weighted, normalized score;
@@ -108,6 +151,10 @@ func (o Options) hotLimit() int {
 type Result struct {
 	Ranked []Ranked
 	Notes  map[Signal]string
+	// Complete says, per signal, that its pass ran without an error and without hitting a
+	// list limit or probe cap. Only then does a finding's absence prove it cleared, so File
+	// closes a task only for a complete signal.
+	Complete map[Signal]bool
 }
 
 // Sense runs the four passes over repo at commit `at` ("" = the repository's head) and ranks
@@ -118,25 +165,27 @@ func Sense(ctx context.Context, c Caller, repo, at string, opt Options) (Result,
 	if repo == "" {
 		return Result{}, fmt.Errorf("selfreview: repo is required")
 	}
-	res := Result{Notes: map[Signal]string{}}
+	res := Result{Notes: map[Signal]string{}, Complete: map[Signal]bool{}}
 	var all []Finding
 	for _, p := range []struct {
 		sig Signal
-		run func(context.Context, Caller, string, string, Options) ([]Finding, string, error)
+		run func(context.Context, Caller, string, string, Options) ([]Finding, string, bool, error)
 	}{
 		{Hotspot, senseHotspots},
 		{Duplicate, senseDuplicates},
 		{WeakTest, senseWeakTests},
 		{Risk, senseRisk},
 	} {
-		got, note, err := p.run(ctx, c, repo, at, opt)
+		got, note, complete, err := p.run(ctx, c, repo, at, opt)
 		if err != nil {
 			res.Notes[p.sig] = "pass failed: " + err.Error()
 			continue
 		}
 		res.Notes[p.sig] = note
+		res.Complete[p.sig] = complete
 		all = append(all, got...)
 	}
+	Disambiguate(all)
 	res.Ranked = Rank(all, opt)
 	return res, nil
 }

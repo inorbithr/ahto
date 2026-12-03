@@ -95,7 +95,7 @@ func selfReview(ctx context.Context, cmd *ucli.Command) error {
 	doc := reviewDoc{Repo: repo, Notes: map[string]string{}, Items: []reviewItem{}}
 	if cmd.Bool("write-tasks") {
 		err = withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-			f, err := selfreview.File(ctx, tc, repo, res.Ranked, top, time.Now())
+			f, err := selfreview.File(ctx, tc, repo, res.Ranked, res.Complete, top, time.Now())
 			doc.Filed = &f
 			return err
 		})
@@ -135,7 +135,7 @@ func selfReview(ctx context.Context, cmd *ucli.Command) error {
 			}
 		}
 		if f := doc.Filed; f != nil {
-			_, _ = fmt.Fprintf(w, "tasks: %d added, %d updated, %d closed, %d unchanged\n", len(f.Created), len(f.Updated), len(f.Closed), f.Kept)
+			_, _ = fmt.Fprintf(w, "tasks: %d added, %d updated, %d closed, %d unchanged, %d held open (pass incomplete)\n", len(f.Created), len(f.Updated), len(f.Closed), f.Kept, f.Held)
 		}
 	}
 	return nil
@@ -164,16 +164,11 @@ func (b *reviewBackend) Findings(context.Context, string, string) ([]selfreview.
 
 // readerRows is every row of rr as a map, values copied out of the record's buffers.
 func readerRows(rr array.RecordReader) ([]selfreview.Row, error) {
-	fields := rr.Schema().Fields()
 	var out []selfreview.Row
 	for rr.Next() {
 		rec := rr.RecordBatch()
 		for i := range int(rec.NumRows()) {
-			row := make(selfreview.Row, len(fields))
-			for c, f := range fields {
-				row[f.Name] = owned(rec.Column(c).GetOneForMarshal(i))
-			}
-			out = append(out, row)
+			out = append(out, recordRow(rec, i))
 		}
 	}
 	return out, rr.Err()

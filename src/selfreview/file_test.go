@@ -1,7 +1,9 @@
 package selfreview
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,14 +29,19 @@ func taskClient(t *testing.T) taskv1.TaskServiceClient {
 	return taskv1.NewTaskServiceClient(p.Direct)
 }
 
-func ranked(t *testing.T, f *fake) []Ranked {
+func sense(t *testing.T, f *fake) Result {
 	t.Helper()
 	res, err := Sense(t.Context(), f, "repo", "", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res.Ranked
+	return res
 }
+
+func ranked(t *testing.T, f *fake) []Ranked { return sense(t, f).Ranked }
+
+// allDone marks every signal complete, as a clean run does.
+var allDone = map[Signal]bool{Hotspot: true, Duplicate: true, WeakTest: true, Risk: true}
 
 func open(t *testing.T, tc taskv1.TaskServiceClient, epic string) []*taskv1.Task {
 	t.Helper()
@@ -53,7 +60,7 @@ func TestFileUpsertsAndReconciles(t *testing.T) {
 	f := fixture()
 	r := ranked(t, f)
 
-	one, err := File(t.Context(), tc, "repo", r, 4, now)
+	one, err := File(t.Context(), tc, "repo", r, allDone, 4, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +77,7 @@ func TestFileUpsertsAndReconciles(t *testing.T) {
 		}
 	}
 
-	two, err := File(t.Context(), tc, "repo", r, 4, now)
+	two, err := File(t.Context(), tc, "repo", r, allDone, 4, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +86,7 @@ func TestFileUpsertsAndReconciles(t *testing.T) {
 	}
 
 	// Raising the top to 6 adds only the two new ones.
-	three, err := File(t.Context(), tc, "repo", r, 6, now)
+	three, err := File(t.Context(), tc, "repo", r, allDone, 6, now)
 	if err != nil || len(three.Created) != 2 || three.Kept != 4 {
 		t.Fatalf("top 6 = %+v, %v", three, err)
 	}
@@ -90,7 +97,7 @@ func TestFileUpsertsAndReconciles(t *testing.T) {
 	// A hotspot grows: its score changes, so its task is updated, not duplicated.
 	f.rows["hot_files"][0]["commits"] = int64(80)
 	r2 := ranked(t, f)
-	four, err := File(t.Context(), tc, "repo", r2, 6, now)
+	four, err := File(t.Context(), tc, "repo", r2, allDone, 6, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +129,127 @@ func TestFileDoesNotCloseWhatMerelyRanksLower(t *testing.T) {
 	tc := taskClient(t)
 	now := time.Now()
 	r := ranked(t, fixture())
-	if _, err := File(t.Context(), tc, "repo", r, 0, now); err != nil {
+	if _, err := File(t.Context(), tc, "repo", r, allDone, 0, now); err != nil {
 		t.Fatal(err)
 	}
-	res, err := File(t.Context(), tc, "repo", r, 2, now)
+	res, err := File(t.Context(), tc, "repo", r, allDone, 2, now)
 	if err != nil || len(res.Closed) != 0 {
 		t.Fatalf("top 2 after a full run = %+v, %v; want nothing closed", res, err)
+	}
+}
+
+// A pass that failed (or hit a cap) cannot prove a finding gone: its tasks stay open (#513).
+func TestFileKeepsTasksOfAnIncompletePass(t *testing.T) {
+	tc := taskClient(t)
+	now := time.Now()
+	f := fixture()
+	first := sense(t, f)
+	if _, err := File(t.Context(), tc, "repo", first.Ranked, first.Complete, 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// The hotspot pass now fails: its findings vanish from the run, but nothing was fixed.
+	f.errs = map[string]error{"hot_files": errors.New("boom")}
+	failed := sense(t, f)
+	if failed.Complete[Hotspot] {
+		t.Fatal("a failed pass must not be complete")
+	}
+	res, err := File(t.Context(), tc, "repo", failed.Ranked, failed.Complete, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 0 || res.Held == 0 {
+		t.Fatalf("failed pass: %+v, want nothing closed and some held", res)
+	}
+
+	// The weak-test pass hits its cap: unprobed symbols are not proven clear either.
+	f.errs = nil
+	capped, err := Sense(t.Context(), f, "repo", "", Options{TestCap: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capped.Complete[WeakTest] {
+		t.Fatal("a capped pass must not be complete")
+	}
+	res, err = File(t.Context(), tc, "repo", capped.Ranked, capped.Complete, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range res.Closed {
+		got, _ := tc.GetTask(t.Context(), &taskv1.GetTaskRequest{Id: id})
+		if signalOf(got.GetTask()) == WeakTest {
+			t.Errorf("a weak-test task was closed by a capped pass: %v", got.GetTask().GetTitle())
+		}
+	}
+
+	// A complete run with the problem really gone does close.
+	f.rows["parse_errors"] = nil
+	done := sense(t, f)
+	res, err = File(t.Context(), tc, "repo", done.Ranked, done.Complete, 0, now)
+	if err != nil || len(res.Closed) != 1 {
+		t.Fatalf("complete run = %+v, %v; want the parse-error task closed", res, err)
+	}
+}
+
+// Two findings with one key fail loudly instead of sharing a task.
+func TestFileRejectsDuplicateKeys(t *testing.T) {
+	tc := taskClient(t)
+	a := Ranked{Finding: Finding{Signal: Risk, File: "x.go", Line: 1, Symbol: "FIXME", Detail: "a", Call: "c"}}
+	b := a
+	b.Line = 2
+	if _, err := File(t.Context(), tc, "repo", []Ranked{a, b}, allDone, 0, time.Now()); err == nil || !strings.Contains(err.Error(), "duplicate key") {
+		t.Fatalf("err = %v, want a duplicate key error", err)
+	}
+}
+
+// A task done earlier whose problem returns is filed again as a fresh open task.
+func TestFileReopensAReturnedProblemAsANewTask(t *testing.T) {
+	tc := taskClient(t)
+	now := time.Now()
+	f := fixture()
+	f.rows["parse_errors"] = nil
+	first := sense(t, f)
+	if _, err := File(t.Context(), tc, "repo", first.Ranked, first.Complete, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	// The weak test is fixed and its task closes.
+	f.rows["explain:Untested"] = append(f.rows["explain:Untested"], Row{"section": "test", "name": "TestUntested", "path": "src/a_test.go"})
+	fixed := sense(t, f)
+	closed, err := File(t.Context(), tc, "repo", fixed.Ranked, fixed.Complete, 0, now)
+	if err != nil || len(closed.Closed) != 1 {
+		t.Fatalf("fix run = %+v, %v", closed, err)
+	}
+	// It breaks again.
+	f.rows["explain:Untested"] = f.rows["explain:Untested"][:2]
+	back := sense(t, f)
+	again, err := File(t.Context(), tc, "repo", back.Ranked, back.Complete, 0, now)
+	if err != nil || len(again.Created) != 1 {
+		t.Fatalf("return run = %+v, %v; want one new task", again, err)
+	}
+	for _, tk := range open(t, tc, again.Epic) {
+		if keyOf(tk) == "selfreview:weak-test:src/a.go:Untested" && tk.GetId() == closed.Closed[0] {
+			t.Error("the done task was reused instead of a new one filed")
+		}
+	}
+}
+
+// Raising another finding's raw score moves every normalized score, but a finding whose own
+// facts are unchanged is left alone: the score is not in the body.
+func TestFileIgnoresScoreOnlyChanges(t *testing.T) {
+	tc := taskClient(t)
+	now := time.Now()
+	f := fixture()
+	first := sense(t, f)
+	if _, err := File(t.Context(), tc, "repo", first.Ranked, first.Complete, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	f.rows["hot_files"][1]["commits"] = int64(500) // b.go grows; the hotspot scale shifts for a.go too
+	next := sense(t, f)
+	res, err := File(t.Context(), tc, "repo", next.Ranked, next.Complete, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Updated) != 1 { // only b.go's own detail changed
+		t.Fatalf("run = %+v, want exactly the grown hotspot updated", res)
 	}
 }
