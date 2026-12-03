@@ -414,3 +414,44 @@ func TestRekeyPayloadRoundTrip(t *testing.T) {
 		t.Fatal("trailing bytes parsed")
 	}
 }
+
+// A guardian's signature is for one request on one network and one new key, for as long as
+// the request is open: the same signature replayed against another key, network, request id
+// or after the expiry is refused, and the right one is taken.
+func TestRekeyPayloadReplay(t *testing.T) {
+	f := newRekey(t)
+	if _, err := f.open(f.guardians[0], f.key); err != nil {
+		t.Fatal(err)
+	}
+	q := f.current(t)
+	g := f.guardians[1]
+	pub := g.Public().(ed25519.PublicKey)
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	otherKey, _ := KeyV2(other)
+	otherID := q
+	otherID.ID = sha256.Sum256([]byte("another request"))
+	otherNew := q
+	otherNew.Keys = otherKey
+	for name, c := range map[string]struct {
+		id   []byte
+		body []byte
+		late bool
+	}{
+		"a different new key":   {q.ID[:], otherNew.Payload("acme"), false},
+		"a different network":   {q.ID[:], q.Payload("other"), false},
+		"a different request":   {q.ID[:], otherID.Payload("acme"), false},
+		"another id, same body": {otherID.ID[:], q.Payload("acme"), false},
+		"after the expiry":      {q.ID[:], q.Payload("acme"), true},
+	} {
+		at := f.tick()
+		if c.late {
+			at = uint64(q.Expires) + 1
+		}
+		if _, err := f.log.Add(g, Draft{Kind: KindQuorumSign, Time: at, F: [][]byte{c.id, pub, ed25519.Sign(g, c.body)}}); err == nil {
+			t.Fatalf("%s: the signature was taken", name)
+		}
+	}
+	if err := f.guardianSign(t, 1); err != nil {
+		t.Fatalf("the right signature: %v", err)
+	}
+}

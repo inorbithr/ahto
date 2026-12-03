@@ -625,3 +625,51 @@ func TestSnapshotCarriesSignedCheckpoint(t *testing.T) {
 		t.Fatalf("a plain snapshot split into %q %v", b, sc)
 	}
 }
+
+// A CA that leaked cannot run a guardian's open rekey out of time by dating an entry far
+// ahead: every commit path refuses a time past now and the skew, so the log's clock never
+// leaps over the request's expiry, and the guardians still sign it.
+func TestFutureEntryCannotExpireGuardianRekey(t *testing.T) {
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	caKey, _ := p2p.KeyV2(ca)
+	src := founded(t, ca, guardianKeys, 3)
+	log := p2p.NewLogV2("acme", caKey, methods)
+	g := openGroup(t, t.TempDir(), log)
+	defer func() { _ = g.Close() }()
+	for _, f := range src.Since(0) {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.Add(ca, p2p.Draft{Kind: p2p.KindMinReader, Arg: 4}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	_, next, _ := ed25519.GenerateKey(rand.Reader)
+	nk, _ := p2p.KeyV2(next)
+	now := time.Now()
+	if _, err := g.Add(guardians[0], p2p.Draft{Kind: p2p.KindRekey, Expires: uint64(now.Add(time.Hour).Unix()), F: [][]byte{nk}}, time.Second); err != nil {
+		t.Fatalf("the guardian's open: %v", err)
+	}
+	future := uint64(now.Add(48 * time.Hour).Unix())
+	// Unsigned stamps the time itself, so a holder of the CA key seals the entry by hand.
+	d, _ := log.CheckpointDraft()
+	d.Time = future
+	raw, err := log.Seal(ca, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := log.Len()
+	if err := g.CommitSigned(raw, time.Second, p2p.KindCheckpoint); !errors.Is(err, p2p.ErrBadEntry) || log.Len() != n {
+		t.Fatalf("an offline entry dated two days ahead: %v, len %d want %d", err, log.Len(), n)
+	}
+	if _, err := g.Add(ca, p2p.Draft{Kind: p2p.KindCheckpoint, Time: future}, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+		t.Fatalf("an online entry dated two days ahead: %v", err)
+	}
+	q, ok := log.Snapshot().Rekey(time.Now().Unix())
+	if !ok {
+		t.Fatal("the guardian's rekey expired")
+	}
+	if _, err := g.Add(guardians[1], p2p.Draft{Kind: p2p.KindQuorumSign, F: [][]byte{q.ID[:], guardians[1].Public().(ed25519.PublicKey), ed25519.Sign(guardians[1], q.Payload("acme"))}}, time.Second); err != nil {
+		t.Fatalf("a guardian signs after the refused entries: %v", err)
+	}
+}

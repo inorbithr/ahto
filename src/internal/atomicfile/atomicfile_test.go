@@ -60,6 +60,9 @@ func TestWriteOnce(t *testing.T) {
 	if names, _ := fs.Glob(root.FS(), "*"); len(names) != 1 {
 		t.Fatalf("files %v", names)
 	}
+	if fi, err := root.Stat("lock"); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("a file WriteOnce makes has mode %v, want 0600: %v", fi, err)
+	}
 }
 
 // A File in a subfolder is hidden while it is written, appears only at Commit, and
