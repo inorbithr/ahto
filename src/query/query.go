@@ -235,6 +235,11 @@ var functions = []duckdb.Function{
 // DuckDB's own default is .tmp in the working directory, which a service may not write
 // (systemd ProtectSystem=strict runs ahto serve in a read-only /).
 func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, error) {
+	return openMem(ctx, l, raw, spill, l.Settings().Limits.QueryMemory)
+}
+
+// openMem is open with the engine's memory limit memory in place of lake.limits.query_memory.
+func openMem(ctx context.Context, l *lake.Lake, raw bool, spill, memory string) (*Engine, error) {
 	defer perf.Span(ctx, "engine.open")()
 	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
@@ -245,7 +250,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, views, l.Settings().Limits.QueryMemory, spill)
+	e, err := openViews(ctx, views, memory, spill)
 	if err != nil {
 		return nil, err
 	}

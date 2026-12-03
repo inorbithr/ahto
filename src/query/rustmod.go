@@ -181,6 +181,10 @@ SELECT tree_oid, '', '' FROM roots
 // every .rs file of them.
 const rustHiddenBatch = 16
 
+// rustDeriveMemory is the most memory the engine of DeriveRustHidden takes (the lake's
+// query_memory, half the machine's by default, let it grow 67 MB over a tokio parse).
+const rustDeriveMemory = "256MB"
+
 // DeriveRustHidden adds to rust_hidden the root trees of tree_files with a .rs file that
 // it does not have yet and whose .rs files are all parsed (parse.Run calls it when it ends, for
 // the imports exist only then), once per tree: the Rust files a private out-of-line module hides
@@ -189,47 +193,47 @@ const rustHiddenBatch = 16
 // cannot see; the readers of symbols.exported (exported_api, search) read this table.
 func DeriveRustHidden(ctx context.Context, l *lake.Lake) (Derived, error) {
 	d := Derived{Table: lake.TableRustHidden}
-	e, err := open(ctx, l, true, "")
+	e, err := openMem(ctx, l, true, "", rustDeriveMemory)
 	if err != nil {
 		return d, err
 	}
-	res, err := e.SQL(ctx, `SELECT DISTINCT tree_oid FROM tree_files WHERE `+ExtOf("path")+` = '.rs'
+	// One query selects the trees and, for a tree whose .rs files (paths and blobs) are those of
+	// a tree already derived, that tree's rows: the same answer, so they are copied instead of
+	// reading the imports again (a commit that touches no .rs file, the same tree seen from
+	// another ref). A tree with no such twin comes back with null columns.
+	res, err := e.SQL(ctx, `WITH sig AS (
+  SELECT tree_oid, md5(string_agg(path || ':' || oid, ',' ORDER BY path)) AS s
+  FROM tree_files WHERE `+ExtOf("path")+` = '.rs' GROUP BY tree_oid),
+sel AS (
+  SELECT DISTINCT tree_oid FROM tree_files WHERE `+ExtOf("path")+` = '.rs'
   AND tree_oid NOT IN (SELECT tree_oid FROM rust_hidden)
-  AND tree_oid NOT IN (SELECT tree_oid FROM tree_files WHERE `+ExtOf("path")+` = '.rs' AND oid NOT IN (SELECT blob_oid FROM parse_status))
-ORDER BY tree_oid`)
+  AND tree_oid NOT IN (SELECT tree_oid FROM tree_files WHERE `+ExtOf("path")+` = '.rs' AND oid NOT IN (SELECT blob_oid FROM parse_status)))
+SELECT sel.tree_oid, h.tree_oid, h.path, h.item
+FROM sel JOIN sig n ON n.tree_oid = sel.tree_oid
+LEFT JOIN sig o ON o.s = n.s AND o.tree_oid IN (SELECT tree_oid FROM rust_hidden)
+LEFT JOIN rust_hidden h ON h.tree_oid = o.tree_oid
+ORDER BY sel.tree_oid`)
 	if err != nil || len(res.Rows) == 0 {
 		return d, errors.Join(err, e.Close())
 	}
 	var rows []lake.RustHiddenRow
-	// A tree whose .rs files (paths and blobs) are those of a tree already derived has the
-	// same answer: copy its rows instead of reading the imports again (a commit that touches
-	// no .rs file, the same tree seen from another ref).
-	same, err := e.SQL(ctx, `WITH sig AS (
-  SELECT tree_oid, md5(string_agg(path || ':' || oid, ',' ORDER BY path)) AS s
-  FROM tree_files WHERE `+ExtOf("path")+` = '.rs' GROUP BY tree_oid)
-SELECT n.tree_oid, h.tree_oid, h.path, h.item
-FROM sig n JOIN sig o ON o.s = n.s AND o.tree_oid IN (SELECT tree_oid FROM rust_hidden)
-JOIN rust_hidden h ON h.tree_oid = o.tree_oid
-WHERE n.tree_oid IN (`+treeList(res.Rows)+`)`)
-	if err != nil {
-		return d, errors.Join(err, e.Close())
-	}
-	copied := map[string]bool{}
 	seen := map[string]string{}
-	for _, r := range same.Rows {
-		n, o := r[0].(string), r[1].(string)
+	var todo [][]any
+	for _, r := range res.Rows {
+		n := r[0].(string)
+		if r[1] == nil {
+			if _, ok := seen[n]; !ok {
+				seen[n] = ""
+				todo = append(todo, r)
+			}
+			continue
+		}
+		o := r[1].(string)
 		if from, ok := seen[n]; ok && from != o {
 			continue
 		}
 		seen[n] = o
-		copied[n] = true
 		rows = append(rows, lake.RustHiddenRow{TreeOID: n, Path: r[2].(string), Item: r[3].(string)})
-	}
-	var todo [][]any
-	for _, r := range res.Rows {
-		if !copied[r[0].(string)] {
-			todo = append(todo, r)
-		}
 	}
 	for i := 0; i < len(todo); i += rustHiddenBatch {
 		var q []string
@@ -269,53 +273,77 @@ WHERE n.tree_oid IN (`+treeList(res.Rows)+`)`)
 }
 
 // ExportedSQL is the SQL condition that the symbol s declared in the file at path (columns
-// s.exported, s.name, s.container) of the root tree of commit is exported: the parser's
-// exported, and for a Rust file in a module a private mod x; hides, only an item a pub use
-// of another file re-exports (the type itself, or the type a member is of). A tree
+// s.exported, s.name, s.container, s.start_byte) of the root tree of commit is exported: the
+// parser's exported, and for a Rust file in a module a private mod x; hides, only an item a
+// pub use of another file re-exports (the type itself, or the type a member is of). A tree
 // rust_hidden has no row for (not derived yet, or no Rust) answers as the parser does.
+// The few rows of the tree are read once per tree (kept for the snapshot) and written into
+// the condition as constants, so a query reads no table for them (a join or a subquery on
+// rust_hidden cost 11 ms a call on a tokio path, 2026-12-03).
 func (r *Repo) ExportedSQL(ctx context.Context, commit git.OID, s, path string) (string, error) {
 	tree, err := r.commitTree(ctx, commit)
 	if err != nil {
 		return "", err
 	}
-	has, err := r.hasRustRows(ctx, tree)
+	rs, err := r.rustRows(ctx, tree)
 	if err != nil {
 		return "", err
 	}
-	if !has {
+	if rs == nil {
 		return s + ".exported", nil
 	}
-	return exportedIn(tree, s, path), nil
+	return rs.exportedIn(s, path), nil
 }
 
-// hasRustRows is whether rust_hidden has rows for tree besides the done row: a tree with
-// none (no Rust, or not derived yet) is read as the parser wrote it, with main's plain
-// query and no read of rust_hidden. A lake whose manifest has no rust_hidden rows at all
-// answers without a query; otherwise one indexed probe, kept per tree for the snapshot.
-func (r *Repo) hasRustRows(ctx context.Context, tree string) (bool, error) {
+// rustRows is the rust_hidden rows of tree as constants of a condition, or nil when the tree
+// has none besides the done row (no Rust, or not derived yet): it is read as the parser
+// wrote it, with main's plain query. A lake whose manifest has no rust_hidden rows at all
+// answers without a query.
+func (r *Repo) rustRows(ctx context.Context, tree string) (*rustSets, error) {
 	if r.e.m.Rows(lake.TableRustHidden) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	if v, ok := r.rustTree.Get(tree); ok {
 		return v, nil
 	}
-	res, err := r.e.SQL(ctx, "SELECT 1 FROM rust_hidden WHERE tree_oid = $1 AND path <> '' LIMIT 1", tree)
+	res, err := r.e.SQL(ctx, "SELECT path, item FROM rust_hidden WHERE tree_oid = $1 AND path <> ''", tree)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	r.rustTree.Add(tree, len(res.Rows) > 0)
-	return len(res.Rows) > 0, nil
+	var rs *rustSets
+	if len(res.Rows) > 0 {
+		rs = &rustSets{}
+		var hid, keys []string
+		for _, row := range res.Rows {
+			p, item := row[0].(string), row[1].(string)
+			if item == "" {
+				hid = append(hid, duckdb.QuoteText(p))
+			}
+			keys = append(keys, duckdb.QuoteText(p+rustKeySep+item))
+		}
+		rs.hid, rs.keys = strings.Join(hid, ", "), strings.Join(keys, ", ")
+	}
+	r.rustTree.Add(tree, rs)
+	return rs, nil
 }
 
-func exportedIn(tree, s, path string) string {
-	// Uncorrelated sets, so DuckDB reads the few rows of the tree once (a correlated EXISTS
-	// per symbol cost 10 ms on a path with no Rust, 2026-12-03).
-	h := `(SELECT path, item FROM rust_hidden WHERE tree_oid = ` + duckdb.QuoteText(tree) + `)`
+// rustKeySep joins a path and an item in a key; a path holds no unit separator.
+const rustKeySep = "\x1f"
+
+// rustSets are the rows of rust_hidden of one tree as the lists of an IN: hid the paths of
+// the files in a hidden module, keys every row as path, separator, item.
+type rustSets struct{ hid, keys string }
+
+func (rs *rustSets) exportedIn(s, path string) string {
+	key := func(item string) string { return `(` + path + ` || chr(31) || ` + item + `) IN (` + rs.keys + `)` }
+	hidden := `false`
+	if rs.hid != "" {
+		hidden = path + ` IN (` + rs.hid + `)`
+	}
 	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
-	return `(((` + s + `.exported AND (` + path + ` NOT IN (SELECT path FROM ` + h + ` WHERE item = '')
-    OR (` + path + `, '*') IN ` + h + ` OR (` + path + `, ` + item + `) IN ` + h + `))
-    OR (` + path + `, '+' || ` + s + `.start_byte) IN ` + h + `)
-    AND NOT coalesce((` + path + `, '!' || ltrim(` + s + `.container, '*')) IN ` + h + `, false))`
+	return `(((` + s + `.exported AND (NOT ` + hidden + ` OR ` + key(`'*'`) + ` OR ` + key(item) + `))
+    OR ` + key(`'+' || `+s+`.start_byte`) + `)
+    AND NOT coalesce(` + key(`'!' || ltrim(`+s+`.container, '*')`) + `, false))`
 }
 
 // treeList is the quoted tree oids of the first column of rows, for an IN list.

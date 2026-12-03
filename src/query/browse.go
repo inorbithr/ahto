@@ -98,7 +98,7 @@ type Repo struct {
 	heads    *lrucache.Cache[git.OID]
 	trees    *lrucache.Cache[string]
 	hasFiles *lrucache.Cache[bool]
-	rustTree *lrucache.Cache[bool] // whether rust_hidden has rows for a tree (rustmod.go)
+	rustTree *lrucache.Cache[*rustSets] // the rust_hidden rows of a tree, nil when it has none (rustmod.go)
 }
 
 // chain is a first-parent chain held in the engine's fp_chain table: oids[0] is its head
@@ -120,7 +120,7 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 		return nil, notFound("%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
-		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[bool](lookEntries)}, nil
+		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](lookEntries)}, nil
 }
 
 // Ref returns the object id a ref of the last snapshot points at, peeled when peeled is
