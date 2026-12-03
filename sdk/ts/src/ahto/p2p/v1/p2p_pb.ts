@@ -9,7 +9,8 @@
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only. While identity is on, only a network admin may call them; with
+// method is read only but CreateNetwork, CreateInvite and JoinNetwork, which are
+// `ahto p2p init --save`, `ahto p2p invite` and `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
@@ -23,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/p2p.proto.
  */
 export const file_ahto_p2p_v1_p2p: GenFile = /*@__PURE__*/
-  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcDL6BQoKUDJQU2VydmljZRJwCgxMaXN0TmV0d29ya3MSIC5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL3AycC9uZXR3b3JrcxJwCgdHZXRTZWxmEhsuYWh0by5wMnAudjEuR2V0U2VsZlJlcXVlc3QaHC5haHRvLnAycC52MS5HZXRTZWxmUmVzcG9uc2UiKpACAYLT5JMCIRIfL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vc2VsZhJ3CglMaXN0UGVlcnMSHS5haHRvLnAycC52MS5MaXN0UGVlcnNSZXF1ZXN0Gh4uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVzcG9uc2UiK5ACAYLT5JMCIhIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMSfwoKV2F0Y2hQZWVycxIeLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXF1ZXN0Gh8uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1Jlc3BvbnNlIi6C0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzL3dhdGNoMAESfwoLTGlzdE1lbWJlcnMSHy5haHRvLnAycC52MS5MaXN0TWVtYmVyc1JlcXVlc3QaIC5haHRvLnAycC52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlIi2QAgGC0+STAiQSIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMSjAEKC0dldE1lbWJlckF0Eh8uYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXF1ZXN0GiAuYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXNwb25zZSI6kAIBgtPkkwIxEi8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfS9hdEI0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOChNDcmVhdGVJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEwoLdHRsX3NlY29uZHMYAiABKAMSEQoJYm9vdHN0cmFwGAMgAygJIocBChRDcmVhdGVJbnZpdGVSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRITCgtmaW5nZXJwcmludBgDIAEoCRIMCgRjb2RlGAQgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlcKEkpvaW5OZXR3b3JrUmVxdWVzdBIOCgZpbnZpdGUYASABKAkSEwoLZmluZ2VycHJpbnQYAiABKAkSDAoEY29kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkiiwEKE0pvaW5OZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIPCgdwZWVyX2lkGAMgASgJEhEKCWludml0ZV9pZBgEIAEoCRIQCghzZXR0aW5ncxgFIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAYgASgIIjcKFENyZWF0ZU5ldHdvcmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDgoGbGlzdGVuGAIgAygJImUKFUNyZWF0ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSEAoIc2V0dGluZ3MYAyABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgEIAEoCDLoCAoKUDJQU2VydmljZRJzCg1DcmVhdGVOZXR3b3JrEiEuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1JlcXVlc3QaIi5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVzcG9uc2UiG4LT5JMCFToBKiIQL3YxL3AycC9uZXR3b3JrcxKCAQoMQ3JlYXRlSW52aXRlEiAuYWh0by5wMnAudjEuQ3JlYXRlSW52aXRlUmVxdWVzdBohLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlc3BvbnNlIi2C0+STAic6ASoiIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2ludml0ZXMScgoLSm9pbk5ldHdvcmsSHy5haHRvLnAycC52MS5Kb2luTmV0d29ya1JlcXVlc3QaIC5haHRvLnAycC52MS5Kb2luTmV0d29ya1Jlc3BvbnNlIiCC0+STAho6ASoiFS92MS9wMnAvbmV0d29ya3M6am9pbhJwCgxMaXN0TmV0d29ya3MSIC5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL3AycC9uZXR3b3JrcxJwCgdHZXRTZWxmEhsuYWh0by5wMnAudjEuR2V0U2VsZlJlcXVlc3QaHC5haHRvLnAycC52MS5HZXRTZWxmUmVzcG9uc2UiKpACAYLT5JMCIRIfL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vc2VsZhJ3CglMaXN0UGVlcnMSHS5haHRvLnAycC52MS5MaXN0UGVlcnNSZXF1ZXN0Gh4uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVzcG9uc2UiK5ACAYLT5JMCIhIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMSfwoKV2F0Y2hQZWVycxIeLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXF1ZXN0Gh8uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1Jlc3BvbnNlIi6C0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzL3dhdGNoMAESfwoLTGlzdE1lbWJlcnMSHy5haHRvLnAycC52MS5MaXN0TWVtYmVyc1JlcXVlc3QaIC5haHRvLnAycC52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlIi2QAgGC0+STAiQSIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMSjAEKC0dldE1lbWJlckF0Eh8uYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXF1ZXN0GiAuYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXNwb25zZSI6kAIBgtPkkwIxEi8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfS9hdEI0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListNetworksRequest is the input of ListNetworks. It takes no fields.
@@ -631,12 +632,314 @@ export const GetMemberAtResponseSchema: GenMessage<GetMemberAtResponse> = /*@__P
   messageDesc(file_ahto_p2p_v1_p2p, 16);
 
 /**
+ * CreateInviteRequest is the input of CreateInvite.
+ *
+ * @generated from message ahto.p2p.v1.CreateInviteRequest
+ */
+export type CreateInviteRequest = Message<"ahto.p2p.v1.CreateInviteRequest"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * How long the invite is valid, in seconds, at most 604800 (168 hours). 0 is 24 hours, or
+   * 1 hour for a network with a pre-shared key.
+   *
+   * @generated from field: int64 ttl_seconds = 2;
+   */
+  ttlSeconds: bigint;
+
+  /**
+   * Bootstrap multiaddrs ending in /p2p/<id>. Empty is the network's own.
+   *
+   * @generated from field: repeated string bootstrap = 3;
+   */
+  bootstrap: string[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.CreateInviteRequest.
+ * Use `create(CreateInviteRequestSchema)` to create a new message.
+ */
+export const CreateInviteRequestSchema: GenMessage<CreateInviteRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 17);
+
+/**
+ * CreateInviteResponse is the output of CreateInvite. It holds secrets: show it once.
+ *
+ * @generated from message ahto.p2p.v1.CreateInviteResponse
+ */
+export type CreateInviteResponse = Message<"ahto.p2p.v1.CreateInviteResponse"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The invite, one base64url line.
+   *
+   * @generated from field: string invite = 2;
+   */
+  invite: string;
+
+  /**
+   * The network's fingerprint. Send it apart from the invite.
+   *
+   * @generated from field: string fingerprint = 3;
+   */
+  fingerprint: string;
+
+  /**
+   * The one-time code that opens the pre-shared key in the invite. Empty for a network
+   * with no pre-shared key. Send it apart from the invite and the fingerprint.
+   *
+   * @generated from field: string code = 4;
+   */
+  code: string;
+
+  /**
+   * When the invite stops being valid.
+   *
+   * @generated from field: google.protobuf.Timestamp expires = 5;
+   */
+  expires?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.CreateInviteResponse.
+ * Use `create(CreateInviteResponseSchema)` to create a new message.
+ */
+export const CreateInviteResponseSchema: GenMessage<CreateInviteResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 18);
+
+/**
+ * JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
+ *
+ * @generated from message ahto.p2p.v1.JoinNetworkRequest
+ */
+export type JoinNetworkRequest = Message<"ahto.p2p.v1.JoinNetworkRequest"> & {
+  /**
+   * The invite an admin made.
+   *
+   * @generated from field: string invite = 1;
+   */
+  invite: string;
+
+  /**
+   * The network's fingerprint, from the admin, sent apart from the invite.
+   *
+   * @generated from field: string fingerprint = 2;
+   */
+  fingerprint: string;
+
+  /**
+   * The one-time code of an invite that carries a pre-shared key.
+   *
+   * @generated from field: string code = 3;
+   */
+  code: string;
+
+  /**
+   * This network's own listen multiaddrs, for a node in server mode that is in another
+   * network too.
+   *
+   * @generated from field: repeated string listen = 4;
+   */
+  listen: string[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.JoinNetworkRequest.
+ * Use `create(JoinNetworkRequestSchema)` to create a new message.
+ */
+export const JoinNetworkRequestSchema: GenMessage<JoinNetworkRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 19);
+
+/**
+ * JoinNetworkResponse is the output of JoinNetwork.
+ *
+ * @generated from message ahto.p2p.v1.JoinNetworkResponse
+ */
+export type JoinNetworkResponse = Message<"ahto.p2p.v1.JoinNetworkResponse"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The network's fingerprint, as checked.
+   *
+   * @generated from field: string fingerprint = 2;
+   */
+  fingerprint: string;
+
+  /**
+   * This node's peer ID in the network: the admin admits it.
+   *
+   * @generated from field: string peer_id = 3;
+   */
+  peerId: string;
+
+  /**
+   * The invite's id, for `admit --invite`. Empty for an older invite.
+   *
+   * @generated from field: string invite_id = 4;
+   */
+  inviteId: string;
+
+  /**
+   * The settings file the network was saved to, or says it was there already.
+   *
+   * @generated from field: string settings = 5;
+   */
+  settings: string;
+
+  /**
+   * Always true: the gateway starts the network at its next restart.
+   *
+   * @generated from field: bool restart_required = 6;
+   */
+  restartRequired: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.JoinNetworkResponse.
+ * Use `create(JoinNetworkResponseSchema)` to create a new message.
+ */
+export const JoinNetworkResponseSchema: GenMessage<JoinNetworkResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 20);
+
+/**
+ * CreateNetworkRequest is the input of CreateNetwork.
+ *
+ * @generated from message ahto.p2p.v1.CreateNetworkRequest
+ */
+export type CreateNetworkRequest = Message<"ahto.p2p.v1.CreateNetworkRequest"> & {
+  /**
+   * The new network's id: it names the network and its protocols.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * This network's own listen multiaddrs, for a node in server mode that is in another
+   * network too. Empty takes p2p.listen.
+   *
+   * @generated from field: repeated string listen = 2;
+   */
+  listen: string[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.CreateNetworkRequest.
+ * Use `create(CreateNetworkRequestSchema)` to create a new message.
+ */
+export const CreateNetworkRequestSchema: GenMessage<CreateNetworkRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 21);
+
+/**
+ * CreateNetworkResponse is the output of CreateNetwork.
+ *
+ * @generated from message ahto.p2p.v1.CreateNetworkResponse
+ */
+export type CreateNetworkResponse = Message<"ahto.p2p.v1.CreateNetworkResponse"> & {
+  /**
+   * The network id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * This node's peer ID in the network: give it to the nodes that should let this one in.
+   *
+   * @generated from field: string peer_id = 2;
+   */
+  peerId: string;
+
+  /**
+   * The settings file the network was saved to.
+   *
+   * @generated from field: string settings = 3;
+   */
+  settings: string;
+
+  /**
+   * Always true: the gateway starts the network at its next restart.
+   *
+   * @generated from field: bool restart_required = 4;
+   */
+  restartRequired: boolean;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.CreateNetworkResponse.
+ * Use `create(CreateNetworkResponseSchema)` to create a new message.
+ */
+export const CreateNetworkResponseSchema: GenMessage<CreateNetworkResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 22);
+
+/**
  * P2PService reports this node's networks, its own state in each, its peers and the
  * members its network's log names.
  *
  * @generated from service ahto.p2p.v1.P2PService
  */
 export const P2PService: GenService<{
+  /**
+   * Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+   * network that admits from a peer list (no CA) to the saved settings and makes this
+   * node's key for it. The response carries the peer ID to give the other nodes. The
+   * network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+   * empty or bad id, a network that exists already, or a settings file that cannot take it.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.CreateNetwork
+   */
+  createNetwork: {
+    methodKind: "unary";
+    input: typeof CreateNetworkRequestSchema;
+    output: typeof CreateNetworkResponseSchema;
+  },
+  /**
+   * Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+   * invite` does. The response carries the invite, the fingerprint (send it apart from the
+   * invite) and, for a network with a pre-shared key, the one-time code that opens the key
+   * in the invite. Nothing is stored: the invite and the code are shown once, and the
+   * gateway does not log them. The invite grants nothing until an admin admits the joiner.
+   * Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+   * no CA key here or no membership log yet.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.CreateInvite
+   */
+  createInvite: {
+    methodKind: "unary";
+    input: typeof CreateInviteRequestSchema;
+    output: typeof CreateInviteResponseSchema;
+  },
+  /**
+   * Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+   * the expiry and the fingerprint, adds the network to the saved settings, writes the
+   * membership log's first entry and makes this node's key for it. The response carries
+   * the peer ID for the admin to admit. The network starts at the next restart of the
+   * gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
+   * for an invite that does not read, verify or match the fingerprint, an expired one, a
+   * missing code, or a settings file that cannot take the network.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.JoinNetwork
+   */
+  joinNetwork: {
+    methodKind: "unary";
+    input: typeof JoinNetworkRequestSchema;
+    output: typeof JoinNetworkResponseSchema;
+  },
   /**
    * Lists every network this node runs, in config order, with this node's peer ID, the
    * network's CA and fingerprint, its members, the peers connected now, and what this

@@ -90,6 +90,78 @@ pub mod p2p_service_client {
             self.inner = self.inner.max_encoding_message_size(limit);
             self
         }
+        pub async fn create_network(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CreateNetworkRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateNetworkResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/CreateNetwork",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "CreateNetwork"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn create_invite(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CreateInviteRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateInviteResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/CreateInvite",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "CreateInvite"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn join_network(
+            &mut self,
+            request: impl tonic::IntoRequest<super::JoinNetworkRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::JoinNetworkResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/JoinNetwork",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "JoinNetwork"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_networks(
             &mut self,
             request: impl tonic::IntoRequest<super::ListNetworksRequest>,
@@ -249,6 +321,27 @@ pub mod p2p_service_server {
     /// Generated trait containing gRPC methods that should be implemented for use with P2pServiceServer.
     #[async_trait]
     pub trait P2pService: std::marker::Send + std::marker::Sync + 'static {
+        async fn create_network(
+            &self,
+            request: tonic::Request<super::CreateNetworkRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateNetworkResponse>,
+            tonic::Status,
+        >;
+        async fn create_invite(
+            &self,
+            request: tonic::Request<super::CreateInviteRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateInviteResponse>,
+            tonic::Status,
+        >;
+        async fn join_network(
+            &self,
+            request: tonic::Request<super::JoinNetworkRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::JoinNetworkResponse>,
+            tonic::Status,
+        >;
         async fn list_networks(
             &self,
             request: tonic::Request<super::ListNetworksRequest>,
@@ -368,6 +461,141 @@ pub mod p2p_service_server {
         }
         fn call(&mut self, req: http::Request<B>) -> Self::Future {
             match req.uri().path() {
+                "/ahto.p2p.v1.P2PService/CreateNetwork" => {
+                    #[allow(non_camel_case_types)]
+                    struct CreateNetworkSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::CreateNetworkRequest>
+                    for CreateNetworkSvc<T> {
+                        type Response = super::CreateNetworkResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::CreateNetworkRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::create_network(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = CreateNetworkSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/CreateInvite" => {
+                    #[allow(non_camel_case_types)]
+                    struct CreateInviteSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::CreateInviteRequest>
+                    for CreateInviteSvc<T> {
+                        type Response = super::CreateInviteResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::CreateInviteRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::create_invite(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = CreateInviteSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/JoinNetwork" => {
+                    #[allow(non_camel_case_types)]
+                    struct JoinNetworkSvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::JoinNetworkRequest>
+                    for JoinNetworkSvc<T> {
+                        type Response = super::JoinNetworkResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::JoinNetworkRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::join_network(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = JoinNetworkSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
                 "/ahto.p2p.v1.P2PService/ListNetworks" => {
                     #[allow(non_camel_case_types)]
                     struct ListNetworksSvc<T: P2pService>(pub Arc<T>);

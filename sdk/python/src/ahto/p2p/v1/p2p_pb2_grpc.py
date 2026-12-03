@@ -16,6 +16,21 @@ class P2PServiceStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.CreateNetwork = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/CreateNetwork',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.FromString,
+                _registered_method=True)
+        self.CreateInvite = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/CreateInvite',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteResponse.FromString,
+                _registered_method=True)
+        self.JoinNetwork = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/JoinNetwork',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
+                _registered_method=True)
         self.ListNetworks = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/ListNetworks',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListNetworksRequest.SerializeToString,
@@ -52,6 +67,43 @@ class P2PServiceServicer:
     """P2PService reports this node's networks, its own state in each, its peers and the
     members its network's log names.
     """
+
+    def CreateNetwork(self, request, context):
+        """Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+        network that admits from a peer list (no CA) to the saved settings and makes this
+        node's key for it. The response carries the peer ID to give the other nodes. The
+        network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+        empty or bad id, a network that exists already, or a settings file that cannot take it.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateInvite(self, request, context):
+        """Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+        invite` does. The response carries the invite, the fingerprint (send it apart from the
+        invite) and, for a network with a pre-shared key, the one-time code that opens the key
+        in the invite. Nothing is stored: the invite and the code are shown once, and the
+        gateway does not log them. The invite grants nothing until an admin admits the joiner.
+        Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+        no CA key here or no membership log yet.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def JoinNetwork(self, request, context):
+        """Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+        the expiry and the fingerprint, adds the network to the saved settings, writes the
+        membership log's first entry and makes this node's key for it. The response carries
+        the peer ID for the admin to admit. The network starts at the next restart of the
+        gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
+        for an invite that does not read, verify or match the fingerprint, an expired one, a
+        missing code, or a settings file that cannot take the network.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ListNetworks(self, request, context):
         """Lists every network this node runs, in config order, with this node's peer ID, the
@@ -119,6 +171,21 @@ class P2PServiceServicer:
 
 def add_P2PServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'CreateNetwork': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateNetwork,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.SerializeToString,
+            ),
+            'CreateInvite': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateInvite,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteResponse.SerializeToString,
+            ),
+            'JoinNetwork': grpc.unary_unary_rpc_method_handler(
+                    servicer.JoinNetwork,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.SerializeToString,
+            ),
             'ListNetworks': grpc.unary_unary_rpc_method_handler(
                     servicer.ListNetworks,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.ListNetworksRequest.FromString,
@@ -161,6 +228,87 @@ class P2PService:
     """P2PService reports this node's networks, its own state in each, its peers and the
     members its network's log names.
     """
+
+    @staticmethod
+    def CreateNetwork(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/CreateNetwork',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateInvite(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/CreateInvite',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def JoinNetwork(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/JoinNetwork',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.JoinNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ListNetworks(request,

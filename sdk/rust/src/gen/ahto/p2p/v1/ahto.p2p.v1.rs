@@ -226,5 +226,105 @@ pub struct GetMemberAtResponse {
     #[prost(message, optional, tag="6")]
     pub expires: ::core::option::Option<::prost_types::Timestamp>,
 }
+/// CreateInviteRequest is the input of CreateInvite.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateInviteRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// How long the invite is valid, in seconds, at most 604800 (168 hours). 0 is 24 hours, or
+    /// 1 hour for a network with a pre-shared key.
+    #[prost(int64, tag="2")]
+    pub ttl_seconds: i64,
+    /// Bootstrap multiaddrs ending in /p2p/<id>. Empty is the network's own.
+    #[prost(string, repeated, tag="3")]
+    pub bootstrap: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// CreateInviteResponse is the output of CreateInvite. It holds secrets: show it once.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateInviteResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite, one base64url line.
+    #[prost(string, tag="2")]
+    pub invite: ::prost::alloc::string::String,
+    /// The network's fingerprint. Send it apart from the invite.
+    #[prost(string, tag="3")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// The one-time code that opens the pre-shared key in the invite. Empty for a network
+    /// with no pre-shared key. Send it apart from the invite and the fingerprint.
+    #[prost(string, tag="4")]
+    pub code: ::prost::alloc::string::String,
+    /// When the invite stops being valid.
+    #[prost(message, optional, tag="5")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinNetworkRequest {
+    /// The invite an admin made.
+    #[prost(string, tag="1")]
+    pub invite: ::prost::alloc::string::String,
+    /// The network's fingerprint, from the admin, sent apart from the invite.
+    #[prost(string, tag="2")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// The one-time code of an invite that carries a pre-shared key.
+    #[prost(string, tag="3")]
+    pub code: ::prost::alloc::string::String,
+    /// This network's own listen multiaddrs, for a node in server mode that is in another
+    /// network too.
+    #[prost(string, repeated, tag="4")]
+    pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// JoinNetworkResponse is the output of JoinNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The network's fingerprint, as checked.
+    #[prost(string, tag="2")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// This node's peer ID in the network: the admin admits it.
+    #[prost(string, tag="3")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The invite's id, for `admit --invite`. Empty for an older invite.
+    #[prost(string, tag="4")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// The settings file the network was saved to, or says it was there already.
+    #[prost(string, tag="5")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the gateway starts the network at its next restart.
+    #[prost(bool, tag="6")]
+    pub restart_required: bool,
+}
+/// CreateNetworkRequest is the input of CreateNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNetworkRequest {
+    /// The new network's id: it names the network and its protocols.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This network's own listen multiaddrs, for a node in server mode that is in another
+    /// network too. Empty takes p2p.listen.
+    #[prost(string, repeated, tag="2")]
+    pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// CreateNetworkResponse is the output of CreateNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This node's peer ID in the network: give it to the nodes that should let this one in.
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The settings file the network was saved to.
+    #[prost(string, tag="3")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the gateway starts the network at its next restart.
+    #[prost(bool, tag="4")]
+    pub restart_required: bool,
+}
 include!("ahto.p2p.v1.tonic.rs");
 // @@protoc_insertion_point(module)
