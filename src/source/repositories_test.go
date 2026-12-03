@@ -13,6 +13,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -208,6 +209,9 @@ func TestRepoSummary(t *testing.T) {
 		if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: name, Repository: alphaRow.GetId(), CommitOid: head}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "takes no commit") {
 			t.Errorf("Call %s with a commit: %v, want InvalidArgument takes no commit", name, err)
 		}
+		if name == "shared_authors" && !duckdb.ArrowBuilt {
+			continue // it answers over Arrow
+		}
 		if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: name, Repository: alphaRow.GetId()}); err != nil {
 			t.Errorf("Call %s with repository: %v", name, err)
 		}
@@ -230,9 +234,7 @@ func TestRepoSummary(t *testing.T) {
 // once each however many emails case or name they used, masked, and only the people of
 // the repository a call names.
 func TestSharedAuthors(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("needs -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
