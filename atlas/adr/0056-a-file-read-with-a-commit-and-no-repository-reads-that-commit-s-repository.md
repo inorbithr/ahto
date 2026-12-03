@@ -75,6 +75,6 @@ one cost a second call with it named.
 
 - A read that left the repository out answers at once instead of costing a second call.
 - The first such read of a path costs the walk (about 110 to 150 ms on a lake of ten
-  repositories (was 350 to 380 ms before #644)); a repeat read of the same path costs under 1 ms.
+  repositories, 350 to 380 ms before #644); a repeat read of the same path costs under 1 ms.
 - A path that several repositories hold still needs `repo`, and the error names them.
 - `ListHistory` and `GetBlame` do not resolve a path yet (study 0009).
