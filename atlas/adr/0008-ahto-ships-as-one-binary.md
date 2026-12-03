@@ -101,6 +101,169 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
   build cache already makes a second `mise install` quick.
 
+## Follow-up: probe of the published APT repository (#602, 2026-12-03)
+
+Asked: a skipped or failed apt job leaves the release run green (found in the review of
+#594), so a stale or broken `InRelease` would go unseen. Alert on a failed fetch, a bad
+signature, or an expired or old Release date.
+
+Found: the demo server already runs its checks as oneshot systemd units on timers, each with
+`OnFailure=ahto-failed@%n.service`, which `scripts/unit-failed.sh` turns into a crit journal
+line and an optional webhook post (#550, `scripts/demo-server.sh`). No monitor of a published
+artifact existed, so there was nothing to extend but that alert path. gpg is on the build
+server, not on every Mac, so the test skips without it.
+
+Decided: one shell script and one timer, on that existing path, no new service.
+- `scripts/apt-probe.sh [--base URL] [--key FILE] [--max-age-days N]` fetches
+  `dists/stable/InRelease` (default `https://lake.ahto.dev/apt`), verifies it with `gpgv`
+  against a key the owner pins at `/etc/ahto/apt/ahto.gpg`, and exits 1 with one line on a
+  fetch error, a bad or tampered signature, a missing `Date`, a `Valid-Until` in the past, or
+  a `Date` older than 35 days (a monthly release plus slack). Exit 0 when healthy.
+- The key is pinned on the server and never fetched from the repository it checks; otherwise
+  a hijacked bucket would vouch for itself.
+- `ahto-apt-probe.service` and `.timer` (daily, 06:00 UTC) are written by `demo-server.sh`
+  but not enabled: the endpoint, the key secret and a first publishing release run do not
+  exist yet. The unit skips while the key file is absent. Going live is placing the key and
+  `systemctl enable --now ahto-apt-probe.timer`; then #602 closes.
+- The unit keeps `DynamicUser=yes`, like `ahto-failed@.service`, the other small unit in
+  `demo-server.sh` that reads nothing of the lake, and gets `MemoryMax=256M`.
+  `ahto-bundle.service` uses the fixed user `ahto-publish` only because it needs the lake
+  group and a state dir; the probe needs neither. So the pinned key must be a public key,
+  mode 0644, in directories every user can traverse (`/etc/ahto` and `/etc/ahto/apt` mode
+  0755). Stated in the script header too.
+- An armored pinned key needs `gpg` to dearmor it; the probe checks `command -v gpg` and
+  fails with one line when it is missing. A binary key needs only `gpgv`.
+- A `Date` more than 1 day in the future fails (a wrong clock or a forged date); before, a
+  negative age passed.
+- The date parsing is GNU `date`. The BSD `date -j` fallback is best-effort and untested,
+  and the test script is Linux-only (it uses GNU `date -d`).
+- No `.github/` change.
+
+Built and proved: `mise run apt:probe:test` (`scripts/apt-probe-test.sh`) makes a
+throwaway key in a temp `GNUPGHOME`, signs small `InRelease` files, serves them on a free
+loopback port and checks the healthy case (binary and armored key) and eleven failures: 404,
+refused connection, wrong signer, tampered body, no `Date`, a `Date` 3 days ahead, expired
+`Valid-Until`, 40 days old (and passing with `--max-age-days 60`), missing key file. Run on
+the build server 2026-12-03: all 12 pass; the key, server and temp dir are removed at exit.
+
+Where the test runs (review finding, 2026-12-03): it was in no gate. It is now the
+`apt:probe:test` entry of `ci/checks.json` (inputs: the two scripts and `mise.toml`), run by
+`ahto-check run` in the CI image, not by `mise run check`. The image had no `gnupg` and
+`python3`, so `ci/Dockerfile` installs `gnupg`, `gpgv` and `python3` (a one-line package change
+beats a CI-only code path), and the test now fails, not skips, when `CI` is set and gpg is
+missing. The image is rebuilt on a push to main that touches `ci/Dockerfile`, so the entry
+passes in CI only once that image exists (PR #626 added the packages).
+
+Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the server.
+
+## Follow-up: smaller release downloads and a Linux binary that runs anywhere (2026-12-03, issue #578)
+
+- **Asked.** Smaller release binaries, and an install on Linux and macOS that needs no Go or
+  anything else. Part of #578; Homebrew, Windows and APT are later chunks.
+- **Measured.**
+  - v0.1.5 release assets, all raw binaries, in bytes: darwin-amd64 166,108,840, darwin-arm64
+    158,499,874, linux-amd64 184,821,264, linux-arm64 173,787,576.
+  - A local darwin/arm64 build at main 5f5c41c4, 2026-12-03: 160,088,674 bytes.
+  - Composition of that Mach-O binary: `__TEXT` 135.8 MB (`__text` 72.7 MB, `__gopclntab` 29.0 MB,
+    `__const` 17.9 MB, `__rodata` 12.2 MB), `__DATA_CONST` 14.3 MB, `__DATA` 37 MB. By symbol
+    (an unstripped scratch build, rough): DuckDB's C++ about 45 MB, the Go runtime 12.6 MB,
+    go-enry 6.8 MB, ahto's own packages 5.4 MB; every other Go package is 2 MB or less.
+  - DuckDB dominates because its prebuilt static libraries are linked whole:
+    `libduckdb_static.a` is 81 MB on darwin-arm64 and 127 MB on Linux, plus parquet, json, icu,
+    tpch, tpcds and core_functions. They cannot be cut without a custom DuckDB build.
+  - The release path already strips (`-s -w -trimpath`, `scripts/build.sh`). The embedded web
+    app is 4.6 MB in 179 files with no source maps, so there is nothing to cut there.
+  - Compression of the darwin/arm64 binary: gzip -9 50.5 MB, xz -9e 33.4 MB, xz -6 34.1 MB,
+    zstd -19 38.6 MB. Of the static Linux/amd64 binary: gzip -9 56.8 MB, xz -6 39.8 MB.
+- **Decided.**
+  1. **A release asset is a `.tar.gz` archive** per target, `ahto-<os>-<arch>.tar.gz`, holding
+     one file, `ahto-<os>-<arch>/ahto`, and `SHA256SUMS` covers the archives. Gzip over xz or
+     zstd because xz is about 34% smaller but neither Alpine's busybox, `debian:bookworm-slim`
+     nor Ubuntu 22.04 ships `xz`, while their `tar` reads gzip. The installer then needs only
+     `sh`, `curl` or `wget`, `tar`, and `sha256sum` or `shasum`. The cost is about 17 MB more
+     per download than xz would be; a later chunk (Homebrew) can offer xz where the tool exists.
+  2. **`scripts/get.sh` and `ahto upgrade` read the archive.** `upgrade.Asset` names it and
+     `Install` checks the archive's sum, then unpacks the `ahto` entry by its base name into a
+     file beside the target. Old clients (v0.1.5 and earlier) look for the raw file, so the raw
+     binaries stay published beside the archives for a transition, with their lines in
+     `SHA256SUMS` (ADR 0018 says when they go). Asset names and the archive layout live in one
+     file, `scripts/assets.txt`, which `build.sh` reads, `get.sh` carries a checked copy of, and
+     a Go test holds `upgrade.Asset` to.
+  3. **The Linux binary is static, built on musl.** `AHTO_STATIC=1 scripts/build.sh` links
+     with `-linkmode external -extldflags "-static -Wl,--gc-sections <shim>"`. DuckDB's prebuilt
+     libraries call four glibc-only functions, `malloc_trim`, `backtrace`, `backtrace_symbols`
+     and `__res_init`, which the first static link reported as undefined; `scripts/musl-shim.c`
+     defines them (the first three do nothing, the last calls musl's `res_init`). The link also
+     sets the thread stack size to 8 MiB (`-Wl,-z,stack-size=8388608`, `AHTO_STACK_SIZE`),
+     because musl gives a thread 128 KiB unless the binary says otherwise (`readelf` GNU_STACK
+     size 0x20000 without the flag, 0x800000 with it). The release
+     builds in `golang:1.27.4-alpine`, pinned by digest, as the SDK does for iohr (SDK ADR
+     0010). `--gc-sections` took 4.3 MB (about 2.5%) off the raw binary.
+  4. **No UPX.** Compression of the binary on disk would cost startup time on every run and
+     breaks macOS signing; the archive already carries the saving.
+- **musl result.** Linux/amd64, built on a x86_64 server on 2026-12-03: a static ELF, 171,437,544
+  bytes raw, 55,898,135 bytes as an archive (v0.1.5: 184,821,264). `--version` ran on
+  `alpine:3.22`, `debian:bookworm-slim` and `ubuntu:18.04`, so there is no minimum glibc.
+  On Alpine a real crawl of a small local repository parsed 74 files and `ahto query sql`
+  answered. Not proven: linux/arm64 (the release run builds it), and what the stubbed
+  `malloc_trim` and `backtrace` cost (memory held after a big query, and no native stack in a
+  crash).
+- **musl under load (2026-12-03, review of PR #583).** Built in the pinned Alpine image and
+  run in Docker on a 48-core x86_64 server, the web app not embedded (so about 14 MB smaller
+  than a release build). The musl binaries ran in `alpine:3.22`, the glibc build
+  (`golang:1.27.4-bookworm`, dynamic) in `debian:trixie-slim`; both with git, on a copy of a
+  local 32 MB bare clone of this repository. Time and peak RSS, `/usr/bin/time`, three runs
+  for the crawl and the cross join and the distinct count:
+
+  | Workload | musl default malloc | musl and mimalloc | glibc |
+  |---|---|---|---|
+  | `crawl` of the clone | 20.7 to 21.2 s, 1.18 to 1.22 GB | 11.2 to 11.3 s, 1.49 to 1.55 GB | 8.9 to 9.1 s, 1.62 to 1.74 GB |
+  | group by on `commits` | 0.15 s, 128 MB | 0.16 s, 151 MB | 0.15 s, 151 MB |
+  | cross join, 48 threads | 8.25 to 8.29 s, 128 to 131 MB | 8.27 to 8.31 s, 140 MB | 8.25 to 8.26 s, 155 to 158 MB |
+  | `count(distinct hash(i))` over 40 million rows | 1.77 to 1.82 s, 1.07 GB | 1.86 to 1.88 s, 1.10 GB | 1.66 to 1.71 s, 1.09 GB |
+
+  - The heavy queries run as fast on musl as on glibc (the distinct count is 4 to 10% slower).
+    The crawl is not: with musl's own allocator it takes 2.3 times as long as on glibc. The
+    same musl binary in the trixie container took 19 to 21 s, so the gap is the binary, not
+    git or the container. musl's malloc is known to be slow under many threads, and the crawl
+    allocates heavily on many.
+  - **Decided: the release links mimalloc over musl's malloc.** `AHTO_MALLOC_LIB` names
+    Alpine's `libmimalloc.a` (`apk add mimalloc-dev`); it brings the crawl to 11.2 s, 1.2 times
+    glibc's, for about 0.2 MB more binary and a higher peak RSS than plain musl but still below
+    glibc's. mimalloc's `operator new` clashes with libstdc++'s, so the link allows multiple
+    definitions; its C `malloc` family is what DuckDB's allocations use either way. The
+    plain-musl numbers stay here as the reason.
+    `--allow-multiple-definition` is global and the first definition wins without a warning,
+    so a missing library or a changed link order would still build, with musl's slow malloc.
+    The guard is in `build.sh`: with `AHTO_MALLOC_LIB` set it fails when the file is missing
+    and, after the build, when the binary holds no `MIMALLOC_` string (mimalloc's environment
+    variable names, which survive the strip). `apk add mimalloc-dev` is unversioned; the Alpine
+    release of the pinned image decides the version, and that guard catches a wrong one.
+  - **The 8 MiB stack was not what the workload needed.** A 128 KiB build ran the same crawl
+    (20 to 24 s) and queries without a crash. It stays as a cheap guard
+    for deep recursion on worker threads (a parse of a deeply nested file, a wide query plan),
+    which this workload did not reach; no cost showed in time or RSS.
+- **macOS.** A `curl` download of the v0.1.5 darwin-arm64 asset carries no
+  `com.apple.quarantine` attribute (checked with `xattr -l`); a browser download does. Both
+  that binary and a local build are ad hoc, linker-signed (`codesign -dv`: Signature=adhoc,
+  flags 0x20002), which is what Apple silicon needs to run it. They are not notarized, so a
+  browser download needs `xattr -d com.apple.quarantine`. `--version` took 1.35 s on the first
+  cold run of the v0.1.5 binary and 1.8 s for a fresh local build, then about 40 ms.
+- **Proof.** `scripts/get.sh --from dist` on the local darwin/arm64 archive installed it and
+  `--version` ran; a changed sum stopped the install with "does not match SHA256SUMS". The
+  same flow ran for linux/amd64 on the server: build in the pinned Alpine image, then
+  `get.sh` and `ahto doctor` in clean Alpine and Debian 12. `go test -tags=duckdb_arrow
+  ./src/upgrade ./cli` covers the archive install. The release workflow has the Linux smoke
+  (Alpine and Debian) and a macOS smoke (get.sh, `codesign --verify`, doctor) for each target.
+- **Not proven.** A real tag release run; the workflow runs only on a tag.
+- **Duplicates.** `scripts/get.sh` and `src/upgrade` still each implement the download, the sum
+  check (see ADR 0018). The asset naming is now one file, `scripts/assets.txt`, with a Go test
+  that holds `upgrade.Asset`, the `get.sh` copy and `build.sh` to it. The two installers are
+  still two implementations; folding them
+  means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
+  done here.
+- **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
+
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
 
 - **Asked.** After `brew install` or `apt install` (#584, #586, PR #594), `ahto upgrade` would
@@ -119,3 +282,17 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   path cases and for the three outcomes (refuse, check note, no manager), and the line in
   `docs/commands.md`.
 - **Not proven.** A real brew or apt install (the packages are not released yet).
+
+### Follow-up: tighter owner match (#606, 2026-12-03)
+
+- **Asked.** Review of #601 found two gaps in `PackageManaged`.
+- **Found.** Any path part named `Cellar` counted as Homebrew, so a script install below a
+  user directory called `Cellar` was refused. On a usrmerge system a package listing
+  `/bin/ahto` did not equal the resolved `/usr/bin/ahto`.
+- **Decided.** Homebrew needs `Cellar/ahto/<version>/<file>`. The dpkg lines and the binary
+  path are both compared after `filepath.EvalSymlinks` (a missing path stays as cleaned), in
+  the one existing function, with no second matcher.
+- **Built.** Table cases for a user `Cellar`, other formulae and a missing version part, and a
+  temp-dir symlink test for the usrmerge layout. The test is renamed `TestUpgradePackageManaged`
+  so `-run Upgrade` covers it.
+- **Not proven.** A real brew or apt install.

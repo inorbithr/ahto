@@ -232,6 +232,99 @@ RandomizedDelaySec=30min
 WantedBy=timers.target
 EOF
 
+# The published APT repository's probe (atlas/adr/0008, #602): once a day it fetches
+# dists/stable/InRelease, checks the signature against the public key the owner pinned in
+# /etc/ahto/apt/ahto.gpg, and fails on a bad signature, a missing or old Date or an expired
+# Valid-Until; OnFailure= raises the usual alert. Installed but NOT enabled below: the
+# repository (lake.ahto.dev/apt) does not exist yet. When it does, the owner places the key
+# and runs `systemctl enable --now ahto-apt-probe.timer`. The key is a public key,
+# mode 0644, in world-traversable directories (the unit is a DynamicUser). With no key file the unit skips.
+cat >/etc/systemd/system/ahto-apt-probe.service <<'EOF'
+[Unit]
+Description=probe the published ahto APT repository
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/apt/ahto.gpg
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/opt/ahto/src/scripts/apt-probe.sh
+TimeoutStartSec=2min
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EOF
+
+cat >/etc/systemd/system/ahto-apt-probe.timer <<'EOF'
+[Unit]
+Description=probe the published ahto APT repository every day
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# Nightly self-review (issue 514, atlas/rfc/0040 step 3): `ahto self-review --nightly` files
+# the top findings into the task tree. The unit and timer are installed but the timer is NOT
+# enabled below, and the command is a no-op until self_review.nightly is true in the config.
+# Both are the owner's, after the spot check in atlas/studies/0051 agrees on four of five.
+# To go live: point it at a non-public gateway (see the unit), then
+# systemctl enable --now ahto-self-review.timer  (and self_review.nightly: true).
+cat >/etc/systemd/system/ahto-self-review.service <<'EOF'
+[Unit]
+Description=ahto self-review nightly run (files the top findings as tasks)
+After=network-online.target ahto.service
+Wants=ahto.service
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+UMask=0027
+# The lake is read without a lock (lake.Read: the analysis, selectRepo and the function
+# service all open it that way), so it works while ahto serve runs; the task file is held by
+# serve, so the run writes through the gateway (--gateway).
+# NEEDS A NON-PUBLIC GATEWAY. The demo runs `public: true`, and a public gateway refuses the
+# whole task service, to a loopback caller with the write token as well (task.Server.store:
+# "tasks are the owner's own"; test TestTaskCommandGatewayPublic). With allow_remote there is
+# no write token either. So on this demo the run files nothing: keep the timer disabled
+# until it points at a private gateway (public: false, loopback only) that holds the tasks.
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly --gateway 127.0.0.1:8080
+TimeoutStartSec=2h
+MemoryMax=3G
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/ahto
+EOF
+
+cat >/etc/systemd/system/ahto-self-review.timer <<'EOF'
+[Unit]
+Description=run the ahto self-review every night (not enabled until the spot check agrees)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
 # answering for the address and any other name, so the demo stays reachable by IP.
 cat >/etc/caddy/Caddyfile <<EOF

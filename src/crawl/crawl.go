@@ -37,6 +37,10 @@ type Options struct {
 	ObjectFormat git.Format
 	// AhtoVersion is recorded in crawl_runs.
 	AhtoVersion string
+	// SkipUnchanged makes an unchanged crawl write and publish nothing: no crawl_runs row,
+	// no manifest, and an empty Result.RunID. A scheduled sync sets it and keeps the time
+	// it checked itself, since each manifest makes a gateway open the lake again.
+	SkipUnchanged bool
 	// Progress, when set, is told each stage as it starts and its progress while it runs
 	// (Progress). It is called on the crawl's goroutine and should return quickly.
 	Progress func(Progress) `json:"-"`
@@ -137,6 +141,11 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && c.state.Diffed && !git.IsShallow(c.mirror) {
 		res.SnapshotID, res.Status = pre.id, StatusUnchanged
 		c.rep.start(StageWrite, 0, "unchanged since the last crawl")
+		if o.SkipUnchanged {
+			c.w.abort()
+			res.RunID = ""
+			return res, c.run.Abort()
+		}
 		if err := c.writeRun(res, &counts{}); err != nil {
 			return res, err
 		}

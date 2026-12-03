@@ -13,6 +13,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/bundle"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/objstore"
 	"github.com/inorbithr/ahto/src/p2p"
 )
@@ -29,7 +30,22 @@ const (
 	envPublishAccountID = EnvPrefix + "PUBLISH_R2_ACCOUNT_ID"
 	envPublishParentKey = EnvPrefix + "PUBLISH_R2_PARENT_KEY_ID"
 	envPublishKeyFile   = EnvPrefix + "PUBLISH_KEY_FILE"
+	// envBundleKeys lists the publisher public keys `ahto bundle fetch` trusts, as
+	// ed25519:<base64>, separated by commas or spaces.
+	envBundleKeys = EnvPrefix + "BUNDLE_TRUSTED_KEYS"
 )
+
+// DefaultBundleURL is where the project publishes bundles (atlas/rfc/0044).
+const DefaultBundleURL = "https://lake.ahto.dev"
+
+// publisherKey is the publisher key compiled into this build, as ed25519:<base64>. It is empty
+// unless the release build sets it (scripts/build.sh does, from AHTO_BUNDLE_KEY, with
+// -ldflags -X); the repository never holds a key (atlas/rfc/0044, open question 2). While
+// it is empty a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS. When it is set
+// the build trusts it with no argument, and `bundle fetch` still accepts only a bundle
+// whose latest.json and manifest carry a valid signature from a trusted key, so an
+// unsigned bundle is refused.
+var publisherKey string
 
 // publishTempTTL is how long one set of temporary credentials lives; the source renews it.
 const publishTempTTL = time.Hour
@@ -39,7 +55,7 @@ const publishTempTTL = time.Hour
 func BundleCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "bundle",
-		Usage:    "publish a crawled lake as a signed bundle to S3-compatible storage",
+		Usage:    "publish a crawled lake as a signed bundle, or download one",
 		Category: "Tools",
 		Commands: []*ucli.Command{
 			{
@@ -74,6 +90,35 @@ func BundleCommand() *ucli.Command {
 				Action: bundlePublish,
 			},
 			{
+				Name:  "probe",
+				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
+				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
+					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
+					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
+					"It aborts its open uploads; temporary credentials cannot delete, so it names the keys it leaves " +
+					"(about 10 MiB, completed objects; the incomplete-upload lifecycle rule does not remove them, the owner does).\n\n" +
+					"Settings: " + envPublishEndpoint + ", " + envPublishBucket + ", " + envPublishAPIToken + ", " +
+					envPublishAccountID + ", " + envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
+				Action: bundleProbe,
+			},
+			{
+				Name:  "fetch",
+				Usage: "download a signed bundle into a lake directory of its own",
+				Description: "Reads <url>/<prefix>/latest.json, checks its signature against the trusted key, checks the " +
+					"manifest against the hash latest.json carries and against its own signature, downloads every file " +
+					"into a staging folder beside --dir with a sha256 check per file, runs the lake check on it, and only " +
+					"then renames it to --dir. A failure at any step removes the staging folder and leaves --dir as it " +
+					"was. Trusted keys: --key (repeat), " + envBundleKeys + ", or the keys compiled into the build.",
+				Flags: []ucli.Flag{
+					bundleURLFlag("url"),
+					&ucli.StringFlag{Name: "prefix", Value: "ahto", Usage: "which bundle: ahto, or languages/go"},
+					&ucli.StringFlag{Name: "dir", Usage: "lake directory to install (default: <data>/bundles/<prefix>)"},
+					bundleKeyFlag("key"),
+					&ucli.IntFlag{Name: "jobs", Value: 4, Usage: "files downloaded at once"},
+				},
+				Action: bundleFetch,
+			},
+			{
 				Name:        "key",
 				Usage:       "make the publisher key if missing and print its public half",
 				Description: "The file is read from " + envPublishKeyFile + ". Readers trust the printed public key.",
@@ -96,15 +141,17 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	return err
 }
 
-// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
-var publishAPIBase string
-
 // publishSettings checks the environment of a real publish: the one place that reads the
 // publish settings. The error names the missing variables and never a value.
 func publishSettings(getenv func(string) string) error {
+	return needSettings(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
+		envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+}
+
+// needSettings is the error for the names among these that are empty.
+func needSettings(getenv func(string) string, names ...string) error {
 	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile,
-		envPublishAPIToken, envPublishAccountID, envPublishParentKey} {
+	for _, n := range names {
 		if getenv(n) == "" {
 			missing = append(missing, n)
 		}
@@ -113,6 +160,30 @@ func publishSettings(getenv func(string) string) error {
 		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
 	}
 	return nil
+}
+
+// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
+var publishAPIBase string
+
+// publishClient is the bucket client of a publish: it fetches R2 temporary credentials
+// limited to these key prefixes now, so a refused exchange stops before any request, and
+// renews them during a long run. Wrap the final error with the source's Wrap.
+func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *objstore.TempSource, error) {
+	region := os.Getenv(envPublishRegion)
+	if region == "" {
+		region = "auto"
+	}
+	client := &objstore.Client{Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region}
+	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
+		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
+		Prefixes: prefixes, TTL: publishTempTTL,
+	}}
+	if err := src.Start(); err != nil {
+		return nil, nil, err
+	}
+	client.Source = src.Get
+	return client, src, nil
 }
 
 // bundlePublish builds the manifest, then uploads it with R2 temporary credentials.
@@ -167,23 +238,10 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	region := os.Getenv(envPublishRegion)
-	if region == "" {
-		region = "auto"
-	}
-	client := &objstore.Client{
-		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-	}
-	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
-		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
-		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
-		Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
-	}}
-	// Fetch once now so a refused exchange stops the publish before any upload.
-	if err := src.Start(); err != nil {
+	client, src, err := publishClient(ctx, "objects/", prefix+"/")
+	if err != nil {
 		return err
 	}
-	client.Source = src.Get
 	p := &bundle.Publisher{
 		Client: client,
 		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
@@ -202,4 +260,68 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		_, _ = fmt.Fprintln(out, "prune failed, will retry next run: "+err.Error())
 	}
 	return state.Save(statePath)
+}
+
+// errNoBundleKey is the one "nothing to trust" case, apart from a key that does not parse.
+var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+
+// bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
+
+func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
+	all := append([]string(nil), flag...)
+	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
+	if publisherKey != "" {
+		all = append(all, publisherKey)
+	}
+	var keys []ed25519.PublicKey
+	for _, k := range all {
+		pub, err := p2p.ParseCA(k)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, pub)
+	}
+	if len(keys) == 0 {
+		return nil, errNoBundleKey
+	}
+	return keys, nil
+}
+
+func bundleFetch(ctx context.Context, cmd *ucli.Command) error {
+	out := cmd.Root().Writer
+	if out == nil {
+		out = os.Stdout
+	}
+	keys, err := bundleKeys(cmd.StringSlice("key"))
+	if err != nil {
+		return err
+	}
+	prefix, err := bundle.Prefix(cmd.String("prefix"))
+	if err != nil {
+		return err
+	}
+	dir := cmd.String("dir")
+	if dir == "" {
+		if dir = lakedir.Bundles(prefix); dir == "" {
+			return errors.New("neither XDG_DATA_HOME nor HOME is set; name the directory with --dir")
+		}
+	}
+	f := &bundle.Fetcher{Base: cmd.String("url"), Prefix: prefix, Trusted: keys, Dest: dir, Jobs: cmd.Int("jobs"), Out: out}
+	res, err := f.Fetch(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "installed %s (%d files, %d bytes) in %s\nTo query it with your own lake, add it under lake.locations in the config.\n",
+		res.Manifest.Name, res.Files, res.Bytes, res.Dest)
+	return err
+}
+
+// bundleURLFlag and bundleKeyFlag are the source and trust flags of every command that
+// downloads the crawl bundle (bundle fetch, setup); the caller picks the name.
+func bundleURLFlag(name string) ucli.Flag {
+	return &ucli.StringFlag{Name: name, Value: DefaultBundleURL, Usage: "public base URL of the bucket (http only for 127.0.0.1)"}
+}
+
+func bundleKeyFlag(name string) ucli.Flag {
+	return &ucli.StringSliceFlag{Name: name, Usage: "trusted publisher public key, ed25519:<base64> (repeat for more; also " + envBundleKeys + ")"}
 }

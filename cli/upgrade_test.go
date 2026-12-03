@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -21,7 +24,19 @@ func TestRunUpgrade(t *testing.T) {
 	}
 	name := upgrade.Asset(runtime.GOOS, runtime.GOARCH)
 	bin := []byte("#!/bin/sh\necho ahto version v0.1.2\n")
-	h := sha256.Sum256(bin)
+	var arc bytes.Buffer
+	zw := gzip.NewWriter(&arc)
+	tw := tar.NewWriter(zw)
+	for _, e := range []error{
+		tw.WriteHeader(&tar.Header{Name: upgrade.Entry(name), Mode: 0o755, Size: int64(len(bin))}),
+		func() error { _, err := tw.Write(bin); return err }(),
+		tw.Close(), zw.Close(),
+	} {
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	h := sha256.Sum256(arc.Bytes())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/releases/latest":
@@ -32,7 +47,7 @@ func TestRunUpgrade(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), bin, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), arc.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(hex.EncodeToString(h[:])+"  "+name+"\n"), 0o644); err != nil {

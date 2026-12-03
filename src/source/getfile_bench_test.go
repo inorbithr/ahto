@@ -1,6 +1,7 @@
 package source
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,6 +40,26 @@ func BenchmarkGetFile(b *testing.B) {
 	for i := range b.N {
 		s := int32(i%20 + 1) // the end changes every call, so no two requests are equal
 		if _, err := srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: id, Path: p, StartLine: s, EndLine: s + 5 + int32(i)}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkGetFileRangeFirst is the first read of some lines of a file, as an agent reading
+// code asks it: each iteration reads lines 1 to 10 of a file no call has read, so nothing of
+// it is in the cache. Run with -benchtime 99x (the repository has 100 files; the first warms
+// the repository).
+func BenchmarkGetFileRangeFirst(b *testing.B) {
+	srv, id, p := getFileFixture(b)
+	ctx := b.Context()
+	if _, err := srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: id, Path: p, Content: true}); err != nil { // warm the repo
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := range b.N {
+		j := (i + 1) % (benchPkgs * benchFiles)
+		path := fmt.Sprintf("p%d/f%d.go", j/benchFiles, j%benchFiles)
+		if _, err := srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: id, Path: path, StartLine: 1, EndLine: 10}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -116,7 +137,8 @@ func TestGetFileBreakdown(t *testing.T) {
 // TestGetFileRangesShareOneAnswer reads one file whole, by ranges and past its end, and
 // checks that the entry with its owners and co-changes was computed once: the cache holds
 // one GetFile answer, not one per content, start_line and end_line, and a refused call
-// leaves the answers of the others as they were.
+// leaves the answers of the others as they were. The ranges answer the same entry without
+// the owners and co-changes, from one entry answer of their own.
 func TestGetFileRangesShareOneAnswer(t *testing.T) {
 	f := serve(t, fixture(t))
 	ctx := t.Context()
@@ -140,9 +162,15 @@ func TestGetFileRangesShareOneAnswer(t *testing.T) {
 		if first == nil {
 			first = got
 		}
-		if got.GetEntry().GetOid() != first.GetEntry().GetOid() || len(got.GetOwners()) != len(first.GetOwners()) ||
-			len(got.GetCoChanges()) != len(first.GetCoChanges()) || got.GetCommit() != first.GetCommit() {
-			t.Errorf("GetFile %v: entry, owners or co-changes differ from the first read:\n got %v\nwant %v", req, got, first)
+		if got.GetEntry().GetOid() != first.GetEntry().GetOid() || got.GetCommit() != first.GetCommit() {
+			t.Errorf("GetFile %v: the entry differs from the first read:\n got %v\nwant %v", req, got, first)
+		}
+		if ranged := req.GetStartLine() > 0 || req.GetEndLine() > 0; ranged {
+			if len(got.GetOwners())+len(got.GetCoChanges()) > 0 {
+				t.Errorf("GetFile %v: a range answered owners or co-changes: %v", req, got)
+			}
+		} else if len(got.GetOwners()) != len(first.GetOwners()) || len(got.GetCoChanges()) != len(first.GetCoChanges()) {
+			t.Errorf("GetFile %v: owners or co-changes differ from the first read:\n got %v\nwant %v", req, got, first)
 		}
 	}
 	st, release, err := f.srv.acquire(ctx)
@@ -150,15 +178,55 @@ func TestGetFileRangesShareOneAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	n := 0
+	n, entries := 0, 0
 	st.cache.c.Oldest(func(k string, _ any) bool {
 		if strings.HasPrefix(k, "GetFile\x00") {
 			n++
 		}
+		if strings.HasPrefix(k, "GetFileEntry\x00") {
+			entries++
+		}
 		return true
 	})
-	if n != 1 {
-		t.Errorf("the cache holds %d GetFile answers for one file, want 1", n)
+	if n != 1 || entries != 1 {
+		t.Errorf("the cache holds %d GetFile and %d entry answers for one file, want 1 and 1", n, entries)
+	}
+}
+
+// TestGetFileRangeSkipsOwners: a range of lines read first, on a server that has answered
+// nothing, answers the entry and the lines without reading the owners and co-changes, which
+// were about half of such an answer (Study 0009). A whole read still answers them.
+func TestGetFileRangeSkipsOwners(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	repos, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: "README.md", StartLine: 1, EndLine: 1}
+	got, err := f.srv.GetFile(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetText() == "" || got.GetEntry().GetOid() == "" || got.GetRawUrl() == "" {
+		t.Errorf("a range answered no text, entry or raw_url: %v", got)
+	}
+	if len(got.GetOwners())+len(got.GetCoChanges()) > 0 {
+		t.Errorf("a range answered owners or co-changes: %v", got)
+	}
+	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
+	if _, err := f.srv.file(ctx, &sourcev1.GetFileRequest{Repo: req.Repo, Path: "docs/guide.md"}, tr, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if tr.file.Owners != 0 || tr.file.CoChanges != 0 {
+		t.Errorf("an entry-only read timed owners %v and co-changes %v", tr.file.Owners, tr.file.CoChanges)
+	}
+	whole, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: req.Repo, Path: "README.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.GetOwners()) == 0 {
+		t.Errorf("a whole read answered no owners: %v", whole)
 	}
 }
 
@@ -204,7 +272,7 @@ func BenchmarkGetFileCold(b *testing.B) {
 				srv2, _ := New(s, "bench", zerolog.Nop())
 				srv2.Start()
 				req2 := &sourcev1.GetFileRequest{Repo: req.Repo, Path: benchTargetPath}
-				_, _ = srv2.file(b.Context(), req2, tr, nil)
+				_, _ = srv2.file(b.Context(), req2, tr, nil, false)
 				ft := tr.file
 				look += ft.Lookup
 				ents += ft.Entries
@@ -235,7 +303,7 @@ func TestGetFileSurvivesANewManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: "README.md"}
-	first, err := f.srv.file(ctx, req, nil, nil)
+	first, err := f.srv.file(ctx, req, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +320,7 @@ func TestGetFileSurvivesANewManifest(t *testing.T) {
 	if f.srv.peek() == before {
 		t.Fatal("the crawl of another repository made no new manifest")
 	}
-	again, err := f.srv.file(ctx, req, nil, nil)
+	again, err := f.srv.file(ctx, req, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +333,7 @@ func TestGetFileSurvivesANewManifest(t *testing.T) {
 	if err := f.srv.refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
-	next, err := f.srv.file(ctx, req, nil, nil)
+	next, err := f.srv.file(ctx, req, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +353,7 @@ func TestGetFilePastEndSkipsOwners(t *testing.T) {
 	}
 	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
 	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: "README.md", StartLine: 99}
-	if _, err := f.srv.file(ctx, req, tr, func(query.Entry) error { return status.Error(codes.InvalidArgument, "past") }); err == nil {
+	if _, err := f.srv.file(ctx, req, tr, func(query.Entry) error { return status.Error(codes.InvalidArgument, "past") }, false); err == nil {
 		t.Fatal("the gate's refusal was not returned")
 	}
 	if tr.file.Owners != 0 || tr.file.CoChanges != 0 {
@@ -295,7 +363,7 @@ func TestGetFilePastEndSkipsOwners(t *testing.T) {
 		t.Errorf("GetFile past the end: %v", err)
 	}
 	tr = &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
-	if _, err := f.srv.file(ctx, &sourcev1.GetFileRequest{Repo: req.Repo, Path: "README.md"}, tr, nil); err != nil {
+	if _, err := f.srv.file(ctx, &sourcev1.GetFileRequest{Repo: req.Repo, Path: "README.md"}, tr, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if tr.file.Owners == 0 && tr.file.CoChanges == 0 {

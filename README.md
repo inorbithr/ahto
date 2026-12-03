@@ -77,7 +77,7 @@ MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code and installs 
 SQL stays one command away: `ahto query sql "select count(*) from commits"`
 ([querying](docs/querying.md)).
 
-The install checks the binary against the release's `SHA256SUMS` and puts it in
+The install checks the release archive against its `SHA256SUMS` and puts the binary in
 `~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.

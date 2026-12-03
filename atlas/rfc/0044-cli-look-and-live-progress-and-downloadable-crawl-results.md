@@ -601,6 +601,57 @@ re-run skips present objects; no secret in output; sign/verify tamper, wrong key
 separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
 
+2026-12-03, download side (closes #535 and #526): `ahto bundle fetch` and `bundle.Fetcher`.
+It reads `latest.json`, checks `ManifestSHA256` against the fetched manifest, verifies both
+signatures with `VerifyLatest` and `Verify` against trusted keys, checks the manifest (kind,
+schema, path safety, sizes, lake manifest present), downloads files in parallel into a staging
+directory next to the destination with a size and sha256 check and a retry, runs `Lake.Verify`
+on the staging directory, then swaps it in (see the review round below).
+Plain http is accepted only for loopback. the fetch
+reader lives in `src/bundle` (its client timeout is being changed on another branch);
+`src/objstore` later shares its retry loop with it through `src/retry` (see the fetch
+follow-ups entry below). Keys come from `--key`,
+`AHTO_BUNDLE_TRUSTED_KEYS` or a compiled-in list that is empty until the publisher key exists
+(open question 2). Proven with a real crawled lake served by an HTTP test server: a good fetch
+opens and verifies; refused with the old directory unchanged and nothing left beside it: bad
+signature, wrong manifest hash, manifest edited after signing, corrupted object of the right
+size, truncated object, interrupted download, missing object, no `latest.json`, no trusted key,
+plain http to a remote host. Incremental crawl after a download: the test adds two commits to
+the source and crawls into the downloaded lake; the crawl re-fetches the full history (the
+bundle has no mirror) but reads and writes only the two new commits. Not built: the setup
+prompt (needs chunk 3's prompt code, so there is no `ahto setup --download` yet) and a
+free-disk check before downloading.
+
+2026-12-03, review round on the download side (PR #549). Redirects: the HTTP client now
+applies the base URL's scheme rule to every redirect target (https, or http to loopback), so
+an https base cannot be sent to plain http on a remote host. Race: a fetch takes an flock on
+`<parent>/.fetch-<name>.lock` (the lake's own lock helper, now exported as `lake.LockFile`)
+from before the first request until after the install, so two fetches into one destination
+run one after the other; a waiting fetch gives up when its context ends. The install swaps an
+existing destination with the staged directory in one step (`renameat2` RENAME_EXCHANGE on
+Linux, `renamex_np` RENAME_SWAP on macOS), so destination is never absent there; where the swap
+is not available it moves the old one aside and puts it back on failure, which leaves a short
+window without the directory (the lock still stops other fetches, not other programs). The
+lock file is left in place on purpose (removing it would reopen a race). Not guaranteed: a
+program that reads or writes the destination while a fetch replaces it is not locked out.
+Data dir: one derivation in `lakedir` (`Bundles`, `DefaultWriteToken`) on `datadir.Join`.
+
+2026-12-03, second review round (PR #549). Windows: the lake lock was a stub there that always
+failed, so a fetch on Windows died with a misleading "another fetch is running". The lock is now
+one wait loop in `src/lake/lock.go` with a per-system `tryLock`: `flock` on unix, `LockFileEx`
+(exclusive, fail immediately, one byte far past any data so the holder note stays readable) on
+Windows, and on any other system an error that says file locking is not supported there. The
+lake writer takes the same lock (`layout.go`), so it had the same Windows gap and is fixed by
+the same change; other Windows gaps in the writer were not checked. Tests: the install fallback
+(the one-step swap forced to fail) is tested both ways: the old lake is moved aside and
+removed, and when the second rename fails the old lake is back whole. The lock proof is
+`TestFetchWaitsForTheDestinationLock`, which now fails if the lock is skipped or its error
+ignored (it checks the error names the running fetch and that no request was made while the
+lock was held); the concurrent-fetch test passes without the lock and proves only that two
+fetches end in a whole lake.
+No key: the error names `--key` and `AHTO_BUNDLE_TRUSTED_KEYS`. Follow-ups filed: #557 setup
+prompt, #558 free-disk check, #559 compile in the publisher key, #560 one retry helper.
+
 2026-12-03, demo timer (chunk 6, #534, closes it): `ahto bundle publish` was missing the
 three things a timer needs, so they are in the command, in Go, tested, not in shell.
 `--state-file` remembers the last publish (a digest of every live repository's complete tips,
@@ -638,6 +689,36 @@ moves a reused id to the end so `Prune` cannot delete the newest bundle, and `St
 syncs the temporary file and the folder before and after the rename. A failed-unit alert for
 `ahto-bundle.service` is a follow-up issue, not built.
 
+2026-12-03, fetch follow-ups (closes #558, #559, #560; stacks on the fetch PR #549).
+Asked: check free disk before downloading, compile in the publisher key, fold the two retry
+loops into one. Found: two retry loops (`objstore.Client.do`, linear 250 ms steps, and
+`Fetcher.get` and `Fetcher.file`, doubling steps, each with its own attempts and sleep
+fields); and a free-space call already in `src/nodestats` (`filesystem`, unix only, nil
+elsewhere), plus `src/sandbox/firecracker/jail_linux.go`, which asks Statfs for its own need
+and was left alone (Linux only, different question).
+Built:
+- #560: `src/retry` (`Policy.Do`: attempts, doubling pause from 250 ms, stops when the context
+  ends, the callback says whether an error is retryable). The wait is `tick.Sleep` (the one
+  cancellable timer, also used by `src/lake`), so a cancel cuts a pause short; each pause is capped at 5 s and the shift
+  is guarded against overflow (review round 1). `objstore.Client.do` and the
+  fetcher use it; both loops and the fetcher's `attempts` and `wait` are deleted. One change
+  in behaviour: objstore pauses double (250, 500 ms) where they were linear (250, 500, 750).
+- #558: `src/internal/diskfree` (`Usage`: unix Statfs, Windows GetDiskFreeSpaceEx, nothing
+  elsewhere). `nodestats` now calls it, so its private copy is gone. `Fetcher` checks the
+  volume of the staging directory against `BytesTotal + BytesTotal/10` before the first
+  object and refuses with the numbers and a hint; a system that does not report space goes
+  on. The old lake already sits on the volume, so only the staged copy is counted.
+- #559: `cli.publisherKey`, a string that is empty in the repository and is set at release
+  with `-ldflags -X github.com/inorbithr/ahto/cli.publisherKey=ed25519:<base64>`;
+  `scripts/build.sh` passes it from `AHTO_BUNDLE_KEY` when that is set. It replaces the empty
+  `trustedBundleKeys` list. Unset: today's behaviour (a key must come from `--key` or
+  `AHTO_BUNDLE_TRUSTED_KEYS`, else the error names both). Set: a plain `bundle fetch` trusts
+  it, and an unsigned or wrongly signed latest.json or manifest is refused (tested).
+  No key is invented or committed; the owner creates it (open question 2).
+  Rotation: build with the new public key, keep publishing under the old key until clients
+  have updated (a fetch trusts the compiled key plus any `--key`), then switch the signing
+  key; a client on the old key can bridge with `--key` of the new one.
+Not proven live. The race run was on a scratch clone on the build server.
 2026-12-03, publisher review leftovers (fix/bundle-review-leftovers, refs #535): `latest.sig`
 removed from the package doc (the signature is embedded in `latest.json`); `objstore` now uses
 a client with a 2 hour timeout instead of `http.DefaultClient`, and its retry wait ends when
@@ -660,7 +741,7 @@ cannot vouch for; the upload listing is paged; the file read is bounded by the s
 transport errors no longer show the internal query marker; and two AWS documentation vectors
 check the signer. Not proven live (#551, #552).
 
-2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`.
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`. Superseded by the #562 entry below (now environment secrets, see #597).
 It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
 `ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
 release. Repository secrets it expects (the owner creates them, none exist yet):
@@ -692,3 +773,69 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
 
 2026-12-03, R2 settings only (#562): the release job's `bundle` steps pass `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and `AHTO_PUBLISH_R2_PARENT_KEY_ID` (to the publish step and the presence gate only; the crawl step has none) instead of the key pair, and the gate names them when unset. The key pair is removed from the code too: `publishSettings` in `cli/bundle.go` is the one reader (six names, one error that names the missing ones and no value), and `bundlePublish` always takes temporary credentials through the existing `objstore.TempSource` and `objstore.TempRequest` (r2temp.go, #545), so nothing was added to `src/objstore` and there is no second reader. Decided: a no-API storage path (MinIO, S3) is not a use case for the release or the demo timer, and two credential paths doubled the settings to test; a later need can come back as its own issue. The schedule test now runs through the `objstoretest` fake plus a small Cloudflare API fake and proves the session token signs every request. `docs/development.md`, `docs/commands.md`, `scripts/bundle-publish.sh` and the demo study name the new settings. The three R2 secrets already exist in the repository (checked by name, 2026-12-03). The same check found the endpoint and bucket are repository variables, not secrets, so the job now reads them as `vars.` (it read `secrets.` and would have skipped); `AHTO_PUBLISH_KEY` is not set yet. Not proven live: a tagged release.
+
+2026-12-03, live check of the multipart upload (#551, Refs, not Closes). The three open
+questions of #551 now have a check the owner or the release job runs once the bucket and the
+tokens exist: `ahto bundle probe` (`mise run r2:probe`). It needs the same settings as publish
+except the signing key file (`AHTO_PUBLISH_S3_ENDPOINT`, `_S3_BUCKET`, `AHTO_PUBLISH_R2_API_TOKEN`,
+`_R2_ACCOUNT_ID`, `_R2_PARENT_KEY_ID`; names only, no value is read into this repository), and it
+takes its short-lived credentials from `objstore.TempSource` limited to `objects/`. The
+code is `objstore.Probe` (`src/objstore/probe.go`); the command reuses `publishClient` and
+`needSettings`, which publish now shares. Under `objects/probe-<random>/` it
+sends about 20 MiB in 5 MiB parts (5 for the list test, 5 for the failed Complete, two objects of 5 MiB + 1 KiB; about 10 MiB stay behind per run) and prints one line per question:
+
+| Question | How it is asked | A "no" means |
+| --- | --- | --- |
+| ListParts returns ChecksumSHA256 | open an upload, send one part with `x-amz-checksum-sha256`, ListParts | resume resends every part (safe, slower) |
+| Complete honours If-None-Match: * | store an object by multipart with IfAbsent, then store another to the same key with IfAbsent; expect 412 (ErrExists) and the first object kept | an IfAbsent publish of a large object can overwrite |
+| a failed Complete answers with a refusal the client maps | Complete with a wrong ETag; report status and code | the client would not abort, or would store a bad object |
+
+An error inside a 200 answer to Complete cannot be provoked on demand, so that third question
+forces the nearest failure and reports the status and code R2 returns (expected: 400
+InvalidPart). The mapping of an in-200 `<Error>` to InternalError, ServiceUnavailable and
+SlowDown (kept for resume) and any other code (aborted) is proven against the fake
+(`Fake.FailComplete`, existing tests); it stays unobserved live until R2 sends one, and the
+probe will not claim it. Temporary credentials have no delete right, so the probe aborts its
+open uploads, tries to delete the completed objects, and when refused names the keys it
+left (cleanup line, not a failure); the owner removes
+`objects/probe-*`. The #552 lifecycle rule (`scripts/r2-lifecycle.json`) does not clean them: it aborts only incomplete multipart uploads, and the probe aborts its own open uploads, while the objects it leaves are completed; a rule that expires `objects/probe-` by age would (#613). Exit status is non-zero when an answer is not yes. Proven in a normal test run
+against the fake: `src/objstore/probe_test.go` (all yes; no checksums gives "no"; ignored
+If-None-Match gives "no"; undeletable keys are named) and `cli/bundle_probe_test.go` (the command
+with the Cloudflare API faked and a session token required). **Pending: the live answers.**
+Nothing has run against R2; the three answers go in this section, with the date, after the
+owner's first run, and the decision on resume and IfAbsent follows from them.
+
+2026-12-03, release environment (#597, refs #590, #562): the bundle job in `release.yml` runs in the `release` environment (`environment: release`; nothing else in the workflow changed). The four secrets are the ones #590 introduced: `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY`. The owner creates the environment with a tag rule `v*` and moves those four into it. The R2 endpoint and bucket stay repository variables (`vars.AHTO_PUBLISH_S3_ENDPOINT`, `vars.AHTO_PUBLISH_S3_BUCKET`), which still reach an environment job. Not proven live: the owner sets up the environment.
+
+2026-12-03, multipart lifecycle (#552, refs #527, #532): finding, R2 already has a default rule that expires incomplete multipart uploads 7 days after they start (Cloudflare "Object lifecycles", read 2026-12-03), so nothing leaks without ours; the explicit rule shortens it to 3 days. Decision: config is `scripts/r2-lifecycle.json` in the format of the R2 lifecycle API (`abortMultipartUploadsTransition`, `maxAge` in seconds, empty prefix = every key), applied by the owner with `wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json` (wrangler is how the company already manages Cloudflare; `set` replaces all rules, documented in `docs/development.md`). Rework after #590 removed the S3 key pair: the owner can also apply the same file with `curl -X PUT` on `/accounts/{account}/r2/buckets/{bucket}/lifecycle` (token from env, nothing printed). Check: `ahto doctor` gets a "bucket lifecycle" line, only when the publish API token, account id and bucket are set. It reads the rules with `GET` on that path through `objstore.AbortRule`, which shares one Cloudflare round trip (`cloudflareCall`) with `TempCredentials`, and `publishAPIBase` is the test seam; no second API client and no S3 read (the scoped temporary credentials cannot read bucket settings). It warns on none, on a rule over 7 days, or on a refused read. The API reference lists no token permission for the read (read 2026-12-03); setting needs Workers R2 Storage Write. No new command. Proven: httptest fake of the Cloudflare API (answer shape from the API reference), cases 3 days, rounding up, disabled, narrow prefix, no rules, other rule only, a refusal that does not leak the token, and the doctor levels. The earlier local RustFS run covered the S3 form of the rule and the removed S3 read, so it is not a proof of this check. Not proven live: the owner's bucket does not exist, neither the wrangler nor the curl apply has been run, and whether the publish token may read lifecycle is not known.
+
+2026-12-03, setup offer (closes #557, stacked on PR #549): `ahto setup` now ends with an offer
+to download the crawl bundle. The manifest read is split out of `Fetch` (`resolve`) and
+exposed as `Fetcher.Preview`, which takes no lock, writes nothing and requests only
+`latest.json`, `manifest.json` and `manifest.sig`, so the size shown (name, files, bytes) is
+the signed manifest's and the install is the same verified, atomic `Fetch`. Behaviour: with
+no terminal and no `--bundle`, nothing is read or downloaded and one line says how to fetch;
+on a terminal it shows the size and asks `[y/N]` (`ui.Ask`, default no; it warns when the lake
+directory exists); `--bundle` skips the question; `--dry-run` only says what it would do; no
+trusted key skips the offer and names `--bundle-key` and `AHTO_BUNDLE_TRUSTED_KEYS` (an
+explicit `--bundle` with no key is an error). A refused or failed download leaves no lake,
+is reported, and is joined into setup's error after the agent setup has run. Flags
+`--bundle`, `--bundle-url`, `--bundle-key`. Proven with the objstore fake served over an HTTP
+test server (`src/bundle/bundletest`): the unattended run makes no request; an interactive
+no makes only the three manifest requests and installs nothing; yes installs; the size matches
+the manifest; a wrong key leaves no lake and the rest of setup still happens; dry run changes
+nothing. Each of those tests was checked to fail with the matching behaviour broken. Not
+built: the free-disk check (#558). Duplicate left: `bundletest` and the internal `lakeRig`
+publish the same fixture (an internal test cannot import `bundletest` without a cycle).
+
+2026-12-03, review round on the setup offer (#598): only "no trusted key" skips the offer; a
+key that does not parse (flag or `AHTO_BUNDLE_TRUSTED_KEYS`) is reported and setup exits
+non-zero after the agent setup (`errNoBundleKey`). `Fetcher.Pin` carries the previewed
+manifest hash into `Fetch`, which reads through the same `resolve` and refuses, with nothing
+downloaded, if latest.json moved since the preview, so the manifest the user agreed to is the
+one installed. The manifest name is stripped of control characters before it is printed (no
+shared sanitizer existed). The url and key flags of `setup` and `bundle fetch` come from one
+helper each. `lakeRig` was not folded onto `bundletest`: its 20 tests reach into the rig's
+fake bucket and request hooks, so moving them to an external test package is not small; it
+stays a follow-up.
+

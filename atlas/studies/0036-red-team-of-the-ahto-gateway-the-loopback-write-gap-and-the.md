@@ -435,3 +435,54 @@ exporting its own token before running the script; the message says so.
 Built: the echo is replaced by that message, inside the branch that generates the token.
 Checked by running the token block with the variable unset: the 64 character value was not
 in the output (`bash -n` and shellcheck clean).
+
+## Follow-up (2026-12-03): posture sweep: the grade rests on one non-applicable advisory (issue 572)
+
+Asked: with the red-team backlog above fixed or deferred, is there an outstanding, genuine,
+small security bug to fix? Sweep the live posture and classify every finding.
+
+Found (gateway `security_get_posture` / `security_list_findings` at `adbaf74`, 39 findings):
+
+- **Grade C is driven by exactly one finding**, a medium advisory on `go-libp2p-kad-dht`
+  (GHSA-mqr9-hjr8-2m9w / CVE-2023-26248, CWE-352, CVSS 5.3, Kademlia content censorship).
+  It is **not applicable**: the vector abuses DHT provider records, and ahto builds its DHT
+  with `DisableProviders()` + `DisableValues()` and uses it for `FindPeer` only
+  (`src/p2p/dht.go:40-75`). Upstream has **no fixed version** (`fixable: 0`), so it never
+  clears on its own.
+- The 2 low secret findings are by-design test fixtures (`src/bundle/publish_test.go`,
+  `src/git/login_test.go`); they are low, so they do not drive the grade.
+- Of the 36 "dangerous calls listed, not graded": 30 are inherent `exec.Command` use; the
+  3 `go-math-rand-secret` are two bench fake-data generators and one secscan self-match; the
+  md5, sha1 and `dangerouslySetInnerHTML` entries are, respectively, secscan's **own rule
+  regex literals** (`src/secscan/secscan.go:290/292/298`) and a purpose-built sanitizing
+  markdown renderer (`ui/app/src/markdown-render.ts`, a tag/entity allowlist mirroring
+  GitHub's html-pipeline). None is a genuine bug.
+
+Decided: there is **no small golden fix outstanding**, the posture is honestly good. The one
+real improvement is a **VEX-style "not affected / accepted" record** so the grader
+(`src/query/analysis.go:157-210`, which already excludes `KindDangerous`) can exclude a
+justified, evidence-backed finding from the worst-severity roll-up and move ahto C -> A
+truthfully. That is a feature and goes through `prd-intake`, so it was filed as
+**issue 572** rather than built blind. It was then built: #581 "feat(security): justified VEX
+records leave a finding out of the grade" merged on 2026-12-03 and closed issue 572 the same
+day. Before #581, no VEX/accept/waiver/suppress mechanism existed (confirmed by reading the
+grader and the finding model).
+
+Also noted for a separate precision pass (not filed as its own issue): the secscan `raw:true`
+rules match their own quoted import strings, giving 3 permanent self-inflicted false positives
+on ahto's own repo; anchoring those rules to an import context would clear them.
+
+Built: nothing in code: the honest output of this sweep is issue 572 and this record. A
+standing 5-minute idle monitor now re-runs the sweep to catch new findings.
+
+### Sweep catch (2026-12-03, after #545/#570 merged)
+
+The idle sweep caught three new findings from the merged code and triaged them benign:
+`src/objstore/objstoretest/fake.go:9` (md5, LOW, S3 ETags are MD5 by spec, `//nolint:gosec`);
+`cli/bench.go:164` (`go-exec-variable`, MEDIUM dangerous call, runs the configured claude
+binary, `//nolint:gosec`, correctly *listed, not graded*); and
+`src/objstore/objstoretest/fake.go:32` (`generic-secret`, **MEDIUM**,
+`Secret = "s3cr3t-<redacted>…"`, a deliberate fixture; the package doc says
+"No real credential is ever involved"). The last is a false positive `placeholderMark`
+does not catch, and the canonical VEX case: recorded as a concrete example on issue 572.
+No code change: the fixture and the nolint'd calls are correct as written.
