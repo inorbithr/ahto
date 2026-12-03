@@ -660,7 +660,7 @@ cannot vouch for; the upload listing is paged; the file read is bounded by the s
 transport errors no longer show the internal query marker; and two AWS documentation vectors
 check the signer. Not proven live (#551, #552).
 
-2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`. Superseded by the #562 entry below.
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`. Superseded by the #562 entry below (now environment secrets, see #597).
 It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
 `ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
 release. Repository secrets it expects (the owner creates them, none exist yet):
