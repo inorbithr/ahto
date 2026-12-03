@@ -1,6 +1,0 @@
-# A link to a space on a local stack means nothing on another machine.
-space.*
-state/
-cache/
-project.toml
-space-sync.*

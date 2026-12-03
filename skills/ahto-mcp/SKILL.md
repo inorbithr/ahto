@@ -10,6 +10,13 @@ over MCP. If its tools are missing, the gateway is not running or not registered
 `ahto serve`, then `ahto setup` once (it registers the server with the agents it finds), or
 ask the person to.
 
+## Hard rule
+
+If the repository is in ahto, call the ahto tools first. Use the shell (`git log`,
+`git blame`, `grep -r`, `find`) only after an ahto tool failed or cannot answer the question.
+If you still used one of those, say so in your answer: it signals a missing tool or a
+skipped skill.
+
 ## First call
 
 `source_list_repositories` gives the repository ids. Every other tool takes `repo`.
@@ -34,30 +41,34 @@ lake. Keep the shell for building, testing, formatting and editing files.
 
 1. `function_call` `explain_symbol` with `args.name` (`Type.Method`, `pkg.Func` or a name;
    `args.path` narrows it). One call answers the definition, doc, callers, callees, tests,
-   commits and owners, one `section` column per kind.
+   commits and owners, one `section` column per kind. For example, before editing
+   `Server.Close`:
+
+   ```json
+   {"name": "explain_symbol", "repository": "<id>", "args": {"name": "Server.Close"}}
+   ```
+
 2. `function_call` `impact` (the blast radius) with one target: `args.diff` (the
    `git diff` text), `args.paths` (files), `args.name` (a symbol) or `args.path` (a file or
    a folder). It answers the symbols the change touches, their callers, the tests that reach
    them and the files that usually change with them. `not_found` rows name a target the
-   commit does not have.
+   commit does not have. After editing, with the diff:
+
+   ```json
+   {"name": "impact", "repository": "<id>", "args": {"diff": "<git diff output>"}}
+   ```
+
 3. `function_call` `relevant_tests` with the same target: one row per test, nearest first,
    with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`). Run
-   those.
+   those. For `Server.Close`:
+
+   ```json
+   {"name": "relevant_tests", "repository": "<id>", "args": {"name": "Server.Close"}}
+   ```
+
 4. `function_call` `explain_change` with the same target, to say why the code is as it is:
    `impact` plus the commits that changed these files (`history`) and who wrote them
    (`owner`). A name alone answers as `explain_symbol`.
-
-For example, before editing `Server.Close`:
-
-```json
-{"name": "relevant_tests", "repository": "<id>", "args": {"name": "Server.Close"}}
-```
-
-and after editing, with the diff:
-
-```json
-{"name": "impact", "repository": "<id>", "args": {"diff": "<git diff output>"}}
-```
 
 ## Who owns it
 
