@@ -158,6 +158,7 @@ type Run struct {
 	Error      string    // why it failed or was lost
 	Seq        int64     // the seq of its newest event
 	Model      string    // the model it ran with; "" when none was recorded
+	StartedBy  string    // the person the gateway signed in; "" with identity off or before it was kept
 	Usage      Usage     // what it used, set when it ends
 }
 
@@ -191,6 +192,8 @@ type New struct {
 	BaseCommit string
 	Provider   string
 	Model      string // the model the run uses; "" for none
+	// StartedBy is the person that started the run (the gateway's); "" for none, kept as NULL.
+	StartedBy string
 	// Repo is the repository URL; the store keeps it cleaned, like an event's text.
 	Repo string
 }
@@ -222,7 +225,7 @@ type Change struct {
 
 const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
 	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens, output_tokens,
-	cached_tokens, cost_usd, turns, tool_calls, failed_tool_calls`
+	cached_tokens, cost_usd, turns, tool_calls, failed_tool_calls, COALESCE(started_by, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -234,7 +237,7 @@ func scanRun(sc scanner) (Run, error) {
 	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
 		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq, &r.Model, &r.Usage.InputTokens,
 		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.Turns,
-		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls); err != nil {
+		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls, &r.StartedBy); err != nil {
 		return Run{}, err
 	}
 	r.State = State(state)
@@ -300,10 +303,14 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 	if n.TaskID != "" {
 		task = n.TaskID
 	}
+	var by any
+	if n.StartedBy != "" {
+		by = n.StartedBy
+	}
 	var out Run
 	err := st.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, model, state, created_at, queued_at, last_seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), clean(n.Model), Queued, now, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, model, started_by, state, created_at, queued_at, last_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), clean(n.Model), by, Queued, now, now); err != nil {
 			return err
 		}
 		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {

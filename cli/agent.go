@@ -56,6 +56,7 @@ func agentRun() *ucli.Command {
 			&ucli.StringFlag{Name: "provider", Usage: "the peer's sandbox provider (default " + agent.DefaultProvider + ")"},
 			&ucli.StringFlag{Name: "commit", Usage: "with --on, the full commit hash to check out; default the folder's HEAD"},
 			&ucli.StringSliceFlag{Name: "egress-host", Usage: "with --on, a host the sandbox may reach besides the model API; repeat for more"},
+			&ucli.StringSliceFlag{Name: "edit-path", Usage: "with --on, a file or folder (relative to the repository's top) the run may change; a patch that changes others is refused by --apply; repeat for more"},
 			&ucli.StringFlag{Name: "model", Usage: "a full model id from the agent's models; default the agent's for the job"},
 			&ucli.IntFlag{Name: "max-turns", Usage: "stop after this many rounds; 0 is the agent's default"},
 			&ucli.StringFlag{Name: "patch", Usage: "with --on, write the run's diff to this file"},
@@ -151,6 +152,10 @@ func runRequest(ctx context.Context, cmd *ucli.Command, cfg Settings, name, repo
 	req = &agentv1.RunRequest{
 		Name: name, Prompt: prompt, Model: cmd.String("model"), MaxTurns: int32(cmd.Int("max-turns")),
 		On: cmd.String("on"), Provider: cmd.String("provider"), EgressHosts: cmd.StringSlice("egress-host"),
+		EditPaths: cmd.StringSlice("edit-path"),
+	}
+	if _, err := workspace.ParseScope(req.EditPaths); err != nil {
+		return nil, "", fmt.Errorf("--edit-path: %w", err)
 	}
 	isDir := false
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
@@ -160,8 +165,8 @@ func runRequest(ctx context.Context, cmd *ucli.Command, cfg Settings, name, repo
 		}
 	}
 	if req.On == "" {
-		if req.Provider != "" || cmd.String("commit") != "" || len(req.EgressHosts) > 0 {
-			return nil, "", errors.New("--provider, --commit and --egress-host are for a run on a peer: set --on")
+		if req.Provider != "" || cmd.String("commit") != "" || len(req.EgressHosts) > 0 || len(req.EditPaths) > 0 {
+			return nil, "", errors.New("--provider, --commit, --egress-host and --edit-path are for a run on a peer: set --on")
 		}
 		if !isDir {
 			return nil, "", fmt.Errorf("%s is not a folder on this machine; to run on a peer from a repository URL, set --on and --commit", repo)
@@ -230,7 +235,11 @@ func keepPatch(ctx context.Context, cmd *ucli.Command, cfg Settings, local, comm
 	if err != nil {
 		return err
 	}
-	if err := workspace.New(r, agent.MaxDiff).Apply(ctx, local, base, p.Diff); err != nil {
+	scope, err := workspace.ParseScope(cmd.StringSlice("edit-path"))
+	if err != nil {
+		return fmt.Errorf("--edit-path: %w", err)
+	}
+	if err := workspace.New(r, agent.MaxDiff).ApplyIn(ctx, local, base, p.Diff, scope); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.ErrWriter, "staged the diff in %s; review it with git diff --cached\n", local)

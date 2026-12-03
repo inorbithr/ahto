@@ -117,6 +117,7 @@ type task interface {
 	GetRepoUrl() string
 	GetCommit() string
 	GetEgressHosts() []string
+	GetEditPaths() []string
 }
 
 // start checks the request, makes the run's row and starts the agent, here or, with on
@@ -137,8 +138,8 @@ func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event,
 	if req.GetOn() != "" {
 		return s.dispatchTo(ctx, req, job)
 	}
-	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 {
-		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit and egress_hosts are for a run on another peer: set on")
+	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 || len(req.GetEditPaths()) > 0 {
+		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit, egress_hosts and edit_paths are for a run on another peer: set on")
 	}
 	if d := req.GetDir(); d != "" && !filepath.IsAbs(d) {
 		return nil, "", status.Errorf(codes.InvalidArgument, "dir %q is not an absolute path", d)

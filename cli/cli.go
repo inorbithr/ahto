@@ -65,7 +65,7 @@ func New(version string) *ucli.Command {
 			// Look after ahto
 			DoctorCommand(), SelfReviewCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(),
 			// Tools
-			CheckCommand(), CasCommand(), BenchCommand(), SandboxCommand(),
+			CheckCommand(), CasCommand(), BundleCommand(), BenchCommand(), SandboxCommand(),
 		},
 	})
 }

@@ -577,3 +577,16 @@ func TestREST(t *testing.T) {
 		t.Fatalf("approve from a page: %d %v", code, out)
 	}
 }
+
+// thirdParty uses filerole's vendor directory rule, not go-enry's wider patterns.
+func TestThirdPartyVendorDir(t *testing.T) {
+	for p, want := range map[string]bool{
+		"third_party/x/y.go": true, "/app/third_party/x/y.go": true, "/app/vendor/x/y.go": true,
+		"/app/node_modules/x/y.js": true, "/go/pkg/mod/x/y.go": true, "/go/x@v1.0.0/y.go": true,
+		"src/y.go": false, "/app/dist/server.js": false, "/app/cache/x.go": false, "/app/external/x.go": false,
+	} {
+		if got := thirdParty(strings.Split(strings.Trim(p, "/"), "/")); got != want {
+			t.Errorf("thirdParty(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
