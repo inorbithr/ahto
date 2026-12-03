@@ -44,6 +44,7 @@ func TestSecurityVEX(t *testing.T) {
     author: maintainers
     date: 2026-12-03
 `, "invalid vex")
+	c4 := gittest.Commit(t, w0, ".ahto/security.vex.yml", "records: []\n", "second vex file")
 	gittest.Git(t, w0, "tag", "v1")
 	osvFeed(t, "osv:Go", map[string]string{"a.json": `{"id":"GO-2026-0001","aliases":["GHSA-aaaa-bbbb-cccc","CVE-2026-0001"],
 "summary":"flaw","modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
@@ -98,5 +99,10 @@ func TestSecurityVEX(t *testing.T) {
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {c3}}, &fl)
 	if fl.GetTotal() != 1 || fl.GetFindings()[0].GetVex() != nil {
 		t.Fatalf("an invalid file marks nothing: %v", &fl)
+	}
+
+	p = posture(c4)
+	if p.GetGrade() != securityv1.Grade_GRADE_C || !strings.Contains(p.GetVex().GetError(), ".ahto/security.vex.yaml and .ahto/security.vex.yml both exist") {
+		t.Fatalf("both a .yaml and a .yml file: %v", p)
 	}
 }

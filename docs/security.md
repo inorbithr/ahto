@@ -78,6 +78,9 @@ records:
   fault is named as `file:line`, nothing from it applies, and the posture says so.
 - A record that matches no finding at that commit is a warning (`file:line: id matches no
   finding at this commit`), not an error.
+- A record changes the grade only. A package's worst severity and the posture's `max_severity` still count a finding the grade leaves out, as the finding is listed.
+- If both a `.yaml` and a `.yml` file exist, both are refused, naming each; keep one.
+- A file over 1 MiB or with more than 10,000 records is refused.
 - When a fix appears, an `accepted` record lapses: the finding is graded again and marked
   `lapsed`. A `not_affected` record stays, because a fix does not change that the code is not
   reachable; the fix remains visible as `fixed` and in the fixable count.

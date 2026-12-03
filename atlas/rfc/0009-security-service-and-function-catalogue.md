@@ -814,3 +814,12 @@ finding marker in `ahto security posture` and `findings`. MCP follows from the p
 repository's own `.ahto/security.vex.yaml` records GHSA-mqr9-hjr8-2m9w as not affected, with
 the lines of `src/p2p/dht.go` that show it. Tests: `src/query/vex_test.go` and
 `TestSecurityVEX` in `src/source/vex_test.go`; the first fails to compile on main.
+
+Review round (2026-12-03): the file is capped at 1 MiB (`MaxVEXBytes`) and 10,000 records
+(`MaxVEXRecords`), both refused whole with the limit named; `.ahto/security.vex.yaml` and
+`.ahto/security.vex.yml` both present is refused naming both, since choosing one silently could
+apply the wrong waivers. A test now proves matching is whole-id (a record for `GHSA-x` does not
+match `GHSA-xyz`, `CVE-9` not `CVE-90`). `max_severity` and the package worst severity still
+count VEX-excluded findings: only the grade leaves them out. The node-based parse is kept
+(instead of `yaml.Load` with known fields) because `file:line` for every fault and unknown-key
+detection need the `yaml.Node` lines, and decode errors carry no file name.

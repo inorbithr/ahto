@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -211,6 +212,11 @@ func (a *Analysis) readVEX(ctx context.Context, r *Repo, commit git.OID, read fu
 		return
 	}
 	if len(fs) == 0 {
+		return
+	}
+	if len(fs) > 1 {
+		a.VEX.Source = fs[0].Path
+		a.VEX.Error = fmt.Sprintf("%s and %s both exist: keep one, none of their records apply", fs[0].Path, fs[1].Path)
 		return
 	}
 	f := fs[0]

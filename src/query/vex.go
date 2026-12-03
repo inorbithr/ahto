@@ -71,12 +71,23 @@ type VEXReport struct {
 	Warnings []string `json:"warnings,omitempty"` // records that match no finding at this commit
 }
 
+// The most a VEX file may be: a determination file is read by hand, so a blob over a
+// mebibyte or a list over ten thousand records is refused rather than parsed. No shared
+// limit exists for the other repository files (manifests are bounded by count, not size).
+const (
+	MaxVEXBytes   = 1 << 20
+	MaxVEXRecords = 10_000
+)
+
 var vexKeys = []string{"advisory", "status", "justification", "evidence", "author", "date", "package"}
 
 // ParseVEX reads the file at source. It refuses the whole file when a record is invalid,
 // naming each fault by file and line: a half-read file would grade a repository on
 // records its author did not mean to apply.
 func ParseVEX(source string, data []byte) (*VEXFile, error) {
+	if len(data) > MaxVEXBytes {
+		return nil, fmt.Errorf("%s: %d bytes is over the %d byte limit of a VEX file", source, len(data), MaxVEXBytes)
+	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
@@ -103,6 +114,9 @@ func ParseVEX(source string, data []byte) (*VEXFile, error) {
 	}
 	if list != nil && list.Kind != yaml.SequenceNode {
 		return nil, fmt.Errorf("%s:%d: records must be a list", source, list.Line)
+	}
+	if list != nil && len(list.Content) > MaxVEXRecords {
+		return nil, fmt.Errorf("%s:%d: %d records is over the limit of %d in a VEX file", source, list.Line, len(list.Content), MaxVEXRecords)
 	}
 	if list != nil {
 		for _, n := range list.Content {
