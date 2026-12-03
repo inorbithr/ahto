@@ -69,6 +69,19 @@ func TestGetSchema(t *testing.T) {
 	if c := one.GetTables()[0].GetColumns()[0]; c.GetName() != "commit_oid" || c.GetType() != "VARCHAR" || c.GetDescription() == "" {
 		t.Errorf("GetSchema commits, first column: %v", c)
 	}
+	// Several tables in one call, the way a query that joins them reads them.
+	two, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits, repo_commits"})
+	if err != nil || len(two.GetTables()) != 2 || two.GetTables()[0].GetName() != "commits" || two.GetTables()[1].GetName() != "repo_commits" {
+		t.Fatalf("GetSchema commits,repo_commits: %v %v", two, err)
+	}
+	if _, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits,nope"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetSchema of a known and an unknown table: %v, want InvalidArgument", err)
+	}
+	// A table named twice is listed once.
+	dup, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits, repo_commits,commits"})
+	if err != nil || len(dup.GetTables()) != 2 {
+		t.Errorf("GetSchema commits,repo_commits,commits: %d tables, %v, want 2", len(dup.GetTables()), err)
+	}
 	if _, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "nope"}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("GetSchema of no table: %v, want InvalidArgument", err)
 	}
@@ -222,5 +235,15 @@ func TestMCPLinePages(t *testing.T) {
 		if _, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri}); err == nil {
 			t.Errorf("read %s answered", uri)
 		}
+	}
+}
+
+// With function tables in the list, the error names the fn_ tables the lake lacks, each
+// once, and not the ones it has or the ordinary tables.
+func TestGetSchemaMissingFunctionTables(t *testing.T) {
+	f := serveLake(t, activityFixture(t), false)
+	_, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits,fn_b,fn_a,fn_b"})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), `"fn_b,fn_a"`) || strings.Contains(err.Error(), "commits") {
+		t.Errorf("GetSchema with two missing fn_ tables: %v, want InvalidArgument naming fn_b,fn_a once", err)
 	}
 }

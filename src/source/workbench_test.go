@@ -474,7 +474,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				}
 			}
 			for _, route := range []string{
-				"/v1/source/files/stats?limit=1001&commit=" + chain[0],
+				"/v1/source/files/stats?limit=-1&commit=" + chain[0],
 				"/v1/source/files/stats?path=../x&commit=" + chain[0],
 				"/v1/source/authors?commit=" + strings.Repeat("0", 40),
 				"/v1/source/authors?limit=-1&commit=" + chain[0],

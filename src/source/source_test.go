@@ -470,8 +470,11 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Since: timestamppb.New(time.Unix(until, 0)), Until: timestamppb.New(time.Unix(since, 0))}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("ListHistory with until before since: %v, want InvalidArgument", err)
 	}
-	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 1001}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("ListHistory limit 1001: %v, want InvalidArgument", err)
+	if h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 1001}); err != nil || len(h.GetCommits()) == 0 {
+		t.Errorf("ListHistory limit 1001 is the maximum: %v %v", h, err)
+	}
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: -1}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("ListHistory limit -1: %v, want InvalidArgument", err)
 	}
 	c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: head})
 	if err != nil || c.GetTree() != gittest.Git(t, f.w, "rev-parse", "main^{tree}") || len(c.GetChanges()) != 1 {

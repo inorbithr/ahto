@@ -16,6 +16,14 @@ import (
 	"strings"
 )
 
+// Settings is the self-review section of the config (`self_review:`).
+type Settings struct {
+	// Nightly lets the scheduled run (`ahto self-review --nightly`) file tasks. Off by
+	// default: RFC 0040 turns it on only after the owner's top-five spot check (Study 0051)
+	// agrees on four of five. AHTO_SELF_REVIEW_NIGHTLY=true turns it on as well.
+	Nightly bool `yaml:"nightly"`
+}
+
 // Row is one row of a built-in's answer, column name to value, as the function service
 // marshals it (int64, float64, string, bool, nil). The helpers num/str read it tolerantly.
 type Row = map[string]any

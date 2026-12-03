@@ -402,8 +402,8 @@ func TestFunctionResolve(t *testing.T) {
 	if _, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo, CommitOid: foreign}); status.Code(err) != codes.NotFound {
 		t.Fatalf("call at another repository's commit: %v", err)
 	}
-	if _, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", CommitOid: own}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("a commit without its repository: %v", err)
+	if _, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", CommitOid: "0123456789abcdef0123"}); err == nil {
+		t.Fatal("a commit no repository holds, without its repository, answered")
 	}
 	if !duckdb.ArrowBuilt {
 		return // a built-in runs over Arrow
@@ -419,6 +419,10 @@ func TestFunctionResolve(t *testing.T) {
 	// No commit is HEAD: resolved before the cache key, so it is answered from the same entry.
 	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo}); err != nil || !got.GetCached() {
 		t.Fatalf("call with no commit: %v %v", got, err)
+	}
+	// A commit without its repository reads the one repository that holds it: the same entry.
+	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", CommitOid: own[:12]}); err != nil || !got.GetCached() || got.GetRun().GetRepository() != repo {
+		t.Fatalf("a commit without its repository: %v %v", got, err)
 	}
 
 	// One call compares both repositories: each at its head, the repository first. The

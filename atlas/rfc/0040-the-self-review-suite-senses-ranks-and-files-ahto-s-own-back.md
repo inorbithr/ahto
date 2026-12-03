@@ -119,7 +119,10 @@ with zero new code on the read side.
 2. Task filing + reconcile against the task store; test the upsert-no-duplicate and
    signal-cleared-closes-task paths.
 3. `ahto self-review` command; verify against the running gateway over ahto's own lake (owner
-   spot-checks the top five). Then wire the nightly schedule.
+   spot-checks the top five). Then wire the nightly schedule: off by default, one setting
+   (`self_review.nightly: true`) turns it on, to be set after the spot check agrees on four of
+   five. The run is `ahto self-review --nightly` from the host's cron or systemd timer (the
+   gateway scheduler is for repository syncs; no second scheduler).
 
 ## Status log
 
@@ -128,7 +131,7 @@ with zero new code on the read side.
   `largest_functions`; `duplicate_functions`/`similar_code`; `exported_api` + `explain_symbol`
   tests section; `security_list_findings` + `todo_comments`/`parse_errors`) after reading
   `src/source/builtins.go` and `agenttools.go` — the signals already exist, so the engine is a
-  thin composing orchestrator, not a new analyzer (ADR 0036). Study 0044 to follow once the
+  thin composing orchestrator, not a new analyzer (ADR 0036). Study 0051 to follow once the
   engine runs over ahto's own lake.
 - 2026-12-03: rollout steps 1 to 3 built (PR 270). `src/selfreview` holds the four passes and
   the ranking (step 1), `file.go` the upsert and reconcile against the task service (step 2), and
@@ -140,7 +143,7 @@ with zero new code on the read side.
   pass, so a missing symbol is not read as an untested one. Tests: pass and rank
   unit tests on a fake Caller, filing tests on an in-process task store, and a CLI test that
   crawls a fixture repo and files its list twice (second run adds nothing). The nightly schedule
-  and the owner's top-five spot check (Study 0044) are still open.
+  and the owner's top-five spot check (Study 0051) are still open.
 - 2026-12-03 (review fixes, PR 270): an independent review found three defects, all fixed.
   Keys could collide (see Filing): findings now carry a salt only when they collide, and `File`
   fails loudly on a duplicate key. A capped or failed pass could close live tasks (issue 513):
@@ -149,9 +152,14 @@ with zero new code on the read side.
   clusters, 500 exported symbols, 100 parse errors, 200 comments), the weak-test probe cap was
   hit or an explain call failed, or the security source was absent or failed; `File` closes only
   tasks whose signal is complete. The score is no longer in the task body. Open: the nightly
-  schedule (issue 514) and the owner's top-five spot check (Study 0044).
+  schedule (issue 514) and the owner's top-five spot check (Study 0051).
 - 2026-12-03: second review fix (PR 270). Reconcile was listing open tasks by epic and label
   only, so a run for one repository saw another's tasks as absent and closed them. `openTasks`
   now sets the repository id on the list request and skips any task of another repository; a
   two-repository test files for A, runs B empty and then B with the same paths, and checks that
   A's open tasks are unchanged.
+- 2026-12-03 (issue 514): the nightly run is built and off. `ahto self-review --nightly` exits
+  at once unless `self_review.nightly` is true, then runs as `--write-tasks`. Study 0051 (renumbered
+  from 0044, which two studies shared) holds the first live top five over ahto's own lake and the
+  empty verdict lines for the owner; four of its five items are vendored tree-sitter parse errors,
+  so a vendored/generated path filter is likely needed before the owner can agree.

@@ -30,10 +30,13 @@ const (
 	// grepLines is the most lines git grep reads in one repository. More than that and the
 	// group says there are more.
 	grepLines = 1000
-	// grepBudget is how long git grep may run in one repository. The UI searches while
-	// someone types, so a slow grep answers what it found and says there is more.
-	grepBudget = 150 * time.Millisecond
-	// grepMaxBudget is the longest a caller may give git grep with SearchRequest.timeout.
+	// grepBudget is how long git grep may run in one repository when the caller gives no
+	// timeout: long enough that an agent or a script gets the whole answer from one call.
+	// The UI's search field sends its own 150 ms, since it searches while someone types; a
+	// slow grep then answers what it found and says there is more.
+	grepBudget = 2 * time.Second
+	// grepMaxBudget is the longest a caller may give git grep with SearchRequest.timeout;
+	// a longer one is taken as this.
 	grepMaxBudget = 10 * time.Second
 	// codeWidth is the most code points of a line a CodeHit carries.
 	codeWidth = 400
@@ -381,8 +384,8 @@ func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OI
 	return lines, full, false, nil
 }
 
-// budgetArg is how long git grep may run per repository: grepBudget when d is unset,
-// at most grepMaxBudget.
+// budgetArg is how long git grep may run per repository: grepBudget when d is unset, and
+// a timeout over grepMaxBudget is grepMaxBudget (coerced like a page size, AIP-158).
 func budgetArg(d *durationpb.Duration) (time.Duration, error) {
 	if d == nil {
 		return grepBudget, nil
@@ -391,10 +394,10 @@ func budgetArg(d *durationpb.Duration) (time.Duration, error) {
 		return 0, status.Errorf(codes.InvalidArgument, "timeout: %v", err)
 	}
 	t := d.AsDuration()
-	if t <= 0 || t > grepMaxBudget {
-		return 0, status.Errorf(codes.InvalidArgument, "timeout %s is not between 0 and %s", t, grepMaxBudget)
+	if t <= 0 {
+		return 0, status.Errorf(codes.InvalidArgument, "timeout %s is not more than 0", t)
 	}
-	return t, nil
+	return min(t, grepMaxBudget), nil
 }
 
 // codeMatcher finds the words of a search in the lines git grep found (query.Matcher).

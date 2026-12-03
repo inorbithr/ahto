@@ -162,15 +162,15 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		out = blameLines(out, max(start, 1), end)
 	}
 	if req.GetAuthorsOnly() {
-		return blameAuthors(out), nil
+		return blameAuthors(out, int(req.GetLimit())), nil
 	}
 	return out, nil
 }
 
 // blameAuthors sums a blame up by author: the lines each one last changed and the
-// commits they come from, most lines first, then by name. An author is their email, or
-// their name where the email is hidden.
-func blameAuthors(b *sourcev1.GetBlameResponse) *sourcev1.GetBlameResponse {
+// commits they come from, most lines first, then by name, the first limit of them (0 is every
+// author; the MCP gateway sets 10 for a call that names none). An author is their email, or their name where the email is hidden.
+func blameAuthors(b *sourcev1.GetBlameResponse, limit int) *sourcev1.GetBlameResponse {
 	by := map[string]*sourcev1.BlameCommit{}
 	for _, c := range b.GetCommits() {
 		by[c.GetCommit()] = c
@@ -205,6 +205,10 @@ func blameAuthors(b *sourcev1.GetBlameResponse) *sourcev1.GetBlameResponse {
 		}
 		return cmp.Compare(x.GetAuthor(), y.GetAuthor())
 	})
+	out.AuthorsTotal = int32(len(out.Authors))
+	if limit > 0 {
+		out.Authors = out.Authors[:min(limit, len(out.Authors))]
+	}
 	return out
 }
 
@@ -282,11 +286,30 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 }
 
 // GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
-// lake: the schema is the code's.
+// lake: the schema is the code's. table names one table, or several separated by commas,
+// so an agent reads every table a query joins in one call; empty lists every table.
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
 	out := &sourcev1.GetSchemaResponse{}
-	if !strings.HasPrefix(req.GetTable(), lake.DerivedPrefix) {
-		tables, err := lake.Schema(req.GetTable())
+	var names, derived []string
+	seen := map[string]bool{}
+	for _, n := range strings.Split(req.GetTable(), ",") {
+		// A table named twice is listed once.
+		if n = strings.TrimSpace(n); n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		if strings.HasPrefix(n, lake.DerivedPrefix) {
+			derived = append(derived, n)
+		} else {
+			names = append(names, n)
+		}
+	}
+	all := len(names) == 0 && len(derived) == 0
+	if all {
+		names = []string{""}
+	}
+	for _, n := range names {
+		tables, err := lake.Schema(n)
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
@@ -297,9 +320,9 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 			}
 			out.Tables = append(out.Tables, st)
 		}
-		if req.GetTable() != "" {
-			return out, nil
-		}
+	}
+	if !all && len(derived) == 0 {
+		return out, nil
 	}
 	// The tables the lake's functions wrote (fn_<name>): their columns are what the
 	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
@@ -307,20 +330,22 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 	// The lake's own tables need no open lake, so the whole listing answers without one.
 	st, release, err := s.acquire(ctx)
 	if err != nil {
-		if req.GetTable() == "" {
+		if all {
 			return out, nil
 		}
 		return nil, err
 	}
 	defer release()
+	found := map[string]bool{}
 	var docs map[string]map[string]string
 	if s.columnDocs != nil {
 		docs = s.columnDocs()
 	}
 	for _, t := range st.engine.Derived() {
-		if req.GetTable() != "" && t != req.GetTable() {
+		if !all && !slices.Contains(derived, t) {
 			continue
 		}
+		found[t] = true
 		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
 		if err != nil {
 			return nil, s.queryError(ctx, err)
@@ -337,8 +362,8 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		}
 		out.Tables = append(out.Tables, table)
 	}
-	if len(out.Tables) == 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", req.GetTable())
+	if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return found[n] }); !all && len(missing) > 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
 	}
 	return out, nil
 }
