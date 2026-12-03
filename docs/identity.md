@@ -56,6 +56,19 @@ ahto p2p ca checkpoint    # sign one now, on a node run this way
 The command asks the running gateway, as the owner or an admin. A node without the CA key
 refuses it.
 
+To keep the CA key off every gateway, sign offline. The key file stays on one machine that
+runs no gateway:
+
+```sh
+ahto p2p ca checkpoint --draft > draft          # on any gateway: an unsigned checkpoint
+ahto p2p ca checkpoint --sign draft > signed    # on the CA machine, from the key file
+ahto p2p ca checkpoint --submit signed          # on the gateway: it commits the entry
+```
+
+`--sign` needs the config and the CA key file, not a gateway. It signs only a checkpoint
+draft made for that key. A draft goes stale when another entry lands first; the gateway then
+answers that it must be taken again.
+
 ## Sign in
 
 `ahto ui` is the first sign-in. On the machine that runs the node, it signs a challenge with the

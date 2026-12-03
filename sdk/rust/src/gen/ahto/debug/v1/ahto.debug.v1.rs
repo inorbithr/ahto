@@ -44,6 +44,19 @@ pub struct Build {
     /// When the store last saw this build.
     #[prost(message, optional, tag="6")]
     pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
+    /// How many traces this build sent that the store still has.
+    #[prost(int64, tag="7")]
+    pub traces: i64,
+    /// Of them, traces with an error span. A build with no errors and no crashes ran clean,
+    /// which is how a client finds the last good build before a failing one.
+    #[prost(int64, tag="8")]
+    pub errors: i64,
+    /// How many log records this build sent that the store still has.
+    #[prost(int64, tag="9")]
+    pub logs: i64,
+    /// Crash groups of this build.
+    #[prost(int64, tag="10")]
+    pub crashes: i64,
 }
 /// A service that sent anything.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -266,6 +279,9 @@ pub struct LogRecord {
     /// The code that wrote it, from the code.* attributes. Unset when it has none.
     #[prost(message, optional, tag="8")]
     pub code: ::core::option::Option<CodeRef>,
+    /// The probe whose hit this is (ahto.probe.id); empty for any other record.
+    #[prost(string, tag="9")]
+    pub probe_id: ::prost::alloc::string::String,
 }
 /// ListLogsRequest is the input of ListLogs.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -291,6 +307,9 @@ pub struct ListLogsRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="7")]
     pub page_token: ::prost::alloc::string::String,
+    /// Only the hits of this probe, from ListProbes or CreateProbe.
+    #[prost(string, tag="8")]
+    pub probe_id: ::prost::alloc::string::String,
 }
 /// ListLogsResponse is the output of ListLogs.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -455,6 +474,263 @@ pub struct GetCrashResponse {
     /// The text as received, cut at 64 KiB.
     #[prost(string, tag="5")]
     pub raw: ::prost::alloc::string::String,
+}
+/// One line probe: what a build of a service is asked to capture at one line.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Probe {
+    /// The probe's id (a ULID); hits carry it as ahto.probe.id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The service.name of the build.
+    #[prost(string, tag="2")]
+    pub service: ::prost::alloc::string::String,
+    /// The service.version of the build.
+    #[prost(string, tag="3")]
+    pub version: ::prost::alloc::string::String,
+    /// The file as the build reports code.file.path.
+    #[prost(string, tag="4")]
+    pub file: ::prost::alloc::string::String,
+    /// The line, 1-based.
+    #[prost(int32, tag="5")]
+    pub line: i32,
+    /// snapshot, logpoint or record.
+    #[prost(string, tag="6")]
+    pub kind: ::prost::alloc::string::String,
+    /// A logpoint's text; empty for a snapshot or a record.
+    #[prost(string, tag="7")]
+    pub message: ::prost::alloc::string::String,
+    /// pending, live, done (reached max_hits), expired or removed.
+    #[prost(string, tag="8")]
+    pub state: ::prost::alloc::string::String,
+    /// Who asked for it: the person, else "local".
+    #[prost(string, tag="9")]
+    pub requested_by: ::prost::alloc::string::String,
+    /// Who approved it; empty until approved.
+    #[prost(string, tag="10")]
+    pub approved_by: ::prost::alloc::string::String,
+    /// When it was asked for.
+    #[prost(message, optional, tag="11")]
+    pub create_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// Unset until approved.
+    #[prost(message, optional, tag="12")]
+    pub approve_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it became done, expired or removed; unset while pending or live.
+    #[prost(message, optional, tag="13")]
+    pub end_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it lapses, pending or live.
+    #[prost(message, optional, tag="14")]
+    pub expire_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// Hits received so far.
+    #[prost(int32, tag="15")]
+    pub hits: i32,
+    /// It is done after this many hits.
+    #[prost(int32, tag="16")]
+    pub max_hits: i32,
+    /// Where the line is in the lake, when the build maps to a repository.
+    #[prost(message, optional, tag="17")]
+    pub code: ::core::option::Option<CodeRef>,
+}
+/// CreateProbeRequest is the input of CreateProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateProbeRequest {
+    /// The service.name of the build, as ListTargets gives it.
+    #[prost(string, tag="1")]
+    pub service: ::prost::alloc::string::String,
+    /// The service.version of the build.
+    #[prost(string, tag="2")]
+    pub version: ::prost::alloc::string::String,
+    /// The file as the build reports code.file.path.
+    #[prost(string, tag="3")]
+    pub file: ::prost::alloc::string::String,
+    /// The line, 1-based.
+    #[prost(int32, tag="4")]
+    pub line: i32,
+    /// snapshot, logpoint or record.
+    #[prost(string, tag="5")]
+    pub kind: ::prost::alloc::string::String,
+    /// A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
+    #[prost(string, tag="6")]
+    pub message: ::prost::alloc::string::String,
+}
+/// CreateProbeResponse is the output of CreateProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateProbeResponse {
+    /// The new probe, pending.
+    #[prost(message, optional, tag="1")]
+    pub probe: ::core::option::Option<Probe>,
+}
+/// ApproveProbeRequest is the input of ApproveProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ApproveProbeRequest {
+    /// The id of a pending probe.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// ApproveProbeResponse is the output of ApproveProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ApproveProbeResponse {
+    /// The probe, live.
+    #[prost(message, optional, tag="1")]
+    pub probe: ::core::option::Option<Probe>,
+}
+/// ListProbesRequest is the input of ListProbes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListProbesRequest {
+    /// A service.name; empty is every service.
+    #[prost(string, tag="1")]
+    pub service: ::prost::alloc::string::String,
+    /// pending, live, done, expired or removed; empty is every state.
+    #[prost(string, tag="2")]
+    pub state: ::prost::alloc::string::String,
+    /// 0 is 50; at most 500.
+    #[prost(int32, tag="3")]
+    pub page_size: i32,
+    /// The next_page_token of the previous page. Empty for the first page.
+    #[prost(string, tag="4")]
+    pub page_token: ::prost::alloc::string::String,
+}
+/// ListProbesResponse is the output of ListProbes.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListProbesResponse {
+    /// One page of probes, newest first.
+    #[prost(message, repeated, tag="1")]
+    pub probes: ::prost::alloc::vec::Vec<Probe>,
+    /// Pass it as page_token for the next page. Empty on the last page.
+    #[prost(string, tag="2")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+/// RemoveProbeRequest is the input of RemoveProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveProbeRequest {
+    /// The probe's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// RemoveProbeResponse is the output of RemoveProbe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveProbeResponse {
+    /// The probe as it is now.
+    #[prost(message, optional, tag="1")]
+    pub probe: ::core::option::Option<Probe>,
+}
+/// GetNodeStatsRequest is the input of GetNodeStats.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetNodeStatsRequest {
+    /// How long to measure the CPU over, in seconds. 0 is 10; anything else is clamped to
+    /// 1..60.
+    #[prost(int32, tag="1")]
+    pub window_seconds: i32,
+}
+/// GetNodeStatsResponse is the signed document of GetNodeStats. It carries no network name
+/// and no peer ID.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetNodeStatsResponse {
+    /// The document's version: "ahto.node.stats/v1".
+    #[prost(string, tag="1")]
+    pub schema: ::prost::alloc::string::String,
+    /// The measurements as a JSON string. The signature covers exactly these bytes.
+    #[prost(string, tag="2")]
+    pub body: ::prost::alloc::string::String,
+    /// The network's public fingerprint, in hex (what `--fingerprint` takes).
+    #[prost(string, tag="3")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// The node's log key in hex, the key the signature checks against.
+    #[prost(string, tag="4")]
+    pub key: ::prost::alloc::string::String,
+    /// The base64 ed25519 signature over SHA-256 of "ahto/node-stats/v1\n" followed by body.
+    #[prost(string, tag="5")]
+    pub signature: ::prost::alloc::string::String,
+}
+/// One MCP session the gateway served.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentSession {
+    /// The session's id in the log (not the transport's own session id).
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// stdio, sse or http.
+    #[prost(string, tag="2")]
+    pub transport: ::prost::alloc::string::String,
+    /// The client's name and version from initialize, or its User-Agent; empty when it sent
+    /// neither.
+    #[prost(string, tag="3")]
+    pub client: ::prost::alloc::string::String,
+    /// The first call.
+    #[prost(message, optional, tag="4")]
+    pub start_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The latest call.
+    #[prost(message, optional, tag="5")]
+    pub last_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// Tool calls made in the session, including those the log no longer keeps.
+    #[prost(int32, tag="6")]
+    pub calls: i32,
+    /// Of those, the calls that failed.
+    #[prost(int32, tag="7")]
+    pub errors: i32,
+}
+/// One tool call in an MCP session.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentCall {
+    /// The call's number in its session, from 1.
+    #[prost(int32, tag="1")]
+    pub seq: i32,
+    /// When the call came in.
+    #[prost(message, optional, tag="2")]
+    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The tool's MCP name, such as source_get_file.
+    #[prost(string, tag="3")]
+    pub tool: ::prost::alloc::string::String,
+    /// How long the call took, in milliseconds.
+    #[prost(int64, tag="4")]
+    pub duration_ms: i64,
+    /// The error the tool answered, empty when it succeeded.
+    #[prost(string, tag="5")]
+    pub error: ::prost::alloc::string::String,
+    /// The arguments as JSON, secret-looking values masked; empty for identity tools.
+    #[prost(string, tag="6")]
+    pub arguments: ::prost::alloc::string::String,
+    /// True when arguments was cut.
+    #[prost(bool, tag="7")]
+    pub arguments_cut: bool,
+    /// The result's text, secret-looking values masked; empty for identity tools.
+    #[prost(string, tag="8")]
+    pub result: ::prost::alloc::string::String,
+    /// True when result was cut.
+    #[prost(bool, tag="9")]
+    pub result_cut: bool,
+    /// The size of the whole result, in bytes.
+    #[prost(int64, tag="10")]
+    pub result_bytes: i64,
+}
+/// ListAgentSessionsRequest is the input of ListAgentSessions.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListAgentSessionsRequest {
+}
+/// ListAgentSessionsResponse is the output of ListAgentSessions.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListAgentSessionsResponse {
+    /// The sessions, newest call first.
+    #[prost(message, repeated, tag="1")]
+    pub sessions: ::prost::alloc::vec::Vec<AgentSession>,
+    /// False when this gateway keeps no call log (public, or remote callers allowed).
+    #[prost(bool, tag="2")]
+    pub enabled: bool,
+}
+/// GetAgentSessionRequest is the input of GetAgentSession.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetAgentSessionRequest {
+    /// The session's id from ListAgentSessions.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// GetAgentSessionResponse is the output of GetAgentSession.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetAgentSessionResponse {
+    /// The session.
+    #[prost(message, optional, tag="1")]
+    pub session: ::core::option::Option<AgentSession>,
+    /// The calls the log still keeps, oldest first.
+    #[prost(message, repeated, tag="2")]
+    pub calls: ::prost::alloc::vec::Vec<AgentCall>,
 }
 include!("ahto.debug.v1.tonic.rs");
 // @@protoc_insertion_point(module)

@@ -114,8 +114,9 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	svc.Writer, svc.Key = g, nk // invites commit through the group, signed as the network's admin when it was founded here
 	if caKey != nil {
 		g.Checkpoints(caKey, n.Authority.CheckpointEvery) // while this node leads
-		svc.Checkpoints, svc.CA = g, caKey                // and for `ahto p2p ca checkpoint`
+		svc.CA = caKey                                    // and for `ahto p2p ca checkpoint`
 	}
+	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
 	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
 }
 

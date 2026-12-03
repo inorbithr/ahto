@@ -21,6 +21,11 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsResponse.FromString,
                 _registered_method=True)
+        self.GetNodeStats = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/GetNodeStats',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsResponse.FromString,
+                _registered_method=True)
         self.FindTraces = channel.unary_unary(
                 '/ahto.debug.v1.DebugService/FindTraces',
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.FindTracesRequest.SerializeToString,
@@ -51,6 +56,36 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashResponse.FromString,
                 _registered_method=True)
+        self.CreateProbe = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/CreateProbe',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeResponse.FromString,
+                _registered_method=True)
+        self.ApproveProbe = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/ApproveProbe',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeResponse.FromString,
+                _registered_method=True)
+        self.ListProbes = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/ListProbes',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.FromString,
+                _registered_method=True)
+        self.RemoveProbe = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/RemoveProbe',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeResponse.FromString,
+                _registered_method=True)
+        self.ListAgentSessions = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/ListAgentSessions',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsResponse.FromString,
+                _registered_method=True)
+        self.GetAgentSession = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/GetAgentSession',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.FromString,
+                _registered_method=True)
 
 
 class DebugServiceServicer:
@@ -62,6 +97,20 @@ class DebugServiceServicer:
         """Lists the services that sent traces, logs or crashes, with the builds they ran, their
         counts, and whether the OTLP listener is on and where. Takes no input; it also tells
         how many days the store keeps what it got.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetNodeStats(self, request, context):
+        """Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+        stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+        made during one wait share it). The body is a JSON string, signed with the node key
+        (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+        figure the system cannot measure is left out. Unlike the other calls it follows the
+        p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+        sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+        it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -121,6 +170,72 @@ class DebugServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CreateProbe(self, request, context):
+        """Asks a build of a service to capture what it holds at one line, the first few times
+        the line runs, without pausing it. The probe starts pending: it does nothing until a
+        person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
+        one does. A snapshot captures the line's values; a logpoint writes message; a record
+        follows the call that ran the line and keeps each probe site it runs until it returns
+        as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
+        service, version, file (as the build reports code.file.path), line and kind.
+        INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+        a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+        pending or live.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ApproveProbe(self, request, context):
+        """Approves a pending probe, which makes it live: the service picks it up on its next
+        poll. Only a person in the browser may approve; MCP clients never see this rpc and
+        any other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;
+        FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
+        live probes.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListProbes(self, request, context):
+        """Lists probes, newest first: pending and live ones, and the ended ones the store
+        still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
+        next_page_token reads on. A probe's hits are the log records ListLogs returns for
+        its probe_id.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RemoveProbe(self, request, context):
+        """Ends a pending or live probe (state removed); the service drops it on its next
+        poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
+        probe returns it unchanged.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListAgentSessions(self, request, context):
+        """Lists the MCP sessions this gateway has served since it started, newest call first,
+        without their calls. The log is kept in memory on a loopback gateway only: a public
+        gateway or one that allows remote callers keeps none. MCP clients never see this rpc.
+        SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
+        grouped into a session until 30 minutes pass with no call.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetAgentSession(self, request, context):
+        """One MCP session with the tool calls the log still keeps, oldest first. Arguments and
+        results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
+        masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DebugServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -128,6 +243,11 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     servicer.ListTargets,
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsResponse.SerializeToString,
+            ),
+            'GetNodeStats': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetNodeStats,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsResponse.SerializeToString,
             ),
             'FindTraces': grpc.unary_unary_rpc_method_handler(
                     servicer.FindTraces,
@@ -159,6 +279,36 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashResponse.SerializeToString,
             ),
+            'CreateProbe': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateProbe,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeResponse.SerializeToString,
+            ),
+            'ApproveProbe': grpc.unary_unary_rpc_method_handler(
+                    servicer.ApproveProbe,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeResponse.SerializeToString,
+            ),
+            'ListProbes': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListProbes,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.SerializeToString,
+            ),
+            'RemoveProbe': grpc.unary_unary_rpc_method_handler(
+                    servicer.RemoveProbe,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeResponse.SerializeToString,
+            ),
+            'ListAgentSessions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListAgentSessions,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsResponse.SerializeToString,
+            ),
+            'GetAgentSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAgentSession,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.SerializeToString,
+            ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
             'ahto.debug.v1.DebugService', rpc_method_handlers)
@@ -189,6 +339,33 @@ class DebugService:
             '/ahto.debug.v1.DebugService/ListTargets',
             ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.ListTargetsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetNodeStats(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/GetNodeStats',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetNodeStatsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -351,6 +528,168 @@ class DebugService:
             '/ahto.debug.v1.DebugService/GetCrash',
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetCrashResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateProbe(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/CreateProbe',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.CreateProbeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ApproveProbe(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/ApproveProbe',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ApproveProbeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListProbes(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/ListProbes',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RemoveProbe(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/RemoveProbe',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListAgentSessions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/ListAgentSessions',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentSessionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAgentSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/GetAgentSession',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.FromString,
             options,
             channel_credentials,
             insecure,

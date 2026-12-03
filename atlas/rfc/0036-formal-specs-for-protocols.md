@@ -422,11 +422,14 @@ two windows (`forkclass`, `carekey`) and the kept `recovery` cfg (a window until
 mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
 `ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
 
-**Known windows** (each cfg expects its violation; the model checks the property, it does
+**Known windows** (each open one has a cfg that expects its violation; the model checks the property, it does
 not describe an attack):
-1. `NoLogAfterRevoke` (`DataOut.revoke`): tracked as a follow-up fix.
+1. `NoLogAfterRevoke` (`DataOut.revoke`): closed on 2026-12-03 (#446). `handleSync` wraps the
+   stream in `src/internal/peerconn`, which asks `Policy.Allowed` on every read and write; the
+   model now checks the property and the cfg expects it to hold.
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
-3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
+3. `NoAuthAfterRemoval` (`DataOut.voter`): closed on 2026-12-03 (#446). The authority stream
+   uses the same wrapper with `voter` as the check; the cfg expects the property to hold.
 4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
 5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below): honest guardians do not complete a weak set.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
