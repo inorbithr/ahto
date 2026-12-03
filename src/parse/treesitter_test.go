@@ -582,6 +582,32 @@ pub mod open_mod {
 		"in_private": false, "InPrivateStruct": false, "deep": false,
 		"in_open": true, "hidden_in_open": false, "in_crate_mod": false,
 	})
+	// A pub use brings an item of a private module into the public surface.
+	check("Rust", `mod imp {
+    pub struct Foo { pub x: u8 }
+    impl Foo { pub fn go(&self) {} }
+    pub struct A;
+    pub struct B;
+    pub struct Unlisted;
+    pub(crate) struct Crate;
+}
+pub use imp::Foo;
+pub use self::imp::{A, B as Renamed};
+mod globbed {
+    pub fn from_glob() {}
+    fn private_in_glob() {}
+}
+pub use globbed::*;
+mod internal {
+    pub struct OnlyCrate;
+    pub struct Plain;
+}
+pub(crate) use internal::OnlyCrate;
+use internal::Plain;
+`, map[string]bool{
+		"Foo": true, "x": true, "go": true, "A": true, "B": true, "Unlisted": false, "Crate": false,
+		"from_glob": true, "private_in_glob": false, "OnlyCrate": false, "Plain": false,
+	})
 	// Cairo shares the visitor and the visibility syntax.
 	check("Cairo", `mod hidden_mod {
     pub fn in_hidden() {}

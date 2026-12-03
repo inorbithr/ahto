@@ -73,6 +73,13 @@ modifier.
 - Noir takes the same helpers: `noirVisit` calls `rustExported`, its `module` node goes
   through `rustMod`, and an `impl Trait for Type` (two names) sets `traitImpl`.
 
+- A plain `pub use` re-exports an item of a private module: `mod imp { pub struct Foo; }
+  with `pub use imp::Foo;` keeps Foo exported. `rustReexport` runs at the end of the file
+  and matches each `pub use` path (a name, `{A, B}`, or `*`) against the pub items of an
+  inline module by the module's last segment. A method or field follows its type.
+  `pub(crate) use` does not count. Review of #604 found the regression this would
+  have caused.
+
 ### Built
 
 `src/parse/treesitter*.go` as above. `TestRustExportsOnlyPlainPub` now covers trait, enum,
@@ -83,5 +90,9 @@ trait impl methods.
 
 ### Not covered
 
-An `impl Trait for X` where X or the trait is crate-private in another file is still
+- An out-of-line `mod x;` inside a private module does not hide `x.rs`: files parse alone,
+  so the parser never learns the file is in a private module. A `pub use` in another file
+  is not seen either. Needs the cross-file module tree (follow-up issue).
+
+- An `impl Trait for X` where X or the trait is crate-private in another file is still
 exported. Resolving that needs the cross-file symbol table.

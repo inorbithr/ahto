@@ -193,7 +193,11 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		}
 		return c, true
 	case "use_declaration":
+		first := len(t.res.Imports)
 		t.rustUse(n.f("argument"), "")
+		if t.rustPub(n) {
+			t.pubUse = append(t.pubUse, t.res.Imports[first:]...)
+		}
 		return c, false
 	case "extern_crate_declaration":
 		name := t.text(n.f("name"))
@@ -1128,7 +1132,65 @@ func (t *tsx) rustPub(n *tsn) bool {
 // is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
 // of their own and are public when the trait and the type are).
 func (t *tsx) rustExported(n *tsn, c tctx) bool {
-	return !c.hidden && (t.rustPub(n) || c.iface || c.traitImpl)
+	if c.hidden {
+		// A pub item of a private module is still exported when a pub use re-exports it;
+		// rustReexport decides once the whole file is read.
+		if t.rustPub(n) || c.iface || c.traitImpl {
+			t.hiddenPub = append(t.hiddenPub, hiddenItem{start: n.start, mod: c.mod, container: c.container, name: t.text(n.f("name"))})
+		}
+		return false
+	}
+	return t.rustPub(n) || c.iface || c.traitImpl
+}
+
+// hiddenItem is an item that would be exported but for the private module it is in.
+type hiddenItem struct {
+	start     int32
+	mod       string // the innermost module it is in
+	container string // the type it is a member of, else empty
+	name      string
+}
+
+// rustReexport marks the items of a private module that a plain pub use of the same file
+// re-exports: pub use imp::Foo, pub use imp::{A, B} and pub use imp::* name the module's
+// last segment and the item. A member (a method or field) follows its type. pub(crate) use
+// does not count, and a use of a module in another file is not seen.
+func (t *tsx) rustReexport() {
+	if len(t.hiddenPub) == 0 || len(t.pubUse) == 0 {
+		return
+	}
+	type key struct{ mod, name string }
+	names, globs := map[key]bool{}, map[string]bool{}
+	for _, u := range t.pubUse {
+		if u.Name == "*" {
+			globs[lastSegment(u.Path, "::")] = true
+			continue
+		}
+		i := strings.LastIndex(u.Path, "::")
+		if i < 0 {
+			continue
+		}
+		names[key{lastSegment(u.Path[:i], "::"), u.Path[i+2:]}] = true
+	}
+	types := map[key]bool{}
+	mark := func(h hiddenItem) {
+		for i := range t.res.Symbols {
+			if s := &t.res.Symbols[i]; s.StartByte == h.start && s.Name == h.name {
+				s.Exported = true
+			}
+		}
+	}
+	for _, h := range t.hiddenPub {
+		if h.container == "" && (names[key{h.mod, h.name}] || globs[h.mod]) {
+			types[key{h.mod, h.name}] = true
+			mark(h)
+		}
+	}
+	for _, h := range t.hiddenPub {
+		if h.container != "" && types[key{h.mod, h.container}] {
+			mark(h)
+		}
+	}
 }
 
 // rustMod is the context inside the module n, which is also a symbol when asSym (Cairo
@@ -1143,6 +1205,7 @@ func (t *tsx) rustMod(n *tsn, c tctx, asSym bool) tctx {
 		c = enter(c, idx, false)
 	}
 	c.hidden = c.hidden || !t.rustPub(n)
+	c.mod = t.text(n.f("name"))
 	return c
 }
 
