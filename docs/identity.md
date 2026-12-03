@@ -198,8 +198,8 @@ older than that stop following the log until they are updated.
 
 `mise run rekey:live` runs the whole rekey across three real nodes on loopback (a guardian set,
 a follower killed during the rekey, the old sessions and admin keys refused on every node, a
-write after `--redelegate`, an entry dated too far ahead refused). It is opt-in and stops every
-process it starts.
+write after `--redelegate`, an entry dated too far ahead refused). It is opt-in; it stops every
+process it starts and removes its temp dir.
 
 Members the leaked CA admitted before the rekey stay in the log. Revoke each one you do not
 trust with the usual revoke.

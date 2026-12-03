@@ -17,13 +17,16 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 ahto=${AHTO:-$root/dist/ahto}
 http=${REKEY_PORT:-18327}
 p2pp=${REKEY_P2P:-18337}
-work=${REKEY_WORK:-$root/.rekey-live/$(date +%Y%m%d-%H%M%S)}
-mkdir -p "$work"
-work=$(cd "$work" && pwd)
+# The work dir is a fresh temp dir, removed on exit; REKEY_KEEP=1 keeps it (and the nodes).
+if [[ -n ${REKEY_WORK:-} ]]; then mkdir -p "$REKEY_WORK"; work=$(cd "$REKEY_WORK" && pwd); else work=$(mktemp -d "${TMPDIR:-/tmp}/rekey-live.XXXXXX"); fi
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
-fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  [[ ${REKEY_KEEP:-} == 1 ]] && printf 'the work dir is kept: %s\n' "$work" >&2
+  exit 1
+}
 expect() { # expect <what> <text> <pattern>
   if ! grep -Eq -- "$3" <<<"$2"; then printf '%s\n' "$2" >&2; fail "$1: no match for /$3/"; fi
   say "ok   $1"
@@ -64,20 +67,17 @@ signer=$work/rekey-live-sign
 (cd "$root" && go build -o "$signer" ./scripts/rekey-live)
 # session <node>: an admin session secret on that node, signed in with node a's key.
 session() {
-  local n=$1 ch hdr body
-  ch=$(curlx -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$(port "$n")/v1/identity/signin/challenge")
-  body=$("$signer" "$(dir a)/p2p/rk.key" "$(jq -r .network_fingerprint <<<"$ch")" "$(jq -r .nonce <<<"$ch")" "$(jq -r .audience <<<"$ch")")
-  hdr=$(curlx -D - -o /dev/null -H 'Content-Type: application/json' -d "$body" "http://127.0.0.1:$(port "$n")/v1/identity/signin")
-  sed -n 's/^[Ss]et-[Cc]ookie: ahto_session=\([^;]*\).*/\1/p' <<<"$hdr" | head -1
+  "$signer" "$(dir a)/p2p/rk.key" "http://127.0.0.1:$(port "$1")" "$(dir "$1")/p2p/rk.key" 2>/dev/null || true
 }
 # api <node> <session> <path>: GET a gateway path as that session; prints the HTTP status last.
 api() { curlx -w '\n%{http_code}' -H "ahto-session: $2" "http://127.0.0.1:$(port "$1")$3"; }
 
 pids=()
 cleanup() {
-  [[ ${REKEY_KEEP:-} == 1 ]] && return 0 # a debugging aid: leave the nodes up
+  [[ ${REKEY_KEEP:-} == 1 ]] && return 0 # a debugging aid: leave the nodes and the work dir
   for p in "${pids[@]:-}"; do [[ -n $p ]] && kill "$p" 2>/dev/null || true; done
   for p in "${pids[@]:-}"; do [[ -n $p ]] && wait "$p" 2>/dev/null || true; done
+  rm -rf "$work"
 }
 trap cleanup EXIT
 
@@ -232,13 +232,21 @@ for n in a b; do
 done
 
 step "every node: the old admin key is fenced"
-# a's node key was the admin the old CA delegated, so it signs in, but cannot write.
-fresh=$(session a)
-if [[ -n $fresh ]]; then
-  res=$(post a "$fresh" /v1/identity/invites '{"role":"ROLE_MEMBER"}'); code=$(tail -1 <<<"$res")
-  say "node a, the old admin key: $code $(sed '$d' <<<"$res" | jq -r .message 2>/dev/null)"
-else code=refused-at-sign-in; say "node a, the old admin key: $code"; fi
-expect_not "the old admin key writes nothing" "$code" '^200$'
+# a's node key was the admin the old CA delegated, so it signs in on every node. Only node a
+# leads the log, so its write reaches the log and is refused there (a 400 that says so). A
+# follower cannot lead, so the same write is a 503 that says so, and nothing is written.
+fenced_on() { # fenced_on <node>
+  local n=$1 fresh res code msg want words
+  fresh=$(session "$n"); [[ -n $fresh ]] || fail "the old admin key did not sign in on node $n"
+  res=$(post "$n" "$fresh" /v1/identity/invites '{"role":"ROLE_MEMBER"}')
+  code=$(tail -1 <<<"$res"); msg=$(sed '$d' <<<"$res" | jq -r .message 2>/dev/null)
+  say "node $n, the old admin key: $code $msg"
+  if [[ $n == a ]]; then want=400 words='refused the entry'; else want=503 words='may not lead it'; fi
+  expect "node $n: the write is a $want" "$code" "^$want\$"
+  expect "node $n: the message says why" "$msg" "$words"
+}
+# node c is down at this point by design (it catches up later), so only a and b are asked.
+for n in a b; do fenced_on "$n"; done
 
 step "the new key delegates the admin key again, and the admin writes"
 ax a p2p ca rekey --network rk --new-key "$newkey" --redelegate >/dev/null
@@ -260,7 +268,8 @@ late_on() { # late_on <node>: the late entry is refused and the node's log is as
   before=$(state "$n" "${now[$n]}")
   res=$(post "$n" "${now[$n]}" /v1/identity/ca/rekey "{\"signed\":\"$late\"}")
   say "node $n: $(tail -1 <<<"$res") $(sed '$d' <<<"$res" | jq -r .message 2>/dev/null)"
-  expect "node $n refuses the late entry" "$(tail -1 <<<"$res")" '^[45][0-9][0-9]$'
+  expect "node $n refuses the late entry with a 400" "$(tail -1 <<<"$res")" '^400$'
+  expect "node $n says the entry is past now" "$(sed '$d' <<<"$res" | jq -r .message 2>/dev/null)" 'past now'
   [[ $(state "$n" "${now[$n]}") == "$before" ]] || fail "node $n: the log changed"
   say "ok   node $n log unchanged: $before"
 }
@@ -290,7 +299,11 @@ expect_not "the rekey is on the log" "$want" ' at=0 '
 step "stop every node, and show none is left"
 for n in a b c; do stop "$n"; done
 left=$(lsof -nP -iTCP:"$http-$((http + 3))" -iTCP:"$p2pp-$((p2pp + 3))" 2>/dev/null | grep -c . || true)
-held=$(lsof +D "$work" 2>/dev/null | grep -c . || true)
-say "listeners on the test ports: $left; files held under the work dir: $held"
-[[ $left -eq 0 && $held -eq 0 ]] || fail "something is still running"
+say "listeners on the test ports: $left"
+[[ $left -eq 0 ]] || fail "something is still running"
+if [[ ${REKEY_KEEP:-} != 1 ]]; then
+  rm -rf "$work"
+  [[ ! -e $work ]] || fail "the work dir is still there"
+  say "the work dir is gone"
+fi
 say "PASS: guardian-quorum rekey on three nodes"

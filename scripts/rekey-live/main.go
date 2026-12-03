@@ -1,9 +1,10 @@
-// Command rekey-live signs a sign-in challenge of one gateway with a node key, for
-// scripts/rekey-live.sh. `ahto ui` only signs for the node's own gateway; the script needs an
-// admin session on each of three nodes, and only the founder's key is a credential, so this
-// signs the challenge a follower made with the founder's key. It prints a sign-in request body.
+// Command rekey-live is the helper of scripts/rekey-live.sh. `ahto ui` only signs in at the
+// node's own gateway; the script needs an admin session on each of three nodes, and only the
+// founder's key is a credential, so this signs in at a follower's gateway with the founder's
+// key (identity.SignInHTTP, which still refuses a challenge for another peer) and prints the
+// session secret.
 //
-//	rekey-live <key file> <fingerprint> <nonce base64> <audience peer id>
+//	rekey-live <signing key file> <gateway base url> <that node's own key file>
 //
 // With "future" it dates an unsigned entry ten minutes ahead and signs it, to show that the
 // log refuses an entry past the wall-clock bound:
@@ -12,15 +13,13 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"os"
 	"time"
 
-	"google.golang.org/protobuf/encoding/protojson"
-
-	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 )
@@ -36,30 +35,22 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "future" {
 		return future(args[1:])
 	}
-	if len(args) != 4 {
-		return fmt.Errorf("usage: rekey-live <key file> <fingerprint> <nonce base64> <audience>")
+	if len(args) != 3 {
+		return fmt.Errorf("usage: rekey-live <signing key file> <gateway base url> <node key file>")
 	}
-	pk, _, err := p2p.LoadKey(args[0], false)
+	k, _, err := p2p.LoadEd25519(args[0])
 	if err != nil {
 		return err
 	}
-	k, err := p2p.Ed25519(pk)
+	_, peer, err := p2p.LoadEd25519(args[2])
 	if err != nil {
 		return err
 	}
-	nonce, err := base64.StdEncoding.DecodeString(args[2])
+	session, err := identity.SignInHTTP(context.Background(), args[1], k, "", peer.String())
 	if err != nil {
 		return err
 	}
-	proof, err := identity.SignKeyChallenge(k, args[1], nonce, "", args[3])
-	if err != nil {
-		return err
-	}
-	b, err := protojson.Marshal(&identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{Key: proof}})
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Printf("%s\n", b)
+	_, err = fmt.Println(session)
 	return err
 }
 
@@ -72,11 +63,7 @@ func future(args []string) error {
 	if len(args) != 3 {
 		return fmt.Errorf("usage: rekey-live future <key file> <network id> <draft base64>")
 	}
-	pk, _, err := p2p.LoadKey(args[0], false)
-	if err != nil {
-		return err
-	}
-	k, err := p2p.Ed25519(pk)
+	k, _, err := p2p.LoadEd25519(args[0])
 	if err != nil {
 		return err
 	}

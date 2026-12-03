@@ -138,11 +138,7 @@ func nodeKey(cfg Settings) (ed25519.PrivateKey, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	pk, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false)
-	if err != nil {
-		return nil, "", err
-	}
-	k, err := p2p.Ed25519(pk)
+	k, id, err := p2p.LoadEd25519(cfg.P2P.KeyPath(n))
 	return k, id.String(), err
 }
 
