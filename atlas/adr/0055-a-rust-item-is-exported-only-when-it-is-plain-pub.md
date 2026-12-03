@@ -259,6 +259,60 @@ CTEs at query time instead of the derived table, and pays for it at query time: 
 `exported_api` and symbol search is 3 to 4 times main, also on a non-Rust path (etcd).
 That is the cost the second-round gate rejected, so this PR keeps the derived table.
 
+### Cutting the cost (2026-12-03, round four)
+
+Asked: the gate allows no regression against main, and round three measured tokio parse
++3.0%, parse RSS +11%, sync +0.27 s and exported_api +23%.
+
+Found, with the tokio lake:
+
+- The reader cost came from five subquery scans of `rust_hidden` per call. A tree with no
+  rows (any non-Rust repo) paid nothing extra once the rows were read as constants, but on
+  tokio the constants were the whole tree's rows (thousands of keys in the SQL text), which
+  doubled a call (108 ms against 54 ms for main).
+- The extra RSS was the derive's engine: it took the lake's default of half the machine's
+  memory, and the parse's Go heap was still held when it opened.
+- The sync cost is the fixed cost of one derive: open 54, selection 14, rules SQL 88, close
+  19, publish 21 ms.
+
+Built:
+
+- `ExportedSQL` reads the tree's rows once, as constants, and a tree without rows uses the
+  parser's plain `exported` (main's query). `ExportedSQLUnder` keeps only the rows whose path
+  starts with the path of the call; `exported_api` passes its path. Search passes none.
+- The derive opens its engine with a 128 MB limit, one query selects the trees and the rows
+  of an equal twin tree, and the parse gives its heap back (`debug.FreeOSMemory`) before the
+  derive opens.
+
+Numbers (server, 8 cores pinned, load 10 to 27 from other jobs, builds interleaved per run,
+medians of 5; sync is an incremental crawl of one commit that changes a `.rs` file into a
+parsed tokio lake, a different method from the table above):
+
+| Measure | main | before this round | after |
+|---|---|---|---|
+| tokio parse wall | 7.15 s | 7.51 s (+2.6%) | 7.36 s (+2.9%) |
+| tokio parse max RSS | 585 MB | 651 MB (+12%) | 585 MB (0%) |
+| etcd parse wall | 11.33 s | 11.59 s | 11.37 s (+0.4%) |
+| etcd parse max RSS | 598 MB | 610 MB | 587 MB |
+| tokio sync of one .rs commit | 0.42 s | 0.48 s | 0.51 s (+0.09 s) |
+| exported_api tokio/src/sync p50 | 54 ms | 67 ms | 63 ms (+9 ms) |
+| exported_api tokio README.md p50 | 41 ms | 43 ms | 35 ms |
+| exported_api etcd p50 (both paths) | 61 and 33 ms | 64 and 33 ms | 61 and 32 ms |
+
+Reached: parse RSS, and every non-Rust path (etcd and the README path on tokio) are at main.
+
+Not reached, and why:
+
+- tokio parse wall +0.2 s (+2.9%) and sync +0.09 s: this is the derive's fixed cost (about
+  0.2 s on tokio, of which the rules SQL is 88 ms). The sync bench changes a `.rs` file, so
+  its tree must be derived; skipping the derive for trees whose `.rs` files did not change
+  is already done and cannot help it. Cutting it needs an incremental rules SQL over only
+  the changed files' module scope, which reads the whole crate's `mod` and `use` graph
+  anyway; left as a follow-up.
+- exported_api on a tokio Rust path +9 ms (+17%): the rows of the asked path go into the
+  SQL as constants, and that is the module rules at work, not a scan. A cache of the
+  compiled condition per path would make repeat calls cheap; not built.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
