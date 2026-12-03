@@ -1185,3 +1185,11 @@ only for the rows that pass the score filter. Built-in columns that many tools s
 language, role, author) are one value each (`pathCol` and the others in `src/source/agenttools.go`).
 Open: this document's schema test fails on a tree with PR 332, whose shared_authors and
 relevant_tests columns have no description yet.
+
+## A built-in's cache follows the lake snapshot (built 2026-12-03, ADR 0052)
+
+The full commit id does not make a built-in's answer final: a parse, a parser upgrade or a
+read model built later rewrites the rows of a commit already crawled. Every lake built-in's
+`Version` is the lake snapshot (`atVersion`), joined with its own when it has one (the
+advisory files of `explain_symbol` and `explain_change`). `Server.lake` sets it, so a new
+built-in is covered without a line of its own.
