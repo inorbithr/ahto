@@ -557,6 +557,44 @@ languages got their own parser version, so the change re-parses them and leaves 
 New parser samples: a Rust `#[track_caller] #[inline] pub fn` and a Java `@Override`
 method; the existing Python `@property` golden moved to the `def` line.
 
+## Rust callers through paths, re-exports and macros (2026-12-03)
+
+### Asked
+
+`explain_symbol consume_budget` at tokio `d64421a1` lists no caller; a grep finds 14.
+
+### Found
+
+8 sites were in `calls` but dropped by the callers query (a whole module path, a path through
+the `task` re-export, and two imports), and 6 were not in `calls` at all because they sit in
+macro token trees (`tokio::join!`, `tokio::select!`, `rt_test!`, `async_assert_fn!`). The
+`pub use` that re-exports the function sit inside `cfg_rt!`, so `imports` had no row either.
+
+### Decided and built
+
+ADR 0050: the parser reads calls and `use` declarations in a macro's token tree
+(`TreeSitterVersion` 4), and the callers and references joins follow a Rust module path to
+the directory or file and through `pub use`. `addUses` folds the two duplicated
+callers/refs pairs into one.
+
+### Proof
+
+| Measure, tokio `d64421a1`, isolated lake | Before | After |
+|---|---|---|
+| `explain_symbol consume_budget`, callers | 0 | 14 |
+| The same call, run time | 3.0 to 3.1 s | 2.4 to 3.3 s |
+| `ahto crawl` of tokio, with parse | 45.7 s (first, cold) | 17.8 s (warm) |
+
+Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 missing
+callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
+sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
+
+### Not done
+
+`self::` and `super::` call paths, relative 2018 `use` in call resolution, a crate whose
+folder is not named like it, a crate without `src/`. The crawl times are from different
+runs and caches; they do not compare the two builds.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

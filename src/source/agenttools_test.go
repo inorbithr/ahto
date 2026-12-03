@@ -648,3 +648,56 @@ func TestImportCallersUnderASourceRoot(t *testing.T) {
 		}
 	}
 }
+
+// TestRustCallersThroughPathsReExportsAndMacros: in a tree laid out as tokio, a function in a
+// private module re-exported twice (coop::consume_budget, then task::consume_budget) has a
+// caller when it is called by a path written whole, through a module or the name imported,
+// and from inside a macro's token tree. A function of another module, with the same name,
+// that nothing re-exports is not the one called.
+func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"tokio/src/lib.rs":                      "pub mod task;\npub mod sync;\n",
+		"tokio/src/task/mod.rs":                 "cfg_rt! {\n    pub mod coop;\n    pub use coop::consume_budget;\n}\n",
+		"tokio/src/task/coop/mod.rs":            "cfg_rt! {\n    mod consume_budget;\n    pub use consume_budget::consume_budget;\n}\n",
+		"tokio/src/task/coop/consume_budget.rs": "/// Yields.\npub async fn consume_budget() {}\n",
+		"tokio/src/sync/mod.rs":                 "pub async fn consume_budget() {}\n",
+		"tokio-util/src/task/join_map.rs":       "async fn join() {\n    tokio::task::coop::consume_budget().await;\n}\n",
+		"tokio/tests/imports_coop.rs":           "use tokio::task::coop::{consume_budget, other};\n\nasync fn a() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/imports_task.rs":           "use tokio::task::consume_budget;\n\nasync fn b() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/whole_path.rs":             "async fn c() {\n    tokio::task::consume_budget().await;\n}\n",
+		"tokio/tests/macros.rs":                 "use tokio::task;\n\nasync fn d() {\n    tokio::join!(tokio::task::coop::consume_budget(), other());\n}\nrt_test! {\n    fn e() { task::consume_budget(); }\n}\n",
+		"tokio/tests/sync_path.rs":              "async fn f() {\n    tokio::sync::consume_budget().await;\n}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "consume_budget", "path": "tokio/src/task/coop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"tokio-util/src/task/join_map.rs", "join", true},
+		{"tokio/tests/imports_coop.rs", "a", true},
+		{"tokio/tests/imports_task.rs", "b", true},
+		{"tokio/tests/whole_path.rs", "c", true},
+		{"tokio/tests/macros.rs", "d", true},
+		{"tokio/tests/macros.rs", "", true},
+		{"tokio/tests/sync_path.rs", "f", false},
+	} {
+		if got := has(rows, map[string]string{"section": "caller", "path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("caller %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}

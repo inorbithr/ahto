@@ -213,6 +213,73 @@ func importOf(x, d string) string {
 // extOf is the SQL of the extension of a path column, so a match stays in one language.
 func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
 
+// Rust names a module by a path, crate::a::b, whose first segment is crate or the crate's
+// own name (tokio::task::coop). The module is the directory src/a/b of the crate, or its
+// file src/a/b.rs: modKey is that name for a file, so both are tokio/src/task/coop.
+// srcRoot is the crate's src directory of a path under one, '' elsewhere.
+
+// srcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
+func srcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
+
+// modKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
+// and main.rs the crate root.
+func modKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
+
+// pathHead and pathRest are the SQL of the first segment of a path::like::this and the
+// rest after it (without its ::).
+func pathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
+func pathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
+
+// modAt is the SQL of the module key that the path x names, written in the crate whose
+// src directory is root: the root, then the path without its head, as directories.
+func modAt(root, x string) string {
+	return `(` + root + ` || CASE WHEN ` + pathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + pathRest(x) + `, '::', '/') END)`
+}
+
+// rustExportsSQL is rx: for each definition of d that is a Rust item outside a type, the
+// modules that name it (mk): the module it is in, and each module that re-exports it
+// with a use of it (pub use coop::consume_budget in task/mod.rs), through any chain of
+// them. A use is read from the imports table, which does not say whether it is pub, so a
+// private use of the name in a module counts too; a call through that module path would
+// not compile, so nothing is lost. A use is a re-export when the path it names, read as
+// Rust reads it (crate::, self::, super:: or relative to the module it is in), is a module
+// that names the definition. A glob use (use a::*) re-exports all of a.
+var rustExportsSQL = `WITH RECURSIVE ux AS (
+  SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
+  FROM imports i JOIN f fi ON fi.oid = i.blob_oid
+  WHERE ` + extOf("fi.path") + ` = '.rs' AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
+), r(blob_oid, idx, mk) AS (
+  SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
+  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` = '.rs'
+  UNION
+  SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
+  FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
+  WHERE CASE ` + pathHead(`u.up`) + `
+      WHEN 'crate' THEN ` + modAt(srcRoot("u.path"), "u.up") + `
+      WHEN 'self' THEN ` + modAt(modKey("u.path"), "u.up") + `
+      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey("u.path")+`, '/?[^/]*$', '')`, "u.up") + `
+      ELSE ` + modKey("u.path") + ` || '/' || replace(u.up, '::', '/') END = r.mk
+) SELECT * FROM r`
+
+// rustOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d (a Rust item outside a type) through a module path: written whole
+// (tokio::task::coop::consume_budget(), qualifier tokio::task::coop), through a module
+// imported (use tokio::task; task::consume_budget()), or by the name imported (use
+// tokio::task::coop::consume_budget). The path starts at crate or at the name of the
+// crate d is in (tokio, written tokio_util for the directory tokio-util), and its module
+// names d, or re-exports it (rx).
+func rustOf(x, col string) string {
+	mod := `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL THEN regexp_replace(` + x + `.import_path, '::[^:]*$', '')
+      WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
+      WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
+	root := srcRoot("d.path")
+	return `(d.container IS NULL AND ` + extOf(col) + ` = '.rs' AND ` + extOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
+    AND ` + mod + ` IS NOT NULL
+    AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
+      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1))
+    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+}
+
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
 	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
@@ -370,6 +437,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
   FROM (SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
+    WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
@@ -388,6 +456,7 @@ WHERE d.kind <> 'field' AND (
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
   OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
+  OR ` + rustOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))) WHERE fit IS NOT FALSE)`
 
@@ -406,8 +475,17 @@ LEFT JOIN symbols us ON us.blob_oid = x.blob_oid AND us.idx = x.symbol_idx
 WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
   OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
+  OR ` + rustOf("x", "rf.path") + `
   OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
+
+// addUses adds callers and refs, the calls of and references to the definitions d, and
+// rx, the Rust modules that name them, which both read.
+func addUses(p *parts) {
+	p.sql("rx", rustExportsSQL)
+	p.sql("callers", callersSQL)
+	p.sql("refs", refsSQL)
+}
 
 // addHistory adds v, the versions of the symbols of the name and container params in the
 // changes h (at most one per commit, path, kind and container), and x, every commit of
@@ -490,8 +568,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	addDefinitions(p, call, 10)
 	addHistory(p, call, true)
 	addBodies(p, "h", "true", query.BodyCap)
-	p.sql("callers", callersSQL)
-	p.sql("refs", refsSQL)
+	addUses(p)
 	// sc is the commits that changed the symbol; its co-changes are counted over the
 	// whole history, not only the path the definition was looked for under.
 	p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
@@ -783,8 +860,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
-	p.sql("callers", callersSQL)
-	p.sql("refs", refsSQL)
+	addUses(p)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }
