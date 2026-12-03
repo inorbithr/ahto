@@ -296,9 +296,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                            no migrations", "local    duckdb   00001_schema_info.sql        pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql", "local (duckdb): applied 00005_debug_probes.sql", "local (duckdb): applied 00006_run_patches.sql", "local (duckdb): applied 00007_run_usage.sql", "local (duckdb): applied 00008_decisions.sql", "local (duckdb): applied 00009_decision_outcomes.sql", "local (duckdb): applied 00010_record_probes.sql", "local (duckdb): applied 00011_run_tool_calls.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql        applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 10"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 11"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00011_run_tool_calls.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00010_record_probes.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00009_decision_outcomes.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00008_decisions.sql"}},
