@@ -4,6 +4,7 @@ package parse
 
 import (
 	"path"
+	"regexp"
 	"strings"
 	"unicode"
 	"unsafe"
@@ -20,6 +21,7 @@ import (
 	tsmove "github.com/aptos-labs/tree-sitter-move-on-aptos/bindings/go"
 	tstact "github.com/tact-lang/tree-sitter-tact/bindings/go"
 
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/third_party/treesitter/cairo"
 	"github.com/inorbithr/ahto/third_party/treesitter/circom"
 	"github.com/inorbithr/ahto/third_party/treesitter/func"
@@ -153,6 +155,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			if name.kind == "generic_type" {
 				name = name.f("type")
 			} else {
+				t.rustImplPath(name)
 				name = name.f("name")
 			}
 		}
@@ -161,6 +164,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		c2.traitImpl = n.f("trait") != nil
 		return c2, true
 	case "mod_item":
+		t.rustModDecl(n, c)
 		return t.rustMod(n, c, false), true
 	case "trait_item":
 		idx := t.sym("interface", n.f("name"), n, "", t.rustExported(n, c), nil, nil, n.f("body"))
@@ -197,6 +201,11 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		t.rustUse(n.f("argument"), "")
 		if t.rustPub(n) {
 			t.pubUse = append(t.pubUse, t.res.Imports[first:]...)
+			if !c.hidden {
+				for i := first; i < len(t.res.Imports); i++ {
+					t.res.Imports[i].Kind = t.x.strp("pub_use")
+				}
+			}
 		}
 		return c, false
 	case "extern_crate_declaration":
@@ -1132,6 +1141,9 @@ func (t *tsx) rustPub(n *tsn) bool {
 // is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
 // of their own and are public when the trait and the type are).
 func (t *tsx) rustExported(n *tsn, c tctx) bool {
+	if c.mod != "" && (t.rustPub(n) || c.iface || c.traitImpl) {
+		t.rustModItem(n, c)
+	}
 	if c.hidden {
 		// A pub item of a private module is still exported when a pub use re-exports it;
 		// rustReexport decides once the whole file is read.
@@ -1146,15 +1158,17 @@ func (t *tsx) rustExported(n *tsn, c tctx) bool {
 // hiddenItem is an item that would be exported but for the private module it is in.
 type hiddenItem struct {
 	start     int32
-	mod       string // the innermost module it is in
+	mod       string // the inline module path it is in
 	container string // the type it is a member of, else empty
 	name      string
 }
 
-// rustReexport marks the items of a private module that a plain pub use of the same file
-// re-exports: pub use imp::Foo, pub use imp::{A, B} and pub use imp::* name the module's
-// last segment and the item. A member (a method or field) follows its type. pub(crate) use
-// does not count, and a use of a module in another file is not seen.
+// rustReexport marks the items of a private inline module that a plain pub use of the same
+// file re-exports: pub use imp::Foo, pub use imp::{A, B} and pub use imp::* name the module
+// by its whole path in the file (self:: and crate:: lead nothing) and the item. A use of
+// other::imp::Foo does not name this imp. A member (a method or field) follows its type.
+// pub(crate) use does not count. A pub use in another file, of a module in another file,
+// is read when the tables are joined (rustHiddenSQL in src/query/rustmod.go).
 func (t *tsx) rustReexport() {
 	if len(t.hiddenPub) == 0 || len(t.pubUse) == 0 {
 		return
@@ -1163,14 +1177,14 @@ func (t *tsx) rustReexport() {
 	names, globs := map[key]bool{}, map[string]bool{}
 	for _, u := range t.pubUse {
 		if u.Name == "*" {
-			globs[lastSegment(u.Path, "::")] = true
+			globs[rustLocalMod(u.Path)] = true
 			continue
 		}
 		i := strings.LastIndex(u.Path, "::")
 		if i < 0 {
 			continue
 		}
-		names[key{lastSegment(u.Path[:i], "::"), u.Path[i+2:]}] = true
+		names[key{rustLocalMod(u.Path[:i]), u.Path[i+2:]}] = true
 	}
 	types := map[key]bool{}
 	mark := func(h hiddenItem) {
@@ -1193,6 +1207,98 @@ func (t *tsx) rustReexport() {
 	}
 }
 
+// rustLocalMod is a module path of a use as the path of an inline module of its own file:
+// a leading self:: or crate:: is dropped.
+func rustLocalMod(p string) string {
+	for {
+		switch {
+		case strings.HasPrefix(p, "self::"):
+			p = p[len("self::"):]
+		case strings.HasPrefix(p, "crate::"):
+			p = p[len("crate::"):]
+		case p == "self" || p == "crate":
+			return ""
+		default:
+			return p
+		}
+	}
+}
+
+// rustModDecl records an out-of-line module, mod x;, as an import row of kind mod (private)
+// or pub_mod, so the joined tables can follow it to its file and learn whether a private
+// module hides that file. The path is self::x at the top of a file and self::a::x inside
+// the inline module a (its file is under a's directory); a module in a module that is not
+// plain pub counts as private. #[path = "f.rs"] puts the attribute's value in the path
+// instead, which the join reads from the declaring file's directory.
+func (t *tsx) rustModDecl(n *tsn, c tctx) {
+	if n.f("body") != nil || c.fn >= 0 {
+		return
+	}
+	name := t.text(n.f("name"))
+	if name == "" {
+		return
+	}
+	kind := "mod"
+	if t.rustPub(n) && !c.hidden {
+		kind = "pub_mod"
+	}
+	path := "self::" + name
+	if c.mod != "" {
+		path = "self::" + c.mod + "::" + name
+	}
+	if p := t.rustPathAttr(n); p != "" {
+		path = p
+	}
+	a := n.start
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name,
+		StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp(kind)})
+}
+
+var rustPathAttrRe = regexp.MustCompile(`^#\[\s*path\s*=\s*"([^"]*)"\s*\]$`)
+
+// rustPathAttr is the value of a #[path = "..."] attribute written just before the item n,
+// else empty.
+func (t *tsx) rustPathAttr(n *tsn) string {
+	if n.parent == nil {
+		return ""
+	}
+	k := n.parent.kids
+	i := 0
+	for i < len(k) && k[i] != n {
+		i++
+	}
+	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+		if m := rustPathAttrRe.FindStringSubmatch(strings.TrimSpace(t.text(k[i]))); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// rustModItem records that the item n, which is or would be exported, is in the inline
+// module c.mod: an import row of kind mod_item (path the module, name the item or the type
+// it is a member of), so a pub use in another file that names the module can export it.
+func (t *tsx) rustModItem(n *tsn, c tctx) {
+	name := c.container
+	if name == "" {
+		name = t.text(n.f("name"))
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: c.mod, Name: strings.TrimPrefix(name, "*"),
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("mod_item")})
+}
+
+// rustImplPath records the module path of an impl written with a path (impl Tr for
+// crate::a::S): an import row of kind impl_path (path the module, name the type), so the
+// type is found in that module and not by its name alone.
+func (t *tsx) rustImplPath(n *tsn) {
+	p, name := n.f("path"), n.f("name")
+	if p == nil || name == nil {
+		return
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: t.text(p), Name: t.text(name),
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("impl_path")})
+}
+
 // rustMod is the context inside the module n, which is also a symbol when asSym (Cairo
 // lists modules, Rust does not). A module that is not plain pub, or sits in one, hides
 // everything in it.
@@ -1205,7 +1311,10 @@ func (t *tsx) rustMod(n *tsn, c tctx, asSym bool) tctx {
 		c = enter(c, idx, false)
 	}
 	c.hidden = c.hidden || !t.rustPub(n)
-	c.mod = t.text(n.f("name"))
+	if c.mod != "" {
+		c.mod += "::"
+	}
+	c.mod += t.text(n.f("name"))
 	return c
 }
 

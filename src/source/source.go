@@ -435,6 +435,14 @@ func (s *Server) warmHeads(st *state) {
 		return
 	}
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
+	// The Rust rows of each head tree last, so head_reach is not delayed: a query that comes
+	// first derives the same rows itself and this finds them (query.WarmRust).
+	start = time.Now()
+	if err := st.engine.WarmRust(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: rust warm-up")
+		return
+	}
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: rust warm-up")
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.

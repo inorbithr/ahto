@@ -75,7 +75,7 @@ func loadGrammars() {
 			if v == "" {
 				v = ver(spec.module)
 			}
-			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(TreeSitterVersion)
+			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(versionOf(spec.name))
 			grammars[spec.name] = g
 		}
 	})
@@ -209,7 +209,7 @@ type tctx struct {
 	class     bool   // in a class, struct or impl body: functions are methods
 	iface     bool   // in an interface or trait body
 	hidden    bool   // in a Rust or Cairo module that is not plain pub: nothing inside is exported
-	mod       string // the innermost Rust or Cairo module, to match a pub use against
+	mod       string // the path of the inline Rust or Cairo module (a::b), to match a pub use against
 	traitImpl bool   // in an impl of a trait: its items carry no visibility and take the trait's
 	fn        int32
 	top       int32

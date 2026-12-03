@@ -287,14 +287,7 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 			Columns: []function.Col{pathCol, {Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
 				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
-		}, overFiles(func(c function.BuiltinCall) (string, []any) {
-			// A field counts only when a container is asked for: then it is a member of T.
-			return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
-FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE s.exported AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
-  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
-ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
-		})),
+		}, exportedAPI),
 		s.lake(function.Builtin{
 			Name: "largest_functions", Title: "Longest functions", Category: function.CategoryQuality,
 			Description: "Functions and methods by their length in lines, longest first. Long functions are hard to review and test.",
@@ -335,7 +328,7 @@ GROUP BY s.body_hash HAVING count(*) > 1 ORDER BY copies * lines DESC, s.body_ha
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT import, stdlib, files FROM (
   SELECT i.path AS import, NOT contains(split_part(i.path, '/', 1), '.') AS stdlib, count(DISTINCT f.path) AS files
-  FROM f JOIN imports i ON i.blob_oid = f.oid GROUP BY 1, 2)
+  FROM f JOIN imports i ON i.blob_oid = f.oid AND ` + importRow + ` GROUP BY 1, 2)
 WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` + limit(c), []any{c.Args["scope"], c.Args["scope"]}
 		})),
 		s.lake(function.Builtin{
@@ -348,7 +341,7 @@ WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` +
 				{Name: "alias", Type: function.Text, Description: "the name the file imports it under; empty when none"}, {Name: "line", Type: function.Int, Description: "the line of the import"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT f.path, i.path AS import, i.alias, i.start_line::BIGINT AS line FROM f JOIN imports i ON i.blob_oid = f.oid
-WHERE i.path = ? OR starts_with(i.path, ? || '/') ORDER BY f.path, line LIMIT ` + limit(c), []any{c.Args["import"], c.Args["import"]}
+WHERE ` + importRow + ` AND (i.path = ? OR starts_with(i.path, ? || '/')) ORDER BY f.path, line LIMIT ` + limit(c), []any{c.Args["import"], c.Args["import"]}
 		})),
 		s.lake(function.Builtin{
 			Name: "submodules", Title: "Submodules", Category: function.CategoryDependencies, Pure: true,
@@ -484,6 +477,29 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 		sql, args := sel(call)
 		return with("f", n, sql, args), nil
 	}
+}
+
+// exportedAPI is the exported_api query: the symbols of the files under the path that are
+// exported, by the parser and, for Rust, by the module tree of the commit's tree
+// (Repo.ExportedSQL derives the Rust rules of a tree on its first query). A field counts only when a
+// container is asked for: then it is a member of T.
+func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+	under := call.Args["path"]
+	exported, err := r.ExportedSQLUnder(ctx, c, "s", "f.path", under)
+	if err != nil {
+		return query.Named{}, err
+	}
+	return overFiles(func(c function.BuiltinCall) (string, []any) {
+		return exportedAPISQL(c, exported), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
+	})(ctx, r, c, call)
+}
+
+func exportedAPISQL(c function.BuiltinCall, exported string) string {
+	return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
+FROM f JOIN symbols s ON s.blob_oid = f.oid
+WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
+ORDER BY f.path, s.start_line LIMIT ` + limit(c)
 }
 
 // with puts n as the table name in front of the query sel and its args.

@@ -199,9 +199,6 @@ func files(ctx context.Context, r *query.Repo, c git.OID, p *parts, history bool
 	return nil
 }
 
-// dirOf is the SQL of the directory of a path column: ” at the root.
-func dirOf(col string) string { return `regexp_replace(` + col + `, '/?[^/]*$', '')` }
-
 // underDir is the SQL that says path expression x is the directory d (an expression, or
 // ?) or ends in it as a whole segment: an import path or a directory named like d.
 func underDir(x, d string) string {
@@ -216,31 +213,19 @@ func importOf(x, d string) string {
 	return `(` + underDir(x, d) + ` OR ` + d + ` = ('src/' || ` + x + `) OR ends_with(` + d + `, '/src/' || ` + x + `))`
 }
 
-// extOf is the SQL of the extension of a path column, so a match stays in one language.
-func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
+// The Rust module helpers are the query package's, the same the lazy derive (Repo.rustRows) reads.
+var (
+	dirOf      = query.DirOf
+	extOf      = query.ExtOf
+	srcRoot    = query.SrcRoot
+	modKey     = query.ModKey
+	pathHead   = query.PathHead
+	pathRest   = query.PathRest
+	modAt      = query.ModAt
+	rustUseMod = query.RustUseMod
+)
 
-// Rust names a module by a path, crate::a::b, whose first segment is crate or the crate's
-// own name (tokio::task::coop). The module is the directory src/a/b of the crate, or its
-// file src/a/b.rs: modKey is that name for a file, so both are tokio/src/task/coop.
-// srcRoot is the crate's src directory of a path under one, '' elsewhere.
-
-// srcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
-func srcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
-
-// modKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
-// and main.rs the crate root.
-func modKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
-
-// pathHead and pathRest are the SQL of the first segment of a path::like::this and the
-// rest after it (without its ::).
-func pathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
-func pathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
-
-// modAt is the SQL of the module key that the path x names, written in the crate whose
-// src directory is root: the root, then the path without its head, as directories.
-func modAt(root, x string) string {
-	return `(` + root + ` || CASE WHEN ` + pathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + pathRest(x) + `, '::', '/') END)`
-}
+const importRow = query.ImportRow
 
 // rustExportsSQL is rx: for each definition of d that is a Rust item outside a type, the
 // modules that name it (mk): the module it is in, and each module that re-exports it
@@ -253,18 +238,14 @@ func modAt(root, x string) string {
 var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
-  WHERE ` + extOf("fi.path") + ` = '.rs' AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
+  WHERE ` + extOf("fi.path") + ` = '.rs' AND ` + importRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
 ), r(blob_oid, idx, mk) AS (
   SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
   FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` = '.rs'
   UNION
   SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
-  WHERE CASE ` + pathHead(`u.up`) + `
-      WHEN 'crate' THEN ` + modAt(srcRoot("u.path"), "u.up") + `
-      WHEN 'self' THEN ` + modAt(modKey("u.path"), "u.up") + `
-      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey("u.path")+`, '/?[^/]*$', '')`, "u.up") + `
-      ELSE ` + modKey("u.path") + ` || '/' || replace(u.up, '::', '/') END = r.mk
+  WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
 ) SELECT * FROM r`
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
@@ -456,7 +437,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
-  JOIN imports i ON ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
+  JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)

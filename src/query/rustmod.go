@@ -1,0 +1,373 @@
+package query
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/perf"
+)
+
+// The SQL of the Rust module tree. Rust names a module by a path, crate::a::b, whose first
+// segment is crate or the crate's own name (tokio::task::coop). The module is the directory
+// src/a/b of the crate, or its file src/a/b.rs: ModKey is that name for a file, so both are
+// tokio/src/task/coop. The call resolver (rx, in src/source) and the derive below
+// (rustHiddenFor) read the same helpers, so a use path resolves one way.
+
+// DirOf is the SQL of the directory of a path column: ” at the root.
+func DirOf(col string) string { return `regexp_replace(` + col + `, '/?[^/]*$', '')` }
+
+// ExtOf is the SQL of the extension of a path column, so a match stays in one language.
+func ExtOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
+
+// SrcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
+func SrcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
+
+// ModKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
+// and main.rs the crate root.
+func ModKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
+
+// PathHead and PathRest are the SQL of the first segment of a path::like::this and the
+// rest after it (without its ::).
+func PathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
+func PathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
+
+// ModAt is the SQL of the module key that the path x names, written in the crate whose
+// src directory is root: the root, then the path without its head, as directories.
+func ModAt(root, x string) string {
+	return `(` + root + ` || CASE WHEN ` + PathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + PathRest(x) + `, '::', '/') END)`
+}
+
+// RustUseMod is the SQL of the module key that the module path up names, written in the
+// file at path col as Rust reads it: from crate, from self or super, or relative to the
+// module the file is.
+func RustUseMod(file, up string) string {
+	return `(CASE ` + PathHead(up) + `
+      WHEN 'crate' THEN ` + ModAt(SrcRoot(file), up) + `
+      WHEN 'self' THEN ` + ModAt(ModKey(file), up) + `
+      WHEN 'super' THEN ` + ModAt(DirOf(ModKey(file)), up) + `
+      ELSE ` + ModKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
+}
+
+// ImportRow is the SQL condition that the imports row i is an import or a pub use, not the
+// record of an out-of-line mod x; (kind mod or pub_mod).
+const ImportRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
+
+// pathFile is the SQL of the file that a #[path = "f.rs"] value (i.path) names, from the
+// directory of the declaring file at path col, with ./ and up to 8 levels of ../ folded.
+func pathFile(i, col string) string {
+	x := DirOf(col) + ` || '/' || ` + i + `.path`
+	for n := 0; n < 4; n++ {
+		x = `regexp_replace(` + x + `, '(^|/)\./', '\1', 'g')`
+	}
+	for n := 0; n < 8; n++ {
+		x = `regexp_replace(` + x + `, '[^/.][^/]*/\.\./', '', 'g')`
+	}
+	return x
+}
+
+// modTarget is the SQL of the module key that the out-of-line module row i (kind mod or
+// pub_mod) of the file at path col is the file of. Its path is self::a::x, the module x below
+// the key of the file (below the inline module a, when there is one), or the value of a
+// #[path] attribute, read from the directory of the declaring file. A file that a #[path]
+// mounts (its key is in pathkeys) has its children in its own directory, as Rust reads them.
+func modTarget(i, tree, col string) string {
+	rel := `replace(regexp_replace(` + i + `.path, '^self::', ''), '::', '/')`
+	base := `(CASE WHEN (` + tree + `, ` + ModKey(col) + `) IN (SELECT tree_oid, k FROM pathkeys) THEN ` + DirOf(col) + ` ELSE ` + ModKey(col) + ` END)`
+	return `(CASE WHEN starts_with(` + i + `.path, 'self::') THEN ` + base + ` || '/' || ` + rel + ` ELSE ` + ModKey(pathFile(i, col)) + ` END)`
+}
+
+// rustHiddenSQL is, for the root trees %s (a list of quoted oids), the rows of the Rust module rules.
+// mod x; in a file, or in an inline module of it, or with #[path], is the module of the file
+// it names (modTarget). hid is the keys (mk) of the modules a private mod x; hides, and
+// every module below one, even by a pub mod. rex is the items that a plain pub use
+// re-exports from a module (mk): the item (name), or * for a glob, read by the path it is
+// written with, so other::imp::Foo does not name this imp. A module is a file or an inline
+// module (the file's key, then the module path). A pub use in a hidden module counts only for
+// what that module itself exports, so a chain of pub use (and pub use ... as Alias) through
+// hidden files holds. rty is each type of a crate (root) with its module (mk) and whether it
+// is exported, for the members written elsewhere. The rows:
+//   - a file of a hidden module: item ” (hf), and one row per item a pub use brings back;
+//   - '!' || Type: the members of Type written in this file are not exported, because the
+//     type is crate-private (the type the impl names: its own module, or the one a use or
+//     the impl's path brings in; else the one of that name in the crate);
+//   - '+' || start_byte: the item at that byte, in an inline module of the file, is exported
+//     because a pub use of another file names the module;
+//   - path ” and item ” for the tree itself (it is done), so a tree with nothing to say is
+//     not read again.
+var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
+ri AS MATERIALIZED (
+  SELECT t.tree_oid, t.path AS fpath, t.oid, i.name, i.kind, i.path, i.start_byte
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN imports i ON i.blob_oid = t.oid
+  WHERE ` + ExtOf("t.path") + ` = '.rs' AND (i.kind IN ('mod', 'pub_mod', 'pub_use', 'mod_item', 'impl_path')
+    OR (i.kind IS NULL AND i.path LIKE '%%::%%'))
+), pathkeys AS MATERIALIZED (
+  SELECT DISTINCT tree_oid, ` + ModKey(pathFile("m", "m.fpath")) + ` AS k
+  FROM ri m WHERE m.kind IN ('mod', 'pub_mod') AND NOT starts_with(m.path, 'self::')
+), mods AS MATERIALIZED (
+  SELECT m.tree_oid, ` + ModKey("m.fpath") + ` AS pk, ` + modTarget("m", "m.tree_oid", "m.fpath") + ` AS mk, m.kind
+  FROM ri m WHERE m.kind IN ('mod', 'pub_mod')
+), hid(tree_oid, mk) AS (
+  SELECT tree_oid, mk FROM mods WHERE kind = 'mod'
+  UNION
+  SELECT m.tree_oid, m.mk FROM mods m JOIN hid h ON h.tree_oid = m.tree_oid AND h.mk = m.pk
+), uses AS MATERIALIZED (
+  SELECT tree_oid, fpath, CASE WHEN name = '*' THEN path ELSE regexp_replace(path, '::[^:]*$', '') END AS up,
+    CASE WHEN name = '*' THEN '*' ELSE regexp_extract(path, '[^:]*$') END AS item,
+    (tree_oid, ` + ModKey("fpath") + `) IN (SELECT tree_oid, mk FROM hid) AS hidden
+  FROM ri WHERE kind = 'pub_use' AND (name = '*' OR path LIKE '%%::%%')
+), rex(tree_oid, mk, item) AS (
+  SELECT tree_oid, ` + RustUseMod("fpath", "up") + `, item FROM uses WHERE NOT hidden
+  UNION
+  SELECT u.tree_oid, ` + RustUseMod("u.fpath", "u.up") + `, CASE WHEN u.item = '*' THEN r.item ELSE u.item END
+  FROM uses u JOIN rex r ON r.tree_oid = u.tree_oid AND r.mk = ` + ModKey("u.fpath") + ` AND (r.item = '*' OR u.item = '*' OR r.item = u.item)
+  WHERE u.hidden
+), hf AS (
+  SELECT t.tree_oid, t.path FROM tree_files t JOIN hid h ON h.tree_oid = t.tree_oid AND h.mk = ` + ModKey("t.path") + `
+  WHERE ` + ExtOf("t.path") + ` = '.rs'
+), mitok AS MATERIALIZED (
+  SELECT DISTINCT mi.tree_oid, mi.fpath AS path, s.start_byte
+  FROM ri mi JOIN symbols s ON s.blob_oid = mi.oid AND ltrim(coalesce(s.container, s.name), '*') = mi.name
+    AND mi.start_byte BETWEEN s.start_byte AND s.end_byte
+  JOIN rex ON rex.tree_oid = mi.tree_oid AND rex.mk = ` + ModKey("mi.fpath") + ` || '/' || replace(mi.path, '::', '/')
+    AND (rex.item = '*' OR rex.item = mi.name)
+  WHERE mi.kind = 'mod_item'
+), rty AS MATERIALIZED (
+  SELECT t.tree_oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, s.name,
+    bool_or((s.exported AND ((t.tree_oid, ` + ModKey("t.path") + `) NOT IN (SELECT tree_oid, mk FROM hid)
+      OR EXISTS (SELECT 1 FROM rex WHERE rex.tree_oid = t.tree_oid AND rex.mk = ` + ModKey("t.path") + ` AND (rex.item = '*' OR rex.item = s.name))))
+      OR (t.tree_oid, t.path, s.start_byte) IN (SELECT tree_oid, path, start_byte FROM mitok)) AS ex
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
+  WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
+  GROUP BY ALL
+), cand AS MATERIALIZED (
+  SELECT DISTINCT t.tree_oid, t.path, t.oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, ltrim(s.container, '*') AS name
+  FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
+  WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NOT NULL
+), near AS MATERIALIZED (
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN rty r
+    ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = c.name AND r.mk = c.mk
+  UNION ALL
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN ri ui ON ui.tree_oid = c.tree_oid AND ui.fpath = c.path AND ui.name = c.name
+    AND (ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.path LIKE '%%::%%'
+  JOIN rty r ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = regexp_replace(ui.path, '^.*::', '')
+    AND r.mk = ` + RustUseMod("c.path", `regexp_replace(ui.path, '::[^:]*$', '')`) + `
+  UNION ALL
+  SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN ri ui ON ui.tree_oid = c.tree_oid AND ui.fpath = c.path AND ui.kind = 'impl_path' AND ui.name = c.name
+  JOIN rty r ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = c.name AND r.mk = ` + RustUseMod("c.path", "ui.path") + `
+), nearv AS MATERIALIZED (
+  SELECT tree_oid, path, name, bool_or(ex) AS ex FROM near GROUP BY ALL
+), anyv AS MATERIALIZED (
+  SELECT tree_oid, root, name, bool_or(ex) AS ex FROM rty GROUP BY ALL
+)
+SELECT tree_oid, path, '' AS item FROM hf
+UNION
+SELECT c.tree_oid, c.path, '!' || c.name FROM cand c
+  LEFT JOIN nearv n ON n.tree_oid = c.tree_oid AND n.path = c.path AND n.name = c.name
+  LEFT JOIN anyv a ON a.tree_oid = c.tree_oid AND a.root = c.root AND a.name = c.name
+WHERE (n.ex IS NOT NULL AND NOT n.ex) OR (n.ex IS NULL AND a.ex IS NOT NULL AND NOT a.ex)
+UNION
+SELECT hf.tree_oid, hf.path, rex.item FROM hf JOIN rex ON rex.tree_oid = hf.tree_oid AND rex.mk = ` + ModKey("hf.path") + `
+UNION
+SELECT tree_oid, path, '+' || start_byte FROM mitok
+UNION
+SELECT tree_oid, '', '' FROM roots
+`
+
+// rustHiddenFor is the rows of rustHiddenSQL for the root tree tree: the Rust files a private
+// out-of-line module hides and the items a pub use of another file brings back (issue 614). An
+// item is exported only when plain pub on the whole path from the crate root, which the parse
+// of one file cannot see. It is derived when a query first needs the tree (rustRows), not
+// while the crawl parses: a sync paid 0.23 s for it on one changed .rs file (2026-12-03).
+// A tree with no .rs file has no rows; ready is false while the tree has no tree_files rows or a
+// .rs file is not parsed yet (a snapshot can show the crawl before the derive and the parse), and then nothing is kept for the tree.
+func (r *Repo) rustHiddenFor(ctx context.Context, tree string) (rows [][2]string, ready bool, err error) {
+	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs'),
+  count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs' AND oid NOT IN (SELECT blob_oid FROM parse_status))
+FROM tree_files WHERE tree_oid = $1`, tree)
+	if err != nil || len(res.Rows) == 0 {
+		return nil, false, err
+	}
+	total, n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64), res.Rows[0][2].(int64)
+	// A tree tree_files does not have yet (a sync shows the new head before its files are
+	// derived) is not a tree with no .rs file: nothing is kept for it, or its hidden items
+	// would be served as exported for the rest of the snapshot.
+	if total == 0 || unparsed > 0 {
+		return nil, false, nil
+	}
+	if n == 0 {
+		return nil, true, nil
+	}
+	defer perf.Span(ctx, "rust.derive")()
+	out, err := r.e.SQL(ctx, fmt.Sprintf(rustHiddenSQL, duckdb.QuoteText(tree)))
+	if err != nil {
+		return nil, false, err
+	}
+	rows = make([][2]string, 0, len(out.Rows))
+	for _, row := range out.Rows {
+		if p := row[1].(string); p != "" {
+			rows = append(rows, [2]string{p, row[2].(string)})
+		}
+	}
+	return rows, true, nil
+}
+
+// ExportedSQL is the SQL condition that the symbol s declared in the file at path (columns
+// s.exported, s.name, s.container, s.start_byte) of the root tree of commit is exported: the
+// parser's exported, and for a Rust file in a module a private mod x; hides, only an item a
+// pub use of another file re-exports (the type itself, or the type a member is of). A tree
+// with no derived rows (no Rust, or not parsed yet) answers as the parser does.
+// The few rows of the tree are read once per tree (kept for the snapshot) and written into
+// the condition as constants, so a query reads no table for them (a join or a subquery on
+// a table join cost 11 ms a call on a tokio path, 2026-12-03).
+func (r *Repo) ExportedSQL(ctx context.Context, commit git.OID, s, path string) (string, error) {
+	return r.ExportedSQLUnder(ctx, commit, s, path, "")
+}
+
+// ExportedSQLUnder is ExportedSQL for a query that keeps only the files whose path starts
+// with under (the exported_api path): the constants hold the rows of those files alone, so
+// the condition is small (the rows of all of tokio doubled a call's time, 2026-12-03). A
+// file outside under gets a wrong answer the query drops.
+func (r *Repo) ExportedSQLUnder(ctx context.Context, commit git.OID, s, path, under string) (string, error) {
+	tree, err := r.commitTree(ctx, commit)
+	if err != nil {
+		return "", err
+	}
+	rs, err := r.rustRows(ctx, tree, under)
+	if err != nil {
+		return "", err
+	}
+	if rs == nil {
+		return s + ".exported", nil
+	}
+	return rs.exportedIn(s, path), nil
+}
+
+// rustRows is the derived Rust rows of tree as constants of a condition, or nil when the tree
+// has none (no Rust, or its Rust is not parsed yet): it is read as the parser wrote it, with
+// main's plain query. The first query that needs a tree derives it once (rustHiddenFor, about
+// 0.25 s on tokio), and the other queries of the snapshot read the cached rows; concurrent
+// first queries of one tree wait for the one that derives.
+func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, error) {
+	key := tree + rustKeySep + under
+	if v, ok := r.rustTree.Get(key); ok {
+		return v, nil
+	}
+	all, ready, err := r.rustAll(ctx, tree)
+	if err != nil || !ready {
+		return nil, err
+	}
+	var rs *rustSets
+	var hid, items, plus, bang []string
+	for _, row := range all {
+		p, item := row[0], row[1]
+		if !strings.HasPrefix(p, under) {
+			continue
+		}
+		switch {
+		case item == "":
+			hid = append(hid, duckdb.QuoteText(p))
+		case item[0] == '+':
+			plus = append(plus, duckdb.QuoteText(p+rustKeySep+item))
+		case item[0] == '!':
+			bang = append(bang, duckdb.QuoteText(p+rustKeySep+item))
+		default:
+			items = append(items, duckdb.QuoteText(p+rustKeySep+item))
+		}
+	}
+	if len(hid)+len(items)+len(plus)+len(bang) > 0 {
+		rs = &rustSets{hid: strings.Join(hid, ", "), items: strings.Join(items, ", "),
+			plus: strings.Join(plus, ", "), bang: strings.Join(bang, ", ")}
+	}
+	r.rustTree.Add(key, rs)
+	return rs, nil
+}
+
+// rustAll is the rows of rustHiddenFor of tree, derived once per tree (when ready): the mutex makes a
+// second caller wait for the first instead of running the rules again.
+func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, error) {
+	r.rustMu.Lock()
+	defer r.rustMu.Unlock()
+	if v, ok := r.rustFull.Get(tree); ok {
+		return v, true, nil
+	}
+	all, ready, err := r.rustHiddenFor(ctx, tree)
+	if err != nil || !ready {
+		return nil, false, err
+	}
+	r.rustFull.Add(tree, all)
+	return all, true, nil
+}
+
+// WarmRust derives the Rust rows of the default branch head's tree of each repository in repos,
+// so the first exported_api call on a head finds them (the lazy derive cost +110 ms on the first
+// call on tokio, 2026-12-03). The tree is the one IndexHeads read (its files say at once whether
+// there is a .rs file); a repository IndexHeads skipped (a lake of one repository resolves its
+// head the plain way) gets Head and commitTree, then one count query for a tree with no Rust.
+// It goes through rustAll, so a query that arrives first and this share one derive: whichever
+// comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
+// is left to the lazy path.
+func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "rust.warm")()
+	for _, r := range repos {
+		if ctx.Err() != nil {
+			break
+		}
+		var tree string
+		if hf := r.hf.Load(); hf != nil {
+			if !hf.hasExt(".rs") {
+				continue
+			}
+			tree = hf.tree
+		} else {
+			c, err := r.Head(ctx, "commit")
+			if err != nil {
+				continue // a read of the head says why
+			}
+			if tree, err = r.commitTree(ctx, c); err != nil {
+				continue
+			}
+		}
+		if _, _, err := r.rustAll(ctx, tree); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// rustKeySep joins a path and an item in a key; a path holds no unit separator.
+const rustKeySep = "\x1f"
+
+// rustSets are the derived rows of one tree as the lists of an IN, one per kind of row,
+// so a probe reads only the rows of its kind: hid the paths of the files in a hidden module,
+// items the re-exported items (path, separator, item), plus the inline modules a pub use
+// exports ('+' and the start byte), bang the members of a crate-private type ('!' and the
+// type).
+type rustSets struct{ hid, items, plus, bang string }
+
+func (rs *rustSets) exportedIn(s, path string) string {
+	in := func(x, list string) string {
+		if list == "" {
+			return `false`
+		}
+		return `(` + path + ` || chr(31) || ` + x + `) IN (` + list + `)`
+	}
+	hidden := `false`
+	if rs.hid != "" {
+		hidden = path + ` IN (` + rs.hid + `)`
+	}
+	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
+	c := `((` + s + `.exported AND (NOT ` + hidden + ` OR ` + in(`'*'`, rs.items) + ` OR ` + in(item, rs.items) + `))`
+	if rs.plus != "" {
+		c += `
+    OR ` + in(`'+' || `+s+`.start_byte`, rs.plus)
+	}
+	c += `)`
+	if rs.bang != "" {
+		c += `
+    AND NOT coalesce(` + in(`'!' || ltrim(`+s+`.container, '*')`, rs.bang) + `, false)`
+	}
+	return `(` + c + `)`
+}

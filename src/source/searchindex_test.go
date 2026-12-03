@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -497,5 +498,166 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 		if strings.HasPrefix(r.Name, "head.") || strings.HasPrefix(r.Name, "holders.") || r.Name == "file.lookup" {
 			t.Fatalf("the new manifest ran %s again", r.Name)
 		}
+	}
+}
+
+// TestSearchRanksRustExportedAcrossFiles: a symbol search ranks by the same exported rule as
+// exported_api (issue 622). Two items named probe are plain pub in their files; the one in
+// a_hidden.rs sits behind a private mod x; and sorts first by path, so ranking by the parser
+// flag alone puts it first. The SQL and the in-memory index must both put z_api.rs first.
+func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("run with -tags=duckdb_arrow")
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":      "mod a_hidden;\npub mod z_api;\n",
+		"c/src/a_hidden.rs": "pub fn probe() {}\n",
+		"c/src/z_api.rs":    "pub fn probe() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, v := range st.repos {
+		r = v
+	}
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"probe"}, 10)
+	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/z_api.rs" {
+		t.Errorf("SearchSymbols probe = %v, %v; want c/src/z_api.rs first", hits, err)
+	}
+	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	if err != nil || x.TooBig {
+		t.Fatalf("build: %v", err)
+	}
+	if got, _ := x.Symbols([]string{"probe"}, 10); len(got) != 2 || got[0].Path != "c/src/z_api.rs" {
+		t.Errorf("index probe = %v; want c/src/z_api.rs first", got)
+	}
+}
+
+// TestWarmRustFillsTheHeadTree: after the head warm-up (ResolveHeads, IndexHeads, WarmRust) the
+// first exported condition on the head derives nothing, as the lazy path would on a repository
+// that was not warmed; both answer the same condition.
+func TestWarmRustFillsTheHeadTree(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
+		"c/src/hidden.rs": "pub fn leak() {}\n",
+		"c/src/api.rs":    "pub fn open() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	cond := func(warm bool) (string, bool) {
+		var repos []*query.Repo
+		for _, row := range st.live {
+			r, err := st.engine.Repo(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repos = append(repos, r)
+		}
+		ctx := t.Context()
+		if err := st.engine.ResolveHeads(ctx, repos); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.engine.IndexHeads(ctx, repos); err != nil {
+			t.Fatal(err)
+		}
+		if warm {
+			if err := st.engine.WarmRust(ctx, repos); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rec := perf.NewRecorder()
+		c, err := repos[0].ExportedSQLUnder(perf.WithRecorder(ctx, rec), head, "s", "c/src/hidden.rs", "c")
+		if err != nil {
+			t.Fatal(err)
+		}
+		derived := false
+		for _, r := range rec.Records() {
+			derived = derived || r.Name == "rust.derive"
+		}
+		return c, derived
+	}
+	warmed, derivedWarm := cond(true)
+	lazy, derivedLazy := cond(false)
+	if derivedWarm || !derivedLazy {
+		t.Errorf("derive after warm-up = %v (want false), lazy = %v (want true)", derivedWarm, derivedLazy)
+	}
+	if warmed != lazy || !strings.Contains(warmed, "hidden.rs") {
+		t.Errorf("conditions differ or miss the hidden file:\nwarm: %s\nlazy: %s", warmed, lazy)
+	}
+}
+
+func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("run with -tags=duckdb_arrow")
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs": "pub mod a;\npub mod b;\npub mod c;\npub mod d;\n",
+		"c/src/a.rs":   "struct S;\n",
+		"c/src/b.rs":   "pub struct S;\n",
+		"c/src/c.rs":   "use crate::a::S;\nimpl Tr for S { fn memb(&self) {} }\n",
+		"c/src/d.rs":   "use crate::b::S;\nimpl Tr for S { fn memb(&self) {} }\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(rows, map[string]string{"path": "c/src/c.rs", "name": "memb"}) || !has(rows, map[string]string{"path": "c/src/d.rs", "name": "memb"}) {
+		t.Errorf("exported_api memb: want only d.rs in\n%v", rows)
+	}
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, v := range st.repos {
+		r = v
+	}
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"memb"}, 10)
+	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/d.rs" {
+		t.Errorf("SearchSymbols memb = %v, %v; want c/src/d.rs first", hits, err)
+	}
+	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	if err != nil || x.TooBig {
+		t.Fatalf("build: %v", err)
+	}
+	if got, _ := x.Symbols([]string{"memb"}, 10); len(got) != 2 || got[0].Path != "c/src/d.rs" {
+		t.Errorf("index memb = %v; want c/src/d.rs first", got)
 	}
 }
