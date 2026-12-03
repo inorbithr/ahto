@@ -5,52 +5,13 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/ui"
 )
-
-// A log line written under a status line clears it first and draws it again after.
-func TestStatusWriter(t *testing.T) {
-	var b bytes.Buffer
-	s := newStatusWriter(&b)
-	s.println("plain")
-	s.status("  fetch 1.0s")
-	s.status("  fetch 1.0s") // the same line again writes nothing
-	s.println("log line")
-	s.status("")
-	want := "plain\n" + "\r\x1b[K  fetch 1.0s" + "\r\x1b[Klog line\n  fetch 1.0s" + "\r\x1b[K"
-	if b.String() != want {
-		t.Errorf("wrote %q, want %q", b.String(), want)
-	}
-}
-
-func TestSummaryAndDuration(t *testing.T) {
-	for _, c := range []struct {
-		p    crawl.Progress
-		want string
-	}{
-		{crawl.Progress{Stage: crawl.StageRead, Done: 450, Total: 1000, Detail: "12 commits"}, "450/1000 45%  12 commits"},
-		{crawl.Progress{Stage: crawl.StageList, Done: 7}, "7"},
-		{crawl.Progress{Stage: crawl.StageFetch, Done: 1, Total: 3, Detail: "Receiving objects:  33% (1/3)"}, "Receiving objects:  33% (1/3)"},
-		{crawl.Progress{Stage: crawl.StageWrite, Detail: "snapshot"}, "snapshot"},
-	} {
-		if got := summary(c.p); got != c.want {
-			t.Errorf("summary(%+v) = %q, want %q", c.p, got, c.want)
-		}
-	}
-	for d, want := range map[time.Duration]string{
-		1500 * time.Millisecond:               "1.5s",
-		90*time.Second + 400*time.Millisecond: "1m30s",
-	} {
-		if got := duration(d); got != want {
-			t.Errorf("duration(%s) = %q, want %q", d, got, want)
-		}
-	}
-}
 
 // Off a terminal the view draws no live line and close is safe twice.
 func TestCrawlViewOffTerminal(t *testing.T) {
@@ -80,5 +41,22 @@ func TestCrawlViewLogsProgress(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log lacks %s:\n%s", want, logs.String())
 		}
+	}
+}
+
+// With --progress=json the view writes one progress event per report and a phase_end when
+// a stage ends, and a reader that knows only v1 parses them.
+func TestCrawlViewJSON(t *testing.T) {
+	var b bytes.Buffer
+	v := newCrawlView(ui.New(&b, ui.Options{Mode: ui.JSON}))
+	v.report(crawl.Progress{Input: "x", Stage: crawl.StageRead, Done: 1, Total: 4})
+	v.report(crawl.Progress{Input: "x", Stage: crawl.StageWrite})
+	v.close()
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[1], `"event":"phase_end"`) || !strings.Contains(lines[3], `"phase":"write","status":"ok"`) {
+		t.Fatalf("lines = %q", lines)
+	}
+	if e, ok := ui.Decode([]byte(lines[0])); !ok || e.Phase != "read" || e.Done != 1 || e.Total != 4 || e.Scope != "x" {
+		t.Errorf("decoded %+v %v", e, ok)
 	}
 }

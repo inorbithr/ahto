@@ -8,6 +8,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 func TestNew(t *testing.T) {
@@ -58,5 +60,31 @@ func TestSetup(t *testing.T) {
 	}
 	if err := Setup(Options{Level: "loud"}); err == nil {
 		t.Error("bad level accepted")
+	}
+}
+
+// Console colour follows the renderer's mode: only Fancy colours log lines.
+func TestConsoleColorFollowsRenderer(t *testing.T) {
+	tty := true
+	env := func(k string) string {
+		if k == "TERM" {
+			return "xterm"
+		}
+		return ""
+	}
+	for _, c := range []struct {
+		mode ui.Mode
+		want bool
+	}{{ui.Fancy, true}, {ui.Plain, false}, {ui.JSON, false}, {ui.Auto, true}} {
+		var buf bytes.Buffer
+		w := ui.New(&buf, ui.Options{Mode: c.mode, Env: env, TTY: &tty})
+		l, err := New(Options{Format: FormatConsole, Output: w})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.Info().Msg("hello")
+		if got := strings.Contains(buf.String(), "\x1b["); got != c.want {
+			t.Errorf("mode %v: colour = %v, want %v (%q)", c.mode, got, c.want, buf.String())
+		}
 	}
 }

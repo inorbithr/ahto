@@ -357,6 +357,11 @@ func (s *Server) feedsVersion() string {
 // swap makes st current and retires the state it replaces once its calls are done.
 func (s *Server) swap(st *state) {
 	if st.engine != nil {
+		// Repositories whose refs did not change keep the head_reach rows the state
+		// being replaced filled: the warm-up walks only the rest.
+		if old := s.peek(); old != nil {
+			st.engine.InheritHeads(old.engine)
+		}
 		st.users.Add(1) // retire waits for the warm-up as for a call
 		go s.warmHeads(st)
 	}
