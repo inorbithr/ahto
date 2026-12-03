@@ -143,6 +143,15 @@ A key is 64 hex digits of an Ed25519 key or a peer ID. A request stays open for 
 guardian who cannot reach a gateway can give `sign --payload <hex> --print` and send the
 signature on.
 
+A new set must be one recovery can use: with n keys and k signers, k is below n and 2k - n is
+above 1, so 3 of 4 is the smallest set. `guardian set` refuses a weaker one, and a guardian's
+`guardian sign` refuses to sign it, so a weak change cannot complete while the guardians
+agree. The log itself still takes any set with k above half of n, so every version replays
+the same entries and a log written before the rule loads as before. When a node loads or
+applies a log whose guardian set cannot recover, it warns in its log with k of n and says to
+rotate the set with `ahto p2p guardian set`. The first set (set when the network is made) is
+not held to the rule.
+
 Rehearse the recovery once after you set the guardians, and again when they change.
 
 ## Not built yet

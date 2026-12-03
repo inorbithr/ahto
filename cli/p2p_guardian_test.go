@@ -21,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 )
 
 // The owner's round with the guardians against a running gateway: list the founding set,
@@ -142,6 +143,14 @@ func TestP2PGuardianCommands(t *testing.T) {
 		// A payload for another request is refused before the key signs it.
 		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(payload), rid); err == nil || !strings.Contains(err.Error(), "not "+rid) {
 			t.Fatalf("a payload for %s signed as %s: %v\n%s", change, rid, err, out)
+		}
+		// A guardian refuses to sign a change to a set recovery cannot use, as the log would
+		// still apply it (#442).
+		_, weakKeys := p2ptest.Guardians(3)
+		weak := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{7}, Expires: time.Now().Add(time.Hour).Unix(), K: 2, Keys: weakKeys}
+		weakID := hex.EncodeToString(weak.ID[:])
+		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(weak.Payload("acme")), weakID); err == nil || !strings.Contains(err.Error(), "3 of 4") {
+			t.Fatalf("a guardian signed a weak change: %v\n%s", err, out)
 		}
 		if out := must("sign", change); !strings.Contains(out, "state: done") {
 			t.Fatalf("the node's signature:\n%s", out)
