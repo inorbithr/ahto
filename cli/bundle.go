@@ -90,6 +90,18 @@ func BundleCommand() *ucli.Command {
 				Action: bundlePublish,
 			},
 			{
+				Name:  "upload-apt",
+				Usage: "upload a built APT repository (scripts/apt.sh) under apt/ of the publish bucket",
+				Description: "Same settings and the same temporary credentials as publish, except the signing key file " +
+					"(the repository is signed by apt.sh), and the credentials reach only apt/. Package files go up " +
+					"first and never replace one already there (the pool is cached as immutable), then the indexes, " +
+					"the public key, and InRelease last, so a client never sees an index that names a file not there yet.",
+				Flags: []ucli.Flag{
+					&ucli.StringFlag{Name: "dir", Required: true, Usage: "the repository folder apt.sh wrote (pool/, dists/, ahto.gpg)"},
+				},
+				Action: bundleUploadAPT,
+			},
+			{
 				Name:  "probe",
 				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
 				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
@@ -266,7 +278,6 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
 
 // bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
-
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
 	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/retry"
 )
 
@@ -111,6 +112,28 @@ func (c *Client) Head(ctx context.Context, key string) (exists bool, size int64,
 		return true, resp.ContentLength, nil
 	}
 	return false, 0, &Error{Op: "HEAD", Key: key, Status: resp.StatusCode}
+}
+
+// Sum streams the object and returns its hex sha256 and size; found is false when the key is
+// not there. It is how a caller checks that an immutable object already stored (Put answered
+// ErrExists) holds the bytes it meant to upload.
+func (c *Client) Sum(ctx context.Context, key string) (sha256hex string, size int64, found bool, err error) {
+	if err := c.validate(); err != nil {
+		return "", 0, false, err
+	}
+	resp, err := c.do(ctx, "GET", key, nil, "", nil)
+	if err != nil {
+		return "", 0, false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", 0, false, nil
+	case resp.StatusCode/100 == 2:
+		sum, n, err := digest.Reader(resp.Body)
+		return sum, n, err == nil, err
+	}
+	return "", 0, false, &Error{Op: "GET", Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
 }
 
 // Delete removes the object. A key that is not there is not an error (S3 answers 204).
