@@ -32,7 +32,7 @@ and test helpers and the debug toolexec build, which run only in development.
 Review follow-up (2026-12-03):
 
 - `childenv.Build` drops any kept variable whose value is a URL with a login in it
-  (`HTTPS_PROXY=http://u:p@h`, a `GOPROXY` list with one entry like that), so every user of
+  (`HTTPS_PROXY=http://u:p@h`, a `GOPROXY` list with one entry like that, and the forms with no scheme, `user:pass@host:3128` and `//u:p@h`, which Go and curl read as http), so every user of
   `Base` gets it, not only `Tools`. A name filter alone missed these.
 - A checks file has an `env` list of names (`File.Env`); `ahto check` passes them from the
   caller's environment through `childenv.Tools(parent, names...)`. Names only, no values. A

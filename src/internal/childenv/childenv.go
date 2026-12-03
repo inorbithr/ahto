@@ -56,11 +56,16 @@ func Tools(parent []string, pass ...string) []string {
 }
 
 // hasLogin is true when a value holds a URL with a user name or a password in it
-// (https://user:pass@host/), alone or in a list of URLs split by "," or "|" (GOPROXY).
+// (https://user:pass@host/, or user:pass@host:3128 with no scheme), alone or in a list of URLs split by "," or "|" (GOPROXY).
 func hasLogin(v string) bool {
 	for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' || r == ' ' }) {
+		// A field with no scheme (user:pass@host:3128, //u:p@h) is read as a URL too: Go and
+		// curl add http:// to it.
 		if !strings.Contains(p, "://") {
-			continue
+			if !strings.Contains(p, "@") {
+				continue
+			}
+			p = "//" + strings.TrimPrefix(p, "//")
 		}
 		if u, err := url.Parse(p); err != nil || u.User != nil {
 			return true

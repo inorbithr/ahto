@@ -45,9 +45,9 @@ func TestLoginInValueIsDropped(t *testing.T) {
 	parent := []string{
 		"HTTPS_PROXY=http://u:p@proxy:3128", "HTTP_PROXY=http://proxy:3128", "NO_PROXY=localhost",
 		"GOPROXY=https://goproxy.io,https://user:pass@corp.example/go|direct", "GOFLAGS=-mod=readonly",
-		"HOME=/h", "ALL_PROXY=http://tok@proxy",
+		"HOME=/h", "ALL_PROXY=http://tok@proxy", "http_proxy=user:pass@host:3128", "https_proxy=//u:p@h", "no_proxy=a.example,.b.example",
 	}
-	want := []string{"HTTP_PROXY=http://proxy:3128", "NO_PROXY=localhost", "GOFLAGS=-mod=readonly", "HOME=/h"}
+	want := []string{"HTTP_PROXY=http://proxy:3128", "NO_PROXY=localhost", "GOFLAGS=-mod=readonly", "HOME=/h", "no_proxy=a.example,.b.example"}
 	if got := Tools(parent); !slices.Equal(got, want) {
 		t.Errorf("Tools got %q\nwant %q", got, want)
 	}
