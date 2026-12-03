@@ -50,7 +50,7 @@ func TargetOf(repo, commit string, a *query.Analysis, files map[string][]byte) (
 	}
 	for _, p := range a.Packages {
 		switch {
-		case !p.Direct:
+		case !p.Direct, p.Local: // a folder of the project has no releases to watch
 		case p.Ecosystem == deps.NPM:
 			add(p.Ecosystem, p.Name, p.Version, p.Paths...)
 		case p.Ecosystem == deps.Go && module.CheckPath(p.Name) == nil: // not the toolchain or stdlib

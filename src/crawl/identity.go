@@ -122,6 +122,9 @@ func (c *Catalog) Remotes(repoID string) []lake.RemoteRow {
 	return out
 }
 
+// ErrAmbiguousName is the error of Find for a name that more than one repository has.
+var ErrAmbiguousName = errors.New("ambiguous repository name")
+
 // Find returns the repository that name names: its id, or its display name when exactly
 // one repository that is not removed has it. A name that is not a whole display name may
 // be its end, as owner/name or a URL is: github.com/owner/name is found by owner/name and
@@ -151,7 +154,7 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	case 1:
 		return found[0], nil
 	}
-	return lake.RepositoryRow{}, fmt.Errorf("%d repositories are named %q; name one by its id", len(found), name)
+	return lake.RepositoryRow{}, fmt.Errorf("%w: %d repositories are named %q; name one by its id", ErrAmbiguousName, len(found), name)
 }
 
 // Select is Find for a name, and for an empty name the one repository that is not
@@ -167,9 +170,23 @@ func (c *Catalog) Select(name, what string) (lake.RepositoryRow, error) {
 		}
 	}
 	if len(live) != 1 {
-		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s", len(live), what)
+		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s%s", len(live), what, repoNames(live))
 	}
 	return live[0], nil
+}
+
+// repoNames lists up to 20 repositories by the name they are shown by, so a caller that
+// named none can name one in its next call without listing them first.
+func repoNames(rows []lake.RepositoryRow) string {
+	if len(rows) == 0 || len(rows) > 20 {
+		return ""
+	}
+	names := make([]string, len(rows))
+	for i, r := range rows {
+		names[i] = lake.DisplayName(r.DisplayName, r.IdentityKey)
+	}
+	sort.Strings(names)
+	return ": " + strings.Join(names, ", ")
 }
 
 // byIdentity returns the repository that is not removed with the identity key.

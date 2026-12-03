@@ -179,8 +179,8 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 	if got := one("SELECT string_agg(path || ' ' || oid, chr(10) ORDER BY path) FROM head_files(?)", repo); got != want {
 		t.Errorf("head_files = %q, want %q", got, want)
 	}
-	if n := one(macroCount); n != int64(4) {
-		t.Errorf("%v macros after a query called one, want 4", n)
+	if n := one(macroCount); n != int64(5) {
+		t.Errorf("%v macro overloads after a query called one, want 5", n)
 	}
 }
 

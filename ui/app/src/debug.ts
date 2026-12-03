@@ -6,7 +6,9 @@
 import { ApiError, call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 import { EMAIL_HIDDEN, hideEmails } from "./commit-message.ts";
+import catalog from "./api-catalog.json" with { type: "json" };
 import { escapeRe, oneLine } from "./format.ts";
+import { snake } from "./openapi.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
 export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
@@ -2002,3 +2004,8 @@ export function recentOf(crashes: CrashSummary[], traces: TraceSummary[], n = 6)
   ];
   return out.sort((a, b) => (usOf(b.at) || 0) - (usOf(a.at) || 0)).slice(0, n);
 }
+
+/** The MCP tools whose calls the log keeps no text of, from the catalog's `secret` (Secret in src/protocol/mcp.go). */
+const SECRET_TOOLS = new Set(catalog.filter((o) => (o as { secret?: boolean }).secret).map((o) => `${o.tag}_${snake(o.name)}`));
+/** Whether the call log keeps no argument or answer text for a tool: a sign-in, an invite's token. */
+export const keepsNoText = (tool: string) => SECRET_TOOLS.has(tool);

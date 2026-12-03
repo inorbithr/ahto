@@ -30,6 +30,9 @@ func enumValue(ed protoreflect.EnumDescriptor, s string) protoreflect.EnumValueD
 		return nil
 	}
 	prefix := sharedPrefix(values)
+	if name, ok := enumAliases[ed.FullName()][strings.TrimSuffix(key, "S")]; ok {
+		return values.ByName(name)
+	}
 	var found protoreflect.EnumValueDescriptor
 	for i := range values.Len() {
 		ev := values.Get(i)
@@ -45,6 +48,13 @@ func enumValue(ed protoreflect.EnumDescriptor, s string) protoreflect.EnumValueD
 		}
 	}
 	return found
+}
+
+// enumAliases are the other words agents use for a value, upper case and singular, per
+// enum: a code search finds lines, and kinds ["lines"] was refused and retried (History
+// bench, 2026-12-02).
+var enumAliases = map[protoreflect.FullName]map[string]protoreflect.Name{
+	"ahto.source.v1.SearchKind": {"LINE": "SEARCH_KIND_CODE"},
 }
 
 // sharedPrefix is the longest prefix ending in "_" that every value name of an enum has.

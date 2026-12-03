@@ -7,13 +7,17 @@ import (
 	"testing"
 )
 
-// got renders dependencies as "name@version" with a "*" for direct ones, sorted.
+// got renders dependencies as "name@version" with a "*" for direct ones and a "~" for
+// ones replaced by a local folder, sorted.
 func got(ds []Dependency) string {
 	var out []string
 	for _, d := range ds {
 		s := d.Name + "@" + d.Version
 		if d.Direct {
 			s += "*"
+		}
+		if d.Local {
+			s += "~"
 		}
 		out = append(out, s)
 	}
@@ -46,11 +50,13 @@ require (
 	github.com/a/b v1.0.0 // indirect
 	example.com/local v1.0.0
 	example.com/old v1.0.0
+	example.com/exact v1.0.0 // indirect
 )
 
 replace example.com/local => ../local
 replace example.com/old v1.0.0 => example.com/new v1.2.0
-`, "example.com/new@1.2.0* github.com/a/b@1.0.0 golang.org/x/net@0.20.0*"},
+replace example.com/exact v1.0.0 => ./exact
+`, "example.com/exact@1.0.0~ example.com/local@1.0.0*~ example.com/new@1.2.0* github.com/a/b@1.0.0 golang.org/x/net@0.20.0*"},
 		{"web/package-lock.json", `{"lockfileVersion":3,"packages":{
 "":{"dependencies":{"lodash":"^4"}},
 "node_modules/lodash":{"version":"4.17.20"},
@@ -283,4 +289,36 @@ func TestAffected(t *testing.T) {
 func ExampleNormalName() {
 	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"))
 	// Output: zope-interface-x React
+}
+
+// Counts counts a go.mod's requires as the file lists them, those a replace points at a
+// local folder too.
+func TestCounts(t *testing.T) {
+	mod := []byte(`module example.com/m
+
+go 1.23
+
+require (
+	example.com/a v1.0.0
+	example.com/local v0.2.0
+	example.com/b v1.1.0 // indirect
+	example.com/gone v0.0.0-00010101000000-000000000000 // indirect
+)
+
+require example.com/c v1.2.0
+
+replace example.com/local => ../local
+
+replace example.com/gone => ../../gone
+`)
+	direct, indirect, err := Counts("go.mod", mod, nil)
+	if err != nil || direct != 3 || indirect != 2 {
+		t.Errorf("go.mod: %d direct, %d indirect, %v", direct, indirect, err)
+	}
+	lock := []byte(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"2.0.0"}}}`)
+	pkg := []byte(`{"dependencies":{"a":"1"}}`)
+	direct, indirect, err = Counts("package-lock.json", lock, func(string) []byte { return pkg })
+	if err != nil || direct != 1 || indirect != 1 {
+		t.Errorf("package-lock: %d direct, %d indirect, %v", direct, indirect, err)
+	}
 }

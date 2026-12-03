@@ -15,26 +15,28 @@ import (
 
 // parseGoMod reads a go.mod. Since Go 1.17 it lists every module the build needs, the
 // indirect ones marked. Versions are written without the "v", as OSV writes them. A
-// replace by another module version counts as that module; a replace by a local folder
-// is the project's own code and is left out.
+// replace by another module version counts as that module. A replace by a local folder
+// keeps the required module and version, marked Local: the module is still a require
+// the project names, but its code is the project's own folder.
 //
 // The standard library ("stdlib" in OSV) is not a dependency here: the go and toolchain
 // lines name the lowest Go that may build the module, not the one that does, so every
 // stdlib advisory fixed since would be reported against a module built with a newer Go.
 func parseGoMod(data []byte, _ Sibling) ([]Dependency, error) {
-	f, err := modfile.Parse("go.mod", data, nil)
-	if err != nil { // a directive this module version does not know yet
-		if f, err = modfile.ParseLax("go.mod", data, nil); err != nil {
-			return nil, err
-		}
+	f, err := goModFile(data)
+	if err != nil {
+		return nil, err
 	}
-	type mod struct{ path, version string }
+	type mod struct {
+		path, version string
+		local         bool
+	}
 	replaced := map[string]*mod{}
 	exact := map[[2]string]*mod{}
 	for _, r := range f.Replace {
-		to := &mod{r.New.Path, r.New.Version}
+		to := &mod{r.New.Path, r.New.Version, false}
 		if r.New.Version == "" { // a folder
-			to = nil
+			to = &mod{local: true}
 		}
 		if r.Old.Version == "" {
 			replaced[r.Old.Path] = to
@@ -44,18 +46,31 @@ func parseGoMod(data []byte, _ Sibling) ([]Dependency, error) {
 	}
 	var out []Dependency
 	for _, r := range f.Require {
-		m := &mod{r.Mod.Path, r.Mod.Version}
-		if to, ok := exact[[2]string{m.path, m.version}]; ok {
-			m = to
-		} else if to, ok := replaced[m.path]; ok {
+		m := &mod{r.Mod.Path, r.Mod.Version, false}
+		to, ok := exact[[2]string{m.path, m.version}]
+		if !ok {
+			to, ok = replaced[m.path]
+		}
+		switch {
+		case !ok:
+		case to.local:
+			m.local = true
+		default:
 			m = to
 		}
-		if m == nil {
-			continue
-		}
-		out = append(out, Dependency{Name: m.path, Version: strings.TrimPrefix(m.version, "v"), Direct: !r.Indirect})
+		out = append(out, Dependency{Name: m.path, Version: strings.TrimPrefix(m.version, "v"), Direct: !r.Indirect, Local: m.local})
 	}
 	return out, nil
+}
+
+// goModFile parses a go.mod, laxly when it has a directive this module version does not
+// know yet.
+func goModFile(data []byte) (*modfile.File, error) {
+	f, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return modfile.ParseLax("go.mod", data, nil)
+	}
+	return f, nil
 }
 
 // packageJSON is the part of a package.json that names direct dependencies.

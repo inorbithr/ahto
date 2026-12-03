@@ -20,8 +20,21 @@ import (
 // backends updates each, so a session that stays open is told of the change.
 type view struct {
 	brief  bool
+	core   bool   // keeps only coreTools, with the short coreInstructions and coreDescriptions
 	schema bool   // a brief list that also has each tool's outputSchema and sends structuredContent (?tools=schema)
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
+}
+
+// coreTools are the tools an agent answering questions about code and history calls:
+// /mcp?tools=core lists only them, so its model reads a list a fraction of the whole.
+// Measured on the history benchmark, agents call these and almost never the rest.
+// source_get_schema, source_get_commit and function_list are left out: the notes name the
+// tables and the built-ins, and no agent on the benchmark called them.
+var coreTools = []string{
+	"source_list_repositories", "source_run_query",
+	"source_list_history", "source_list_authors", "source_get_blame",
+	"source_get_file", "source_find_files", "source_search",
+	"function_call",
 }
 
 // maxViews bounds the views the gateway keeps. Past it, a view is built for its
@@ -48,11 +61,14 @@ func toolGroup(name string) string {
 
 // has says whether the view lists the tool.
 func (v view) has(name string) bool {
+	if v.core && !slices.Contains(coreTools, name) {
+		return false
+	}
 	return v.groups == "" || slices.Contains(strings.Split(v.groups, ","), toolGroup(name))
 }
 
 // requestView is the view a request asks for with ?tools=: a comma list of brief, full,
-// schema and group names, where the last of brief and full wins and no group keeps every
+// core, schema and group names, where the last of brief and full wins and no group keeps every
 // tool. brief is the default when neither is named. A group no tool has keeps nothing.
 func requestView(r *http.Request, brief bool) (view, error) {
 	v := view{brief: brief}
@@ -67,12 +83,14 @@ func requestView(r *http.Request, brief bool) (view, error) {
 			v.brief = true
 		case w == "full":
 			v.brief = false
+		case w == "core":
+			v.core = true
 		case w == "schema":
 			v.schema = true
 		case groupWord.MatchString(w):
 			groups = append(groups, w)
 		default:
-			return v, fmt.Errorf("tools: %q is not brief, full, schema or a tool group (the part of a tool name before the first _, such as source)", w)
+			return v, fmt.Errorf("tools: %q is not brief, full, core, schema or a tool group (the part of a tool name before the first _, such as source)", w)
 		}
 	}
 	v.schema = v.schema && v.brief // the full list has the outputSchemas already
@@ -124,6 +142,9 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 			if v.schema {
 				tool, call = e.briefOut, e.fullCall
 			}
+		}
+		if v.core {
+			tool = coreTool(tool)
 		}
 		s.AddTool(tool, call)
 		listed[tool.Name] = e.rpc

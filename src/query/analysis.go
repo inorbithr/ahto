@@ -38,6 +38,7 @@ type Package struct {
 	Ecosystem, Name, Version string
 	Paths                    []string
 	Direct                   bool
+	Local                    bool // every manifest that pins it replaces it with a folder
 	Findings                 int64
 	Worst                    string // the worst severity of its findings; empty when none
 	KEV                      bool
@@ -99,7 +100,13 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		all = append(all, ds...)
 	}
 
-	if a.Findings, a.Exposure, err = r.e.MatchDependencies(ctx, all); err != nil {
+	pinned := make([]deps.Dependency, 0, len(all)) // a folder's code has no advisories
+	for _, d := range all {
+		if !d.Local {
+			pinned = append(pinned, d)
+		}
+	}
+	if a.Findings, a.Exposure, err = r.e.MatchDependencies(ctx, pinned); err != nil {
 		return nil, err
 	}
 	commits, err := r.MatchCommits(ctx, commit)
@@ -116,7 +123,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		k := key{d.Ecosystem, d.Name, d.Version}
 		p := rows[k]
 		if p == nil {
-			p = &Package{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version}
+			p = &Package{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version, Local: d.Local}
 			rows[k] = p
 			a.Packages = append(a.Packages, p)
 		}
@@ -124,6 +131,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 			p.Paths = append(p.Paths, d.Path)
 		}
 		p.Direct = p.Direct || d.Direct
+		p.Local = p.Local && d.Local
 	}
 	for _, f := range a.Findings {
 		p := rows[key{f.Ecosystem, f.Package, f.Version}]

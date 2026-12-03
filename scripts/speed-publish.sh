@@ -36,7 +36,9 @@ if [[ -n ${MAXLOAD:-} ]]; then
 		if (( $(date +%s) >= deadline )); then
 			say "load $(loadavg) is above $MAXLOAD; skipped, the last file stays"; exit 0
 		fi
-		sleep 60
+		# A signal that stops only this sleep (exit 143 under set -e) must not end the job: the
+		# next pass checks the load and the deadline again (atlas/rfc/0010, "Found (2026-12-03)").
+		sleep 60 || true
 	done
 fi
 

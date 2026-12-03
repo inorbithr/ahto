@@ -80,7 +80,7 @@ Removing an entry stops later sharing. It cannot take back what a peer already f
 
 ## The P2PService API
 
-`ahto.p2p.v1.P2PService` is read only and served on the gateway over REST, gRPC and MCP. Field
+`ahto.p2p.v1.P2PService` is served on the gateway over REST, gRPC and MCP. Its reads change nothing; its two writes, `CreateInvite` and `JoinNetwork`, run the same code as `ahto p2p invite` and `ahto p2p join`. It is admin only, so with identity off it answers on the loopback address alone. Field
 names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 
 | REST | What it returns |
@@ -91,6 +91,15 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
 | `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
 | `GET /v1/p2p/networks/{network}/members/{peer_id}/at?at=<time>` | whether the peer was a live member of the network at that time, as the membership log stood then: found, live, revoked, name and expiry. A later revoke does not show. It is how `ahto node stats verify` checks a stats document's key |
+| `POST /v1/p2p/networks` | `CreateNetwork`: body `{network, listen}`. Makes a Personal network (admitted by a list of peers, no CA) the way `ahto p2p init --save` does: writes this node's key for it and adds it to the saved settings. A name already in use is refused. Returns `network`, `peer_id`, `settings` (the file written) and `restart_required: true`. The MCP tool is `p2p_create_network` |
+| `POST /v1/p2p/networks/{network}/invites` | `CreateInvite`: body `{ttl_seconds, bootstrap}` (`ttl_seconds` 0 takes the default, 24 hours, 1 hour for a network with a psk, at most 168 hours). Returns `network`, `invite`, `fingerprint`, `expires` and `needs_psk`, true for a psk network (the joiner then sends back a grant key). The CA key is read from the node's own key file; REST takes no `--ca-key`. Send the fingerprint to the invitee apart from the invite |
+| `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
+
+| `POST /v1/p2p/networks/{network}/members` | `AdmitMember` (admin): body `{peer_id, name, invite_id, grant_key, grant_ttl_seconds}`. Signs the peer into the log with the CA key on this node, the same as `ahto p2p admit`. With a `grant_key` it also returns `grant`, the psk sealed to that node and bound to the admit entry (`grant_ttl_seconds` 0 takes 24 hours). The MCP tool is `p2p_admit_member` |
+| `POST /v1/p2p/networks/{network}/log:publish` | `PublishLog` (admin): body `{to}`, a list of multiaddresses; empty means the peers this node is connected to now. Returns `targets` (`peer_id`, `ok`, `error`), `log_entries`, `head` and `fingerprint`. The MCP tool is `p2p_publish_log` |
+| `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
+
+The invite and the grant key are secrets. The gateway's call log keeps neither the arguments nor the answer of `p2p_create_invite`, `p2p_join_network`, `p2p_admit_member` and `p2p_finish_join`, and the UI's Networks page (`#/networks`, `#/networks/<id>`) shows them once, with a copy button, and keeps them nowhere.
 
 `members` counts live members (admitted, not revoked, not expired), not log entries.
 `reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty

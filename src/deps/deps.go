@@ -30,6 +30,10 @@ type Dependency struct {
 	// Direct is true when the project names the package itself, not only through
 	// another package. A lockfile with no project file beside it says false.
 	Direct bool `json:"direct"`
+	// Local is true when the manifest replaces the package with a folder of the project
+	// (a go.mod replace to a path). It is listed and counted, but never matched against
+	// advisories or watched for updates: the version it names is not the code that builds.
+	Local bool `json:"local,omitempty"`
 	// Path is the manifest the dependency was read from.
 	Path string `json:"path"`
 }
@@ -69,6 +73,21 @@ func Kind(p string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Counts is how many direct and indirect dependencies the manifest at p names, as its
+// reader counts its lines. A go.mod require a replace points at a local folder counts too:
+// Parse keeps it, marked Local.
+func Counts(p string, data []byte, sib Sibling) (direct, indirect int, err error) {
+	ds, err := Parse(p, data, sib)
+	for _, d := range ds {
+		if d.Direct {
+			direct++
+		} else {
+			indirect++
+		}
+	}
+	return direct, indirect, err
 }
 
 // skipped are directories whose manifests are not the project's own: installed packages,
@@ -117,6 +136,7 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 			key := [2]string{d.Name, d.Version}
 			if i, ok := seen[key]; ok {
 				out[i].Direct = out[i].Direct || d.Direct
+				out[i].Local = out[i].Local && d.Local
 				continue
 			}
 			seen[key] = len(out)

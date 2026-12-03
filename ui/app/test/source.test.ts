@@ -268,7 +268,7 @@ test("search: kinds go as repeated enum names, hits parse by kind, nothing is ke
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   const r = await search("reverse", REPO, [SearchKind.SYMBOL, SearchKind.COMMIT, SearchKind.CODE]);
-  assert.equal(asked[0], `/api/v1/source/search?text=reverse&repo=${encodeURIComponent(REPO)}&kinds=SEARCH_KIND_SYMBOL&kinds=SEARCH_KIND_COMMIT&kinds=SEARCH_KIND_CODE&limit=8`);
+  assert.equal(asked[0], `/api/v1/source/search?text=reverse&repo=${encodeURIComponent(REPO)}&kinds=SEARCH_KIND_SYMBOL&kinds=SEARCH_KIND_COMMIT&kinds=SEARCH_KIND_CODE&limit=8&timeout=0.150s`);
   const [sym, com, code] = r.groups;
   assert.equal(sym!.kind, SearchKind.SYMBOL);
   assert.equal(sym!.hits[0]!.hit.case, "symbol");
@@ -282,7 +282,7 @@ test("search: kinds go as repeated enum names, hits parse by kind, nothing is ke
   assert.equal(asked.length, 2);
   // Every kind when none is named, the whole lake when no repository is.
   await search("x");
-  assert.equal(asked[2], "/api/v1/source/search?text=x&limit=8");
+  assert.equal(asked[2], "/api/v1/source/search?text=x&limit=8&timeout=0.150s");
 
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ code: "not_found", message: "no route matches the path" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;

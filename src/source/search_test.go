@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
@@ -54,6 +55,12 @@ func searchFixture(t *testing.T) string {
 // serveParsed serves w crawled, derived and parsed, as the server's sync leaves a lake.
 func serveParsed(t *testing.T, w string) *fixtureServer {
 	t.Helper()
+	return serveSettings(t, w, parsedLake(t, w))
+}
+
+// parsedLake is the settings of a lake crawled from w and parsed, with no server on it.
+func parsedLake(t *testing.T, w string) lake.Settings {
+	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -66,7 +73,7 @@ func serveParsed(t *testing.T, w string) *fixtureServer {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return serveSettings(t, w, s)
+	return s
 }
 
 // hitNames is each hit of a group as one short string.
@@ -280,6 +287,21 @@ func TestSearch(t *testing.T) {
 		}
 	})
 
+	t.Run("over the maximum is the maximum", func(t *testing.T) {
+		if got, err := budgetArg(durationpb.New(time.Minute)); err != nil || got != grepMaxBudget {
+			t.Errorf("budgetArg(1m) = %v %v, want %v", got, err, grepMaxBudget)
+		}
+		if got, err := budgetArg(nil); err != nil || got != grepBudget {
+			t.Errorf("budgetArg(nil) = %v %v, want %v", got, err, grepBudget)
+		}
+		r := search(url.Values{"text": {"conn"}, "limit": {"1000"}})
+		for _, g := range r.GetGroups() {
+			if len(g.GetHits()) > searchMaxLimit {
+				t.Errorf("%v: %d hits, want at most %d", g.GetKind(), len(g.GetHits()), searchMaxLimit)
+			}
+		}
+	})
+
 	t.Run("the code index needs no budget", func(t *testing.T) {
 		// Once the head's code index is built, the same budget answers whole from memory.
 		st, release, err := f.srv.acquire(t.Context())
@@ -300,9 +322,9 @@ func TestSearch(t *testing.T) {
 
 	t.Run("refused", func(t *testing.T) {
 		for q, code := range map[string]int{
-			"text=a&timeout=11s":                   http.StatusBadRequest,
+			"text=a&timeout=11s":                   http.StatusOK, // taken as 10 s
 			"text=a&timeout=0s":                    http.StatusBadRequest,
-			"text=a&limit=101":                     http.StatusBadRequest,
+			"text=a&limit=101":                     http.StatusOK, // taken as 100
 			"text=a&limit=-1":                      http.StatusBadRequest,
 			"text=a&kinds=SEARCH_KIND_UNSPECIFIED": http.StatusBadRequest,
 			"text=a&repo=nothing-here":             http.StatusNotFound,

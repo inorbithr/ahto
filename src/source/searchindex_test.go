@@ -260,12 +260,20 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 // search_memory, the cache drops one, and the next search that needs it logs one line naming
 // the bound (#482). A rebuild of an index replaced by a new commit logs nothing.
 func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
-	f := serveParsed(t, searchFixture(t))
 	buf := &testwait.Buffer{}
-	f.srv.logger = zerolog.New(buf)
-	f.srv.codeIndexes = newWholeLRU(codeIndexEntries, 1000)
+	// No Start: Start warms the indexes from its own goroutine, which reads the logger and
+	// the cache while this test sets them (#504). refresh opens the lake without warming.
+	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.New(buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.codeIndexes = newWholeLRU(codeIndexEntries, 1000)
 	ctx := t.Context()
-	st, release, err := f.srv.acquire(ctx)
+	if err := srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := srv.acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +283,7 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 	}
 	get := func(key, slot string, n int) {
 		t.Helper()
-		if _, err := f.srv.index(ctx, st, key, slot, slot, true, build(n)); err != nil {
+		if _, err := srv.index(ctx, st, key, slot, slot, true, build(n)); err != nil {
 			t.Fatal(err)
 		}
 	}

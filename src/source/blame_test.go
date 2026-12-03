@@ -87,8 +87,14 @@ func TestBlameMatchGit(t *testing.T) {
 					t.Errorf("blame %s at %s: author %v", p, c, a)
 				}
 			}
-			if !maps.Equal(gotBy, wantBy) || total != len(want) || len(sum.GetHunks()) > 0 || len(sum.GetCommits()) > 0 {
-				t.Errorf("blame %s at %s authors_only: %v (%d hunks), want %v", p, c, gotBy, len(sum.GetHunks()), wantBy)
+			if !maps.Equal(gotBy, wantBy) || total != len(want) || len(sum.GetHunks()) > 0 || len(sum.GetCommits()) > 0 || int(sum.GetAuthorsTotal()) != len(wantBy) {
+				t.Errorf("blame %s at %s authors_only: %v (%d hunks, %d in all), want %v", p, c, gotBy, len(sum.GetHunks()), sum.GetAuthorsTotal(), wantBy)
+			}
+			// A limit keeps the authors with the most lines and still counts them all.
+			var top sourcev1.GetBlameResponse
+			f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {c}, "path": {p}, "authors_only": {"true"}, "limit": {"1"}}, &top)
+			if len(top.GetAuthors()) != 1 || top.GetAuthors()[0].GetLines() != sum.GetAuthors()[0].GetLines() || int(top.GetAuthorsTotal()) != len(wantBy) {
+				t.Errorf("blame %s at %s authors_only limit 1: %v (%d in all), want the first of %v", p, c, top.GetAuthors(), top.GetAuthorsTotal(), sum.GetAuthors())
 			}
 			// A range is the same lines, cut at both ends, with only the commits it names.
 			if len(want) >= 3 {
@@ -135,6 +141,24 @@ func TestBlameMatchGit(t *testing.T) {
 		resp, body := f.get(t, "/v1/source/blame?repo="+url.QueryEscape(repo)+"&"+route)
 		if resp.StatusCode != code || resp.Header.Get("Cache-Control") == immutable || strings.Contains(string(body), f.s.Dir) {
 			t.Errorf("blame %s: %d %q %s, want %d", route, resp.StatusCode, resp.Header.Get("Cache-Control"), body, code)
+		}
+	}
+}
+
+// An authors_only blame of a file with more authors than the MCP default answers every
+// author for limit 0, as gRPC and REST say, and the first limit of them otherwise;
+// authors_total counts them all either way.
+func TestBlameAuthorsLimit(t *testing.T) {
+	b := &sourcev1.GetBlameResponse{TotalLines: 78}
+	for i := range 12 {
+		c := fmt.Sprintf("c%02d", i)
+		b.Commits = append(b.Commits, &sourcev1.BlameCommit{Commit: c, Author: fmt.Sprintf("a%02d", i), Email: c + "@x"})
+		b.Hunks = append(b.Hunks, &sourcev1.BlameHunk{Commit: c, Line: int32(i*10 + 1), Lines: int32(12 - i)})
+	}
+	for limit, want := range map[int]int{0: 12, 3: 3, 50: 12} {
+		got := blameAuthors(b, limit)
+		if len(got.GetAuthors()) != want || got.GetAuthorsTotal() != 12 || got.GetAuthors()[0].GetLines() != 12 {
+			t.Errorf("limit %d: %d authors of %d, first %v, want %d of 12", limit, len(got.GetAuthors()), got.GetAuthorsTotal(), got.GetAuthors()[0], want)
 		}
 	}
 }
