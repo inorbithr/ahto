@@ -822,13 +822,16 @@ by `mise run sandbox:image`, one root test binary built as an ordinary user and 
   connection to the model route closing after the run. The guest ran the real `claude` binary of the
   image; its model API was a local fake over TLS (a made-up key, the peer trusting the fake's
   certificate), which answered a Bash tool call and then a final text. No real key or token was used.
-- What the two-gateway setup needs, what it needs: both nodes are
-  authority members, the CA node runs `ahto p2p ca init` after `authority.member` is set so the founding
-  log (the "genesis" file) exists, and the first run needs the group to elect a leader. With both nodes
-  as voters from the start, no leader appeared in two minutes and sign-in failed with "the network has
-  no genesis yet" (the founding log is committed only by a leader; the cause of the missing election
-  was not traced). It worked with `authority.voters` naming the founding node alone
-  on both nodes (the second node bootstraps as a non-voter and the group adds it from the certificate).
+- What the two-gateway setup needs: both nodes are authority members, the CA node runs
+  `ahto p2p ca init` after `authority.member` is set so the founding log (the "genesis" file) exists,
+  and the first run needs the group to elect a leader. With both nodes as voters from the start, no
+  leader appeared in two minutes and sign-in failed with "the network has no genesis yet". It worked
+  with `authority.voters` naming the founding node alone on both nodes (the second node bootstraps as
+  a non-voter and the group adds it from the certificate). This was not traced. An independent
+  loopback test with two voters (the authority test helper `clusterOf(2,2,real)`) elected a leader in
+  about 2 s, so the likely cause is mismatched `network.peers` or bootstrap pins, or differing voters
+  lists, between the two nodes (`src/p2p/gater.go:109-127`, `src/p2p/authority/transport.go:49-61`).
+  A retry with two voters is a follow-up.
   The sandbox host also refuses a `--dir` whose parent is writable by others or not root's, so a
   folder under `/var/tmp` does not do; one under `/var/lib` did.
 - Still open: a real `claude` run with a real model that calls a tool. It needs an API key or a token,
