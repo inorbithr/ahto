@@ -284,7 +284,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		return nil, err
 	}
 	out.files, out.bytes = fs.Files, fs.Bytes
-	last, _, err := r.History(ctx, head, "", "", 1, query.Range{})
+	last, _, err := r.History(ctx, head, "", "", 1, query.Range{}, false)
 	if err != nil {
 		return nil, err
 	}
