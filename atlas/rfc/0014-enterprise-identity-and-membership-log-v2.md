@@ -3609,3 +3609,24 @@ submit end to end on a node with no CA key).
 Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
 entry, so a busy network may need a retry; the draft is not checked by the CA machine
 beyond kind and key, since it cannot see the log (it signs what the gateway shows).
+
+## Non-voters hold no lease (issue 495, 2026-12-03)
+
+Asked: a node in the authority log but not in `authority.voters` answered remote calls with
+"the network authority is not reachable; remote calls wait for its lease". The authority was
+reachable. Seen on 2026-12-03 when a second host was admitted as a member of a network
+founded with one voter.
+
+Found: `lease.go` `renew` asks only a leader that is a voter, `handle` resets any stream from a
+non-voter, and `leaseHolds` needs the node itself named in the certificate (or boot voters). So
+a non-voter never leases, by design; only the error text was wrong.
+
+Decided: non-voters stay lease-less (a lease is the voters' signed answer; widening it would
+change the revocation bounds above). Their remote calls get their own error,
+FailedPrecondition, naming `authority.voters`. A voter without a lease keeps the Unavailable
+text. Loopback is unchanged.
+
+Built: `Lease.Voter()` (the same `Layer.voter` check the lease protocol uses), added to
+`identity.Lease`; `Authorize` returns `errNotVoter` before `errLease`. Test:
+`TestAuthorizeNonVoter` (failed before). `docs/identity.md` states the rule.
+Not done: letting a non-voter member hold a read lease; no demand yet.
