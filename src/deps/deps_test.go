@@ -292,7 +292,7 @@ func ExampleNormalName() {
 }
 
 // Counts counts a go.mod's requires as the file lists them, those a replace points at a
-// local folder too, which Parse leaves out.
+// local folder too.
 func TestCounts(t *testing.T) {
 	mod := []byte(`module example.com/m
 
@@ -314,10 +314,6 @@ replace example.com/gone => ../../gone
 	direct, indirect, err := Counts("go.mod", mod, nil)
 	if err != nil || direct != 3 || indirect != 2 {
 		t.Errorf("go.mod: %d direct, %d indirect, %v", direct, indirect, err)
-	}
-	ds, _ := Parse("go.mod", mod, nil)
-	if len(ds) != 3 {
-		t.Errorf("Parse kept %d, want the 3 not replaced by a folder", len(ds))
 	}
 	lock := []byte(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"2.0.0"}}}`)
 	pkg := []byte(`{"dependencies":{"a":"1"}}`)

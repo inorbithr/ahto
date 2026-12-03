@@ -77,6 +77,7 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 	e.headMu.Lock()
 	defer e.headMu.Unlock()
 	var rows [][]any
+	var asked []string
 	for _, arg := range args {
 		if _, ok := e.m.Repos[arg]; ok || e.argFilled[arg] {
 			continue
@@ -85,19 +86,21 @@ func (e *Engine) repoArgs(ctx context.Context, args ...string) error {
 		if err != nil {
 			return err
 		}
-		if e.argFilled == nil {
-			e.argFilled = map[string]bool{}
-		}
-		e.argFilled[arg] = true
+		asked = append(asked, arg)
 		if id != "" {
 			rows = append(rows, []any{arg, id})
 		}
 	}
-	if len(rows) == 0 {
-		return nil
+	if len(rows) > 0 {
+		if _, err := e.db.AppendRows(context.WithoutCancel(ctx), "", "repo_arg", rows); err != nil {
+			return fmt.Errorf("query: repo_arg: %w", err)
+		}
 	}
-	if _, err := e.db.AppendRows(context.WithoutCancel(ctx), "", "repo_arg", rows); err != nil {
-		return fmt.Errorf("query: repo_arg: %w", err)
+	if e.argFilled == nil {
+		e.argFilled = map[string]bool{}
+	}
+	for _, arg := range asked {
+		e.argFilled[arg] = true
 	}
 	return nil
 }
