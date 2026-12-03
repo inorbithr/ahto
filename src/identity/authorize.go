@@ -74,6 +74,9 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		}
 		return "", nil
 	}
+	if own && m.Name() == "RekeyCA" && s.rekeyByKey(rekeyRequest(req)) {
+		return "", nil // a guardian's own key proves the step, no session (RFC 0014)
+	}
 	var cur *session
 	stale := false
 	if c != nil && c.HasSession {
@@ -164,10 +167,11 @@ func (s *Service) Recheck(ctx context.Context) error {
 }
 
 // adminRead is the fixed list of identity reads only an admin may call: they show other
-// people's invites and actions, and the guardians who can recover the network.
+// people's invites and actions, and the guardians who can recover the network. RekeyCA is here too; a guardian's own signed
+// step skips this check (rekeyByKey), an admin session does the rest.
 func adminRead(name protoreflect.Name) bool {
 	switch name {
-	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians":
+	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians", "RekeyCA", "CheckpointLog":
 		return true
 	}
 	return false
@@ -251,4 +255,18 @@ func pin(req proto.Message, name protoreflect.Name, v string) {
 func (s *Service) refused(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
 	s.note("call.denied", person, hex.EncodeToString(cred), string(m.FullName()), err)
 	return err
+}
+
+// rekeyRequest is req as the generated type: the gateway hands Authorize a dynamic message.
+func rekeyRequest(req proto.Message) *identityv1.RekeyCARequest {
+	if r, ok := req.(*identityv1.RekeyCARequest); ok {
+		return r
+	}
+	var r identityv1.RekeyCARequest
+	if req != nil {
+		if b, err := proto.Marshal(req); err == nil {
+			_ = proto.Unmarshal(b, &r)
+		}
+	}
+	return &r
 }

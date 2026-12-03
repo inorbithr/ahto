@@ -204,14 +204,17 @@ type IdentityServiceClient interface {
 	// id.
 	CancelQuorumRequest(ctx context.Context, in *CancelQuorumRequestRequest, opts ...grpc.CallOption) (*CancelQuorumRequestResponse, error)
 	// Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
-	// rekey"). Admins only. With new_ca set, opens the one rekey request for that tagged
-	// public key, after writing the minimum reader version 4 entry the rekey kinds need;
-	// the guardians then sign it through SignQuorumRequest. With proof set, answers the
-	// unsigned entry (draft) or commits the signed one (signed) by which the new key shows
-	// it holds its private half; with delegate set, the same for the entry that makes an
-	// admin key a delegate of the new CA, which only the new CA key can sign. Signing
-	// happens offline (`ahto p2p ca rekey`), so the new key never sits on a gateway. With
-	// nothing set, answers the open request and the rotation in force.
+	// rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+	// signer, an admin opens the one rekey request for that tagged public key, after writing
+	// the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+	// signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+	// with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+	// checks the guardian's signature against the set in force, so no session is needed. With proof set,
+	// answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+	// key shows it holds its private half; with delegate set, the same for the entry that
+	// makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+	// happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+	// answers the open request and the rotation in force.
 	RekeyCA(ctx context.Context, in *RekeyCARequest, opts ...grpc.CallOption) (*RekeyCAResponse, error)
 	// Lists audit events, newest first: who did what, with which outcome, never the
 	// request's content. Filter by action, person and time range (since, until). Admins
@@ -690,14 +693,17 @@ type IdentityServiceServer interface {
 	// id.
 	CancelQuorumRequest(context.Context, *CancelQuorumRequestRequest) (*CancelQuorumRequestResponse, error)
 	// Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
-	// rekey"). Admins only. With new_ca set, opens the one rekey request for that tagged
-	// public key, after writing the minimum reader version 4 entry the rekey kinds need;
-	// the guardians then sign it through SignQuorumRequest. With proof set, answers the
-	// unsigned entry (draft) or commits the signed one (signed) by which the new key shows
-	// it holds its private half; with delegate set, the same for the entry that makes an
-	// admin key a delegate of the new CA, which only the new CA key can sign. Signing
-	// happens offline (`ahto p2p ca rekey`), so the new key never sits on a gateway. With
-	// nothing set, answers the open request and the rotation in force.
+	// rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+	// signer, an admin opens the one rekey request for that tagged public key, after writing
+	// the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+	// signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+	// with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+	// checks the guardian's signature against the set in force, so no session is needed. With proof set,
+	// answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+	// key shows it holds its private half; with delegate set, the same for the entry that
+	// makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+	// happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+	// answers the open request and the rotation in force.
 	RekeyCA(context.Context, *RekeyCARequest) (*RekeyCAResponse, error)
 	// Lists audit events, newest first: who did what, with which outcome, never the
 	// request's content. Filter by action, person and time range (since, until). Admins

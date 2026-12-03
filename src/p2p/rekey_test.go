@@ -389,3 +389,28 @@ func TestRekeyUnknownCriticalNoHalt(t *testing.T) {
 		t.Fatalf("replay after the refused entries: %v", err)
 	}
 }
+
+// A rekey's payload reads back as it was written, with the rekey's own tag, so a guardian who
+// signs a payload is signing the kind it shows, and the guardian-set tag is no rekey.
+func TestRekeyPayloadRoundTrip(t *testing.T) {
+	_, next, _ := ed25519.GenerateKey(rand.Reader)
+	key, _ := KeyV2(next)
+	q := Quorum{Kind: KindRekey, ID: sha256.Sum256([]byte("id")), Expires: 1_800_000_000, Keys: key}
+	b := q.Payload("acme")
+	got, network, err := ParseQuorum(b)
+	if err != nil || network != "acme" || got.Kind != KindRekey || got.ID != q.ID || got.Expires != q.Expires || !bytes.Equal(got.Keys, key) {
+		t.Fatalf("round trip: %+v %q %v", got, network, err)
+	}
+	if !bytes.HasPrefix(b, []byte(tagRekey)) || bytes.HasPrefix(b, []byte(tagGuardians)) {
+		t.Fatalf("a rekey payload starts %q", b[:len(tagRekey)])
+	}
+	// The same bytes under the guardian-set tag are not a rekey: a guardian signature for
+	// one kind cannot stand for the other.
+	forged := append([]byte(tagGuardians), b[len(tagRekey):]...)
+	if g, _, err := ParseQuorum(forged); err == nil && g.Kind == KindRekey {
+		t.Fatalf("a guardian-set tag parsed as a rekey: %+v", g)
+	}
+	if _, _, err := ParseQuorum(append(b, 0)); err == nil {
+		t.Fatal("trailing bytes parsed")
+	}
+}

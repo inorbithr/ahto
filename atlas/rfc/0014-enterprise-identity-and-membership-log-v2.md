@@ -3559,12 +3559,16 @@ Second half (RPC, CLI, session void), same issue:
   `SignQuorumRequest`, `CancelQuorumRequest`) and the offline-signing path that the
   checkpoint already had. `SignCheckpoint` and `CommitCheckpoint` became `SignOffline` and
   `Group.CommitSigned`, for the kinds in `OfflineKinds` (checkpoint, delegate, rekey proof);
-  `CheckpointUnsigned` became `Unsigned`. The CLI `describeQuorum` and the service `request()`
-  had the kinds hard-coded and now handle `KindRekey`.
+  `CheckpointUnsigned` is folded into `Unsigned(signer, draft)`, which builds the body of any
+  offline kind. The CLI `describeQuorum` takes the kind names from one table in `p2p`
+  (`QuorumKindName`, over `quorumKinds`), with one block for the rekey's own detail, and the
+  service `apiKinds` is a table too.
 - `Snapshot.Rotation()` returns the CA in force, the entry index and time of the rekey, the
   minimum reader and the fence. `Quorum.CheckKeys` is the one key check; `SignQuorum` calls it.
-- The rekey opens only after `minReader` is 4. The CLI writes the `KindMinReader` entry
-  itself when it is lower and says so.
+- The rekey opens only after `minReader` is 4. The service's `openRekey` (`src/identity`)
+  writes the `KindMinReader` entry itself when it is lower, on an admin's open; the CLI does
+  not write it. A guardian cannot write that kind, so a guardian's open needs an admin's first
+  open (or a `KindMinReader` write) to have come first, at upgrade time.
 - Session void: `Service.session()` refuses any session created at or before the rekey
   entry's time (unix seconds), as Unauthenticated. The CLI waits one second after the rekey
   completes so a new sign-in is later than the entry. Admin identity grants survive a rekey,
@@ -3574,14 +3578,36 @@ Second half (RPC, CLI, session void), same issue:
   and listed by the CLI.
 - Bug found while building: `Quorum.Payload` tagged a rekey payload with the guardians tag,
   so `ParseQuorum` refused it ("not a quorum payload: label"). It now uses the rekey tag.
-- Limit, by design of the gateway: a guardian-authored rekey open is accepted by the log
-  (`TestRekeyGuardianAuthored`) but cannot be sent through the gateway, which holds admin
-  keys only. A guardian signs a request an admin opened, which is the path built.
+- Guardian open path (hold 1 of the review, 2026-12-03). The gateway checks the guardians'
+  own proofs, not an admin session, for `RekeyCA` with `signer` and `signature` set
+  (`rekeyByKey`, a sessionless predicate in `Authorize` that reads the log). A guardian drafts
+  (`signer` set), signs offline with its own key and submits the signed entry; the new key
+  proves itself the same way. `Group.CommitSigned` takes only the listed kinds
+  (`OfflineKinds`: checkpoint, delegate, rekey proof, rekey, quorum sign). The admin open and
+  the delegation stay admin-session only. `RekeyCA` and `CheckpointLog` are in `adminRead`, so a
+  non-admin session is refused for draft and status. Over HTTP the gateway hands `Authorize` a
+  dynamic message, so `rekeyRequest` converts it before reading. An admin cannot cancel a
+  guardian-opened rekey (`TestRekeyByGuardians`); a guardian may replace another's open.
+  The CLI: `ahto p2p ca rekey --guardian-key FILE --new-key FILE` opens, `--guardian-key FILE`
+  alone signs, `--new-key FILE --prove` proves, all with no admin session.
+- Members the leaked CA admitted before the rekey stay in the log: the rekey fences the old
+  CA's later entries and delegations, not the earlier members. The existing revoke removes
+  them, one by one.
+- Tests added for the holds: `TestRekeyByGuardians`, `TestRekeyAdminGate`,
+  `TestAuthorizeOldSessionAfterRekey` (`src/identity`; it fails with the `session()` call in
+  `Authorize` reverted: the old session is accepted), `TestRekeyPayloadRoundTrip`
+  (`src/p2p`; fails with the guardians tag) and the guardian flow at the end of `TestRekeyCLI`.
 - Tests: `TestRekeyRotation` (`src/p2p`), `TestRekeyCA`, `TestRekeyCancel`,
   `TestRekeyRedelegate`, `TestRekeyVoidsSessions` (`src/identity`; the last fails without the
   `session()` check: got nil, want Unauthenticated) and `TestRekeyCLI` (`cli`: flag errors,
   status, open, guardian list and sign, `--prove`, rotation, `--redelegate`, wrong key).
-- Live run: a 3 of 4 guardian set, rekey opened by an admin (0 of 3), signed by three
+- Live run, guardian path (2026-12-03, loopback port 18326, isolated dirs, never the shared
+  gateway): 3 of 4 guardians; an admin's first open wrote minimum reader 4; guardian one then
+  opened its own rekey (replacing it) with `--guardian-key`; an admin's cancel was refused
+  ("a guardian opened this rekey; only the guardians' set ends it"); guardians one, two and
+  three signed (3 of 3); the new key's `--prove` changed the CA (rekeyed at entry 18). No
+  admin session was used after the first open. Open files under the user data directory: 0.
+- Live run, admin path: a 3 of 4 guardian set, rekey opened by an admin (0 of 3), signed by three
   guardians, `--prove` printed "ca in force ... (rekeyed at entry 17)"; the old session
   went from 200 to 401 "sign in first"; the old admin key was refused a write; after
   `--redelegate` a new admin session and write worked. Open files under the user data
@@ -3589,7 +3615,7 @@ Second half (RPC, CLI, session void), same issue:
 
 Follow-ups:
 
-- Guardian-authored open through a gateway, and a multi-node cluster run.
+- A multi-node cluster run.
 - The python, rust and ts SDK packages (BSR regeneration).
 
 Sources: this section, `src/p2p/snapshot.go` and `quorum.go` on origin/main 58c91b0c (read
@@ -3613,7 +3639,7 @@ Decided and built:
   `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
   and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
   set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
-- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.Unsigned`
   returns the body for the log's own state, with the CA from the genesis as signer.
   `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
   checkpoint made for that key, so the offline tool signs nothing else.

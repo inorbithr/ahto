@@ -112,7 +112,7 @@ func (g *Group) Checkpoint(key crypto.Signer, timeout time.Duration) error {
 }
 
 // CommitSigned commits raw, an entry a key kept off this node signed on another machine from
-// LogV2.Unsigned or CheckpointUnsigned (p2p.SignOffline), through the group, on the leader:
+// LogV2.Unsigned (p2p.SignOffline), through the group, on the leader:
 // the key never reaches this node. It takes only the kinds the caller lists, a checkpoint
 // for the checkpoint command, a delegation or a rekey proof for the rekey command; any other
 // kind is refused. p2p.ErrFork or p2p.ErrGap means another entry took its index and a new

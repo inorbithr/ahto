@@ -1156,24 +1156,21 @@ func (l *LogV2) checkpointDraft() (Draft, Checkpoint) {
 	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
 }
 
-// CheckpointUnsigned is CheckpointDraft's entry as bytes ready to sign, with its index, the
-// previous entry's hash, its time and the CA's key as the signer, so the CA's key can sign
-// it on another machine (SignOffline) and the group take the result (Group.CommitSigned).
-// It needs the log's genesis, which names the CA key. The entry is stale once another one lands first.
-func (l *LogV2) CheckpointUnsigned() ([]byte, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	d, _ := l.checkpointDraft()
-	return l.unsigned(l.st.ca, d)
-}
-
 // Unsigned is d as an entry at the log's next index, as bytes ready to sign by signer, a
-// tagged key: the same offline step as CheckpointUnsigned for the other entries a key that
-// is kept off the gateway writes (SignOffline takes a checkpoint, a delegation and a rekey
-// proof). It is stale once another entry lands first.
+// tagged key, so a key kept off the gateway can sign it on another machine (SignOffline) and
+// the group take the result (Group.CommitSigned). A KindCheckpoint draft with no fields
+// becomes CheckpointDraft's entry, for the state now, and a nil signer for it is the CA's
+// key. It is stale once another entry lands first. It needs the log's genesis, which names
+// the CA key.
 func (l *LogV2) Unsigned(signer []byte, d Draft) ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if d.Kind == KindCheckpoint && len(d.F) == 0 {
+		d, _ = l.checkpointDraft()
+		if signer == nil {
+			signer = l.st.ca
+		}
+	}
 	return l.unsigned(signer, d)
 }
 
@@ -1189,11 +1186,12 @@ func (l *LogV2) unsigned(signer []byte, d Draft) ([]byte, error) {
 	return l.dom.body(signer, uint64(l.ents.len()), l.head, d)
 }
 
-// OfflineKinds are the entry kinds SignOffline signs: the three a key kept off the gateway
-// writes.
-var OfflineKinds = []byte{KindCheckpoint, KindDelegate, KindRekeyProof}
+// OfflineKinds are the entry kinds SignOffline signs: the ones a key kept off the gateway
+// writes. The CA signs a checkpoint, the new CA a delegation and a rekey proof, and a
+// guardian opens a rekey and adds its signature to it.
+var OfflineKinds = []byte{KindCheckpoint, KindDelegate, KindRekeyProof, KindRekey, KindQuorumSign}
 
-// SignOffline signs body, an Unsigned or CheckpointUnsigned answer, with key, for the log of
+// SignOffline signs body, an Unsigned answer, with key, for the log of
 // network, and answers the entry. It signs nothing but an entry of an OfflineKinds kind
 // made for key as the signer.
 func SignOffline(network string, key crypto.Signer, body []byte) ([]byte, error) {
@@ -1202,7 +1200,7 @@ func SignOffline(network string, key crypto.Signer, body []byte) ([]byte, error)
 		return nil, err
 	}
 	if len(body) <= hdrLen || body[0] != 2 || !slices.Contains(OfflineKinds, body[1]) || !bytes.HasSuffix(body, signer) {
-		return nil, fmt.Errorf("%w: not a checkpoint, delegation or rekey proof draft for this key", ErrBadEntry)
+		return nil, fmt.Errorf("%w: not a draft of a kind kept off the gateway, for this key", ErrBadEntry)
 	}
 	sig, err := sign(key, signer[0], newDomainV2(network).digest(body))
 	if err != nil {

@@ -275,14 +275,17 @@ service IdentityService {
     };
   }
   // Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
-  // rekey"). Admins only. With new_ca set, opens the one rekey request for that tagged
-  // public key, after writing the minimum reader version 4 entry the rekey kinds need;
-  // the guardians then sign it through SignQuorumRequest. With proof set, answers the
-  // unsigned entry (draft) or commits the signed one (signed) by which the new key shows
-  // it holds its private half; with delegate set, the same for the entry that makes an
-  // admin key a delegate of the new CA, which only the new CA key can sign. Signing
-  // happens offline (`ahto p2p ca rekey`), so the new key never sits on a gateway. With
-  // nothing set, answers the open request and the rotation in force.
+  // rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+  // signer, an admin opens the one rekey request for that tagged public key, after writing
+  // the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+  // signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+  // with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+  // checks the guardian's signature against the set in force, so no session is needed. With proof set,
+  // answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+  // key shows it holds its private half; with delegate set, the same for the entry that
+  // makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+  // happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+  // answers the open request and the rotation in force.
   rpc RekeyCA(RekeyCARequest) returns (RekeyCAResponse) {
     option (google.api.http) = {
       post: "/v1/identity/ca/rekey"
@@ -1096,8 +1099,8 @@ message CheckpointLogResponse {
   bytes draft = 2;
 }
 
-// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate and
-// signed; none asks for the status.
+// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate,
+// signature and signed; none asks for the status. signer says whose key a draft is for.
 message RekeyCARequest {
   // The new CA's tagged public key: opens the rekey request.
   bytes new_ca = 1;
@@ -1109,9 +1112,17 @@ message RekeyCARequest {
   bytes delegate = 3;
   // Answer the unsigned entry that proof or delegate names instead of appending anything.
   bool draft = 4;
-  // A proof or delegation entry the new CA signed offline from a draft; the node commits
-  // it.
+  // A proof, delegation, rekey or guardian signature entry that its key signed offline from
+  // a draft; the node commits it.
   bytes signed = 5;
+  // The tagged public key that signs the entry offline: a guardian of the set in force, or
+  // the open rekey's new CA key. With draft set and new_ca it answers the unsigned entry
+  // that opens the rekey, with signature the unsigned entry that adds that guardian's
+  // signature to the open rekey, with proof the new key's proof, and alone the open rekey's
+  // status. The signed entry is the proof of who it is, so such a call needs no session.
+  bytes signer = 6;
+  // The guardian's signature over the open rekey request's payload, made with `signer`.
+  bytes signature = 7;
 }
 
 // RekeyCAResponse is the output of RekeyCA.

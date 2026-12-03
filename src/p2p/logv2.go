@@ -407,12 +407,15 @@ type Draft struct {
 	F       [][]byte
 }
 
+// TagEd25519 is a raw Ed25519 public key with its type tag, the form the log keeps it in.
+func TagEd25519(pub []byte) []byte { return append([]byte{KeyEd25519}, pub...) }
+
 // KeyV2 is a signer's public key with its type tag: 1 for ed25519, 2 for ECDSA on P-256, 3
 // for ML-DSA-65.
 func KeyV2(k crypto.Signer) ([]byte, error) {
 	switch pub := k.Public().(type) {
 	case ed25519.PublicKey:
-		return append([]byte{KeyEd25519}, pub...), nil
+		return TagEd25519(pub), nil
 	case *ecdsa.PublicKey:
 		if pub.Curve == elliptic.P256() {
 			b, err := pub.Bytes()

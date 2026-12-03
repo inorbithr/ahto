@@ -5075,8 +5075,8 @@ func (x *CheckpointLogResponse) GetDraft() []byte {
 	return nil
 }
 
-// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate and
-// signed; none asks for the status.
+// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate,
+// signature and signed; none asks for the status. signer says whose key a draft is for.
 type RekeyCARequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The new CA's tagged public key: opens the rekey request.
@@ -5089,9 +5089,17 @@ type RekeyCARequest struct {
 	Delegate []byte `protobuf:"bytes,3,opt,name=delegate,proto3" json:"delegate,omitempty"`
 	// Answer the unsigned entry that proof or delegate names instead of appending anything.
 	Draft bool `protobuf:"varint,4,opt,name=draft,proto3" json:"draft,omitempty"`
-	// A proof or delegation entry the new CA signed offline from a draft; the node commits
-	// it.
-	Signed        []byte `protobuf:"bytes,5,opt,name=signed,proto3" json:"signed,omitempty"`
+	// A proof, delegation, rekey or guardian signature entry that its key signed offline from
+	// a draft; the node commits it.
+	Signed []byte `protobuf:"bytes,5,opt,name=signed,proto3" json:"signed,omitempty"`
+	// The tagged public key that signs the entry offline: a guardian of the set in force, or
+	// the open rekey's new CA key. With draft set and new_ca it answers the unsigned entry
+	// that opens the rekey, with signature the unsigned entry that adds that guardian's
+	// signature to the open rekey, with proof the new key's proof, and alone the open rekey's
+	// status. The signed entry is the proof of who it is, so such a call needs no session.
+	Signer []byte `protobuf:"bytes,6,opt,name=signer,proto3" json:"signer,omitempty"`
+	// The guardian's signature over the open rekey request's payload, made with `signer`.
+	Signature     []byte `protobuf:"bytes,7,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5157,6 +5165,20 @@ func (x *RekeyCARequest) GetDraft() bool {
 func (x *RekeyCARequest) GetSigned() []byte {
 	if x != nil {
 		return x.Signed
+	}
+	return nil
+}
+
+func (x *RekeyCARequest) GetSigner() []byte {
+	if x != nil {
+		return x.Signer
+	}
+	return nil
+}
+
+func (x *RekeyCARequest) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
 	}
 	return nil
 }
@@ -6259,13 +6281,15 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x06signed\x18\x02 \x01(\fR\x06signed\"G\n" +
 	"\x15CheckpointLogResponse\x12\x18\n" +
 	"\aentries\x18\x01 \x01(\x04R\aentries\x12\x14\n" +
-	"\x05draft\x18\x02 \x01(\fR\x05draft\"\x87\x01\n" +
+	"\x05draft\x18\x02 \x01(\fR\x05draft\"\xbd\x01\n" +
 	"\x0eRekeyCARequest\x12\x15\n" +
 	"\x06new_ca\x18\x01 \x01(\fR\x05newCa\x12\x14\n" +
 	"\x05proof\x18\x02 \x01(\fR\x05proof\x12\x1a\n" +
 	"\bdelegate\x18\x03 \x01(\fR\bdelegate\x12\x14\n" +
 	"\x05draft\x18\x04 \x01(\bR\x05draft\x12\x16\n" +
-	"\x06signed\x18\x05 \x01(\fR\x06signed\"\xeb\x01\n" +
+	"\x06signed\x18\x05 \x01(\fR\x06signed\x12\x16\n" +
+	"\x06signer\x18\x06 \x01(\fR\x06signer\x12\x1c\n" +
+	"\tsignature\x18\a \x01(\fR\tsignature\"\xeb\x01\n" +
 	"\x0fRekeyCAResponse\x129\n" +
 	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\x12\x14\n" +
 	"\x05draft\x18\x02 \x01(\fR\x05draft\x12\x18\n" +

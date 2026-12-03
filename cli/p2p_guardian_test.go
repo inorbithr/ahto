@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
@@ -347,8 +348,7 @@ func TestRekeyCLI(t *testing.T) {
 		if strings.Contains(out, "rekey request") || !strings.Contains(out, "rekeyed at entry") || !strings.Contains(out, "ended admin key") {
 			t.Fatalf("prove:\n%s", out)
 		}
-		key, _, _ := p2p.LoadKey(keyFile, false)
-		want, _ := taggedPublic(key)
+		_, want, _ := loadSigner(keyFile, false)
 		if got := m.log.Snapshot().Rotation(); !bytes.Equal(got.CA, want) || got.At == 0 {
 			t.Fatalf("rotation %+v, want CA %x", got, want)
 		}
@@ -360,6 +360,35 @@ func TestRekeyCLI(t *testing.T) {
 		}
 		if _, err := run("ca", "rekey", "--new-key", filepath.Join(t.TempDir(), "other.key"), "--prove"); err == nil {
 			t.Fatal("a proof by a key the request does not name was accepted")
+		}
+
+		// A guardian opens, signs and has the new key prove a second rekey with no admin
+		// session: only the guardian's own key and the new key's proof, each a signed entry.
+		lk, err := crypto.UnmarshalEd25519PrivateKey(m.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := crypto.MarshalPrivateKey(lk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gkey := filepath.Join(t.TempDir(), "guardian.key")
+		if err := os.WriteFile(gkey, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		next := filepath.Join(t.TempDir(), "next-ca.key")
+		out = must("ca", "rekey", "--guardian-key", gkey, "--new-key", next)
+		if !strings.Contains(out, "rekey request") {
+			t.Fatalf("guardian open:\n%s", out)
+		}
+		out = must("ca", "rekey", "--guardian-key", gkey)
+		if !strings.Contains(out, "1 of 1 guardians signed") {
+			t.Fatalf("guardian sign:\n%s", out)
+		}
+		out = must("ca", "rekey", "--new-key", next, "--prove")
+		_, want, _ = loadSigner(next, false)
+		if got := m.log.Snapshot().Rotation(); !bytes.Equal(got.CA, want) || !strings.Contains(out, "rekeyed at entry") {
+			t.Fatalf("guardian rekey: CA %x, want %x\n%s", got.CA, want, out)
 		}
 	})
 }

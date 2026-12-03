@@ -47,7 +47,7 @@ func newRekeyOver(t *testing.T) *rekeyOver {
 	r := &rekeyOver{fixture: f}
 	r.admin = ctx(origin, sessionID(t, f.session(t, f.person(t, "p1", RoleAdmin, ""))))
 	_, r.next, _ = ed25519.GenerateKey(rand.Reader)
-	r.key = append([]byte{p2p.KeyEd25519}, r.next.Public().(ed25519.PublicKey)...)
+	r.key = p2p.TagEd25519(r.next.Public().(ed25519.PublicKey))
 	return r
 }
 
@@ -217,7 +217,7 @@ func TestRekeyVoidsSessions(t *testing.T) {
 	f.svc.Checkpoints = logCommitter{f.log}
 	r := &rekeyOver{fixture: f}
 	_, r.next, _ = ed25519.GenerateKey(rand.Reader)
-	r.key = append([]byte{p2p.KeyEd25519}, r.next.Public().(ed25519.PublicKey)...)
+	r.key = p2p.TagEd25519(r.next.Public().(ed25519.PublicKey))
 
 	dev := f.person(t, "p1", RoleAdmin, "")
 	before := ctx(origin, sessionID(t, f.session(t, dev)))

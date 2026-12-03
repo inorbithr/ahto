@@ -546,7 +546,7 @@ func TestOfflineCheckpointCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	body, err := log.CheckpointUnsigned()
+	body, err := log.Unsigned(nil, p2p.Draft{Kind: p2p.KindCheckpoint})
 	if err != nil {
 		t.Fatal(err)
 	}

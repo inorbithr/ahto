@@ -359,7 +359,7 @@ func TestOnSigned(t *testing.T) {
 func TestOfflineCheckpoint(t *testing.T) {
 	f := newV2(t)
 	randomRun(t, f, 17, 40, func(int) {})
-	body, err := f.log.CheckpointUnsigned()
+	body, err := f.log.Unsigned(nil, Draft{Kind: KindCheckpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestOfflineCheckpoint(t *testing.T) {
 		t.Fatalf("kind %d, %v", e.Kind, err)
 	}
 
-	stale, err := f.log.CheckpointUnsigned()
+	stale, err := f.log.Unsigned(nil, Draft{Kind: KindCheckpoint})
 	if err != nil {
 		t.Fatal(err)
 	}

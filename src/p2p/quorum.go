@@ -209,6 +209,19 @@ func RecoveryReady(n, k int, rehearsed bool) error {
 	return nil
 }
 
+// quorumKinds is every kind of quorum request, with the name a person reads. The one list
+// the API and the CLI read, so a new kind is added here and nowhere else by name.
+var quorumKinds = map[byte]string{KindGuardians: "guardian change", KindRehearsal: "rehearsal", KindRekey: "CA rekey"}
+
+// QuorumKindName is the name of a quorum request kind, "guardian change" for one it does not
+// know.
+func QuorumKindName(kind byte) string {
+	if n, ok := quorumKinds[kind]; ok {
+		return n
+	}
+	return quorumKinds[KindGuardians]
+}
+
 // Payload is the bytes each guardian signs for q in network.
 func (q Quorum) Payload(network string) []byte {
 	tag := tagGuardians

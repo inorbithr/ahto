@@ -304,7 +304,7 @@ func p2pGuardianSign(ctx context.Context, cmd *ucli.Command) error {
 	}
 	var res identityv1.SignQuorumRequestResponse
 	err = gw.call(ctx, http.MethodPost, "/v1/identity/quorum/"+id+"/sign",
-		&identityv1.SignQuorumRequestRequest{Id: id, Fingerprint: hex.EncodeToString(append([]byte{p2p.KeyEd25519}, key...)), Signature: sig}, &res)
+		&identityv1.SignQuorumRequestRequest{Id: id, Fingerprint: hex.EncodeToString(p2p.TagEd25519(key)), Signature: sig}, &res)
 	if err != nil {
 		return err
 	}
@@ -371,15 +371,12 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 // describeQuorum says what a guardian is about to sign: the request, its network, the
 // threshold and every key it names, with its label.
 func describeQuorum(w io.Writer, q p2p.Quorum, network string) error {
-	kind := "guardian change"
-	switch q.Kind {
-	case p2p.KindRehearsal:
-		kind = "rehearsal"
-	case p2p.KindRekey:
+	kind := p2p.QuorumKindName(q.Kind)
+	if q.Kind == p2p.KindRekey {
 		// One tagged key, not a set: say it, and what it ends, before a guardian signs.
-		_, err := fmt.Fprintf(w, "signing CA rekey %x for network %q: the new CA key is ed25519:%s, expires %s\n"+
+		_, err := fmt.Fprintf(w, "signing %s %x for network %q: the new CA key is ed25519:%s, expires %s\n"+
 			"  it replaces the CA key in force, ends every delegation and every admin signing key, and voids every session opened before it completes\n",
-			q.ID, network, base64.StdEncoding.EncodeToString(q.Keys[1:]), time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
+			kind, q.ID, network, base64.StdEncoding.EncodeToString(q.Keys[1:]), time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
 		return err
 	}
 	n := len(q.Keys) / ed25519.PublicKeySize
