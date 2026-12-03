@@ -314,7 +314,7 @@ func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]by
 func (g *Group) commit(raw []byte, timeout time.Duration) error {
 	e, err := p2p.ParseV2(raw)
 	if err != nil {
-		return fmt.Errorf("%w: %v", p2p.ErrBadEntry, err)
+		return fmt.Errorf("%w: %w", p2p.ErrBadEntry, err)
 	}
 	if e.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
 		return fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, e.Time, p2p.WallSkew)
