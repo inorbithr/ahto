@@ -100,7 +100,7 @@ type candidate struct {
 	oid       git.OID
 	size      int64
 	generated bool
-	stale     bool   // parsed by an older Version
+	stale     bool   // parsed by an older version than versionOf(lang)
 	lang      string // the go-enry language it is parsed as
 	tip       bool   // at a crawled ref tip or head: parsed and published first
 }
@@ -339,10 +339,10 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 			c.size = v
 		}
 		c.generated, _ = row[2].(bool)
-		if v, ok := row[3].(int64); ok {
-			c.stale = v < Version
-		}
 		c.lang, _ = row[4].(string)
+		if v, ok := row[3].(int64); ok {
+			c.stale = v < int64(versionOf(c.lang))
+		}
 		c.tip, _ = row[5].(bool)
 		out = append(out, c)
 	}

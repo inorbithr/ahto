@@ -214,7 +214,7 @@ func isTest(col string) string {
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
 var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+  s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
 // clause over f and symbols s) with line: the line after the last line of the
@@ -570,7 +570,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
-	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
+	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
 FROM f JOIN symbols s ON s.blob_oid = f.oid, t
 WHERE s.kind IN ('function', 'method') AND `+extOf("f.path")+` = `+extOf("t.path")+` AND NOT (s.blob_oid = t.blob_oid AND s.idx = t.idx)`)
 	// shared is the candidates that call at least one of the names, with their own count.

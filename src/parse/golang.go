@@ -24,6 +24,19 @@ import (
 // drops its old rows (atlas/rfc/0004, Built (Phase 3 for Go)).
 const Version = 2
 
+// TreeSitterVersion is Version for the tree-sitter languages: their rows change on their
+// own, so bumping it parses only their blobs again. 3 adds symbols.name_line (the line of
+// the name, after any attributes, annotations or decorators).
+const TreeSitterVersion = 3
+
+// versionOf is the extraction version that parses lang today.
+func versionOf(lang string) int {
+	if lang == Language {
+		return Version
+	}
+	return TreeSitterVersion
+}
+
 // Parser names the parser and the extraction version, as parse_status.parser holds it.
 var Parser = "go/parser " + runtime.Version() + " v" + strconv.Itoa(Version)
 
