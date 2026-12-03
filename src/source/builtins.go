@@ -292,7 +292,7 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 			// A field counts only when a container is asked for: then it is a member of T.
 			return rustReexportsSQL + `
 SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
-FROM f JOIN symbols s ON s.blob_oid = f.oid
+FROM f JOIN symbols s ON s.blob_oid = f.oid` + rsxJoin + `
 WHERE ` + memberExportedSQL("s", "f") + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
   AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
 ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}

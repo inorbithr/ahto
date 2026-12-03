@@ -307,7 +307,7 @@ func pathBase(col string) string {
 	return `(CASE WHEN ` + modKey(col) + ` IN (SELECT k FROM pathkeys) THEN ` + dirOf(col) + ` ELSE ` + modKey(col) + ` END)`
 }
 
-// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid, rex and rty, the cross-file module tree of the Rust
+// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid, rex, rty and rsx (the exported flag of each Rust symbol of f), the cross-file module tree of the Rust
 // files of t. mod x; in a file, or in an inline module of it, or with #[path], is the module
 // of the file it names (modTarget). hid is the keys (mk) of the modules a private mod x;
 // hides, and every module below one, even by a pub mod. rex is the items that a plain pub
@@ -316,24 +316,32 @@ func pathBase(col string) string {
 // module (the file's key, then the module path). A pub use in a hidden module counts only
 // for what that module itself exports, so a chain of pub use through hidden files holds.
 // rty is each type of a crate (root) with its module (mk) and whether it is exported, for the members written
-// elsewhere (an impl of a crate-private type is not exported).
-var rustReexportsSQL = `WITH RECURSIVE pathkeys(k) AS (
+// elsewhere (an impl of a crate-private type is not exported); rsx reads it (the near rule of memberRuleSQL).
+var rustReexportsSQL = `WITH RECURSIVE rsf AS MATERIALIZED (
+  SELECT path, oid FROM t WHERE ` + extOf("t.path") + ` = '.rs'
+), pathkeys(k) AS (
   SELECT ` + modKey(pathFile("i", "t.path")) + `
-  FROM t JOIN imports i ON i.blob_oid = t.oid
+  FROM rsf t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind IN ('mod', 'pub_mod') AND NOT starts_with(i.path, 'self::') AND ` + extOf("t.path") + ` = '.rs'
-), mods AS (
+), mods AS MATERIALIZED (
   SELECT ` + modKey("t.path") + ` AS pk, ` + modTarget("i", "t.path") + ` AS mk, i.kind
-  FROM t JOIN imports i ON i.blob_oid = t.oid
+  FROM rsf t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind IN ('mod', 'pub_mod') AND ` + extOf("t.path") + ` = '.rs'
 ), hid(mk) AS (
   SELECT mk FROM mods WHERE kind = 'mod'
   UNION
   SELECT m.mk FROM mods m JOIN hid h ON h.mk = m.pk
-), uses AS (
+), mit AS MATERIALIZED (
+  SELECT DISTINCT mi.blob_oid, mi.name, mi.start_byte, mi.path
+  FROM rsf JOIN imports mi ON mi.blob_oid = rsf.oid WHERE mi.kind = 'mod_item'
+), uim AS MATERIALIZED (
+  SELECT DISTINCT ui.blob_oid, ui.name, ui.kind, ui.path
+  FROM rsf JOIN imports ui ON ui.blob_oid = rsf.oid WHERE ui.kind IS NULL OR ui.kind IN ('pub_use', 'impl_path')
+), uses AS MATERIALIZED (
   SELECT t.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up,
     CASE WHEN i.name = '*' THEN '*' ELSE regexp_extract(i.path, '[^:]*$') END AS item,
     ` + modKey("t.path") + ` IN (SELECT mk FROM hid) AS hidden
-  FROM t JOIN imports i ON i.blob_oid = t.oid
+  FROM rsf t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind = 'pub_use' AND ` + extOf("t.path") + ` = '.rs' AND (i.name = '*' OR i.path LIKE '%::%')
 ), rex(mk, item) AS (
   SELECT ` + rustUseMod("path", "up") + `, item FROM uses WHERE NOT hidden
@@ -341,33 +349,36 @@ var rustReexportsSQL = `WITH RECURSIVE pathkeys(k) AS (
   SELECT ` + rustUseMod("u.path", "u.up") + `, CASE WHEN u.item = '*' THEN r.item ELSE u.item END
   FROM uses u JOIN rex r ON r.mk = ` + modKey("u.path") + ` AND (r.item = '*' OR u.item = '*' OR r.item = u.item)
   WHERE u.hidden
-), rty AS (
+), rty AS MATERIALIZED (
   SELECT ` + srcRoot("f.path") + ` AS root, ` + modKey("f.path") + ` AS mk, s.name, ` + exportedSQL("s", "f") + ` AS ex
-  FROM t f JOIN symbols s ON s.blob_oid = f.oid
+  FROM rsf f JOIN symbols s ON s.blob_oid = f.oid
   WHERE ` + extOf("f.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
+), rsx AS MATERIALIZED (
+  SELECT f.path, s.blob_oid, s.idx, (` + exportedSQL("s", "f") + ` AND ` + memberRuleSQL("s", "f") + `) AS ok
+  FROM f JOIN symbols s ON s.blob_oid = f.oid
+  WHERE ` + extOf("f.path") + ` = '.rs'
 )`
 
 // exportedSQL is the SQL condition that the symbol s of the file f is exported: the
 // parser's exported, and for a Rust file not hidden by a private out-of-line module (hid),
 // or else re-exported by a pub use of another file (rex): the type itself, or the type a
 // member is of; or the item of an inline module that a pub use of another file names (a
-// mod_item row, by its bytes). Read with rustReexportsSQL.
+// mod_item row, by its bytes). Read with rustReexportsSQL (mit is its mod_item rows).
 func exportedSQL(s, f string) string {
 	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
 	viaUse := func(mk string) string {
 		return `EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + mk + ` AND (rex.item = '*' OR rex.item = ` + item + `))`
 	}
 	return `((` + s + `.exported AND (` + modKey(f+".path") + ` NOT IN (SELECT mk FROM hid) OR ` + viaUse(modKey(f+".path")) + `))
-    OR EXISTS (SELECT 1 FROM imports mi WHERE mi.blob_oid = ` + s + `.blob_oid AND mi.kind = 'mod_item' AND mi.name = ` + item + `
+    OR EXISTS (SELECT 1 FROM mit mi WHERE mi.blob_oid = ` + s + `.blob_oid AND mi.name = ` + item + `
       AND mi.start_byte BETWEEN ` + s + `.start_byte AND ` + s + `.end_byte
       AND ` + viaUse(modKey(f+".path")+` || '/' || replace(mi.path, '::', '/')`) + `))`
 }
 
-// memberExportedSQL adds to exportedSQL that a member of a Rust type written in another
-// file than the type is exported only when that type is: an impl of a crate-private type
-// in the crate (rty) is not exported, trait impl or not. A type not found in the crate (an
-// outside type) leaves the member as it was.
-func memberExportedSQL(s, f string) string {
+// memberRuleSQL is the SQL condition, in rsx, that a member of a Rust type written in another
+// file than the type is exported only when that type is (a type not found in the crate leaves
+// the member as it was). Read with rty and uim.
+func memberRuleSQL(s, f string) string {
 	name := `ltrim(` + s + `.container, '*')`
 	root := srcRoot(f + ".path")
 	// near is the condition that the crate type r is the one the impl names: the type of
@@ -375,18 +386,29 @@ func memberExportedSQL(s, f string) string {
 	// use crate::a::S as T), or the one the impl's path names (impl Tr for crate::a::S).
 	near := func(r string) string {
 		return `(` + r + `.root = ` + root + ` AND ((` + r + `.name = ` + name + ` AND ` + r + `.mk = ` + modKey(f+".path") + `) OR EXISTS (
-      SELECT 1 FROM imports ui WHERE ui.blob_oid = ` + s + `.blob_oid AND ui.name = ` + name + `
+      SELECT 1 FROM uim ui WHERE ui.blob_oid = ` + s + `.blob_oid AND ui.name = ` + name + `
         AND (((ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.path LIKE '%::%'
           AND ` + r + `.name = regexp_replace(ui.path, '^.*::', '')
           AND ` + r + `.mk = ` + rustUseMod(f+".path", `regexp_replace(ui.path, '::[^:]*$', '')`) + `)
         OR (ui.kind = 'impl_path' AND ` + r + `.name = ` + name + ` AND ` + r + `.mk = ` + rustUseMod(f+".path", "ui.path") + `)))))`
 	}
-	return `(` + exportedSQL(s, f) + ` AND (` + s + `.container IS NULL OR ` + extOf(f+".path") + ` <> '.rs'
+	return `(` + s + `.container IS NULL
     OR EXISTS (SELECT 1 FROM rty WHERE rty.ex AND ` + near("rty") + `)
     OR (NOT EXISTS (SELECT 1 FROM rty r2 WHERE ` + near("r2") + `)
       AND (NOT EXISTS (SELECT 1 FROM rty r3 WHERE r3.root = ` + root + ` AND r3.name = ` + name + `)
-        OR EXISTS (SELECT 1 FROM rty r4 WHERE r4.root = ` + root + ` AND r4.name = ` + name + ` AND r4.ex)))))`
+        OR EXISTS (SELECT 1 FROM rty r4 WHERE r4.root = ` + root + ` AND r4.name = ` + name + ` AND r4.ex))))`
 }
+
+// memberExportedSQL is the SQL condition that the symbol s of the file f is exported, for
+// the query that joins rsx (LEFT JOIN rsx ON rsx.path = f.path AND rsx.blob_oid = s.blob_oid
+// AND rsx.idx = s.idx): the parser's exported for a file that is not Rust, rsx.ok for a Rust
+// one. The Rust work is only in rsx, so a path with no Rust file costs nothing more.
+func memberExportedSQL(s, f string) string {
+	return `(CASE WHEN ` + extOf(f+".path") + ` = '.rs' THEN coalesce(rsx.ok, false) ELSE ` + s + `.exported END)`
+}
+
+// rsxJoin is the join of rsx to the symbols s of the files f, for memberExportedSQL.
+const rsxJoin = ` LEFT JOIN rsx ON rsx.path = f.path AND rsx.blob_oid = s.blob_oid AND rsx.idx = s.idx`
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole
