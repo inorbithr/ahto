@@ -3,7 +3,7 @@
 // proto field names, every field present, int64 as a string, a Timestamp as RFC 3339), the way api.ts types
 // `Update`. Lists page by `page_size` and `page_token` (ADR 0004). The helpers below are pure, so
 // test/debug.test.ts checks them on their own.
-import { call, serverText, unserved, type Info } from "./api.ts";
+import { ApiError, call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 import { EMAIL_HIDDEN, hideEmails } from "./commit-message.ts";
 import { escapeRe, oneLine } from "./format.ts";
@@ -279,6 +279,26 @@ const probeAt = (id: string) => `/v1/debug/probes/${encodeURIComponent(id)}`;
 export const listProbes = (f: ProbeFilter, signal?: AbortSignal) =>
   call<{ probes: Probe[]; next_page_token: string }>(`/v1/debug/probes${queryOf(f)}`, opt(signal));
 export const createProbe = (p: NewProbe) => call<{ probe: Probe }>("/v1/debug/probes", json("POST", p)).then((r) => r.probe);
+/** GET /v1/debug/probes/sites as the gateway writes it: the lines of one file with a probe site in one build. */
+export type ProbeSites = { known: boolean; file: string; sites: { line: number; function: string; variables: string[] }[] };
+/**
+ * The lines of `file` a running build can probe, or null when the build sent no site table (the gateway then
+ * accepts any line, `known` false). A build with a table and no site in the file answers NOT_FOUND: no line.
+ * Any other failure throws, so the caller keeps the plain behaviour and says so.
+ */
+export async function probeSiteLines(b: { service: string; version: string }, file: string, signal?: AbortSignal): Promise<Set<number> | null> {
+  try {
+    const r = await call<ProbeSites>(`/v1/debug/probes/sites${queryOf({ service: b.service, version: b.version, file })}`, opt(signal));
+    return r.known ? new Set((r.sites ?? []).map((s) => s.line)) : null;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "not_found" && !unserved(e)) return new Set();
+    throw e;
+  }
+}
+/** Why `line` cannot be probed in a build whose site lines are `sites` (null: not known, any line), or "". */
+export const siteProblem = (sites: Set<number> | null | undefined, line: number): string =>
+  !sites || sites.has(line) ? "" : sites.size ? `The running build has no probe site on line ${line}. Pick a marked line.` : "The running build has no probe site in this file.";
+
 export const approveProbe = (id: string) => call<{ probe: Probe }>(`${probeAt(id)}:approve`, json("POST", {})).then((r) => r.probe);
 export const removeProbe = (id: string) => call<{ probe: Probe }>(probeAt(id), json("DELETE")).then((r) => r.probe);
 
