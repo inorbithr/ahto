@@ -32,6 +32,8 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/internal/peerconn"
 )
 
 // DialTimeout bounds each bootstrap dial.
@@ -357,7 +359,18 @@ func (nd *Node) handleSync(st network.Stream) {
 		_ = st.Reset()
 		return
 	}
-	_, added, err := exchange(st, nd.log, nd.saveLog)
+	// The policy is asked again on every write and read, so a revoke that lands mid-exchange
+	// ends it. The first denial closes the peer once; the stream is already reset.
+	var cut sync.Once
+	checked := peerconn.Wrap(st, func(id peer.ID) bool {
+		p := nd.g.policy.Load()
+		if p.Allowed(id) {
+			return true
+		}
+		cut.Do(func() { nd.cutIfDenied(p, id) })
+		return false
+	})
+	_, added, err := exchange(checked, nd.log, nd.saveLog)
 	if added > 0 {
 		nd.changed(from)
 	}

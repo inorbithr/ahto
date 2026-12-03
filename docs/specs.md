@@ -50,7 +50,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
-| `DataOut` | 1 kept (4 invariants, 2 properties), 3 windows, a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
+| `DataOut` | 3 kept (4 invariants, 2 properties, and the two checks added per read and write), 1 window, a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
 | `LogV2` | 2 kept (8 invariants), 3 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
 
 ## Reading a trace
@@ -147,9 +147,9 @@ What each `DataOut` property means:
 | `AuthOpensForVoter` | An authority stream opens only for a current voter, or one whose removal is awaiting the next lease-loop `cut`. | Kept |
 | `RepoOnlyShared` | Repository data is served only while the repository is shared. A rule for the code of RFC 0008 chunk 5; there is no Go to cite yet. | Kept |
 | `RevokeEndsConn`, `RemovalEndsAuth` | A revoked peer is disconnected, and a removed voter's stream ends (with `enforce` and `cut` fair). | Kept |
-| `NoLogAfterRevoke` | The members log is sent only to a peer the gater admits, checked against a revoke between two `enforce` runs. | Window, `DataOut.revoke` |
+| `NoLogAfterRevoke` | The members log is sent only to a peer the gater admits, checked against a revoke between two `enforce` runs. Each write on the sync stream asks `Policy.Allowed` again. | Kept, `DataOut.revoke`; before the per-write check it was a window |
 | `LogOnlyToNamed` | The log goes only to a peer the log names. Checked against a bootstrap node, which admits a pinned peer before the log names it, by design. | Window, `DataOut.unnamed` |
-| `NoAuthAfterRemoval` | An authority stream is open only while its peer is a voter, checked against a removal between two `cut` runs. | Window, `DataOut.voter` |
+| `NoAuthAfterRemoval` | Authority traffic goes only to a peer that is a voter, checked against a removal between two `cut` runs. Each read and write on the stream asks `voter` again. | Kept, `DataOut.voter`; before the per-use check it was a window |
 
 What each `LogV2` property means:
 

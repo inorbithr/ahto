@@ -29,14 +29,27 @@ ends after its peer leaves the voter set.
 
 - `handleSync` calls `cutIfDenied` first and resets the stream when it returns true. No
   second allow check was written.
-- The authority layer wraps each stream in `voterConn`, which asks `Layer.voter` before
+- The authority layer wraps each stream in a checked conn that asks `Layer.voter` before
   every read and write and after every read, and resets the stream when the peer is not a
   voter. This reuses the one voter check; `Layer.cut` stays as the sweep.
+- Review follow-up (2026-12-03): the open-time check in `handleSync` left an exchange that
+  was already running to finish after a revoke. The wrapper moved out of the authority
+  package into `src/internal/peerconn`, one type taking a check function, and both streams
+  use it: the authority layer with `Layer.voter`, `handleSync` with the policy allow rule.
+  On the first denial the sync check runs `cutIfDenied` once (a `sync.Once`), so the peer
+  is closed once, not on every write; the stream is reset by the wrapper.
+- The DataOut model checks access per stream write and voters per use, as the code now
+  does. `DataOut.revoke` and `DataOut.voter` expect to hold; against the earlier model both
+  fail with `NoLogAfterRevoke` and `NoAuthAfterRemoval` violated.
 
 ## What was built
 
-- `src/p2p/node.go`: the check in `handleSync`.
-- `src/p2p/authority/transport.go`: `voterConn`, used by `Accept` and `Dial`.
+- `src/internal/peerconn/peerconn.go`: the shared checked stream.
+- `src/p2p/node.go`: the open-time check and the wrapped stream in `handleSync`.
+- `src/p2p/authority/transport.go`: the wrapper, used by `Accept` and `Dial`.
+- `atlas/specs/DataOut.tla` and its configs, `docs/specs.md`, RFC 0036: the two windows are
+  now kept properties.
 - Tests: `TestSyncChecksAccessPerStream` (`src/p2p/members_test.go`) and
   `TestStreamEndsWithVoter` (`src/p2p/authority/transport_test.go`), each failing on the
-  unfixed code.
+  unfixed code, and `TestSyncStopsWhenRevokedMidExchange`, which revokes after the stream is
+  open and fails with "a sent revoked b ... in the middle of a sync" without the wrapper.

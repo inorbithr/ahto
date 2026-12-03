@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/raft"
+	"github.com/inorbithr/ahto/src/internal/peerconn"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -77,7 +78,7 @@ func (l *Layer) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		if s, ok := c.(network.Stream); ok && l.voter(s.Conn().RemotePeer()) {
-			return &voterConn{Conn: c, s: s, l: l}, nil
+			return peerconn.Wrap(s, l.voter), nil
 		} else if ok {
 			_ = s.Reset()
 		}
@@ -115,41 +116,5 @@ func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Con
 	if !ok {
 		return c, nil
 	}
-	return &voterConn{Conn: c, s: s, l: l}, nil
-}
-
-// voterConn is an authority stream that asks the layer on every read and write whether its
-// peer is still a voter, and resets itself when it is not. A certificate that removes a voter
-// then ends the streams it holds on their next use, without waiting for the lease's cut.
-type voterConn struct {
-	net.Conn
-	s network.Stream
-	l *Layer
-}
-
-// ok resets the stream and returns false when its peer is no longer a voter.
-func (c *voterConn) ok() bool {
-	if c.l.voter(c.s.Conn().RemotePeer()) {
-		return true
-	}
-	_ = c.s.Reset()
-	return false
-}
-
-func (c *voterConn) Read(b []byte) (int, error) {
-	if !c.ok() {
-		return 0, network.ErrReset
-	}
-	n, err := c.Conn.Read(b)
-	if err == nil && !c.ok() {
-		return 0, network.ErrReset
-	}
-	return n, err
-}
-
-func (c *voterConn) Write(b []byte) (int, error) {
-	if !c.ok() {
-		return 0, network.ErrReset
-	}
-	return c.Conn.Write(b)
+	return peerconn.Wrap(s, l.voter), nil
 }
