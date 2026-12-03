@@ -2800,7 +2800,7 @@ Decided and built:
   snapshot the signed entries are read from, which the log keeps to serve them, and about
   23 MiB is the state: principals and bindings, the snapshot layer's maps (about 6 MB,
   copies of the credential and peer maps) and the entry headers. The target needs both the
-  state checkpoint (step 2), where a node keeps the derived state and reads old entries from
+  state checkpoint (step 2, built 2026-12-02 in "A state checkpoint", which does not shrink the heap), where a node keeps the derived state and reads old entries from
   disk when asked, and a smaller state, starting with the layer's copies.
 
 ## Addendum 2026-12-01: v1 stays, the gater reads both through one view
@@ -2813,3 +2813,302 @@ not read-only history and is not retired here. Decided: the gater asks one small
 names as before. Liveness rules are left apart: v1 compares times (`Member.Live`), v2
 compares whole seconds and also honours a blocked snapshot, so a v1 expiry inside a second
 differs; one helper would change one of them. Test: `TestMemberViewBothLogs`.
+
+## A state checkpoint (2026-12-02, issue 274)
+
+**The problem.** A restart that has the verified marker still applies every entry: it
+decodes each one, runs its rule and builds the state. Measured now (M4 Pro, benchtime 3x,
+100,000 entries, `BenchmarkRestoreV2_100k`):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| full check (`trust=full`) | 555 ms | 44.1 MB | 245,751 |
+| marker (`trust=marked`) | 51 ms | 44.1 MB | 245,746 |
+
+The kept heap is about 44 MB: half is the entries' raw bytes (20 MB of file plus 2.4 MB of
+slice headers), half is the derived state.
+
+**Options.**
+1. *Signed checkpoint entry.* The group signs a `KindCheckpoint` entry whose hash commits
+   to the canonical state. Any node can trust it without having verified the prefix, even
+   after an install from the leader. It changes the protocol and the entry kinds, so it is
+   its own chunk (follow-up).
+2. *Local checkpoint bound to the marker.* A canonical encoding of the state, written
+   beside the marker at each snapshot, used only for the prefix this node already verified.
+   No protocol change.
+3. *Put it inside the snapshot file.* One file, but the Raft snapshot is also what the
+   leader sends. A follower would take a state from the network with no entry check.
+   Refused.
+
+**Choice: option 2.** It fits the trust model that exists. The marker already says "this
+node verified N entries with head H". The checkpoint is the state after those entries and
+is never trusted on its own:
+- Format: `ahCP`, version, N, head, SHA-256 of the body, body. The body is the state with
+  maps in key order and principals numbered by first use, so equal states give equal
+  bytes. Derivable data (back references, dirty marks, the snapshot layers) is left out.
+- Stored: file `checkpoint` in the group dir, under a MAC with the same secret, verifier
+  version, network and node id as the marker. A copied or relabelled file fails the MAC.
+- Written: with the marker, after the snapshot is stored (`fileForm.Persist`), from the
+  same lock as the snapshot bytes (`LogV2.EncodeAll`), so N and head match the entries.
+  A failed write costs only the next start's apply.
+- Used: only in a start that has a marker. `Restore` checks, in order: the trust covers
+  N, entry N-1 hashes to the checkpoint head, the body sum matches and every field decodes
+  (counts are bounded by the bytes left, an unknown or trailing byte refuses). Then the
+  first N entries are only framed and hashed, not applied, and the entries after N are
+  verified and applied as before. Any failure is logged and the whole log is applied, so a
+  checkpoint can change the time of a start and never its answer.
+- A snapshot installed later from the leader takes neither trust nor checkpoint.
+
+**Built.** `src/p2p/checkpoint.go` (encode, decode, seal, parse), `LogV2.EncodeAll`,
+`CheckpointNext`, `Started`, the restore path in `snapshot.go`, and the file, MAC and
+logging in `authority/marker.go`, `fsm.go`, `group.go`.
+
+**Results** (same run as the table):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| marker | 51 ms | 44.1 MB | 245,746 |
+| marker and checkpoint | 34 ms | 45.0 MB | 342,366 |
+
+A restart on the checkpoint is 1.5x faster than on the marker alone and applies none of
+the 100,000 entries. The checkpoint is 5.8 MB; encoding it at each snapshot costs 29 ms
+and 64 MB of transient allocation. The kept heap does not fall, it grows 0.9 MB: the
+entries' raw bytes are still held in memory.
+
+**Tests.** `TestCheckpointSkipsApplying` (count of entries applied after a restart, and
+equal state and answers to a full replay, including later entries), `TestCheckpointFallsBack`
+(a changed, cut, wrongly numbered, wrong-head or wrong-trust checkpoint, and a body with a
+fixed-up sum and a changed field, each falls back to a full replay with the same result),
+`TestCheckpointRestart` (the file, its MAC, version and node binding, and the log line).
+
+**Not met.** The 10 MB heap target. The raws are half the heap and need to live on disk,
+read when a peer asks for an entry: that is the next chunk. A signed `KindCheckpoint`
+(option 1) is the second follow-up, for nodes with no marker.
+
+## Raw entries on disk (2026-12-03, issue 404)
+
+**Asked.** Keep the log's raw entries out of the heap. They were half of the 44 MB kept
+heap at 100,000 entries (20 MB of bytes, 2.4 MB of slice headers).
+
+**Found.** Every reader of the raws goes through a few methods: `Since`, `HeadAt`,
+`SnapshotAt`, `Encode`, `append` (duplicate check) and `take`. So the store can change
+behind them. A Raft snapshot file cannot be the store: Raft keeps only the newest
+snapshot and prunes the rest, so an offset into it can go stale.
+
+**Decided.** The log owns a small spill file, `entries`, in the group dir.
+- One type, `entries` (`logv2_store.go`), with two modes: memory (as before, and for a
+  log that was never spilled) and file (framed entries as in the snapshot, plus an
+  in-memory list of frame offsets, about 8 bytes per entry).
+- The file is a cache, not a record. `Restore` rewrites it, and Raft replay refills it
+  at start. It carries no trust: entries read back are the ones this node already held.
+- `Group.Open` spills, `Group.Close` brings the entries back into memory (`LogV2.Close`),
+  so a log reused after a close still works.
+- A read error is never a short log: `EncodeAll` returns it, so `Persist` cannot write a
+  snapshot with entries missing. Plain readers (`Since`, `Encode`) answer empty and log.
+- `take` adds the entry, applies it, and pops it again if the apply fails.
+- `Encode`, `EncodeTrust` and `Save` are now one `encode`.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, `BenchmarkRestoreV2_100k`, new
+`store=mem|file` dimension):
+
+| mode | store | time | kept heap |
+|---|---|---|---|
+| marker | mem | 39 ms | 44.1 MB |
+| marker | file | 46 ms | 42.5 MB |
+| checkpoint | mem | 26 ms | 45.0 MB |
+| checkpoint | file | 40 ms | 23.4 MB |
+
+With a checkpoint the kept heap falls by 21.6 MB, about half. A restart is 14 ms slower,
+the cost of writing the file. With a marker only, the heap barely falls: the applied
+state keeps slices into the entry bytes, so the snapshot stays alive. That is the
+"smaller state" follow-up, and also what keeps the 10 MB target out of reach: the
+state is the other half.
+
+**Tests.** `TestSpillMatchesMemory` (every reader, duplicate, fork, refused entry,
+restore, checkpoint restore, close, against a memory log), `TestSpillUnreadable` (a cut
+file is an error, not a short log).
+
+## A smaller derived state (2026-12-03, issue 423)
+
+**Asked.** The other half of the heap: with entries on disk (issue 404) the derived state
+is what is left of the 10 MB target of issue 274 at 100,000 entries.
+
+**Found** (`BenchmarkRestoreV2_100k`, store=file, `retained-B`, 2026-12-03):
+
+- The state kept subslices (`e.F[...]`) of the restored snapshot bytes: the genesis CA
+  and guardians, and the epoch cert's network, keys and body. One small slice kept the
+  whole snapshot alive, which is why a marker restore kept 42.5 MB.
+- The snapshot copied a 72 B `Grant` per binding (peers and credentials), each with its
+  own roles and scopes.
+- The `binding.who` string was a second copy of the person id.
+
+**Decided and built.**
+
+- Those slices are cloned (`bytes.Clone`) where the state takes them, so the snapshot
+  bytes are freed after restore. The wire format is unchanged.
+- A binding holds a 24 B `held` (expiry, transport roles, live flag, and a pointer to a
+  per-person `view` of person, roles and scopes). All of a person's bindings share one
+  `view`; `held.grant()` rebuilds the `Grant` for a reader.
+- The principal carries its own `id`; `binding.who` is gone.
+- The two walkers of the log in `identity` (`Service.find` and `netIndex.read`) are one
+  `walkLog` that yields the raw bytes, hash and parse. The walk in
+  `p2p/authority/group.go` reads a different thing (a group's own entries) and stays.
+
+**Second pass (2026-12-03, issue 439).** The same benchmark, same machine, again:
+
+- `binding` fields are ordered to remove padding (80 B to 72 B objects, which fell in a
+  smaller size class).
+- A principal holds its first peer and first credential inline (`peer0`, `cred0`) and the
+  rest, and its scoped roles, in an optional `extra`. The generic `backrefs` slab is gone.
+  The common person has one peer and one credential, so no map or slice is allocated.
+- `view.scoped` is a pointer to a slice, so a person with no scopes pays 8 B, not 24 B.
+- The strings the maps are keyed by (person ids, peer ids, credential keys) are packed in
+  64 KB chunks (`keys` in `src/p2p/keys.go`). A 38 B id used to take a 48 B size class.
+  No second interning helper existed in `src/p2p`, so this is the only one.
+- Wire and disk formats are unchanged; behaviour is unchanged.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, store=file, 2026-12-03):
+
+| mode | before issue 423 | after 423 (PR 440) | after 439 |
+|---|---|---|---|
+| marker | 42.5 MB | 20.05 MB | 17.00 MB |
+| checkpoint | 23.4 MB | 20.24 MB | 17.00 MB |
+
+**Not met.** The target is 10 MB; the gap is about 7 MB. What is left is about 650 B per
+person (25,000 persons in 100,000 entries): Go map slots and swiss-table control bytes for
+the four maps (who, peers, creds, and their `layered` tops), one `binding` and one
+`principal` object per row, the `held` layers (3 to 4 MB) and the entries offset index
+(0.77 MB). A fixed-size-key slab for the bindings alone would save about 3 MB, because the
+maps still need a key. Reaching 10 MB needs a persistent state (the snapshot shares the
+state's maps instead of layering copies of them) with person-indexed views, which touches
+consensus code and `snapshot.go` construction. Decided: ship the measured gain and open
+that as its own follow-up.
+
+## Signed checkpoint entry (2026-12-03, issue 405)
+
+Asked: a node with no marker of its own (a new member, a wiped disk) still replays and
+verifies the whole log. Let the log carry a signed commitment to the state, so such a node
+can start from the state and verify only the tail.
+
+Found: the checkpoint file (issue 274) is bound by a node-local MAC, so it helps only the
+node that wrote it. A log entry is signed and chained, so every node can check it. A
+delegated admin's rights depend on state, so only the CA key can be proven without state.
+
+Decided:
+- New entry kind `KindCheckpoint` (11). F0 is the SHA-256 of the checkpoint body. Its prev
+  is the head of the N entries before it, so N is the entry's own index.
+- It is trusted only when `l.ca` signed it. A delegate's checkpoint is applied as a plain
+  entry and never used to start.
+- The entries before it must form a hash chain (each Prev equals the hash of the one
+  before). The signature then covers the whole prefix by hash.
+- The node keeps the signed body in `signed-checkpoint`, with no MAC: the entry signature
+  binds it. A missing, cut, changed or mismatched file means a full apply.
+- One type: the same `Checkpoint` and `decodeState` as issue 274. `SignedNext`, `OnSigned`
+  and `CheckpointDraft` are the only new surface.
+
+Built: `startSigned` in `src/p2p/snapshot.go`, `signedFile` read and write in
+`src/p2p/authority/marker.go`, wired in `group.go`. Tests: `TestSignedCheckpoint*` and
+`TestOnSigned` in `src/p2p`, `TestSignedCheckpointRestart` in `authority` (restart with no
+marker starts from N; a changed or cut file falls back to a full apply).
+
+Not covered (issue 274 stays open for it): who issues the CA-signed checkpoint on a
+schedule (the CA key is usually offline; the node's write key is a delegate), and carrying
+the signed body inside a leader-installed snapshot.
+
+## Signed checkpoint: schedule and snapshot carry (2026-12-03, issues 425 and 426)
+
+Asked: (425) nothing issued the CA-signed `KindCheckpoint` entry; (426) a node that gets its
+log from a leader-installed snapshot did not receive the signed body, so it replayed in full.
+
+Found: the group's leader loop (`Group.run`, a `tick.Until` every heartbeat) already issues
+the certificate renewal with a held key, so the schedule belongs there, not in a new
+scheduler. The CA key is usually offline and a node's write key is a delegate, so only a
+process that holds the CA key can issue one. The snapshot is the log's framed entries and
+nothing else; the signed body lived only in the `signed-checkpoint` file of the node that
+appended the entry.
+
+Decided and built:
+- `LogV2.CheckpointAge` is the entries taken since the last CA-signed checkpoint entry (all of
+  them when none is known: a log started from a marker or a state checkpoint knows no earlier
+  one, so its leader issues one extra checkpoint after such a start).
+- `Group.Checkpoints(caKey, every)` makes the leader append one when the age reaches `every`;
+  `Group.Checkpoint(caKey, timeout)` is the one-shot an admin command holding the CA key
+  calls. Both are `CheckpointDraft` plus `Group.Add`. A fork is retried on the next tick.
+- The snapshot keeps its entries as they were and carries the signed body after them: body,
+  its length as a u32, the tag `ahSignedCP1`. A snapshot without the tag reads as before.
+  `FSM.Snapshot` reads the body from the signed file; `FSM.Restore` strips it, hands it to
+  `SignedNext`, and keeps the file only when the log did start from it. The trailer holds no
+  trust: the CA's entry and the hash chain bind the body, as for the file.
+- No `ahto` command calls `Checkpoint` yet; that wiring is a follow-up.
+
+Tests: `TestCheckpointSchedule` (no checkpoint before the interval, one at it, none again
+with no entries, none with the schedule off), `TestSnapshotCarriesSignedCheckpoint` (a
+follower installs the snapshot, starts from the state, keeps the file; a plain snapshot still
+splits as before). `TestSignedCheckpointRestart` now takes its snapshot with no signed file,
+since a carried body would otherwise hide the file fallback it tests.
+
+## Signed checkpoint: the admin command (2026-12-03, issue 443)
+
+Asked: wire `Group.Checkpoint` to a CA-key admin command, `ahto p2p ca checkpoint`, and a
+CA-holder run mode that sets the schedule (issue 274 follow-up).
+
+Found: the CA key is on the admin machine, and the signature must be made where the key is.
+The CLI already reaches the running gateway over loopback as the owner (`openGateway`,
+`ownerSession`, `callProto`), and `p2p.LoadKey` with `CAKeyPath` already loads the key. The
+group already has the one-shot and the schedule (`Group.Checkpoint`, `Group.Checkpoints`).
+
+Decided and built:
+- Setting `authority.checkpoint_every` runs the node as the CA holder. `authorityMember`
+  loads the CA key (`caHolder` in `cli/identity.go`), checks it against the config's `ca`,
+  and calls `Group.Checkpoints`. If the config names no `ca`, the log learns it from the key,
+  so it counts the checkpoints it signs.
+- New admin RPC `CheckpointLog` (`POST /v1/identity/checkpoint`). The service holds a
+  `Checkpointer` and the CA signer; a node without them answers FailedPrecondition. It retries
+  a fork or gap three times, then answers Unavailable. Admin only, as every write.
+- `ahto p2p ca checkpoint` posts to it and prints the log length.
+- The API catalog grows by one (139).
+
+Tests: `TestCheckpointLog` (`src/identity`), `TestP2PCACheckpoint` (`cli`: refused without the
+key; with it, the log grows by one and its checkpoint age is zero).
+
+Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
+draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
+
+## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
+
+Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
+holder signs it on an offline machine, the gateway takes the signed entry.
+
+Found: `LogV2.CheckpointDraft` already made the draft and `Group.Add` sealed and committed it
+in one step with a key in the process. The signature covers the entry's bytes under the
+network's domain prefix, and those bytes name the CA as signer, the index and the previous
+hash. So the offline step needs only the unsigned bytes, the network id and the key file
+(`p2p.LoadKey`, `CAKeyPath`). `domainV2.seal` already built those bytes; the admit and
+invite flows sign in one place and have no draft step, so there was no pattern to reuse. The
+`CheckpointLog` RPC, `openGateway` and `callProto` already carry the call.
+
+Decided and built:
+- One RPC, no new path: `CheckpointLogRequest` gains `draft` and `signed`, the response gains
+  `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
+  and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
+  set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+  returns the body for the log's own state, with the CA from the genesis as signer.
+  `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
+  checkpoint made for that key, so the offline tool signs nothing else.
+- `Group.CommitCheckpoint` commits a signed entry through the group and refuses any other
+  kind. A fork or gap (another entry took the index) is FailedPrecondition: take a new draft.
+  A bad entry is InvalidArgument. The same entry again is harmless.
+- CLI, base64 text so it moves by file or pipe: `ahto p2p ca checkpoint --draft` (gateway),
+  `--sign FILE` (offline, no gateway, reads the config and the key file), `--submit FILE`
+  (gateway). One of the three at a time.
+- No new RPC, so the API catalog count is unchanged.
+
+Tests: `TestOfflineCheckpoint` (`src/p2p`: signed from bytes, appended, stale draft is a
+fork, wrong key and wrong kind refused), `TestOfflineCheckpointCommit` (`authority`),
+`TestCheckpointLogOffline` (`src/identity`: codes), `TestP2PCACheckpoint` (`cli`: draft, sign,
+submit end to end on a node with no CA key).
+
+Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
+entry, so a busy network may need a retry; the draft is not checked by the CA machine
+beyond kind and key, since it cannot see the log (it signs what the gateway shows).

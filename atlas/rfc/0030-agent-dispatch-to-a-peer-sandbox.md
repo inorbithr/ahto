@@ -604,7 +604,9 @@ peer's row records the resolved model. See RFC 0016, "Pinned models per job kind
 - A real claude run needed a model credential on the peer; done below with a subscription
   token.
 - The peer URL was loopback over an SSH forward, so the TLS path for a remote caller was
-  not exercised from the second machine.
+  not exercised from the second machine. Done on 2026-12-02 (handshake) and 2026-12-03 (sign-in
+  over TLS to a second machine): see "The TLS path of a dispatch" and "Sign-in over TLS on a
+  second machine" below. The sandbox run on the peer is still open.
 
 ### The real claude run (2026-12-01, later)
 
@@ -663,3 +665,131 @@ The credential stayed out of the microVM, checked three ways:
 Cleanup: no `ahto`, `firecracker` or `jailer` process and no `ahto*` cgroup on
 the Linux test host. The empty `ahto-sandbox` parent cgroup appeared again and was removed by
 hand, as before. The temporary folders on both machines are removed; the token file stays.
+
+### The TLS path of a dispatch (2026-12-02)
+
+Asked: dispatch from gateway A to gateway B by https URL with `ca_file`, show the same with a
+rogue CA refused, and test that `dialPeer` refuses a certificate from another CA.
+
+Found: `dialPeer` (src/agent/dispatch.go) already builds one `tls.Config` with the peer's
+host as `ServerName` and `ca_file` as `RootCAs`. It had no test, because the dispatch tests
+use a `Dial` stub that skips it. No bug found in it.
+
+Built: `TestDialPeerTLS` (src/agent/dispatch_tls_test.go) serves TLS on 127.0.0.1 with a
+certificate from one CA. The right `ca_file` passes the handshake, a `ca_file` of another CA,
+a certificate for another host name (dialled as `localhost`) and no `ca_file` are refused. With
+verification turned off in `dialPeer` (`InsecureSkipVerify`, temporary) the test fails:
+
+```
+dispatch_tls_test.go:111: a certificate from another CA: rpc error: code = Unimplemented desc = unknown service ahto.test.v1.Probe, want Unavailable with a certificate verification error
+```
+
+Live, on a Mac with throwaway CAs and keys that stay out of the repository (the test CA signs
+a leaf for 127.0.0.1): gateway B (127.0.0.1:18322, `protocol.tls` set) and gateway A
+(127.0.0.1:18321, peer `box` with `url: https://127.0.0.1:18322` and `ca_file`: first the CA
+that signed B's leaf, then a different CA).
+
+```sh
+ahto --config a.yaml agent run --on box --commit <sha> claude https://github.com/octocat/Hello-World.git "say hi"
+# right CA: the handshake passed and B answered, with its own refusal (A sent no write token)
+ahto: peer box: dispatching: this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway. ...
+# rogue CA (A restarted with the other ca_file): nothing reached B
+ahto: ... peer box: dispatching: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+Not proven live: the sign-in and the run itself. A had identity off (no `authority.member`
+for its node), so it sent no session and B refused the call, which shows the TLS path but
+not the sign-in over it. The only sandbox provider is Firecracker (Linux), so no run starts
+on macOS either. Both stay open; the Linux test host is the place for them.
+
+## Recheck at the later steps (2026-12-03, issues 390 and 391)
+
+Asked: the Dispatch spec (#286) found two checks done once that must be done again. Found
+(main at da2d457b, spec windows `FetchOnlyShared` and `NoResultAfterRevoke`, 2026-12-02):
+
+- `Shares.Allows` ran once in `Server.Dispatch`. A reload (`Shares.Set`) between that and
+  `fetchTree` did not stop the fetch.
+- `Recheck` ran only on the heartbeat (at most every 30 s). A run that finished between a
+  revoke and the next beat sent its patch to a caller no longer admitted, and the send loop
+  kept draining events after `revoked` was set.
+
+Decided: ask the same functions again, write no second check. The share check is now one
+method, `Server.shareErr`, called in Dispatch and again at the top of the fetch (the
+`Fetch` option is wrapped, so a custom fetch is covered too); a refusal fails the run with
+PERMISSION_DENIED and nothing is fetched. The heartbeat's Recheck is one closure,
+`admitted`, which the heartbeat and the send of the patch event both call; once the caller
+fails it, `revoked` is set, the run is cancelled and no more events go out.
+
+Built: `src/agent/dispatch.go`; tests `TestDispatchRecheckBeforePatch` and
+`TestDispatchShareRecheckAtFetch` (both fail on the old code, pass now; the second uses the
+unexported `afterAccept` seam to reload the shares between accept and fetch). The spec
+`Dispatch.tla` guards `Fetch` with `shared` and `Patch` with `admitted`; the two windows are
+now invariants in `Dispatch.cfg` and `Dispatch.unshare.cfg` and `Dispatch.revoke.cfg` are gone.
+Covered by the issue 421 section below: the other events (tool calls, text) are gated too,
+before every event, not only the patch and the result.
+
+### Every event after a revoke (2026-12-03, issue 421)
+
+Asked: the gap noted above. Found (main at 0d0bf5a2): text and tool-call events still
+streamed to a caller revoked mid-run until the next heartbeat; only the patch asked
+`admitted`. Decided: the send loop asks the same `admitted` closure before every event, not
+only the patch, so there is one check and no cache window. Recheck (`identity.Service.Recheck`)
+reads the local session and membership log, so asking per event costs a map lookup, not a
+call out. Once it fails, `revoked` is set, the run is cancelled and nothing more goes out.
+Built: `src/agent/dispatch.go` (the send loop); test `TestDispatchRecheckBeforeEvents`
+(the agent revokes the caller, then emits a text and a tool call; fails on the old code,
+passes now). The spec `Dispatch.tla` gains an `Emit` action guarded by `admitted` like
+`Patch`; `NoResultAfterRevoke` now covers events as well as the patch.
+
+### Sign-in over TLS on a second machine (2026-12-03)
+
+Asked (issues 288 and 372): dispatch from a Mac to an https peer on a second machine with
+`ca_file`; show the right CA accepted, a rogue CA refused, and the sign-in over TLS.
+
+Setup: origin/main 8351cf15. The Mac built its own binary; a second Linux machine built its
+own from `git archive` of the same commit (scratch folder under /tmp, own `XDG_DATA_HOME`,
+own ports). Throwaway certificates came from `src/internal/testcert` through a temporary test
+that was not committed: a CA, a rogue CA, and a leaf for the name `localhost`. The Mac
+founded network `pt` (`p2p init`, then `p2p ca init` with `authority.member` set, which
+founds the log; `identity is off on this node` answers until it is), admitted the peer as a
+bootstrap member, and both were authority voters. The peer gateway listened on a non-loopback
+address with `allow_remote: true` and `protocol.tls`, `agents.dispatch.accept: true`. The Mac
+gateway had `agents.dispatch.peers.box: {url: https://localhost:<port>, peer_id, ca_file}`.
+The Mac cannot open a TCP port on that machine (only ssh is reachable), so one ssh session
+carried three forwards: the peer's gateway port, its p2p port, and a reverse forward of the
+Mac's p2p port. The gateway forward ended at the peer's own non-loopback address, so the
+peer sees a caller that is not on loopback. The certificate is for `localhost` because that
+is the name the Mac dials.
+
+```sh
+ahto --config a.yaml agent run --on box --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d \
+  claude https://github.com/octocat/Hello-World.git "say hi"
+# right ca_file:
+ahto: peer box: dispatching: this peer takes no dispatched runs (agents.dispatch.accept)
+# the gateway on the peer, same second:
+WRN call backend=agent code=permission_denied ... person=owner rpc=/ahto.agent.v1.AgentService/Dispatch
+# ca_file of another CA (gateway restarted with it):
+ahto: ... peer box: signing in: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+Proven: the handshake passes with the right `ca_file` and fails with the rogue one, before
+any call (the peer's log shows one Dispatch call, from the right-CA run only). The sign-in
+works over TLS: the peer's log names `person=owner` on the Dispatch call, so the caller's node
+key was accepted, the credential was live in the peer's copy of the log, the caller was an
+admin, and the peer held its authority lease; `Authorize` passed on a remote call. The
+Dispatch handler then answered with its own refusal.
+
+Not proven: the sandbox run on the peer. KVM is there (`/dev/kvm`, the user is in the `kvm`
+group) but no Firecracker or jailer binary and no sandbox image are installed, so the peer
+has no provider and refuses a dispatch by design (`Providers` is empty). A run needs
+`mise run sandbox:image` on that machine first. Also not proven: a direct TCP path from the
+Mac to the peer's address (the ssh forwards stand in for it); the TLS and sign-in checks run
+the same, but the network hop differs.
+
+Found: no code bug. A peer with `accept: true` and no provider answers PERMISSION_DENIED
+"takes no dispatched runs (agents.dispatch.accept)", which reads as if `accept` were off; a
+clearer text is in the follow-up.
+
+Cleanup: the gateways and the ssh session were stopped, the scratch folder on the second
+machine (including its Go module cache, read-only until `chmod`) and the Mac's scratch
+files were deleted, and no `ahto` process remained on either machine.

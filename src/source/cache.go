@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"net/url"
 
+	"google.golang.org/protobuf/proto"
+
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
@@ -16,15 +19,60 @@ import (
 const cacheEntries = 1024
 
 // keptEntries is how many answers the server keeps across manifests (Server.kept): code
-// scans and security analyses by commit, repository stats by snapshot. A new manifest
-// that leaves a repository's snapshot as it was (a sync that found nothing new) reads
-// none of them again.
-const keptEntries = 256
+// scans and security analyses by commit, repository stats by snapshot, file answers by
+// snapshot and commit. A new manifest that leaves a repository's snapshot as it was (a
+// sync that found nothing new, a crawl of another repository) reads none of them again.
+const keptEntries = 1024
 
-// lru is a cache of answers that drops the least recently used.
+// lru is a cache of answers that drops the least recently used, past n entries or past
+// bytes of memory together (bytes of 0 or less: no byte bound; answer_memory, RFC 0043).
 type lru struct{ c *lrucache.Cache[any] }
 
-func newLRU(n int) *lru { return &lru{c: lrucache.New[any](n)} }
+func newLRU(n int, bytes int64) *lru {
+	return &lru{c: lrucache.NewWith(lrucache.Options[any]{Entries: n, Bytes: bytes, Size: sizeOf})}
+}
+
+// newWholeLRU is newLRU that keeps a value as heavy as all of bytes, for a cache of a few
+// large values: newLRU refuses a value over an eighth of bytes, and a refused code index
+// is built again by every search.
+func newWholeLRU(n int, bytes int64) *lru {
+	return &lru{c: lrucache.NewWith(lrucache.Options[any]{Entries: n, Bytes: bytes, MaxValue: bytes, Size: sizeOf})}
+}
+
+// unknownSize is what a value of a type sizeOf does not know is taken to weigh.
+const unknownSize = 512
+
+// sizer is a cached value that knows its own size, for a type that is not a proto message.
+type sizer interface{ cacheSize() int64 }
+
+// sizeOf is the bytes an answer takes: a proto message by its wire size, bytes and a
+// string by their length, a slice of those (the pieces of a time-lapse) by the sum, a
+// sizer by its word, anything else unknownSize.
+func sizeOf(v any) int64 {
+	switch v := v.(type) {
+	case proto.Message:
+		return int64(proto.Size(v))
+	case []byte:
+		return int64(len(v))
+	case string:
+		return int64(len(v))
+	case sizer:
+		return v.cacheSize()
+	case []any:
+		var n int64
+		for _, e := range v {
+			n += sizeOf(e)
+		}
+		return n
+	case []*sourcev1.StreamTimeLapseResponse:
+		var n int64
+		for _, m := range v {
+			n += int64(proto.Size(m))
+		}
+		return n
+	}
+	return unknownSize
+}
 
 func (c *lru) get(key string) (any, bool) { return c.c.Get(key) }
 

@@ -133,13 +133,12 @@ func (x *netIndex) read(log *p2p.LogV2) {
 		x.n, x.head, x.rows, x.people = 0, [sha256.Size]byte{}, nil, map[string]string{}
 		x.persons, x.invites, x.owner = map[string]*personRow{}, map[[32]byte]p2p.RoleSet{}, ""
 	}
-	for _, raw := range log.Since(x.n) {
-		h := sha256.Sum256(raw)
-		x.n, x.head = x.n+1, h
-		e, err := p2p.ParseV2(raw)
-		if err != nil {
+	for w := range walkLog(log, x.n) {
+		x.n, x.head = x.n+1, w.h
+		if w.err != nil {
 			continue
 		}
+		e, h, raw := w.e, w.h, w.raw
 		switch e.Kind {
 		case p2p.KindCredential:
 			x.people[string(e.F[1])] = string(e.F[0])

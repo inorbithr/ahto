@@ -97,16 +97,43 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	if start < 0 || end < 0 || (end > 0 && start > end) {
 		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
 	}
-	out, err := s.file(ctx, req)
+	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
+	defer tr.log(s)
+	// A start_line past the end is refused as soon as the entry is known, before the owners and
+	// the co-changes are read (issue 348): the gate reads the blob, which the text needs after.
+	var data []byte
+	var gate func(query.Entry) error
+	if start > 0 {
+		gate = func(e query.Entry) error {
+			if e.Kind == "gitlink" || e.Kind == "tree" {
+				return nil
+			}
+			t := time.Now()
+			b, err := s.blob(ctx, req.GetRepo(), git.OID(e.OID))
+			tr.blob = time.Since(t)
+			if err != nil {
+				return err
+			}
+			data = b
+			if _, binary, total, _ := fileText(b, start, end); !binary && int32(start) > total {
+				return status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, total)
+			}
+			return nil
+		}
+	}
+	out, err := s.file(ctx, req, tr, gate)
 	// A range of lines asks for the text even without content: answering the entry alone
 	// gave an agent nothing and no reason (an MCP retest, 2026-11-27).
 	want := req.GetContent() || start > 0 || end > 0
 	if err != nil || !want || out.GetRawUrl() == "" {
 		return out, err
 	}
-	data, err := s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()))
-	if err != nil {
-		return nil, err
+	if data == nil { // the gate read it when this call computed the answer
+		t := time.Now()
+		if data, err = s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid())); err != nil {
+			return nil, err
+		}
+		tr.blob = time.Since(t)
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
 	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end)
@@ -130,7 +157,7 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 		return nil
 	}
 	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
-		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)})
+		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil)
 		if err != nil || f.GetRawUrl() == "" {
 			return nil
 		}
@@ -155,13 +182,30 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 	return out
 }
 
-func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
-	return cached(ctx, s, "GetFile", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
+// file is the entry of a file with its owners and co-changes. What it answers depends on the
+// repository, the commit and the path only: content, start_line and end_line choose the text
+// GetFile cuts from the blob afterwards. So the cache key leaves them out, and every range
+// of a file, and every refusal of one, reads the answer one call computed (RFC 0042).
+// tr, when not nil, collects the call's timings. gate, when not nil, may refuse the request
+// from the entry before the owners and co-changes are read; a refusal is not cached.
+func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *callTrace, gate func(query.Entry) error) (*sourcev1.GetFileResponse, error) {
+	key := &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: req.GetPath()}
+	return cachedTraced(ctx, s, "GetFile", req.GetRepo(), key, tr, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
-		f, err := r.File(ctx, commit, req.GetPath())
+		// A manifest a busy gateway installs about every 2 s starts a new state with a cold cache,
+		// yet the answer is the same when this repository's snapshot, the author logins files and
+		// the lake are: owners and co-changes follow the first-parent history up to the commit
+		// and the .mailmap at the snapshot's head, and the profiles come from author_logins.
+		// So the answer is kept across states under all of them (issue 348, ADR 0041).
+		hide := s.public.Load()
+		ck := strings.Join([]string{"GetFile", st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, strconv.FormatBool(hide), string(commit), req.GetPath()}, "\x00")
+		if v, ok := s.kept.get(ck); ok {
+			return v.(*sourcev1.GetFileResponse), nil
+		}
+		f, err := r.FileTimed(ctx, commit, req.GetPath(), tr.fileTimings(), gate)
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +213,6 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourc
 		if err != nil {
 			return nil, err
 		}
-		hide := s.public.Load()
 		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide, lg)}
 		out.Owners = owners(f.Owners, hide)
 		for _, c := range f.CoChanges {
@@ -178,6 +221,7 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourc
 		if f.Entry.Kind != "gitlink" && f.Entry.Kind != "tree" {
 			out.RawUrl = RawURL(r.Row.RepoID, f.Entry.OID, f.Entry.Path)
 		}
+		s.kept.add(ck, out)
 		return out, nil
 	})
 }
@@ -383,8 +427,19 @@ func (s *Server) WatchSnapshots(_ *sourcev1.WatchSnapshotsRequest, stream grpc.S
 // cached answers a call whose answer never changes from the state's cache, or calls fn
 // and keeps what it returns.
 func cached[T proto.Message](ctx context.Context, s *Server, method, repo string, req proto.Message, fn func(*state, *query.Repo) (T, error)) (T, error) {
+	return cachedTraced(ctx, s, method, repo, req, nil, fn)
+}
+
+// cachedTraced is cached that records its timings in tr. With no tr it keeps its own and
+// logs the call if it is slow; with one the caller logs it, as it adds phases after.
+func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo string, req proto.Message, tr *callTrace, fn func(*state, *query.Repo) (T, error)) (T, error) {
 	var zero T
+	if tr == nil {
+		tr = &callTrace{method: method, start: time.Now()}
+		defer tr.log(s)
+	}
 	st, release, err := s.acquire(ctx)
+	tr.acquire = time.Since(tr.start)
 	if err != nil {
 		return zero, err
 	}
@@ -393,6 +448,7 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	if err != nil {
 		return zero, err
 	}
+	tr.repo, tr.seq = r.Row.RepoID, st.seq
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
 		return zero, grpcError(err)
@@ -400,6 +456,7 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	// Public mode is in the key: its answers hide what the others show.
 	k := method + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
+		tr.hit = true
 		return v.(T), nil
 	}
 	out, err := fn(st, r)

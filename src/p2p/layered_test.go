@@ -55,7 +55,16 @@ func TestLayeredFolds(t *testing.T) {
 // after every entry.
 func TestSnapshotIncremental(t *testing.T) {
 	f := newV2(t)
-	r := rand.New(rand.NewPCG(7, 11))
+	taken := randomRun(t, f, 7, 3000, func(i int) { sameSnapshot(t, i, f.log) })
+	if taken < 1000 {
+		t.Fatalf("only %d of the entries were taken; the run does not reach the fold", taken)
+	}
+}
+
+// randomRun adds steps random entries of every kind that changes the state to f's log,
+// refused ones included, and calls each after every entry taken. It returns how many were.
+func randomRun(t testing.TB, f *v2Fixture, seed uint64, steps int, each func(i int)) (taken int) {
+	r := rand.New(rand.NewPCG(seed, 11))
 	now := uint64(time.Now().Unix())
 	who := func() []byte { return fmt.Appendf(nil, "p%d", r.IntN(12)) }
 	key := func(i int) []byte {
@@ -74,8 +83,7 @@ func TestSnapshotIncremental(t *testing.T) {
 	}
 	token := func() []byte { h := sha256.Sum256(fmt.Appendf(nil, "t%d", r.IntN(60))); return h[:] }
 	globs := [][]byte{nil, []byte("acme/*"), []byte("acme/a*")}
-	taken := 0
-	for i := range 3000 {
+	for i := range steps {
 		var d Draft
 		switch op := r.IntN(11); op {
 		case 0:
@@ -131,11 +139,9 @@ func TestSnapshotIncremental(t *testing.T) {
 		case KindGrant:
 			grants = append(grants, [2][]byte{d.F[0], raw})
 		}
-		sameSnapshot(t, i, f.log)
+		each(i)
 	}
-	if taken < 1000 {
-		t.Fatalf("only %d of the entries were taken; the run does not reach the fold", taken)
-	}
+	return taken
 }
 
 // sameSnapshot fails unless the log's snapshot equals one built from nothing.
@@ -159,4 +165,4 @@ func sameSnapshot(t *testing.T, i int, l *LogV2) {
 	}
 }
 
-func equalGrant(a, b Grant) bool { return reflect.DeepEqual(a, b) }
+func equalGrant(a, b held) bool { return reflect.DeepEqual(a.grant(), b.grant()) }

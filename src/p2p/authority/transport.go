@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/raft"
+	"github.com/inorbithr/ahto/src/internal/peerconn"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -77,7 +78,7 @@ func (l *Layer) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		if s, ok := c.(network.Stream); ok && l.voter(s.Conn().RemotePeer()) {
-			return c, nil
+			return peerconn.Wrap(s, l.voter), nil
 		} else if ok {
 			_ = s.Reset()
 		}
@@ -107,5 +108,13 @@ func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Con
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	l.redial(id)
-	return gostream.Dial(ctx, l.h, id, p2p.Proto(l.network, "authority"))
+	c, err := gostream.Dial(ctx, l.h, id, p2p.Proto(l.network, "authority"))
+	if err != nil {
+		return nil, err
+	}
+	s, ok := c.(network.Stream)
+	if !ok {
+		return c, nil
+	}
+	return peerconn.Wrap(s, l.voter), nil
 }

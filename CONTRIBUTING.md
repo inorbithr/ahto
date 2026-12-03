@@ -34,6 +34,25 @@ layout.
 - **Dependencies stay current.** Dependabot groups the updates weekly and a maintainer
   merges them once CI passes ([dependabot.yml](.github/dependabot.yml)).
 
+## Issues and labels
+
+Every issue gets labels so anyone can see how urgent it is and where it lands:
+
+| Label | Means |
+|---|---|
+| `priority/p0` | Broken, unsafe or losing data. Fix now. |
+| `priority/p1` | Wrong answers, leaks, or slow paths people hit. Next. |
+| `priority/p2` | Planned work with a clear done. |
+| `priority/p3` | Later: research, refactors, nice to have. |
+| `area/p2p`, `area/source`, `area/function`, `area/mcp`, `area/query`, `area/debug`, `area/agent`, `area/ui`, `area/specs`, `area/dev-tooling`, `area/core` | Where the change lands. One or more. |
+| `bug`, `enhancement`, `performance`, `security`, `refactor`, `documentation` | What kind of work it is. |
+| `status/needs-decision`, `status/needs-design` | Blocked until someone decides or designs. Nobody picks these up for code. |
+
+- One `priority/*` label, at least one `area/*` label, and a kind on every issue. The
+  issue forms add `bug` or `enhancement`; the rest is added by whoever files or triages.
+- A pull request that fixes an issue says `Fixes #N`; work left over gets its own labelled
+  issue, as below.
+
 ## Commits and pull requests
 
 - Titles follow [Conventional Commits](https://www.conventionalcommits.org) with the area as

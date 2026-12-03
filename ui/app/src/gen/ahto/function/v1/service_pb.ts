@@ -17,6 +17,7 @@ import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2
 import type { Batch, ColumnType, Error, Trigger } from "./function_pb.ts";
 import { file_ahto_function_v1_function } from "./function_pb.ts";
 import { file_google_api_annotations } from "../../../google/api/annotations_pb.ts";
+import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb.ts";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -25,7 +26,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/function/v1/service.proto.
  */
 export const file_ahto_function_v1_service: GenFile = /*@__PURE__*/
-  fileDesc("Ch5haHRvL2Z1bmN0aW9uL3YxL3NlcnZpY2UucHJvdG8SEGFodG8uZnVuY3Rpb24udjEiwwQKDEZ1bmN0aW9uSW5mbxIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchIVCg1pbnB1dF9jb2x1bW5zGAQgAygJEhcKD21hdGNoX2xhbmd1YWdlcxgFIAMoCRITCgttYXRjaF9wYXRocxgGIAMoCRIXCg9tYXRjaF9tYXhfYnl0ZXMYByABKAMSFAoMb3V0cHV0X3RhYmxlGAggASgJEjYKDm91dHB1dF9jb2x1bW5zGAkgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDgoGZ3JhbnRzGAogAygJEhQKDG1lbW9yeV9ieXRlcxgLIAEoAxITCgtkZWFkbGluZV9tcxgMIAEoAxISCgpiYXRjaF9yb3dzGA0gASgFEhQKDG1vZHVsZV9ieXRlcxgOIAEoAxIsCghhZGRlZF9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoGaW5wdXRzGBAgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDAoEa2luZBgRIAEoCRIQCghjYXRlZ29yeRgSIAEoCRIMCgR0YWdzGBMgAygJEg0KBXRpdGxlGBQgASgJEhMKC2Rlc2NyaXB0aW9uGBUgASgJEicKBnBhcmFtcxgWIAMoCzIXLmFodG8uZnVuY3Rpb24udjEuUGFyYW0ibAoFUGFyYW0SDAoEbmFtZRgBIAEoCRIMCgR0eXBlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEg8KB2RlZmF1bHQYBCABKAkSEAoIcmVxdWlyZWQYBSABKAgSDwoHY2hvaWNlcxgGIAMoCSJdCgxPdXRwdXRDb2x1bW4SDAoEbmFtZRgBIAEoCRIqCgR0eXBlGAIgASgOMhwuYWh0by5mdW5jdGlvbi52MS5Db2x1bW5UeXBlEhMKC2Rlc2NyaXB0aW9uGAMgASgJIkkKC0xpc3RSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEhAKCGNhdGVnb3J5GAIgASgJEgwKBGtpbmQYAyABKAkSCwoDdGFnGAQgASgJImoKDExpc3RSZXNwb25zZRIxCglmdW5jdGlvbnMYASADKAsyHi5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uSW5mbxInCgZmYWNldHMYAiADKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkZhY2V0IjQKBUZhY2V0Eg0KBWZpZWxkGAEgASgJEg0KBXZhbHVlGAIgASgJEg0KBWNvdW50GAMgASgFIhoKCkdldFJlcXVlc3QSDAoEbmFtZRgBIAEoCSI/CgtHZXRSZXNwb25zZRIwCghmdW5jdGlvbhgBIAEoCzIeLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25JbmZvIioKBlVwbG9hZBIQCghtYW5pZmVzdBgBIAEoDBIOCgZtb2R1bGUYAiABKAwiRAoFRmV0Y2gSEAoIbWFuaWZlc3QYASABKAwSEgoKbW9kdWxlX3VybBgCIAEoCRIVCg1tb2R1bGVfc2hhMjU2GAMgASgJIo8BCgpBZGRSZXF1ZXN0EhAKBmZvbGRlchgBIAEoCUgAEioKBnVwbG9hZBgCIAEoCzIYLmFodG8uZnVuY3Rpb24udjEuVXBsb2FkSAASKAoFZmV0Y2gYBCABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkZldGNoSAASDwoHcmVwbGFjZRgDIAEoCEIICgZzb3VyY2UiUQoLQWRkUmVzcG9uc2USMAoIZnVuY3Rpb24YASABKAsyHi5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uSW5mbxIQCghyZXBsYWNlZBgCIAEoCCIdCg1SZW1vdmVSZXF1ZXN0EgwKBG5hbWUYASABKAkiEAoOUmVtb3ZlUmVzcG9uc2Ui3QEKC0NhbGxSZXF1ZXN0EgwKBG5hbWUYASABKAkSEgoKcmVwb3NpdG9yeRgCIAEoCRISCgpjb21taXRfb2lkGAMgASgJEjUKBGFyZ3MYBCADKAsyJy5haHRvLmZ1bmN0aW9uLnYxLkNhbGxSZXF1ZXN0LkFyZ3NFbnRyeRIlCgRyb3dzGAUgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBINCgVpbnB1dBgGIAEoDBorCglBcmdzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASLBAgoLVGVzdFJlcXVlc3QSEAoGZm9sZGVyGAEgASgJSAASKgoGdXBsb2FkGAIgASgLMhguYWh0by5mdW5jdGlvbi52MS5VcGxvYWRIABIoCgVmZXRjaBgDIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRmV0Y2hIABISCgpyZXBvc2l0b3J5GAQgASgJEhIKCmNvbW1pdF9vaWQYBSABKAkSNQoEYXJncxgGIAMoCzInLmFodG8uZnVuY3Rpb24udjEuVGVzdFJlcXVlc3QuQXJnc0VudHJ5EiUKBHJvd3MYByABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkJhdGNoEg0KBWlucHV0GAggASgMGisKCUFyZ3NFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQggKBnNvdXJjZSKnAQoMQ2FsbFJlc3BvbnNlEiUKBHJvd3MYASABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkJhdGNoEgwKBGxvZ3MYAiADKAkSJgoFZXJyb3IYAyABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkVycm9yEg4KBmNhY2hlZBgEIAEoCBIqCgNydW4YBSABKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuIqcBCgxUZXN0UmVzcG9uc2USJQoEcm93cxgBIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuQmF0Y2gSDAoEbG9ncxgCIAMoCRImCgVlcnJvchgDIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3ISDgoGY2FjaGVkGAQgASgIEioKA3J1bhgFIAEoCzIdLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25SdW4ijgIKC0Z1bmN0aW9uUnVuEgoKAmlkGAEgASgJEhAKCGZ1bmN0aW9uGAIgASgJEg8KB3ZlcnNpb24YAyABKAkSDgoGc3RhdHVzGAQgASgJEiYKBWVycm9yGAUgASgLMhcuYWh0by5mdW5jdGlvbi52MS5FcnJvchIMCgRsb2dzGAYgAygJEg8KB3Jvd3NfaW4YByABKAMSEAoIcm93c19vdXQYCCABKAMSDgoGY2FjaGVkGAkgASgIEi4KCnN0YXJ0ZWRfYXQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2R1cmF0aW9uX21zGAsgASgDEhIKCnJlcG9zaXRvcnkYDCABKAkiHwoPTGlzdFJ1bnNSZXF1ZXN0EgwKBG5hbWUYASABKAkiPwoQTGlzdFJ1bnNSZXNwb25zZRIrCgRydW5zGAEgAygLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biIgChBXYXRjaFJ1bnNSZXF1ZXN0EgwKBG5hbWUYASABKAkiTwoRV2F0Y2hSdW5zUmVzcG9uc2USDQoFcmVzZXQYASABKAgSKwoEcnVucxgCIAMoCzIdLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25SdW4iKQoNR2V0UnVuUmVxdWVzdBIMCgRuYW1lGAEgASgJEgoKAmlkGAIgASgJIjwKDkdldFJ1blJlc3BvbnNlEioKA3J1bhgBIAEoCzIdLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25SdW4y3AcKD0Z1bmN0aW9uU2VydmljZRJcCgRMaXN0Eh0uYWh0by5mdW5jdGlvbi52MS5MaXN0UmVxdWVzdBoeLmFodG8uZnVuY3Rpb24udjEuTGlzdFJlc3BvbnNlIhWC0+STAg8SDS92MS9mdW5jdGlvbnMSYAoDR2V0EhwuYWh0by5mdW5jdGlvbi52MS5HZXRSZXF1ZXN0Gh0uYWh0by5mdW5jdGlvbi52MS5HZXRSZXNwb25zZSIcgtPkkwIWEhQvdjEvZnVuY3Rpb25zL3tuYW1lfRJcCgNBZGQSHC5haHRvLmZ1bmN0aW9uLnYxLkFkZFJlcXVlc3QaHS5haHRvLmZ1bmN0aW9uLnYxLkFkZFJlc3BvbnNlIhiC0+STAhI6ASoiDS92MS9mdW5jdGlvbnMSaQoGUmVtb3ZlEh8uYWh0by5mdW5jdGlvbi52MS5SZW1vdmVSZXF1ZXN0GiAuYWh0by5mdW5jdGlvbi52MS5SZW1vdmVSZXNwb25zZSIcgtPkkwIWKhQvdjEvZnVuY3Rpb25zL3tuYW1lfRJrCgRDYWxsEh0uYWh0by5mdW5jdGlvbi52MS5DYWxsUmVxdWVzdBoeLmFodG8uZnVuY3Rpb24udjEuQ2FsbFJlc3BvbnNlIiSC0+STAh46ASoiGS92MS9mdW5jdGlvbnMve25hbWV9L2NhbGwSdAoITGlzdFJ1bnMSIS5haHRvLmZ1bmN0aW9uLnYxLkxpc3RSdW5zUmVxdWVzdBoiLmFodG8uZnVuY3Rpb24udjEuTGlzdFJ1bnNSZXNwb25zZSIhgtPkkwIbEhkvdjEvZnVuY3Rpb25zL3tuYW1lfS9ydW5zEn8KCVdhdGNoUnVucxIiLmFodG8uZnVuY3Rpb24udjEuV2F0Y2hSdW5zUmVxdWVzdBojLmFodG8uZnVuY3Rpb24udjEuV2F0Y2hSdW5zUmVzcG9uc2UiJ4LT5JMCIRIfL3YxL2Z1bmN0aW9ucy97bmFtZX0vcnVucy93YXRjaDABEnMKBkdldFJ1bhIfLmFodG8uZnVuY3Rpb24udjEuR2V0UnVuUmVxdWVzdBogLmFodG8uZnVuY3Rpb24udjEuR2V0UnVuUmVzcG9uc2UiJoLT5JMCIBIeL3YxL2Z1bmN0aW9ucy97bmFtZX0vcnVucy97aWR9EmcKBFRlc3QSHS5haHRvLmZ1bmN0aW9uLnYxLlRlc3RSZXF1ZXN0Gh4uYWh0by5mdW5jdGlvbi52MS5UZXN0UmVzcG9uc2UiIJACAYLT5JMCFzoBKiISL3YxL2Z1bmN0aW9uczp0ZXN0Qj5aPGdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc3JjL3BiL2FodG8vZnVuY3Rpb24vdjE7ZnVuY3Rpb252MWIGcHJvdG8z", [file_ahto_function_v1_function, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Ch5haHRvL2Z1bmN0aW9uL3YxL3NlcnZpY2UucHJvdG8SEGFodG8uZnVuY3Rpb24udjEiwwQKDEZ1bmN0aW9uSW5mbxIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchIVCg1pbnB1dF9jb2x1bW5zGAQgAygJEhcKD21hdGNoX2xhbmd1YWdlcxgFIAMoCRITCgttYXRjaF9wYXRocxgGIAMoCRIXCg9tYXRjaF9tYXhfYnl0ZXMYByABKAMSFAoMb3V0cHV0X3RhYmxlGAggASgJEjYKDm91dHB1dF9jb2x1bW5zGAkgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDgoGZ3JhbnRzGAogAygJEhQKDG1lbW9yeV9ieXRlcxgLIAEoAxITCgtkZWFkbGluZV9tcxgMIAEoAxISCgpiYXRjaF9yb3dzGA0gASgFEhQKDG1vZHVsZV9ieXRlcxgOIAEoAxIsCghhZGRlZF9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoGaW5wdXRzGBAgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDAoEa2luZBgRIAEoCRIQCghjYXRlZ29yeRgSIAEoCRIMCgR0YWdzGBMgAygJEg0KBXRpdGxlGBQgASgJEhMKC2Rlc2NyaXB0aW9uGBUgASgJEicKBnBhcmFtcxgWIAMoCzIXLmFodG8uZnVuY3Rpb24udjEuUGFyYW0ibAoFUGFyYW0SDAoEbmFtZRgBIAEoCRIMCgR0eXBlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEg8KB2RlZmF1bHQYBCABKAkSEAoIcmVxdWlyZWQYBSABKAgSDwoHY2hvaWNlcxgGIAMoCSJdCgxPdXRwdXRDb2x1bW4SDAoEbmFtZRgBIAEoCRIqCgR0eXBlGAIgASgOMhwuYWh0by5mdW5jdGlvbi52MS5Db2x1bW5UeXBlEhMKC2Rlc2NyaXB0aW9uGAMgASgJIkkKC0xpc3RSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEhAKCGNhdGVnb3J5GAIgASgJEgwKBGtpbmQYAyABKAkSCwoDdGFnGAQgASgJImoKDExpc3RSZXNwb25zZRIxCglmdW5jdGlvbnMYASADKAsyHi5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uSW5mbxInCgZmYWNldHMYAiADKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkZhY2V0IjQKBUZhY2V0Eg0KBWZpZWxkGAEgASgJEg0KBXZhbHVlGAIgASgJEg0KBWNvdW50GAMgASgFIh8KCkdldFJlcXVlc3QSEQoEbmFtZRgBIAEoCUID4EECIj8KC0dldFJlc3BvbnNlEjAKCGZ1bmN0aW9uGAEgASgLMh4uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvbkluZm8iKgoGVXBsb2FkEhAKCG1hbmlmZXN0GAEgASgMEg4KBm1vZHVsZRgCIAEoDCJECgVGZXRjaBIQCghtYW5pZmVzdBgBIAEoDBISCgptb2R1bGVfdXJsGAIgASgJEhUKDW1vZHVsZV9zaGEyNTYYAyABKAkijwEKCkFkZFJlcXVlc3QSEAoGZm9sZGVyGAEgASgJSAASKgoGdXBsb2FkGAIgASgLMhguYWh0by5mdW5jdGlvbi52MS5VcGxvYWRIABIoCgVmZXRjaBgEIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRmV0Y2hIABIPCgdyZXBsYWNlGAMgASgIQggKBnNvdXJjZSJRCgtBZGRSZXNwb25zZRIwCghmdW5jdGlvbhgBIAEoCzIeLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25JbmZvEhAKCHJlcGxhY2VkGAIgASgIIiIKDVJlbW92ZVJlcXVlc3QSEQoEbmFtZRgBIAEoCUID4EECIhAKDlJlbW92ZVJlc3BvbnNlIvgBCgtDYWxsUmVxdWVzdBIRCgRuYW1lGAEgASgJQgPgQQISEgoKcmVwb3NpdG9yeRgCIAEoCRISCgpjb21taXRfb2lkGAMgASgJEjUKBGFyZ3MYBCADKAsyJy5haHRvLmZ1bmN0aW9uLnYxLkNhbGxSZXF1ZXN0LkFyZ3NFbnRyeRIlCgRyb3dzGAUgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBINCgVpbnB1dBgGIAEoDBIUCgxyZXBvc2l0b3JpZXMYByADKAkaKwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiwQIKC1Rlc3RSZXF1ZXN0EhAKBmZvbGRlchgBIAEoCUgAEioKBnVwbG9hZBgCIAEoCzIYLmFodG8uZnVuY3Rpb24udjEuVXBsb2FkSAASKAoFZmV0Y2gYAyABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkZldGNoSAASEgoKcmVwb3NpdG9yeRgEIAEoCRISCgpjb21taXRfb2lkGAUgASgJEjUKBGFyZ3MYBiADKAsyJy5haHRvLmZ1bmN0aW9uLnYxLlRlc3RSZXF1ZXN0LkFyZ3NFbnRyeRIlCgRyb3dzGAcgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBINCgVpbnB1dBgIIAEoDBorCglBcmdzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUIICgZzb3VyY2UipwEKDENhbGxSZXNwb25zZRIlCgRyb3dzGAEgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBIMCgRsb2dzGAIgAygJEiYKBWVycm9yGAMgASgLMhcuYWh0by5mdW5jdGlvbi52MS5FcnJvchIOCgZjYWNoZWQYBCABKAgSKgoDcnVuGAUgASgLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biKnAQoMVGVzdFJlc3BvbnNlEiUKBHJvd3MYASABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkJhdGNoEgwKBGxvZ3MYAiADKAkSJgoFZXJyb3IYAyABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkVycm9yEg4KBmNhY2hlZBgEIAEoCBIqCgNydW4YBSABKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuIo4CCgtGdW5jdGlvblJ1bhIKCgJpZBgBIAEoCRIQCghmdW5jdGlvbhgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg4KBnN0YXR1cxgEIAEoCRImCgVlcnJvchgFIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3ISDAoEbG9ncxgGIAMoCRIPCgdyb3dzX2luGAcgASgDEhAKCHJvd3Nfb3V0GAggASgDEg4KBmNhY2hlZBgJIAEoCBIuCgpzdGFydGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl9tcxgLIAEoAxISCgpyZXBvc2l0b3J5GAwgASgJIiQKD0xpc3RSdW5zUmVxdWVzdBIRCgRuYW1lGAEgASgJQgPgQQIiPwoQTGlzdFJ1bnNSZXNwb25zZRIrCgRydW5zGAEgAygLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biIlChBXYXRjaFJ1bnNSZXF1ZXN0EhEKBG5hbWUYASABKAlCA+BBAiJPChFXYXRjaFJ1bnNSZXNwb25zZRINCgVyZXNldBgBIAEoCBIrCgRydW5zGAIgAygLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biIzCg1HZXRSdW5SZXF1ZXN0EhEKBG5hbWUYASABKAlCA+BBAhIPCgJpZBgCIAEoCUID4EECIjwKDkdldFJ1blJlc3BvbnNlEioKA3J1bhgBIAEoCzIdLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25SdW4y3AcKD0Z1bmN0aW9uU2VydmljZRJcCgRMaXN0Eh0uYWh0by5mdW5jdGlvbi52MS5MaXN0UmVxdWVzdBoeLmFodG8uZnVuY3Rpb24udjEuTGlzdFJlc3BvbnNlIhWC0+STAg8SDS92MS9mdW5jdGlvbnMSYAoDR2V0EhwuYWh0by5mdW5jdGlvbi52MS5HZXRSZXF1ZXN0Gh0uYWh0by5mdW5jdGlvbi52MS5HZXRSZXNwb25zZSIcgtPkkwIWEhQvdjEvZnVuY3Rpb25zL3tuYW1lfRJcCgNBZGQSHC5haHRvLmZ1bmN0aW9uLnYxLkFkZFJlcXVlc3QaHS5haHRvLmZ1bmN0aW9uLnYxLkFkZFJlc3BvbnNlIhiC0+STAhI6ASoiDS92MS9mdW5jdGlvbnMSaQoGUmVtb3ZlEh8uYWh0by5mdW5jdGlvbi52MS5SZW1vdmVSZXF1ZXN0GiAuYWh0by5mdW5jdGlvbi52MS5SZW1vdmVSZXNwb25zZSIcgtPkkwIWKhQvdjEvZnVuY3Rpb25zL3tuYW1lfRJrCgRDYWxsEh0uYWh0by5mdW5jdGlvbi52MS5DYWxsUmVxdWVzdBoeLmFodG8uZnVuY3Rpb24udjEuQ2FsbFJlc3BvbnNlIiSC0+STAh46ASoiGS92MS9mdW5jdGlvbnMve25hbWV9L2NhbGwSdAoITGlzdFJ1bnMSIS5haHRvLmZ1bmN0aW9uLnYxLkxpc3RSdW5zUmVxdWVzdBoiLmFodG8uZnVuY3Rpb24udjEuTGlzdFJ1bnNSZXNwb25zZSIhgtPkkwIbEhkvdjEvZnVuY3Rpb25zL3tuYW1lfS9ydW5zEn8KCVdhdGNoUnVucxIiLmFodG8uZnVuY3Rpb24udjEuV2F0Y2hSdW5zUmVxdWVzdBojLmFodG8uZnVuY3Rpb24udjEuV2F0Y2hSdW5zUmVzcG9uc2UiJ4LT5JMCIRIfL3YxL2Z1bmN0aW9ucy97bmFtZX0vcnVucy93YXRjaDABEnMKBkdldFJ1bhIfLmFodG8uZnVuY3Rpb24udjEuR2V0UnVuUmVxdWVzdBogLmFodG8uZnVuY3Rpb24udjEuR2V0UnVuUmVzcG9uc2UiJoLT5JMCIBIeL3YxL2Z1bmN0aW9ucy97bmFtZX0vcnVucy97aWR9EmcKBFRlc3QSHS5haHRvLmZ1bmN0aW9uLnYxLlRlc3RSZXF1ZXN0Gh4uYWh0by5mdW5jdGlvbi52MS5UZXN0UmVzcG9uc2UiIJACAYLT5JMCFzoBKiISL3YxL2Z1bmN0aW9uczp0ZXN0Qj5aPGdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vZnVuY3Rpb24vdjE7ZnVuY3Rpb252MWIGcHJvdG8z", [file_ahto_function_v1_function, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * FunctionInfo is a function the server keeps, as its manifest says.
@@ -72,23 +73,29 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   matchLanguages: string[];
 
   /**
+   * Path patterns a blob must match, for a blob trigger; see match_languages.
+   *
    * @generated from field: repeated string match_paths = 6;
    */
   matchPaths: string[];
 
   /**
+   * The largest blob, in bytes, that matches; 0 matches any size.
+   *
    * @generated from field: int64 match_max_bytes = 7;
    */
   matchMaxBytes: bigint;
 
   /**
-   * The table its output goes to, and the output columns.
+   * The table its output goes to.
    *
    * @generated from field: string output_table = 8;
    */
   outputTable: string;
 
   /**
+   * The output columns, in order.
+   *
    * @generated from field: repeated ahto.function.v1.OutputColumn output_columns = 9;
    */
   outputColumns: OutputColumn[];
@@ -109,11 +116,15 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   memoryBytes: bigint;
 
   /**
+   * The deadline of one batch, in milliseconds.
+   *
    * @generated from field: int64 deadline_ms = 12;
    */
   deadlineMs: bigint;
 
   /**
+   * How many rows go in one batch.
+   *
    * @generated from field: int32 batch_rows = 13;
    */
   batchRows: number;
@@ -165,13 +176,15 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   tags: string[];
 
   /**
-   * A short title and a sentence or two on what it answers.
+   * A short title.
    *
    * @generated from field: string title = 20;
    */
   title: string;
 
   /**
+   * A sentence or two on what it answers.
+   *
    * @generated from field: string description = 21;
    */
   description: string;
@@ -198,6 +211,8 @@ export const FunctionInfoSchema: GenMessage<FunctionInfo> = /*@__PURE__*/
  */
 export type Param = Message<"ahto.function.v1.Param"> & {
   /**
+   * The argument's name, the key in CallRequest.args.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
@@ -210,6 +225,8 @@ export type Param = Message<"ahto.function.v1.Param"> & {
   type: string;
 
   /**
+   * What the argument means.
+   *
    * @generated from field: string description = 3;
    */
   description: string;
@@ -222,6 +239,8 @@ export type Param = Message<"ahto.function.v1.Param"> & {
   default: string;
 
   /**
+   * Whether a Call must give it.
+   *
    * @generated from field: bool required = 5;
    */
   required: boolean;
@@ -249,11 +268,15 @@ export const ParamSchema: GenMessage<Param> = /*@__PURE__*/
  */
 export type OutputColumn = Message<"ahto.function.v1.OutputColumn"> & {
   /**
+   * The column's name.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
+   * The column's type.
+   *
    * @generated from field: ahto.function.v1.ColumnType type = 2;
    */
   type: ColumnType;
@@ -323,6 +346,8 @@ export const ListRequestSchema: GenMessage<ListRequest> = /*@__PURE__*/
  */
 export type ListResponse = Message<"ahto.function.v1.ListResponse"> & {
   /**
+   * The functions that match, by name.
+   *
    * @generated from field: repeated ahto.function.v1.FunctionInfo functions = 1;
    */
   functions: FunctionInfo[];
@@ -357,11 +382,15 @@ export type Facet = Message<"ahto.function.v1.Facet"> & {
   field: string;
 
   /**
+   * The value of that field, for example "security".
+   *
    * @generated from field: string value = 2;
    */
   value: string;
 
   /**
+   * How many functions have it.
+   *
    * @generated from field: int32 count = 3;
    */
   count: number;
@@ -402,6 +431,8 @@ export const GetRequestSchema: GenMessage<GetRequest> = /*@__PURE__*/
  */
 export type GetResponse = Message<"ahto.function.v1.GetResponse"> & {
   /**
+   * The function.
+   *
    * @generated from field: ahto.function.v1.FunctionInfo function = 1;
    */
   function?: FunctionInfo | undefined;
@@ -486,6 +517,8 @@ export const FetchSchema: GenMessage<Fetch> = /*@__PURE__*/
  */
 export type AddRequest = Message<"ahto.function.v1.AddRequest"> & {
   /**
+   * Where the function comes from; exactly one.
+   *
    * @generated from oneof ahto.function.v1.AddRequest.source
    */
   source: {
@@ -538,6 +571,8 @@ export const AddRequestSchema: GenMessage<AddRequest> = /*@__PURE__*/
  */
 export type AddResponse = Message<"ahto.function.v1.AddResponse"> & {
   /**
+   * The function as it is now kept.
+   *
    * @generated from field: ahto.function.v1.FunctionInfo function = 1;
    */
   function?: FunctionInfo | undefined;
@@ -640,6 +675,15 @@ export type CallRequest = Message<"ahto.function.v1.CallRequest"> & {
    * @generated from field: bytes input = 6;
    */
   input: Uint8Array;
+
+  /**
+   * Run a built-in once per repository, each at its head, and answer one table with the
+   * repository first: a column named repository holding the text given here. Give
+   * repositories or repository and commit_oid, not both. At most 50.
+   *
+   * @generated from field: repeated string repositories = 7;
+   */
+  repositories: string[];
 };
 
 /**
@@ -657,6 +701,8 @@ export const CallRequestSchema: GenMessage<CallRequest> = /*@__PURE__*/
  */
 export type TestRequest = Message<"ahto.function.v1.TestRequest"> & {
   /**
+   * Where the function comes from; exactly one.
+   *
    * @generated from oneof ahto.function.v1.TestRequest.source
    */
   source: {
@@ -830,24 +876,28 @@ export const TestResponseSchema: GenMessage<TestResponse> = /*@__PURE__*/
   messageDesc(file_ahto_function_v1_service, 17);
 
 /**
- * FunctionRun is one call of a function, kept in memory for the last runs.
+ * FunctionRun is one call of a function, one of the last 50 the server keeps per function.
  *
  * @generated from message ahto.function.v1.FunctionRun
  */
 export type FunctionRun = Message<"ahto.function.v1.FunctionRun"> & {
   /**
-   * The run id, unique while the server runs.
+   * The run id, a number that counts up per function.
    *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * The function's name.
+   *
    * @generated from field: string function = 2;
    */
   function: string;
 
   /**
+   * The function's version (FunctionInfo.version) at the time of the run.
+   *
    * @generated from field: string version = 3;
    */
   version: string;
@@ -867,36 +917,50 @@ export type FunctionRun = Message<"ahto.function.v1.FunctionRun"> & {
   error?: Error | undefined;
 
   /**
+   * The lines the function logged.
+   *
    * @generated from field: repeated string logs = 6;
    */
   logs: string[];
 
   /**
+   * How many input rows it read.
+   *
    * @generated from field: int64 rows_in = 7;
    */
   rowsIn: bigint;
 
   /**
+   * How many output rows it wrote.
+   *
    * @generated from field: int64 rows_out = 8;
    */
   rowsOut: bigint;
 
   /**
+   * Whether the answer came from the cache without running the module.
+   *
    * @generated from field: bool cached = 9;
    */
   cached: boolean;
 
   /**
+   * When the run started, on the server.
+   *
    * @generated from field: google.protobuf.Timestamp started_at = 10;
    */
   startedAt?: Timestamp | undefined;
 
   /**
+   * How long it took, in milliseconds.
+   *
    * @generated from field: int64 duration_ms = 11;
    */
   durationMs: bigint;
 
   /**
+   * The repository the call named, if any.
+   *
    * @generated from field: string repository = 12;
    */
   repository: string;
@@ -937,6 +1001,8 @@ export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
  */
 export type ListRunsResponse = Message<"ahto.function.v1.ListRunsResponse"> & {
   /**
+   * The runs the server keeps, newest first.
+   *
    * @generated from field: repeated ahto.function.v1.FunctionRun runs = 1;
    */
   runs: FunctionRun[];
@@ -1034,6 +1100,8 @@ export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
  */
 export type GetRunResponse = Message<"ahto.function.v1.GetRunResponse"> & {
   /**
+   * The run.
+   *
    * @generated from field: ahto.function.v1.FunctionRun run = 1;
    */
   run?: FunctionRun | undefined;
@@ -1053,7 +1121,9 @@ export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
  */
 export const FunctionService: GenService<{
   /**
-   * Lists the functions, by name.
+   * Lists the functions the server keeps, built-in and added, by name, with facets that
+   * count them per category, kind and tag. Every filter (query, category, kind, tag) is
+   * optional and they combine. There is no paging: the answer holds them all.
    *
    * @generated from rpc ahto.function.v1.FunctionService.List
    */
@@ -1063,7 +1133,8 @@ export const FunctionService: GenService<{
     output: typeof ListResponseSchema;
   },
   /**
-   * Gets one function.
+   * Returns one function: its manifest, version, trigger, columns, params and limits.
+   * Pass its name as List gives it; NOT_FOUND when there is none.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Get
    */
@@ -1073,8 +1144,11 @@ export const FunctionService: GenService<{
     output: typeof GetResponseSchema;
   },
   /**
-   * Adds a function from a folder on the server's machine or from an upload. The module
-   * must compile; a name that is taken is refused unless replace is set.
+   * Adds a function from a folder on the server's machine, an upload or a module URL,
+   * and returns it. Writes the manifest and module under the lake folder. The module must
+   * compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+   * is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+   * taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Add
    */
@@ -1084,7 +1158,8 @@ export const FunctionService: GenService<{
     output: typeof AddResponseSchema;
   },
   /**
-   * Removes a function and its files. Its runs go with it.
+   * Removes a function, its files and its runs, and returns nothing. Pass its name;
+   * NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Remove
    */
@@ -1094,9 +1169,19 @@ export const FunctionService: GenService<{
     output: typeof RemoveResponseSchema;
   },
   /**
-   * Calls a function over rows and answers its output rows. A function that fails is an
-   * answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-   * built-ins only: any other kind is refused with PERMISSION_DENIED.
+   * Calls a function: a built-in such as explain_symbol (one symbol's definition, callers,
+   * tests and history), impact (what a diff or paths reach), co_changes (the files changed
+   * with a path), introduced_by (the commits that added or removed an exact text, as git
+   * log -S finds them) or hot_files (the most changed files, with since and until for a
+   * window), or one someone added; ListFunctions names them all. It runs over input rows
+   * and returns its output rows, the lines it logged and the run it made. Pass name; add
+   * repository and commit_oid, args, and rows or input (not both: INVALID_ARGUMENT). The
+   * call is recorded as a run (see ListRuns). A function that fails is an answer with
+   * error set, not a failed call. A public gateway (GetInfo.public) calls built-ins only:
+   * any other kind is PERMISSION_DENIED. Over MCP the answer has columns (the names) and
+   * rows (each a list of values, as source_run_query answers): an integer is a number up
+   * to 2^53 and a string beyond, a null is null; run has only the id, and the status when
+   * it failed (GetRun gives the whole run).
    *
    * @generated from rpc ahto.function.v1.FunctionService.Call
    */
@@ -1106,7 +1191,9 @@ export const FunctionService: GenService<{
     output: typeof CallResponseSchema;
   },
   /**
-   * Lists the last runs of a function, newest first.
+   * Lists the last runs of a function, newest first. The server keeps the last 50 runs
+   * of each function in a file under the lake folder, so they survive a restart.
+   * NOT_FOUND for an unknown function.
    *
    * @generated from rpc ahto.function.v1.FunctionService.ListRuns
    */
@@ -1118,9 +1205,9 @@ export const FunctionService: GenService<{
   /**
    * Streams the runs of a function: first the runs ListRuns lists with reset set, then
    * each new run as it finishes. When the function is replaced its runs start again, and
-   * the next message has reset set. The stream ends with NOT_FOUND when the function is
-   * removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-   * that its route wins over runs/{id}.
+   * the next message has reset set. The stream never ends by itself; it ends with
+   * NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+   * It is declared before GetRun so that its route wins over runs/{id}.
    *
    * @generated from rpc ahto.function.v1.FunctionService.WatchRuns
    */
@@ -1130,7 +1217,9 @@ export const FunctionService: GenService<{
     output: typeof WatchRunsResponseSchema;
   },
   /**
-   * Gets one run of a function.
+   * Returns one run of a function: its status, error, logs, row counts and duration.
+   * Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+   * longer keeps it (it keeps the last 50).
    *
    * @generated from rpc ahto.function.v1.FunctionService.GetRun
    */
@@ -1141,10 +1230,11 @@ export const FunctionService: GenService<{
   },
   /**
    * Tries a function without adding it: compiles the module of the request, calls it
-   * once over the request's rows and answers as Call does. Nothing is kept: the server's
-   * functions, runs and cache stay as they were, so a module can be tried while others
-   * use the function of the same name. A public gateway refuses it, as it refuses Call
-   * of a wasm function.
+   * once over the request's rows and returns what Call returns. Pass a folder, an upload
+   * or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+   * kept: the server's functions, runs and cache stay as they were, so a module can be
+   * tried while others use the function of the same name. A public gateway refuses it
+   * (PERMISSION_DENIED), as it refuses Call of a wasm function.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Test
    */

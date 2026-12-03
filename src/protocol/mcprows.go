@@ -22,7 +22,8 @@ var (
 // mcpJSON is an answer as an MCP tool gives it. An answer with rows in a Batch (the
 // answer of function_call and function_test) gives them as source_run_query does: the
 // column names in "columns" and each row as a list in "rows", with the values of
-// jsonval and a null as null. Its run keeps the id, and the status only when it is not
+// jsonval and a null as null (batchRows leaves out the columns that are all null and the
+// nulls that end a row). Its run keeps the id and duration_ms, and the status only when it is not
 // "ok"; the whole run is on function_get_run. A model reads every byte of an MCP answer:
 // in columns, with int64 values as strings and the whole run, a short answer was two to
 // four times the size of the same rows from source_run_query. Any other answer, and every
@@ -84,6 +85,49 @@ func mcpJSON(out proto.Message) ([]byte, error) {
 	return writeMembers(answer), nil
 }
 
+// cellSchema is one cell of a row: any JSON value (a time is an RFC 3339 string, bytes
+// are base64, an integer beyond 2^53 is a decimal string, a nested type is an array or an
+// object, a null is null).
+var cellSchema = map[string]any{"type": []any{"string", "number", "boolean", "null", "array", "object"}}
+
+// rowsSchema is the outputSchema of rows as source_run_query and MCP's function tools
+// answer them: a list of lists of cells.
+func rowsSchema() map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "array", "items": cellSchema}}
+}
+
+// columnsSchema is the column names.
+func columnsSchema() map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+}
+
+// mcpRowsSchema is the outputSchema of an answer made from md. A Batch answer (function_call,
+// function_test) is rewritten by mcpJSON: rows are a list of lists, "columns" are the names
+// and the run keeps only its id, duration_ms and a status that is not "ok". The answer of
+// source_run_query (rows of ListValue) gets the same typed rows. Any other message keeps schema.
+func mcpRowsSchema(md protoreflect.MessageDescriptor, schema map[string]any) map[string]any {
+	fields := md.Fields()
+	rowsField, runField := fields.ByName("rows"), fields.ByName("run")
+	props, _ := schema["properties"].(map[string]any)
+	if !isMessage(rowsField, batchMessage) {
+		if rowsField != nil && rowsField.IsList() && rowsField.Message() != nil &&
+			rowsField.Message().FullName() == "google.protobuf.ListValue" && props != nil {
+			props["rows"] = rowsSchema()
+		}
+		return schema
+	}
+	props["columns"] = columnsSchema()
+	props["rows"] = rowsSchema()
+	if isMessage(runField, runMessage) {
+		props["run"] = map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"id":          map[string]any{"type": "string", "description": "The run id; function_get_run gives the whole run."},
+			"duration_ms": map[string]any{"type": "integer"},
+			"status":      map[string]any{"type": "string", "description": `Only when the run is not "ok".`},
+		}}
+	}
+	return schema
+}
+
 // isMessage reports whether f is a singular field of the message type name.
 func isMessage(f protoreflect.FieldDescriptor, name protoreflect.FullName) bool {
 	return f != nil && f.Cardinality() != protoreflect.Repeated && f.Message() != nil && f.Message().FullName() == name
@@ -100,18 +144,42 @@ func convert(m protoreflect.Message, to proto.Message) error {
 }
 
 // batchRows is a Batch as source_run_query answers rows: the column names, and each
-// row as a list of JSON values. A null, and a value a column lacks, is null.
+// row as a list of JSON values. A null, and a value a column lacks, is null. Two things
+// carry no information and are left out: a column that is null in every row (of a batch
+// with rows) is not listed, and a row ends after its last value that is not null, so
+// a row may be shorter than columns and the cells it lacks are null.
 func batchRows(b *functionv1.Batch) (columns, rows []byte, err error) {
-	names := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
-	for i, c := range b.GetColumns() {
-		names.Values[i] = structpb.NewStringValue(c.GetName())
-	}
 	n := int(b.GetRows())
+	cells := make([][]*structpb.Value, len(b.GetColumns()))
+	var keep []int
+	for i, c := range b.GetColumns() {
+		cells[i] = make([]*structpb.Value, n)
+		used := n == 0
+		for r := range n {
+			cells[i][r] = cell(c, r)
+			if _, null := cells[i][r].GetKind().(*structpb.Value_NullValue); !null {
+				used = true
+			}
+		}
+		if used {
+			keep = append(keep, i)
+		}
+	}
+	names := &structpb.ListValue{Values: make([]*structpb.Value, len(keep))}
+	for k, i := range keep {
+		names.Values[k] = structpb.NewStringValue(b.GetColumns()[i].GetName())
+	}
 	list := &structpb.ListValue{Values: make([]*structpb.Value, n)}
 	for r := range n {
-		row := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
-		for i, c := range b.GetColumns() {
-			row.Values[i] = cell(c, r)
+		row := &structpb.ListValue{Values: make([]*structpb.Value, len(keep))}
+		for k, i := range keep {
+			row.Values[k] = cells[i][r]
+		}
+		for len(row.Values) > 0 {
+			if _, null := row.Values[len(row.Values)-1].GetKind().(*structpb.Value_NullValue); !null {
+				break
+			}
+			row.Values = row.Values[:len(row.Values)-1]
 		}
 		list.Values[r] = structpb.NewListValue(row)
 	}
@@ -156,16 +224,23 @@ func cell(c *functionv1.Column, r int) *structpb.Value {
 	return structpb.NewNullValue()
 }
 
-// shortRun is what an agent needs of a run to follow it up: its id, and its status
-// when it is not "ok" (the answer's error says why). Nil when that is nothing.
+// shortRun is what an agent needs of a run to follow it up: its id, how long the call
+// took in milliseconds (0 for a cached answer; function_get_run keeps the same number),
+// and its status when it is not "ok" (the answer's error says why). Nil when that is
+// nothing.
 func shortRun(run *functionv1.FunctionRun) []byte {
 	if run == nil {
 		return nil
 	}
 	short := struct {
-		ID     string `json:"id,omitempty"`
-		Status string `json:"status,omitempty"`
+		ID         string `json:"id,omitempty"`
+		DurationMs *int64 `json:"duration_ms,omitempty"`
+		Status     string `json:"status,omitempty"`
 	}{ID: run.GetId()}
+	if run.GetId() != "" {
+		ms := run.GetDurationMs()
+		short.DurationMs = &ms
+	}
 	if run.GetStatus() != "ok" {
 		short.Status = run.GetStatus()
 	}

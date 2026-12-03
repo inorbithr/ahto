@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,6 +72,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`ranking or question across many commits or files is source_run_query (DuckDB SQL, read only) after `+
 	`source_get_schema with table set to each table it needs; function_list names the other built-ins. Reading `+
 	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
+	`Row answers are {columns, rows}: a column that is null in every row is not listed, a row shorter than columns ends in nulls, `+
+	`a field that is false or an unspecified enum is left out, and a number is never left out (a line 0 is 0). A caller or reference detail names its `+
+	`definition ("of Name at path:line") only when the name has several.`+
 	`prompts ahto_start, ahto_explain and ahto_review start these tasks.`,
 	DefaultMaxBytes, 1024, MaxMaxBytes)
 
@@ -408,22 +412,35 @@ func objectMembers(raw []byte) ([]member, bool) {
 	return out, true
 }
 
-// prune leaves out of an MCP answer the object fields that hold nothing: null, [] and
-// {}, at any depth, and so an object left with no fields. A list keeps every item, since
-// a place in a list means something (a column's values, its nulls). ToJSON writes every
+// prune leaves out of an MCP answer the object fields that hold nothing: null, "", [] and
+// {}, at any depth, and so an object left with no fields; and the ones that hold the proto
+// default of a flag or an enum: false and an enum's *_UNSPECIFIED (a field that is not
+// there is false, or unspecified). A list keeps every item, since a place in a list means
+// something (a column's values, its nulls, a false in a list of flags). ToJSON writes every
 // field so a REST answer keeps one shape; a model reads every byte of an MCP answer, and
-// in a short rows answer the empty lists were about a quarter of it. Zeros, false and
-// empty strings stay, so a count of 0 still reads as 0.
+// in a short rows answer the empty lists were about a quarter of it. Zeros stay, so a
+// count or a line of 0 still reads as 0, and so does a list item that is an empty string.
 func prune(raw []byte) []byte {
 	out, _ := pruneValue(raw)
 	return out
+}
+
+// unspecified is an enum's zero value as protojson writes it: NAME_SOURCE_UNSPECIFIED.
+var unspecified = regexp.MustCompile(`^"[A-Z][A-Z0-9_]*_UNSPECIFIED"$`)
+
+// isDefaultFlag reports whether v, an object field's value, is false or an unspecified
+// enum: the proto default, which the answer's reader takes for a field that is not there.
+// NAME_SOURCE_COMMIT, the name the commits carry, is left out the same way: an Owner with
+// no name_source has the name as committed (REST and gRPC answers state it).
+func isDefaultFlag(v []byte) bool {
+	return string(v) == "false" || unspecified.Match(v) || string(v) == `"NAME_SOURCE_COMMIT"`
 }
 
 // pruneValue is raw pruned, and whether it holds nothing.
 func pruneValue(raw []byte) ([]byte, bool) {
 	raw = bytes.TrimSpace(raw)
 	switch {
-	case string(raw) == "null":
+	case string(raw) == "null", string(raw) == `""`:
 		return raw, true
 	case len(raw) > 0 && raw[0] == '{':
 		members, ok := objectMembers(raw)
@@ -435,7 +452,7 @@ func pruneValue(raw []byte) ([]byte, bool) {
 		n := 0
 		for _, m := range members {
 			v, empty := pruneValue(m.raw)
-			if empty {
+			if empty || isDefaultFlag(v) {
 				continue
 			}
 			if n > 0 {

@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +22,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ucli "github.com/urfave/cli/v3"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
@@ -46,8 +50,101 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 				&ucli.BoolFlag{Name: "wait", Usage: "after founding, wait at the running gateway until the guardians can recover the network"},
 			},
 			Action: p2pCAInit,
+		}, {
+			Name:  "checkpoint",
+			Usage: "append a CA-signed checkpoint to the membership log now",
+			Description: "A node with no marker starts from it instead of replaying the log (RFC 0014). By " +
+				"default it asks the running gateway, as this node's owner, which signs with the CA key it " +
+				"holds: run the gateway with authority.checkpoint_every set, on the machine that holds the " +
+				"CA key. To keep the key off every gateway: --draft prints an unsigned checkpoint from the " +
+				"gateway, --sign FILE signs it on the offline CA machine with the key file and no gateway, " +
+				"and --submit FILE hands the signed entry to the gateway. FILE - is standard input. A " +
+				"draft goes stale once another entry lands; take a new one.",
+			Flags: []ucli.Flag{
+				network, caKeyFlag, listenFlag,
+				&ucli.BoolFlag{Name: "draft", Usage: "print an unsigned checkpoint draft (base64), to sign offline"},
+				&ucli.StringFlag{Name: "sign", Usage: "sign the draft in `FILE` with the CA key, offline, and print the signed entry"},
+				&ucli.StringFlag{Name: "submit", Usage: "hand the signed entry in `FILE` to the gateway"},
+			},
+			Action: p2pCACheckpoint,
 		}},
 	}
+}
+
+// p2pCACheckpoint is `ahto p2p ca checkpoint`: one of the three offline steps, or, with no
+// flag, a checkpoint the gateway signs with the CA key it holds.
+func p2pCACheckpoint(ctx context.Context, cmd *ucli.Command) error {
+	if cmd.Bool("draft") && (cmd.String("sign") != "" || cmd.String("submit") != "") || cmd.String("sign") != "" && cmd.String("submit") != "" {
+		return errors.New("p2p ca checkpoint: give one of --draft, --sign and --submit")
+	}
+	if f := cmd.String("sign"); f != "" {
+		return p2pCASignCheckpoint(ctx, cmd, f)
+	}
+	req := &identityv1.CheckpointLogRequest{Draft: cmd.Bool("draft")}
+	if f := cmd.String("submit"); f != "" {
+		b, err := readBase64(cmd, f)
+		if err != nil {
+			return err
+		}
+		req.Signed = b
+	}
+	gw, err := openGateway(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	var res identityv1.CheckpointLogResponse
+	if err := gw.call(ctx, http.MethodPost, "/v1/identity/checkpoint", req, &res); err != nil {
+		return err
+	}
+	if req.Draft {
+		_, err = fmt.Fprintln(cmd.Writer, base64.StdEncoding.EncodeToString(res.GetDraft()))
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Writer, "checkpoint committed; the log holds %d entries\n", res.GetEntries())
+	return err
+}
+
+// p2pCASignCheckpoint signs the draft in file with the CA key file, on this machine and with
+// no gateway, and prints the signed entry. It signs a checkpoint draft for that key and
+// nothing else.
+func p2pCASignCheckpoint(ctx context.Context, cmd *ucli.Command, file string) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	draft, err := readBase64(cmd, file)
+	if err != nil {
+		return err
+	}
+	key, _, err := p2p.LoadKey(caKeyPath(cmd, s, n), false)
+	if err != nil {
+		return err
+	}
+	signer, err := p2p.Ed25519(key)
+	if err != nil {
+		return err
+	}
+	raw, err := p2p.SignCheckpoint(n.ID, signer, draft)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.Writer, base64.StdEncoding.EncodeToString(raw))
+	return err
+}
+
+// readBase64 reads a base64 file, or standard input for "-".
+func readBase64(cmd *ucli.Command, file string) ([]byte, error) {
+	var b []byte
+	var err error
+	if file == "-" {
+		b, err = io.ReadAll(cmd.Root().Reader)
+	} else {
+		b, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
 }
 
 func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
@@ -60,6 +157,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			network, caKeyFlag,
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
+			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -68,7 +166,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 				return err
 			}
 			return p2pSign(ctx, cmd, p2p.Entry{
-				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires,
+				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires, Invite: cmd.String("invite"),
 			})
 		},
 	}
@@ -144,7 +242,7 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 		return fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, n.CA, keyPath, ca)
 	}
 	logPath := s.LogPath(n)
-	l, err := p2p.LoadLog(logPath, n.ID, nil)
+	l, err := p2p.LoadLog(logPath, n.ID, nil, n.Fingerprint)
 	if err != nil {
 		return err
 	}
@@ -411,22 +509,7 @@ func p2pPSK(ctx context.Context, cmd *ucli.Command) error {
 	}
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // crypto/rand.Read never fails
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("p2p: %s already exists; every node must hold the same key, so it is not replaced", path)
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(f, "/key/swarm/psk/1.0.0/\n/base16/\n%s\n", hex.EncodeToString(b)); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Close(); err != nil {
+	if err := writePSKFile(path, b); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `psk: %s
@@ -456,7 +539,7 @@ func openLog(path string, n p2p.Network) (*p2p.Log, error) {
 			return nil, err
 		}
 	}
-	return p2p.LoadLog(path, n.ID, ca)
+	return p2p.LoadLog(path, n.ID, ca, n.Fingerprint)
 }
 
 // parseExpires reads --expires relative to now: a Go duration, a number of days
@@ -487,4 +570,25 @@ func expiresText(t time.Time) string {
 		return "never"
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// writePSKFile writes a libp2p pre-shared key file, 0600 in a 0700 directory, and never
+// replaces one: every node must hold the same key.
+func writePSKFile(path string, key []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("p2p: %s already exists; every node must hold the same key, so it is not replaced", path)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "/key/swarm/psk/1.0.0/\n/base16/\n%s\n", hex.EncodeToString(key)); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	return f.Close()
 }

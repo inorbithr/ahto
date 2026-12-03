@@ -44,7 +44,8 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`.
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. A
+`command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
 host. The key still never enters the program: ahto's key proxy sets it on the way out.
@@ -101,7 +102,7 @@ with identity on.
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
-| `GET /v1/agents/runs` | the runs, newest first; filter by `agent` and `states`, page with `page_size` and `page_token` |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
 

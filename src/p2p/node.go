@@ -32,6 +32,8 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/internal/peerconn"
 )
 
 // DialTimeout bounds each bootstrap dial.
@@ -118,7 +120,7 @@ func New(s Settings, n Network) (*Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("p2p: network %s ca: %w", n.ID, err)
 		}
-		if l, err = LoadLog(s.LogPath(n), n.ID, ca); err != nil {
+		if l, err = LoadLog(s.LogPath(n), n.ID, ca, n.Fingerprint); err != nil {
 			return nil, err
 		}
 	}
@@ -261,6 +263,11 @@ func (nd *Node) watch() {
 			nd.mu.Unlock()
 			nd.lg.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
 		case event.EvtPeerConnectednessChanged:
+			// A connection the gater let in before a revoke can register after enforce
+			// took its snapshot; close it here, with the check enforce uses.
+			if e.Connectedness == network.Connected && nd.cutIfDenied(nd.g.policy.Load(), e.Peer) {
+				continue
+			}
 			// The side that dialed asks for the log, so each new connection syncs once.
 			if nd.log != nil && e.Connectedness == network.Connected && nd.dialed(e.Peer) {
 				nd.goSync(e.Peer)
@@ -348,7 +355,22 @@ func (nd *Node) handleSync(st network.Stream) {
 	}
 	defer nd.wg.Done()
 	from := st.Conn().RemotePeer()
-	_, added, err := exchange(st, nd.log, nd.saveLog)
+	if nd.cutIfDenied(nd.g.policy.Load(), from) {
+		_ = st.Reset()
+		return
+	}
+	// The policy is asked again on every write and read, so a revoke that lands mid-exchange
+	// ends it. The first denial closes the peer once; the stream is already reset.
+	var cut sync.Once
+	checked := peerconn.Wrap(st, func(id peer.ID) bool {
+		p := nd.g.policy.Load()
+		if p.Allowed(id) {
+			return true
+		}
+		cut.Do(func() { nd.cutIfDenied(p, id) })
+		return false
+	})
+	_, added, err := exchange(checked, nd.log, nd.saveLog)
 	if added > 0 {
 		nd.changed(from)
 	}
@@ -375,21 +397,33 @@ func (nd *Node) changed(from peer.ID) {
 // waits for a save in progress and skips the write when the file holds every entry, so
 // a caller that returns after it knows the log is on disk.
 func (nd *Node) saveLog() error {
+	added, err := nd.saveLocked()
+	if added > 0 {
+		// Entries the admin tool appended came in with this save, not through a sync or
+		// ReloadLog, so nothing else applies them: a revoke must cut its peer now.
+		nd.changed("")
+	}
+	return err
+}
+
+// saveLocked is saveLog under saveMu; it returns how many entries it took from the file.
+func (nd *Node) saveLocked() (int, error) {
 	nd.saveMu.Lock()
 	defer nd.saveMu.Unlock()
 	if nd.log.Len() == nd.saved {
-		return nil
+		return 0, nil
 	}
 	path := nd.s.LogPath(nd.n)
+	added := 0
 	if on, err := ReadEntries(path); err == nil {
-		_, _ = nd.log.Merge(on)
+		added, _ = nd.log.Merge(on)
 	}
 	n := nd.log.Len()
 	if err := nd.log.Save(path); err != nil {
-		return err
+		return added, err
 	}
 	nd.saved = n
-	return nil
+	return added, nil
 }
 
 // ReloadLog takes in what an admin tool appended to the log file, as on SIGHUP, and
@@ -411,6 +445,13 @@ func (nd *Node) ReloadLog() (int, error) {
 
 // Log is the membership log, nil unless the network admits members.
 func (nd *Node) Log() *Log { return nd.log }
+
+// LogV2 is the v2 membership log this node follows, nil before Follow.
+func (nd *Node) LogV2() *LogV2 {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	return nd.v2
+}
 
 // Follow makes the gater follow l, the network's v2 membership log: a peer l names is
 // let in while its admission is live, and every new snapshot of l closes, at once, the
@@ -474,13 +515,22 @@ func (nd *Node) enforce() []peer.ID {
 	var cut []peer.ID
 	nd.pruneRouting()
 	for _, id := range nd.h.Network().Peers() {
-		if !p.Allowed(id) {
-			_ = nd.h.Network().ClosePeer(id)
+		if nd.cutIfDenied(p, id) {
 			cut = append(cut, id)
-			nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 		}
 	}
 	return cut
+}
+
+// cutIfDenied closes the connections of id when p does not allow it, and reports whether
+// it did. enforce and the connect event share it, so there is one allow check.
+func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
+	if p.Allowed(id) {
+		return false
+	}
+	_ = nd.h.Network().ClosePeer(id)
+	nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
+	return true
 }
 
 // Publish dials each target and trades membership entries with it; the admin tools use
@@ -697,12 +747,21 @@ func (nd *Node) Self() Status {
 		Bootstrap:    maps.Clone(nd.boot),
 		Peers:        len(nd.h.Network().Peers()),
 		Routing:      nd.RoutingTableSize(),
-		Fingerprint:  nd.log.fingerprint(),
+		Fingerprint:  nd.fingerprint(),
 		LogLen:       nd.log.length(),
 		Admission:    nd.n.Admit(),
 		CA:           nd.ca(),
 		Members:      nd.log.live(time.Now()),
 	}
+}
+
+// fingerprint is the network's: the genesis hash of the v1 log, else of the v2 log the node
+// follows, "" with neither. The caller holds mu.
+func (nd *Node) fingerprint() string {
+	if fp := nd.log.fingerprint(); fp != "" || nd.v2 == nil {
+		return fp
+	}
+	return nd.v2.Fingerprint()
 }
 
 // ca is the CA the log was opened with, else the configured one.

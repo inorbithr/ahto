@@ -399,7 +399,7 @@ func TestRevokePersonEndsNodes(t *testing.T) {
 	_, gpub := p2ptest.Guardians(1)
 	cred := append([]byte{KeyEd25519}, gpub...)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred, nil, nil}})
-	p := f.log.raws[2] // the person entry
+	p := f.log.raws()[2] // the person entry
 	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})
 	if f.log.Authorize(id, "read") || f.log.Snapshot().AuthorizeCredential(cred, "read") {
 		t.Fatal("a node or credential of a revoked person is allowed")
@@ -554,27 +554,27 @@ func TestSignerRules(t *testing.T) {
 func TestAppendContract(t *testing.T) {
 	f, _, _ := admitted(t)
 	g := NewLogV2("acme", nil, testMethods)
-	for _, r := range f.log.raws {
+	for _, r := range f.log.raws() {
 		if ok, err := g.Append(r); !ok || err != nil {
 			t.Fatalf("append: %v %v", ok, err)
 		}
 	}
-	if ok, err := g.Append(f.log.raws[0]); ok || err != nil {
+	if ok, err := g.Append(f.log.raws()[0]); ok || err != nil {
 		t.Fatalf("a held entry: %v %v", ok, err)
 	}
-	if _, err := g.Append(f.log.raws[len(f.log.raws)-1][:10]); !errors.Is(err, ErrBadEntry) {
+	if _, err := g.Append(f.log.raws()[len(f.log.raws())-1][:10]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("a short entry: %v", err)
 	}
 	h := NewLogV2("acme", nil, testMethods)
-	if _, err := h.Append(f.log.raws[2]); !errors.Is(err, ErrGap) {
+	if _, err := h.Append(f.log.raws()[2]); !errors.Is(err, ErrGap) {
 		t.Fatalf("a gap: %v", err)
 	}
 	// A different admin-signed entry at a held index is a fork.
-	fork, _ := f.log.dom.seal(f.admin, 2, sha256.Sum256(f.log.raws[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
+	fork, _ := f.log.dom.seal(f.admin, 2, sha256.Sum256(f.log.raws()[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
 	if _, err := g.Append(fork); !errors.Is(err, ErrFork) {
 		t.Fatalf("a fork: %v", err)
 	}
-	if _, err := NewLogV2("other", nil, testMethods).Append(f.log.raws[0]); !errors.Is(err, ErrBadEntry) {
+	if _, err := NewLogV2("other", nil, testMethods).Append(f.log.raws()[0]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another network: %v", err)
 	}
 }
@@ -591,7 +591,7 @@ func TestForkUsesAdminsAtIndex(t *testing.T) {
 	f.add(t, f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}})
 	f.add(t, f.ca, Draft{Kind: KindUndelegate, F: [][]byte{adminKey}})
 	forkAt2 := func(key crypto.Signer) []byte {
-		raw, _ := f.log.dom.seal(key, 2, sha256.Sum256(f.log.raws[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
+		raw, _ := f.log.dom.seal(key, 2, sha256.Sum256(f.log.raws()[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
 		return raw
 	}
 	if _, err := f.log.Append(forkAt2(f.admin)); !errors.Is(err, ErrFork) {
@@ -642,7 +642,7 @@ func TestSaveLoad(t *testing.T) {
 	}
 	// A file cut at a frame boundary is a shorter log; cut anywhere else, it is refused.
 	ends, end := map[int]uint64{0: 0}, 0
-	for i, r := range f.log.raws {
+	for i, r := range f.log.raws() {
 		end += 4 + len(r)
 		ends[end] = uint64(i + 1)
 	}
@@ -934,5 +934,41 @@ func TestCheckPolicy(t *testing.T) {
 		if err := CheckPolicy(c.profile, c.outage); (err == nil) != c.ok {
 			t.Errorf("CheckPolicy(%q, %v) = %v", c.profile, c.outage, err)
 		}
+	}
+}
+
+// TestSnapshotAt: a node revoked at T2 was live at T1 and is gone at T3, and a node admitted
+// after T1 was not a member at T1 (RFC 0037, issue 287).
+func TestSnapshotAt(t *testing.T) {
+	f := newV2(t)
+	base := uint64(time.Now().Unix()) + 100
+	at := func(s uint64) time.Time { return time.Unix(int64(base+s), 0) }
+	gone, late := randomID(t), randomID(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, Time: base, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	adm := f.add(t, f.admin, Draft{Kind: KindAdmit, Time: base + 10, F: [][]byte{[]byte(gone), []byte("laptop"), []byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, Time: base + 20, F: [][]byte{[]byte(gone), hashOf(adm)}})
+	f.add(t, f.admin, Draft{Kind: KindAdmit, Time: base + 30, F: [][]byte{[]byte(late), []byte("laptop"), []byte("p1")}})
+	for _, c := range []struct {
+		name        string
+		id          peer.ID
+		when        uint64
+		live, named bool
+	}{
+		{"before it was admitted", gone, 5, false, false},
+		{"live, revoked later", gone, 15, true, true},
+		{"after the revoke", gone, 25, false, true},
+		{"another node, before its admit", late, 25, false, false},
+		{"another node, after its admit", late, 35, true, true},
+	} {
+		live, named := f.log.SnapshotAt(at(c.when)).AdmitsAt(c.id, at(c.when))
+		if live != c.live || named != c.named {
+			t.Errorf("%s: live=%v named=%v, want %v %v", c.name, live, named, c.live, c.named)
+		}
+	}
+	if f.log.SnapshotAt(time.Unix(0, 0)) != nil {
+		t.Error("a time before the log began has a snapshot")
+	}
+	if live, _ := f.log.Snapshot().Admits(gone); live {
+		t.Error("the current snapshot changed by the replay")
 	}
 }

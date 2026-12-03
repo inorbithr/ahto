@@ -66,6 +66,7 @@ func (st *Store) Prune(ctx context.Context) (int64, error) {
 		`DELETE FROM debug_logs WHERE received_us < ?`,
 		`DELETE FROM debug_crashes WHERE last_us < ?`,
 		`DELETE FROM debug_builds WHERE last_us < ?`,
+		`DELETE FROM debug_sites WHERE received_us < ?`,
 		`DELETE FROM debug_probes WHERE state NOT IN ('pending', 'live') AND ended_us < ?`,
 	} {
 		res, err := st.db.ExecContext(ctx, q, cut)

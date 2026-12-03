@@ -327,6 +327,12 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				q.GetRows()[0].GetValues()[3].GetBoolValue() != true || resp.Header.Get("Cache-Control") == immutable {
 				t.Errorf("RunQuery count: %d %s", resp.StatusCode, body)
 			}
+			// The answer names the type of each column, so a client can tell a DOUBLE of 1e15
+			// from a BIGINT of the same size.
+			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 'x' AS s, CAST(1234567890123456 AS BIGINT) AS big, CAST(1e15 AS DOUBLE) AS d, true AS b"})
+			if want := []string{"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN"}; resp.StatusCode != http.StatusOK || !slices.Equal(q.GetTypes(), want) {
+				t.Errorf("RunQuery types: %v, want %v: %s", q.GetTypes(), want, body)
+			}
 			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1;", Limit: 3})
 			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
 				t.Errorf("RunQuery limit 3: %d %s", resp.StatusCode, body)
@@ -343,6 +349,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				parts = append(parts, &m)
 			})
 			if end != "end" || len(parts) != 2 || !slices.Equal(parts[0].GetColumns(), []string{"commit_oid"}) || len(parts[1].GetColumns()) != 0 ||
+				!slices.Equal(parts[0].GetTypes(), []string{"VARCHAR"}) || len(parts[1].GetTypes()) != 0 ||
 				len(parts[0].GetRows()) != 2 || parts[0].GetSent() != 2 || parts[0].GetDone() ||
 				len(parts[1].GetRows()) != 1 || parts[1].GetSent() != 3 || !parts[1].GetTruncated() || !parts[1].GetDone() ||
 				!proto.Equal(parts[0].GetRows()[0], q.GetRows()[0]) || !proto.Equal(parts[1].GetRows()[0], q.GetRows()[2]) {
@@ -544,6 +551,8 @@ func TestListAuthorsMailmapAndFallbacks(t *testing.T) {
 	gittest.Git(t, w, "commit", "-q", "-m", "ann", "--author", "Ann <ann@example.com>")
 	write()
 	gittest.Git(t, w, "commit", "-q", "-m", "old ann", "--author", "A. Old <ann.old@example.com>")
+	write()
+	gittest.Git(t, w, "commit", "-q", "-m", "bo", "--author", "Bo <bo@example.com>")
 	if err := os.WriteFile(filepath.Join(w, ".mailmap"), []byte("Ann <ann@example.com> <ann.old@example.com>\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -572,12 +581,82 @@ func TestListAuthorsMailmapAndFallbacks(t *testing.T) {
 	}
 	want := []string{
 		"Ann|ann@example.com|2|NAME_SOURCE_MAILMAP|bot=false",
+		"Bo|bo@example.com|1|NAME_SOURCE_COMMIT|bot=false", // the committed name is not unspecified
 		"Dee Proper|dee@example.com|1|NAME_SOURCE_SIGNED_OFF_BY|bot=false",
 		"changelog|changelog@example.org|1|NAME_SOURCE_EMAIL|bot=true",
 		"committed by Cy||1|NAME_SOURCE_COMMITTER|bot=false",
 	}
 	if !slices.Equal(rows, want) {
 		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
+	}
+}
+
+// TestMailmapCountsOneAuthor proves the per-folder and per-file author counts (GetTree and
+// ListFileStats) count two emails the .mailmap joins as one person, as ListAuthors does.
+func TestMailmapCountsOneAuthor(t *testing.T) {
+	w := gittest.Init(t)
+	if err := os.MkdirAll(filepath.Join(w, "pkg"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range []string{"Ann <ann@example.com>", "A. Old <ann.old@example.com>", "Bo <bo@example.com>"} {
+		if err := os.WriteFile(filepath.Join(w, "pkg", "a.txt"), fmt.Appendf(nil, "change %d\n", i), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "pkg/a.txt")
+		gittest.Git(t, w, "commit", "-q", "-m", "change", "--author", a)
+	}
+	if err := os.MkdirAll(filepath.Join(w, "solo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range []string{"Ann <ann@example.com>", "A. Old <ann.old@example.com>"} {
+		if err := os.WriteFile(filepath.Join(w, "solo", "b.txt"), fmt.Appendf(nil, "solo %d\n", i), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "solo/b.txt")
+		gittest.Git(t, w, "commit", "-q", "-m", "solo", "--author", a)
+	}
+	if err := os.WriteFile(filepath.Join(w, ".mailmap"), []byte("Ann <ann@example.com> <ann.old@example.com>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", ".mailmap")
+	gittest.Git(t, w, "commit", "-q", "-m", "mailmap", "--author", "Bo <bo@example.com>")
+	gittest.Git(t, w, "tag", "v1")
+	head := gittest.Git(t, w, "rev-parse", "HEAD")
+	for _, derive := range []bool{false, true} {
+		f := serveLake(t, w, derive)
+		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
+			var tree sourcev1.GetTreeResponse
+			f.rest(t, "/v1/source/tree", url.Values{"commit": {head}}, &tree)
+			folder := int64(-1)
+			for _, e := range tree.GetEntries() {
+				if e.GetName() == "pkg" {
+					folder = e.GetAuthors()
+				}
+			}
+			if folder != 2 { // Ann under two emails, and Bo
+				t.Errorf("GetTree: pkg has %d authors, want 2", folder)
+			}
+			var files sourcev1.ListFileStatsResponse
+			f.rest(t, "/v1/source/files/stats", url.Values{"commit": {head}, "path": {"pkg"}}, &files)
+			if len(files.GetFiles()) != 1 || files.GetFiles()[0].GetAuthors() != 2 {
+				t.Errorf("ListFileStats: %v, want pkg/a.txt with 2 authors", files.GetFiles())
+			}
+			// solo/ was changed only by Ann, under two emails: one person.
+			var act sourcev1.GetActivityResponse
+			f.rest(t, "/v1/source/activity", url.Values{"commit": {head}, "path": {"solo"}, "bucket": {"year"}}, &act)
+			if len(act.GetBuckets()) != 1 || act.GetBuckets()[0].GetCommits() != 2 || act.GetBuckets()[0].GetAuthors() != 1 {
+				t.Errorf("GetActivity: %v, want 2 commits by 1 author", act.GetBuckets())
+			}
+			if duckdb.ArrowBuilt {
+				rows, err := runTool(t, f, "hot_files", map[string]string{"path": "solo", "last": "100"})
+				if err != nil {
+					t.Fatalf("hot_files: %v", err)
+				}
+				if len(rows) != 1 || rows[0]["commits"] != "2" || rows[0]["authors"] != "1" {
+					t.Errorf("hot_files: %v, want solo/b.txt with 2 commits by 1 author", rows)
+				}
+			}
+		})
 	}
 }
 

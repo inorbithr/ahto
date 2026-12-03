@@ -151,10 +151,17 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	full := "lower(coalesce(s.container || '.', '') || s.name)"
 	cond := a.match(full, words)
 	rank := a.rank("s.name", full, words)
-	q := `SELECT s.name, s.kind, s.container, f.path, ` + DeclLineSQL("s") + `, s.signature, ` + rank + ` AS rank, count(*) OVER ()
-FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
-WHERE f.path IS NOT NULL AND ` + cond + `
-ORDER BY rank, NOT s.exported, s.name, f.path, s.start_line LIMIT ` + a.add(limit)
+	// The matches are a MATERIALIZED CTE: with the count window in the same SELECT as the
+	// join, DuckDB plans the join over all the symbols of the lake and the head files do not
+	// narrow it (650 ms against 260 ms on golang/go, 2026-12-02). The doc-comment line is read
+	// for the limit rows only.
+	lim := a.add(limit)
+	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.signature, s.exported, ` + rank + ` AS rank
+  FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
+  WHERE f.path IS NOT NULL AND ` + cond + `),
+t AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)
+SELECT name, kind, container, path, ` + DeclLineSQL("t") + `, signature, rank, total FROM t
+ORDER BY rank, NOT exported, name, path, start_line`
 	res, err := r.e.SQL(ctx, q, a.list...)
 	if err != nil {
 		return nil, 0, err

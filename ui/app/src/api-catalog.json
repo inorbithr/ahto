@@ -106,7 +106,7 @@
     "name": "CreateProbe",
     "method": "POST",
     "path": "/v1/debug/probes",
-    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message; a record\nfollows the call that ran the line and keeps each probe site it runs until it returns\nas a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or\na snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes\npending or live."
+    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message; a record\nfollows the call that ran the line and keeps each probe site it runs until it returns\nas a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or\na snapshot or record with one, or a line the build has no probe site on (when the\nbuild sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build\nalready has 2 probes pending or live."
   },
   {
     "tag": "debug",
@@ -135,6 +135,13 @@
     "method": "GET",
     "path": "/v1/debug/node/stats",
     "description": "Answers a signed snapshot of what this node uses: build, CPU, memory and what its\nstores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls\nmade during one wait share it). The body is a JSON string, signed with the node key\n(atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a\nfigure the system cannot measure is left out. Unlike the other calls it follows the\np2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with\nsign-in off, loopback only; a public or remote gateway without sign-in does not serve\nit and names it in denied_rpcs. UNAVAILABLE when no node key is loaded."
+  },
+  {
+    "tag": "debug",
+    "name": "GetProbeSites",
+    "method": "GET",
+    "path": "/v1/debug/probes/sites",
+    "description": "Says which lines of a file the build can probe: the probe sites its build put in the\nfile (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is\nfalse when the build sent no site table (an older build, or one made without the\nwrapper); then CreateProbe does not check lines and sites is empty. file matches by\npath suffix, like a probe's file. NOT_FOUND when the build has a table and no file\nof it matches."
   },
   {
     "tag": "debug",
@@ -314,6 +321,13 @@
   },
   {
     "tag": "identity",
+    "name": "CheckpointLog",
+    "method": "POST",
+    "path": "/v1/identity/checkpoint",
+    "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Or, with draft set, answers an\nunsigned checkpoint draft for the CA to sign offline, and with signed set commits the\nentry the CA signed from it; those two work on any member of the authority group."
+  },
+  {
+    "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",
@@ -490,10 +504,24 @@
   },
   {
     "tag": "p2p",
+    "name": "GetMemberAt",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",
+    "description": "Says what the network's membership log held about one peer at a past time: the log\nentries stamped at or before `at`, applied in order. It is the question a signed\ndocument asks (\"was this key a live member when it signed?\"), so it answers about one\npeer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,\na peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not\nrun; FAILED_PRECONDITION for a network that does not admit by log."
+  },
+  {
+    "tag": "p2p",
     "name": "GetSelf",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/self",
     "description": "Returns what this node knows about itself in one network: peer ID, mode, the\naddresses it listens on and the ones it gives others, reachability and its bootstrap\npeers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this\nnode does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "ListMembers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members",
+    "description": "Lists the members the network's membership log names, revoked and expired ones too,\nby name then peer ID, with whether each is connected now. A member that is offline\nis listed; ListPeers shows only the connected. Empty for a network that does not\nadmit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network\nthis node does not run."
   },
   {
     "tag": "p2p",
@@ -508,6 +536,14 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers",
     "description": "Lists the peers connected in one network, by peer ID, with their name, addresses,\ndirection and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for\na network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchPeers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/peers/watch",
+    "description": "Streams the peers connected in one network: first the list ListPeers gives, then the\nwhole list again each time a peer joins or leaves or one changes its name, addresses\nor direction. Latency alone does not send a message. The node compares once a second.\nIt never ends by itself; it ends when the caller goes away. Over REST it is a\nserver-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "stream": true
   },
   {
     "tag": "security",
@@ -677,7 +713,7 @@
     "name": "ListAuthors",
     "method": "GET",
     "path": "/v1/source/authors",
-    "description": "Lists every author of the commits that change a file or a directory along the\nfirst-parent history of a commit, the most commits first, with the author times of\ntheir first and last such commit."
+    "description": "Lists every author of the commits that change a file or a directory in the full\nhistory reachable from a commit (not only its first-parent chain), merges left out,\nthe most commits first, with the author times of their first and last such commit."
   },
   {
     "tag": "source",

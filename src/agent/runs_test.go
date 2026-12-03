@@ -95,6 +95,9 @@ func TestRunsAreRecorded(t *testing.T) {
 	if r.GetModel() != "m1" || r.GetInputTokens() != 8 || r.GetOutputTokens() != 3 {
 		t.Errorf("model and usage on the row: %q %d %d", r.GetModel(), r.GetInputTokens(), r.GetOutputTokens())
 	}
+	if r.GetToolCalls() != 1 || r.GetFailedToolCalls() != 1 {
+		t.Errorf("tool calls on the row: %d, failed %d", r.GetToolCalls(), r.GetFailedToolCalls())
+	}
 	kinds, evs := eventKinds(t, c, id)
 	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,answer,state:finished"
 	if kinds != want {
@@ -174,6 +177,15 @@ func TestRunsAreRecorded(t *testing.T) {
 	ol, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama})
 	if err != nil || len(ol.GetRuns()) != 3 {
 		t.Errorf("ollama runs %v %v", ol, err)
+	}
+	// The peer filter: this server's peer id holds every run here; no other peer holds one.
+	mine, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "peer-a"})
+	if err != nil || len(mine.GetRuns()) != len(all.GetRuns()) {
+		t.Errorf("runs of peer-a %v %v", mine, err)
+	}
+	none, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "elsewhere"})
+	if err != nil || len(none.GetRuns()) != 0 {
+		t.Errorf("runs of another peer %v %v", none, err)
 	}
 
 	for _, tc := range []struct {
@@ -354,5 +366,50 @@ func TestRunsLateFinish(t *testing.T) {
 	}
 	if len(logged) != 0 {
 		t.Errorf("logged %v", logged)
+	}
+}
+
+// A run with three tool calls, one of them failed, keeps tool_calls=3 and failed=1 on its
+// row, with or without a usage event, and the list shows them.
+func TestRunsCountToolCalls(t *testing.T) {
+	ctx := context.Background()
+	for _, withUsage := range []bool{true, false} {
+		srv := NewServer(NewRegistry(testSettings(""), Options{Version: "test"}))
+		srv.SetRuns(Runs{Store: openRuns(t), Peer: "p"})
+		rec, err := srv.begin(ctx, runs.New{Agent: Claude}, "p", "m1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := make(chan Event, 16)
+		call := func(id string, failed bool) {
+			in <- Event{Kind: EventToolCall, Tool: &ToolCall{ID: id, Name: "ls"}}
+			in <- Event{Kind: EventToolResult, Tool: &ToolCall{ID: id, Name: "ls", IsError: failed}}
+		}
+		call("a", false)
+		call("b", true)
+		call("c", false)
+		if withUsage {
+			in <- Event{Kind: EventUsage, Usage: &Usage{InputTokens: 4, OutputTokens: 2, Turns: 3}}
+		}
+		in <- Event{Kind: EventDone, Text: "ok", ExitCode: new(int)}
+		close(in)
+		for range rec.follow(ctx, Task{}, Claude, in) {
+		}
+		c := dial(t, srv)
+		got, err := c.GetRun(ctx, &agentv1.GetRunRequest{Id: rec.ID()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := got.GetRun()
+		if r.GetToolCalls() != 3 || r.GetFailedToolCalls() != 1 {
+			t.Errorf("usage %v: row has tool_calls=%d failed=%d", withUsage, r.GetToolCalls(), r.GetFailedToolCalls())
+		}
+		if withUsage && (r.GetTurns() != 3 || r.GetInputTokens() != 4) {
+			t.Errorf("usage kept with the counts: %v", r)
+		}
+		list, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{})
+		if err != nil || len(list.GetRuns()) != 1 || list.GetRuns()[0].GetToolCalls() != 3 || list.GetRuns()[0].GetFailedToolCalls() != 1 {
+			t.Errorf("list %v %v", list, err)
+		}
 	}
 }

@@ -4,10 +4,15 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/sdk/go"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -22,9 +27,15 @@ const Name = "p2p"
 type Server struct {
 	p2pv1.UnimplementedP2PServiceServer
 
+	// WatchEvery is how often WatchPeers compares; DefaultWatchEvery when zero.
+	WatchEvery time.Duration
+
 	nodes  []*Node
 	shares *Shares
 }
+
+// DefaultWatchEvery is how often WatchPeers looks for a change.
+const DefaultWatchEvery = time.Second
 
 // NewServer returns the service over nodes, in config order, and shares. With no nodes
 // (p2p off) it lists no networks and finds none.
@@ -117,6 +128,11 @@ func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2p
 	if err != nil {
 		return nil, err
 	}
+	return &p2pv1.ListPeersResponse{Peers: peerList(nd)}, nil
+}
+
+// peerList is the peers nd is connected to, as the service reports them.
+func peerList(nd *Node) []*p2pv1.Peer {
 	peers := nd.Peers()
 	out := make([]*p2pv1.Peer, len(peers))
 	for i, p := range peers {
@@ -128,7 +144,119 @@ func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2p
 			LatencyMs: uint32(p.Latency.Milliseconds()), //nolint:gosec // a round trip fits
 		}
 	}
-	return &p2pv1.ListPeersResponse{Peers: out}, nil
+	return out
+}
+
+// WatchPeers sends the connected peers of one network, then the whole list again each time
+// a peer joins or leaves or one changes its name, addresses or direction. It compares once
+// a second and ends when the caller goes away.
+func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStreamingServer[p2pv1.WatchPeersResponse]) error {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return err
+	}
+	ctx := stream.Context()
+	every := s.WatchEvery
+	if every <= 0 {
+		every = DefaultWatchEvery
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	var last *p2pv1.WatchPeersResponse
+	for {
+		msg := &p2pv1.WatchPeersResponse{Peers: peerList(nd)}
+		if last == nil || !samePeers(last, msg) {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+			last = msg
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+// samePeers reports whether a and b list the same peers, leaving latency out: it moves on
+// every measurement and would send a message every tick.
+func samePeers(a, b *p2pv1.WatchPeersResponse) bool {
+	return slices.EqualFunc(a.GetPeers(), b.GetPeers(), func(x, y *p2pv1.Peer) bool {
+		x, y = proto.Clone(x).(*p2pv1.Peer), proto.Clone(y).(*p2pv1.Peer)
+		x.LatencyMs, y.LatencyMs = 0, 0
+		return proto.Equal(x, y)
+	})
+}
+
+// ListMembers lists every member the network's log names, connected or not. A network
+// that does not admit by log has none.
+func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (*p2pv1.ListMembersResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	out := []*p2pv1.Member{}
+	if l := nd.Log(); l != nil {
+		up := map[string]bool{}
+		for _, p := range nd.Peers() {
+			up[p.ID.String()] = true
+		}
+		now := time.Now()
+		for _, m := range l.Members() {
+			pm := &p2pv1.Member{
+				PeerId: m.ID.String(), Name: m.Name, Roles: m.Roles,
+				Revoked: m.Revoked, Live: m.Live(now), Connected: up[m.ID.String()],
+			}
+			if !m.Expires.IsZero() {
+				pm.Expires = timestamppb.New(m.Expires)
+			}
+			out = append(out, pm)
+		}
+	}
+	return &p2pv1.ListMembersResponse{Members: out}, nil
+}
+
+// GetMemberAt is what the membership log held about one peer at a past time.
+func (s *Server) GetMemberAt(_ context.Context, req *p2pv1.GetMemberAtRequest) (*p2pv1.GetMemberAtResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	id, err := peer.Decode(req.GetPeerId())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
+	if req.GetAt() == nil {
+		return nil, status.Error(codes.InvalidArgument, "at is required")
+	}
+	at := req.GetAt().AsTime()
+	if v2 := nd.LogV2(); v2 != nil {
+		past := v2.SnapshotAt(at)
+		live, named := past.AdmitsAt(id, at)
+		res := &p2pv1.GetMemberAtResponse{Found: named, Live: live, Revoked: named && !live}
+		if g, ok := past.Lookup(id); ok {
+			if g.Person != string(id) { // a workload's person is its own peer id, raw bytes
+				res.Name = g.Person
+			}
+			if g.Expires != 0 {
+				res.Expires = timestamppb.New(time.Unix(g.Expires, 0))
+			}
+		}
+		return res, nil
+	}
+	if nd.Log() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the network has no membership log")
+	}
+	m, ok := nd.Log().MemberAt(id, at)
+	if !ok {
+		return &p2pv1.GetMemberAtResponse{}, nil
+	}
+	res := &p2pv1.GetMemberAtResponse{Found: true, Live: m.Live(at), Revoked: m.Revoked, Name: m.Name, Roles: m.Roles}
+	if !m.Expires.IsZero() {
+		res.Expires = timestamppb.New(m.Expires)
+	}
+	return res, nil
 }
 
 // node is the node of network id: INVALID_ARGUMENT for an empty id, NOT_FOUND for one this

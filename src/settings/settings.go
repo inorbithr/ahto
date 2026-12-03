@@ -78,7 +78,8 @@ type Options struct {
 	// holds it whole; one a config file sets is edited there.
 	Entries []string
 	// WriteSecrets lets a secret be saved. It is still never shown: the answers give its
-	// fingerprint only. Off, a secret is set in the config file or its variable.
+	// fingerprint only. Off, a secret is set in the config file or its variable. A setting
+	// that names a program to run (a key called command) is written under the same rule.
 	WriteSecrets bool
 }
 
@@ -413,10 +414,40 @@ func (s *Server) entryLocked(t config.Traced, saved map[string]any, entry, key s
 	if holds(t, entry) && !inTree(saved, entry) {
 		return "set in a config file: edit it there"
 	}
-	if secret(key) && !s.opts.WriteSecrets {
-		return "a secret: set it in the config file"
+	if why := s.withheld(key); why != "" {
+		return why + " in the config file"
 	}
 	return ""
+}
+
+// withheld says why key is not written while the gateway takes remote callers
+// (Options.WriteSecrets off), or "": a secret, or a setting that names a program to run.
+func (s *Server) withheld(key string) string {
+	switch {
+	case s.opts.WriteSecrets:
+		return ""
+	case secret(key):
+		return "a secret: set it"
+	case runsProgram(key):
+		return "it names a program to run: set it"
+	}
+	return ""
+}
+
+// runsProgram reports a key that names a program the gateway runs, or what a sandbox
+// boots: one called command or binary, such as decide.human.command,
+// agents.mcp.servers.<name>.command, agents.<name>.binary or lake.git.binary, or the
+// jailer, firecracker, mkfs, kernel, rootfs and base_dir of a firecracker block.
+func runsProgram(key string) bool {
+	i := strings.LastIndex(key, ".")
+	last := key[i+1:]
+	switch last {
+	case "command", "binary":
+		return true
+	case "jailer", "firecracker", "mkfs", "kernel", "rootfs", "base_dir":
+		return strings.HasPrefix(key[:max(i, 0)]+".", "firecracker.") || strings.Contains(key[:max(i, 0)]+".", ".firecracker.")
+	}
+	return false
 }
 
 // holds reports an entry of the map t that the loaded settings hold.
@@ -490,8 +521,8 @@ func (s *Server) locked(t config.Traced) string {
 	switch {
 	case s.isEntries(key):
 		return "change one entry at a time: " + key + ".<name>.<field>"
-	case secret(key) && !s.opts.WriteSecrets:
-		return "a secret: set it in the config file or " + s.env(key)
+	case s.withheld(key) != "":
+		return s.withheld(key) + " in the config file or " + s.env(key)
 	case !t.Plain():
 		return "edit it in the config file"
 	}

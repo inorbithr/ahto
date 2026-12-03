@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"iter"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -42,16 +43,37 @@ func principal(id string) []byte {
 	return []byte(id)
 }
 
+// logEntry is one entry of the log as a walker sees it: its bytes, its hash, and the parse
+// of it, nil when the bytes do not parse.
+type logEntry struct {
+	raw []byte
+	h   [sha256.Size]byte
+	e   p2p.EntryV2
+	err error
+}
+
+// walkLog is the entries of log from index n on, in order: the one walker of the log, shared by
+// find and the audit index (netIndex.read).
+func walkLog(log *p2p.LogV2, n uint64) iter.Seq[logEntry] {
+	return func(yield func(logEntry) bool) {
+		for _, raw := range log.Since(n) {
+			e, err := p2p.ParseV2(raw)
+			if !yield(logEntry{raw: raw, h: sha256.Sum256(raw), e: e, err: err}) {
+				return
+			}
+		}
+	}
+}
+
 // find is the last entry of the log that match takes, with its hash. An admin call reads
 // the whole log; nothing on a request path does.
 func (s *Service) find(match func(e p2p.EntryV2, h [32]byte) bool) (p2p.EntryV2, [32]byte, bool) {
 	var found p2p.EntryV2
 	var fh [32]byte
 	ok := false
-	for _, raw := range s.log.Since(0) {
-		e, err := p2p.ParseV2(raw)
-		if h := sha256.Sum256(raw); err == nil && match(e, h) {
-			found, fh, ok = e, h, true
+	for w := range walkLog(s.log, 0) {
+		if w.err == nil && match(w.e, w.h) {
+			found, fh, ok = w.e, w.h, true
 		}
 	}
 	return found, fh, ok

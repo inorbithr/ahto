@@ -3,8 +3,11 @@ package decide
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -53,8 +56,14 @@ func NewServer(cfg Settings, asker Asker) *Server {
 	if asker != nil {
 		s.providers[Agent] = NewAgent(asker, cfg.Agent.Name)
 	}
+	if len(cfg.Human.Command) > 0 {
+		s.SetApprover(NewCommandApprover(cfg.Human.Command))
+	}
 	return s
 }
+
+// SetApprover turns the human provider on, asking a person through a.
+func (s *Server) SetApprover(a Approver) { s.providers[Human] = NewHuman(a) }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -118,39 +127,127 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 	if name == "" {
 		name = s.cfg.Provider
 	}
-	p, err := s.provider(name)
+	chain, err := s.providerChain(name)
 	if err != nil {
 		return nil, err
 	}
 
 	start := time.Now()
-	res, p, err := s.ask(ctx, p, r)
+	res, p, err := s.ask(ctx, chain[0], r)
 	if err != nil {
 		return nil, err
 	}
-	latency := time.Since(start)
 	answers, err := Settle(r, res, s.threshold(req))
 	if err != nil {
 		return nil, status.Errorf(codes.Aborted, "%s: %v", p.Name(), err)
 	}
+	first := answers // what the first provider settled: this is the row the log keeps
+	used, calibrated := []string{p.Name()}, Calibrated(p.Name())
+	var human map[string]Answer // what a person answered after the model abstained
+	for _, next := range chain[1:] {
+		rest := abstainedOf(r, answers)
+		if len(rest) == 0 {
+			break
+		}
+		sub := Request{State: r.State, Questions: rest}
+		nres, np, err := s.ask(ctx, next, sub)
+		if err != nil {
+			return nil, err
+		}
+		nans, err := Settle(sub, nres, s.threshold(req))
+		if err != nil {
+			return nil, status.Errorf(codes.Aborted, "%s: %v", np.Name(), err)
+		}
+		answers = maps.Clone(answers)
+		if np.Name() == Human {
+			human = map[string]Answer{}
+		}
+		for n, a := range nans {
+			answers[n] = a
+			if human != nil && !a.Abstained {
+				human[n] = a
+			}
+		}
+		used, calibrated = append(used, np.Name()), calibrated && Calibrated(np.Name())
+	}
+	latency := time.Since(start)
 
 	resp := &decidev1.DecideResponse{
-		Answers: answersPB(answers), Provider: p.Name(), Model: res.Model, LatencyMs: latency.Milliseconds(),
-		Calibrated: Calibrated(p.Name()),
+		Answers: answersPB(answers), Provider: strings.Join(used, ","), Model: res.Model, LatencyMs: latency.Milliseconds(),
+		Calibrated: calibrated,
 	}
 	if l := s.log.Load(); l != nil {
-		d, err := (*l).AddDecision(ctx, decisionRow((*l).HashState, r, caller(ctx), p.Name(), res.Model, latency, answers))
+		d, err := (*l).AddDecision(ctx, decisionRow((*l).HashState, r, caller(ctx), p.Name(), res.Model, latency, first))
 		if err != nil && s.onLogError != nil {
 			s.onLogError(err)
 		}
 		resp.DecisionId = d.ID
+		if err == nil && len(human) > 0 {
+			// The person's reply is what really happened for the questions the model
+			// abstained on: store it as the outcome of the model's row.
+			if err := s.linkOutcome(ctx, *l, d, r, human); err != nil && s.onLogError != nil {
+				s.onLogError(err)
+			}
+		}
 	}
 	return resp, nil
 }
 
+// providerChain resolves a provider setting: one name, or an order such as "agent,human"
+// (the first answers; each later one is asked only the questions the one before abstained).
+func (s *Server) providerChain(name string) ([]Provider, error) {
+	var out []Provider
+	seen := map[string]bool{}
+	for n := range strings.SplitSeq(name, ",") {
+		n = strings.TrimSpace(n)
+		if seen[n] {
+			return nil, status.Errorf(codes.InvalidArgument, "provider %q is listed twice", n)
+		}
+		seen[n] = true
+		p, err := s.provider(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// abstainedOf is the questions of r that answers abstained.
+func abstainedOf(r Request, answers map[string]Answer) map[string]Question {
+	rest := map[string]Question{}
+	for n, a := range answers {
+		if a.Abstained {
+			rest[n] = r.Questions[n]
+		}
+	}
+	return rest
+}
+
+// linkOutcome stores a person's answers as the outcomes of decision row d, through the
+// same check and write RecordOutcome uses.
+func (s *Server) linkOutcome(ctx context.Context, l Log, d runs.Decision, r Request, human map[string]Answer) error {
+	o := make(map[string]string, len(human))
+	for n, a := range human {
+		switch r.Questions[n].Kind {
+		case Score:
+			o[n] = strconv.Itoa(a.Score)
+		case Bool:
+			o[n] = strconv.FormatBool(a.Value)
+		default:
+			o[n] = a.Choice
+		}
+	}
+	js, err := outcomesJSON(d.Answers, o)
+	if err != nil {
+		return err
+	}
+	return l.SetOutcome(ctx, d.ID, js)
+}
+
 // Calibrated says whether the probabilities of the provider called name are calibrated:
 // a decision model's are, a language model's own numbers (the agent provider) are not.
-func Calibrated(name string) bool { return name != Agent }
+func Calibrated(name string) bool { return name != Agent && name != Human }
 
 // threshold is where an answer abstains for req: the request's, else decide.threshold, for
 // every provider. An agent's answer under it abstains too, so a caller who sets nothing
@@ -201,8 +298,10 @@ func (s *Server) provider(name string) (Provider, error) {
 		return nil, status.Error(codes.FailedPrecondition, "the hosted provider is off: set decide.jev.api_key (AHTO_DECIDE_JEV_API_KEY) to turn it on; the state leaves this machine")
 	case Agent:
 		return nil, status.Error(codes.FailedPrecondition, errNoAgent.Error())
+	case Human:
+		return nil, status.Error(codes.FailedPrecondition, "the human provider is off: set decide.human.command to a program that asks a person")
 	}
-	return nil, status.Errorf(codes.InvalidArgument, "provider %q: want local, jev or agent", name)
+	return nil, status.Errorf(codes.InvalidArgument, "provider %q: want local, jev, agent or human", name)
 }
 
 // ask calls p within the timeout. When the local sidecar cannot answer and
@@ -210,7 +309,11 @@ func (s *Server) provider(name string) (Provider, error) {
 // answered.
 func (s *Server) ask(ctx context.Context, p Provider, r Request) (Result, Provider, error) {
 	one := func(p Provider) (Result, error) {
-		ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+		wait := s.cfg.Timeout
+		if p.Name() == Human {
+			wait = s.cfg.Human.Timeout // a person takes longer than a model; the provider abstains at the deadline
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		res, err := p.Decide(ctx, r)
 		return res, s.statusOf(ctx, p, err)

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -112,6 +113,123 @@ func TestP2PJoin(t *testing.T) {
 	}
 }
 
+// A join saves the invite's fingerprint with the network (issue #363), and a join that
+// stopped after the settings write is finished by running it again (issue #362): the log
+// and key come back, the settings keep one acme, and a finished join is still refused.
+func TestP2PJoinFinishesAHalfJoin(t *testing.T) {
+	f := newInviteFixture(t)
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	listen := []string{"--p2p-listen", "/ip4/127.0.0.1/tcp/0"}
+
+	out, err := ahtoAt(t, cfgPath, append([]string{"join", f.invite, "--fingerprint", f.fingerprint}, listen...)...)
+	id := regexp.MustCompile(`(?m)^peer id: (\S+)$`).FindStringSubmatch(out)
+	if err != nil || id == nil {
+		t.Fatalf("join: %q %v", out, err)
+	}
+	b, err := os.ReadFile(saved)
+	if err != nil || !strings.Contains(string(b), "fingerprint: "+f.fingerprint) {
+		t.Fatalf("the join did not save the fingerprint: %v\n%s", err, b)
+	}
+
+	// The crash: the settings are written, the log and the key are not.
+	for _, name := range []string{"acme.members", "acme.key"} {
+		if err := os.Remove(filepath.Join(keys, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err = ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint)
+	if err != nil || !strings.Contains(out, "peer id: ") || !strings.Contains(out, "finished the join") {
+		t.Fatalf("the second join: %q %v", out, err)
+	}
+	if again, err := os.ReadFile(saved); err != nil || string(again) != string(b) {
+		t.Errorf("the finished join changed the settings: %v\n%s", err, again)
+	}
+	if got, err := ahtoAt(t, cfgPath, "id", "--network", "acme"); err != nil || !strings.Contains(out, strings.TrimSpace(got)) {
+		t.Errorf("the peer id after the finished join: %q %v; join printed %q", got, err, out)
+	}
+	if got, err := ahtoAt(t, cfgPath, "network", "--network", "acme"); err != nil || !strings.Contains(got, f.fingerprint) {
+		t.Errorf("network after the finished join: %q %v", got, err)
+	}
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a join of a finished network: %v", err)
+	}
+
+	// A half join with a log that has entries keeps them; the key alone is made again.
+	if err := os.Remove(filepath.Join(keys, "acme.key")); err != nil {
+		t.Fatal(err)
+	}
+	logBefore, _ := os.ReadFile(filepath.Join(keys, "acme.members"))
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Errorf("a join with only the key missing: %v", err)
+	}
+	if logAfter, _ := os.ReadFile(filepath.Join(keys, "acme.members")); !bytes.Equal(logBefore, logAfter) {
+		t.Error("the finished join rewrote the log")
+	}
+}
+
+// A half join from before the pin has no fingerprint saved: finishing it saves the invite's
+// (issue #383), after the CA check, and the node then checks its log against it.
+func TestP2PJoinHalfJoinSavesTheFingerprint(t *testing.T) {
+	f := newInviteFixture(t)
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	// The old half join: no fingerprint in the settings, no log, no key.
+	b, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`(?m)^\s*fingerprint: \S+\n`).ReplaceAll(b, nil)
+	if bytes.Equal(old, b) {
+		t.Fatalf("no fingerprint line to remove:\n%s", b)
+	}
+	if err := os.WriteFile(saved, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"acme.members", "acme.key"} {
+		if err := os.Remove(filepath.Join(keys, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil || !strings.Contains(out, "peer id: ") {
+		t.Fatalf("finishing the old half join: %q %v", out, err)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil || strings.Count(string(got), "id: acme") != 1 || !strings.Contains(string(got), "fingerprint: "+f.fingerprint) {
+		t.Errorf("the finished join did not save the fingerprint once: %v\n%s", err, got)
+	}
+	if _, err := ahtoAt(t, cfgPath, "network", "--network", "acme"); err != nil {
+		t.Errorf("network after the pinned finish: %v", err)
+	}
+}
+
+// A half join is finished only under the CA and fingerprint the settings hold.
+func TestP2PJoinHalfJoinRefusesAnotherNetworkCA(t *testing.T) {
+	f := newInviteFixture(t)
+	other := newInviteFixture(t) // an acme with another CA
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "saved.yaml"))
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.dir, "laptop", "acme.members")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ahtoAt(t, cfgPath, "join", other.invite, "--fingerprint", other.fingerprint); err == nil || !strings.Contains(err.Error(), "CA") {
+		t.Errorf("a half join finished under another CA: %v", err)
+	}
+}
+
 // With no SETTINGS_FILE a first join creates settings.yaml in the user config directory;
 // a blank saved file is taken as empty.
 func TestP2PJoinCreatesTheDefaultSavedFile(t *testing.T) {
@@ -204,7 +322,7 @@ func TestOpenInvite(t *testing.T) {
 	}
 }
 
-// Invite refuses what it cannot carry or would make wrong: a psk network, no bootstrap,
+// Invite refuses what it cannot carry or would make wrong: no bootstrap,
 // a ttl out of range.
 func TestP2PInviteRefuses(t *testing.T) {
 	f := newInviteFixture(t)
@@ -221,12 +339,212 @@ func TestP2PInviteRefuses(t *testing.T) {
 	if _, err := ahtoAt(t, f.adminCfg, "invite"); err == nil || !strings.Contains(err.Error(), "no bootstrap") {
 		t.Errorf("invite with no bootstrap: %v", err)
 	}
-	psk := filepath.Join(f.dir, "acme.psk")
-	writeConfig(t, psk, "")
-	writeConfig(t, f.adminCfg, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      psk_file: %s\n      listen: [/ip4/127.0.0.1/tcp/0]\n      bootstrap: [%s]\n", keys, psk, f.boot))
-	if _, err := ahtoAt(t, f.adminCfg, "invite"); err == nil || !strings.Contains(err.Error(), "pre-shared key") {
-		t.Errorf("invite for a psk network: %v", err)
+}
+
+// pskFixture is an admin whose network acme has a pre-shared key and the TCP bootstrap.
+func newPSKFixture(t *testing.T) (f inviteFixture, hexKey string) {
+	t.Helper()
+	f = newInviteFixture(t)
+	keys := filepath.Join(f.dir, "admin")
+	writeConfig(t, f.adminCfg, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      psk_file: acme.psk\n      listen: [/ip4/127.0.0.1/tcp/0]\n      bootstrap: [%s]\n", keys, f.boot))
+	if _, err := ahtoAt(t, f.adminCfg, "psk"); err != nil {
+		t.Fatal(err)
 	}
+	b, err := os.ReadFile(filepath.Join(keys, "acme.psk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, strings.TrimSpace(strings.Split(string(b), "\n")[2])
+}
+
+// A psk invite carries the key sealed under a one-time code: the joiner with the code gets
+// the same key file, 0600, and the settings point at it; a wrong or missing code, a second
+// join and an expired invite are refused; and the key itself shows nowhere the node prints.
+func TestP2PPSKInvite(t *testing.T) {
+	f, hexKey := newPSKFixture(t)
+	raw, _ := hex.DecodeString(hexKey)
+	leaks := []string{hexKey, base64.StdEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)}
+	noLeak := func(what, text string) {
+		t.Helper()
+		for _, l := range leaks {
+			if strings.Contains(text, l) {
+				t.Errorf("%s shows the pre-shared key", what)
+			}
+		}
+	}
+
+	out, err := ahtoAt(t, f.adminCfg, "invite")
+	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
+	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
+	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
+	if err != nil || inv == nil || code == nil || fp == nil {
+		t.Fatalf("psk invite: %q %v", out, err)
+	}
+	noLeak("invite output", out)
+	if body, _ := base64.RawURLEncoding.DecodeString(inv[1]); len(body) == 0 || strings.Contains(string(body), code[1]) {
+		t.Error("the invite carries its own code")
+	} else {
+		noLeak("invite body", string(body))
+	}
+	if !strings.Contains(out, "--code-file <file>") || !strings.Contains(out, EnvPrefix+"JOIN_CODE") || !strings.Contains(out, "shows in ps") {
+		t.Errorf("the join hint does not prefer a file, stdin or the environment over --code:\n%s", out)
+	}
+	if strings.Contains(out, "--fingerprint <fingerprint> --code <code>") {
+		t.Errorf("the join hint puts the code on the command line:\n%s", out)
+	}
+	if _, _, err := openInvite(inv[1], fp[1], time.Now().Add(2*time.Hour)); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("a psk invite past its 1h default life: %v", err)
+	}
+
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	pskPath := filepath.Join(keys, "acme.psk")
+
+	for name, args := range map[string][]string{
+		"no code":    {"join", inv[1], "--fingerprint", fp[1]},
+		"wrong code": {"join", inv[1], "--fingerprint", fp[1], "--code", "AAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		o, err := ahtoAt(t, cfgPath, args...)
+		if err == nil || !strings.Contains(err.Error(), "--code") {
+			t.Errorf("join with %s: %q %v", name, o, err)
+			continue
+		}
+		noLeak(name+" output", o+err.Error())
+		if _, serr := os.Stat(pskPath); serr == nil {
+			t.Errorf("join with %s wrote the key file", name)
+		}
+		if b, _ := os.ReadFile(saved); strings.Contains(string(b), "acme") {
+			t.Errorf("join with %s wrote the saved file:\n%s", name, b)
+		}
+	}
+
+	out, err = ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0")
+	if err != nil || !strings.Contains(out, "peer id: ") {
+		t.Fatalf("join: %q %v", out, err)
+	}
+	noLeak("join output", out)
+	b, err := os.ReadFile(pskPath)
+	if err != nil || !strings.Contains(string(b), hexKey) {
+		t.Fatalf("the joiner's key file: %q %v", b, err)
+	}
+	if fi, _ := os.Stat(pskPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v, want 0600", fi.Mode().Perm())
+	}
+	sb, _ := os.ReadFile(saved)
+	if !strings.Contains(string(sb), "psk_file: acme.psk") {
+		t.Errorf("saved file lacks psk_file:\n%s", sb)
+	}
+	noLeak("saved settings", string(sb))
+	for _, args := range [][]string{{"network", "--network", "acme"}, {"id", "--network", "acme"}} {
+		o, err := ahtoAt(t, cfgPath, args...)
+		if err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		noLeak(args[0]+" output", o)
+	}
+
+	// The same invite again, with the right code, is refused: the node is in the network.
+	if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1]); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a reused invite: %v", err)
+	}
+	// Opened under another network's name the seal does not open.
+	if _, err := openPSK("other", code[1], mustSealed(t, inv[1])); err == nil {
+		t.Error("a seal opened under another network id")
+	}
+}
+
+// The code reaches join from a file, from stdin, from the environment and from --code; each
+// opens the key, and a file wins over --code.
+func TestP2PJoinCodeSources(t *testing.T) {
+	f, hexKey := newPSKFixture(t)
+	out, err := ahtoAt(t, f.adminCfg, "invite")
+	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
+	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
+	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
+	if err != nil || inv == nil || code == nil || fp == nil {
+		t.Fatalf("psk invite: %q %v", out, err)
+	}
+	codeFile := filepath.Join(f.dir, "code.txt")
+	if err := os.WriteFile(codeFile, []byte(code[1]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		args  []string
+		env   string
+		stdin string
+	}{
+		"file":           {args: []string{"--code-file", codeFile}},
+		"stdin":          {args: []string{"--code-file", "-"}, stdin: code[1] + "\n"},
+		"env":            {env: code[1]},
+		"flag":           {args: []string{"--code", code[1]}},
+		"file over flag": {args: []string{"--code-file", codeFile, "--code", "AAAAAAAAAAAAAAAAAAAAAA"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p2pEnv(t)
+			t.Setenv(EnvPrefix+"JOIN_CODE", c.env)
+			saved := filepath.Join(f.dir, name+"-saved.yaml")
+			writeConfig(t, saved, "")
+			t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+			keys := filepath.Join(f.dir, name)
+			cfgPath := filepath.Join(f.dir, name+".yaml")
+			writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+			var o, eo bytes.Buffer
+			cmd := New("test")
+			cmd.Writer, cmd.ErrWriter, cmd.Reader = &o, &eo, strings.NewReader(c.stdin)
+			args := append([]string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "join", inv[1], "--fingerprint", fp[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0"}, c.args...)
+			if err := cmd.Run(t.Context(), args); err != nil {
+				t.Fatalf("join: %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(keys, "acme.psk")); err != nil || !strings.Contains(string(b), hexKey) {
+				t.Errorf("key file: %q %v", b, err)
+			}
+		})
+	}
+	t.Run("oversized file", func(t *testing.T) {
+		big := filepath.Join(f.dir, "big.txt")
+		if err := os.WriteFile(big, []byte(strings.Repeat("A", 5000)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(f.dir, "big.yaml")
+		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "bigkeys")))
+		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", big); err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("join with an oversized code file: %v", err)
+		}
+	})
+	t.Run("missing file", func(t *testing.T) {
+		cfgPath := filepath.Join(f.dir, "none.yaml")
+		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "none")))
+		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", filepath.Join(f.dir, "absent")); err == nil || !strings.Contains(err.Error(), "--code-file") {
+			t.Errorf("join with a missing code file: %v", err)
+		}
+	})
+}
+
+// A psk network takes tcp bootstrap addresses only; a quic one is refused at invite time.
+func TestP2PPSKInviteRefusesQUICBootstrap(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	quic := strings.Replace(f.boot, "/tcp/4001", "/udp/4001/quic-v1", 1)
+	out, err := ahtoAt(t, f.adminCfg, "invite", "--bootstrap", quic)
+	if err == nil || !strings.Contains(err.Error(), "TCP only") || out != "" {
+		t.Errorf("psk invite with a quic bootstrap: %q %v", out, err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "invite", "--bootstrap", f.boot); err != nil {
+		t.Errorf("psk invite with a tcp bootstrap: %v", err)
+	}
+}
+
+func mustSealed(t *testing.T, invite string) []byte {
+	t.Helper()
+	b, _ := base64.RawURLEncoding.DecodeString(invite)
+	var inv nodeInvite
+	if err := json.Unmarshal(b, &inv); err != nil || len(inv.PSK) == 0 {
+		t.Fatalf("invite has no sealed psk: %v", err)
+	}
+	return inv.PSK
 }
 
 // TestSignatureDomainsDistinct lists every domain prefix ahto signs or hashes under. No
@@ -248,5 +566,38 @@ func TestSignatureDomainsDistinct(t *testing.T) {
 				t.Errorf("domain %s (%q) begins domain %s (%q)", a, da, b, db)
 			}
 		}
+	}
+}
+
+// A join prints the invite id, and `admit --invite` spends it: the log takes one peer
+// under an invite and refuses the next, in the same run and in a later one (each ahtoAt
+// reads the log file again, as a restart does).
+func TestP2PInviteAdmitsOnce(t *testing.T) {
+	f := newInviteFixture(t)
+	join := func(name string) (peerID, inviteID string) {
+		cfg := filepath.Join(f.dir, name+".yaml")
+		writeConfig(t, cfg, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, name)))
+		t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, name+"-saved.yaml"))
+		out, err := ahtoAt(t, cfg, "join", f.invite, "--fingerprint", f.fingerprint)
+		id := regexp.MustCompile(`(?m)^peer id: (\S+)$`).FindStringSubmatch(out)
+		inv := regexp.MustCompile(`--invite (\S+)`).FindStringSubmatch(out)
+		if err != nil || id == nil || inv == nil {
+			t.Fatalf("join %s: %q %v", name, out, err)
+		}
+		return id[1], inv[1]
+	}
+	p1, inv := join("one")
+	p2, inv2 := join("two")
+	if inv != inv2 {
+		t.Fatalf("one invite, two ids: %s %s", inv, inv2)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", p1, "--network", "acme", "--invite", inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", p2, "--network", "acme", "--invite", inv); err == nil || !strings.Contains(err.Error(), "spent") {
+		t.Errorf("a second peer under the invite: %v", err)
+	}
+	if out, err := ahtoAt(t, f.adminCfg, "network", "--network", "acme"); err != nil || strings.Contains(out, p2) {
+		t.Errorf("the refused peer is in the log: %q %v", out, err)
 	}
 }

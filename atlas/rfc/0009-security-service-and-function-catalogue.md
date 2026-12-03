@@ -717,7 +717,7 @@ Decided and built:
   (default, each commit on its author's own offset) or `utc`. All arithmetic is BIGINT:
   `author_ts::BIGINT + author_tz::BIGINT * 60`, floored division, and the day of the week
   from the Unix epoch (a Thursday). Empty slots are left out; at most 168 rows.
-- `repo_summary` (History, `NoRepository`, not `Pure`: a new snapshot changes it): one row
+- `repo_summary` (History, `OptionalRepository`, not `Pure`: a new snapshot changes it): one row
   per repository `ListRepositories` lists, or only the one named (by id or name, refused
   `NOT_FOUND` when removed, unknown or without a snapshot, as every built-in). Columns
   `repo`, `commits`, `authors`, `first_time`, `last_time` (Unix seconds), `last_commit` (the
@@ -761,3 +761,29 @@ Proof:
   that it is left out and refused `NOT_FOUND` by id and by name, as an unknown name is.
 - `TestFindActivityMatchGit` checks `FindFiles` with `exclude` against `git ls-tree`,
   alone and with `text`.
+
+## Correction (2026-12-02): a named repository on repo_summary and shared_authors (issue 341)
+
+Asked: `function_call` with `repo_summary` and `repository` was refused "takes no commit",
+and with `repositories` refused "reads no repository, so there is nothing to compare",
+although the description says a call may name one.
+
+Found: two causes. `Call` resolves a named repository to its head and fills `CommitOid`
+before the built-in runs, so the built-in's own `call.Commit != ""` guard (in `repo_summary`
+and in `shared_authors`) read that resolved head as a commit the caller sent, and refused
+every call that named a repository. Separately, both built-ins used `NoRepository`, the flag
+of the agent run table that reads none, so `callAcross` refused `repositories`. The two
+meanings (reads none, reads all unless one is named) shared one flag.
+
+Decided: one flag per meaning. `OptionalRepository` is new, for a built-in that reads every
+repository unless one is named; `NoRepository` stays for the run built-ins. The commit
+refusal moves out of each built-in into one place, `Builtin.refuseCommit`, called by `Call`
+and `Stream` with the caller's commit before `resolve`, and applies to both kinds. The
+message is unchanged.
+
+Built: `OptionalRepository` in `src/function/builtin.go` (`check` and `callAcross` honour
+it), the two source guards removed, both built-ins flagged `OptionalRepository`.
+`TestRepoSummary` now also calls through the function service (the route `function_call`
+takes): `repository` answers one row, `repositories` answers two with the `repository`
+column, neither answers all, and a commit sent to `repo_summary` or `shared_authors` is
+still refused `takes no commit`. It failed before the change on the `repository` call.
