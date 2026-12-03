@@ -129,6 +129,9 @@ type state struct {
 	// logins names the author_logins files of the manifest (loginsOf): a file answer kept
 	// across manifests (Server.file) is read again when they change.
 	logins string
+	// history names the files of the tables the file, symbol, commit and person kinds of
+	// Search read (historyOf): a search index (searchindex.go) is built again when they change.
+	history string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -166,7 +169,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		workers: make(chan struct{}, workerSlots(s.Limits))}
 	if n := s.Limits.SearchBytes(); n > 0 {
-		srv.codeIndexes, srv.codeIndexLimit = newLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
 	}
 	return srv, nil
 }
@@ -292,7 +295,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, nil
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...), history: historyOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

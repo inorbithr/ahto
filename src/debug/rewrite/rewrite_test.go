@@ -9,6 +9,8 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -74,7 +76,7 @@ func raw(x int) int { return x + 1 }
 func (c *Cart) Count() int { return c.n }
 `
 
-var guard = regexp.MustCompile(`if _ahtoS[0-9a-f]+\[\d+\]\.On\(\) \{ _ahtoS[0-9a-f]+\[\d+\]\.Hit\([^)]*\)* \}; `)
+var guard = regexp.MustCompile(`if _ahtoS[0-9a-f]+\[\d+\]\.On\(\) \{ _ahtoS[0-9a-f]+\[\d+\]\.Hit\(.*?\) \}; `)
 
 // lineOf is the line of the first text of sample that starts with text.
 func lineOf(text string) int {
@@ -167,26 +169,301 @@ func TestFileSkips(t *testing.T) {
 }
 
 // Rewriting this very package type-checks too: a larger body of real code.
-func TestFileOwnSource(t *testing.T) {
+func TestPackageOwnSource(t *testing.T) {
 	if testing.Short() {
 		t.Skip("type-checks against the SDK source")
 	}
-	src, err := os.ReadFile("rewrite.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, sites, err := File("/x/rewrite.go", src)
-	if err != nil {
-		t.Fatal(err)
+	var in []Source
+	for _, n := range []string{"rewrite.go", "capture.go"} {
+		src, err := os.ReadFile(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in = append(in, Source{Name: "/x/" + n, Src: src})
 	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "rewrite.go", out, 0)
+	imp := importer.ForCompiler(fset, "source", nil)
+	res, err := Package(in, Options{Path: "rewrite", Importer: imp})
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	if _, err := conf.Check("rewrite", fset, []*ast.File{f}, nil); err != nil {
+	var files []*ast.File
+	sites := 0
+	for _, r := range res {
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		sites += len(r.Sites)
+		f, err := parser.ParseFile(fset, r.Name, r.Out, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: imp}
+	if _, err := conf.Check("rewrite", fset, files, nil); err != nil {
 		t.Fatal(err)
 	}
-	t.Log(fmt.Sprint(len(sites), " sites"))
+	t.Log(fmt.Sprint(sites, " sites"))
+}
+
+const typed = `package shop
+
+import "time"
+
+type Names []string
+
+type T struct{ n int }
+
+func (t *T) Run(id int, name string, ratio float32, ok bool, items Names, p *T, d time.Duration) (res int) {
+	total := 0
+	for i := 0; i < id; i++ {
+		total += i
+		tmp := total * 2
+		_ = tmp
+	}
+	f := func(a int) int {
+		b := a + id
+		return b
+	}
+	len := 3
+	return total + f(len)
+}
+`
+
+func TestPackageCapturesVariables(t *testing.T) {
+	if testing.Short() {
+		t.Skip("type-checks against the standard library source")
+	}
+	res, err := Package([]Source{{Name: "/b/shop/run.go", Src: []byte(typed)}},
+		Options{Path: "shop", Importer: importer.ForCompiler(token.NewFileSet(), "source", nil)})
+	if err != nil || len(res) != 1 || res[0].Err != nil {
+		t.Fatalf("%v %v", err, res)
+	}
+	r := res[0]
+	byLine := map[int]Site{}
+	for _, s := range r.Sites {
+		byLine[s.Line] = s
+	}
+	has := func(line int, name string) bool {
+		for _, v := range byLine[line].Vars {
+			if v == name {
+				return true
+			}
+		}
+		return false
+	}
+	wantAt := func(text string) int {
+		return strings.Count(typed[:strings.Index(typed, text)], "\n") + 1
+	}
+	// The first statement sees the parameters: numbers, strings, bools, durations by value,
+	// slices and maps by length; the pointer is left out, and so is the not-yet-declared total.
+	first := wantAt("total := 0")
+	for _, n := range []string{"id", "name", "ratio", "ok", "items.len", "d", "res"} {
+		if !has(first, n) {
+			t.Errorf("line %d does not capture %q: %v", first, n, byLine[first].Vars)
+		}
+	}
+	for _, n := range []string{"p", "t", "total"} {
+		if has(first, n) {
+			t.Errorf("line %d captures %q", first, n)
+		}
+	}
+	if !has(wantAt("_ = tmp"), "tmp") || !has(wantAt("_ = tmp"), "i") {
+		t.Errorf("a loop body sees its locals: %v", byLine[wantAt("_ = tmp")].Vars)
+	}
+	if has(wantAt("tmp := total * 2"), "tmp") {
+		t.Error("tmp is not in scope before its declaration")
+	}
+	// A function literal names its own values only, not the function around it.
+	if v := byLine[wantAt("return b")].Vars; len(v) != 2 || !has(wantAt("return b"), "a") || !has(wantAt("return b"), "b") {
+		t.Errorf("the literal captures %v, want a and b", v)
+	}
+	// The user's own len hides the builtin: no length is taken.
+	if has(wantAt("return total + f(len)"), "items.len") {
+		t.Error("len is shadowed, so no site may call it")
+	}
+	out := string(r.Out)
+	for _, want := range []string{`_ahtoprobe.Int64("id", int64(id))`, `_ahtoprobe.String("name", string(name))`,
+		`_ahtoprobe.Float("ratio", float64(ratio))`, `_ahtoprobe.Bool("ok", bool(ok))`, `_ahtoprobe.Int("items.len", len(items))`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in the output", want)
+		}
+	}
+	// The output type-checks against the real SDK.
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "run.go", r.Out, 0)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	if _, err := conf.Check("shop", fset, []*ast.File{f}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// A package that does not type-check still gets its sites, with no variables.
+func TestPackageWithoutTypes(t *testing.T) {
+	src := "package a\nfunc f(x int) { y := x; _ = y; undefined() }\n"
+	for name, o := range map[string]Options{
+		"type error":  {Path: "a", Importer: importer.ForCompiler(token.NewFileSet(), "source", nil)},
+		"no importer": {Path: "a"},
+	} {
+		res, err := Package([]Source{{Name: "a.go", Src: []byte(src)}}, o)
+		if err != nil || res[0].Err != nil || len(res[0].Sites) == 0 {
+			t.Fatalf("%s: %v %v", name, err, res)
+		}
+		for _, s := range res[0].Sites {
+			if len(s.Vars) != 0 {
+				t.Errorf("%s: site %v captures", name, s)
+			}
+		}
+	}
+	res, err := Package([]Source{{Name: "a_test.go", Src: []byte(src)}, {Name: "b.go", Src: []byte("package a\nvar x = 1\n")}}, Options{Path: "a"})
+	if err != nil || !errors.Is(res[0].Err, ErrSkipped) || !errors.Is(res[1].Err, ErrSkipped) {
+		t.Fatalf("skips: %v %v", err, res)
+	}
+}
+
+const structSrc = `package shop
+
+import "errors"
+
+type inner struct {
+	hidden int
+	Name   string
+}
+
+type order struct {
+	ID    int
+	in    inner
+	Total float64
+}
+
+type linked struct{ next *linked }
+
+type withSlice struct{ xs []int }
+
+type failer interface{ Error() string }
+
+func Run(o order, l linked, w withSlice, err error, f failer, bad *order) error {
+	n := 1
+	_ = n
+	if err != nil {
+		return errors.New("x")
+	}
+	return nil
+}
+`
+
+func TestPackageCapturesErrorsAndStructs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("type-checks against the standard library source")
+	}
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	res, err := Package([]Source{{Name: "/b/shop/run.go", Src: []byte(structSrc)}}, Options{Path: "shop", Importer: imp})
+	if err != nil || res[0].Err != nil {
+		t.Fatalf("%v %v", err, res)
+	}
+	at := strings.Count(structSrc[:strings.Index(structSrc, "n := 1")], "\n") + 1
+	var vars []string
+	for _, s := range res[0].Sites {
+		if s.Line == at {
+			vars = s.Vars
+		}
+	}
+	if got := strings.Join(vars, ","); got != "err,f,o" {
+		t.Errorf("captures %q, want err,f,o (a pointer, a slice and a custom type with Error are checked below)", got)
+	}
+	out := string(res[0].Out)
+	for _, want := range []string{`_ahtoprobe.Any("o", o)`, `_ahtoprobe.Err("err", error(err))`, `_ahtoprobe.Err("f", error(f))`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in the output", want)
+		}
+	}
+	for _, no := range []string{`"l"`, `"w"`, `"bad"`} {
+		if strings.Contains(out, "_ahtoprobe.Any("+no) {
+			t.Errorf("%s is captured but holds a pointer or slice", no)
+		}
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "run.go", res[0].Out, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("shop", fset, []*ast.File{f}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+const escapeSrc = `package esc
+
+type T struct{ n int }
+
+type pair struct {
+	a int
+	b string
+}
+
+func Sum(xs []int, label string, scale float64, t *T, pr pair, err error) (total int, s string) {
+	buf := [4]int{}
+	for i, x := range xs {
+		buf[i%4] += x
+		total += x * int(scale)
+	}
+	cnt := len(xs)
+	s = label
+	t.n = cnt
+	if err != nil {
+		cnt++
+	}
+	_ = pr
+	return total + buf[0], s
+}
+`
+
+// Turning the sites on must not move anything to the heap: a value is copied into a typed
+// slot, never referenced, so the compiler's escape analysis finds the same escapes.
+func TestSitesDoNotEscape(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go compiler")
+	}
+	heap := func(src []byte, dir string) map[string]bool {
+		d, err := os.MkdirTemp(".", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.RemoveAll(d) }()
+		if err := os.WriteFile(filepath.Join(d, "esc.go"), src, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(t.Context(), "go", "build", "-tags=duckdb_arrow", "-gcflags=-m", "./"+d).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		got := map[string]bool{}
+		for _, l := range strings.Split(string(out), "\n") {
+			if i := strings.Index(l, "moved to heap: "); i >= 0 {
+				got[l[i:]] = true
+			}
+		}
+		return got
+	}
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	res, err := Package([]Source{{Name: "esc.go", Src: []byte(escapeSrc)}}, Options{Path: "esc", Importer: imp})
+	if err != nil || res[0].Err != nil {
+		t.Fatalf("%v %v", err, res)
+	}
+	if n := len(res[0].Sites); n < 8 {
+		t.Fatalf("only %d sites", n)
+	}
+	if !strings.Contains(string(res[0].Out), `_ahtoprobe.Int("xs.len"`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Any("pr", pr)`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Err("err", error(err))`) {
+		t.Fatal("no variables captured")
+	}
+	before, after := heap([]byte(escapeSrc), "esc_before"), heap(res[0].Out, "esc_after")
+	for k := range after {
+		if !before[k] {
+			t.Errorf("rewriting moves to the heap: %s", k)
+		}
+	}
 }

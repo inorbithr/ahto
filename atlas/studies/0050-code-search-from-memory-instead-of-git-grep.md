@@ -46,6 +46,7 @@ ADR 0045:
 | `src/source/search.go` | `Server.grep` reads the index first; `codeMatcher` without regexps |
 | `src/source/posture.go` | `Server.warm` builds the indexes last |
 | `src/source/source.go` | `codeIndexes`, an LRU bounded in bytes, and `codeIndexLimit` |
+| `src/source/cache.go`, `src/internal/lru/lru.go` | `newWholeLRU` and `Options.MaxValue`: the code index LRU keeps an index as heavy as its bound (issue 464) |
 | `src/lake/settings.go`, `docs/configuration.md` | `search_memory`, `SearchBytes`, validation |
 | `src/source/codeindex_test.go` | Index against git grep on an edge-case fixture; the too-big mark |
 | `src/source/search_bench_test.go` | `BenchmarkSearchCode`, `BenchmarkSearchAll`, `BenchmarkCodeIndex` |
@@ -66,9 +67,40 @@ ADR 0045:
 same lines, line numbers, order and "more" flag. It also checks that the index refuses
 four searches that git grep folds differently.
 
+## Large repositories rebuilt their index on every search (2026-12-03, issue 464)
+
+The LRU refused any value over an eighth of its bound. At the default `search_memory` of
+512MiB, that meant every code index over 64 MiB, while `codeIndexLimit` allows 384 MiB. Such
+an index was built, refused and handed to `Evicted`. The search ran git grep within the
+150 ms budget and answered `partial`, and the next search built the index again. One gateway
+session logged 416 builds.
+
+`lru.Options.MaxValue` now sets the heaviest entry kept. Zero keeps the eighth. The code
+index cache sets it to the whole bound through `newWholeLRU`. Measured through
+`source_search` (`kinds: ["code"]`, `limit: 3`) on a laptop lake of nine repositories:
+
+| Search | Before | After |
+|---|---|---|
+| "func TestReadFull", all repositories | 0 hits, `partial`, 155 ms | 1 hit, 10.7 ms |
+| "func TestReadFull" in golang/go | 1 hit, `partial`, 156 ms | 1 hit, 15.7 ms |
+| "ReadFull" in golang/go | 177 hits, `partial`, 156 ms | 376 hits, 15.1 ms |
+| The same searches repeated | the same, plus three index rebuilds | 0.07 ms (answer cache), no rebuild |
+| Index builds after a restart | 3 more per search | 9, one per repository |
+
+`TestCodeIndexCacheKeepsALargeIndex` fails without `MaxValue` and passes with it.
+`TestMaxValue` covers the option in the LRU.
+
 ## Follow-ups
 
 - Issue 447 (part of issue 403): in-memory indexes for the commit, symbol, person and file
   kinds. Their DuckDB queries are most of the 35.5 ms left in a new search over every kind.
 - One index per head. Several large repositories whose text passes `search_memory`
   together evict each other.
+
+## Update 2026-12-03: the four DuckDB kinds (issue 447)
+
+Re-measured on the benchmark repository: a search over every kind with the code index only
+took about 12.4 ms (the 35.5 ms above was on a busier machine), almost all of it in the
+DuckDB statements of the file, symbol, commit and person kinds. With a per-head
+`query.SearchIndex` for those four it takes about 38 µs. `TestSearchIndexMatchesSQL` holds
+the four to the rows, totals and order of their SQL. See ADR 0045, update 2026-12-03.

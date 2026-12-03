@@ -98,8 +98,9 @@ service DebugService {
   // as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
   // service, version, file (as the build reports code.file.path), line and kind.
   // INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
-  // a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
-  // pending or live.
+  // a snapshot or record with one, or a line the build has no probe site on (when the
+  // build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+  // already has 2 probes pending or live.
   rpc CreateProbe(CreateProbeRequest) returns (CreateProbeResponse) {
     option (google.api.http) = {
       post: "/v1/debug/probes"
@@ -126,6 +127,16 @@ service DebugService {
   rpc ListProbes(ListProbesRequest) returns (ListProbesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/probes"};
+  }
+  // Says which lines of a file the build can probe: the probe sites its build put in the
+  // file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+  // false when the build sent no site table (an older build, or one made without the
+  // wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+  // path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+  // of it matches.
+  rpc GetProbeSites(GetProbeSitesRequest) returns (GetProbeSitesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/probes/sites"};
   }
   // Ends a pending or live probe (state removed); the service drops it on its next
   // poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
@@ -596,6 +607,36 @@ message ListProbesResponse {
   repeated Probe probes = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
+}
+
+// GetProbeSitesRequest is the input of GetProbeSites.
+message GetProbeSitesRequest {
+  // A service.name.
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
+  // The build's service.version.
+  string version = 2 [(google.api.field_behavior) = REQUIRED];
+  // A file of the build, by path suffix, as the code view names it.
+  string file = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ProbeSite is a line a build can probe.
+message ProbeSite {
+  // The line, from 1.
+  int32 line = 1;
+  // The function the line is in, as the build names it; may be empty.
+  string function = 2;
+  // The variables a site there captures, by the names the debugger shows.
+  repeated string variables = 3;
+}
+
+// GetProbeSitesResponse is the output of GetProbeSites.
+message GetProbeSitesResponse {
+  // Whether the build sent a site table. When false, any line may be probed.
+  bool known = 1;
+  // The file as the build names it.
+  string file = 2;
+  // The lines with a site, in line order.
+  repeated ProbeSite sites = 3;
 }
 
 // RemoveProbeRequest is the input of RemoveProbe.

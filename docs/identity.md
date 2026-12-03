@@ -56,6 +56,19 @@ ahto p2p ca checkpoint    # sign one now, on a node run this way
 The command asks the running gateway, as the owner or an admin. A node without the CA key
 refuses it.
 
+To keep the CA key off every gateway, sign offline. The key file stays on one machine that
+runs no gateway:
+
+```sh
+ahto p2p ca checkpoint --draft > draft          # on any gateway: an unsigned checkpoint
+ahto p2p ca checkpoint --sign draft > signed    # on the CA machine, from the key file
+ahto p2p ca checkpoint --submit signed          # on the gateway: it commits the entry
+```
+
+`--sign` needs the config and the CA key file, not a gateway. It signs only a checkpoint
+draft made for that key. A draft goes stale when another entry lands first; the gateway then
+answers that it must be taken again.
+
 ## Sign in
 
 `ahto ui` is the first sign-in. On the machine that runs the node, it signs a challenge with the
@@ -129,6 +142,15 @@ ahto p2p guardian cancel <request id>        # cancel an open request
 A key is 64 hex digits of an Ed25519 key or a peer ID. A request stays open for 7 days. A
 guardian who cannot reach a gateway can give `sign --payload <hex> --print` and send the
 signature on.
+
+A new set must be one recovery can use: with n keys and k signers, k is below n and 2k - n is
+above 1, so 3 of 4 is the smallest set. `guardian set` refuses a weaker one, and a guardian's
+`guardian sign` refuses to sign it, so a weak change cannot complete while the guardians
+agree. The log itself still takes any set with k above half of n, so every version replays
+the same entries and a log written before the rule loads as before. When a node loads or
+applies a log whose guardian set cannot recover, it warns in its log with k of n and says to
+rotate the set with `ahto p2p guardian set`. The first set (set when the network is made) is
+not held to the rule.
 
 Rehearse the recovery once after you set the guardians, and again when they change.
 

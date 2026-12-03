@@ -138,3 +138,31 @@ func waitCodeIndex(b testing.TB, srv *Server, id string) *codeIndex {
 	}
 	return x
 }
+
+// TestCodeIndexCacheKeepsALargeIndex: the code index cache keeps an index far over an
+// eighth of search_memory, the limit newLRU sets for small answers. Under that limit a
+// large repository's index was refused as it was built, so every search built it again
+// and ran git grep, cut at its budget.
+func TestCodeIndexCacheKeepsALargeIndex(t *testing.T) {
+	const bound = 1 << 20
+	x := &codeIndex{text: make([]byte, bound/2), files: []indexedFile{{path: "a.go", size: bound / 2}}}
+	small := newLRU(codeIndexEntries, bound)
+	small.add("big", x)
+	if _, ok := small.get("big"); ok {
+		t.Fatal("newLRU kept a value over an eighth of its bound; the test no longer shows the refusal")
+	}
+	c := newWholeLRU(codeIndexEntries, bound)
+	c.add("big", x)
+	if v, ok := c.get("big"); !ok || v.(*codeIndex) != x {
+		t.Fatal("the code index cache refused an index of half its bound")
+	}
+	// A second index of the same size passes the bound together: the older one goes.
+	y := &codeIndex{text: make([]byte, bound/2)}
+	c.add("big2", y)
+	if _, ok := c.get("big"); ok {
+		t.Fatal("two indexes over the bound were both kept")
+	}
+	if _, ok := c.get("big2"); !ok {
+		t.Fatal("the newest index was not kept")
+	}
+}

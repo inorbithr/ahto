@@ -13,10 +13,12 @@
 (*     differs is ErrFork when its signer is an admin at that index in     *)
 (*     this log, ErrBadEntry when not. ErrGap (an entry past the next      *)
 (*     index) is not modelled; an entry at the next index must chain.      *)
-(*   - CheckGuardians (quorum.go:97) is all the log asks of a guardian set *)
-(*     (openQuorum, quorum.go:207). RecoveryReady (quorum.go:117) is the   *)
-(*     recovery rule; its only caller is cli/p2p_guardian.go:174. A new    *)
-(*     set clears the rehearsal (quorum.go:318).                           *)
+(*   - CheckGuardians is all the log asks of a guardian set (openQuorum,   *)
+(*     in apply and replay, the same on every version). RecoverableSet,    *)
+(*     the rule RecoveryReady holds, is asked where one node chooses: the  *)
+(*     proposer (identity.SetGuardians) and the guardian signing           *)
+(*     (Quorum.Signable). A set from before the rule may sit in the log;   *)
+(*     the log warns on load. A new set clears the rehearsal.              *)
 (*   - Genesis (snapshot.go:663) fixes the CA. No entry kind changes it.   *)
 (*                                                                         *)
 (* GuardianQuorum.tla models the quorum protocol (open, sign, cancel,      *)
@@ -65,7 +67,7 @@ VARIABLES
     rehSet,     \* the set the last rehearsal passed under
     compromised,\* the CA key is compromised
     quiet,      \* a fork was classified as a bad entry
-    weak,       \* the log took a guardian set that RecoveryReady refuses on k and n
+    weak,       \* honest guardians completed a change to a set RecoverableSet refuses
     misclass    \* a differing entry was classified against its signer's status at its index
 
 vars == <<log, fl, gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
@@ -99,7 +101,9 @@ Genesis0 == [k \in Keys |-> IF k = CA THEN <<1>> ELSE <<>>]
 Init ==
     /\ log = [n \in Nodes |-> <<Genesis>>]
     /\ fl = [n \in Nodes |-> Genesis0]
-    /\ gn = 1 /\ gk = 1 /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
+    \* the set may already be one the rule refuses: a log from before it, or the genesis
+    /\ gn \in 1..MaxN /\ gk \in 1..MaxN /\ 2 * gk > gn /\ gk <= gn
+    /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
     /\ compromised = FALSE /\ quiet = FALSE /\ weak = FALSE /\ misclass = FALSE
 
 -----------------------------------------------------------------------------
@@ -137,13 +141,19 @@ Offer(a, b, i) ==
           /\ fl' = [fl EXCEPT ![b] = Effect(@, e, i)]
           /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
 
-\* A guardian set enters the log. CheckGuardians: 0 < k <= n and k above half of n.
+\* A guardian set enters the log when old guardians sign a request for it. The log takes any
+\* CheckGuardians set (0 < k <= n, k above half of n), a weak one included, so an old log
+\* replays alike on every version; a request for a weak set may be opened but not completed
+\* here. Honest guardians refuse to sign a set RecoverableSet refuses (k < n, 2k - n > 1, the
+\* rule RecoveryReady holds): the Recoverable conjunct below. Without it, the weak flag trips.
+Recoverable(n, k) == k < n /\ 2 * k - n > 1
 SetGuardians(n, k) ==
     /\ n \in 1..MaxN /\ 2 * k > n /\ k <= n
+    /\ Recoverable(n, k)
     /\ (n # gn \/ k # gk)
     /\ gn' = n /\ gk' = k
     /\ rehearsed' = FALSE
-    /\ weak' = (weak \/ ~(k < n /\ 2 * k - n > 1))
+    /\ weak' = (weak \/ ~Recoverable(n, k))
     /\ UNCHANGED <<log, fl, rehSet, compromised, quiet, misclass>>
 
 \* A rehearsal passes under the current set.
@@ -208,6 +218,11 @@ ClassifiedByIndex == ~misclass
 \* A new guardian set clears the rehearsal, which proved the old set.
 NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 
+\* No weak set is completed by honest signers: every set a change installs survives one lost
+\* and one compromised guardian (RecoveryReady: k < n, 2k - n > 1). The set the log starts
+\* with may be weak; it stays so until a recoverable one replaces it.
+NewSetRecoverable == ~weak
+
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
@@ -215,12 +230,6 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 \* index by whether its signer is an admin at that index in its own log (snapshot.go:1182).
 \* The model checks the case of a signer delegated only on the other branch (the v1 window, kept).
 ForkAlwaysIncident == ~quiet
-
-\* The log takes only a guardian set that survives one lost and one compromised guardian
-\* (RecoveryReady: k < n, 2k - n > 1). CheckGuardians accepts any k above half of n, and
-\* RecoveryReady is asked by the CLI alone (cli/p2p_guardian.go:174), so the log's check
-\* and the recovery rule are two checks, and a rehearsal is no part of the first.
-NewSetRecoverable == ~weak
 
 \* A compromised CA is replaced in the log. No kind sets the CA after the genesis
 \* (snapshot.go:673): the model has no CA replacement, which this window records.

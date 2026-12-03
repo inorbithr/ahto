@@ -158,12 +158,15 @@ dir = "proto"
 run = "buf lint"
 
 [tasks."proto:check"]
-description = "Fail if sdk/go is not what proto/ generates"
+description = "Fail if sdk/go, sdk/python, sdk/rust or sdk/ts is not what proto/ generates"
 run = '''
-sum() { find sdk/go -type f | sort | xargs shasum -a 256; }
+sum() { find sdk -type f -not -path '*/node_modules/*' -not -path '*/target/*' | sort | xargs shasum -a 256; }
 before="$(sum)"
 mise run proto
-if [ "$before" != "$(sum)" ]; then echo "sdk/go was stale; it is regenerated now, commit it"; exit 1; fi
+# The remote plugins need buf.build. When it cannot be reached, say so and check Go only
+# (ADR 0020); when it answers, any change is drift and fails.
+if ! mise run proto:sdk; then echo "WARNING: proto:sdk could not run (buf.build unreachable?); sdk/python, sdk/rust and sdk/ts were not checked"; fi
+if [ "$before" != "$(sum)" ]; then echo "sdk/ was stale; it is regenerated now, commit it"; exit 1; fi
 '''
 
 # ---- tests ----

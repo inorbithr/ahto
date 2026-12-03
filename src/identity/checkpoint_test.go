@@ -18,6 +18,9 @@ type fakeCheckpointer struct {
 	errs []error
 	key  crypto.Signer
 	n    int
+	// the entry handed in signed, and the answer to it
+	signed []byte
+	commit error
 }
 
 func (c *fakeCheckpointer) Checkpoint(key crypto.Signer, _ time.Duration) error {
@@ -27,6 +30,11 @@ func (c *fakeCheckpointer) Checkpoint(key crypto.Signer, _ time.Duration) error 
 		return c.errs[c.n-1]
 	}
 	return nil
+}
+
+func (c *fakeCheckpointer) CommitCheckpoint(raw []byte, _ time.Duration) error {
+	c.signed = raw
+	return c.commit
 }
 
 // CheckpointLog is refused for a member, and on a node without the CA key; an admin on a
@@ -60,4 +68,34 @@ func TestCheckpointLog(t *testing.T) {
 	cp.errs, cp.n = []error{errors.New("no leader"), errors.New("no leader"), errors.New("no leader")}, 0
 	_, err = f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{})
 	code(t, err, codes.Unavailable)
+}
+
+// The offline flow needs no CA key on the node: a draft is the log's unsigned checkpoint, and
+// a signed entry goes to the group, whose refusal maps to a code. Both refuse together.
+func TestCheckpointLogOffline(t *testing.T) {
+	f := newFixture(t)
+	admin := ctx(origin, sessionID(t, f.session(t, f.person(t, "p1", RoleAdmin, ""))))
+	cp := &fakeCheckpointer{}
+	f.svc.Checkpoints = cp // no CA key
+
+	_, err := f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{})
+	code(t, err, codes.FailedPrecondition)
+	_, err = f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{Draft: true, Signed: []byte{1}})
+	code(t, err, codes.InvalidArgument)
+
+	res, err := f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{Draft: true})
+	if err != nil || len(res.GetDraft()) == 0 {
+		t.Fatalf("draft %v err %v", res, err)
+	}
+
+	if _, err = f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{Signed: []byte{1, 2}}); err != nil || len(cp.signed) != 2 {
+		t.Fatalf("signed: %v, %v", cp.signed, err)
+	}
+	for err, want := range map[error]codes.Code{
+		p2p.ErrFork: codes.FailedPrecondition, p2p.ErrBadEntry: codes.InvalidArgument, errors.New("no leader"): codes.Unavailable,
+	} {
+		cp.commit = err
+		_, got := f.client.CheckpointLog(admin, &identityv1.CheckpointLogRequest{Signed: []byte{1}})
+		code(t, got, want)
+	}
 }

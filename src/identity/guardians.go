@@ -76,7 +76,7 @@ func (s *Service) SetGuardians(ctx context.Context, req *identityv1.SetGuardians
 		named = named || g.GetLabel() != ""
 	}
 	k := uint64(max(req.GetThreshold(), 0))
-	if err := p2p.CheckGuardians(keys, k); err != nil {
+	if err := p2p.CheckNewGuardians(keys, k); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if !named {
@@ -109,15 +109,36 @@ func (s *Service) StartRecoveryRehearsal(ctx context.Context, _ *identityv1.Star
 	return &identityv1.StartRecoveryRehearsalResponse{Request: r}, nil
 }
 
-// CheckpointLog appends one CA-signed checkpoint entry to the membership log now, on a
-// node that holds the CA key (authority.checkpoint_every). The group's leader commits it;
-// asked again while another entry takes its index. The gateway lets only an admin call it.
-func (s *Service) CheckpointLog(ctx context.Context, _ *identityv1.CheckpointLogRequest) (*identityv1.CheckpointLogResponse, error) {
+// CheckpointLog appends one CA-signed checkpoint entry to the membership log now. On a node
+// that holds the CA key (authority.checkpoint_every) it signs one itself. With draft set it
+// answers the unsigned entry instead, and with signed set it commits the entry the CA signed
+// from such a draft on another machine, so the CA key never sits on a gateway; those two need
+// no CA key. The group's leader commits it; asked again while another entry takes its index.
+// The gateway lets only an admin call it.
+func (s *Service) CheckpointLog(ctx context.Context, req *identityv1.CheckpointLogRequest) (*identityv1.CheckpointLogResponse, error) {
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
 	}
-	if s.Checkpoints == nil || s.CA == nil {
-		return nil, status.Error(codes.FailedPrecondition, "this node does not hold the CA key; set authority.checkpoint_every and run it where the CA key is")
+	if req.GetDraft() && len(req.GetSigned()) > 0 {
+		return nil, status.Error(codes.InvalidArgument, "ask for a draft or hand in a signed entry, not both")
+	}
+	if s.Checkpoints == nil {
+		return nil, status.Error(codes.FailedPrecondition, "this node is not a member of the authority group")
+	}
+	switch {
+	case req.GetDraft():
+		d, err := s.log.CheckpointUnsigned()
+		if err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		return &identityv1.CheckpointLogResponse{Entries: s.log.Len(), Draft: d}, nil
+	case len(req.GetSigned()) > 0:
+		if err := s.Checkpoints.CommitCheckpoint(req.GetSigned(), commitWait); err != nil {
+			return nil, checkpointErr(err)
+		}
+		return &identityv1.CheckpointLogResponse{Entries: s.log.Len()}, nil
+	case s.CA == nil:
+		return nil, status.Error(codes.FailedPrecondition, "this node does not hold the CA key; set authority.checkpoint_every and run it where the CA key is, or use --draft and --submit")
 	}
 	var err error
 	for range 3 {
@@ -129,6 +150,18 @@ func (s *Service) CheckpointLog(ctx context.Context, _ *identityv1.CheckpointLog
 		return nil, status.Error(codes.Unavailable, "the authority group did not commit the checkpoint; this node may not lead it")
 	}
 	return &identityv1.CheckpointLogResponse{Entries: s.log.Len()}, nil
+}
+
+// checkpointErr maps a refused signed checkpoint to its code: a stale draft, a bad entry,
+// or a group that did not commit.
+func checkpointErr(err error) error {
+	switch {
+	case errors.Is(err, p2p.ErrFork), errors.Is(err, p2p.ErrGap):
+		return status.Error(codes.FailedPrecondition, "another entry took the draft's place; take a new draft and sign it again")
+	case errors.Is(err, p2p.ErrBadEntry):
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	return status.Error(codes.Unavailable, "the authority group did not commit the checkpoint; this node may not lead it")
 }
 
 // SignQuorumRequest hands in one guardian's signature over a request's payload. The log

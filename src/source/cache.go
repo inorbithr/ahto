@@ -32,6 +32,13 @@ func newLRU(n int, bytes int64) *lru {
 	return &lru{c: lrucache.NewWith(lrucache.Options[any]{Entries: n, Bytes: bytes, Size: sizeOf})}
 }
 
+// newWholeLRU is newLRU that keeps a value as heavy as all of bytes, for a cache of a few
+// large values: newLRU refuses a value over an eighth of bytes, and a refused code index
+// is built again by every search.
+func newWholeLRU(n int, bytes int64) *lru {
+	return &lru{c: lrucache.NewWith(lrucache.Options[any]{Entries: n, Bytes: bytes, MaxValue: bytes, Size: sizeOf})}
+}
+
 // unknownSize is what a value of a type sizeOf does not know is taken to weigh.
 const unknownSize = 512
 

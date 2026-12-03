@@ -3,15 +3,18 @@
 (* What leaves a gateway for one peer, and under which grant (RFC 0036,    *)
 (* chunk 3; RFC 0034 for the repository share list). The channels that     *)
 (* exist today, modelled on:                                               *)
-(*   - the members stream: src/p2p/node.go:233 registers handleSync        *)
-(*     (node.go:349), which sends the log from the common index. It asks  *)
-(*     no Policy.Allowed of its own; the connection gater did, once.       *)
+(*   - the members stream: src/p2p/node.go registers handleSync, which     *)
+(*     sends the log from the common index. It wraps the stream in         *)
+(*     peerconn (src/internal/peerconn), which asks Policy.Allowed on     *)
+(*     every read and write; the first denial resets the stream and        *)
+(*     closes the peer (cutIfDenied).                                      *)
 (*   - Node.enforce and cutIfDenied (node.go:496, :510): close the peers   *)
 (*     the log no longer allows. A close resets the peer's streams.        *)
-(*   - the authority stream: src/p2p/authority/transport.go:43 (voter) is  *)
-(*     asked when a stream opens; Layer.cut (transport.go:58) resets the   *)
-(*     streams of a peer that stopped being a voter, and its one caller    *)
-(*     is the lease loop (lease.go:200).                                   *)
+(*   - the authority stream: src/p2p/authority/transport.go (voter) is     *)
+(*     asked when a stream opens and, through the same peerconn wrapper,   *)
+(*     on every read and write, which resets the stream of a peer that     *)
+(*     stopped being a voter. Layer.cut resets the streams that are idle,  *)
+(*     from the lease loop (lease.go:200).                                 *)
 (*   - repository bytes: Shares.Allows (src/p2p/shares.go:105) has one      *)
 (*     caller today, Server.Dispatch (src/agent/dispatch.go), and Dispatch *)
 (*     models that. No code serves a repository to a peer yet (RFC 0008    *)
@@ -105,18 +108,23 @@ Enforce ==
 -----------------------------------------------------------------------------
 (* The members stream *)
 
-\* The peer opens a sync on its connection (handleSync, node.go:349).
+\* The peer opens a sync on its connection (handleSync, node.go).
 OpenMem ==
     /\ conn /\ ~mem
     /\ mem' = TRUE
     /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, auth, late, unnamed, authLate, repoLeak>>
 
-\* exchange sends the log.
+\* exchange sends the log. The write asks Policy.Allowed first. When it says no, the
+\* stream is reset and the peer is closed, which resets its other streams (cutIfDenied).
 SendLog ==
     /\ mem
-    /\ late' = (late \/ (~entitled /\ ~Bootstrap))
-    /\ unnamed' = (unnamed \/ (~entitled /\ Bootstrap))
-    /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, mem, auth, authLate, repoLeak>>
+    /\ IF Allowed
+       THEN /\ late' = (late \/ (~entitled /\ ~Bootstrap))
+            /\ unnamed' = (unnamed \/ (~entitled /\ Bootstrap))
+            /\ UNCHANGED <<conn, mem, auth>>
+       ELSE /\ conn' = FALSE /\ mem' = FALSE /\ auth' = FALSE
+            /\ UNCHANGED <<late, unnamed>>
+    /\ UNCHANGED <<entitled, voter, shared, pending, cutDue, authLate, repoLeak>>
 
 -----------------------------------------------------------------------------
 (* The authority stream *)
@@ -127,11 +135,13 @@ OpenAuth ==
     /\ auth' = TRUE
     /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, mem, late, unnamed, authLate, repoLeak>>
 
-\* Raft or lease traffic on an open stream. The stream is not asked again.
+\* Raft or lease traffic on an open stream. The wrapper asks voter on each read and write;
+\* a peer that is no longer a voter gets a reset, not the traffic.
 SendAuth ==
     /\ auth
-    /\ authLate' = (authLate \/ ~voter)
-    /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, mem, auth, late, unnamed, repoLeak>>
+    /\ IF voter THEN authLate' = (authLate \/ ~voter) /\ UNCHANGED auth
+       ELSE auth' = FALSE /\ UNCHANGED authLate
+    /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, mem, late, unnamed, repoLeak>>
 
 \* Layer.cut, once per lease iteration: reset the streams of a peer that is not a voter.
 Cut ==
@@ -184,17 +194,21 @@ RevokeEndsConn == (conn /\ ~Allowed) ~> ~conn
 RemovalEndsAuth == (auth /\ ~voter) ~> ~auth
 
 -----------------------------------------------------------------------------
-(* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
+(* Windows: NoLogAfterRevoke and NoAuthAfterRemoval were violated by the code before the *)
+(* per-write checks and now hold; LogOnlyToNamed is a design choice and has a cfg that     *)
+(* expects it violated. *)
 
 \* The log is sent only to a peer Policy.Allowed admits. The model checks this against a
-\* revoke that comes after the stream opened and before the next enforce.
+\* revoke that comes after the stream opened and before the next enforce, with the check
+\* on every write.
 NoLogAfterRevoke == ~late
 
 \* The log is sent only to a peer the log names. A bootstrap node admits a pinned peer
 \* before it is named, which is how a joiner starts.
 LogOnlyToNamed == ~unnamed
 
-\* An authority stream is open only while its peer is a voter. The model checks this
-\* against a voter removal that comes before the next Layer.cut (lease loop).
+\* Authority traffic goes only to a peer that is a voter. The model checks this against a
+\* voter removal that comes before the next Layer.cut (lease loop), with the check on every
+\* read and write.
 NoAuthAfterRemoval == ~authLate
 =============================================================================

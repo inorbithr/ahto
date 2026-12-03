@@ -35,6 +35,10 @@ Once the lines came from memory, those compiles took longer than the lookup itse
   build the same way a code scan is shared. It is kept in `Server.codeIndexes`, an LRU
   bounded in bytes, keyed by repository and head commit. `Server.warm` builds it after the
   other warm steps.
+  - The LRU keeps an index as heavy as its whole bound (`newWholeLRU`, `lru.Options.MaxValue`).
+    The other LRUs refuse a value over an eighth of their bound. For this cache, that refused
+    every index over 64 MiB at the default, so a large repository rebuilt its index on every
+    search and never read it (issue 464, fixed 2026-12-03).
   - A code search that finds no index yet starts the build and runs git grep for this
     call. The next call reads the index.
 - **Bounded by a setting.** `lake.limits.search_memory` defaults to 512MiB. It takes a
@@ -58,6 +62,41 @@ Once the lines came from memory, those compiles took longer than the lookup itse
 - Limitation: the LRU is shared by all repositories. Several large repositories whose text
   together passes the bound evict each other, and an evicted repository goes back to git
   grep until its index is rebuilt.
+- On a laptop lake with nine repositories (2026-12-03, issue 464), before the MaxValue fix the
+  three indexes over 64 MiB (golang/go at 138 MB, solgo at 128 MB, captain-claw at 82 MB)
+  were rebuilt after every code search. Each search there was cut at the 150 ms git grep
+  budget and came back `partial` ("ReadFull" in golang/go: 177 of 376 hits, 156 ms). After
+  the fix, each index is built once, and the same searches answer in full in 10.7 to
+  15.7 ms, or about 0.07 ms when repeated. `TestCodeIndexCacheKeepsALargeIndex` covers it.
 - `TestCodeIndexGrepMatchesGitGrep` compares the index with git grep on a fixture with
   CRLF lines, no final line feed, duplicate blobs, a binary file, a late NUL, a symlink,
   `-diff` attributes and non-ASCII text.
+
+## Update 2026-12-03: the file, symbol, commit and person kinds (issue 447)
+
+The other four kinds of `source_search` now read memory too, from one `query.SearchIndex`
+per head.
+
+- **What it holds.** The rows the four SQL statements read: the files of the head with
+  their language, the symbols joined to those files with their declaration line, and the
+  first-parent commits with their message and author. The person rows are counted from the
+  same commits, per author name, with the newest time, the forge noreply address and the
+  distinct emails.
+- **Same rows, same order.** `Files`, `Symbols`, `Commits` and `People` give the rows and
+  the total of `SearchFiles`, `SearchSymbols`, `SearchCommits` and `SearchPeople`, with the
+  same rank and sort keys. `TestSearchIndexMatchesSQL` compares them on 18 word sets and 4
+  limits, with upper case, non-ASCII names, a hex id prefix and several words.
+- **One matcher.** The code kind's `codeMatcher` moved to `query.Matcher`. The code kind
+  and the four new kinds share it, so exact, prefix, word-start and any-match rank the
+  same everywhere. It replaces the SQL `WordStart` regexp for these kinds.
+- **One cache, one flight, one warm path.** The index sits in the same LRU as the code
+  index, under `search_memory`, and is built through `Server.do` by the shared
+  `Server.index` (also now used by `codeIndex`). `Server.warm` builds it after the code
+  index. While it is not built, or when its rows pass the bound (`TooBig`), the SQL
+  answers as before.
+- **Staleness.** Symbols and history arrive after a head is first crawled, so the key holds
+  the commit and a hash of the table files the rows come from (`historyOf`). Logins change
+  without a new snapshot, so the account of a person is looked up at query time and is not
+  stored.
+- **Result (Apple M4 Pro, `BenchmarkSearchAll`, new search over every kind).** Index: about
+  12.4 ms before, about 38 µs after (git grep path with the index off: about 20 ms, unchanged).

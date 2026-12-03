@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 )
 
 // The owner's round with the guardians against a running gateway: list the founding set,
@@ -142,6 +144,14 @@ func TestP2PGuardianCommands(t *testing.T) {
 		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(payload), rid); err == nil || !strings.Contains(err.Error(), "not "+rid) {
 			t.Fatalf("a payload for %s signed as %s: %v\n%s", change, rid, err, out)
 		}
+		// A guardian refuses to sign a change to a set recovery cannot use, as the log would
+		// still apply it (#442).
+		_, weakKeys := p2ptest.Guardians(3)
+		weak := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{7}, Expires: time.Now().Add(time.Hour).Unix(), K: 2, Keys: weakKeys}
+		weakID := hex.EncodeToString(weak.ID[:])
+		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(weak.Payload("acme")), weakID); err == nil || !strings.Contains(err.Error(), "3 of 4") {
+			t.Fatalf("a guardian signed a weak change: %v\n%s", err, out)
+		}
 		if out := must("sign", change); !strings.Contains(out, "state: done") {
 			t.Fatalf("the node's signature:\n%s", out)
 		}
@@ -213,10 +223,10 @@ func TestP2PGuardianCommands(t *testing.T) {
 // is run with authority.checkpoint_every, for one CA-signed checkpoint; a node without the
 // CA key refuses it.
 func TestP2PCACheckpoint(t *testing.T) {
-	run := func(t *testing.T, ctx context.Context, listen string) (string, error) {
+	run := func(t *testing.T, ctx context.Context, listen string, extra ...string) (string, error) {
 		var out bytes.Buffer
 		root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: io.Discard, Commands: []*ucli.Command{p2pCACommand(&ucli.StringFlag{Name: "network"})}}
-		err := root.Run(ctx, []string{"ahto", "ca", "checkpoint", "--listen", listen})
+		err := root.Run(ctx, append([]string{"ahto", "ca", "checkpoint", "--listen", listen}, extra...))
 		return out.String(), err
 	}
 	t.Run("a node without the CA key refuses", func(t *testing.T) {
@@ -236,11 +246,45 @@ func TestP2PCACheckpoint(t *testing.T) {
 			defer srv.Close()
 			before := m.log.Len()
 			out, err := run(t, ctx, strings.TrimPrefix(srv.URL, "http://"))
-			if err != nil || !strings.Contains(out, "checkpoint signed") {
+			if err != nil || !strings.Contains(out, "checkpoint committed") {
 				t.Fatalf("out %q err %v", out, err)
 			}
 			if m.log.Len() != before+1 || m.log.CheckpointAge() != 0 {
 				t.Fatalf("log %d -> %d, age %d", before, m.log.Len(), m.log.CheckpointAge())
+			}
+		})
+	})
+	t.Run("a draft signed offline is committed on a node with no CA key", func(t *testing.T) {
+		serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			addr := strings.TrimPrefix(srv.URL, "http://")
+			dir := t.TempDir()
+			draft, err := run(t, ctx, addr, "--draft")
+			if err != nil || strings.TrimSpace(draft) == "" {
+				t.Fatalf("draft %q err %v", draft, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "draft"), []byte(draft), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			signed, err := run(t, ctx, addr, "--sign", filepath.Join(dir, "draft")) // no gateway needed
+			if err != nil || strings.TrimSpace(signed) == "" || signed == draft {
+				t.Fatalf("signed %q err %v", signed, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "signed"), []byte(signed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := m.log.Len()
+			out, err := run(t, ctx, addr, "--submit", filepath.Join(dir, "signed"))
+			if err != nil || !strings.Contains(out, "checkpoint committed") || m.log.Len() != before+1 {
+				t.Fatalf("out %q err %v, log %d -> %d", out, err, before, m.log.Len())
+			}
+			// Handing in the same entry again is harmless: the log holds it.
+			if _, err := run(t, ctx, addr, "--submit", filepath.Join(dir, "signed")); err != nil || m.log.Len() != before+1 {
+				t.Fatalf("resubmit: %v, log %d", err, m.log.Len())
+			}
+			if _, err := run(t, ctx, addr, "--draft", "--sign", "x"); err == nil {
+				t.Fatal("two modes at once were accepted")
 			}
 		})
 	})

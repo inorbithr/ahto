@@ -510,7 +510,6 @@ comparable to the before run (machine under other load); allocations fell (expla
 Tests: `TestPrune`, `TestMCPRowsLeaveOutNulls`, `TestMCPCallPayload` (`checkMCPShape`), and the callers-detail check in
 `agenttools_test.go`. Duplicated MCP test setup was found and left for a later PR: `serveWith` in `source_test.go`,
 the inline server in `function_test.go`, and `benchMCP`.
-||||||| 0ab08ce9
 ## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
 
 What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone

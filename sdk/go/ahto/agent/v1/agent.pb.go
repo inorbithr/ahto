@@ -1242,9 +1242,13 @@ type Run struct {
 	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
 	CostUsd float64 `protobuf:"fixed64,20,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// How many rounds the agent took.
-	Turns         int32 `protobuf:"varint,21,opt,name=turns,proto3" json:"turns,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Turns int32 `protobuf:"varint,21,opt,name=turns,proto3" json:"turns,omitempty"`
+	// How many tool calls the agent made, and how many of them failed. Counted from the
+	// run's tool_call and tool_result events; set when the run ends.
+	ToolCalls       int32 `protobuf:"varint,22,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
+	FailedToolCalls int32 `protobuf:"varint,23,opt,name=failed_tool_calls,json=failedToolCalls,proto3" json:"failed_tool_calls,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
@@ -1420,6 +1424,20 @@ func (x *Run) GetCostUsd() float64 {
 func (x *Run) GetTurns() int32 {
 	if x != nil {
 		return x.Turns
+	}
+	return 0
+}
+
+func (x *Run) GetToolCalls() int32 {
+	if x != nil {
+		return x.ToolCalls
+	}
+	return 0
+}
+
+func (x *Run) GetFailedToolCalls() int32 {
+	if x != nil {
+		return x.FailedToolCalls
 	}
 	return 0
 }
@@ -1976,7 +1994,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xfb\x05\n" +
+	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc6\x06\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -2004,7 +2022,10 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\routput_tokens\x18\x12 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x13 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x14 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x15 \x01(\x05R\x05turnsB\f\n" +
+	"\x05turns\x18\x15 \x01(\x05R\x05turns\x12\x1d\n" +
+	"\n" +
+	"tool_calls\x18\x16 \x01(\x05R\ttoolCalls\x12*\n" +
+	"\x11failed_tool_calls\x18\x17 \x01(\x05R\x0ffailedToolCallsB\f\n" +
 	"\n" +
 	"_exit_code\"\xc3\x01\n" +
 	"\bRunEvent\x12\x15\n" +
