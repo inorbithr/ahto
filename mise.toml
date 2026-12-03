@@ -270,6 +270,13 @@ run = "scripts/spec-check.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves the release scripts (#646): verify-sums.sh (good, empty, bad and --exact sums) and gate.sh
+# (run=true or false, names only). Needs GNU sha256sum, which the CI image has. Run by the
+# release:test entry of ci/checks.json when a release script or the release workflow changes.
+[tasks."release:test"]
+description = "Prove the release scripts: verify-sums.sh and gate.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh"]
+
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
 [tasks."rekey:live"]
