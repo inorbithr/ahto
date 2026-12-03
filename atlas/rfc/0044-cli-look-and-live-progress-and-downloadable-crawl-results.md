@@ -745,3 +745,34 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 2026-12-03, release environment (#597, refs #590, #562): the bundle job in `release.yml` runs in the `release` environment (`environment: release`; nothing else in the workflow changed). The four secrets are the ones #590 introduced: `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY`. The owner creates the environment with a tag rule `v*` and moves those four into it. The R2 endpoint and bucket stay repository variables (`vars.AHTO_PUBLISH_S3_ENDPOINT`, `vars.AHTO_PUBLISH_S3_BUCKET`), which still reach an environment job. Not proven live: the owner sets up the environment.
 
 2026-12-03, multipart lifecycle (#552, refs #527, #532): finding, R2 already has a default rule that expires incomplete multipart uploads 7 days after they start (Cloudflare "Object lifecycles", read 2026-12-03), so nothing leaks without ours; the explicit rule shortens it to 3 days. Decision: config is `scripts/r2-lifecycle.json` in the format of the R2 lifecycle API (`abortMultipartUploadsTransition`, `maxAge` in seconds, empty prefix = every key), applied by the owner with `wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json` (wrangler is how the company already manages Cloudflare; `set` replaces all rules, documented in `docs/development.md`). Rework after #590 removed the S3 key pair: the owner can also apply the same file with `curl -X PUT` on `/accounts/{account}/r2/buckets/{bucket}/lifecycle` (token from env, nothing printed). Check: `ahto doctor` gets a "bucket lifecycle" line, only when the publish API token, account id and bucket are set. It reads the rules with `GET` on that path through `objstore.AbortRule`, which shares one Cloudflare round trip (`cloudflareCall`) with `TempCredentials`, and `publishAPIBase` is the test seam; no second API client and no S3 read (the scoped temporary credentials cannot read bucket settings). It warns on none, on a rule over 7 days, or on a refused read. The API reference lists no token permission for the read (read 2026-12-03); setting needs Workers R2 Storage Write. No new command. Proven: httptest fake of the Cloudflare API (answer shape from the API reference), cases 3 days, rounding up, disabled, narrow prefix, no rules, other rule only, a refusal that does not leak the token, and the doctor levels. The earlier local RustFS run covered the S3 form of the rule and the removed S3 read, so it is not a proof of this check. Not proven live: the owner's bucket does not exist, neither the wrangler nor the curl apply has been run, and whether the publish token may read lifecycle is not known.
+
+2026-12-03, setup offer (closes #557, stacked on PR #549): `ahto setup` now ends with an offer
+to download the crawl bundle. The manifest read is split out of `Fetch` (`resolve`) and
+exposed as `Fetcher.Preview`, which takes no lock, writes nothing and requests only
+`latest.json`, `manifest.json` and `manifest.sig`, so the size shown (name, files, bytes) is
+the signed manifest's and the install is the same verified, atomic `Fetch`. Behaviour: with
+no terminal and no `--bundle`, nothing is read or downloaded and one line says how to fetch;
+on a terminal it shows the size and asks `[y/N]` (`ui.Ask`, default no; it warns when the lake
+directory exists); `--bundle` skips the question; `--dry-run` only says what it would do; no
+trusted key skips the offer and names `--bundle-key` and `AHTO_BUNDLE_TRUSTED_KEYS` (an
+explicit `--bundle` with no key is an error). A refused or failed download leaves no lake,
+is reported, and is joined into setup's error after the agent setup has run. Flags
+`--bundle`, `--bundle-url`, `--bundle-key`. Proven with the objstore fake served over an HTTP
+test server (`src/bundle/bundletest`): the unattended run makes no request; an interactive
+no makes only the three manifest requests and installs nothing; yes installs; the size matches
+the manifest; a wrong key leaves no lake and the rest of setup still happens; dry run changes
+nothing. Each of those tests was checked to fail with the matching behaviour broken. Not
+built: the free-disk check (#558). Duplicate left: `bundletest` and the internal `lakeRig`
+publish the same fixture (an internal test cannot import `bundletest` without a cycle).
+
+2026-12-03, review round on the setup offer (#598): only "no trusted key" skips the offer; a
+key that does not parse (flag or `AHTO_BUNDLE_TRUSTED_KEYS`) is reported and setup exits
+non-zero after the agent setup (`errNoBundleKey`). `Fetcher.Pin` carries the previewed
+manifest hash into `Fetch`, which reads through the same `resolve` and refuses, with nothing
+downloaded, if latest.json moved since the preview, so the manifest the user agreed to is the
+one installed. The manifest name is stripped of control characters before it is printed (no
+shared sanitizer existed). The url and key flags of `setup` and `bundle fetch` come from one
+helper each. `lakeRig` was not folded onto `bundletest`: its 20 tests reach into the rig's
+fake bucket and request hooks, so moving them to an external test package is not small; it
+stays a follow-up.
+

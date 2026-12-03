@@ -825,7 +825,7 @@ ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersio
   container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
   `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
 
-### Not done
+## Not done
 
 Whether the model now trusts `exported_api` shows in the next bench run on tokio.
 
@@ -862,6 +862,47 @@ search index, manifest, deps, agent tools and syntax tests in `./src/source` pas
 
 A path with neither a repository nor a commit (the tokio lookup task asked one) is not
 resolved by the path.
+
+## A ranged file read without owners and co-changes (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on public lookup questions, when it read code
+with `source_get_file` and a line range.
+
+### Found
+
+Every ranged read answered the file's owners and co-changes. On the local gateway,
+golang/go `src/strings/builder.go` lines 20 to 40 answered 3,992 bytes in 0.505 s: `owners`
+1,396 bytes, `co_changes` 493, the text 954, the entry 406. Finding owners walks the commits
+that touched the path, once per file, on the first read.
+
+### Decided and built
+
+ADR 0057: a read with `start_line` or `end_line` answers no owners and no co-changes and
+skips the walk. A whole-file read is unchanged.
+
+### Proof
+
+- `BenchmarkGetFileRangeFirst` (new, in `src/source/getfile_bench_test.go`): lines 1 to 10
+  of a file no call has read, on the bench repository of 100 files and 1,500 commits,
+  `-benchtime 99x -count 3`:
+
+| | main | this change |
+|---|---|---|
+| ns per first ranged read | 13,505,152 / 12,971,708 / 12,738,149 | 8,487,908 / 10,981,876 / 8,580,543 |
+| median | 12.97 ms | 8.58 ms |
+
+- `TestGetFileRangeSkipsOwners`: a ranged read answers text, entry and raw URL with no
+  owners, and its trace spends no time on owners or co-changes; a whole read has owners.
+  `TestGetFileRangesShareOneAnswer` checks the ranged and whole answers are cached apart.
+- `go test ./src/source -run 'GetFile|File|Raw|Manifest|Deps|AgentTools|Syntax'` (61.3 s),
+  `./src/query/...` (45.7 s) and `./src/protocol/...` pass.
+
+### Not done
+
+The live bytes and seconds of the same golang/go read are measured again once the gateway
+runs the merged build. Expected: about 2,100 bytes, from 3,992.
 
 ## Unchanged scheduled syncs publish no manifest (2026-12-03)
 

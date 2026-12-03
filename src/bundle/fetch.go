@@ -55,6 +55,9 @@ type Fetcher struct {
 	Client   *http.Client
 	// Sleep waits between attempts; nil is time.Sleep.
 	Sleep func(time.Duration)
+	// Pin, when set, is the ManifestSHA256 a Preview showed: Fetch refuses to install a
+	// different manifest, so what the caller agreed to is what lands.
+	Pin string
 	// Out gets one plain line per step; nil is silent.
 	Out io.Writer
 
@@ -212,7 +215,7 @@ func (f *Fetcher) open(ctx context.Context, key string, read func(io.Reader) err
 // Fetch downloads and installs the newest bundle of the prefix.
 func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	if len(f.Trusted) == 0 {
-		return res, errors.New("bundle: no trusted key; name the publisher's public key")
+		return res, errNoKey
 	}
 	prefix, err := Prefix(f.Prefix)
 	if err != nil {
@@ -239,24 +242,14 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	if err = lake.LockFile(ctx, lockf, lockWait); err != nil {
 		return res, fmt.Errorf("bundle: another fetch into %s is running: %w", dest, err)
 	}
-	raw, err := f.get(ctx, prefix+"/latest.json", maxLatest)
+	latest, m, err := f.resolve(ctx, prefix)
 	if err != nil {
 		return res, err
 	}
-	latest, err := VerifyLatest(f.Trusted, raw)
-	if err != nil {
-		return res, err
+	if f.Pin != "" && latest.ManifestSHA256 != f.Pin {
+		return res, fmt.Errorf("bundle: latest.json moved to %s since it was previewed; nothing was downloaded, run it again", latest.ID)
 	}
-	res.Latest = latest
-	mkey, err := manifestKey(prefix, latest)
-	if err != nil {
-		return res, err
-	}
-	m, err := f.manifest(ctx, mkey, latest)
-	if err != nil {
-		return res, err
-	}
-	res.Manifest = m
+	res.Latest, res.Manifest = latest, m
 	f.line("bundle %s (%s): %d files, %d bytes", m.Name, latest.ID, len(m.Files), m.BytesTotal)
 
 	stage, err := os.MkdirTemp(parent, ".fetch-"+filepath.Base(dest)+"-")
@@ -281,6 +274,46 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	res.Files, res.Bytes = len(m.Files), m.BytesTotal
 	f.line("installed %s", dest)
 	return res, nil
+}
+
+// Preview reads and verifies latest.json and the manifest it points at, exactly as Fetch
+// does, and downloads and installs nothing: the caller learns what a Fetch would install
+// (name, files, bytes) before any object is requested. It takes no lock and writes nothing.
+func (f *Fetcher) Preview(ctx context.Context) (FetchResult, error) {
+	var res FetchResult
+	if len(f.Trusted) == 0 {
+		return res, errNoKey
+	}
+	prefix, err := Prefix(f.Prefix)
+	if err != nil {
+		return res, err
+	}
+	res.Latest, res.Manifest, err = f.resolve(ctx, prefix)
+	if err == nil {
+		res.Files, res.Bytes = len(res.Manifest.Files), res.Manifest.BytesTotal
+	}
+	return res, err
+}
+
+var errNoKey = errors.New("bundle: no trusted key; name the publisher's public key")
+
+// resolve is the verified read both Fetch and Preview start with: latest.json against the
+// trusted keys, then the manifest against latest.json's hash and its own signature.
+func (f *Fetcher) resolve(ctx context.Context, prefix string) (Latest, Manifest, error) {
+	raw, err := f.get(ctx, prefix+"/latest.json", maxLatest)
+	if err != nil {
+		return Latest{}, Manifest{}, err
+	}
+	latest, err := VerifyLatest(f.Trusted, raw)
+	if err != nil {
+		return Latest{}, Manifest{}, err
+	}
+	mkey, err := manifestKey(prefix, latest)
+	if err != nil {
+		return Latest{}, Manifest{}, err
+	}
+	m, err := f.manifest(ctx, mkey, latest)
+	return latest, m, err
 }
 
 // manifestKey is where the signed pointer says the manifest is, held to the prefix.

@@ -52,7 +52,7 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.home, ".cursor", "mcp.json"), []byte(`{"mcpServers":{"other":{"url":"x"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.setup(nil); err != nil {
+	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -116,7 +116,7 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 	if err := writePrivate(gemini, []byte(`{"mcpServers":{"ahto":{}}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.setup(nil); err != nil {
+	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 || (*calls)[0] != "claude mcp get ahto" {
@@ -138,7 +138,7 @@ func TestSetupDryRunChangesNothing(t *testing.T) {
 	s, out, calls := fakeSetup(t, "claude", "codex")
 	s.dry = true
 	s.token = func() string { t.Fatal("a dry run read the write token"); return "" }
-	if err := s.setup(nil); err != nil {
+	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 { // only claude mcp get
@@ -162,7 +162,7 @@ func TestSetupLeavesALinkedSkillAndNamesUnknownAgents(t *testing.T) {
 	if err := os.Symlink(checkout, filepath.Join(dir, "ahto-mcp")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.setup([]string{"claude", "gemini"}); err != nil {
+	if err := s.setup(t.Context(), []string{"claude", "gemini"}); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(checkout); len(entries) != 0 {
@@ -171,14 +171,14 @@ func TestSetupLeavesALinkedSkillAndNamesUnknownAgents(t *testing.T) {
 	if !strings.Contains(out.String(), "is a link; left it as it is") || !strings.Contains(out.String(), "gemini: not found") {
 		t.Errorf("output:\n%s", out)
 	}
-	if err := s.setup([]string{"emacs"}); err == nil || !strings.Contains(err.Error(), "unknown agent") {
+	if err := s.setup(t.Context(), []string{"emacs"}); err == nil || !strings.Contains(err.Error(), "unknown agent") {
 		t.Errorf("unknown agent: %v", err)
 	}
 }
 
 func TestSetupWithoutAgents(t *testing.T) {
 	s, out, _ := fakeSetup(t)
-	if err := s.setup(nil); err != nil {
+	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "no agent found") {

@@ -94,10 +94,10 @@ func BundleCommand() *ucli.Command {
 					"then renames it to --dir. A failure at any step removes the staging folder and leaves --dir as it " +
 					"was. Trusted keys: --key (repeat), " + envBundleKeys + ", or the keys compiled into the build.",
 				Flags: []ucli.Flag{
-					&ucli.StringFlag{Name: "url", Value: DefaultBundleURL, Usage: "public base URL of the bucket (http only for 127.0.0.1)"},
+					bundleURLFlag("url"),
 					&ucli.StringFlag{Name: "prefix", Value: "ahto", Usage: "which bundle: ahto, or languages/go"},
 					&ucli.StringFlag{Name: "dir", Usage: "lake directory to install (default: <data>/bundles/<prefix>)"},
-					&ucli.StringSliceFlag{Name: "key", Usage: "trusted publisher public key, ed25519:<base64> (repeat for more)"},
+					bundleKeyFlag("key"),
 					&ucli.IntFlag{Name: "jobs", Value: 4, Usage: "files downloaded at once"},
 				},
 				Action: bundleFetch,
@@ -233,7 +233,11 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	return state.Save(statePath)
 }
 
+// errNoBundleKey is the one "nothing to trust" case, apart from a key that does not parse.
+var errNoBundleKey = errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+
 // bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
+
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
 	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
@@ -247,7 +251,7 @@ func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 		keys = append(keys, pub)
 	}
 	if len(keys) == 0 {
-		return nil, errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+		return nil, errNoBundleKey
 	}
 	return keys, nil
 }
@@ -279,4 +283,14 @@ func bundleFetch(ctx context.Context, cmd *ucli.Command) error {
 	_, err = fmt.Fprintf(out, "installed %s (%d files, %d bytes) in %s\nTo query it with your own lake, add it under lake.locations in the config.\n",
 		res.Manifest.Name, res.Files, res.Bytes, res.Dest)
 	return err
+}
+
+// bundleURLFlag and bundleKeyFlag are the source and trust flags of every command that
+// downloads the crawl bundle (bundle fetch, setup); the caller picks the name.
+func bundleURLFlag(name string) ucli.Flag {
+	return &ucli.StringFlag{Name: name, Value: DefaultBundleURL, Usage: "public base URL of the bucket (http only for 127.0.0.1)"}
+}
+
+func bundleKeyFlag(name string) ucli.Flag {
+	return &ucli.StringSliceFlag{Name: name, Usage: "trusted publisher public key, ed25519:<base64> (repeat for more; also " + envBundleKeys + ")"}
 }
