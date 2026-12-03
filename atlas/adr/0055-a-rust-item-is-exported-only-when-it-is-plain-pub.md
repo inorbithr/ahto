@@ -250,8 +250,11 @@ Built: `memberExportedSQL` and `rty` in `src/source/agenttools.go`; `rustImplPat
 `src/parse/treesitter_lang.go`. The module-forms fixture gains `a.rs` to `j.rs`: `use` of a
 private and a public `S` (`m1` false, `m2` true), same module with no `use` (`m3` false),
 `use ... as` (`m4` false, `m6` true) and path-qualified impls (`m7` false, `m8` true). `m1`,
-`m4` and `m7` fail on the name rule. Cost: `memberExportedSQL` adds correlated subqueries
-and the near test an EXISTS over imports; not benched yet (the gate runs it).
+`m4` and `m7` fail on the name rule. Cost: after the bench gate on #629 the member rule is `memberRuleSQL`, read once per Rust
+symbol in `rsx` (the Rust files of the path only), and the near test reads `uim`, the `use`,
+`pub use` and `impl_path` rows of the Rust files built once, not `imports` per symbol. The
+member rule still costs about twice #629 on tokio `tokio/src/sync` in the scratch bench (see
+the PR); the gate has the number.
 
 Still not covered: a glob `use crate::a::*` that brings the type in, and a `#[path]` on a
 `mod x;` inside an inline module (resolved from the file's directory; Rust uses the inline
