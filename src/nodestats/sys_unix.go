@@ -32,15 +32,3 @@ func peakRSS() *uint64 {
 	}
 	return &n
 }
-
-// filesystem is the size and the free space (to an unprivileged user) of the filesystem
-// that holds dir.
-func filesystem(dir string) (total, free *uint64) {
-	var st unix.Statfs_t
-	if unix.Statfs(dir, &st) != nil {
-		return nil, nil
-	}
-	bs := uint64(st.Bsize) //nolint:gosec // a block size is positive
-	t, f := st.Blocks*bs, st.Bavail*bs
-	return &t, &f
-}
