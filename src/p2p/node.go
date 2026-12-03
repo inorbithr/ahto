@@ -47,16 +47,17 @@ type Node struct {
 	s Settings
 	// lg is the process logger when the node was made. Its goroutines log through it, never
 	// through the global, which a later logger.Setup replaces.
-	lg    zerolog.Logger
-	n     Network
-	h     host.Host
-	dht   *dht.IpfsDHT // the private DHT, nil when settings turn it off
-	g     *gater
-	sub   event.Subscription
-	done  chan struct{}
-	mu    sync.Mutex
-	reach network.Reachability
-	boot  map[peer.ID]bool // bootstrap peers and whether the last dial answered
+	lg      zerolog.Logger
+	n       Network
+	h       host.Host
+	dht     *dht.IpfsDHT // the private DHT, nil when settings turn it off
+	g       *gater
+	sub     event.Subscription
+	done    chan struct{}
+	mu      sync.Mutex
+	walking sync.Map // peer.ID of each walkBack in flight: one per peer
+	reach   network.Reachability
+	boot    map[peer.ID]bool // bootstrap peers and whether the last dial answered
 
 	log    *Log          // the membership log, nil unless the network admits members
 	v2     *LogV2        // the v2 membership log the gater follows, nil before Follow; under mu
@@ -356,6 +357,13 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 // on ours, so our own timeline calls it a fork or a bad entry. The steps are about
 // log2(entries) and end at the genesis, which always chains.
 func (nd *Node) walkBack(ctx context.Context, id peer.ID) (added int, err error) {
+	// One walk per peer at a time: a peer that keeps sending diverged syncs would otherwise
+	// open about log2(entries) streams from us each time. A trigger that finds one running
+	// is dropped; the running walk reaches the same entry.
+	if _, busy := nd.walking.LoadOrStore(id, struct{}{}); busy {
+		return 0, nil
+	}
+	defer nd.walking.Delete(id)
 	for back := uint64(1); ; back *= 2 {
 		n, _ := nd.log.Head()
 		st, serr := nd.h.NewStream(ctx, id, Proto(nd.n.ID, "members"))

@@ -445,7 +445,9 @@ not describe an attack):
    longer side's first entry could be signed by a key delegated only on its own branch and the
    fork would stay hidden; `TestSyncFindsHiddenFork` fails on the earlier code, and
    `MembershipLog.nowalk` (`Walk <- NoWalk`) is expected violated while `MembershipLog.forkclass`
-   holds. v2 has no network sync in the tree, so it only classifies. An honest peer is never
+   holds. One walk runs per peer at a time (a trigger that finds one running is dropped), so a
+   peer that keeps sending diverged syncs cannot make a node open streams without bound. v2 has no
+   network sync in the tree, so it only classifies. An honest peer is never
    called malicious: a mixed-version pair gets the same walk.
 5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below): honest guardians do not complete a weak set.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA

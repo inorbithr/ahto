@@ -160,8 +160,23 @@ func TestSyncFindsHiddenFork(t *testing.T) {
 		t.Fatal(err)
 	}
 	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+	// A walk already in flight for a peer takes every further trigger: a diverged sync
+	// opens no second walk, so a peer cannot make us open streams by repeating it.
+	testwait.Eventually(t, "no walk of b's own in flight", func() bool {
+		_, busy := nb.walking.LoadOrStore(na.ID(), struct{}{})
+		return !busy
+	})
+	for i := 0; i < 3; i++ {
+		if _, _, err := nb.Sync(t.Context(), na.ID()); err != nil {
+			t.Fatalf("a diverged sync while a walk is in flight, try %d: %v, want it dropped (nil)", i, err)
+		}
+	}
+	nb.walking.Delete(na.ID())
 	if _, _, err := nb.Sync(t.Context(), na.ID()); !errors.Is(err, ErrFork) {
 		t.Fatalf("b syncing with a, whose branch parts from b's below the entry a sends first: %v, want %v", err, ErrFork)
+	}
+	if _, busy := nb.walking.Load(na.ID()); busy {
+		t.Fatal("the walk left its mark behind")
 	}
 }
 
