@@ -7,7 +7,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `setup` | register ahto's MCP server and its write token with Claude Code, Codex, Gemini CLI, Cursor and VS Code, and copy the ahto-mcp skill to each; `--agent` picks one; run it again after an upgrade to bring the skill up to date ([connect a coding agent](getting-started.md#connect-a-coding-agent)) |
+| `setup` | register ahto's MCP server and its write token with Claude Code, Codex, Gemini CLI, Cursor and VS Code, and copy the ahto-mcp skill to each; `--agent` picks one; run it again after an upgrade to bring the skill up to date; it then offers the signed crawl bundle: on a terminal it reads the manifest, shows the size and asks `[y/N]` (default no), with no terminal it downloads nothing, `--bundle` downloads without asking, `--bundle-url` and `--bundle-key` (repeat) or `AHTO_BUNDLE_TRUSTED_KEYS` pick the source and trust, and with no trusted key it skips the offer and says how to pass one; the download is the verified, atomic one of `bundle fetch` ([connect a coding agent](getting-started.md#connect-a-coding-agent)) |
 | `crawl` | fetch repositories and add them to the lake, then derive the read models and parse the new source files ([getting started](getting-started.md#choosing-what-to-crawl)) |
 | `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off |
 
@@ -71,7 +71,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
-| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given |
+| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given |
 
 ## Tools
 

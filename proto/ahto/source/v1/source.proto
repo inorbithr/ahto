@@ -852,8 +852,10 @@ message GetFileResponse {
   // The file's entry, as GetTree lists it.
   TreeEntry entry = 2;
   // The authors who changed the file most along the first-parent history, at most 10.
+  // Unset on a read of a range of lines (start_line or end_line).
   repeated Owner owners = 3;
   // The files changed most often in the same commits, at most 10.
+  // Unset on a read of a range of lines (start_line or end_line).
   repeated CoChange co_changes = 4;
   // Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
   string raw_url = 5;

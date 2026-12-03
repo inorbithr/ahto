@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
 // ErrOutsideRoots is a folder that lies outside the gateway's allowed roots
@@ -60,27 +62,18 @@ func withinRoots(p string, roots []string) error {
 	if len(roots) == 0 {
 		return nil
 	}
-	real := realPath(p)
+	real := datadir.Real(p)
 	for _, r := range roots {
 		root, err := absFolder(r)
 		if err != nil {
 			// A root the operator cannot even express never widens access.
 			continue
 		}
-		if contained(real, realPath(root)) {
+		if contained(real, datadir.Real(root)) {
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s", ErrOutsideRoots, p)
-}
-
-// realPath resolves p through symlinks when it exists, else returns p unchanged: a path
-// that does not exist cannot be indexed or read, and the lexical compare still applies.
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
 
 // contained reports whether path is root itself or lies under it, by path segment so that
