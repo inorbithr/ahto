@@ -3807,3 +3807,26 @@ Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=check
 | checkpoint bytes | pinned | same (`TestCheckpointBytesPinned`) |
 
 Both targets are met. `go test -race ./src/p2p/...` passes.
+
+### Log: AdmitWorkload and ListWorkloads implemented (2026-12-03, issue 564)
+
+Asked: the identity service advertised `AdmitWorkload` and `ListWorkloads` but nothing
+implemented them, so REST answered 501 (seen on a local three-node run, 2026-12-03).
+
+Found: this RFC specifies both (API table, "`AdmitWorkload` writes a `workload` entry:
+admins only, default deny", and the test plan). The proto, the admit entry kind
+(`KindAdmit` with no person), the audit action `workload.admit`, `Revoke` of a workload
+and the authorize tests already existed. Only the two handlers were missing.
+
+Decided: implement, do not remove the RPCs, because the RFC names them and the rest of
+the stack depends on them. No second store or signer: `AdmitWorkload` writes through
+`Service.write` (the same call as `Revoke` and `CreateInvite`) and reads through the
+audit `netIndex`, which already folds persons, so workloads are one more map there.
+`ListWorkloads` joins `adminRead` (admin session only), as `ListInvites` does, because a
+workload list shows peer ids and who admitted them; ListPersons shows a non-admin only
+themselves and a workload has no such self view.
+
+Built: `src/identity/workloads.go`; `netIndex` tracks workload admits, grants, ungrants
+and node revokes; a peer that is active cannot be admitted again (FAILED_PRECONDITION),
+a revoked one can. The owner is the person behind the signing credential. Test:
+`TestAdmitListWorkloads` (`src/identity`).

@@ -112,7 +112,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, network-wide or on a resource pattern |
 | `POST /v1/identity/revoke` | sign out a person, a credential or a workload |
 | `POST /v1/identity/credentials`, `GET` the same | add a device key or passkey, list them |
-| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) |
+| `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, list machines (admins only) |
 | `GET`, `POST /v1/identity/policy` | the network's session policy |
 | `GET /v1/identity/session`, `/sessions`; `POST /sessions/revoke`, `/signout` | your sessions |
 | `GET /v1/identity/authority` | whether the group has a leader and is reachable |
