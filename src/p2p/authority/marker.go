@@ -209,3 +209,39 @@ func readSigned(root *os.Root, log *slog.Logger) *p2p.Checkpoint {
 	log.Info("authority: signed checkpoint ignored, applying every entry", "error", err)
 	return nil
 }
+
+// signedTrailer ends a snapshot that carries a signed checkpoint: the checkpoint's bytes, their
+// length as a u32, then this tag. The entries come first and are the same framed entries a
+// snapshot always held, so a snapshot without a trailer, or a reader that does not know it,
+// still reads as before. The trailer holds no trust: the log checks the body against the CA's
+// entry (LogV2.SignedNext) and a body that does not fit is ignored.
+const signedTrailer = "ahSignedCP1"
+
+// withSigned is b, a snapshot's entries, with c carried after them; b itself when c is nil.
+func withSigned(b []byte, c *p2p.Checkpoint) []byte {
+	if c == nil {
+		return b
+	}
+	b = append(b[:len(b):len(b)], c.Raw...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(c.Raw))) //nolint:gosec // a checkpoint fits a u32
+	return append(b, signedTrailer...)
+}
+
+// splitSigned is the entries of snapshot b and the signed checkpoint it carries, nil for a
+// snapshot with none or a trailer that does not parse.
+func splitSigned(b []byte) ([]byte, *p2p.Checkpoint) {
+	n := len(b) - len(signedTrailer)
+	if n < 4 || string(b[n:]) != signedTrailer {
+		return b, nil
+	}
+	size := int(binary.BigEndian.Uint32(b[n-4 : n]))
+	if size > n-4 {
+		return b, nil
+	}
+	raw := b[n-4-size : n-4]
+	c, _, err := p2p.ParseCheckpoint(raw)
+	if err != nil {
+		return b, nil
+	}
+	return b[:n-4-size], &c
+}
