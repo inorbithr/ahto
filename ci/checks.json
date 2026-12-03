@@ -35,6 +35,7 @@
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
     {"name": "docs:public", "run": "mise run docs:public", "inputs": ["README.md", "docs", "scripts/docs-public.sh", "mise.toml"]},
+    {"name": "merge-markers", "run": "mise run merge-markers", "inputs": ["."], "salt": "commit"},
     {"name": "ui", "run": "MISE_DISABLE_TOOLS= mise run ui:ci", "inputs": ["ui/app", "README.md", "docs", "mise.toml", "mise.lock"]},
     {"name": "secrets","run": "mise run secrets", "inputs": ["."], "salt": "commit"}
   ]
