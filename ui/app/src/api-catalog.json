@@ -11,7 +11,7 @@
     "name": "Dispatch",
     "method": "POST",
     "path": "/v1/agents/dispatch",
-    "description": "Runs an agent for another peer of the network, in a sandbox: the call a gateway makes\nat a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in\na new sandbox of the provider with egress to the model API and egress_hosts only,\nand streams accepted, the events, a patch event and done; an empty message is a\nheartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when\nthis peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo\nis not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a\nprovider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url\nthat is not an https or ssh URL, a commit that is not a full hash, or a wildcard\negress host.",
+    "description": "Runs an agent for another peer of the network, in a sandbox: the call a gateway makes\nat a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in\na new sandbox of the provider with egress to the model API and egress_hosts only,\nand streams accepted, the events, a patch event and done; an empty message is a\nheartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when\nthis peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo\nis not in agents.dispatch.repos; FAILED_PRECONDITION when accept is on and no sandbox\nprovider is configured, for a lease that has passed, a provider or agent it does not\nhave; INVALID_ARGUMENT for dir or on set, a repo_url\nthat is not an https or ssh URL, a commit that is not a full hash, or a wildcard\negress host.",
     "stream": true
   },
   {
