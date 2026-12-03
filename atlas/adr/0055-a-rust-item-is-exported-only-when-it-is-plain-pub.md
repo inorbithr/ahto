@@ -202,16 +202,68 @@ and answers as the parser's `exported`.
 - Later rules (#[path] mods, inline modules, re-export chains, a type by module path) belong
   in `rustHiddenSQL`, at derive time, not in the query.
 
-Numbers (server, tokio lake, one process per call with about 150 ms of start-up, p50 of 15
-runs, load 25 to 50, main against this branch): exported_api tokio/src/sync 247 against 257
-ms, tokio/src 257 against 262, README.md 216 against 223. Parse of the tokio lake, wall,
-3 runs: main 3.21 to 3.25 s, this branch 3.46 to 3.64 s (the derive of one tree, about
-0.25 s: the imports query and one parquet write). golang/go has no Rust tree, so the derive
-reads `tree_files` once and writes nothing; it was not timed.
+### What the derive covers now (2026-12-03, round three)
+
+`rustHiddenSQL` writes rows for these rules, all at derive time, none in the query:
+
+- a file in a module hidden by a private `mod x;`, also when the `mod` sits inside an inline
+  module and when `#[path = "..."]` names the file (#620, #631);
+- an item or glob re-exported by a plain `pub use`, through chains of re-exports and
+  through aliases (`pub use a::B as C`) (#621, #630);
+- an inline private module exported by a `pub use` in another file (row `'+' || start_byte`);
+- the members (`impl`) of a crate-private type written in another file than the type
+  (row `'!' || type`, #619).
+
+`exported_api`, symbol search and the search index read them through one expression,
+`exportedIn` (#622 is closed by that, so the ported search test lives in this PR).
+
+### Reuse of rows across trees
+
+A blob is parsed once, but the layout answer is per root tree, so every tree that has
+`.rs` files was derived again. `DeriveRustHidden` now builds a signature per tree (md5 of
+the sorted `path:oid` pairs of its `.rs` files). A tree whose signature equals one that
+already has rows copies those rows with one query and is not sent to `rustHiddenSQL`. Only
+trees whose `.rs` files differ are derived. `TestExportedAPIAcrossRustFiles` checks it: a
+commit that changes no `.rs` file keeps every answer.
+
+Derive cost on tokio, one tree, about 200 ms: engine open 54, selection 14, signature
+query 3, rules SQL 88, close 19, publish 21 (ms).
+
+### Numbers (server, 8 cores, 2026-12-03)
+
+Builds from origin/main at 1aed5711, this branch merged with it, and the stack top of the
+search PR (#632, c26604094) merged with it. tokio lake and etcd lake (no Rust), 5 runs
+each, medians; one process per MCP session, 30 calls per tool.
+
+| Measure | main | this branch | stack top (#632) |
+|---|---|---|---|
+| tokio parse wall | 7.09 s | 7.30 s (+3.0%) | 7.13 s (+0.6%) |
+| tokio parse max RSS | 597 MB | 664 MB (+11%) | 608 MB |
+| etcd parse wall (no Rust) | 11.32 s | 11.28 s (-0.4%) | 11.43 s (+1.0%) |
+| tokio sync of one commit that changes a .rs file | 2.35 s | 2.62 s (+0.27 s) | 2.36 s |
+| exported_api tokio/src/sync p50 | 53 ms | 65 ms (+23%) | 214 ms (+304%) |
+| exported_api tokio README.md p50 | 37 ms | 48 ms | 149 ms |
+| exported_api etcd server/etcdserver p50 | 51 ms | 55 ms | 134 ms |
+| exported_api etcd README.md p50 | 30 ms | 32 ms | 106 ms |
+| explain_symbol, impact, get_file warm p50 | 1 to 2 ms | same | same |
+| source_search, second distinct query on tokio | 49 to 53 ms | 66 to 68 ms | 202 to 209 ms |
+| bench:mcp p50, count 10, 4 pinned cores | base | within 2% on every case | within 2% (one impact/warm outlier of +57% did not repeat: 1.50 against 1.50 ms in three paired reruns) |
+
+The server was shared with other test runs, so p99 columns moved by 10 to 50% in both
+directions and are not used. The parse of tokio sits at the 3% line. The sync is the cost
+of deriving the one tree whose `.rs` files changed; reuse cannot help there, it helps
+trees whose `.rs` files did not change. A non-Rust lake parses and answers as main.
+
+The stack top (#632) gets its parse and sync cost back because it reads the rules with
+CTEs at query time instead of the derived table, and pays for it at query time: every
+`exported_api` and symbol search is 3 to 4 times main, also on a non-Rust path (etcd).
+That is the cost the second-round gate rejected, so this PR keeps the derived table.
 
 ### Still not covered
 
+- A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
+  as the parser's `exported`.
 - `impl Trait for X` where X is a crate-private type in another file.
-- `#[path = "..."]` mods, and `mod x;` inside an inline module.
-- A `pub use` of an inline private module from another file, and re-export chains
-  through a hidden file.
+- Macro-generated items and `cfg`-gated modules are read as written.
+- A tree whose `.rs` files changed is derived in full (about 0.2 s on tokio), not
+  incrementally.
