@@ -793,3 +793,23 @@ clearer text is in the follow-up.
 Cleanup: the gateways and the ssh session were stopped, the scratch folder on the second
 machine (including its Go module cache, read-only until `chmod`) and the Mac's scratch
 files were deleted, and no `ahto` process remained on either machine.
+
+## Live check on a Linux KVM host (2026-12-03)
+
+Issues 400 and 277. A Linux test host with KVM (x86_64, kernel 6.14), the sandbox image built earlier
+by `mise run sandbox:image`, one root test binary built as an ordinary user and run with `sudo -n -E`.
+
+- `TestLive` and `TestLiveHost` passed: the provider boots five microVMs (boot p50 about 208 ms), and
+  the root sandbox host serves a gateway that runs as an ordinary user. This is the privilege split of
+  the section "The sandbox host runs alone as root".
+- `TestDispatchLive` (src/agent/live_linux_test.go) sends runs from a caller to a peer that runs them in
+  real microVMs. It was stale: it failed at once with `PermissionDenied ... is not shared with network
+  "" for run access (p2p.networks share)`, because dispatch now needs a share (RFC 0030). It now sets
+  a share for the public test repository, and it reports a stream error instead of ending with no
+  events. After that it passed: the stub run changed README, was refused `example.org`, and showed no
+  credential in the sandbox environment; the real `claude` run reached the model API through the
+  host's route (one request forwarded) and, with a made-up key, ended failed with "Invalid API key".
+- Not run: `ahto agent run --on <peer>` between two separate gateways. Both sides ran in one process,
+  with the caller's gRPC server in front of the peer's. The peer ran the Firecracker provider in the
+  same root process. The split is merged (see above), so a peer that runs as a user and a root sandbox
+  host would now do; that two-gateway setup with the CLI is the open part of issue 400.
