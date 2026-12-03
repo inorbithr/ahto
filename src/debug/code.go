@@ -10,6 +10,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/filerole"
 )
 
 // Source is what the debug service reads of the lake: the source service (src/source),
@@ -248,16 +249,16 @@ func bestSuffix(file string, files []*sourcev1.FileMatch, repoName string) strin
 	return best
 }
 
-// thirdParty says whether a path is inside a folder that holds other modules' code.
+// thirdParty says whether a path is inside a folder that holds other modules' code. The
+// vendored rule is src/filerole's; the module cache and module@version folders are only
+// known to a runtime path, so they stay here.
 func thirdParty(elems []string) bool {
+	if filerole.Of(strings.Join(elems, "/"), "", false) == filerole.Vendor {
+		return true // vendor/, third_party/, node_modules/ and the other vendored copies
+	}
 	for i, e := range elems {
-		switch e {
-		case "vendor", "third_party", "node_modules":
-			return true
-		case "mod":
-			if i > 0 && elems[i-1] == "pkg" {
-				return true // the Go module cache, $GOPATH/pkg/mod
-			}
+		if e == "mod" && i > 0 && elems[i-1] == "pkg" {
+			return true // the Go module cache, $GOPATH/pkg/mod
 		}
 		if strings.Contains(e, "@") {
 			return true // a module@version folder

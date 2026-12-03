@@ -3311,6 +3311,22 @@ a Dockerfile is not code.
 - `go test ./src/... ./cli/...` passes and `mise run lint` reports 0 issues
   (2026-11-24).
 
+### Debug and deps ask filerole for vendored paths (2026-12-03, issue 522)
+
+- Asked: `src/debug/code.go` (`thirdParty`) and `src/deps/deps.go` (`skipped`) each kept
+  their own vendor list next to the one in `src/filerole`.
+- Found: the two lists named `vendor`, `third_party`, `node_modules` (debug) and
+  `node_modules`, `vendor`, `bower_components` (deps). filerole already covers all of them,
+  plus `Pods`, `Carthage`, `.yarn`, `jspm_packages` and go-enry's minified copies.
+- Decided: both ask `filerole.Of(path, "", false) == filerole.Vendor`. What filerole does
+  not know stays local, with a comment: debug keeps the Go module cache (`pkg/mod`) and
+  `module@version` folders (runtime paths only); deps keeps `testdata`, fixtures,
+  `site-packages`, `.venv` and `.git` (not vendored, but not the project's own manifests).
+- Built: `thirdParty` and `deps.Skip` call filerole. Tests: `TestSkipFollowsFilerole`
+  and `TestThirdPartyMatchesDeps` (a `third_party/` path is vendored in both).
+- Behaviour change: both now also treat `Pods/`, `Carthage/`, `.yarn/`, `jspm_packages/`
+  and go-enry's vendor paths as vendored; a `third_party/` manifest is now skipped by deps.
+
 ## Lake locations (built 2026-11-24)
 
 ### Asked

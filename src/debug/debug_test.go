@@ -26,6 +26,8 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -575,5 +577,15 @@ func TestREST(t *testing.T) {
 	code, out = call(http.MethodPost, "/v1/debug/probes/"+pid+":approve", "{}")
 	if code != http.StatusOK || out["probe"].(map[string]any)["state"] != "live" {
 		t.Fatalf("approve from a page: %d %v", code, out)
+	}
+}
+
+// third_party is vendored in debug and in deps alike, since both ask src/filerole.
+func TestThirdPartyMatchesDeps(t *testing.T) {
+	for _, p := range []string{"third_party/x/y.go", "/app/third_party/x/y.go", "/app/vendor/x/y.go", "src/y.go"} {
+		want := filerole.Of(strings.TrimPrefix(p, "/"), "", false) == filerole.Vendor
+		if got := thirdParty(strings.Split(strings.Trim(p, "/"), "/")); got != want || got != deps.Skip(strings.TrimPrefix(p, "/")) {
+			t.Errorf("%s: thirdParty %v, filerole %v, deps.Skip %v", p, got, want, deps.Skip(strings.TrimPrefix(p, "/")))
+		}
 	}
 }
