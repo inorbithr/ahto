@@ -15,6 +15,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -656,9 +657,7 @@ func TestImportCallersUnderASourceRoot(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	for _, c := range []struct {
 		name, path string
 		want       bool
@@ -704,9 +703,7 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "consume_budget", "path": "tokio/src/task/coop"})
 	if err != nil {
 		t.Fatal(err)
@@ -947,9 +944,7 @@ func TestExportedAPIIsAPlainQuery(t *testing.T) {
 // answer after it at the same commit, so the parse must change every lake built-in's
 // Version, explain_symbol's (which also names the advisory files) among them.
 func TestAnswerVersionMovesWithTheLake(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer in Arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	w := agentFixture(t)
 	var s lake.Settings
 	s.SetDefaults()

@@ -41,5 +41,36 @@ again with the repository named. One extra call each time.
   lookup the tree step already made.
 - The fix is in `GetFile` only. `GetRev`, the built-ins (`function.go`) and `cachedTraced`
   already passed the repository `repoAt` picked.
-- A read with a path and neither a repository nor a commit is not resolved by the path. That
-  would need a rule for a path that several repositories hold, and is left open (study 0009).
+- A read with a path and neither a repository nor a commit was not resolved by the path at
+  first; the amendment below resolves it.
+
+## Amendment: a path with no repository (2026-12-03)
+
+### Context
+
+With neither a repository nor a commit (or with `HEAD`), `source_get_file` answered
+`not_found` in a lake of several repositories: "the lake has N repositories; name one with
+repo". On the History bench a third of the model's reads left the repository out, and each
+one cost a second call with it named.
+
+### Decision
+
+- `Server.repoOf` also resolves a path: with no repository and no commit (or `HEAD`), it
+  asks which repositories' default branch heads have a file or directory at the path
+  (`Engine.HoldersOfPath`). One answers: the read takes it. Several answer: the read
+  answers `InvalidArgument`, "PATH is in N repositories (NAMES); name one with repo". None
+  answer: the read keeps the old `NotFound`.
+- A lake of one repository reads it, as before, without the lookup.
+- `HoldersOfPath` walks every head's tree at once, one query per part of the path (the
+  shape of `dirsOf`). A `Repo.Lookup` per repository run side by side measured slower
+  (221 ms against 116 ms on golang/go, `src/strings/builder.go`).
+- The answer is kept per path for the life of the gateway's state (`state.holders`); a
+  write to the lake makes a new state, so the cache never outlives the heads it read.
+
+### Consequences
+
+- A read that left the repository out answers at once instead of costing a second call.
+- The first such read of a path costs the walk (about 120 to 180 ms on a local lake of ten
+  repositories); a repeat read of the same path costs under 1 ms.
+- A path that several repositories hold still needs `repo`, and the error names them.
+- `ListHistory` and `GetBlame` do not resolve a path yet (study 0009).

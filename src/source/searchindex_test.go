@@ -130,6 +130,12 @@ func TestSearchIndexKeptAcrossOtherRepositoryWrites(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w2, "other.go"), []byte("package other\n\nfunc Other() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(w2, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w2, "docs", "conn.md"), []byte("# other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	gittest.Git(t, w2, "add", "-A")
 	gittest.Git(t, w2, "commit", "-q", "-m", "other: first")
 	gittest.Git(t, w2, "tag", "v1")
@@ -309,7 +315,8 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 }
 
 // A ranged file read that names a commit and no repository reads the text from the one
-// repository holding the commit, as the entry already did (repoAt).
+// repository holding the commit, as the entry already did (repoAt); one that names neither
+// reads the one repository whose head has the path (repoOf).
 func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	w := searchFixture(t)
 	f := serveParsed(t, w)
@@ -318,6 +325,12 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	head := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
 	w2 := gittest.Init(t)
 	if err := os.WriteFile(filepath.Join(w2, "other.go"), []byte("package other\n\nfunc Other() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(w2, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w2, "docs", "conn.md"), []byte("# other\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gittest.Git(t, w2, "add", "-A")
@@ -336,9 +349,26 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 			t.Fatalf("commit %s: text %q, %d lines", c, out.GetText(), out.GetTotalLines())
 		}
 	}
-	// Without a commit the lake of two still asks for the repository.
-	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/openConn.go", StartLine: 1}); status.Code(err) != codes.NotFound {
-		t.Fatalf("no repository and no commit: %v, want not_found", err)
+	// Without a commit (or with HEAD) the one repository whose head has the path answers.
+	for _, c := range []string{"", "HEAD"} {
+		out, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: c, Path: "net/openConn.go", StartLine: 1, EndLine: 4})
+		if err != nil {
+			t.Fatalf("commit %q, no repository: %v", c, err)
+		}
+		if !strings.HasPrefix(out.GetText(), "package net") || out.GetTotalLines() != 10 {
+			t.Fatalf("commit %q: text %q, %d lines", c, out.GetText(), out.GetTotalLines())
+		}
+	}
+	if out, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "other.go", StartLine: 1}); err != nil || !strings.HasPrefix(out.GetText(), "package other") {
+		t.Fatalf("other.go, no repository: %v", err)
+	}
+	// A path in both repositories names them; a path in neither asks for the repository.
+	_, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "docs/conn.md", StartLine: 1})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("a path in two repositories: %v, want invalid_argument naming both", err)
+	}
+	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/missing.go", StartLine: 1}); status.Code(err) != codes.NotFound {
+		t.Fatalf("a path in no repository: %v, want not_found", err)
 	}
 }
 

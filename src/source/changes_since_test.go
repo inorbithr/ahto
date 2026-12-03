@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -48,9 +48,7 @@ func sinceFixture(t *testing.T) (w string, oids map[string]string) {
 }
 
 func TestChangesSince(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer in Arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	w, oids := sinceFixture(t)
 	var s lake.Settings
 	s.SetDefaults()
@@ -170,9 +168,7 @@ func TestChangesSince(t *testing.T) {
 // TestHistoryBodies checks the commit body in explain_symbol, explain_change and
 // symbol_history.
 func TestHistoryBodies(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer in Arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	w, _ := sinceFixture(t)
 	var s lake.Settings
 	s.SetDefaults()

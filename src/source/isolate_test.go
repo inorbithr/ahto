@@ -24,7 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/testwait"
 )
@@ -181,9 +181,7 @@ func capCPU(t *testing.T) {
 // The Arrow query route, a function's SQL and a query of the run views all run in a
 // worker: each one a runaway query is stopped by the CPU cap, which only a worker has.
 func TestQueryWorkerEveryPath(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("the Arrow routes need -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 	capCPU(t)
 	var repos sourcev1.ListRepositoriesResponse

@@ -71,7 +71,7 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
   `ahto-windows-amd64/ahto.exe`, no raw binary (no old client ran there). `upgrade.Asset`
   returns the `.zip` name for `windows`, `unpack` picks `archive/zip` by the extension, and the
   new exe replaces the running one by renaming the old file to `ahto.exe.old` first (Windows
-  cannot overwrite a running exe but can rename it), then deleting it. The zip's names are the
+  cannot overwrite a running exe but can rename it), then deleting it; if Windows still holds it, the next start deletes `ahto.exe.old` (issue #625, `upgrade.RemoveOld`, one `os.Remove`, errors only logged at debug level). The zip's names are the
   `windows_archive_*` lines of `scripts/assets.txt`, held by the same layout test. The zip
   install tests run on Linux and macOS (their fake binary is a shell script); the Windows job
   runs the real thing: `ahto upgrade --from dist --force` on a copy of `ahto.exe`.

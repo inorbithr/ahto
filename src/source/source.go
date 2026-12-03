@@ -134,6 +134,9 @@ type state struct {
 	// stamps are the search index stamps counted in this state (searchStamp).
 	stampMu sync.Mutex
 	stamps  map[string]string
+	// holders is holdersOfPath's answer by path: a session reads the same file several
+	// times, a range at a time.
+	holders sync.Map
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -504,6 +507,23 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 		return h, nil
 	}
 	return nil, err
+}
+
+// holdersOfPath is the ids of the repositories whose default branch head has path, sorted.
+// The answer is kept for the life of the state: a write to the lake makes a new state.
+func (st *state) holdersOfPath(ctx context.Context, path string) ([]string, error) {
+	if ids, ok := st.holders.Load(path); ok {
+		return ids.([]string), nil
+	}
+	repos := make([]*query.Repo, 0, len(st.repos))
+	for _, r := range st.repos {
+		repos = append(repos, r)
+	}
+	ids, err := st.engine.HoldersOfPath(ctx, repos, path)
+	if err == nil {
+		st.holders.Store(path, ids)
+	}
+	return ids, err
 }
 
 // grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad

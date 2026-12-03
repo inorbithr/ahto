@@ -15,7 +15,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -152,9 +152,7 @@ func TestCommitFindings(t *testing.T) {
 // advisory has as its alias, a GHSA id in another case, an id no advisory has, and text
 // that only looks like an id (study 0031, G3).
 func TestSecurityFixCommits(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("a built-in runs over Arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	w0 := gittest.Init(t)
 	gittest.Commit(t, w0, "a.c", "int a;\n", "one")
 	c2 := gittest.Commit(t, w0, "b.c", "int b;\n", "fix overflow (CVE-2026-0002)")

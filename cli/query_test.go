@@ -24,16 +24,6 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
-// needArrow skips t when the binary is built without -tags=duckdb_arrow: the built-in
-// functions and the self-review passes run over Arrow, so they answer ErrArrowNotBuilt.
-// mise sets the tag in GOFLAGS, so `mise run test` and CI run these tests.
-func needArrow(t *testing.T) {
-	t.Helper()
-	if !duckdb.ArrowBuilt {
-		t.Skip("built without -tags=duckdb_arrow: no Arrow interface (duckdb.ErrArrowNotBuilt)")
-	}
-}
-
 // lakeCLI crawls the history fixture into a new lake and returns a function that runs
 // ahto on it and fails the test on an error.
 func lakeCLI(t *testing.T) (ahto func(args ...string) string, lakeDir, work string) {
