@@ -100,6 +100,11 @@ func TestChangeArgs(t *testing.T) {
 	if args, err := changeArgs(small); err != nil || args["diff"] != small.Diff || args["paths"] != "n.go\nm.go" {
 		t.Errorf("small = %v, %v", args, err)
 	}
+	spaced := small
+	spaced.Untracked = []string{"new file.go"}
+	if _, err := changeArgs(spaced); err == nil || !strings.Contains(err.Error(), "new file.go") {
+		t.Errorf("an untracked path with a space: %v", err)
+	}
 	big := checkrun.Change{Diff: strings.Repeat("\n@@ -1 +1 @@", source.MaxImpactRanges+1), Paths: []string{"x.go", "y.go"}, Untracked: []string{"n.go"}}
 	if args, err := changeArgs(big); err != nil || args["diff"] != "" || args["paths"] != "x.go\ny.go\nn.go" {
 		t.Errorf("big = %v, %v", args, err)

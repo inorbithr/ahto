@@ -27,7 +27,7 @@ func checkAffectedCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			repoFlag(),
 			&ucli.StringFlag{Name: "base", Usage: "the branch the change is against; default origin/HEAD, else main, else master"},
-			&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Value: runtime.NumCPU(), Usage: "the most test commands at a time"},
+			&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Value: runtime.NumCPU(), Usage: "the most test commands at a time (below 1 runs as 1)"},
 			&ucli.BoolFlag{Name: "dry-run", Aliases: []string{"n"}, Usage: "print the commands, run nothing"},
 		},
 		Action: checkAffected,
@@ -106,6 +106,13 @@ func checkAffected(ctx context.Context, cmd *ucli.Command) error {
 // that cap even as paths is refused, since the answer would be most of the tree.
 func changeArgs(ch checkrun.Change) (map[string]string, error) {
 	if strings.Count(ch.Diff, "\n@@ ")+len(ch.Untracked) <= source.MaxImpactRanges {
+		// relevant_tests splits paths on commas and white space, so an untracked file
+		// named with one would silently lose its tests.
+		for _, p := range ch.Untracked {
+			if strings.ContainsAny(p, ", \t\n") {
+				return nil, fmt.Errorf("%q: an untracked path with a space or comma cannot be named; git add it, or run the whole suite", p)
+			}
+		}
 		return map[string]string{"diff": ch.Diff, "paths": joinPaths(ch.Untracked)}, nil
 	}
 	all := append(append([]string{}, ch.Paths...), ch.Untracked...)
