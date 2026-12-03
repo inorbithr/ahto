@@ -3,12 +3,14 @@ package identity
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -204,4 +206,19 @@ func TestSignInNotServed(t *testing.T) {
 	}
 	_, err = off.CreateSignInChallenge(t.Context(), &identityv1.CreateSignInChallengeRequest{})
 	code(t, err, codes.FailedPrecondition)
+}
+
+// A member whose network has no genesis is not identity off: it answers a readable error
+// that names `ahto p2p ca init`, and not FAILED_PRECONDITION, which callers read as off.
+func TestSignInNoGenesis(t *testing.T) {
+	svc, err := New(t.TempDir(), p2p.NewLogV2("acme", nil, nil), &testLease{serving: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	_, err = svc.CreateSignInChallenge(t.Context(), &identityv1.CreateSignInChallengeRequest{})
+	code(t, err, codes.NotFound)
+	if !strings.Contains(err.Error(), "ahto p2p ca init") {
+		t.Errorf("the answer does not name p2p ca init: %v", err)
+	}
 }
