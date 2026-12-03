@@ -223,7 +223,9 @@ func TestP2PJoinCallsAdminOnly(t *testing.T) {
 	t.Cleanup(g.Close)
 	m := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
 	a := caller(t, f.session(t, f.person(t, "p2", RoleAdmin, "")))
-	for _, name := range []string{"p2p.AdmitMember", "p2p.PublishLog", "p2p.FinishJoin"} {
+	// A read-only p2p RPC is refused to a member only by the admin-only service gate; the
+	// write fallthrough would let a member read it.
+	for _, name := range []string{"p2p.ListNetworks", "p2p.AdmitMember", "p2p.PublishLog", "p2p.FinishJoin"} {
 		rpc, ok := g.Lookup(name)
 		if !ok {
 			t.Fatalf("no rpc %s", name)

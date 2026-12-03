@@ -626,7 +626,7 @@ func TestIdempotencyMQTT(t *testing.T) {
 // A write that carries a secret is not keyed: the gateway would keep the invite and its
 // code until the key expires. The call log keeps nothing of the same calls.
 func TestKeyedSkipsSecretRPCs(t *testing.T) {
-	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false}
+	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false, "p2p_admit_member": false, "p2p_finish_join": false}
 	for _, rpc := range catalogRpcs() {
 		if Secret(rpc) {
 			if keyed(rpc) {

@@ -528,7 +528,7 @@ func publishLog(ctx context.Context, s p2p.Settings, n p2p.Network, to []string)
 		to = n.Bootstrap
 	}
 	if len(to) == 0 {
-		return published{}, errors.New("p2p publish: the network has no bootstrap peers; give --to <multiaddress>")
+		return published{}, errors.New("p2p publish: no peer to send the log to (none is connected and the network has no bootstrap peers); publish again once a member is connected, or give --to <multiaddress>")
 	}
 	targets := make([]peer.AddrInfo, len(to))
 	for i, a := range to {

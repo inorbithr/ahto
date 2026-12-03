@@ -400,6 +400,13 @@ Proven live on 2026-12-03 with two isolated gateways on loopback: the joiner joi
 the admin admitted it with the grant key, published the log, the joiner finished with the
 grant and connected. UI: the Admit card on the network page, the Finish card on the list page.
 
+Browser click-through (2026-12-03, 390x844 viewport, light and dark): invite, join, admit, publish,
+finish, restart, connected, all through the UI. Finding: publishing right after an admit finds no
+peer, because a psk joiner has no node until it finishes and restarts. The error now says so
+("no peer to send the log to ... publish again once a member is connected"); pressing Publish
+again in the same card after the joiner connected reported the joiner as received, and both
+nodes then showed the same log length.
+
 UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
 join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
 and checks each form's request through a fake fetch.
