@@ -39,6 +39,7 @@ func reviewFixture(t *testing.T) string {
 // with --write-tasks it files the list under one self-review task, a second run adds nothing,
 // and every filed item is a task under the epic.
 func TestSelfReviewCommand(t *testing.T) {
+	needArrow(t)
 	lakeDir := filepath.Join(t.TempDir(), "lake")
 	ahtoOn(t, lakeDir)("crawl", "--all-branches", reviewFixture(t))
 	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "t.duckdb") + "\n"
@@ -106,6 +107,7 @@ func TestSelfReviewCommand(t *testing.T) {
 // The nightly run is off by default and files nothing; with self_review.nightly on it runs as
 // --write-tasks (RFC 0040 rollout step 3, issue 514).
 func TestSelfReviewNightly(t *testing.T) {
+	needArrow(t)
 	lakeDir := filepath.Join(t.TempDir(), "lake")
 	ahtoOn(t, lakeDir)("crawl", "--all-branches", reviewFixture(t))
 	tasks := "tasks:\n  path: " + filepath.Join(t.TempDir(), "t.duckdb") + "\n"
