@@ -143,6 +143,7 @@ tasks like `--write-tasks`.
 ```yaml
 self_review:
   nightly: false   # true, or AHTO_SELF_REVIEW_NIGHTLY=true, turns the nightly run on
+  repo: ""         # the repository the nightly run reviews when the lake holds several
 ```
 
 On the demo server `scripts/demo-server.sh` installs `ahto-self-review.service` and its timer but

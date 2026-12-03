@@ -133,3 +133,8 @@ the line is harmless, so it can be installed before the spot check.
   the live gateway. The unit now has `Wants=ahto.service`, `--gateway 127.0.0.1:8080`,
   `OnFailure=ahto-failed@%n.service` (the alert path), PrivateDevices, ProtectKernelTunables and
   RestrictAddressFamilies. Not run under systemd itself, only `systemd-analyze verify`.
+- 2026-12-03 (issue 600, part 1): which repository does the nightly review? Decided: a
+  `self_review.repo` setting, applied by `--nightly` when no `--repo` is given. A dedicated lake
+  was rejected: it would crawl the same repository twice and leave a second lake to keep fresh.
+  `--repo` on the command line still wins, and a name the lake lacks is refused with the list of
+  names (`Catalog.Select`). The unit carries no repository name; the host's config does.
