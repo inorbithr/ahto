@@ -104,6 +104,18 @@ place, then answers 429 `too many queries are running`. On your own machine neit
 holds: a query keeps the timeout it asks for, and as many run as you start
 ([RFC 0032](../atlas/rfc/0032-query-time-rate-limits-and-idempotency-keys.md)).
 
+Whatever the mode, `ahto serve` runs each client SQL query in a process of its own (the
+same binary, started as `ahto __query-worker`), under a cap of the operating system: the
+query's deadline (it is killed there), a CPU-time limit, and on Linux a limit on its memory.
+A query that goes past one ends only its own process, and the client gets a
+`RESOURCE_EXHAUSTED` answer that says which cap it hit; the gateway and other queries go on.
+`query_memory` is the share of memory one such process gets (divided by
+`query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
+resident memory every 100 ms and stops past 1.5 times its share plus 1 GiB. Every way a client can run SQL goes through a worker: the
+query calls, the Arrow route, stored functions and queries of the run views. At most
+`query_running` workers run at once in every mode, and a worker also ends if the gateway
+is killed. Built-in tools run in the gateway's own process.
+
 ## Tasks
 
 [The task service](gateway.md#the-task-service) keeps the node's task tree in one DuckDB

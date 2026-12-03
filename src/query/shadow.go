@@ -222,6 +222,14 @@ var emailSalt = sync.OnceValue(func() string {
 	return newSalt()
 })
 
+// EmailSalt is the salt of emailSalt, for a process that runs client SQL for this one
+// and must hash addresses the same way (src/source, query worker).
+func EmailSalt() string { return emailSalt() }
+
+// SetEmailSalt makes salt the one hashEmailSQL uses, before the first query. The query
+// worker takes the salt of the process that started it, so it needs no data folder.
+func SetEmailSalt(salt string) { emailSalt = sync.OnceValue(func() string { return salt }) }
+
 func newSalt() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24)
