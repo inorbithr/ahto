@@ -74,6 +74,32 @@ keeps its results on a fresh clone (not exercised for this page).
 This repository's own checks are in `ci/checks.json` and are what `mise run check` and the CI
 workflow run.
 
+## Run the tests a change reaches
+
+```sh
+ahto check affected -n      # print the test commands, run nothing
+ahto check affected         # run them
+```
+
+`ahto check affected` reads the change against the merge base with `--base` (default
+`origin/HEAD`, else `main`, else `master`): committed, staged and unstaged edits, and untracked
+files. It asks `relevant_tests` (see [querying](querying.md)) at that merge base which tests
+reach the change, and runs them with the same cleaned environment as a check: one `go test`
+per package, in the module that holds it, with `-run` naming the tests, and one `pytest` with
+the test ids. A package with a whole-package answer runs whole, and so does a changed test
+file, since the lake read the merge base and does not know its new tests. A test file the
+change deleted is reported and skipped. `-j N` sets how many commands run at once (default the
+number of CPUs); `-n` prints them. It exits 1 when any command fails.
+
+Limits:
+
+- The lake must hold the merge base; run `ahto crawl` if it does not. A lake with several
+  repositories needs `--repo`.
+- A diff with more ranges than `impact` reads is sent as its changed paths instead. A change
+  of more files than that, or one that reaches as many tests as a built-in answers at most,
+  is refused: run the whole suite.
+- Nothing is cached: `ahto check run` is the command that skips what already passed.
+
 ## A Go build cache
 
 `ahto cas gocacheprog` serves Go's build cache from the store, so a second build of the same code
