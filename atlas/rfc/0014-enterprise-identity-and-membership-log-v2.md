@@ -3669,6 +3669,23 @@ Second half (RPC, CLI, session void), same issue:
   went from 200 to 401 "sign in first"; the old admin key was refused a write; after
   `--redelegate` a new admin session and write worked. Open files under the user data
   directory: 0.
+- Live run, three nodes (2026-12-03; issue 539; `mise run rekey:live`, `scripts/rekey-live.sh`):
+  three real gateways on loopback formed one authority group (voters a, b and c, each with its
+  own home and data dirs). A 3 of 4 guardian set was made, an admin on node a wrote an invite
+  (nodes b and c showed it), node a opened the rekey, the three guardians signed with no
+  session, node c was killed while the rekey was open, and `--prove` changed the CA (rekeyed at
+  entry 20). Result: on nodes a, b and c the same CA at the same entry 20 and 23 entries; the
+  old sessions on a, b and c all got 401; node a's old admin key signed in but its write was
+  refused ("the membership log refused the entry"); after `--redelegate` the admin wrote
+  again and node b and, after its restart, node c held the same two invites; node c came back
+  from the stopped state to the same CA and entry. A guardian-signed entry dated ten minutes
+  ahead was refused on nodes a, b and c ("time ... is past now and 5m0s") and left each log
+  as it was. After stopping the nodes, no listener on the test ports and no open file under
+  the work dir remained. Not proven live: the passkey path and a node on another machine
+  (all three share one clock, so a clock skew between nodes is only covered by unit tests).
+  The `AdmitWorkload` REST method answers 501 on this build, so the admin write in the run is
+  an invite. The sign-in on nodes b and c needs a small signer (`scripts/rekey-live`), because
+  `ahto ui` signs only for its own gateway.
 
 - Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; a first run of 30 on this branch had one failure that no later run reproduced. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
 - Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and

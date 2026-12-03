@@ -259,6 +259,13 @@ run = "scripts/sandbox-image.sh"
 description = "Model-check the TLA+ specs in atlas/specs with TLC: every cfg, or one spec by name (docs/specs.md)"
 run = "scripts/spec-check.sh"
 
+# Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
+# 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
+[tasks."rekey:live"]
+description = "Run a guardian-quorum CA rekey across three real nodes on loopback and check each (docs/identity.md)"
+depends = ["build"]
+run = "scripts/rekey-live.sh"
+
 # ---- security ----
 
 [tasks.vuln]

@@ -25,3 +25,4 @@ coverage.out
 /sdk/rust/Cargo.lock
 /sdk/ts/node_modules/
 __pycache__/
+/.rekey-live/
