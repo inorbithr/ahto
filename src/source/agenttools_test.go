@@ -785,6 +785,19 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
 		}
 	}
+	// A commit that touches no .rs file is a new root tree with the same .rs files: the derive
+	// copies the rows of the tree it has, and the answers hold.
+	gittest.Commit(t, w, "README.md", "hello\n", "docs")
+	crawlParsed(t, s, w)
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": false, "open": true, "Kept": true, "member": false} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a docs commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
 }
 
 // TestExportedAPIRustModuleForms: #619 (a member of a crate-private type in another file is

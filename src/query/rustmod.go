@@ -201,9 +201,39 @@ ORDER BY tree_oid`)
 		return d, errors.Join(err, e.Close())
 	}
 	var rows []lake.RustHiddenRow
-	for i := 0; i < len(res.Rows); i += rustHiddenBatch {
+	// A tree whose .rs files (paths and blobs) are those of a tree already derived has the
+	// same answer: copy its rows instead of reading the imports again (a commit that touches
+	// no .rs file, the same tree seen from another ref).
+	same, err := e.SQL(ctx, `WITH sig AS (
+  SELECT tree_oid, md5(string_agg(path || ':' || oid, ',' ORDER BY path)) AS s
+  FROM tree_files WHERE `+ExtOf("path")+` = '.rs' GROUP BY tree_oid)
+SELECT n.tree_oid, h.tree_oid, h.path, h.item
+FROM sig n JOIN sig o ON o.s = n.s AND o.tree_oid IN (SELECT tree_oid FROM rust_hidden)
+JOIN rust_hidden h ON h.tree_oid = o.tree_oid
+WHERE n.tree_oid IN (`+treeList(res.Rows)+`)`)
+	if err != nil {
+		return d, errors.Join(err, e.Close())
+	}
+	copied := map[string]bool{}
+	seen := map[string]string{}
+	for _, r := range same.Rows {
+		n, o := r[0].(string), r[1].(string)
+		if from, ok := seen[n]; ok && from != o {
+			continue
+		}
+		seen[n] = o
+		copied[n] = true
+		rows = append(rows, lake.RustHiddenRow{TreeOID: n, Path: r[2].(string), Item: r[3].(string)})
+	}
+	var todo [][]any
+	for _, r := range res.Rows {
+		if !copied[r[0].(string)] {
+			todo = append(todo, r)
+		}
+	}
+	for i := 0; i < len(todo); i += rustHiddenBatch {
 		var q []string
-		for _, r := range res.Rows[i:min(i+rustHiddenBatch, len(res.Rows))] {
+		for _, r := range todo[i:min(i+rustHiddenBatch, len(todo))] {
 			q = append(q, duckdb.QuoteText(r[0].(string)))
 		}
 		out, err := e.SQL(ctx, fmt.Sprintf(rustHiddenSQL, strings.Join(q, ", ")))
@@ -286,4 +316,13 @@ func exportedIn(tree, s, path string) string {
     OR (` + path + `, '*') IN ` + h + ` OR (` + path + `, ` + item + `) IN ` + h + `))
     OR (` + path + `, '+' || ` + s + `.start_byte) IN ` + h + `)
     AND NOT coalesce((` + path + `, '!' || ltrim(` + s + `.container, '*')) IN ` + h + `, false))`
+}
+
+// treeList is the quoted tree oids of the first column of rows, for an IN list.
+func treeList(rows [][]any) string {
+	q := make([]string, len(rows))
+	for i, r := range rows {
+		q[i] = duckdb.QuoteText(r[0].(string))
+	}
+	return strings.Join(q, ", ")
 }
