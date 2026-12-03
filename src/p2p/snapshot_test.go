@@ -139,7 +139,7 @@ func TestPasskeyBinding(t *testing.T) {
 func TestAuthenticators(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return TagEd25519(gpub[32*i:32*(i+1)]) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
 	for name, d := range map[string]Draft{
 		"a short AAGUID":   {F: [][]byte{listed[:15]}},
@@ -199,7 +199,7 @@ func TestAuthenticators(t *testing.T) {
 func TestAuthenticatorsReachBound(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return TagEd25519(gpub[32*i:32*(i+1)]) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
 	synced := uint64(PasskeyBackupEligible | PasskeyBackedUp)
 	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), nil}})
@@ -256,7 +256,7 @@ func TestAuthenticatorsReachBound(t *testing.T) {
 func TestAttestationRoots(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return TagEd25519(gpub[32*i:32*(i+1)]) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	ck, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
