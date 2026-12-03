@@ -67,11 +67,16 @@ func (w *walker) scopeOf(ft *ast.FuncType) *types.Scope {
 //     probe.Err, nil when it is nil;
 //   - a struct that holds no pointer, slice, map, interface or func, in probe.Any, so
 //     its fields (unexported ones too) are read by reflection within probe.MaxDepth and
-//     the hit's byte budget. A struct over maxStructBytes is left out.
+//     the hit's byte budget. A struct over maxStructBytes is left out;
+//   - a pointer to such a plain value (or a number, string, array), copied in probe.Ptr,
+//     nil when it is nil; a pointer to anything else by type only, in probe.Ref;
+//   - an interface (but error) by dynamic type only, in probe.Type, and a func by type
+//     only, in probe.Func.
 //
-// A pointer, an interface (but error), a function or a struct that holds one is left
-// out: handing one to Hit as an any would make what it points to escape to the heap in
-// every run, probed or not (checked with -gcflags=-m, rewrite_test.go).
+// Ptr, Ref, Type and Func are generic or take their value in a parameter that does not
+// escape, so even a site that is off adds no heap move (checked with -gcflags=-m,
+// rewrite_test.go). A struct that holds a pointer, slice, map, interface or func is still
+// left out: copying it into an any would leak what those point to.
 func (w *walker) capture(pos token.Pos) []capVar {
 	if w.ti == nil || w.fscope == nil {
 		return nil
@@ -124,6 +129,17 @@ func (w *walker) slot(name string, t types.Type, pos token.Pos) (expr, label str
 		if types.Implements(t, errorIface) {
 			return fmt.Sprintf("_ahtoprobe.Err("+q+", error(%s))", name), name, w.free("error", pos)
 		}
+		return fmt.Sprintf("_ahtoprobe.Type("+q+", any(%s))", name), name, w.free("any", pos)
+	case *types.Pointer:
+		if _, isNamed := t.(*types.Named); isNamed {
+			return "", "", false // a named pointer type cannot be inferred by Ptr's *T
+		}
+		if e := u.Elem(); plain(e) && stdSizes.Sizeof(e) <= maxStructBytes {
+			return fmt.Sprintf("_ahtoprobe.Ptr("+q+", %s)", name), name, true
+		}
+		return fmt.Sprintf("_ahtoprobe.Ref("+q+", %s)", name), name, true
+	case *types.Signature:
+		return fmt.Sprintf("_ahtoprobe.Func("+q+", %s, %s != nil)", name, name), name, true
 	case *types.Struct:
 		if plain(u) && stdSizes.Sizeof(u) <= maxStructBytes {
 			return fmt.Sprintf("_ahtoprobe.Any("+q+", %s)", name), name, true

@@ -536,6 +536,24 @@ Chunk 1 is done when all of these hold:
   - **Decided (432):** a struct is copied only when it is plain, because a copy of one that holds a pointer would move
     the pointee to the heap in every run. Pointers to structs, other interfaces and funcs stay out; they need a
     different mechanism (see the follow-up).
+  - **Asked (468, 2026-12-03):** capture pointers, interfaces and funcs in probe sites, with no heap escape when the
+    site is off.
+  - **Found:** the guard already builds the values only inside `if site.On()`, but escape analysis ignores branches:
+    a pointer that flows into `Hit`'s `...Var` (an `any` that is queued) escapes in every run. The fix is the
+    callee, not the guard: a function whose parameter does not leak (checked by the compiler) lets the pointer stay
+    on the stack.
+  - **Built (468):** four slots in `sdk/go/probe/capture.go`, picked by `src/debug/rewrite/capture.go`. `probe.Ptr`
+    (generic, `*T`) copies the pointee into an `Any` when it is plain and at most 1 KB, so `*T` itself does not
+    escape; nil shows `nil`. `probe.Ref` shows any other pointer by type only (`*pkg.T` or `nil`). `probe.Type` shows
+    an interface other than `error` by dynamic type or `nil`; `probe.Func` shows a func by type or `nil`.
+    `TestSitesDoNotEscape` now has pointer, interface and func parameters and finds no new "moved to heap";
+    `BenchmarkSiteOffPointers` shows 0 allocs/op with the site off.
+  - **Decided (468):** a struct that holds a pointer, slice, map, interface or func is still left out, and so are
+    the pointees of such pointers and the values inside an interface: copying them into an `any` leaks what they
+    point to. They would need field-by-field slots from the rewriter (follow-up). A named pointer type is left out
+    because `Ptr`'s `*T` cannot be inferred for it. `Ptr` reads shared memory when the site is on, so a concurrent
+    writer shows up as a data race under `-race`; the same holds for any read of a shared value.
+||||||| ac5bf815
 - 2026-12-03: cost of an off site (issue 435, follow-up of 397).
   - **Asked:** a site at every statement cost 30 to 65 percent on tiny hot functions (Authorize, SessionGet, SeenHas
     above). Consider a site filter (skip small leaf functions, or a package allowlist).

@@ -38,7 +38,7 @@ import (
 )
 
 // RewriterVersion changes when the rewriter's output changes, so cached builds are not reused.
-const RewriterVersion = "3"
+const RewriterVersion = "4"
 
 // Config says which packages are rewritten.
 type Config struct {
