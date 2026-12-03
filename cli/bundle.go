@@ -13,6 +13,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/bundle"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/objstore"
 	"github.com/inorbithr/ahto/src/p2p"
 )
@@ -29,7 +30,18 @@ const (
 	envPublishAccountID = EnvPrefix + "PUBLISH_R2_ACCOUNT_ID"
 	envPublishParentKey = EnvPrefix + "PUBLISH_R2_PARENT_KEY_ID"
 	envPublishKeyFile   = EnvPrefix + "PUBLISH_KEY_FILE"
+	// envBundleKeys lists the publisher public keys `ahto bundle fetch` trusts, as
+	// ed25519:<base64>, separated by commas or spaces.
+	envBundleKeys = EnvPrefix + "BUNDLE_TRUSTED_KEYS"
 )
+
+// DefaultBundleURL is where the project publishes bundles (atlas/rfc/0044).
+const DefaultBundleURL = "https://lake.ahto.dev"
+
+// trustedBundleKeys are the publisher keys compiled into this build, as ed25519:<base64>.
+// None is set until the publisher key exists (atlas/rfc/0044, open question 2); until then
+// a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS.
+var trustedBundleKeys []string
 
 // publishTempTTL is how long one set of temporary credentials lives; the source renews it.
 const publishTempTTL = time.Hour
@@ -39,7 +51,7 @@ const publishTempTTL = time.Hour
 func BundleCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "bundle",
-		Usage:    "publish a crawled lake as a signed bundle to S3-compatible storage",
+		Usage:    "publish a crawled lake as a signed bundle, or download one",
 		Category: "Tools",
 		Commands: []*ucli.Command{
 			{
@@ -72,6 +84,23 @@ func BundleCommand() *ucli.Command {
 					&ucli.BoolFlag{Name: "dry-run", Usage: "print what would be uploaded and send nothing"},
 				},
 				Action: bundlePublish,
+			},
+			{
+				Name:  "fetch",
+				Usage: "download a signed bundle into a lake directory of its own",
+				Description: "Reads <url>/<prefix>/latest.json, checks its signature against the trusted key, checks the " +
+					"manifest against the hash latest.json carries and against its own signature, downloads every file " +
+					"into a staging folder beside --dir with a sha256 check per file, runs the lake check on it, and only " +
+					"then renames it to --dir. A failure at any step removes the staging folder and leaves --dir as it " +
+					"was. Trusted keys: --key (repeat), " + envBundleKeys + ", or the keys compiled into the build.",
+				Flags: []ucli.Flag{
+					&ucli.StringFlag{Name: "url", Value: DefaultBundleURL, Usage: "public base URL of the bucket (http only for 127.0.0.1)"},
+					&ucli.StringFlag{Name: "prefix", Value: "ahto", Usage: "which bundle: ahto, or languages/go"},
+					&ucli.StringFlag{Name: "dir", Usage: "lake directory to install (default: <data>/bundles/<prefix>)"},
+					&ucli.StringSliceFlag{Name: "key", Usage: "trusted publisher public key, ed25519:<base64> (repeat for more)"},
+					&ucli.IntFlag{Name: "jobs", Value: 4, Usage: "files downloaded at once"},
+				},
+				Action: bundleFetch,
 			},
 			{
 				Name:        "key",
@@ -202,4 +231,52 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		_, _ = fmt.Fprintln(out, "prune failed, will retry next run: "+err.Error())
 	}
 	return state.Save(statePath)
+}
+
+// bundleKeys is every key `bundle fetch` trusts: the flag, the environment, then the build's.
+func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
+	all := append([]string(nil), flag...)
+	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
+	all = append(all, trustedBundleKeys...)
+	var keys []ed25519.PublicKey
+	for _, k := range all {
+		pub, err := p2p.ParseCA(k)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, pub)
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+	}
+	return keys, nil
+}
+
+func bundleFetch(ctx context.Context, cmd *ucli.Command) error {
+	out := cmd.Root().Writer
+	if out == nil {
+		out = os.Stdout
+	}
+	keys, err := bundleKeys(cmd.StringSlice("key"))
+	if err != nil {
+		return err
+	}
+	prefix, err := bundle.Prefix(cmd.String("prefix"))
+	if err != nil {
+		return err
+	}
+	dir := cmd.String("dir")
+	if dir == "" {
+		if dir = lakedir.Bundles(prefix); dir == "" {
+			return errors.New("neither XDG_DATA_HOME nor HOME is set; name the directory with --dir")
+		}
+	}
+	f := &bundle.Fetcher{Base: cmd.String("url"), Prefix: prefix, Trusted: keys, Dest: dir, Jobs: cmd.Int("jobs"), Out: out}
+	res, err := f.Fetch(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "installed %s (%d files, %d bytes) in %s\nTo query it with your own lake, add it under lake.locations in the config.\n",
+		res.Manifest.Name, res.Files, res.Bytes, res.Dest)
+	return err
 }
