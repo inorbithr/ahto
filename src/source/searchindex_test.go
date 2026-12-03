@@ -17,6 +17,8 @@ import (
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -367,5 +369,93 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	}
 	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/missing.go", StartLine: 1}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a path in no repository: %v, want not_found", err)
+	}
+	// ResolveHeads answers every repository's head and tree as Head does one at a time, so
+	// Head after it runs no query (#644).
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batched := make([]*query.Repo, 0, len(st.live))
+	for _, row := range st.live {
+		r, err := st.engine.Repo(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batched = append(batched, r)
+	}
+	if len(batched) != 2 {
+		t.Fatalf("%d repositories, want 2", len(batched))
+	}
+	if err := st.engine.ResolveHeads(ctx, batched); err != nil {
+		t.Fatal(err)
+	}
+	rec := perf.NewRecorder()
+	rctx := perf.WithRecorder(ctx, rec)
+	for i, row := range st.live {
+		one, err := st.engine.Repo(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range []string{"commit", "tree"} {
+			want, err := one.Head(ctx, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := batched[i].Head(rctx, to)
+			if err != nil || got != want {
+				t.Fatalf("%s head to %s: %s, %v; Head alone says %s", row.DisplayName, to, got, err, want)
+			}
+		}
+		wb, _ := one.DefaultBranch(ctx)
+		if gb, err := batched[i].DefaultBranch(rctx); err != nil || gb != wb {
+			t.Fatalf("%s branch: %q, %v; want %q", row.DisplayName, gb, err, wb)
+		}
+	}
+	for _, r := range rec.Records() {
+		if strings.HasPrefix(r.Name, "head.") {
+			t.Fatalf("Head ran %s after ResolveHeads", r.Name)
+		}
+	}
+	release()
+
+	// A new manifest whose crawl moved no head keeps the heads and the holders of a path.
+	if _, err := f.srv.holdersOfPath(ctx, st, "other.go"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range st.repos {
+		if _, err := r.Head(ctx, "commit"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	crawlParsed(t, f.s, w2)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st2, release2, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	if st2 == st {
+		t.Fatal("the crawl published no new manifest")
+	}
+	if st2.snaps != st.snaps {
+		t.Fatalf("snapshots %q, want %q: a crawl that found nothing new moved a snapshot", st2.snaps, st.snaps)
+	}
+	rec2 := perf.NewRecorder()
+	rctx2 := perf.WithRecorder(ctx, rec2)
+	for _, r := range st2.repos {
+		if _, err := r.Head(rctx2, "commit"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.srv.holdersOfPath(rctx2, st2, "other.go"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rec2.Records() {
+		if strings.HasPrefix(r.Name, "head.") || strings.HasPrefix(r.Name, "holders.") {
+			t.Fatalf("the new manifest ran %s again", r.Name)
+		}
 	}
 }

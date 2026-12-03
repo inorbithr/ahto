@@ -4447,7 +4447,8 @@ internal and false. `exported_api` on tokio's `Notify` answers its 7 public meth
 repository takes the repository that holds the commit (`repoAt`), and the tree, text,
 manifest and gate steps all read it. A request with neither (or with `HEAD`) takes the one
 repository whose default branch head has the path (`HoldersOfPath`, one query per part of
-the path over every head, kept per path for the life of the state); when several have it,
+the path over every head, the heads resolved in one batch, kept per path while no head
+moves); when several have it,
 the read answers `InvalidArgument` and names them.
 
 ## A ranged file read is lean (2026-12-03, ADR 0057)

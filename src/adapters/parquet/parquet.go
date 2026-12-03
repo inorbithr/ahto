@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -150,15 +151,45 @@ func (s *Store) Stat(name string) (rows, size int64, err error) {
 		return 0, 0, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
+	pf, size, err := footer(f, name)
 	if err != nil {
 		return 0, 0, err
 	}
-	pf, err := pq.OpenFile(f, info.Size(), pq.SkipPageIndex(true), pq.SkipBloomFilters(true))
+	return pf.NumRows(), size, nil
+}
+
+// FileSchema is the schema of the file at path, from its footer: its columns in order, with
+// their types and repetition, as text. Two files with the same schema can be read as one
+// relation without unifying their columns by name.
+func FileSchema(path string) (string, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return 0, 0, fmt.Errorf("parquet: %s: %w", name, err)
+		return "", err
 	}
-	return pf.NumRows(), info.Size(), nil
+	defer func() { _ = f.Close() }()
+	pf, _, err := footer(f, path)
+	if err != nil {
+		return "", err
+	}
+	return pf.Schema().String(), nil
+}
+
+// footer opens the footer of f, named name in errors, without its page index or bloom
+// filters, and returns it with the file's size.
+func footer(f fs.File, name string) (*pq.File, int64, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	r, ok := f.(io.ReaderAt)
+	if !ok {
+		return nil, 0, fmt.Errorf("parquet: %s: not a random access file", name)
+	}
+	pf, err := pq.OpenFile(r, info.Size(), pq.SkipPageIndex(true), pq.SkipBloomFilters(true))
+	if err != nil {
+		return nil, 0, fmt.Errorf("parquet: %s: %w", name, err)
+	}
+	return pf, info.Size(), nil
 }
 
 // Read returns every row of the file name. T may hold a part of the file's columns.
