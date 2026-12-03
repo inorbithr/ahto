@@ -116,6 +116,8 @@ type netIndex struct {
 	persons map[string]*personRow    // person id to what the log says of them (persons.go)
 	invites map[[32]byte]p2p.RoleSet // invite entry hash to the roles a join through it gets
 	owner   string                   // the first person the log admits
+
+	workloads map[string]*workloadRow // peer id bytes to the workload the log admitted (workloads.go)
 }
 
 // update reads the entries appended to log since the last call and returns every row.
@@ -132,6 +134,7 @@ func (x *netIndex) read(log *p2p.LogV2) {
 	if h, ok := log.HeadAt(x.n); !ok || h != x.head || x.people == nil {
 		x.n, x.head, x.rows, x.people = 0, [sha256.Size]byte{}, nil, map[string]string{}
 		x.persons, x.invites, x.owner = map[string]*personRow{}, map[[32]byte]p2p.RoleSet{}, ""
+		x.workloads = map[string]*workloadRow{}
 	}
 	for w := range walkLog(log, x.n) {
 		x.n, x.head = x.n+1, w.h
@@ -146,6 +149,7 @@ func (x *netIndex) read(log *p2p.LogV2) {
 			x.people[string(e.F[2])] = string(e.F[1])
 		}
 		x.track(e, x.n, h)
+		x.trackWorkload(e, x.n, h, x.people[string(actor(e))])
 		action, _ := audited(e)
 		t := int64(e.Time) //nolint:gosec // unix seconds of a verified entry
 		if k := len(x.rows); k > 0 {

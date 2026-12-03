@@ -181,13 +181,13 @@ func (s *Service) Standing(ctx context.Context) (person string, admin bool, err 
 }
 
 // adminRead is the fixed list of identity calls only an admin session may make, not a member
-// on their own session: reads that show other people's invites and actions and the
+// on their own session: reads that show other people's invites, workloads and actions and the
 // guardians who can recover the network, and two that also write, RekeyCA (an admin opens a
 // rekey, redelegates) and CheckpointLog (an admin signs a checkpoint). The name stays for
 // the reads it began with. A guardian's own signed step skips this check (rekeyByKey).
 func adminRead(name protoreflect.Name) bool {
 	switch name {
-	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians", "RekeyCA", "CheckpointLog":
+	case "ListInvites", "ListWorkloads", "ListAuditEvents", "ExportAuditEvents", "ListGuardians", "RekeyCA", "CheckpointLog":
 		return true
 	}
 	return false

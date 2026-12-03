@@ -3842,6 +3842,40 @@ Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=check
 
 Both targets are met. `go test -race ./src/p2p/...` passes.
 
+### Log: AdmitWorkload and ListWorkloads implemented (2026-12-03, issue 564)
+
+Asked: the identity service advertised `AdmitWorkload` and `ListWorkloads` but nothing
+implemented them, so REST answered 501 (seen on a local three-node run, 2026-12-03).
+
+Found: this RFC specifies both (API table, "`AdmitWorkload` writes a `workload` entry:
+admins only, default deny", and the test plan). The proto, the admit entry kind
+(`KindAdmit` with no person), the audit action `workload.admit`, `Revoke` of a workload
+and the authorize tests already existed. Only the two handlers were missing.
+
+Decided: implement, do not remove the RPCs, because the RFC names them and the rest of
+the stack depends on them. No second store or signer: `AdmitWorkload` writes through
+`Service.write` (the same call as `Revoke` and `CreateInvite`) and reads through the
+audit `netIndex`, which already folds persons, so workloads are one more map there.
+`ListWorkloads` joins `adminRead` (admin session only), as `ListInvites` does, because a
+workload list shows peer ids and who admitted them; ListPersons shows a non-admin only
+themselves and a workload has no such self view.
+
+Built: `src/identity/workloads.go`; `netIndex` tracks workload admits, grants, ungrants
+and node revokes; a peer that is active cannot be admitted again (FAILED_PRECONDITION),
+a revoked one can. The owner is the person behind the signing credential. Test:
+`TestAdmitListWorkloads` (`src/identity`).
+
+Review follow-up (2026-12-03, PR 570): an admit with no person rebinds a peer that is live
+as a person's device (p2p apply, `KindAdmit`), so `AdmitWorkload` now also refuses
+FAILED_PRECONDITION when the snapshot has the peer live. Tests: the person-peer case in
+`TestAdmitListWorkloads` (fails with the guard removed) and the member-denied and
+admin-allowed `ListWorkloads` rows in `TestAuthorize` (`authorize_test.go`). The check and
+the write are not atomic: neither `Service.write` nor the snapshot offers a check under
+the log's lock, so a person's admit committed between them could still be rebound. The
+window is one admin call wide; closing it needs a precondition in p2p apply, which is
+later work. Duplicates folded: `addGrant`, `dropGrant`, `grantsPB` and `stateOf` in
+`persons.go` serve both persons and workloads; the two row types stay separate.
+
 ## guardian list -o json carries the request payload (issue 565, 2026-12-03)
 
 Asked: `ahto p2p guardian list -o json` left out the payload of each open request, so a
