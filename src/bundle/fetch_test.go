@@ -260,10 +260,10 @@ func TestFetchRefusals(t *testing.T) {
 func TestFetchChecksFreeSpace(t *testing.T) {
 	lr := newLakeRig(t)
 	lr.sentinel(t)
-	objects := 0
+	var objects atomic.Int32
 	lr.mutate = func(k string, b []byte) []byte {
 		if strings.HasPrefix(k, "objects/") {
-			objects++
+			objects.Add(1)
 		}
 		return b
 	}
@@ -273,8 +273,8 @@ func TestFetchChecksFreeSpace(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not enough free disk space") {
 		t.Fatalf("error = %v", err)
 	}
-	if objects != 0 {
-		t.Errorf("%d objects were requested before the refusal", objects)
+	if n := objects.Load(); n != 0 {
+		t.Errorf("%d objects were requested before the refusal", n)
 	}
 	lr.untouched(t)
 
