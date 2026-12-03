@@ -104,6 +104,8 @@ export type SelectionWhere = {
   /** Opens the Debugger's probe form on one line; given only where a probe can be asked for (a Go file, a
    *  gateway that is not public). The bar offers it for a single line. */
   probe?: (line: number) => void;
+  /** Why a line cannot be probed in the running build (its probe sites), "" when it can. */
+  probeProblem?: (line: number) => string;
 };
 
 /**
@@ -240,7 +242,8 @@ export function useSelectionBar(w: SelectionWhere) {
             <button
               type="button"
               className={BAR_BTN}
-              title={`Ask for a probe on line ${lines.from} of a running build`}
+              disabled={!!w.probeProblem?.(lines.from)}
+              title={w.probeProblem?.(lines.from) || `Ask for a probe on line ${lines.from} of a running build`}
               onClick={() => {
                 panel.close();
                 w.probe!(lines.from);
