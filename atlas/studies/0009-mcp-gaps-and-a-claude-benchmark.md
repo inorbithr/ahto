@@ -1185,6 +1185,11 @@ origin/main at 16aac06 on the same lake.
 Left: the walk is now the largest part, one `tree_entries` query per part of the path at
 15 to 25 ms each, then `entries.tree` (about 18 ms) and `path_changes` (15 to 27 ms).
 
+Two other walks for the path parts were tried on the same ten-repository lake (2026-12-03) and
+dropped: one recursive CTE over `tree_entries` for all parts made DuckDB scan the whole table
+(9.7 GB resident, over 8 CPU minutes, killed), and one query with a chained join per part took
+290 ms for a three-part path against 160 ms for one query per part. The per-part walk stays.
+
 ### A head file index (#644, 2026-12-03)
 
 Asked: after the schema-grouped reads and the warmed chain, bring the first read with a
@@ -1226,7 +1231,9 @@ ambiguous-path error and the missing path the not-found error, both from the ind
 `TestGetFileRangeRepoFromCommit` checks the holders from the index (a directory, a file,
 a missing path, a path under a file), that a read at an indexed head runs no
 `holders.part`, `file.lookup` or `entries.tree`, and that its answer equals the walked one.
-`go test ./src/query/... ./src/source/...` and `golangci-lint` pass.
+`TestHoldersOfPathMatchesLookup` (#650) runs its paths twice, walked and then from the index,
+and both answers equal `Lookup` at the head. `go test ./src/query/... ./src/source/...` and
+`golangci-lint` pass.
 
 Left: what remains of a file read is `entries.stats` (`path_changes`, 14 to 31 ms) and the
 blob read.
