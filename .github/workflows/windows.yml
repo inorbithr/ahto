@@ -59,8 +59,8 @@ jobs:
           mise exec -- go version
       - name: build
         run: |
-          echo "want=$(scripts/version.sh)" >>"$GITHUB_ENV"
-          mise exec -- scripts/build.sh windows/amd64
+          echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
+          mise exec -- bash scripts/build.sh windows/amd64
           ls -l dist
           cat dist/SHA256SUMS
       - name: smoke, the binary
