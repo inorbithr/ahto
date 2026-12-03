@@ -109,7 +109,7 @@ The first smoke run used an allow-list of read-only git and text commands instea
   - The run resumes from its output file.
   - It stops after three runs in a row fail before the model answers.
 - **`report` shows:**
-  - Per arm: pass@1 (the mean over tasks of each task's pass rate), pass^k (the unbiased chance that k runs of a task all pass) and mean tokens, calls, tool errors, seconds and dollars.
+  - Per arm: pass@1 (the mean over tasks of each task's pass rate), pass^k (the unbiased chance that k runs of a task all pass; tasks with fewer than k runs are left out, and the table prints `n/a` when that leaves none, as on a 3-seed run with the default k of 5) and mean tokens, calls, tool errors, seconds and dollars.
   - pass@1 by family.
   - For each pair of arms, the paired difference in pass@1 with a 95 % percentile bootstrap interval that resamples tasks, since one task's seeds are not independent.
 - **Index time:** how long ahto took to index the five repositories goes on its own line. It is paid once, so it stays out of the per-run numbers.
@@ -120,7 +120,7 @@ The first smoke run used an allow-list of read-only git and text commands instea
 
 - **Top level:** `schema`, `measured_at` (the newest run's start, UTC, to the second), `model`, `runs`, `tasks`, `seeds`.
 - **`arms`:** in the order `files_git`, `files_git_ahto`, `ahto_only`, skipping an arm with no runs. Each has runs, tasks, pass@1, dollars per run, mean and median seconds, mean calls and mean tokens in, out and cached.
-- **`families`:** per family, then per arm: pass@1, dollars per run and mean seconds.
+- **`families`:** per family that has runs in some arm, in the families' order, then per arm: pass@1, dollars per run and mean seconds. A family nobody ran is left out, so a lookup-only run lists only `lookup` (the text table does the same).
 - **`questions`:** one per task that has runs, in the task file's order, with its id, family, repository, the commit to 12 hex digits and the question sentence. Per arm: passed, runs, dollars per run and mean seconds. A run whose task is not in the task file (`-tasks`, the embedded set by default) still counts in `arms` and `families` and is left out of `questions`.
 - **Rounding:** pass@1 and dollars to 4 places, seconds to 1, calls to 2, tokens to whole numbers.
 - **The question sentence** is `Task.Question`, the same sentence the agent's prompt asks, so the site shows exactly what was asked. With it, the regression prompt now asks its question first, with the line quoted, and gives the line verbatim after it; the other families' prompts are unchanged.
@@ -220,6 +220,7 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009. `bench run --repo` and `make` pick every family but lookup (`PickedFamilies`), since its questions are hand-picked.
 - 2026-12-01: `ahto bench run --repo` runs the bench on any repository: questions picked at run time, ahto served in process, an estimate and a confirmation before spending (ADR 0023).
 - 2026-12-03: the bench runs on public repositories only, golang/go and tokio-rs/tokio; see "Public repositories only (2026-12-03)".
+- 2026-12-03: `report` prints pass^k as `n/a` when no task has k runs (a 3-seed run printed pass^5 = 0.000), and the text table and `-json` list only the families that ran (a lookup-only run listed six empty families, as 0.000 in the text).
 
 ## Public repositories only (2026-12-03)
 

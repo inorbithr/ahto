@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,7 +31,9 @@ type lakeRig struct {
 	public *httptest.Server
 	mutate func(key string, body []byte) []byte
 	cut    func(key string) bool
-	dest   string
+	// over replaces what a key serves; a nil body hides the key.
+	over map[string][]byte
+	dest string
 }
 
 func newLakeRig(t *testing.T) *lakeRig {
@@ -87,6 +90,9 @@ func crawlInto(t *testing.T, s lake.Settings, src string) crawl.Result {
 func (lr *lakeRig) serve(w http.ResponseWriter, req *http.Request) {
 	key := strings.TrimPrefix(req.URL.Path, "/")
 	body, ok := lr.obj(key)
+	if o, set := lr.over[key]; set {
+		body, ok = o, o != nil
+	}
 	if !ok {
 		http.NotFound(w, req)
 		return
@@ -95,7 +101,7 @@ func (lr *lakeRig) serve(w http.ResponseWriter, req *http.Request) {
 		body = lr.mutate(key, body)
 	}
 	if lr.cut != nil && lr.cut(key) {
-		w.Header().Set("Content-Length", itoa(len(body)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		_, _ = w.Write(body[:len(body)/2])
 		w.(http.Flusher).Flush()
 		panic(http.ErrAbortHandler)
@@ -187,9 +193,7 @@ func TestFetchRefusals(t *testing.T) {
 			}
 			l.ManifestSHA256 = strings.Repeat("0", 64)
 			b, _ := SignLatest(lr.pk, l)
-			lr.fs.mu.Lock()
-			lr.fs.objects["crawls/latest.json"] = b
-			lr.fs.mu.Unlock()
+			lr.over = map[string][]byte{"crawls/latest.json": b}
 		}},
 		{"manifest edited after signing", "signature does not match", func(t *testing.T, lr *lakeRig, _ *Fetcher) {
 			body, _ := lr.obj("crawls/run1/manifest.json")
@@ -197,10 +201,7 @@ func TestFetchRefusals(t *testing.T) {
 			l, _ := VerifyLatest([]ed25519.PublicKey{lr.pub}, latestBytes(lr.rig))
 			l.ManifestSHA256 = sha(edited)
 			b, _ := SignLatest(lr.pk, l) // the pointer is honest about the edited bytes
-			lr.fs.mu.Lock()
-			lr.fs.objects["crawls/latest.json"] = b
-			lr.fs.objects["crawls/run1/manifest.json"] = []byte(edited)
-			lr.fs.mu.Unlock()
+			lr.over = map[string][]byte{"crawls/latest.json": b, "crawls/run1/manifest.json": []byte(edited)}
 		}},
 		{"corrupted object, same size", "sha256", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
 			bad := ObjectKey(dataFile(lr).SHA256)
@@ -226,9 +227,7 @@ func TestFetchRefusals(t *testing.T) {
 		}},
 		{"object missing", "HTTP 404", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
 			bad := ObjectKey(dataFile(lr).SHA256)
-			lr.fs.mu.Lock()
-			delete(lr.fs.objects, bad)
-			lr.fs.mu.Unlock()
+			lr.over = map[string][]byte{bad: nil}
 		}},
 		{"no latest.json", "HTTP 404", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Prefix = "nothing-here" }},
 		{"no trusted key", "no trusted key", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Trusted = nil }},
