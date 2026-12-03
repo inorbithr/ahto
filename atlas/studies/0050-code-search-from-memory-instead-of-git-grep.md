@@ -96,3 +96,11 @@ index cache sets it to the whole bound through `newWholeLRU`. Measured through
   kinds. Their DuckDB queries are most of the 35.5 ms left in a new search over every kind.
 - One index per head. Several large repositories whose text passes `search_memory`
   together evict each other.
+
+## Update 2026-12-03: the four DuckDB kinds (issue 447)
+
+Re-measured on the benchmark repository: a search over every kind with the code index only
+took about 12.4 ms (the 35.5 ms above was on a busier machine), almost all of it in the
+DuckDB statements of the file, symbol, commit and person kinds. With a per-head
+`query.SearchIndex` for those four it takes about 38 µs. `TestSearchIndexMatchesSQL` holds
+the four to the rows, totals and order of their SQL. See ADR 0045, update 2026-12-03.

@@ -70,6 +70,7 @@ func BenchmarkSearchAll(b *testing.B) {
 	b.Run("Index", func(b *testing.B) {
 		srv, id := benchServer(b, w)
 		waitCodeIndex(b, srv, id)
+		waitSearchIndex(b, srv, id)
 		benchSearchCode(b, srv, id, benchWord, searchKinds...)
 	})
 }
@@ -107,4 +108,23 @@ func BenchmarkCodeIndex(b *testing.B) {
 			}
 		}
 	})
+}
+
+// waitSearchIndex builds the file, symbol, commit and person indexes of the server's one
+// repository and keeps them, so a search reads them.
+func waitSearchIndex(b testing.TB, srv *Server, id string) {
+	b.Helper()
+	st, release, err := srv.acquire(b.Context())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer release()
+	r := st.repos[id]
+	head, err := r.Head(b.Context(), "commit")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if x, err := srv.searchIndex(b.Context(), st, r, head, true); err != nil || x == nil {
+		b.Fatalf("search index: %v %v", x, err)
+	}
 }
