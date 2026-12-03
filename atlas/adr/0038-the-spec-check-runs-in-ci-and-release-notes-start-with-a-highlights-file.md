@@ -46,3 +46,10 @@ summary: "`.github/workflows/tla.yml` runs scripts/spec-check.sh on a pull reque
 - The release snippet, run with a stub `gh`, gave `--notes-file docs/releases/v9.9.9.md
   --generate-notes` for a tag with a file and `--generate-notes` alone for one without.
 - `actionlint` and `zizmor` (offline, v1.31.1) report nothing on `.github/workflows`.
+
+## Used
+
+- v0.1.5 (2026-12-03): `docs/releases/v0.1.5.md` is the first highlights file. It was written
+  from the 147 commits in `v0.1.4..origin/main` and the merged pull requests, five changes
+  that matter most plus an Also paragraph, in the form of the v0.1.4 notes. Each claim was
+  checked against the pull request that made it.

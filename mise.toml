@@ -273,6 +273,10 @@ run = "scripts/public-safety.sh"
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"
 
+[tasks."merge-markers"]
+description = "No tracked file holds a leftover git merge marker (a line starting with <<<<<<< or ||||||| or >>>>>>> and a space, or alone)"
+run = "scripts/merge-markers.sh"
+
 # The history scan reads the commits HEAD reaches, not every branch: CI's full checkout
 # fetches every open pull request's branch, and one branch's finding must fail that
 # branch's check, not every other one. Each branch is scanned by its own check.
@@ -320,8 +324,8 @@ run = "buf generate"
 # ---- gates ----
 
 [tasks.check]
-description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
+description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, merge markers, secrets"
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

@@ -75,15 +75,37 @@ test("diffLines past the edit budget gives one removal and one addition, marked 
   assert.deepEqual([d.rows[0].kind, d.rows.at(-1)!.kind], ["same", "same"]);
 });
 
-test("diffLines on a large file with one change stays quick", () => {
-  const a = Array.from({ length: 200_000 }, (_, i) => `line ${i}`);
+test("diffLines on a large file with one change does near-linear work", () => {
+  // Counts the work (line comparisons and diagonals), not seconds: a clock bound fails on a loaded runner.
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`);
+  const run = (n: number) => {
+    const a = lines(n);
+    const b = [...a];
+    b[n >> 1] = "changed";
+    const work = { steps: 0 };
+    const d = diffLines(a, b, undefined, work);
+    assert.equal(d.added, 1);
+    assert.equal(d.removed, 1);
+    return work.steps;
+  };
+  const small = run(20_000);
+  const large = run(200_000);
+  // Linear in the file (a few passes over it), far under the n*n a quadratic diff would take.
+  assert.ok(large <= 3.5 * 200_000, `${large} steps for 200000 lines`);
+  // Ten times the lines costs about ten times the steps, not a hundred times.
+  assert.ok(large <= 12 * small, `${small} steps for 20000 lines, ${large} for 200000`);
+});
+
+test("diffLines work grows with the edits, not with the square of the file", () => {
+  // Same file, many changes spread through it: the work follows D (the edit count), which the budget caps.
+  const a = Array.from({ length: 5000 }, (_, i) => `line ${i}`);
   const b = [...a];
-  b[100_000] = "changed";
-  const t = performance.now();
-  const d = diffLines(a, b);
-  assert.ok(performance.now() - t < 2000);
-  assert.equal(d.added, 1);
-  assert.equal(d.removed, 1);
+  for (let i = 100; i < 5000; i += 100) b[i] = `changed ${i}`;
+  const work = { steps: 0 };
+  const d = diffLines(a, b, undefined, work);
+  assert.equal(d.rough, false);
+  assert.equal(d.added, 49);
+  assert.ok(work.steps < 5000 * 20, `${work.steps} steps`);
 });
 
 test("foldRows keeps three lines around each change and folds the rest", () => {

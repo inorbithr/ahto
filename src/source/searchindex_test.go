@@ -8,10 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // TestSearchIndexMatchesSQL: each in-memory kind returns the rows, order and total of its
@@ -250,5 +253,52 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 	}
 	if after, _ := stamp(); after == before {
 		t.Fatal("the key did not change when the symbols landed")
+	}
+}
+
+// TestIndexesThatDoNotFitLogOneLine: when the code and search indexes together are over
+// search_memory, the cache drops one, and the next search that needs it logs one line naming
+// the bound (#482). A rebuild of an index replaced by a new commit logs nothing.
+func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
+	buf := &testwait.Buffer{}
+	// No Start: Start warms the indexes from its own goroutine, which reads the logger and
+	// the cache while this test sets them (#504). refresh opens the lake without warming.
+	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.New(buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.codeIndexes = newWholeLRU(codeIndexEntries, 1000)
+	ctx := t.Context()
+	if err := srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	build := func(n int) func(context.Context) (any, error) {
+		return func(context.Context) (any, error) { return make([]byte, n), nil }
+	}
+	get := func(key, slot string, n int) {
+		t.Helper()
+		if _, err := srv.index(ctx, st, key, slot, slot, true, build(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := func() int { return strings.Count(buf.String(), "do not fit in search_memory") }
+	get("a1", "a", 600)
+	get("b1", "b", 600) // evicts a1
+	if lines() != 0 {
+		t.Fatalf("logged before any index was needed again: %s", buf.String())
+	}
+	get("a2", "a", 600) // a new commit of a: replaced, not evicted
+	if lines() != 0 {
+		t.Fatalf("a new commit logged: %s", buf.String())
+	}
+	get("b1", "b", 600) // b1 was evicted by a2: needed again
+	if lines() != 1 {
+		t.Fatalf("want one line for the evicted index, got %d: %s", lines(), buf.String())
 	}
 }

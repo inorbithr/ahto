@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
@@ -35,6 +36,10 @@ type File struct {
 	// Groups are named pathspec lists; an input "@name" stands for the group.
 	Groups map[string][]string `json:"groups,omitempty"`
 	Checks []Check             `json:"checks"`
+	// Env names the variables of the caller's environment the checks need beyond the
+	// build basics (PATH, HOME, Go and mise settings): a token a check reads, say.
+	// Names only; the values come from the caller's environment.
+	Env []string `json:"env,omitempty"`
 }
 
 // Check is one command and the inputs it reads.
@@ -74,6 +79,11 @@ func Load(path string) (*File, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, n := range f.Env {
+		if n == "" || strings.ContainsAny(n, "=*") {
+			return nil, fmt.Errorf("%s: env names variables, not %q", path, n)
+		}
 	}
 	seen := map[string]bool{}
 	for _, c := range f.Checks {
@@ -143,8 +153,20 @@ type Repo struct {
 	Store *cas.Store
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
-	// Env is the environment a check runs in; nil is the process's.
+	// Env is the environment a check runs in; nil is childenv.Tools of the process's
+	// with the variables Pass names.
 	Env []string
+	// Pass are the extra variable names a check gets from the process's environment
+	// (the checks file's env list).
+	Pass []string
+}
+
+// environ is the environment of a check, and of the git commands that read the work tree.
+func (r *Repo) environ() []string {
+	if r.Env != nil {
+		return r.Env
+	}
+	return childenv.Tools(os.Environ(), r.Pass...)
 }
 
 func (r *Repo) now() time.Time {
@@ -156,6 +178,7 @@ func (r *Repo) now() time.Time {
 
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "-c", "core.quotepath=off"}, args...)...) //nolint:gosec // G204: git with arguments this package builds
+	cmd.Env = childenv.Tools(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

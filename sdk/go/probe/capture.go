@@ -52,6 +52,7 @@ type Var struct {
 	t    string // kindErr: the dynamic type of the error
 	b    bool
 	a    any
+	kids []Var // kindGroup: the fields
 }
 
 const (
@@ -61,6 +62,7 @@ const (
 	kindBool
 	kindAny
 	kindErr
+	kindGroup
 )
 
 // Int is the int v named name.
@@ -96,6 +98,66 @@ func Err(name string, err error) Var {
 	return Var{name: name, kind: kindErr, s: msg, t: reflect.TypeOf(err).String()}
 }
 
+// Ptr is what the non-nil pointer p points to, copied now and read like Any, named name; a
+// nil pointer is "nil". T must hold no pointer, slice, map, interface or func (the
+// rewriter checks it): then copying *p moves nothing to the heap and p does not escape,
+// so a site that is off still costs no allocation.
+func Ptr[T any](name string, p *T) Var {
+	if p == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Any(name, *p)
+}
+
+// Ref is a pointer p named name, by type only: "nil", or its type such as "*pkg.T". It
+// never reads the pointee, so p does not escape. For a pointee that holds pointers.
+func Ref[T any](name string, p *T) Var {
+	if p == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeFor[*T]().String()}
+}
+
+// Type is an interface value x named name, by dynamic type only: "nil", or the type of
+// what it holds. It never reads the value, so x does not escape.
+func Type(name string, x any) Var {
+	if x == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeOf(x).String()}
+}
+
+// Func is a func value named name, by type only: "nil" when set is false, else its type.
+// The caller passes f != nil as set; f itself is never kept, so it does not escape.
+func Func[F any](name string, _ F, set bool) Var {
+	if !set {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeFor[F]().String()}
+}
+
+// Group is a struct named name, field by field: kids are typed slots made from its fields
+// (Int64, String, Ref, Type, Group and so on), each named by its field. A nil struct
+// pointer is "nil" (the rewriter passes isNil as p == nil and reads the fields through
+// Deref). Nothing the fields point to is read, so no field value escapes; the hit copies
+// the kids within MaxDepth and its byte budget, redacting fields that look secret.
+func Group(name string, isNil bool, kids ...Var) Var {
+	if isNil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindGroup, kids: kids}
+}
+
+// Deref is *p, or the zero T when p is nil, so a field of a pointee can be read by an
+// expression that does not panic. p is only read, so it does not escape.
+func Deref[T any](p *T) T {
+	var z T
+	if p == nil {
+		return z
+	}
+	return *p
+}
+
 // capture copies the values of one hit within its byte budget.
 type capture struct {
 	left   int
@@ -122,7 +184,10 @@ func Secret(name string) bool {
 }
 
 // value is v as an OTLP value.
-func (c *capture) value(v Var) *commonpb.AnyValue {
+func (c *capture) value(v Var) *commonpb.AnyValue { return c.valueAt(v, 0) }
+
+// valueAt is v as an OTLP value, depth containers down.
+func (c *capture) valueAt(v Var, depth int) *commonpb.AnyValue {
 	if c.secret(v.name) {
 		return str(redacted)
 	}
@@ -142,7 +207,12 @@ func (c *capture) value(v Var) *commonpb.AnyValue {
 		c.left -= 5
 		return &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: v.b}}
 	case kindAny:
-		return c.any(reflect.ValueOf(v.a), 0, 0)
+		return c.any(reflect.ValueOf(v.a), depth, 0)
+	case kindGroup:
+		if depth >= MaxDepth {
+			return c.text("{…}")
+		}
+		return c.group(v, depth)
 	case kindErr:
 		c.left -= 2
 		out := &commonpb.KeyValueList{}
@@ -152,6 +222,21 @@ func (c *capture) value(v Var) *commonpb.AnyValue {
 		return &commonpb.AnyValue{Value: &commonpb.AnyValue_KvlistValue{KvlistValue: out}}
 	}
 	return str("nil")
+}
+
+// group is the fields of a struct as a list of key and value, each by its own slot.
+func (c *capture) group(v Var, depth int) *commonpb.AnyValue {
+	out := &commonpb.KeyValueList{}
+	c.left -= 2
+	for i, k := range v.kids {
+		if i >= maxItems || c.left <= 0 {
+			break
+		}
+		key := valid(k.name)
+		c.left -= len(key) + 1
+		out.Values = append(out.Values, &commonpb.KeyValue{Key: key, Value: c.valueAt(k, depth+1)})
+	}
+	return &commonpb.AnyValue{Value: &commonpb.AnyValue_KvlistValue{KvlistValue: out}}
 }
 
 // text is s cut to MaxString and to what is left of the budget.

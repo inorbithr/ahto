@@ -49,6 +49,8 @@ const (
 // Lease is what identity reads of the authority lease.
 type Lease interface {
 	Serving() bool
+	// Voter reports whether this node is in the authority's voter set; only voters hold a lease.
+	Voter() bool
 	Status() authority.Status
 }
 
@@ -480,7 +482,8 @@ func (s *Service) GetAuthorityStatus(context.Context, *identityv1.GetAuthoritySt
 }
 
 // AuthorityStatus is what GetAuthorityStatus and the base service's WatchStatus answer,
-// from the lease: OFF without a v2 log, RECONNECTING without a lease. Times are cut to
+// from the lease: OFF without a v2 log, RECONNECTING without a lease, NOT_VOTER when this
+// node is outside authority.voters (it never holds a lease, so it is not reconnecting). Times are cut to
 // the second, so two statuses compare equal until something a reader sees changes.
 func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
 	switch {
@@ -488,6 +491,9 @@ func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
 		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_OFF}
 	case s.lease == nil:
 		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_RECONNECTING}
+	}
+	if !s.lease.Voter() {
+		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_NOT_VOTER}
 	}
 	st := s.lease.Status()
 	outage := identityv1.OutagePolicy_OUTAGE_POLICY_FAIL_CLOSED

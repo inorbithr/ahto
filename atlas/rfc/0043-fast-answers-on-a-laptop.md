@@ -268,7 +268,7 @@ tens of thousands of them.
     thing to profile. The D4 gateway answer cache is the fallback.
 - 2026-12-03: code search from memory built (ADR 0045, study 0050).
   - `source_search` reads the code kind from an in-memory index of each head's text,
-    bounded by `lake.limits.search_memory` (512MiB) and built in warm. A head with no index
+    bounded by `lake.limits.search_memory` (1GiB) and built in warm. A head with no index
     yet still runs git grep.
   - Benchmark repository, Apple M4 Pro: a new code search went from about 13 ms to about
     7.6 µs, and a cached one is about 1.1 µs. A search over every kind went from about 64 ms

@@ -219,14 +219,6 @@ func TestApplyTogether(t *testing.T) {
 	}
 }
 
-func TestCleanEnv(t *testing.T) {
-	got := CleanEnv([]string{"PATH=/bin", "HOME=/h", "GITHUB_TOKEN=x", "MISE_GITHUB_TOKEN=x", "GOAUTH=x",
-		"GOFLAGS=-mod=readonly", "MISE_DATA_DIR=/m", "AWS_SECRET_ACCESS_KEY=x", "LC_ALL=C", "NPM_CONFIG__AUTH=x", "SSH_AUTH_SOCK=/s", "noequals"})
-	if !slices.Equal(got, []string{"PATH=/bin", "HOME=/h", "GOFLAGS=-mod=readonly", "MISE_DATA_DIR=/m", "LC_ALL=C"}) {
-		t.Errorf("%q", got)
-	}
-}
-
 // TestManifestDir finds the folder of an npm update the planner names by its lockfile
 // alone, and keeps a path that leads out of the export at the root.
 func TestManifestDir(t *testing.T) {

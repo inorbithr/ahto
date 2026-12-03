@@ -84,8 +84,9 @@ service AgentService {
   // and streams accepted, the events, a patch event and done; an empty message is a
   // heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
   // this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
-  // is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
-  // provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+  // is not in agents.dispatch.repos; FAILED_PRECONDITION when accept is on and no sandbox
+  // provider is configured, for a lease that has passed, a provider or agent it does not
+  // have; INVALID_ARGUMENT for dir or on set, a repo_url
   // that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
   // egress host.
   rpc Dispatch(DispatchRequest) returns (stream DispatchResponse) {

@@ -267,7 +267,9 @@ can be turned off or moved under `protocol.surfaces`.
 
 On 127.0.0.1 with no sign-in, a tool that writes (`function_call`, `task_add_task` and the
 like) also needs the gateway's write token in the `Ahto-Write` header, so a web page in your
-browser cannot write to ahto behind your back. Reads need nothing. `ahto write-token` prints
+browser cannot write to ahto behind your back. The same goes for a write over REST, JSON-RPC,
+GraphQL, WebSocket and MQTT (a call over MQTT carries the caller of the WebSocket upgrade
+request, so send the header when you connect). Reads need nothing. `ahto write-token` prints
 the token: it mints it on first use and keeps it beside the lake. `ahto setup` registers
 the header for every agent it finds, and the by-hand form for Claude Code is in
 [Register by hand](#register-by-hand) ([Set up coding agents](#set-up-coding-agents)). A write without the

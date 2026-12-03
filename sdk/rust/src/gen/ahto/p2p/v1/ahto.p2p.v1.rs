@@ -226,5 +226,225 @@ pub struct GetMemberAtResponse {
     #[prost(message, optional, tag="6")]
     pub expires: ::core::option::Option<::prost_types::Timestamp>,
 }
+/// CreateInviteRequest is the input of CreateInvite.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateInviteRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// How long the invite is valid, in seconds, at most 604800 (168 hours). 0 is 24 hours, or
+    /// 1 hour for a network with a pre-shared key.
+    #[prost(int64, tag="2")]
+    pub ttl_seconds: i64,
+    /// Bootstrap multiaddrs ending in /p2p/<id>. Empty is the network's own.
+    #[prost(string, repeated, tag="3")]
+    pub bootstrap: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// CreateInviteResponse is the output of CreateInvite. It holds secrets: show it once.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateInviteResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The invite, one base64url line.
+    #[prost(string, tag="2")]
+    pub invite: ::prost::alloc::string::String,
+    /// The network's fingerprint. Send it apart from the invite.
+    #[prost(string, tag="3")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// When the invite stops being valid.
+    #[prost(message, optional, tag="5")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// True when the network has a pre-shared key. The invite never carries it: the joining
+    /// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
+    /// prints the key sealed to that node.
+    #[prost(bool, tag="6")]
+    pub needs_psk: bool,
+}
+/// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinNetworkRequest {
+    /// The invite an admin made.
+    #[prost(string, tag="1")]
+    pub invite: ::prost::alloc::string::String,
+    /// The network's fingerprint, from the admin, sent apart from the invite.
+    #[prost(string, tag="2")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// This network's own listen multiaddrs, for a node in server mode that is in another
+    /// network too.
+    #[prost(string, repeated, tag="4")]
+    pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// JoinNetworkResponse is the output of JoinNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The network's fingerprint, as checked.
+    #[prost(string, tag="2")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// This node's peer ID in the network: the admin admits it.
+    #[prost(string, tag="3")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The invite's id, for `admit --invite`. Empty for an older invite.
+    #[prost(string, tag="4")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// The settings file the network was saved to, or says it was there already.
+    #[prost(string, tag="5")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the gateway starts the network at its next restart.
+    #[prost(bool, tag="6")]
+    pub restart_required: bool,
+    /// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
+    /// key to, to send with the peer ID. Empty otherwise.
+    #[prost(string, tag="7")]
+    pub grant_key: ::prost::alloc::string::String,
+}
+/// CreateNetworkRequest is the input of CreateNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNetworkRequest {
+    /// The new network's id: it names the network and its protocols.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This network's own listen multiaddrs, for a node in server mode that is in another
+    /// network too. Empty takes p2p.listen.
+    #[prost(string, repeated, tag="2")]
+    pub listen: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// CreateNetworkResponse is the output of CreateNetwork.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNetworkResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This node's peer ID in the network: give it to the nodes that should let this one in.
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The settings file the network was saved to.
+    #[prost(string, tag="3")]
+    pub settings: ::prost::alloc::string::String,
+    /// Always true: the gateway starts the network at its next restart.
+    #[prost(bool, tag="4")]
+    pub restart_required: bool,
+}
+/// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AdmitMemberRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The peer ID to admit: what JoinNetwork returned on the joining node.
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// A label for logs and status.
+    #[prost(string, tag="3")]
+    pub name: ::prost::alloc::string::String,
+    /// member, bootstrap, relay or client. Empty is member.
+    #[prost(string, repeated, tag="4")]
+    pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The invite id JoinNetwork returned: it spends the invite, and the log refuses a second
+    /// peer under it.
+    #[prost(string, tag="5")]
+    pub invite_id: ::prost::alloc::string::String,
+    /// When the membership ends. Unset is never.
+    #[prost(message, optional, tag="6")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
+    /// node. The key is sealed to that node.
+    #[prost(string, tag="7")]
+    pub grant_key: ::prost::alloc::string::String,
+    /// How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
+    #[prost(int64, tag="8")]
+    pub grant_ttl_seconds: i64,
+}
+/// AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AdmitMemberResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The admitted peer.
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The log entry's index.
+    #[prost(int64, tag="3")]
+    pub entry_index: i64,
+    /// The member's roles after the entry.
+    #[prost(string, repeated, tag="4")]
+    pub roles: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The member's expiry after the entry. Unset when never.
+    #[prost(message, optional, tag="5")]
+    pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// The log's length after the entry.
+    #[prost(int64, tag="6")]
+    pub log_entries: i64,
+    /// The pre-shared key sealed to the joining node: give it to that node's FinishJoin. Empty
+    /// when no grant_key was given.
+    #[prost(string, tag="7")]
+    pub grant: ::prost::alloc::string::String,
+    /// When the grant stops opening. Unset without a grant.
+    #[prost(message, optional, tag="8")]
+    pub grant_expires: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// PublishLogRequest is the input of PublishLog.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishLogRequest {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// Peer multiaddrs ending in /p2p/<peer id>. Empty is the peers this node is connected to now, or the network's bootstrap.
+    #[prost(string, repeated, tag="2")]
+    pub to: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PublishLogResponse is the output of PublishLog.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PublishLogResponse {
+    /// One per target, in order.
+    #[prost(message, repeated, tag="1")]
+    pub targets: ::prost::alloc::vec::Vec<PublishTarget>,
+    /// The log's length.
+    #[prost(int64, tag="2")]
+    pub log_entries: i64,
+    /// The log's head hash.
+    #[prost(string, tag="3")]
+    pub head: ::prost::alloc::string::String,
+    /// The network's fingerprint.
+    #[prost(string, tag="4")]
+    pub fingerprint: ::prost::alloc::string::String,
+}
+/// PublishTarget is one peer PublishLog handed the log to.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishTarget {
+    /// The target's peer ID.
+    #[prost(string, tag="1")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// True when the peer took the log.
+    #[prost(bool, tag="2")]
+    pub ok: bool,
+    /// Why it did not.
+    #[prost(string, tag="3")]
+    pub error: ::prost::alloc::string::String,
+}
+/// FinishJoinRequest is the input of FinishJoin. It holds a secret.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishJoinRequest {
+    /// The grant the admin's AdmitMember made for this node.
+    #[prost(string, tag="1")]
+    pub grant: ::prost::alloc::string::String,
+}
+/// FinishJoinResponse is the output of FinishJoin.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishJoinResponse {
+    /// The network id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// Where the key was written.
+    #[prost(string, tag="2")]
+    pub psk_file: ::prost::alloc::string::String,
+    /// Always true: the gateway starts the network at its next restart.
+    #[prost(bool, tag="3")]
+    pub restart_required: bool,
+}
 include!("ahto.p2p.v1.tonic.rs");
 // @@protoc_insertion_point(module)

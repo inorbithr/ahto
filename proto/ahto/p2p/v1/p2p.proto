@@ -7,10 +7,12 @@ syntax = "proto3";
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only. While identity is on, only a network admin may call them; with
+// method is read only but CreateNetwork, CreateInvite and JoinNetwork, which are
+// `ahto p2p init --save`, `ahto p2p invite` and `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 package ahto.p2p.v1;
 
+import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -19,6 +21,85 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 service P2PService {
+  // Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+  // network that admits from a peer list (no CA) to the saved settings and makes this
+  // node's key for it. The response carries the peer ID to give the other nodes. The
+  // network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+  // empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+  // for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+  // when the key or the settings file cannot be written.
+  rpc CreateNetwork(CreateNetworkRequest) returns (CreateNetworkResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks"
+      body: "*"
+    };
+  }
+  // Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+  // invite` does. The response carries the invite, the fingerprint (send it apart from the
+  // invite) and whether the network has a pre-shared key (the invite never carries it).
+  // Nothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.
+  // Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+  // no CA key here or no membership log yet; INTERNAL for a failure reading local files.
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/invites"
+      body: "*"
+    };
+  }
+  // Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+  // the expiry and the fingerprint, adds the network to the saved settings, writes the
+  // membership log's first entry and makes this node's key for it. The response carries
+  // the peer ID for the admin to admit. The network starts at the next restart of the
+  // gateway. The invite is not stored or logged. For a network with a pre-shared key the
+  // response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
+  // for an invite that does not read, verify or match the fingerprint, an expired one;
+  // ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+  // for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+  rpc JoinNetwork(JoinNetworkRequest) returns (JoinNetworkResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks:join"
+      body: "*"
+    };
+  }
+  // Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+  // with the CA key on this node: it adds the entry (or changes the member), and for a
+  // network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+  // and returns it as `grant`. The running node reads the new entry at once; PublishLog
+  // sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+  // a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+  // no log or no psk here; INTERNAL for a failure reading or writing local files.
+  rpc AdmitMember(AdmitMemberRequest) returns (AdmitMemberResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/members"
+      body: "*"
+    };
+  }
+  // Hands the membership log to `to`, or when it is empty to the peers this node is connected
+  // to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+  // does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+  // for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+  rpc PublishLog(PublishLogRequest) returns (PublishLogResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/log:publish"
+      body: "*"
+    };
+  }
+  // Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+  // does: opens the grant the admin's AdmitMember made for this node, checks it against
+  // this node's membership log and writes the key file. The grant is not stored or logged.
+  // The network starts, or restarts, at the next restart of the gateway. Errors:
+  // INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+  // expired one, or for a network this node has not joined.
+  rpc FinishJoin(FinishJoinRequest) returns (FinishJoinResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/networks:finish-join"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -242,4 +323,175 @@ message GetMemberAtResponse {
   repeated string roles = 5;
   // When its admission ended, as the log then said. Unset when it never did.
   google.protobuf.Timestamp expires = 6;
+}
+
+// CreateInviteRequest is the input of CreateInvite.
+message CreateInviteRequest {
+  // The network id.
+  string network = 1;
+  // How long the invite is valid, in seconds, at most 604800 (168 hours). 0 is 24 hours, or
+  // 1 hour for a network with a pre-shared key.
+  int64 ttl_seconds = 2;
+  // Bootstrap multiaddrs ending in /p2p/<id>. Empty is the network's own.
+  repeated string bootstrap = 3;
+}
+
+// CreateInviteResponse is the output of CreateInvite. It holds secrets: show it once.
+message CreateInviteResponse {
+  // The network id.
+  string network = 1;
+  // The invite, one base64url line.
+  string invite = 2;
+  // The network's fingerprint. Send it apart from the invite.
+  string fingerprint = 3;
+  reserved 4;
+  reserved "code";
+  // When the invite stops being valid.
+  google.protobuf.Timestamp expires = 5;
+  // True when the network has a pre-shared key. The invite never carries it: the joining
+  // node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
+  // prints the key sealed to that node.
+  bool needs_psk = 6;
+}
+
+// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
+message JoinNetworkRequest {
+  // The invite an admin made.
+  string invite = 1;
+  // The network's fingerprint, from the admin, sent apart from the invite.
+  string fingerprint = 2;
+  reserved 3;
+  reserved "code";
+  // This network's own listen multiaddrs, for a node in server mode that is in another
+  // network too.
+  repeated string listen = 4;
+}
+
+// JoinNetworkResponse is the output of JoinNetwork.
+message JoinNetworkResponse {
+  // The network id.
+  string network = 1;
+  // The network's fingerprint, as checked.
+  string fingerprint = 2;
+  // This node's peer ID in the network: the admin admits it.
+  string peer_id = 3;
+  // The invite's id, for `admit --invite`. Empty for an older invite.
+  string invite_id = 4;
+  // The settings file the network was saved to, or says it was there already.
+  string settings = 5;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 6;
+  // For a network with a pre-shared key: the key the admin's `admit --grant` seals the
+  // key to, to send with the peer ID. Empty otherwise.
+  string grant_key = 7;
+}
+
+// CreateNetworkRequest is the input of CreateNetwork.
+message CreateNetworkRequest {
+  // The new network's id: it names the network and its protocols.
+  string network = 1;
+  // This network's own listen multiaddrs, for a node in server mode that is in another
+  // network too. Empty takes p2p.listen.
+  repeated string listen = 2;
+}
+
+// CreateNetworkResponse is the output of CreateNetwork.
+message CreateNetworkResponse {
+  // The network id.
+  string network = 1;
+  // This node's peer ID in the network: give it to the nodes that should let this one in.
+  string peer_id = 2;
+  // The settings file the network was saved to.
+  string settings = 3;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 4;
+}
+
+// AdmitMemberRequest is the input of AdmitMember. It holds secrets.
+message AdmitMemberRequest {
+  // The network id.
+  string network = 1;
+  // The peer ID to admit: what JoinNetwork returned on the joining node.
+  string peer_id = 2;
+  // A label for logs and status.
+  string name = 3;
+  // member, bootstrap, relay or client. Empty is member.
+  repeated string roles = 4;
+  // The invite id JoinNetwork returned: it spends the invite, and the log refuses a second
+  // peer under it.
+  string invite_id = 5;
+  // When the membership ends. Unset is never.
+  google.protobuf.Timestamp expires = 6;
+  // For a network with a pre-shared key: the grant key JoinNetwork returned on the joining
+  // node. The key is sealed to that node.
+  string grant_key = 7;
+  // How long the grant opens, in seconds, at most 604800 (168 hours). 0 is 24 hours.
+  int64 grant_ttl_seconds = 8;
+}
+
+// AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
+message AdmitMemberResponse {
+  // The network id.
+  string network = 1;
+  // The admitted peer.
+  string peer_id = 2;
+  // The log entry's index.
+  int64 entry_index = 3;
+  // The member's roles after the entry.
+  repeated string roles = 4;
+  // The member's expiry after the entry. Unset when never.
+  google.protobuf.Timestamp expires = 5;
+  // The log's length after the entry.
+  int64 log_entries = 6;
+  // The pre-shared key sealed to the joining node: give it to that node's FinishJoin. Empty
+  // when no grant_key was given.
+  string grant = 7;
+  // When the grant stops opening. Unset without a grant.
+  google.protobuf.Timestamp grant_expires = 8;
+}
+
+// PublishLogRequest is the input of PublishLog.
+message PublishLogRequest {
+  // The network id.
+  string network = 1;
+  // Peer multiaddrs ending in /p2p/<peer id>. Empty is the peers this node is connected to now, or the network's bootstrap.
+  repeated string to = 2;
+}
+
+// PublishLogResponse is the output of PublishLog.
+message PublishLogResponse {
+  // One per target, in order.
+  repeated PublishTarget targets = 1;
+  // The log's length.
+  int64 log_entries = 2;
+  // The log's head hash.
+  string head = 3;
+  // The network's fingerprint.
+  string fingerprint = 4;
+}
+
+// PublishTarget is one peer PublishLog handed the log to.
+message PublishTarget {
+  // The target's peer ID.
+  string peer_id = 1;
+  // True when the peer took the log.
+  bool ok = 2;
+  // Why it did not.
+  string error = 3;
+}
+
+// FinishJoinRequest is the input of FinishJoin. It holds a secret.
+message FinishJoinRequest {
+  // The grant the admin's AdmitMember made for this node.
+  string grant = 1;
+}
+
+// FinishJoinResponse is the output of FinishJoin.
+message FinishJoinResponse {
+  // The network id.
+  string network = 1;
+  // Where the key was written.
+  string psk_file = 2;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 3;
 }

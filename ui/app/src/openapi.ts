@@ -259,6 +259,15 @@ export function gqlQuery(op: Operation, values: Values, body?: unknown): string 
   return `${op.method === "GET" ? "query" : "mutation"} { ${call} { ${pick} } }`;
 }
 
+/** A loopback gateway with identity off takes a write only with its write token in this header
+ *  (`ahto write-token` prints it). Every sample reads the token from $AHTO_WRITE_TOKEN and never holds a
+ *  real one. The spec does not say which rpc is read-only (a POST can be one), so every call that is not
+ *  a GET carries the header; it does no harm on a read. */
+const WRITE_HEADER = "Ahto-Write";
+const WRITE_ENV = "AHTO_WRITE_TOKEN";
+/** The header as one curl or `claude mcp add` argument; the double quotes let the shell expand the variable. */
+export const writeHeader = `"${WRITE_HEADER}: $${WRITE_ENV}"`;
+
 /** The same request as curl, fetch, Go and JSON-RPC, and over every other surface `surfaces` lists
  *  (GraphQL, WebSocket, MQTT, MCP, gRPC). `base` is where the REST routes are ("http://127.0.0.1:8080",
  *  or "https://demo.ahto.dev/api"), `rpc` the JSON-RPC endpoint. */
@@ -269,12 +278,12 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
   const accept = op.stream ? "text/event-stream" : "application/json";
 
   const curl = ["curl", ...(op.stream ? ["-N"] : []), ...(op.method !== "GET" && op.method !== "POST" ? ["-X", op.method] : [])];
-  if (post) curl.push("-H", shq("content-type: application/json"), "-d", shq(json));
+  if (post) curl.push("-H", shq("content-type: application/json"), "-H", writeHeader, "-d", shq(json));
   curl.push(shq(url));
 
   const init = [
     ...(post ? [`  method: "${op.method}",`] : []),
-    `  headers: { accept: "${accept}"${post ? `, "content-type": "application/json"` : ""} },`,
+    `  headers: { accept: "${accept}"${post ? `, "content-type": "application/json", "${WRITE_HEADER}": process.env.${WRITE_ENV}` : ""} },`,
     ...(post ? [`  body: JSON.stringify(${json}),`] : []),
   ];
   const read = op.stream
@@ -307,7 +316,7 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
     "\t\tpanic(err)",
     "\t}",
     `\treq.Header.Set("Accept", "${accept}")`,
-    ...(post ? ['\treq.Header.Set("Content-Type", "application/json")'] : []),
+    ...(post ? ['\treq.Header.Set("Content-Type", "application/json")', `\treq.Header.Set("${WRITE_HEADER}", os.Getenv("${WRITE_ENV}"))`] : []),
     "\tres, err := http.DefaultClient.Do(req)",
     "\tif err != nil {",
     "\t\tpanic(err)",
@@ -318,7 +327,7 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
   ].join("\n");
 
   const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: op.short, params: rpcParams(op, values, post ? body : undefined) });
-  const rpcCode = ["curl", "-H", shq("content-type: application/json"), "-d", shq(call), shq(rpc)].join(" ");
+  const rpcCode = ["curl", "-H", shq("content-type: application/json"), ...(post ? ["-H", writeHeader] : []), "-d", shq(call), shq(rpc)].join(" ");
 
   const out: Sample[] = [
     { label: "curl", lang: "sh", code: curl.join(" "), surface: "rest" },
@@ -339,7 +348,7 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
   const gql = at("graphql");
   if (gql) {
     const q = JSON.stringify({ query: gqlQuery(op, values, body) });
-    const code = ["curl", "-H", shq("content-type: application/json"), "-d", shq(q), shq(root + gql)].join(" ");
+    const code = ["curl", "-H", shq("content-type: application/json"), ...(post ? ["-H", writeHeader] : []), "-d", shq(q), shq(root + gql)].join(" ");
     out.push({
       label: "GraphQL",
       lang: "sh",
@@ -354,7 +363,12 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
       label: "WebSocket",
       lang: "js",
       code: [
-        `const ws = new WebSocket(${JSON.stringify(ws(sock))});`,
+        ...(post
+          ? [
+              'import WebSocket from "ws"; // Node: a browser cannot set the write header, so a write runs here',
+              `const ws = new WebSocket(${JSON.stringify(ws(sock))}, { headers: { ${JSON.stringify(WRITE_HEADER)}: process.env.${WRITE_ENV} } });`,
+            ]
+          : [`const ws = new WebSocket(${JSON.stringify(ws(sock))});`]),
         `ws.onopen = () => ws.send(JSON.stringify(${frame}));`,
         "ws.onmessage = (e) => {",
         "  const f = JSON.parse(e.data);",
@@ -376,7 +390,9 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
       code: [
         'import mqtt from "mqtt"; // MQTT 3.1.1 or 5 over WebSocket',
         "",
-        `const client = mqtt.connect(${JSON.stringify(ws(mqtt))});`,
+        post
+          ? `const client = mqtt.connect(${JSON.stringify(ws(mqtt))}, { wsOptions: { headers: { ${JSON.stringify(WRITE_HEADER)}: process.env.${WRITE_ENV} } } }); // Node: the write header`
+          : `const client = mqtt.connect(${JSON.stringify(ws(mqtt))});`,
         'client.on("connect", () => {',
         `  client.subscribe(${JSON.stringify(topic + "/+")}); // reply${op.stream ? ", end" : ""} and error`,
         `  client.publish(${JSON.stringify(topic)}, JSON.stringify(${JSON.stringify(params)}));`,
@@ -394,10 +410,10 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
       label: "MCP",
       lang: "sh",
       code: [
-        ["curl", "-H", shq("content-type: application/json"), "-H", shq("accept: application/json, text/event-stream"), "-d", shq(call), shq(root + mcp)].join(" "),
+        ["curl", "-H", shq("content-type: application/json"), "-H", shq("accept: application/json, text/event-stream"), "-H", writeHeader, "-d", shq(call), shq(root + mcp)].join(" "),
         "",
-        "# Or give it to an agent: every rpc is a tool.",
-        `claude mcp add --transport http ahto ${root + mcp}`,
+        "# Or give it to an agent: every rpc is a tool. --header goes last: it is variadic.",
+        `claude mcp add --transport http ahto ${root + mcp} --header ${writeHeader}`,
       ].join("\n"),
       surface: "mcp",
     });

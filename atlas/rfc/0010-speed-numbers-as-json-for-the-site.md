@@ -249,12 +249,30 @@ Tested on 2026-12-01:
 - A later partial run (`ROWS=tools`, 2026-12-02) was not published: it fills only the new
   rows and leaves the others null, so the validator rejects it, as designed.
 
+## Found (2026-12-03): the first scheduled Mac run died in its load wait
+
+- What the site showed on 2026-12-03 at 07:35 UTC: the server half measured 2026-12-03, the
+  Mac half still 2026-12-01. `/speed/*.json` answers 404 on ahto.dev, as the site's Caddy
+  matcher intends; the page reads the files on the server, not over HTTP.
+- What happened: the launchd job `dev.ahto.speed` is now loaded. Its first run, at 03:00
+  local time with `MAXLOAD=4` and `WAIT=150`, found the load above 4 and waited. After about
+  an hour the job's log has one line, `Terminated: 15 sleep 60`, and launchd records
+  `last exit code = 143`. No file was written, so the Mac file stayed at 2026-12-01.
+- Why: a SIGTERM reached only the `sleep 60` child of the wait loop. Under `set -e` the
+  failed `sleep` ends the whole script with 143, though the deadline was 90 minutes away.
+  Where the signal came from is not known.
+- Reproduced: run the script with `MAXLOAD=0 WAIT=1` and kill its `sleep` child. Before the
+  fix it exits 143 at once with the same log line. After it, the loop checks the load and the
+  deadline again, then skips with exit 0 at the deadline ("load … is above 0; skipped, the
+  last file stays").
+- Fixed: `sleep 60 || true`. A signal to the script itself, as launchd sends when it stops
+  the job, still ends it.
+
 ## Not built yet
 
-- The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
-  `scripts/speed-mac-install.sh user@host`. Until it is, the Mac file goes stale (see
-  "Found (2026-12-02)"). It skips a night when the 1-minute load stays above `MAXLOAD`
-  (default 4) for its 150-minute wait; a busy Mac may need a higher value.
+- The Mac launchd job is loaded (first run 2026-12-03, see "Found (2026-12-03)"). It skips a
+  night when the 1-minute load stays above `MAXLOAD` (default 4) for its 150-minute wait; a
+  Mac that runs agents at night sits above 4 most of the time, so it may need a higher value.
 - The site shows one "Measured" date for both machines. It should show each machine's
   date, or mark a file older than a few days, so a stale file is visible.
 - The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
