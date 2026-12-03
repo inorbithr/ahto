@@ -7,8 +7,8 @@ syntax = "proto3";
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only but CreateInvite and JoinNetwork, which are `ahto p2p invite` and
-// `ahto p2p join`. While identity is on, only a network admin may call them; with
+// method is read only but CreateNetwork, CreateInvite and JoinNetwork, which are
+// `ahto p2p init --save`, `ahto p2p invite` and `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 package ahto.p2p.v1;
 
@@ -20,6 +20,17 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 service P2PService {
+  // Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+  // network that admits from a peer list (no CA) to the saved settings and makes this
+  // node's key for it. The response carries the peer ID to give the other nodes. The
+  // network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+  // empty or bad id, a network that exists already, or a settings file that cannot take it.
+  rpc CreateNetwork(CreateNetworkRequest) returns (CreateNetworkResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks"
+      body: "*"
+    };
+  }
   // Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
   // invite` does. The response carries the invite, the fingerprint (send it apart from the
   // invite) and, for a network with a pre-shared key, the one-time code that opens the key
@@ -324,4 +335,25 @@ message JoinNetworkResponse {
   string settings = 5;
   // Always true: the gateway starts the network at its next restart.
   bool restart_required = 6;
+}
+
+// CreateNetworkRequest is the input of CreateNetwork.
+message CreateNetworkRequest {
+  // The new network's id: it names the network and its protocols.
+  string network = 1;
+  // This network's own listen multiaddrs, for a node in server mode that is in another
+  // network too. Empty takes p2p.listen.
+  repeated string listen = 2;
+}
+
+// CreateNetworkResponse is the output of CreateNetwork.
+message CreateNetworkResponse {
+  // The network id.
+  string network = 1;
+  // This node's peer ID in the network: give it to the nodes that should let this one in.
+  string peer_id = 2;
+  // The settings file the network was saved to.
+  string settings = 3;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 4;
 }

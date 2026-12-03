@@ -170,10 +170,7 @@ func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
 	if len(boot) == 0 {
 		return inviteResult{}, fmt.Errorf("p2p: network %s has no bootstrap peers; give --bootstrap <multiaddr>/p2p/<id>", n.ID)
 	}
-	keyPath := p.CAKey
-	if keyPath == "" {
-		keyPath = s.CAKeyPath(n)
-	}
+	keyPath := caKeyOr(p.CAKey, s, n)
 	key, _, err := p2p.LoadKey(keyPath, false)
 	if err != nil {
 		return inviteResult{}, err
@@ -614,10 +611,50 @@ func withInvite(id, text string) string {
 	return text
 }
 
-// p2pOps is the invite and join the gateway serves on P2PService, over the same functions as
+// createdNetwork is a made Personal network.
+type createdNetwork struct{ Network, PeerID, Saved string }
+
+// createNetwork adds a network that admits from a peer list (no CA) to the saved settings and
+// makes this node's key for it. It is the one implementation behind `ahto p2p init --save`
+// and the service.
+func createNetwork(ctx context.Context, id string, listen []string) (createdNetwork, error) {
+	if id == "" {
+		return createdNetwork{}, errors.New("p2p: give the network id")
+	}
+	cfg, _ := config.FromContext[Settings](ctx)
+	if _, err := cfg.P2P.Network(id); err == nil {
+		return createdNetwork{}, fmt.Errorf("p2p: network %s exists already", id)
+	}
+	s, n, err := networkByID(ctx, id)
+	if err != nil {
+		return createdNetwork{}, err
+	}
+	entry := map[string]any{"id": id}
+	if len(listen) > 0 {
+		entry["listen"] = listen
+	}
+	saved, err := saveNetwork(ctx, entry, !cfg.P2P.Enabled)
+	if err != nil {
+		return createdNetwork{}, err
+	}
+	_, pid, err := p2p.LoadKey(s.KeyPath(n), true)
+	if err != nil {
+		return createdNetwork{}, err
+	}
+	return createdNetwork{Network: id, PeerID: pid.String(), Saved: saved}, nil
+}
+
+// p2pOps is the network, invite and join the gateway serves on P2PService, over the same functions as
 // the commands. ctx is the serve context, which holds the settings and the saved file.
 func p2pOps(ctx context.Context) p2p.Ops {
 	return p2p.Ops{
+		Create: func(_ context.Context, r *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
+			res, err := createNetwork(ctx, r.GetNetwork(), r.GetListen())
+			if err != nil {
+				return nil, err
+			}
+			return &p2pv1.CreateNetworkResponse{Network: res.Network, PeerId: res.PeerID, Settings: res.Saved, RestartRequired: true}, nil
+		},
 		Invite: func(_ context.Context, r *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
 			res, err := createInvite(ctx, inviteParams{
 				Network:   r.GetNetwork(),

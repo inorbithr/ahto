@@ -511,6 +511,13 @@
   },
   {
     "tag": "p2p",
+    "name": "CreateNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks",
+    "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id, a network that exists already, or a settings file that cannot take it."
+  },
+  {
+    "tag": "p2p",
     "name": "GetMemberAt",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",

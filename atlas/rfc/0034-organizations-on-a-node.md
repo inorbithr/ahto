@@ -352,5 +352,27 @@ Built: the backend above with `TestP2PServiceInviteAndJoin` and `TestCallLogKeep
 
 Not built, from the issue: live peer updates over the WatchPeers stream (the page polls),
 admitting a joined peer from the UI (the log's admit is still `ahto p2p admit`), editing shares,
-revoking members, and a Personal network made from the UI
-(`ahto p2p ca init` stays in the CLI).
+and revoking members.
+
+### Review round 2026-12-03: create from the UI, secret RPCs, one key path
+
+Found: no command added a network to the saved settings (`p2p init` only made the key), so
+"create a Personal network" had nothing to reuse. Decided: `ahto p2p init --save` (with
+`--p2p-listen`) adds the network through `createNetwork`, which `saveNetwork` and the new
+`CreateNetwork` RPC (`POST /v1/p2p/networks`, MCP tool `p2p_create_network`) share, so the CLI,
+REST and the Networks page's Create card are one path. It refuses an empty or taken id and
+answers `restart_required`. A Personal network has `admission: list` and no CA.
+
+`src/protocol/limit.go` `keyed()` now leaves out `CreateInvite` and `JoinNetwork` (`secretRPCs`),
+as it leaves out the session service: an Idempotency-Key replay store would otherwise keep the
+invite or code as its answer. `TestKeyedSkipsSecretRPCs` failed before the change. `createInvite`
+reads the CA key path through the one `caKeyOr` helper that `caKeyPath` also uses. The call log's
+`keepsNothing` (by tool name) and `secretRPCs` (by method) name the same two RPCs; they are keyed
+differently and stay two lists for now.
+
+The invite's one-time Code is the pre-shared-key path and is isolated in `InviteShown`/`JoinCard`;
+the psk grant (issue 374, `admit --grant`, `join --grant`) replaces it when that lands.
+
+UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
+join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
+and checks each form's request through a fake fetch.

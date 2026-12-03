@@ -36,6 +36,7 @@ export type Self = {
 export type Peer = { peer_id: string; name: string; addrs: string[]; direction: string; latency_ms: number };
 export type Member = { peer_id: string; name: string; roles: string[]; expires: string | null; revoked: boolean; live: boolean; connected: boolean };
 export type Invite = { network: string; invite: string; fingerprint: string; code: string; expires: string | null };
+export type Created = { network: string; peer_id: string; settings: string; restart_required: boolean };
 export type Joined = { network: string; fingerprint: string; peer_id: string; invite_id: string; settings: string; restart_required: boolean };
 
 const base = (id: string) => `/v1/p2p/networks/${encodeURIComponent(id)}`;
@@ -46,6 +47,8 @@ export const listNetworks = async (signal?: AbortSignal) => (await call<{ networ
 export const getSelf = (id: string, signal?: AbortSignal) => call<Self>(`${base(id)}/self`, { signal });
 export const listPeers = async (id: string, signal?: AbortSignal) => (await call<{ peers: Peer[] }>(`${base(id)}/peers`, { signal })).peers ?? [];
 export const listMembers = async (id: string, signal?: AbortSignal) => (await call<{ members: Member[] }>(`${base(id)}/members`, { signal })).members ?? [];
+/** Makes a Personal network on this machine (the CLI's `ahto p2p init --save`): a key and an entry in the settings file. */
+export const createNetwork = (network: string, listen: string[]) => post<Created>("/v1/p2p/networks", { network: network.trim(), listen });
 /** Mints an invite. `ttlSeconds` 0 takes the default (24 hours, 1 hour for a network with a psk). */
 export const createInvite = (id: string, ttlSeconds: number, bootstrap: string[]) =>
   post<Invite>(`${base(id)}/invites`, { ttl_seconds: String(ttlSeconds), bootstrap });
@@ -85,6 +88,14 @@ export const addrsOf = (text: string) =>
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+/** Why the create form cannot be sent yet, or "" when it can. The gateway refuses a name that is taken. */
+export function createProblem(id: string): string {
+  const t = id.trim();
+  if (t === "") return "Name the network.";
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(t)) return "Lowercase letters, digits and dashes, up to 63, not starting with a dash.";
+  return "";
+}
 
 /** Why the join form cannot be sent yet, or "" when it can. A psk network's invite needs its code; whether
  *  one does is only known to the gateway, so the code is optional here. */

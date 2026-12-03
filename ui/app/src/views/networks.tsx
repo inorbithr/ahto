@@ -8,25 +8,31 @@
 // and live only in that card's state. They are never put in the address, localStorage or a log, and the
 // gateway keeps neither the arguments nor the answer of these two calls in its call log.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Network as NetworkIcon, UserPlus } from "lucide-react";
+import { ArrowLeft, Network as NetworkIcon, Plus, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { ApiError, useLoad } from "../api.ts";
 import {
   addrsOf,
+  type Created,
   createInvite,
+  createNetwork,
+  createProblem,
   getSelf,
   type Invite,
   type Joined,
+  type Member,
   joinNetwork,
   joinProblem,
   kindOf,
   listMembers,
   listNetworks,
   listPeers,
+  type Peer,
   memberState,
   type Network,
   networkFromRest,
   networkHash,
+  type Self,
   shortPeer,
   ttlSeconds,
 } from "../networks.ts";
@@ -57,7 +63,12 @@ export function NetworksPage({ rest }: { rest: string }) {
 
 function NetworkList() {
   const nets = useLoad((s) => listNetworks(s), "networks", 5000);
-  const list = nets.data ?? [];
+  return <NetworkListScreen nets={nets.data} error={nets.error} />;
+}
+
+/** The list screen, from the loaded networks (null while loading). Exported for test/networks-screens.test.ts. */
+export function NetworkListScreen({ nets, error }: { nets: Network[] | null; error: string | null }) {
+  const list = nets ?? [];
   const groups: ["personal" | "organization", string][] = [
     ["personal", "Personal"],
     ["organization", "Organization"],
@@ -69,15 +80,12 @@ function NetworkList() {
         title="Networks"
         lede="The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone; join one with an invite."
       />
-      {nets.error ? (
-        <Note>The gateway did not answer: {nets.error}</Note>
-      ) : null}
-      {nets.data && list.length === 0 ? (
+      {error ? <Note>The gateway did not answer: {error}</Note> : null}
+      {nets && list.length === 0 ? (
         <Card>
           <p className="text-muted-foreground text-[13px]">
-            This machine is in no network yet (p2p is off). Make one with{" "}
-            <code className="font-mono">ahto p2p ca init</code>, or join one
-            below.
+            This machine is in no network yet. Create a Personal network below,
+            or join one with an invite.
           </p>
         </Card>
       ) : null}
@@ -97,6 +105,7 @@ function NetworkList() {
           </section>
         );
       })}
+      <CreateCard />
       <JoinCard />
     </>
   );
@@ -146,7 +155,43 @@ function NetworkView({ id }: { id: string }) {
   const peers = useLoad((s) => listPeers(id, s), `peers:${id}`, 5000);
   const members = useLoad((s) => listMembers(id, s), `members:${id}`, 5000);
   const nets = useLoad((s) => listNetworks(s), "networks", 5000);
-  const net = nets.data?.find((n) => n.id === id);
+  return (
+    <>
+      <NetworkDetail
+        id={id}
+        net={nets.data?.find((n) => n.id === id)}
+        self={self.data}
+        selfError={self.error}
+        peers={peers.data}
+        peersLoading={peers.loading}
+        members={members.data}
+        membersLoading={members.loading}
+      />
+      <InviteCard id={id} />
+    </>
+  );
+}
+
+/** The detail screen, from what the gateway answered. Exported for test/networks-screens.test.ts. */
+export function NetworkDetail({
+  id,
+  net,
+  self,
+  selfError,
+  peers,
+  peersLoading,
+  members,
+  membersLoading,
+}: {
+  id: string;
+  net?: Network;
+  self: Self | null;
+  selfError: string | null;
+  peers: Peer[] | null;
+  peersLoading: boolean;
+  members: Member[] | null;
+  membersLoading: boolean;
+}) {
   return (
     <>
       <PageHead
@@ -170,18 +215,18 @@ function NetworkView({ id }: { id: string }) {
           </a>
         }
       />
-      {self.error ? <Note>{self.error}</Note> : null}
+      {selfError ? <Note>{selfError}</Note> : null}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="This machine">
-          {self.data ? (
+          {self ? (
             <Facts
               wrap
               rows={[
-                ["Peer ID", self.data.peer_id],
-                ["Mode", self.data.mode],
-                ["Reachability", self.data.reachability],
-                ["Listens on", self.data.listen.join(", ") || "nothing"],
-                ["Log entries", self.data.log_entries],
+                ["Peer ID", self.peer_id],
+                ["Mode", self.mode],
+                ["Reachability", self.reachability],
+                ["Listens on", self.listen.join(", ") || "nothing"],
+                ["Log entries", self.log_entries],
               ]}
             />
           ) : (
@@ -212,9 +257,9 @@ function NetworkView({ id }: { id: string }) {
         title="Peers connected now"
         description="Refreshed every five seconds."
       >
-        {peers.data?.length ? (
+        {peers?.length ? (
           <ul className="divide-y text-[13px]">
-            {peers.data.map((p) => (
+            {peers.map((p) => (
               <li
                 key={p.peer_id}
                 className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5"
@@ -237,7 +282,7 @@ function NetworkView({ id }: { id: string }) {
           </ul>
         ) : (
           <p className="text-muted-foreground text-[13px]">
-            {peers.loading ? "Loading…" : "No peer is connected."}
+            {peersLoading ? "Loading…" : "No peer is connected."}
           </p>
         )}
       </Card>
@@ -246,9 +291,9 @@ function NetworkView({ id }: { id: string }) {
           title="Members"
           description="Everyone the network's log names, revoked and expired too."
         >
-          {members.data?.length ? (
+          {members?.length ? (
             <ul className="divide-y text-[13px]">
-              {members.data.map((m) => {
+              {members.map((m) => {
                 const st = memberState(m);
                 return (
                   <li
@@ -291,18 +336,17 @@ function NetworkView({ id }: { id: string }) {
             </ul>
           ) : (
             <p className="text-muted-foreground text-[13px]">
-              {members.loading ? "Loading…" : "The log names no member yet."}
+              {membersLoading ? "Loading…" : "The log names no member yet."}
             </p>
           )}
         </Card>
       ) : null}
-      <InviteCard id={id} />
     </>
   );
 }
 
 /** Mints an invite and shows it once. Leaving the page or pressing Done drops it from memory. */
-function InviteCard({ id }: { id: string }) {
+export function InviteCard({ id }: { id: string }) {
   const [hours, setHours] = useState("");
   const [boot, setBoot] = useState("");
   const [busy, setBusy] = useState(false);
@@ -327,31 +371,7 @@ function InviteCard({ id }: { id: string }) {
       description="The invite is signed by this network's CA. Send the fingerprint to the person on another channel than the invite."
     >
       {made ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-warning text-[12.5px]">
-            Shown once. Copy it now: it is not kept anywhere, and closing this
-            hides it for good.
-          </p>
-          <Secret label="Invite" value={made.invite} />
-          <Secret label="Fingerprint" value={made.fingerprint} />
-          {made.code ? (
-            <Secret label="One-time code" value={made.code} />
-          ) : null}
-          {made.expires ? (
-            <p className="text-muted-foreground text-[12.5px]">
-              Valid until {new Date(made.expires).toLocaleString()}.
-            </p>
-          ) : null}
-          <div>
-            <button
-              type="button"
-              className={outlineButton}
-              onClick={() => setMade(null)}
-            >
-              Done
-            </button>
-          </div>
-        </div>
+        <InviteShown made={made} onDone={() => setMade(null)} />
       ) : (
         <div className="flex flex-col gap-3">
           <Field
@@ -395,6 +415,32 @@ function InviteCard({ id }: { id: string }) {
   );
 }
 
+/** What a minted invite shows: once, with a copy button each. The Code line is the pre-shared-key path and is
+ *  kept apart so the grant that replaces it (issue 374) changes only this part. */
+export function InviteShown({ made, onDone }: { made: Invite; onDone: () => void }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-warning text-[12.5px]">
+        Shown once. Copy it now: it is not kept anywhere, and closing this
+        hides it for good.
+      </p>
+      <Secret label="Invite" value={made.invite} />
+      <Secret label="Fingerprint" value={made.fingerprint} />
+      {made.code ? <Secret label="One-time code" value={made.code} /> : null}
+      {made.expires ? (
+        <p className="text-muted-foreground text-[12.5px]">
+          Valid until {new Date(made.expires).toLocaleString()}.
+        </p>
+      ) : null}
+      <div>
+        <button type="button" className={outlineButton} onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Secret({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-1">
@@ -409,8 +455,100 @@ function Secret({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** The CLI's `ahto p2p init --save`: names a Personal network, makes its key and adds it to the settings. It
+ *  starts on the next `ahto serve`. */
+export function CreateCard() {
+  const [name, setName] = useState("");
+  const [listen, setListen] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<Created | null>(null);
+  const problem = createProblem(name);
+  const send = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setDone(await createNetwork(name, addrsOf(listen)));
+      setName("");
+      setListen("");
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card
+      title="Create a Personal network"
+      description="A network of your own machines, admitted by a list of peers. It makes this machine's key and adds the network to its settings."
+    >
+      {done ? (
+        <CreatedShown done={done} onDone={() => setDone(null)} />
+      ) : (
+        <form
+          className="flex flex-col gap-3"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!problem) void send();
+          }}
+        >
+          <Field label="Name" value={name} onChange={setName} />
+          <Field
+            label="Listen addresses (optional, one per line)"
+            value={listen}
+            onChange={setListen}
+            area
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className={primaryButton}
+              disabled={busy || !!problem}
+            >
+              <Plus className="size-3.5" /> {busy ? "Creating…" : "Create"}
+            </button>
+            {problem && name ? (
+              <span className="text-muted-foreground text-[12.5px]">
+                {problem}
+              </span>
+            ) : null}
+            {err ? (
+              <span className="text-destructive text-[12.5px]">{err}</span>
+            ) : null}
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/** What a created network shows: its peer ID, and that it starts on the next restart. */
+export function CreatedShown({ done, onDone }: { done: Created; onDone: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <p>
+        Created <b>{done.network}</b>.
+        {done.restart_required ? (
+          <>
+            {" "}
+            Restart <code className="font-mono">ahto serve</code> to start it.
+          </>
+        ) : null}{" "}
+        This machine's peer ID:
+      </p>
+      <Secret label="Peer ID" value={done.peer_id} />
+      <div>
+        <button type="button" className={outlineButton} onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The CLI's `ahto p2p join`: an invite and the fingerprint the admin sent apart from it. */
-function JoinCard() {
+export function JoinCard() {
   const [invite, setInvite] = useState("");
   const [fp, setFp] = useState("");
   const [code, setCode] = useState("");
@@ -439,23 +577,7 @@ function JoinCard() {
       description="Paste the invite and, from the admin's other message, its fingerprint. Joining writes this machine's settings; it does not connect yet."
     >
       {done ? (
-        <div className="flex flex-col gap-3 text-[13px]">
-          <p>
-            Joined <b>{done.network}</b>. Restart{" "}
-            <code className="font-mono">ahto serve</code> to connect, and give
-            the admin this peer ID to admit:
-          </p>
-          <Secret label="Peer ID" value={done.peer_id} />
-          <div>
-            <button
-              type="button"
-              className={outlineButton}
-              onClick={() => setDone(null)}
-            >
-              Done
-            </button>
-          </div>
-        </div>
+        <JoinedShown done={done} onDone={() => setDone(null)} />
       ) : (
         <form
           className="flex flex-col gap-3"
@@ -499,6 +621,25 @@ function JoinCard() {
         </form>
       )}
     </Card>
+  );
+}
+
+/** What a joined network shows: the peer ID to give the admin. */
+export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <p>
+        Joined <b>{done.network}</b>. Restart{" "}
+        <code className="font-mono">ahto serve</code> to connect, and give the
+        admin this peer ID to admit:
+      </p>
+      <Secret label="Peer ID" value={done.peer_id} />
+      <div>
+        <button type="button" className={outlineButton} onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
   );
 }
 

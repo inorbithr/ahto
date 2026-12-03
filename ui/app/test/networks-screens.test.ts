@@ -1,0 +1,121 @@
+// One test per Networks screen (issue 281): list, detail, create, invite and join. Each loads the page's own
+// component through Vite's SSR loader, renders it to HTML with react-dom/server, and checks what a person
+// would read; the create, invite and join tests also drive the request the form sends through a fake fetch.
+// No browser and no gateway. Written for ahto on 2026-12-03.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import react from "@vitejs/plugin-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer, type ViteDevServer } from "vite";
+import type { Member, Network, Peer, Self } from "../src/networks.ts";
+
+type Screens = typeof import("../src/views/networks.tsx");
+let vite: ViteDevServer;
+let ui: Screens;
+const html = (el: ReturnType<typeof createElement>) => renderToStaticMarkup(el);
+const text = (s: string) => s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+
+before(async () => {
+  vite = await createServer({ configFile: false, plugins: [react()], server: { middlewareMode: true }, appType: "custom", logLevel: "silent", optimizeDeps: { noDiscovery: true } });
+  ui = (await vite.ssrLoadModule("/src/views/networks.tsx")) as Screens;
+});
+after(async () => {
+  await vite.close();
+});
+
+const personal: Network = { id: "home", admission: "list", ca: "", fingerprint: "", peer_id: "12D3KooWhome", mode: "full", reachability: "private", members: 0, connected: 1, shares: [] };
+const org: Network = { id: "acme", admission: "members", ca: "ca1", fingerprint: "sha256:abc", peer_id: "12D3KooWacme", mode: "full", reachability: "public", members: 2, connected: 0, shares: [{ repo: "ahto", access: "read" }] };
+
+/** Runs `fn` with fetch answering `answer`, and returns the one request it made. */
+async function withFetch(answer: unknown, fn: () => Promise<unknown>) {
+  const real = globalThis.fetch;
+  const seen: { url: string; method: string; body: unknown }[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    seen.push({ url: String(url), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    await fn();
+  } finally {
+    globalThis.fetch = real;
+  }
+  return seen;
+}
+
+test("list screen: Personal and Organization groups, and the create and join cards", () => {
+  const out = text(html(createElement(ui.NetworkListScreen, { nets: [personal, org], error: null })));
+  assert.match(out, /Personal/);
+  assert.match(out, /Organization/);
+  assert.match(out, /home/);
+  assert.match(out, /acme/);
+  assert.match(out, /ahto \(read\)/);
+  assert.match(out, /Create a Personal network/);
+  assert.match(out, /Join a network/);
+  assert.match(html(createElement(ui.NetworkListScreen, { nets: [personal], error: null })), /href="#\/networks\/home"/);
+});
+
+test("list screen: with no network it points at Create, not at the CLI; a failure is said", () => {
+  const empty = text(html(createElement(ui.NetworkListScreen, { nets: [], error: null })));
+  assert.match(empty, /in no network yet/);
+  assert.doesNotMatch(empty, /ahto p2p ca init/);
+  assert.match(text(html(createElement(ui.NetworkListScreen, { nets: null, error: "boom" }))), /did not answer: boom/);
+});
+
+test("detail screen: this machine, peers, shares and, for an organization, members", () => {
+  const self: Self = { network: "acme", peer_id: "12D3KooWacme", mode: "full", listen: ["/ip4/127.0.0.1/udp/18322/quic-v1"], addrs: [], reachability: "public", routing: 1, bootstrap: [], log_entries: "3" };
+  const peers: Peer[] = [{ peer_id: "12D3KooWpeerpeerpeerpeerpeerpeer", name: "laptop", addrs: [], direction: "inbound", latency_ms: 12 }];
+  const members: Member[] = [{ peer_id: "12D3KooWmember", name: "ana", roles: ["admin"], expires: null, revoked: false, live: true, connected: true }];
+  const props = { id: "acme", net: org, self, selfError: null, peers, peersLoading: false, members, membersLoading: false };
+  const out = text(html(createElement(ui.NetworkDetail, props)));
+  assert.match(out, /Organization network/);
+  assert.match(out, /12D3KooWacme/);
+  assert.match(out, /laptop/);
+  assert.match(out, /12 ms/);
+  assert.match(out, /ana/);
+  assert.match(out, /connected/);
+  const personalOut = text(html(createElement(ui.NetworkDetail, { ...props, id: "home", net: personal })));
+  assert.match(personalOut, /Personal network/);
+  assert.doesNotMatch(personalOut, /Everyone the network's log names/);
+});
+
+test("create screen: a form that posts the name and shows the peer ID and the restart note", async () => {
+  const form = html(createElement(ui.CreateCard));
+  assert.match(text(form), /Create a Personal network/);
+  assert.match(form, /disabled=""/);
+  const { createNetwork } = await import("../src/networks.ts");
+  const answer = { network: "home", peer_id: "12D3KooWnew", settings: "/x/settings.yaml", restart_required: true };
+  const seen = await withFetch(answer, () => createNetwork(" home ", ["/ip4/127.0.0.1/udp/18323/quic-v1"]));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks", method: "POST", body: { network: "home", listen: ["/ip4/127.0.0.1/udp/18323/quic-v1"] } }]);
+  const done = text(html(createElement(ui.CreatedShown, { done: answer, onDone: () => {} })));
+  assert.match(done, /Created home/);
+  assert.match(done, /Restart ahto serve/);
+  assert.match(done, /12D3KooWnew/);
+});
+
+test("invite screen: the form posts hours and bootstrap; the card shows the secrets once", async () => {
+  const form = text(html(createElement(ui.InviteCard, { id: "acme" })));
+  assert.match(form, /Invite a machine/);
+  assert.match(form, /Make invite/);
+  const { createInvite } = await import("../src/networks.ts");
+  const made = { network: "acme", invite: "INVITE-TEXT", fingerprint: "sha256:fp", code: "ONE-TIME", expires: null };
+  const seen = await withFetch(made, () => createInvite("acme", 7200, ["/ip4/127.0.0.1/udp/1/p2p/x"]));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks/acme/invites", method: "POST", body: { ttl_seconds: "7200", bootstrap: ["/ip4/127.0.0.1/udp/1/p2p/x"] } }]);
+  const shown = html(createElement(ui.InviteShown, { made, onDone: () => {} }));
+  assert.match(text(shown), /Shown once/);
+  for (const s of ["INVITE-TEXT", "sha256:fp", "ONE-TIME"]) assert.ok(shown.includes(s), s);
+  assert.ok(!form.includes("INVITE-TEXT"), "the form holds no secret");
+});
+
+test("join screen: the form posts invite, fingerprint, code and listen; the card shows the peer ID", async () => {
+  const form = text(html(createElement(ui.JoinCard)));
+  assert.match(form, /Join a network/);
+  assert.match(form, /Paste the invite\./);
+  const { joinNetwork } = await import("../src/networks.ts");
+  const joined = { network: "acme", fingerprint: "sha256:fp", peer_id: "12D3KooWjoin", invite_id: "i1", settings: "/x", restart_required: true };
+  const seen = await withFetch(joined, () => joinNetwork(" INV ", " sha256:fp ", " CODE ", ["/ip4/127.0.0.1/udp/18324/quic-v1"]));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks:join", method: "POST", body: { invite: "INV", fingerprint: "sha256:fp", code: "CODE", listen: ["/ip4/127.0.0.1/udp/18324/quic-v1"] } }]);
+  const done = text(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })));
+  assert.match(done, /Joined acme/);
+  assert.match(done, /12D3KooWjoin/);
+});

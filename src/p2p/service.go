@@ -35,16 +35,32 @@ type Server struct {
 	ops    Ops
 }
 
-// Ops is what CreateInvite and JoinNetwork do. The command line owns the code (the CA key,
+// Ops is what CreateNetwork, CreateInvite and JoinNetwork do. The command line owns the code (the CA key,
 // the saved settings file), so the gateway is given it here, and the command and the
-// service run the same functions. Unset, both answer UNIMPLEMENTED.
+// service run the same functions. Unset, each answers UNIMPLEMENTED.
 type Ops struct {
+	Create func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error)
 	Invite func(context.Context, *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error)
 	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
 }
 
 // WithOps sets the invite and join functions and returns the server.
 func (s *Server) WithOps(o Ops) *Server { s.ops = o; return s }
+
+// CreateNetwork makes a Personal network on this node.
+func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
+	if s.ops.Create == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot make networks")
+	}
+	if req.GetNetwork() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	res, err := s.ops.Create(ctx, req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return res, nil
+}
 
 // CreateInvite makes an invite for a network. Its answer is never logged here.
 func (s *Server) CreateInvite(ctx context.Context, req *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {

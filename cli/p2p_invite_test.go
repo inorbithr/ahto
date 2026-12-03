@@ -673,3 +673,34 @@ func TestP2PServiceInviteAndJoin(t *testing.T) {
 		t.Errorf("a server with no ops: %v", err)
 	}
 }
+
+// P2PService.CreateNetwork and `ahto p2p init --save` run createNetwork: a Personal network
+// (no CA, admits from a peer list) lands in the saved file with this node's key, and a
+// second one of the same id is refused.
+func TestP2PServiceCreateNetwork(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"})
+	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "home" || !res.GetRestartRequired() {
+		t.Fatalf("CreateNetwork: %v %v", res, err)
+	}
+	b, _ := os.ReadFile(saved)
+	if !strings.Contains(string(b), "id: home") || strings.Contains(string(b), "ca:") {
+		t.Errorf("saved file:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "p2p", "home.key")); err != nil {
+		t.Errorf("node key: %v", err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a second create: %v", err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("no id: %v", err)
+	}
+}

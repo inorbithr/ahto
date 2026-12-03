@@ -3,7 +3,7 @@
 // Written for ahto on 2026-12-03 (issue 281).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addrsOf, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
+import { addrsOf, createProblem, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
 
 test("a network admitted by log is an organization's, the rest are personal", () => {
   assert.equal(kindOf({ admission: "members" }), "organization");
@@ -48,4 +48,13 @@ test("a member's state and a peer's short name", () => {
   assert.equal(memberState({ revoked: false, live: true, connected: false }), "offline");
   assert.equal(shortPeer("12D3KooWABCDEFGHIJKLMNOP"), "12D3KooW…KLMNOP");
   assert.equal(shortPeer("short"), "short");
+});
+
+test("the create form names a network the gateway will take", () => {
+  assert.equal(createProblem(""), "Name the network.");
+  assert.equal(createProblem("home"), "");
+  assert.equal(createProblem(" home-2 "), "");
+  assert.notEqual(createProblem("Home"), "");
+  assert.notEqual(createProblem("-x"), "");
+  assert.notEqual(createProblem("a".repeat(64)), "");
 });

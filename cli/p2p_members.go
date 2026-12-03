@@ -524,8 +524,13 @@ A psk works over TCP only: listen and bootstrap addresses must be tcp.
 }
 
 func caKeyPath(cmd *ucli.Command, s p2p.Settings, n p2p.Network) string {
-	if p := cmd.String("ca-key"); p != "" {
-		return p
+	return caKeyOr(cmd.String("ca-key"), s, n)
+}
+
+// caKeyOr is the CA key file: the one given (--ca-key), else the network's own.
+func caKeyOr(given string, s p2p.Settings, n p2p.Network) string {
+	if given != "" {
+		return given
 	}
 	return s.CAKeyPath(n)
 }
