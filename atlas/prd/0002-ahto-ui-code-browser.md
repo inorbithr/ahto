@@ -4591,13 +4591,16 @@ on narrow ones, both fed by `RUN_AGENTS` and the `agent` address parameter. The 
 
 **Decided:** the Peer filter is built like the Agent filter: a second side list through the same `SideList`, a select beside the
 Agent select, and the same `swap` and `set` address code, now taking `peer`. Its rows are the peers the newest runs name, read
-unfiltered so the list stays whole while one peer is picked, plus the picked peer. `agents.dispatch.peers` has no public read,
-so the list is what the runs show. `runQuery` sends `peer=`. Turns stay as they were; the table gets Turns and Tools columns, and the
+unfiltered so the list stays whole while one peer is picked, plus the picked peer. `agents.dispatch.peers` is readable only as a setting
+(`GET /v1/settings`, MCP `settings_list_settings`; no dedicated peers call on REST, MCP or the CLI). The runs list is still the
+better source: a run's `peer` is the name of a dispatch peer or this server's own peer id, which are exactly the values `peer=`
+matches, so the list also holds this server's id and peers since removed from the settings, and it needs no settings read.
+A configured peer with no run yet is not listed. `runQuery` sends `peer=`. Turns stay as they were; the table gets Turns and Tools columns, and the
 run page gets a Tool calls row. Failed calls show in red after the count.
 
 **Built:** `runPeers`, `toolsText`, `runQuery` (exported) and the two fields in `ui/app/src/debug.ts`; `RunsTab` and the columns in
 `debugger.tsx`; tests in `ui/app/test/debug.test.ts`. Live check on 2026-12-03: three seeded runs through the run store on a
-private gateway; `?tab=runs` showed `11 2 failed`, `5` and `—` in Tools, and `&peer=box-two` listed one run.
+private gateway; `?tab=runs` showed `11 2 failed`, `5` and a dash in Tools, and `&peer=box-two` listed one run.
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
