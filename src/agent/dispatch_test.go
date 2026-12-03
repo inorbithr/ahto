@@ -268,10 +268,11 @@ func TestDispatchRefusals(t *testing.T) {
 		person   string
 		req      *agentv1.DispatchRequest
 		want     codes.Code
+		msg      string
 	}{
 		{name: "public", public: true, want: codes.PermissionDenied},
-		{name: "accept off", settings: func(s *Settings) { s.Dispatch.Accept = false }, want: codes.PermissionDenied},
-		{name: "no provider", opts: func(o *DispatchOptions) { o.Providers = nil }, want: codes.PermissionDenied},
+		{name: "accept off", settings: func(s *Settings) { s.Dispatch.Accept = false }, want: codes.PermissionDenied, msg: "agents.dispatch.accept)"},
+		{name: "no provider", opts: func(o *DispatchOptions) { o.Providers = nil }, want: codes.FailedPrecondition, msg: "no sandbox provider is configured"},
 		{name: "no person", person: "-", want: codes.PermissionDenied},
 		{name: "expired lease", req: func() *agentv1.DispatchRequest {
 			r := dispatchReq(nil)
@@ -322,6 +323,9 @@ func TestDispatchRefusals(t *testing.T) {
 			}
 			if code(err) != c.want {
 				t.Fatalf("%v, want %v", err, c.want)
+			}
+			if c.msg != "" && !strings.Contains(err.Error(), c.msg) {
+				t.Errorf("%v, want it to say %q", err, c.msg)
 			}
 			if rs, _ := st.List(base, runs.Filter{}); len(rs) != 0 {
 				t.Errorf("a refused run made rows %+v", rs)
