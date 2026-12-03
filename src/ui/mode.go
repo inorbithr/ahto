@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 )
 
 // Mode is how a Renderer writes.
@@ -39,8 +38,8 @@ func ParseMode(s string) (Mode, error) {
 }
 
 // Colors is the one NO_COLOR rule: colour needs a terminal on w, NO_COLOR unset or empty
-// (https://no-color.org) and TERM neither unset nor dumb. The logger and the renderer
-// both ask it. env is os.Getenv in a program and a map in a test.
+// (https://no-color.org) and TERM neither unset nor dumb. The renderer asks it; the logger follows the
+// renderer's mode. env is os.Getenv in a program and a map in a test.
 func Colors(tty bool, env func(string) string) bool {
 	if env == nil {
 		env = os.Getenv
@@ -48,10 +47,6 @@ func Colors(tty bool, env func(string) string) bool {
 	t := env("TERM")
 	return tty && env("NO_COLOR") == "" && t != "" && t != "dumb"
 }
-
-// Color reports whether w is a terminal that should get colours, with the process
-// environment.
-func Color(w io.Writer) bool { return Colors(Terminal(w) != nil, nil) }
 
 // Terminal returns the terminal w writes to, or nil when it is not one. A writer that
 // wraps another (Unwrap() io.Writer) is looked through.
@@ -72,15 +67,4 @@ func Terminal(w io.Writer) *os.File {
 		return nil
 	}
 	return f
-}
-
-// utf8 reports whether the locale can draw the Unicode marks.
-func utf8Locale(env func(string) string) bool {
-	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if v := env(k); v != "" {
-			v = strings.ToLower(v)
-			return strings.Contains(v, "utf-8") || strings.Contains(v, "utf8")
-		}
-	}
-	return false
 }

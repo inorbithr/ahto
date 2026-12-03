@@ -90,7 +90,7 @@ func TestPlainNoEscapes(t *testing.T) {
 
 // Fancy draws the step, a live line with a spinner and a bar, and an ok mark per phase.
 func TestFancyGolden(t *testing.T) {
-	got := run(t, Options{Mode: Fancy, Width: 100, Env: env("TERM", "xterm", "LANG", "en_US.UTF-8")})
+	got := run(t, Options{Mode: Fancy, Width: 100, Env: env("TERM", "xterm")})
 	for _, want := range []string{
 		"\x1b[38;5;214m▸\x1b[0m crawling github.com/a/b\n",
 		"\x1b[38;5;214m⠋\x1b[0m",
@@ -100,19 +100,6 @@ func TestFancyGolden(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}
-	}
-}
-
-// Without UTF-8 the marks, the spinner and the bar are ASCII; COLORTERM gives 24-bit colour.
-func TestFancyASCIIAndTrueColor(t *testing.T) {
-	got := run(t, Options{Mode: Fancy, Width: 100, Env: env("TERM", "xterm", "COLORTERM", "truecolor")})
-	for _, want := range []string{"\x1b[38;2;255;158;27m>\x1b[0m crawling", "ok\x1b[0m", "#########-----------", "-\x1b[0m"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in %q", want, got)
-		}
-	}
-	if strings.ContainsAny(strings.ReplaceAll(got, "\x1b", ""), "✓▸⠋█░") {
-		t.Errorf("a Unicode mark without UTF-8: %q", got)
 	}
 }
 
@@ -194,10 +181,10 @@ func TestRendererLiveLine(t *testing.T) {
 	}
 }
 
-// Result marks a line ok, warn or fail in Fancy, with the ASCII fallback.
+// Result marks a line ok, warn or fail in Fancy.
 func TestResultMarks(t *testing.T) {
 	var b bytes.Buffer
-	r := New(&b, Options{Mode: Fancy, Env: env("TERM", "xterm", "LC_ALL", "C.UTF-8")})
+	r := New(&b, Options{Mode: Fancy, Env: env("TERM", "xterm")})
 	r.Result("ok", "a")
 	r.Result("warn", "b")
 	r.Result("failed", "c")

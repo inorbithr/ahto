@@ -48,8 +48,6 @@ type Renderer struct {
 	now   func() time.Time
 	tty   *os.File
 	line  string // the live line on screen, "" when none
-	utf   bool
-	true  bool // 24-bit colour
 }
 
 // New returns a Renderer on w (stderr when nil).
@@ -74,9 +72,6 @@ func New(w io.Writer, o Options) *Renderer {
 			r.mode = Fancy
 		}
 	}
-	r.utf = utf8Locale(o.Env)
-	c := o.Env("COLORTERM")
-	r.true = c == "truecolor" || c == "24bit"
 	return r
 }
 
@@ -169,46 +164,30 @@ func roleOf(status string) Role {
 	return Muted
 }
 
-// mark is the symbol of a status, with its ASCII fallback.
+// mark is the symbol of a status.
 func (r *Renderer) mark(status string) string {
-	u := r.utf
-	pick := func(a, b string) string {
-		if u {
-			return a
-		}
-		return b
-	}
 	switch status {
 	case "ok":
-		return pick("✓", "ok")
+		return "✓"
 	case "warn":
-		return pick("⚠", "warn")
+		return "⚠"
 	case "fail", "failed":
-		return pick("✗", "fail")
+		return "✗"
 	case "step":
-		return pick("▸", ">")
+		return "▸"
 	}
-	return pick("·", "-")
+	return "·"
 }
 
-var spinUTF = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // spinner is frame n of the one spinner.
-func (r *Renderer) spinner(n int) string {
-	if r.utf {
-		return spinUTF[n%len(spinUTF)]
-	}
-	return string("-\\|/"[n%4])
-}
+func (r *Renderer) spinner(n int) string { return spinFrames[n%len(spinFrames)] }
 
 // bar is a bar of cells for done of total.
 func (r *Renderer) bar(done, total int64, cells int) string {
-	full, empty := "#", "-"
-	if r.utf {
-		full, empty = "█", "░"
-	}
 	n := int(min(max(done, 0), total) * int64(cells) / total)
-	return strings.Repeat(full, n) + strings.Repeat(empty, cells-n)
+	return strings.Repeat("█", n) + strings.Repeat("░", cells-n)
 }
 
 // paint wraps text in a role's colour in Fancy mode.
@@ -216,19 +195,11 @@ func (r *Renderer) paint(role Role, text string) string {
 	if r.mode != Fancy || role == Text || text == "" {
 		return text
 	}
-	return "\x1b[" + r.sgr(role) + "m" + text + "\x1b[0m"
+	return fmt.Sprintf("\x1b[38;5;%dm%s\x1b[0m", palette[role], text)
 }
 
-// sgr is the colour of a role: the iohr "inorbit" theme, 24-bit when the terminal says it
-// can, else the nearest of 256.
-func (r *Renderer) sgr(role Role) string {
-	rgb := [...][3]int{Accent: {255, 158, 27}, OK: {52, 199, 89}, Warn: {255, 204, 0}, Fail: {255, 69, 58}, Muted: {142, 142, 147}}
-	c256 := [...]int{Accent: 214, OK: 41, Warn: 220, Fail: 203, Muted: 245}
-	if r.true {
-		return fmt.Sprintf("38;2;%d;%d;%d", rgb[role][0], rgb[role][1], rgb[role][2])
-	}
-	return fmt.Sprintf("38;5;%d", c256[role])
-}
+// palette is the iohr "inorbit" theme as ANSI-256 colours (RFC 0044, theme scope).
+var palette = [...]int{Accent: 214, OK: 41, Warn: 220, Fail: 203, Muted: 245}
 
 // size is the terminal's width, 100 when it has none.
 func (r *Renderer) size() int {

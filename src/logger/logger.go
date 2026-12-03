@@ -51,7 +51,7 @@ func New(o Options) (zerolog.Logger, error) {
 	switch o.Format {
 	case "", FormatJSON:
 	case FormatConsole:
-		out = zerolog.ConsoleWriter{Out: out, TimeFormat: time.RFC3339, NoColor: !isTerminal(out)}
+		out = zerolog.ConsoleWriter{Out: out, TimeFormat: time.RFC3339, NoColor: ui.For(out).Mode() != ui.Fancy}
 	default:
 		return zerolog.Nop(), fmt.Errorf("logger: unknown format %q", o.Format)
 	}
@@ -70,7 +70,3 @@ func Setup(o Options) error {
 	zerolog.DefaultContextLogger = &l
 	return nil
 }
-
-// isTerminal reports whether w is a terminal that should get colours: the one rule of
-// ui.Color (a terminal, NO_COLOR unset, TERM not dumb).
-func isTerminal(w io.Writer) bool { return ui.Color(w) }
