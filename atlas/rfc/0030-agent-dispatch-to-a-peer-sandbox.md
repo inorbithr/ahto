@@ -1010,6 +1010,19 @@ Not proven: an answer from a real model. The key was made up, so the run ended `
 shows the VM, relay and result path. Other networks (the office router path, the public
 internet) were not tried. The LAN route may not exist from another place.
 
+Tests that pin this (found on review, both existed before this section; run on 2026-12-03 with
+`go test -tags=duckdb_arrow ./src/agent -run 'TestDialPeerTLS|TestDispatchRefusals'`, ok):
+
+- Rogue certificate refused: `TestDialPeerTLS` in `src/agent/dispatch_tls_test.go` (from #368).
+  `dialPeer` with the right `ca_file` passes the handshake; a certificate from another CA, no
+  `ca_file`, and a wrong host name each fail with "failed to verify certificate: x509:".
+- The two refusal texts for a peer that takes no runs: `TestDispatchRefusals` in
+  `src/agent/dispatch_test.go`. `accept` off answers PERMISSION_DENIED "takes no dispatched
+  runs (agents.dispatch.accept)"; `accept` on with no provider answers FAILED_PRECONDITION "no
+  sandbox provider is configured on this peer (agents.dispatch.accept is on)" (case `no provider`,
+  code in `src/agent/dispatch.go`). The split was made earlier on 2026-12-03 (see the previous section),
+  so no code change was needed here.
+
 Cleanup: both gateways were killed and waited for, `ahto sandbox stop` ended the host and
 `/run/ahto-sandbox` was gone, no `ahto`, `firecracker` or `jailer` process remained, the scratch
 folder on the peer (image, Go cache, certificates) and the Mac's scratch files were deleted,
