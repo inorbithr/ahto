@@ -426,7 +426,13 @@ func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerPro
 	fail := func(format string, err error) (*workerProc, error) {
 		cancel()
 		slot()
-		return nil, grpcstatus.Errorf(codes.Internal, format, err)
+		// A deadline or cancel that came while the process was being made is the client's timeout,
+		// not a fault of ours (a 50ms timeout on a busy host ends before exec returns).
+		code := codes.Internal
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			code = grpcstatus.FromContextError(err).Code()
+		}
+		return nil, grpcstatus.Errorf(code, format, err)
 	}
 	set := s.settings
 	memory, c := workerCaps(set.Limits, timeout, runtimeCPUs())
