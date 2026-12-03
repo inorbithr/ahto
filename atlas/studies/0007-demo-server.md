@@ -1282,6 +1282,28 @@ ready pull request, then deploy.
 - **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
   secret, token, home path, private marker, unmasked email or IPv4 address.
 
+## Bundle timer (2026-12-03, not deployed)
+
+Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
+in the repository, not yet on the server, and it cannot run until the owner makes a bucket
+and a signing key.
+
+- `scripts/demo-server.sh` adds `ahto-bundle.service` and `ahto-bundle.timer` (nightly
+  04:30 UTC, the script decides whether a bundle is due). The unit runs as a new system user,
+  `ahto-publish`, not `ahto`. It reads the lake through the `ahto` group on `ReadOnlyPaths`
+  and writes only `/var/lib/ahto-publish` (state files, the key if made there).
+- Settings are in `/etc/ahto/publish.env`, 0640 root:ahto-publish, created by hand. The
+  repository holds no value. Without the file systemd skips the unit
+  (`ConditionPathExists`), so a server without a bucket stays green. Names:
+  `AHTO_PUBLISH_BUNDLES`, `AHTO_PUBLISH_S3_*`, `AHTO_PUBLISH_KEY_FILE`, and optionally
+  `AHTO_PUBLISH_MIN_INTERVAL` (168h) and `AHTO_PUBLISH_KEEP` (3).
+- To switch on, after a deploy: create the user and units by running `demo-server.sh`,
+  make the env file, `sudo -u ahto-publish ahto bundle key` for the public key, then start
+  the service once and read its log. Check that the lake files are group-readable by `ahto`.
+- The demo has one lake. `AHTO_PUBLISH_BUNDLES` names one lake directory per language, so
+  each must be its own lake (a `lake.locations` entry per organization, or a separate
+  crawl) before the timer has anything to publish.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
