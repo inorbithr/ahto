@@ -169,7 +169,7 @@ u8    key_type    1 ed25519, 2 P-256
     migration certificate.
   - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
   - `guardians`: a new guardian set, signed by the current quorum.
-  - `rekey`: a new CA key, signed by the guardian quorum.
+  - `rekey`: a new CA key, signed by the guardian quorum (designed, not built: see "A guardian-quorum CA rekey" below).
   - `person`: a person ID, optional name hash, the invite it came from.
   - `credential`: person, kind, key type, public key, transport role (device keys only),
     AAGUID (passkeys).
@@ -3057,3 +3057,227 @@ key; with it, the log grows by one and its checkpoint age is zero).
 
 Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
 draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
+
+## A guardian-quorum CA rekey (2026-12-03, issue 441)
+
+Status: design only. No Go code changes with this section.
+
+### Asked
+
+The log sets the network CA in the genesis entry only (`src/p2p/snapshot.go:688`,
+`src/p2p/members.go:389` for v1). No later kind replaces it. The kinds list above names a
+`rekey` kind and "Recovery" says compromise recovery re-signs what the old key made, but no
+such kind exists. If the CA key is lost or leaked, the network has no way forward.
+Decide between (A) a quorum entry that installs a new CA and (B) "recovery means a new
+network", and write the chosen design.
+
+### Found (read 2026-12-03, origin/main 6b0fdb35)
+
+- No CA replacement code exists. `KindGenesis` is the only kind that writes `state.ca`
+  (`snapshot.go:700`). The kind table stops at `KindAttestation` = 24 (`logv2.go:64`).
+  `atlas/specs/LogV2.carekey.cfg` already records the gap as the property
+  `CompromisedCAReplaced`, expected violated (`LogV2.tla`, last property).
+- The quorum machinery to extend is built. `KindGuardians` and `KindRehearsal` open a request
+  (`quorum.go:210`), `KindQuorumSign` carries one guardian signature (`quorum.go:272`), and
+  `complete` decides when k signed (`quorum.go:328`). The log checks every rule at apply, so
+  a replay decides alike. The admin RPCs (`SetGuardians`, `SignQuorumRequest`,
+  `identity/guardians.go:59`, `:138`) and `ahto p2p guardian sign` already move a request
+  from open to applied. Rehearsal and `RecoveryReady` (`quorum.go:118`) already prove the
+  guardians can sign.
+- The CA is used as a fixed pin in four places that a rekey must change:
+  the delegate check (`snapshot.go:730`), the checkpoint signer test
+  (`snapshot.go:1232`, `:1262`, `:1487`, all `bytes.Equal(e.Signer, l.ca)`),
+  `decodeState` (`checkpoint.go:316`, a state whose CA differs from the pin is dropped),
+  and the invite and join path, which pins the genesis CA and the genesis hash
+  (`cli/p2p_invite.go:133`, `:313`).
+- An unknown critical kind is refused by apply (`snapshot.go:678`, `errCritical`), and
+  `take` removes the entry (`snapshot.go:1262` region). The Raft FSM returns that error and
+  moves on (`authority/fsm.go:25`), so an old node stays at the entry before and cannot chain
+  anything after it. A log whose `KindMinReader` is above `ReaderVersion` makes a node
+  authorize nothing (`snapshot.go:603`, `blocked`). Wide keys already use this gate
+  (`snapshot.go:668`, `mldsaReader`).
+- v1 to v2 migration needs the old CA to sign a certificate (RFC 0014, "v1 to v2"). Option B
+  cannot carry people over with a lost or leaked CA key, because that key is what signs the
+  successor.
+
+### Recommendation: option A
+
+Rotate the CA by guardian quorum. Reasons:
+
+1. The guardian set exists to authorize exactly this event; the code to open, sign, expire
+   and complete a quorum request is built and tested (`quorum.go:210` to `:347`). A rekey is a
+   third quorum kind, not a new protocol.
+2. Option B throws away every person, credential, grant, workload and the fingerprint every
+   joined node pinned (`cli/p2p_invite.go:243`), and cannot use the v1 to v2 certificate
+   without the old key. For a lost key that is a re-enrolment of the whole network.
+3. The window in `LogV2.carekey.cfg` is a known, modelled gap, and the RFC already promises
+   the entry. Documenting B would reverse the RFC instead of finishing it.
+4. B stays available as the last resort when the guardians are lost too (a new genesis, as
+   `ahto p2p ca init` does today). This design adds no tooling for it beyond what exists.
+
+### Entry format
+
+New kind `KindRekey` = 25, critical, F0 = the new CA key in the tagged form `KeyV2` writes
+(`fieldCount` 1, plus the optional actor and note). The entry expires: `Expires` is after
+`Time` and at most `MaxQuorumAge` (7 days) after it, as for the other quorum kinds. It opens
+a quorum request; it changes no state by itself. One `Quorum` type serves it, with
+`Kind = KindRekey` and `Keys` holding the one tagged key (`K` is unused), so there is one
+struct, one open list (`maxOpen`), one expiry rule and one checkpoint encoding for all three
+kinds. The signed payload gets a third tag, `ahto-rkc`, with the layout of `Payload`
+(`quorum.go:131`): tag, version, request id (the hash of the opening entry), expiry, network
+length and name, then u8 key length and the new key. The tag differs from every other tag,
+so a signature of one request counts for no other.
+
+Signatures are `KindQuorumSign` entries, as today:
+
+- k guardians of the set in force sign the payload (Ed25519, as for a guardian change).
+- The new CA key signs the same payload (proof of possession, as a new guardian does for a
+  change at `quorum.go:328`). It is verified with `VerifyKey` over the SHA-256 of the payload,
+  since a CA key may be P-256 or ML-DSA-65.
+
+### Who signs the entries
+
+The apply check at `snapshot.go:671` lets the CA or a delegate author entries, plus the
+genesis and the epoch kind. If the CA is lost, delegates may remain; if it is leaked, an
+attacker may hold it. Neither case must decide the outcome, so the quorum decides. The two
+exceptions to that line, both for a rekey request only:
+
+- A `KindRekey` entry is authored by an admin or by a guardian of the set in force.
+- A `KindQuorumSign` entry on a rekey request is authored by an admin, by the guardian whose
+  key it carries, or by the new CA key whose proof it carries.
+
+Both checks read state (`s.guardians`, the open request), so a replay decides alike. This
+lets a network recover when the CA and every delegate are gone and only the guardians act.
+A leaked CA key can still open requests, but it cannot complete one: completion needs k
+guardian signatures, which the leaked key cannot make. The existing per-epoch guardian lock
+and rule that a guardian rebuilds the digest itself (RFC 0014, "Recovery") apply unchanged.
+
+### How apply decides, so a mixed-version group cannot fork
+
+Rule: the entry kind is gated by reader version, as the wide keys are.
+
+1. `ReaderVersion` becomes 4 and `rekeyReader = 4` joins `mldsaReader` (`logv2.go:85`,
+   `:99`). `apply` refuses `KindRekey` unless `s.minReader >= rekeyReader`, with the same
+   error shape as `snapshot.go:668`. `VerifyVersion` is bumped (`logv2.go:93`), so a verified
+   marker from before is ignored once.
+2. Before the first rekey, an admin writes `KindMinReader` 4 (`snapshot.go:834`). An old node
+   applies that entry (a known kind), becomes `blocked` (`snapshot.go:603`) and authorizes
+   nothing from then on. It then meets `KindRekey` as an unknown critical kind, refuses it
+   (`snapshot.go:678`) and stays at the previous head. It never applies a different CA, so it
+   cannot authorize under one, and it never diverges: it is stopped, not forked. Raft keeps
+   committing, because the FSM returns the error and continues (`authority/fsm.go:25`).
+3. A node on the new code decides every rekey from log content alone: the entry's time, the
+   request, the signers and `minReader`. No wall clock, no config, no peer state enters
+   apply, so every new voter reaches the same state at the same index.
+4. The rollout order is therefore: upgrade every voter and node, then write `KindMinReader`
+   4, then rekey when needed. Writing `KindMinReader` 4 is the explicit moment old nodes
+   stop; the admin tool (`ahto p2p ca rekey`) refuses to open a request while any peer in
+   the snapshot reports a reader below 4, using the version the nodes already exchange.
+
+### What a completed rekey does
+
+The k-th guardian signature, once the new key has signed too, applies it at the index `r` of
+that `KindQuorumSign` entry:
+
+- `s.ca` becomes the new key. The state also keeps the genesis CA as `s.genesisCA`, because
+  the pin a node was configured with is the genesis key (`checkpoint.go:316`,
+  `cli/p2p_invite.go:313`) and the fingerprint is the genesis hash, so neither changes and no
+  joined node is re-pinned. `decodeState` compares the pin to `genesisCA`, and the checkpoint
+  signer tests (`snapshot.go:1232`, `:1262`, `:1487`) compare with `s.ca`, not `l.ca`.
+  `LogV2.ca` stays the pin from config.
+- The old CA stops being an admin from entry `r + 1` on: `setAdmin(oldCA, r, false)`. The
+  new CA becomes an admin the same way (`snapshot.go:562`).
+- Every delegation ends at `r`. A leaked CA may have delegated keys the network does not
+  know about, so none is trusted. The new CA re-delegates the honest ones
+  (`ahto p2p ca rekey --redelegate` lists the keys that were admins and writes the delegate
+  entries once the new CA key is in hand).
+- Every open quorum request is voided, as a guardian change does (`quorum.go:318`), and the
+  last rehearsal is kept (the guardians did not change).
+- Every session made before `r` is ended, as "Recovery" says compromise recovery must. The
+  snapshot carries the rekey index and a session older than it fails the session check.
+- `s.certStale` is not set: the guardians, and so the epoch certificate, are unchanged.
+
+### Entries signed by the old CA after the rotation index
+
+Refused. `adminAt(oldCA, i)` is false for every `i > r` (`snapshot.go:551`), so `apply`
+fails at `snapshot.go:671` with "the signer is not the CA or a key it delegated". This
+holds on a live append and on a replay alike, so a node that was offline during the rekey
+gets the same answer. The fork classification already reads each branch's own admin timeline
+(`append`, `snapshot.go:1206` region, and #453), so an old-CA entry competing for an index
+after `r` is `ErrBadEntry`, not `ErrFork`: its signer was not an admin at that index. An old
+branch that kept the old CA before `r` is still a fork at those indices, as today.
+
+Entries the old CA signed at or before `r` stay valid. The log cannot tell which of them a
+leaked key made. The guardians can name the start of the compromise in the note of the
+rekey request (free text, 200 bytes, `MaxNote`), and `ahto p2p ca rekey` prints every entry
+after the note's time that the old CA or a delegate signed, so the new CA revokes or
+accepts each by hand. Automatic retroactive removal is not part of this design: it would
+let a replay change the meaning of entries already applied.
+
+### TLA+ property in LogV2.tla
+
+Add to `LogV2.tla` (RFC 0036, "the v2 log"):
+
+- An entry kind `rekey` in `Entries`, with the new key as `subj`. A variable `ca[n]` per node
+  holds the CA in force (start `CA`). `Rekey(n, newCA)` fires only when a guardian quorum
+  exists: a boolean `quorum` set by an action that stands for the completed request, with
+  `GuardianQuorum.tla` still the model of the quorum protocol itself. It flips the old CA's
+  admin status at the entry index and ends every delegation (`fl` for each delegate).
+  `Compromise` can set a flag `leaked` on the key in force.
+- `OldCAFenced`: for every node and every index `i` after a rekey at index `r`, no entry in
+  the log is signed by a key that was the CA before `r` (and is not the CA now), and no entry
+  is signed by a delegate delegated before `r`.
+- `RekeyNeedsQuorum`: a rekey entry in a log implies the quorum flag was set before it.
+- `RekeyConverges`: two nodes whose logs share a prefix that includes a rekey hold the same
+  `ca` after applying the same next entries (the determinism the mixed-version rule relies
+  on).
+- `CompromisedCAReplaced` changes meaning and moves to a passing config. In
+  `LogV2.carekey.cfg`: a leaked CA with a guardian quorum is replaced, and the property
+  `leaked => ca # CA \/ no quorum yet`. Keep a second cfg, `LogV2.rekeyearly.cfg`, with the
+  fence removed (apply does not clear the old CA's admin flips), expecting `OldCAFenced`
+  violated, so the property is shown to bite.
+- `ClassifiedByIndex` and `ForkAlwaysIncident` stay as they are; the rekey adds no new
+  classification, only a new flip.
+
+### Tests that must fail before the fix
+
+All in `src/p2p` unless named. Each runs against the unchanged code and fails, because the
+kind does not exist (an unknown critical kind) or the CA stays fixed.
+
+1. `TestRekeyQuorum`: open a rekey, k guardians sign and the new key signs; the snapshot's
+   CA is the new key. Before: the open entry is `errCritical`.
+2. `TestRekeyNeedsAll`: k minus one guardian signatures, or no proof from the new key, or a
+   non-guardian signer: refused, state unchanged.
+3. `TestRekeyFencesOldCA`: an entry signed by the old CA at index `r + 1`, and one signed by
+   a prior delegate, are refused on append and on a full replay with the same error, and the
+   same log loaded from a signed checkpoint gives the same state.
+4. `TestRekeyGuardianAuthored`: with no admin key left, a guardian can open and sign a
+   rekey; a stranger cannot.
+5. `TestRekeyReaderGate`: apply refuses `KindRekey` while `minReader` is below 4; after
+   `KindMinReader` 4 it is accepted. A model of an old reader (the table with kind 25
+   removed) refuses it and keeps its head: no fork, and `blocked` is true.
+6. `TestRekeyCheckpointAndPin`: a state checkpoint and a signed checkpoint taken after a
+   rekey restore on a node whose config pins the genesis CA; the CA-signed checkpoint is
+   signed by the new key and the old key's is not trusted (`decodeState`,
+   `startSigned`, `snapshot.go:1487`).
+7. `TestRekeyForkClass`: an old-CA entry at an index after `r` is `ErrBadEntry`, at an index
+   before it `ErrFork`.
+8. `TestRekeyVoidsSessions` in `src/identity`: a session made before `r` fails after it.
+9. `TestRekeyCLI` in `cli`: `ahto p2p ca rekey` opens the request, `guardian sign` completes
+   it, `ca checkpoint` then works with the new key.
+10. TLA+: `LogV2.carekey.cfg` passes with the new action; `LogV2.rekeyearly.cfg` fails with
+    `OldCAFenced` violated.
+
+Also verified before the section was written: the open pull requests #453 (`snapshot.go`,
+`members.go`: fork classification by admin timeline) and #456 (`quorum.go`, `logv2.go`:
+`CheckNewGuardians`, `VerifyVersion` 2) touch the files this change touches. The build
+should start after both merge. It then takes `VerifyVersion` 3 and builds on the
+`CheckNewGuardians` split in `openQuorum`.
+
+### Not covered
+
+- Guardian set compromise at the same time as the CA: that is a guardian change
+  (`KindGuardians`), which needs k honest guardians. With fewer, the path is a new network
+  (option B), as today.
+- Retroactive removal of entries the leaked key made before the rekey (see above).
+- A `--from` index that would start distrust earlier than `r`.
