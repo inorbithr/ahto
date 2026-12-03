@@ -16,14 +16,13 @@ FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da0
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # build-essential is the C toolchain cgo needs (DuckDB, the race detector); zstd and unzip
-# unpack tool archives; gnupg, gpgv and python3 are what scripts/apt-probe-test.sh signs and
-# serves with. The base image is pinned by digest; the packages follow its release.
+# unpack tool archives. The base image is pinned by digest; the packages follow its release.
 # A GitHub container job checks out the repository as another user than root, so git
 # trusts every directory here (Go stamps the VCS state, gitleaks reads the history).
 # hadolint ignore=DL3008
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		build-essential ca-certificates curl git gnupg gpgv python3 unzip zstd \
+		build-essential ca-certificates curl git unzip zstd \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& git config --system --add safe.directory '*'
 
