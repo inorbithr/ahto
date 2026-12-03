@@ -96,3 +96,54 @@ trait impl methods.
 
 - An `impl Trait for X` where X or the trait is crate-private in another file is still
 exported. Resolving that needs the cross-file symbol table.
+
+## Follow-up: Rust exported across files (2026-12-03, issue #614)
+
+### Asked
+
+Close the two "Not covered" gaps above that need more than one file: an out-of-line
+`mod x;` in a private module, and a `pub use` in another file. Also, a review of #604
+found `rustReexport` too loose: it matched only the last segment of the use path.
+
+### Found
+
+- A parse result has no path (parse is per content-addressed blob), so the parser cannot
+  know which module a file is. The cross-file join already lives in SQL, at query time:
+  `rx` in `rustExportsSQL` resolves a `use` path to a module key (`modKey`, `srcRoot`,
+  `modAt`) and joins on the `imports` table. This change reuses it. No second join.
+- `rx` read `imports` without knowing whether a use was `pub`, and `mod x;` was not
+  recorded at all.
+- `rustReexport` took `other::imp::Foo` as a re-export of an inline `mod imp`.
+
+### Decided
+
+- The parser records the two missing facts in an optional `imports.kind` column (the
+  `name_line` pattern: older rows read NULL). `pub_use` is a plain `pub use`. `mod` and
+  `pub_mod` are an out-of-line `mod x;` at the top of a file (path `self::x`), private
+  or plain `pub`. No new table, no new symbol rows. `TreeSitterVersion` goes to 7, so
+  tree-sitter blobs parse again.
+- `rustReexport` matches the full inline module path (after `self::` and `crate::`).
+- `exported_api` applies the cross-file rule in SQL. A file is hidden when a private
+  `mod x;` declares it, or a hidden module declares it (recursive, so `pub mod` below a
+  private one is hidden). An item of a hidden file is exported only when a `pub use`
+  (from a file that is not hidden) names its module and its name, or globs the module.
+  Members follow their type. The use path is read with the helper `rustUseMod`, now
+  shared with `rx` (it was inline there).
+- `overFiles` also exposes the unfiltered tree as `t`, because the module tree needs
+  files outside the `path` param. `imports` readers that do not want the mod rows
+  (`top_imports`, `import_users`, `rx`, the callers join) filter on `importRow`.
+
+### Built
+
+`imports.kind`, `rustModDecl`, `rustUseMod`, `rustReexportsSQL`, `exportedSQL`, and the
+`t` table in `overFiles`. Tests: the parser (kinds, full-path match) and
+`TestExportedAPIAcrossRustFiles` (private mod, nested pub mod, pub use of one item, glob,
+and a use whose last segment matches an unrelated item). They fail before the change.
+
+### Still not covered
+
+- `impl Trait for X` where X is a crate-private type in another file.
+- `#[path = "..."]` mods, and `mod x;` inside an inline module.
+- A `pub use` of an inline private module from another file, and re-export chains
+  through a hidden file.
+- `src/query` search ranking still reads the parser's `exported` alone.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -289,9 +290,10 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			// A field counts only when a container is asked for: then it is a member of T.
-			return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
+			return rustReexportsSQL + `
+SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE s.exported AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+WHERE ` + exportedSQL() + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
   AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
 ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
 		})),
@@ -335,7 +337,7 @@ GROUP BY s.body_hash HAVING count(*) > 1 ORDER BY copies * lines DESC, s.body_ha
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT import, stdlib, files FROM (
   SELECT i.path AS import, NOT contains(split_part(i.path, '/', 1), '.') AS stdlib, count(DISTINCT f.path) AS files
-  FROM f JOIN imports i ON i.blob_oid = f.oid GROUP BY 1, 2)
+  FROM f JOIN imports i ON i.blob_oid = f.oid AND ` + importRow + ` GROUP BY 1, 2)
 WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` + limit(c), []any{c.Args["scope"], c.Args["scope"]}
 		})),
 		s.lake(function.Builtin{
@@ -348,7 +350,7 @@ WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` +
 				{Name: "alias", Type: function.Text, Description: "the name the file imports it under; empty when none"}, {Name: "line", Type: function.Int, Description: "the line of the import"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT f.path, i.path AS import, i.alias, i.start_line::BIGINT AS line FROM f JOIN imports i ON i.blob_oid = f.oid
-WHERE i.path = ? OR starts_with(i.path, ? || '/') ORDER BY f.path, line LIMIT ` + limit(c), []any{c.Args["import"], c.Args["import"]}
+WHERE ` + importRow + ` AND (i.path = ? OR starts_with(i.path, ? || '/')) ORDER BY f.path, line LIMIT ` + limit(c), []any{c.Args["import"], c.Args["import"]}
 		})),
 		s.lake(function.Builtin{
 			Name: "submodules", Title: "Submodules", Category: function.CategoryDependencies, Pure: true,
@@ -471,7 +473,9 @@ func overStats(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 }
 
 // overFiles is a query over the files of the tree (path, kind, mode, oid) under the path
-// param, as the table f.
+// param, as the table f. The whole tree is also there as t, for a query that reads the
+// files around the path (the module tree of a Rust crate). A query that starts with
+// WITH RECURSIVE adds its own CTEs after them.
 func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
 		n, err := r.FindQuery(ctx, c, "", "")
@@ -479,10 +483,14 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 			return query.Named{}, err
 		}
 		p := call.Args["path"]
-		n.SQL = `SELECT * FROM (` + n.SQL + `) WHERE ? = '' OR path = ? OR starts_with(path, ? || '/')`
-		n.Args = append(n.Args, p, p, p)
 		sql, args := sel(call)
-		return with("f", n, sql, args), nil
+		head, tail := "WITH ", "\n"+sql
+		if after, ok := strings.CutPrefix(sql, "WITH RECURSIVE "); ok {
+			head, tail = "WITH RECURSIVE ", ",\n"+after
+		}
+		n.SQL = head + "t AS (" + n.SQL + "), f AS (SELECT * FROM t WHERE ? = '' OR path = ? OR starts_with(path, ? || '/'))" + tail
+		n.Args = append(append(n.Args, p, p, p), args...)
+		return n, nil
 	}
 }
 

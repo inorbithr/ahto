@@ -608,6 +608,26 @@ use internal::Plain;
 		"Foo": true, "x": true, "go": true, "A": true, "B": true, "Unlisted": false, "Crate": false,
 		"from_glob": true, "private_in_glob": false, "OnlyCrate": false, "Plain": false,
 	})
+	// A pub use matches the whole path of the module: other::imp::Foo is not this imp.
+	check("Rust", `mod imp { pub struct Foo; pub struct Bar; }
+pub use crate::other::imp::Foo;
+pub use self::imp::Bar;
+`, map[string]bool{"Foo": false, "Bar": true})
+	// An out-of-line mod x; is recorded for the cross-file join, and a pub use too.
+	r := Parse("Rust", []byte("mod hidden;\npub mod api;\npub use hidden::Kept;\nuse hidden::Priv;\nfn f() { }\n"), Options{Tables: true})
+	kinds := map[string]string{}
+	for _, i := range r.Imports {
+		k := ""
+		if i.Kind != nil {
+			k = *i.Kind
+		}
+		kinds[i.Path] = k
+	}
+	for path, want := range map[string]string{"self::hidden": "mod", "self::api": "pub_mod", "hidden::Kept": "pub_use", "hidden::Priv": ""} {
+		if got, ok := kinds[path]; !ok || got != want {
+			t.Errorf("import %s kind %q (found %v), want %q in %v", path, got, ok, want, kinds)
+		}
+	}
 	// Cairo shares the visitor and the visibility syntax.
 	check("Cairo", `mod hidden_mod {
     pub fn in_hidden() {}

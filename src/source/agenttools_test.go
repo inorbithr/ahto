@@ -729,6 +729,59 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 	}
 }
 
+// TestExportedAPIAcrossRustFiles: a Rust item is exported only when plain pub on the whole
+// path from the crate root. An out-of-line mod x; that is private (or sits in one) hides
+// the file; a pub use in another file brings an item back, matched on the module path and
+// the item name (issue 614).
+func TestExportedAPIAcrossRustFiles(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":         "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\n",
+		"c/src/hidden.rs":      "pub fn leak() {}\npub mod deep;\n",
+		"c/src/hidden/deep.rs": "pub fn deeper() {}\n",
+		"c/src/api.rs":         "pub fn open() {}\nfn private() {}\n",
+		"c/src/imp.rs":         "pub struct Kept;\nimpl Kept { pub fn go(&self) {} }\npub struct Other;\npub struct Stray;\n",
+		"c/src/glob.rs":        "pub fn from_glob() {}\n",
+		"c/src/other/mod.rs":   "pub mod imp;\n",
+		"c/src/other/imp.rs":   "pub struct Stray;\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"c/src/hidden.rs", "leak", false},
+		{"c/src/hidden/deep.rs", "deeper", false},
+		{"c/src/api.rs", "open", true},
+		{"c/src/api.rs", "private", false},
+		{"c/src/imp.rs", "Kept", true},
+		{"c/src/imp.rs", "go", true},
+		{"c/src/imp.rs", "Other", false},
+		{"c/src/glob.rs", "from_glob", true},
+		// pub use other::imp::Stray names c/src/other/imp.rs, not c/src/imp.rs.
+		{"c/src/imp.rs", "Stray", false},
+		{"c/src/other/imp.rs", "Stray", true},
+	} {
+		if got := has(rows, map[string]string{"path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
 // TestAnswerVersionMovesWithTheLake: a built-in's cached answer is keyed on the lake
 // snapshot. An explain_symbol answered before the parse (no definition) must not be the
 // answer after it at the same commit, so the parse must change every lake built-in's
