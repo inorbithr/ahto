@@ -568,6 +568,24 @@ re-run skips present objects; no secret in output; sign/verify tamper, wrong key
 separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
 credentials, #534 demo timer, #535 download side.
 
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`.
+It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
+`ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
+release. Repository secrets it expects (the owner creates them, none exist yet):
+`AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_BUCKET`, `AHTO_PUBLISH_S3_ACCESS_KEY_ID`,
+`AHTO_PUBLISH_S3_SECRET_ACCESS_KEY`, and `AHTO_PUBLISH_KEY` (the publisher key file's
+contents; the job writes it to a 0600 temp file as `AHTO_PUBLISH_KEY_FILE` and deletes it).
+`AHTO_PUBLISH_S3_REGION` stays at its default. With any secret absent the step logs the
+missing names and skips. Checked with actionlint and zizmor (no findings). Not proven live.
+
+2026-12-03, release job review fixes (#544): the release bundle publishes under `--prefix
+ahto` (the per-repository layout, `ahto/latest.json`), so it never shares a pointer with the
+demo timer (#546, `languages/<name>`). The binary is picked by name (`ahto-linux-amd64`) from
+a pattern download, not by matrix index. A gate step checks the secrets and, when any is
+missing, writes `::warning::` and a step-summary line naming them (never values); the crawl
+step gets no secrets, and only the publish step has them. Skip path run in an empty env:
+output in the PR. Not proven live.
+
 2026-12-03, renderer (PR #530, closes #525): `src/ui` is the one renderer: the colour rule
 (`Colors`: terminal, NO_COLOR unset, TERM not dumb), `Renderer` with one live line (spinner,
 step, bar), ok/warn/fail marks, ANSI-256 theme colours, Plain and JSON modes, and the v1
@@ -576,3 +594,6 @@ progress event with a `Tracker`. `--progress=auto|plain|json` (env `AHTO_PROGRES
 its colour from the renderer's mode, so plain and json never colour log lines. Theme kept to
 the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui` and
 `src/logger` tests and the cli crawl view tests; not run in other terminal emulators or on Windows. Not folded (follow-ups): `cli/bench.go` `confirmRun`, `cli/setup.go` (#526).
+
+
+2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).

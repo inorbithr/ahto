@@ -147,6 +147,9 @@ ahto p2p guardian sign <request id>          # sign an open request with this no
 ahto p2p guardian cancel <request id>        # cancel an open request
 ```
 
+`ahto p2p guardian list -o json` includes `payload` for each open request: the request bytes in
+base64. These are the bytes `ahto p2p guardian sign` signs, so a guardian on another device can check them.
+
 A key is 64 hex digits of an Ed25519 key or a peer ID. A request stays open for 7 days. A
 guardian who cannot reach a gateway can give `sign --payload <hex> --print` and send the
 signature on.

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"golang.org/x/term"
 )
 
 // Mode is how a Renderer writes.
@@ -62,8 +64,8 @@ func Terminal(w io.Writer) *os.File {
 	if !ok {
 		return nil
 	}
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+	// A character device is not enough: /dev/null is one and nobody answers there.
+	if !term.IsTerminal(int(f.Fd())) { //nolint:gosec // a file descriptor fits an int
 		return nil
 	}
 	return f

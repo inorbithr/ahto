@@ -91,6 +91,10 @@ test("the lease line", () => {
   const past = leaseText({ lease_state: "LEASE_STATE_SERVING_LAST_VERIFIED", serve_last_verified_until: "2026-11-30T09:00:00Z" }, now);
   assert.match(past?.text ?? "", /last verified list\.$/);
   assert.equal(leaseText({ lease_state: "LEASE_STATE_OFF", serve_last_verified_until: null }, now)?.tone, "bad");
+  const nv = leaseText({ lease_state: "LEASE_STATE_NOT_VOTER", serve_last_verified_until: null }, now);
+  assert.equal(nv?.tone, "warn");
+  assert.match(nv?.text ?? "", /not one of the authority's voters/);
+  assert.doesNotMatch(nv?.text ?? "", /econnect/);
 });
 
 test("client names", () => {
