@@ -105,16 +105,29 @@ func (g *Gateway) mqttHandler() http.Handler {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(g.ctx, cancel)()
-		conn := visitConn{Conn: websocket.NetConn(ctx, c, websocket.MessageBinary), client: clientKeyOf(r.Context())}
+		conn := visitConn{Conn: websocket.NetConn(ctx, c, websocket.MessageBinary), client: clientKeyOf(r.Context()), caller: upgradeCaller(r.Context())}
 		_ = srv.EstablishConnection("ws", conn)
 	})
 }
 
-// visitConn is an MQTT client's connection with the client the guard saw, so its calls
-// are limited as that client's.
+// visitConn is an MQTT client's connection with the client and the caller the guard saw on
+// the upgrade request, so its calls are limited and authorized as that client's.
 type visitConn struct {
 	net.Conn
 	client string
+	caller *Caller
+}
+
+// upgradeCaller is the Caller of the upgrade request, kept for the life of the connection.
+// It has no response writer: the upgrade's is hijacked.
+func upgradeCaller(ctx context.Context) *Caller {
+	c := CallerOf(ctx)
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.w = nil
+	return &cp
 }
 
 func clientKeyOf(ctx context.Context) string {
@@ -137,7 +150,7 @@ func (h *mqttHook) Provides(b byte) bool {
 }
 
 // OnConnectAuthenticate lets every client the guard let through in: each call is
-// authorized on its own, with no Caller (Gateway.Call).
+// authorized on its own, as the caller of the upgrade request (Gateway.Call).
 func (h *mqttHook) OnConnectAuthenticate(*mqtt.Client, packets.Packet) bool { return true }
 
 // OnACLCheck lets a client read every topic and write only requests.
@@ -156,13 +169,18 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 		return pk, nil
 	}
 	b := &h.g.broker
-	var client string
-	if vc, ok := cl.Net.Conn.(visitConn); ok {
-		client = vc.client
+	// A connection without the caller of its upgrade request would run its calls with no
+	// caller, which the write gate lets pass, so such a publish is dropped. Every
+	// connection the handler accepts is a visitConn with a caller (the guard sets it).
+	vc, ok := cl.Net.Conn.(visitConn)
+	if !ok || vc.caller == nil {
+		return pk, packets.ErrRejectPacket
 	}
+	client := vc.client
+	ctx := WithCaller(h.g.ctx, vc.caller)
 	call := mqttCall{
 		g:           h.g,
-		ctx:         h.g.ctx,
+		ctx:         ctx,
 		client:      client,
 		key:         userProperty(pk, HeaderIdempotencyKey),
 		name:        strings.TrimPrefix(pk.TopicName, MQTTTopic),
@@ -196,7 +214,7 @@ func userProperty(pk packets.Packet, key string) string {
 // mqttCall is one request.
 type mqttCall struct {
 	g           *Gateway
-	ctx         context.Context // the gateway's; run adds the visit of the call
+	ctx         context.Context // the gateway's with the caller of the upgrade request; run adds the visit of the call
 	client      string          // the client key of the connection
 	key         string          // the Idempotency-Key user property, if any
 	name        string
