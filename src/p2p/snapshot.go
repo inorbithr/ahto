@@ -746,6 +746,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		var p principal
 		id := s.keys.of(f0)
 		if len(e.F[2]) == 0 { // a workload is its own principal
+			// It would rebind a peer that is live already, as a workload or as a person's
+			// device, so a log at admitReader refuses it: a revoked peer can be admitted
+			// again (#571). Older logs hold such admits and replay as they were written.
+			if b, ok := s.peers.get(peer.ID(id)); ok && s.minReader >= admitReader && b.usable(s.of(b).live, s.auth) {
+				return errors.New("the peer is live already, as a workload or as a person's device")
+			}
 			p = principal{adm: h, live: true, exp: e.Expires, gen: s.newGen(), who: id}
 			s.put(p)
 		} else {

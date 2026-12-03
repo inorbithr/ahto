@@ -485,6 +485,10 @@ pub struct GetPostureResponse {
     /// not graded: a call that is often a flaw is not a flaw found.
     #[prost(message, optional, tag="17")]
     pub code: ::core::option::Option<CodeScan>,
+    /// What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+    /// because a record says they are not affected or accepted, with its evidence.
+    #[prost(message, optional, tag="18")]
+    pub vex: ::core::option::Option<VexSummary>,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -731,6 +735,64 @@ pub struct Finding {
     /// its name and file, never its value. The secret itself is never stored or sent.
     #[prost(string, tag="21")]
     pub fingerprint: ::prost::alloc::string::String,
+    /// The record in the repository's .ahto/security.vex.yaml that says this advisory does
+    /// not apply or is accepted. The finding is listed either way; one with a record that
+    /// has not lapsed is not graded. Not set when there is no record.
+    #[prost(message, optional, tag="22")]
+    pub vex: ::core::option::Option<Vex>,
+}
+/// Vex is a justified determination a repository committed about an advisory
+/// (.ahto/security.vex.yaml): it is shown with its evidence and never hides the finding.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Vex {
+    /// not_affected (the advisory does not apply, with a CISA VEX justification code) or
+    /// accepted (the maintainer lives with it).
+    #[prost(string, tag="1")]
+    pub status: ::prost::alloc::string::String,
+    /// For not_affected one of component_not_present, vulnerable_code_not_present,
+    /// vulnerable_code_not_in_execute_path, vulnerable_code_cannot_be_controlled_by_adversary
+    /// or inline_mitigations_already_exist; for accepted, the reason in words.
+    #[prost(string, tag="2")]
+    pub justification: ::prost::alloc::string::String,
+    /// What shows it, in words.
+    #[prost(string, tag="3")]
+    pub evidence: ::prost::alloc::string::String,
+    /// Who made the determination.
+    #[prost(string, tag="4")]
+    pub author: ::prost::alloc::string::String,
+    /// When, as YYYY-MM-DD.
+    #[prost(string, tag="5")]
+    pub date: ::prost::alloc::string::String,
+    /// The file and line of the record.
+    #[prost(string, tag="6")]
+    pub source: ::prost::alloc::string::String,
+    /// An accepted record lapses once a fix is known: the finding is graded again. A
+    /// not_affected record does not lapse.
+    #[prost(bool, tag="7")]
+    pub lapsed: bool,
+}
+/// VexSummary is what the repository's VEX file did to the grade.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct VexSummary {
+    /// The file read; empty when the repository has none.
+    #[prost(string, tag="1")]
+    pub source: ::prost::alloc::string::String,
+    /// Findings with a not_affected record, listed and not graded.
+    #[prost(int64, tag="2")]
+    pub not_affected: i64,
+    /// Findings with an accepted record, listed and not graded.
+    #[prost(int64, tag="3")]
+    pub accepted: i64,
+    /// Findings with an accepted record that lapsed because a fix is known: graded again.
+    #[prost(int64, tag="4")]
+    pub lapsed: i64,
+    /// Why the file was refused, with the file and line of each fault. When set, none of its
+    /// records apply.
+    #[prost(string, tag="5")]
+    pub error: ::prost::alloc::string::String,
+    /// Records that match no finding at this commit, by file and line.
+    #[prost(string, repeated, tag="6")]
+    pub warnings: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ListFindingsResponse is one page of findings with counts for the whole result.
 #[derive(Clone, PartialEq, ::prost::Message)]

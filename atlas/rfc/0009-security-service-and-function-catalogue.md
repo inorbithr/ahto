@@ -787,3 +787,39 @@ it), the two source guards removed, both built-ins flagged `OptionalRepository`.
 takes): `repository` answers one row, `repositories` answers two with the `repository`
 column, neither answers all, and a commit sent to `repo_summary` or `shared_authors` is
 still refused `takes no commit`. It failed before the change on the `repository` call.
+
+## Addition (2026-12-03): VEX records in the repository (issue 572)
+
+Asked: a way for a repository to say, with evidence, that a finding does not apply, so the
+grade tells the truth without hiding the finding.
+
+Found: no suppress, waiver or VEX concept existed. The grade (`query.Analysis.Grade`) counted
+every finding except `KindDangerous`. A precedent for a file committed in the repository and
+read at the commit asked about exists in `.ahto/deps.yaml` (`Repo.FilesMatching`), reused here.
+Format reference: the CISA VEX status and justification vocabulary.
+
+Decided: `.ahto/security.vex.yaml`, a `records:` list; each record has advisory, status
+(`not_affected` or `accepted`), justification, evidence, author, date and an optional package.
+A record matches by advisory id, CVE, alias or folded id, case-insensitively. A valid record
+takes the finding out of the worst-severity roll-up at the same point as `KindDangerous`; the
+finding stays listed and counted. An invalid file is refused whole with `file:line` per fault
+(a half-applied waiver file is worse than none). An unmatched record is a warning. Fix policy:
+`accepted` lapses once a fix is known and the finding is graded again; `not_affected` does not
+lapse, since reachability does not change with a fix.
+
+Built: `src/query/vex.go` (parse, validate, apply), `Finding.VEX`, `Analysis.VEX`, the new
+reason text in `Grade`; proto `Finding.vex` and `GetPostureResponse.vex` (regenerated with
+`mise run proto`), `findingMsg` and `GetPosture` in `src/source/posture.go`, the `vex` row and
+finding marker in `ahto security posture` and `findings`. MCP follows from the proto. The
+repository's own `.ahto/security.vex.yaml` records GHSA-mqr9-hjr8-2m9w as not affected, with
+the lines of `src/p2p/dht.go` that show it. Tests: `src/query/vex_test.go` and
+`TestSecurityVEX` in `src/source/vex_test.go`; the first fails to compile on main.
+
+Review round (2026-12-03): the file is capped at 1 MiB (`MaxVEXBytes`) and 10,000 records
+(`MaxVEXRecords`), both refused whole with the limit named; `.ahto/security.vex.yaml` and
+`.ahto/security.vex.yml` both present is refused naming both, since choosing one silently could
+apply the wrong waivers. A test now proves matching is whole-id (a record for `GHSA-x` does not
+match `GHSA-xyz`, `CVE-9` not `CVE-90`). `max_severity` and the package worst severity still
+count VEX-excluded findings: only the grade leaves them out. The node-based parse is kept
+(instead of `yaml.Load` with known fields) because `file:line` for every fault and unknown-key
+detection need the `yaml.Node` lines, and decode errors carry no file name.

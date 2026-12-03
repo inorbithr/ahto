@@ -160,19 +160,19 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		c2.container, c2.class, c2.iface = t.text(name), true, false
 		return c2, true
 	case "trait_item":
-		idx := t.sym("interface", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("interface", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), true), true
 	case "struct_item", "union_item":
-		idx := t.sym("struct", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("struct", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), false), true
 	case "enum_item":
-		idx := t.sym("type", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("type", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return enter(c, idx, false), true
 	case "type_item":
 		if c.fn >= 0 {
 			return c, true
 		}
-		idx := t.sym("type", n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("type"))
+		idx := t.sym("type", n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("type"))
 		return enter(c, idx, false), true
 	case "const_item", "static_item":
 		if c.fn >= 0 {
@@ -182,11 +182,11 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if n.kind == "static_item" {
 			kind = "variable"
 		}
-		idx := t.sym(kind, n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("value"))
+		idx := t.sym(kind, n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("value"))
 		return enter(c, idx, false), true
 	case "field_declaration":
 		if c.class {
-			t.sym("field", n.f("name"), n, c.container, n.kid("visibility_modifier") != nil, nil, nil, n.f("type"))
+			t.sym("field", n.f("name"), n, c.container, t.rustPub(n), nil, nil, n.f("type"))
 		}
 		return c, true
 	case "use_declaration":
@@ -250,7 +250,7 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	case c.class || c.iface:
 		kind = "method"
 	}
-	exported := n.kid("visibility_modifier") != nil || c.iface
+	exported := t.rustPub(n) || c.iface
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
 	return inFn(c, idx)
 }
@@ -1111,6 +1111,14 @@ func javaVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 }
 
 // ---- PHP ----
+
+// rustPub says whether a Rust, Cairo, Sway or Noir item is public outside its crate: its
+// visibility_modifier is exactly pub. pub(crate), pub(super), pub(self) and pub(in path)
+// are visible only inside the crate, so they are not exported.
+func (t *tsx) rustPub(n *tsn) bool {
+	k := n.kid("visibility_modifier")
+	return k != nil && strings.TrimSpace(t.text(k)) == "pub"
+}
 
 func (t *tsx) phpPrivate(n *tsn) bool {
 	for _, k := range n.kids {
