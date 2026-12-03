@@ -1054,6 +1054,48 @@ read. `TestGetFileRangeRepoFromCommit` reads a file with no repository and no co
 with `HEAD`, in a lake of two repositories; a path both hold answers `InvalidArgument` with
 "2 repositories", a missing one `NotFound`.
 
+### First call on a fresh state, 300 ms (issue #644, 2026-12-03)
+
+The first `source_get_file` with a path and no repository on a fresh state took about 300
+ms, against 1.6 ms with the repository named. On a 12 GB lake of ten repositories on the
+bench server, the time went to resolving the heads, not to the walk:
+
+| Step | Time |
+|---|---|
+| `Head` and `commitTree` of ten repositories, one after another | 300 ms |
+| the same, eight at a time | 76 to 83 ms |
+| the walk, one query per part (`tokio/src/sync/notify.rs`, four parts) | 12 to 35 ms a part |
+
+Tried and dropped, both measured on the same lake:
+
+- One recursive CTE over `tree_entries` for all parts: DuckDB scanned the whole table
+  (9.7 GB resident, over 8 CPU minutes, killed), the warning already in `storage.go`.
+- One query with a chained join per part: 290 ms for a three-part path against 160 ms for
+  one query per part; faster only for a one-part path (93 ms against 113 ms).
+
+Built: `HoldersOfPath` resolves the heads concurrently (`errgroup`, 8 at a time) and keeps
+the one-query-per-part walk. `TestHoldersOfPathMatchesLookup` checks the holders against a
+`Repo.Lookup` per repository.
+
+`HoldersOfPath` alone, fresh `Repo` objects, median of 5, load average 10 to 15:
+
+| Path | main | PR |
+|---|---|---|
+| tokio `tokio/src/sync/notify.rs` | 380 ms | 153 ms |
+| golang/go `src/strings/builder.go` | 379 ms | 150 ms |
+| `README.md`, in 10 repositories | 360 ms | 113 ms |
+| a missing path | 354 ms | 107 ms |
+
+First `source_get_file` call over MCP stdio on a fresh process (it includes the file's own
+read), cached call and repo-named call, median of 5 processes:
+
+| Path | first, main | first, PR | cached, main / PR | repo named, main / PR |
+|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs` | 594 ms | 410 ms | 0.82 / 0.95 ms | 0.81 / 0.65 ms |
+| golang/go `src/strings/builder.go` | 746 ms | 561 ms | 0.72 / 0.99 ms | 0.64 / 0.79 ms |
+| `README.md` | 388 ms | 152 ms | 0.26 / 0.19 ms | - |
+| a missing path | 403 ms | 158 ms | 0.24 / 0.24 ms | - |
+
 ### Public rerun with path reads (2026-12-03, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
 
 The same 16 questions as "Public rerun on main" above, on a gateway built from main

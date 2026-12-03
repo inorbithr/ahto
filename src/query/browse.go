@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filelist"
 	"github.com/inorbithr/ahto/src/filerole"
@@ -296,29 +298,41 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	return out, nil
 }
 
+// headWorkers is how many repositories HoldersOfPath resolves the head of at once.
+const headWorkers = 8
+
 // HoldersOfPath is the ids of the repositories whose default branch head has a file or a
 // directory at path, sorted: a read that names a path but no repository reads the one
-// repository that has it. It walks every head's tree at once, one query per part of the
-// path, like dirsOf: 116 ms for a three-part path over the ten repositories of a local
-// lake, against 221 ms for a Lookup per repository run side by side (2026-12-03). A
+// repository that has it. The heads resolve side by side, then every head's tree is
+// walked at once, one query per part of the path, like dirsOf. A recursive or chained-join
+// walk was measured slower (the chained join 290 ms against 160 ms for a three-part path
+// on a ten-repository lake, a recursive one scanned all of tree_entries), 2026-12-03. A
 // repository without a head is left out.
 func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) ([]string, error) {
 	path, err := cleanPath(path)
 	if err != nil || path == "" {
 		return nil, err
 	}
-	// at is each tree reached so far and the repositories that reach it.
+	// at is each tree reached so far and the repositories that reach it. The heads
+	// resolve side by side: each is a few queries, and a state's first call has none of
+	// them cached.
+	heads := make([]string, len(repos))
+	var g errgroup.Group
+	g.SetLimit(headWorkers)
+	for i, r := range repos {
+		g.Go(func() error {
+			if head, err := r.Head(ctx, "commit"); err == nil {
+				heads[i], _ = r.commitTree(ctx, head)
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
 	at := map[string][]string{}
-	for _, r := range repos {
-		head, err := r.Head(ctx, "commit")
-		if err != nil {
-			continue
+	for i, tree := range heads {
+		if tree != "" {
+			at[tree] = append(at[tree], repos[i].Row.RepoID)
 		}
-		tree, err := r.commitTree(ctx, head)
-		if err != nil {
-			continue
-		}
-		at[tree] = append(at[tree], r.Row.RepoID)
 	}
 	for part := range strings.SplitSeq(path, "/") {
 		if len(at) == 0 {
