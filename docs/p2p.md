@@ -177,8 +177,9 @@ the admin admits the node, sealed to that node alone. Its bootstrap addresses mu
    node joined with, that the grant names this node and has not expired, and opens it with this
    node's X25519 key. If the node's membership log has reached the admit entry, that entry must be
    the one the grant names and the peer must not have been revoked since, or the grant is refused.
-   A node whose log has not reached it yet (it holds only the genesis) cannot check, so a revoke
-   it has not seen does not stop the grant. It writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
+   A node whose log has not reached it yet (it holds only the genesis) cannot check; that gives it
+   nothing a revoke does not already block, because the psk is not what keeps a revoked node out:
+   every other node refuses a revoked peer at the connection, psk or not (see below). It writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
    `psk_file` in the settings already. Restart `ahto serve`.
 
 A grant opens on the node it was sealed to and on no other: another node's key, another peer ID,

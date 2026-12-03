@@ -1254,7 +1254,7 @@ The grant (`cli/p2p_grant.go`). The psk is sealed to the grant key: X25519 ECDH 
 ephemeral admin key, HKDF-SHA256 (salt = ephemeral public key plus node public key, info =
 `ahto/p2p-grant-psk/v2`, network, peer id, admit index, admit hash, expiry), AES-256-GCM with
 the same fields as additional data. The CA signs the whole grant under its own domain string
-`ahto/p2p-grant/v2`. Review hold (2026-12-03): the first version bound only network and peer,
+`ahto/p2p-grant/v2`. Binding and freshness (2026-12-03): the first version bound only network and peer,
 so a revoked node could still open an old unopened grant. The grant now carries the index and
 hash of the admit entry it follows and an expiry (default the invite TTL, 24h, `--grant-ttl`,
 at most 168h), signed and in the seal. `join --grant` refuses an expired grant. When the
@@ -1305,6 +1305,22 @@ passes. Bounds (2026-12-03): two nodes, `MaxTTL = 1`, `MaxTime = 1`, `MaxLen = 3
 configs. The main run is 214,703 distinct states in 14 s; `nocheck` 4,340 distinct (violated) and
 `unbound` 1,884 distinct (violated), each about 1 s. With the bounds at 2 the main run was
 5.1M distinct states and 362 s, over the CI limit of 120 s.
+
+Stale log (2026-12-03, review hold 2). `checkGrantLog` passes when the joiner's log is shorter
+than the grant's admit index (`cli/p2p_grant.go`), so a node that has not seen a revoke still
+opens its grant. Decision: this is not a hole, because the psk is not the revocation boundary.
+The connection gater refuses a revoked peer on every dial and every secured connection
+(`Policy.Allowed`, `src/p2p/gater.go`, called from `InterceptPeerDial`, `InterceptAddrDial` and
+`InterceptSecured`), a v1 or v2 log that names the peer deciding even for a pinned bootstrap
+peer; a sync stream is checked again per stream (`TestSyncChecksAccessPerStream`). Revoke does
+not rotate the psk, and one psk serves the whole network, so the psk never kept a revoked node
+out; the log does. A revoked node that obtains the psk through a stale grant therefore gains
+only the pnet handshake, which the gater then refuses. Proof: `TestRevokedNodeWithPSKIsRefused`
+(`src/p2p/members_test.go`): two nodes with the same psk, the log revoking the joiner, and the
+joiner's `Start` fails and the admin holds no connection to it. With the gater's log check
+changed to let a named peer through (`return live || named`) the test fails on both
+assertions. The grant's own log check stays as an early, kinder refusal for a node that does
+have the log.
 
 Live check (2026-12-03, loopback, three data dirs, ports 18323 to 18325): `p2p invite`,
 `join` on B and C (each printed a peer id and a grant key), `admit --grant` for each, then

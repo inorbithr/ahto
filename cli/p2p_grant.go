@@ -112,7 +112,7 @@ func gcmOpen(k, aad, sealed []byte) ([]byte, error) {
 	return gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], aad)
 }
 
-// grantKey derives the sealing key from the ECDH secret. The two public keys are the salt and
+// grantSealKey derives the sealing key from the ECDH secret. The two public keys are the salt and
 // the network and peer the info, so a grant cannot be moved to another network or node.
 func grantSealKey(shared, eph, nodePub []byte, network, peerID string, b grantBinding) ([]byte, error) {
 	return hkdf.Key(sha256.New, shared, append(append([]byte{}, eph...), nodePub...), grantSealDomain+network+"\n"+peerID+"\n"+b.text(), 32)

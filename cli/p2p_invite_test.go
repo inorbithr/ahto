@@ -588,6 +588,80 @@ func TestGrantRefusesBadSignatureAndTampering(t *testing.T) {
 	}
 }
 
+// The seal binds the admit index, hash and expiry on its own, not only through the CA's
+// signature: a grant the CA signs again over a changed index, hash or expiry, with the
+// original sealed psk and ephemeral key kept, must fail on the seal. This pins the AAD and
+// the HKDF info; the tamper table above stops at the signature and cannot.
+func TestGrantSealBindsItsTerms(t *testing.T) {
+	ca, caPub, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	if got, err := openGrant(g, caPub, "acme", id, x, time.Now()); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("the untouched grant: %v", err)
+	}
+	for name, mut := range map[string]func(*pskGrant){
+		"index":   func(g *pskGrant) { g.Index++ },
+		"hash":    func(g *pskGrant) { g.Hash = "other" },
+		"expires": func(g *pskGrant) { g.Expires += 60 },
+	} {
+		r := g
+		mut(&r)
+		msg, err := r.signed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Sig, err = ca.Sign(msg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openGrant(r, caPub, "acme", id, x, time.Now()); err == nil {
+			t.Errorf("a grant re-signed over a changed %s opened", name)
+		} else if !strings.Contains(err.Error(), "grant key") {
+			t.Errorf("changed %s: failed before the seal: %v", name, err)
+		}
+	}
+}
+
+// Each layer of the seal binds the terms alone. openGrant mixes the terms into the HKDF info
+// and into the AAD, so dropping either one leaves the other to fail the open; this checks
+// each directly, with the other layer held fixed.
+func TestGrantSealLayersBindAlone(t *testing.T) {
+	_, _, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	b := grantBinding{Index: g.Index, Hash: g.Hash, Expires: time.Unix(g.Expires, 0)}
+	eph, err := ecdh.X25519().NewPublicKey(g.Eph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, _ := x.ECDH(eph)
+	key := func(b grantBinding) []byte {
+		k, err := grantSealKey(shared, g.Eph, x.PublicKey().Bytes(), g.Network, g.Peer, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	k := key(b)
+	if got, err := gcmOpen(k, grantAAD(g.Network, g.Peer, b), g.Sealed); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("the seal under its own terms: %v", err)
+	}
+	for name, c := range map[string]grantBinding{
+		"index":   {Index: b.Index + 1, Hash: b.Hash, Expires: b.Expires},
+		"hash":    {Index: b.Index, Hash: "other", Expires: b.Expires},
+		"expires": {Index: b.Index, Hash: b.Hash, Expires: b.Expires.Add(time.Minute)},
+	} {
+		// AAD alone: the right key, the changed terms in the AAD.
+		if _, err := gcmOpen(k, grantAAD(g.Network, g.Peer, c), g.Sealed); err == nil {
+			t.Errorf("the AAD does not bind the %s", name)
+		}
+		// HKDF info alone: a changed term must derive another key.
+		if bytes.Equal(key(c), k) {
+			t.Errorf("the HKDF info does not bind the %s", name)
+		}
+	}
+	if bytes.Equal(grantAAD("acme", id.String(), b), grantAAD("other", id.String(), b)) {
+		t.Error("the AAD does not bind the network")
+	}
+}
+
 // A grant past its deadline is refused, even with a good signature and the right key.
 func TestGrantExpires(t *testing.T) {
 	_, caPub, psk, id, x, text := grantFixture(t)

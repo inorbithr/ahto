@@ -291,7 +291,7 @@ no entry signed by anyone else.
    bearer token. Now an invite carries an id, `admit --invite` writes it into the log, and
    the log refuses a second node under it. A join alone still writes nothing the admin
    sees; the spend is at admit (RFC 0008, "an invite admits one node").
-2. `PskOnlyToAdmittedNode` (closed 2026-12-03, issue #374; now in `InviteJoin.cfg`, with `InviteJoin.unbound.cfg` as the window): the invite carried the psk, so a leaked invite gave it away. Now the psk is wrapped to the joiner's node key and handed over only after `admit --grant`; the window is a grant that opens on any node. Review hold (2026-12-03): `GrantOpenedFresh` (in `InviteJoin.cfg`, window `InviteJoin.nocheck.cfg`) says a grant opened was unexpired and the node's own log showed no revoke; the window drops those checks.
+2. `PskOnlyToAdmittedNode` (closed 2026-12-03, issue #374; now in `InviteJoin.cfg`, with `InviteJoin.unbound.cfg` as the window): the invite carried the psk, so a leaked invite gave it away. Now the psk is wrapped to the joiner's node key and handed over only after `admit --grant`; the window is a grant that opens on any node. Binding and freshness (2026-12-03): `GrantOpenedFresh` (in `InviteJoin.cfg`, window `InviteJoin.nocheck.cfg`) says a grant opened was unexpired and the node's own log showed no revoke; the window drops those checks.
 3. `HalfJoinRecoverable` (closed 2026-12-02, issue #362; now in `InviteJoin.cfg`): a join that stopped after the settings
    write cannot be run again, because `p2pJoin` refuses a network the settings file names;
    the settings must be edited by hand.
