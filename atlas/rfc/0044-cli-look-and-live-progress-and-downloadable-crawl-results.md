@@ -578,3 +578,12 @@ release. Repository secrets it expects (the owner creates them, none exist yet):
 contents; the job writes it to a 0600 temp file as `AHTO_PUBLISH_KEY_FILE` and deletes it).
 `AHTO_PUBLISH_S3_REGION` stays at its default. With any secret absent the step logs the
 missing names and skips. Checked with actionlint and zizmor (no findings). Not proven live.
+
+2026-12-03, release job review fixes (#544): the release bundle publishes under `--prefix
+ahto` (the per-repository layout, `ahto/latest.json`), so it never shares a pointer with the
+demo timer (#546, `languages/<name>`). The binary is picked by name (`ahto-linux-amd64`) from
+a pattern download, not by matrix index. A gate step checks the secrets and, when any is
+missing, writes `::warning::` and a step-summary line naming them (never values); the crawl
+step gets no secrets, and only the publish step has them. Skip path run in an empty env:
+output in the PR. Not proven live.
+
