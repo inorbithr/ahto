@@ -27,7 +27,7 @@
 (*     (which the gater asks first when the node follows one) are left    *)
 (*     out.                                                                *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets, Common
+EXTENDS Naturals, Sequences, FiniteSets, TLC, Common
 
 CONSTANTS
     Nodes,      \* nodes of the network, each with a log in memory and a log file on disk
@@ -65,6 +65,7 @@ vars == <<log, file, saved, conn, pending, silentSync, quietFork, fileDrop>>
 \* Sequences.
 
 Max(S) == CHOOSE x \in S : \A y \in S : y <= x
+Min2(x, y) == IF x < y THEN x ELSE y
 
 \* The index of the last entry of l about subj whose action is in A; 0 when none.
 LastAbout(l, subj, A) ==
@@ -112,13 +113,16 @@ Entitled(l, p) ==
 
 -----------------------------------------------------------------------------
 \* Log.append of entry i of s, whose prefix s[1..i-1] travels as its Prev hash.
-\* The result is "same", "add", or the error: "fork" (ErrFork), "bad" (ErrBadEntry) or
-\* "gap" (ErrGap).
+\* The result is "same", "add", or the error: "fork" (ErrFork), "bad" (ErrBadEntry),
+\* "div" (ErrDiverged) or "gap" (ErrGap).
 AppendOf(l, s, i) ==
     IF i <= Len(l) THEN
         IF SubSeq(l, 1, i) = SubSeq(s, 1, i) THEN "same"
-        \* v1 asks whether the signer is an admin now, not at index i.
-        ELSE IF IsAdmin(l, s[i].by) THEN "fork"
+        \* On our branch (it chains on our entry i - 1) our own timeline decides (classify):
+        \* an admin there signed a second history, anyone else is junk. On another branch our
+        \* timeline says nothing of the signer, so the entry only says "div" (ErrDiverged).
+        ELSE IF SubSeq(s, 1, i - 1) # SubSeq(l, 1, i - 1) THEN "div"
+        ELSE IF IsAdmin(SubSeq(l, 1, i - 1), s[i].by) THEN "fork"
         ELSE "bad"
     ELSE IF i > Len(l) + 1 THEN "gap"
     ELSE IF SubSeq(s, 1, i - 1) # l THEN "bad"     \* Prev does not match
@@ -138,9 +142,20 @@ MergeFrom(l, s, i, added) ==
 \* exchange's send rule: the other side is shorter, or as long with another head.
 Sends(s, r) == Len(s) > Len(r) \/ (Len(s) = Len(r) /\ Len(s) > 0 /\ s # r)
 
+\* The walk back after "div" (Node.walkBack): r syncs again announcing a shorter log, so the
+\* sender starts further back, until the entry where the branches part chains on r's own.
+\* The sender, old or new, sends from the entry before the announced length, so the walk
+\* needs no new protocol. Its end is a pass from the genesis; the common entries are "same".
+Walk(r, s, first) == MergeFrom(r, s, 1, 0)
+
+\* The same without the walk back, for MembershipLog.nowalk.cfg.
+NoWalk(r, s, first) == first
+
 \* What r makes of what s sends: everything from r's last index (Since(their.Len - 1)).
 Recv(r, s) ==
-    IF Sends(s, r) THEN MergeFrom(r, s, Max({Len(r), 1}), 0)
+    IF Sends(s, r)
+    THEN LET first == MergeFrom(r, s, Max({Len(r), 1}), 0)
+         IN IF first.err = "div" THEN Walk(r, s, first) ELSE first
     ELSE [log |-> r, err |-> "none", added |-> 0]
 
 \* Node.saveLog: when the log grew since the last write, take in the file first, ignoring
@@ -271,12 +286,20 @@ NoFork == \A n, m \in Nodes : Comparable(log[n], log[m])
 \* An entry an admin signed into a node's file is never dropped without an error.
 NoSilentFileDrop == ~fileDrop
 
-\* Every sync that meets a fork reports ErrFork, an incident, on at least one side. The
-\* receiver classifies the conflicting entry by whether its signer is an admin in its own
-\* log: v1 asks about the log now, v2 (adminAt) about the log at that index. A signer the
-\* other branch delegated is neither, so the entry reads as a bad entry (a warning), and a
-\* longer sender, which takes nothing back, only hears that the peer refused (a debug line).
+\* Every sync that meets a fork reports ErrFork, an incident, on at least one side. An entry
+\* that chains on the receiver's log is classified by whether its signer was an admin at that
+\* index in the receiver's own log (v2 asks the same); one that chains elsewhere is only
+\* "div", and the walk back brings the first divergent entry to the receiver as one that
+\* chains on its own. MembershipLog.nowalk.cfg shows the fork stays quiet without the walk.
+\* A stranger's entry on our branch is a bad entry, so no stranger can make a node log an incident.
 ForksAlwaysIncident == ~quietFork
+
+\* For forkclass: one node holds a longest log at a time (a fork needs one side longer), and
+\* the two nodes are interchangeable, and no entry revokes, which together keep the run inside CI's limit.
+OneLongest == Cardinality({n \in Nodes : Len(log[n]) = MaxLen}) <= 1
+NodeSym == Permutations(Nodes)
+\* Revoking a peer plays no part in how a fork is classed, so forkclass leaves it out.
+NoRevoke == \A n \in Nodes : \A i \in 1..Len(log[n]) : log[n][i].act # "revoke"
 
 \* A state constraint for the cfgs that check the log alone: no peer connects, which keeps
 \* the longer logs those cfgs need inside a minute.

@@ -529,9 +529,9 @@ type state struct {
 	guardians []byte // n x 32 Ed25519 keys, from the genesis
 	threshold int    // k of them sign an epoch certificate
 	cert      Cert
-	certStale bool                // the guardian set changed after the certificate in force was made
-	admins    map[string][]uint64 // per key, the indices at which it became an admin or stopped
-	keys      keys                // the strings below are keyed by, packed
+	certStale bool             // the guardian set changed after the certificate in force was made
+	admins    map[string]flips // per key, the indices at which it became an admin or stopped
+	keys      keys             // the strings below are keyed by, packed
 	who       map[string]*principal
 	peers     map[peer.ID]*binding
 	creds     map[string]*binding
@@ -593,24 +593,6 @@ func (d dirty) clear() {
 	clear(d.pass)
 	clear(d.inv)
 	clear(d.invites)
-}
-
-// adminAt reports whether key was an admin for entry i: an odd count of flips before i.
-func (s *state) adminAt(key []byte, i uint64) bool {
-	n := 0
-	for _, at := range s.admins[string(key)] {
-		if at < i {
-			n++
-		}
-	}
-	return n%2 == 1
-}
-
-// setAdmin makes key an admin, or no longer one, from the entry after i on.
-func (s *state) setAdmin(key []byte, i uint64, on bool) {
-	if f := s.admins[string(key)]; (len(f)%2 == 1) != on {
-		s.admins[string(key)] = append(f, i)
-	}
 }
 
 // usable reports whether b's credential still signs in: bound, its principal live, and,
@@ -719,7 +701,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.wide && e.Index != 0 && s.minReader < mldsaReader {
 		return fmt.Errorf("an ML-DSA-65 key or a field over %d bytes needs KindMinReader %d first", maxFieldV2, mldsaReader)
 	}
-	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.adminAt(e.Signer, e.Index) {
+	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.admins[string(e.Signer)].at(e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
 	if !knownKind(e.Kind) {
@@ -749,7 +731,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// The state copies what it keeps out of the entry, so a restored snapshot's bytes are
 		// not held alive by a few key bytes (#423).
 		s.ca, s.guardians, s.threshold, s.signedAt = bytes.Clone(f0), bytes.Clone(f1), int(e.Arg), make([]int64, len(f1)/keySize)
-		s.setAdmin(f0, 0, true)
+		s.admins[string(f0)] = s.admins[string(f0)].set(0, true)
 		if e.wide {
 			s.minReader = mldsaReader // an older reader cannot parse the log at all
 		}
@@ -784,7 +766,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if !ok || bytes.Equal(f0, s.ca) {
 			return errors.New("the admin key is not a key, or is the CA's own")
 		}
-		s.setAdmin(f0, e.Index, e.Kind == KindDelegate)
+		s.admins[string(f0)] = s.admins[string(f0)].set(e.Index, e.Kind == KindDelegate)
 	case KindAdmit:
 		if _, err := peer.IDFromBytes(f0); err != nil {
 			return fmt.Errorf("peer: %w", err)
@@ -1171,7 +1153,7 @@ func (l *LogV2) Started() int {
 // changed after.
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: state{
-		network: network, ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
+		network: network, ca: ca, admins: map[string]flips{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{}, pass: map[string]Passkey{},
 	}}
 }
@@ -1310,7 +1292,21 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 		if bytes.Equal(raw, held) {
 			return false, nil
 		}
-		if l.dom.verify(e) != nil || !l.st.adminAt(e.Signer, e.Index) {
+		// A fork is judged by our own timeline; classify holds the rule.
+		var prev, h string
+		if e.Index > 0 {
+			p, err := l.ents.at(int(e.Index - 1))
+			if err != nil {
+				return false, err
+			}
+			sum := sha256.Sum256(p)
+			h = string(sum[:])
+		}
+		prev = string(e.Prev)
+		switch classify(l.dom.verify(e) == nil, sameBranch(e.Index, prev, h), l.st.admins[string(e.Signer)].at(e.Index)) {
+		case classDiverged:
+			return false, fmt.Errorf("%w: entry %d", ErrDiverged, e.Index)
+		case classBad:
 			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
 		}
 		return false, fmt.Errorf("%w: entry %d", ErrFork, e.Index)

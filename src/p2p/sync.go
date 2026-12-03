@@ -52,6 +52,15 @@ type syncResult struct {
 // once the other side confirmed, so a publisher knows its entries are on the peer's disk;
 // an error from the other side comes back as an error here.
 func exchange(s network.Stream, l *Log, save func() error) (sent, added int, err error) {
+	return exchangeBack(s, l, save, 0)
+}
+
+// exchangeBack is exchange with the head announced back entries short of ours, so the
+// other side sends from further back. A node that met ErrDiverged uses it to find where
+// the other branch parts from ours: any peer, old or new, sends from the entry before the
+// announced length, so no peer has to know about the walk. The send decision still uses
+// our real head.
+func exchangeBack(s network.Stream, l *Log, save func() error, back uint64) (sent, added int, err error) {
 	defer func() {
 		if err != nil {
 			_ = s.Reset()
@@ -64,7 +73,12 @@ func exchange(s network.Stream, l *Log, save func() error) (sent, added int, err
 	dec := json.NewDecoder(io.LimitReader(s, syncLimit))
 
 	ourLen, ourHead := l.Head()
-	if err := enc.Encode(syncHead{Len: ourLen, Head: ourHead}); err != nil {
+	say := syncHead{Len: ourLen, Head: ourHead}
+	if back > 0 && ourLen > 1 {
+		say.Len = max(ourLen-back, 1)
+		say.Head = l.headAt(say.Len)
+	}
+	if err := enc.Encode(say); err != nil {
 		return 0, 0, err
 	}
 	var their syncHead

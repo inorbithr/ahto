@@ -7,8 +7,8 @@
 // The guard sits on the same line as its statement, so no line of the file moves and the
 // compiler, the debugger and the code browser all see the lines the author wrote. A
 // block of declarations at the end of the file makes the sites with probe.SiteAt, which
-// the service's agent adopts when it starts. A site whose probe is not set costs two
-// atomic loads and builds nothing. A hit carries the file, the line and the call stack,
+// the service's agent adopts when it starts. A site whose probe is not set costs one
+// atomic load and builds nothing. A hit carries the file, the line and the call stack,
 // and, in a function with a context.Context parameter, the trace id. Given the types of
 // the package (Package), the guard also passes the parameters and locals in scope that
 // are numbers, bools, strings, and the length of slices, maps and channels, each into a

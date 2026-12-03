@@ -4579,6 +4579,181 @@ result, a struct-typed parameter) and `ui/app/test/format.test.ts` (`escapeRe`).
 | The new tests fail on the old code | on the fifth commit's `debug.ts`, `funcParams("func f(x Pair[int, string], n int) {")` gave `x`, `string`, `n`; on its `format.ts` the `escapeRe` test fails, since there is no such export. Each file was restored and compared byte for byte |
 | Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
 
+### Runs tab: tool calls and a Peer filter (2026-12-03)
+
+**Asked:** issues #436 and #398. Each run carries `tool_calls` and `failed_tool_calls` (#399), and the list read takes `peer`
+(#277). The Runs tab showed neither.
+
+**Found:** the tab (`Runs` in `ui/app/src/views/debugger.tsx`) already had an Agent side list on wide screens and an Agent select
+on narrow ones, both fed by `RUN_AGENTS` and the `agent` address parameter. The run type is written by hand in `src/debug.ts`
+(there is no generated client for it), so the two fields were added there. The gateway answers `tool_calls` and
+`failed_tool_calls` as plain numbers in snake case, next to `turns`, checked against `GET /v1/agents/runs` on a local gateway.
+
+**Decided:** the Peer filter is built like the Agent filter: a second side list through the same `SideList`, a select beside the
+Agent select, and the same `swap` and `set` address code, now taking `peer`. Its rows are the peers the newest runs name, read
+unfiltered so the list stays whole while one peer is picked, plus the picked peer. `agents.dispatch.peers` is readable only as a setting
+(`GET /v1/settings`, MCP `settings_list_settings`; no dedicated peers call on REST, MCP or the CLI). The runs list is still the
+better source: a run's `peer` is the name of a dispatch peer or this server's own peer id, which are exactly the values `peer=`
+matches, so the list also holds this server's id and peers since removed from the settings, and it needs no settings read.
+A configured peer with no run yet is not listed. `runQuery` sends `peer=`. Turns stay as they were; the table gets Turns and Tools columns, and the
+run page gets a Tool calls row. Failed calls show in red after the count.
+
+**Built:** `runPeers`, `toolsText`, `runQuery` (exported) and the two fields in `ui/app/src/debug.ts`; `RunsTab` and the columns in
+`debugger.tsx`; tests in `ui/app/test/debug.test.ts`. Live check on 2026-12-03: three seeded runs through the run store on a
+private gateway; `?tab=runs` showed `11 2 failed`, `5` and a dash in Tools, and `&peer=box-two` listed one run.
+
+### Chunk 94: the Agent session page reads like the debugger's design, with nothing of the machine in it (2026-12-02)
+
+**Asked:** the debugger's Overview matched the design, but the other debugger pages did not. The Agent session
+page (Chunk 90) had to look like the design too, and show nothing private.
+
+**Found:**
+- The calls table showed each call's raw arguments and answer as kept JSON on one line. You could not tell a
+  failed call from a good one except by the tool name's color. A long answer was a run of braces.
+- The table and the inspector showed the kept text exactly as it was. When an agent passed a path under a home
+  folder (`/Users/<name>/work/app/main.go`) or a `file:` URL, the page showed the person's user name. The
+  gateway masks secrets and sign-in tools before it keeps a call, but it does not mask paths.
+- `debug.ts` already cut the build machine's folders out of span attributes (`DISK_PATH`, `lastSegs`), and
+  `commit-message.ts` already hid emails (`hideEmails`). The calls page used neither.
+- Duplicates reported, not unified in this chunk: `query-data.ts` has its own email pattern and `maskRows`
+  beside `commit-message.ts`'s address pattern. They mask different shapes (table cells, commit text), and
+  unifying them changes the query page, so it is a follow-up.
+
+**Decided:**
+- Mask once, in one place: `hideLocal` in `debug.ts`. It drops a `file:` scheme, cuts a folder on a disk the
+  way span attributes are cut (`lastSegs`), and hides emails with `hideEmails`. A home folder becomes `~`
+  (`/Users/<name>`, `/home/<name>`, `/root`, and `C:\Users\<name>` with either slash). The review below
+  widened the forms it knows; it is a pattern list, so a home folder in a form it does not list can still show
+  a name. The table, the inspector, the error line and the Copy buttons all use it.
+- Arguments read as `key=value` (`argsLine`). The answer is a few words (`answerSummary`): the failure; `N rows`
+  for a query; `N hits` for a search; a file's path and line count; the first list's total or length
+  (`repositories: 2`); otherwise the kept text on one line.
+- A Result column says `ok` or `failed`. The Size column is hidden at phone width, and the header line gives
+  the bytes returned by the kept calls.
+- `argsLine` parses the kept JSON. An integer above 2^53 in an argument loses its last digits on the page,
+  the way `JSON.parse` reads it. MCP arguments are ids and strings, so this is a known limit, not a fix.
+
+**Built:** `ui/app/src/debug.ts` (`hideLocal`, `HOME`, `lastSegs` writing `~`, `FILE_URL`, `argsLine`,
+`answerSummary`; `oneLine` moved to `format.ts` in the review below), `ui/app/src/views/debugger.tsx` (the calls table's Answer and Result columns, the
+bytes returned, the masked inspector and Copy), and tests in `ui/app/test/debug.test.ts`.
+
+**Proven** (2026-12-02: a production build in `vite preview` against a scratch gateway, with 4 agent sessions
+recorded from MCP calls to its endpoint; headless Chrome at 1440x1000, dark, and 390 px):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 502 tests, 501 pass, 0 fail, 1 skipped |
+| The page | a 19-call session at 1440 px: 7 failed calls show `failed` in red, answers read `repositories: 2`, `22 hits`, `1 row`, `files: 37`, and the header says 60 KB returned. Call 18's path argument, sent as a path under a home folder, shows as `~/work/app/main.go` in the inspector. The light, dark and 390 px shots of the fixed page are in the review below |
+| Copy | a stubbed clipboard took all 5 Copy buttons on the page: 5 copies, none holding a home folder, a `file:` URL or an email |
+| The tests catch the bugs | 5 mutations of `debug.ts` each fail `debug.test.ts`: no `file:` drop, no `~` for a home, no email hiding, `argsLine` unmasked, and a forward-slash drive (`C:/Users/...`) not read as a path. That last one first slipped through and has its own test now. The file was restored after each run |
+
+**Not proven live:** the demo is a public gateway, and a public or remote gateway keeps no agent session log
+(`cli/settings.go`: only a loopback gateway makes the `CallLog`), so the demo's Agents tab stays empty there.
+The page is proven against a loopback gateway only. This chunk is not deployed yet.
+
+#### Chunk 94, first review (2026-12-02)
+
+**Found:** the review of #333 failed it on five points:
+1. `hideLocal` broke valid JSON: it masked the whole text at once, so a path inside a JSON string that held an
+   escaped quote (`"const p = \"/Users/sam/x\"\n"`) lost its closing escape, and an address after `\n` or `\t`
+   took the escape's letter with it. The inspector's pretty-printing then failed.
+2. It still showed the user name for a home folder with a space (`/Users/Jane Doe/x`, `C:\Users\Jane Doe\x`),
+   under a prefix (`/mnt/c/Users/sam`, `/usr/home/sam`, `/var/home/sam`), as `~sam/work`, or glued to a flag
+   (`-I/Users/sam/inc`), and an address cut at the end of a kept text (`name.surname@exa`).
+3. `argsLine` wrote a key or a string with a space, a quote or `=` bare, so the line could not be read back.
+4. `answerSummary` counted the first list even when it was empty (`warnings: 0` before `files`), and read a
+   `total` of `null` or text as a number.
+5. `attrRows` masked a non-file attribute only by the build root, so a home folder in it showed; and the PRD
+   said "never shows the name" and listed shots that were not all taken.
+
+**Decided:**
+- Mask each JSON string literal on its own: `hideLocal` splits the text into string literals and the rest,
+  parses each literal, masks its value and writes it back with `JSON.stringify`, so the JSON stays JSON. Text
+  outside a literal (and a literal cut short) is masked as text.
+- One masking path for text, `hideText`: `file:` scheme, `~name` to `~`, any home folder (`HOME_ANY`: a drive
+  or a leading path, then `Users` or `home`, then a name that may hold spaces before the next slash) to `~`, a
+  disk folder cut to its last segments, then emails. A trailing cut address becomes `(email hidden)`. `attrRows`
+  uses it for every value except the ones known not to be files.
+- `argsLine` quotes a key or string as JSON unless it is one bare word. `answerSummary` takes the first list
+  with items, and a `total` only when it is a whole number or digits.
+- `oneLine` lives in `format.ts`; three copies of the same expression (`selection-bar.tsx` `firstParagraph`,
+  `canvas.tsx`, `code-graph.ts` `splitSignature`) now call it.
+- The inspector's JSON blocks (agent call and run row) were one class string written twice with `break-all`,
+  which split words like `v1.GetFileRequest` mid-word. They are one `PRE` constant now that wraps at spaces
+  and breaks a word only when it is longer than a line.
+- Duplicates found and left: `query-data.ts` has its own email pattern beside `commit-message.ts`'s, and
+  `placeText` cuts paths beside `lastSegs`. Folding them changes the query and probe pages; a follow-up.
+
+**Built:** `ui/app/src/debug.ts`, `ui/app/src/format.ts`, `ui/app/src/views/debugger.tsx`,
+`ui/app/src/views/selection-bar.tsx`, `ui/app/src/views/canvas.tsx`, `ui/app/src/code-graph.ts`, and tests in
+`ui/app/test/debug.test.ts` for every case above.
+
+**Proven** (2026-12-02, production build in `vite preview` against a loopback scratch gateway; a fresh session
+of 3 MCP calls, one with `repository: /Users/sam/work/shop` and `note: sam@example.com`; headless Chrome):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 503 tests, 502 pass, 0 fail, 1 skipped |
+| Masking tests | the 6 tests for `hideLocal`, `attrRows`, `argsLine` and `answerSummary` pass, including JSON that parses after masking and no `sam` or `Doe` in any listed home-folder form |
+| The page, 1440 px light and dark, 390 px | the call shows `repository=~/work/shop` and `note="(email hidden)"` in the table and the inspector; answers read `repositories: 2` and `1 row`; the failed call says `failed`. No local path in the page text, no horizontal scroll, no console errors in any of the three |
+| Wrapping | the failed call's message wraps at spaces (`ahto.source.v1.GetFileRequest:` stays whole) |
+
+### Chunk 95: Run page result (2026-12-02)
+
+**Asked:** make the Run page read like a result: what was asked, what came back and what changed, in that
+order, before the log of events.
+
+**Found:**
+- A run keeps these event kinds. `state` is written by every transition (`src/runs/store.go:184`).
+  `prompt` and `answer` are the agent's task and its final answer (`src/agent/runs.go:49-50`, written at
+  `runs.go:176` and `runs.go:238`). `tool_call` and `tool_result` are written as the agent works
+  (`src/agent/agent.go:115`, `runs.go:187-200`); a failed result reads `<tool> failed: <output>`. `patch` is
+  written once at the end by `AddPatch` (`src/runs/patch.go:15`, `:59`) with the text from `PatchText`
+  (`src/agent/runs.go:295-318`): lines `files:`, `commands:`, `hosts:`, an optional `refused hosts:`, `base:`
+  and `diff sha256:` (with "(too large to send)"), and "some lists are cut at their cap".
+- The page's heading was only "<agent> run", so every run looked alike, and the answer was one row in the log.
+- The `started` state event names the run's folder (`runs.go:326`), and a tool result can carry a path, so
+  the events could show a home folder. The Run page masked nothing; the Agent session page already used
+  `hideLocal` (Chunk 94).
+- Duplicates: none new. The failed-result parser `toolParts` is reused by the new tally.
+
+**Decided:**
+- The heading is the first line of the prompt, on one line and cut at 90 characters. A run with no prompt
+  keeps "<agent> run", and when there is a title the agent label moves into the line beneath it.
+- A "Result" card sits above Events with three parts: the answer, the changes, and the tool calls with a
+  count of failures and a link to the last failure. While the run is open the parts say they show when it ends;
+  after, they say there was no answer or no change.
+- Changes come only from the last `patch` event. The diff's hash is never shown. Files show up to eight, then
+  "and N more files".
+- Every event's text and the run's error go through `hideLocal`, once, where events are loaded.
+
+**Built:** `runTitle`, `runChanges` and `toolTally` in `ui/app/src/debug.ts`; `RunResult` and `ChangesList` in
+`ui/app/src/views/debugger.tsx` (reusing `Sec`, `Kv`, `Folded`, `CARD` and `plural`); the masking in
+`useRunEvents`; tests for the three helpers in `ui/app/test/debug.test.ts`.
+
+**Proof:**
+- `npx tsc --noEmit -p .` is clean. `npm test`: 506 tests, 505 pass, 0 fail, 1 skipped.
+- Runs came from a separate copy of the run store, seeded with invented content through the store's own
+  methods (a failing run with a long prompt, a failed tool, a patch with 11 files, refused hosts, a cut diff
+  and a fake `/Users/someone/...` path; and a plain "Say hello" run), served by a scratch gateway and the built UI.
+- Headless Chrome (`agent-shot.mjs`), 6 shots: `fail`, `fail-dark`, `fail-phone`, `hello`, `hello-dark`,
+  `hello-phone`. Each: leaks [], hscroll false, errors []. The path shows as `~/work/demo/...` in the
+  inspector, the events and the error line. The long prompt is cut with an ellipsis, the Result card shows
+  the answer, eight files and "and 3 more files", the refused hosts and "1 failed". The plain run shows
+  "No changes were recorded." and "No tool calls".
+- Not proven: a run still open (the "shows here when the run ends" copy), and the "Show the last failure" link
+  was not clicked (the failing run already opens on its failure, so the link is hidden there).
+
+**Merge with main (2026-12-03):** main was merged into #333 and that branch into this one. Four files
+conflicted in #333: `sdk/go/probe/probe.go` (main already holds the same `Hit` change, so main's text was taken
+and the merge result has no Go diff against main), the imports at the top of `debug.ts` (both kept: `hideEmails`
+and `oneLine` from this branch, `escapeRe` from main), `format.ts` (`oneLine` and `escapeRe` both kept, they sit
+side by side) and this document (the Chunk 94 text kept, main added none there). Merging into this branch was
+clean. Duplicates: none found in `debug.ts`, `debugger.tsx` or `format.ts` (no name defined twice, and `oneLine`
+is still the one whitespace helper in `format.ts`). Main's run row now carries tool-call counts on the server
+(#437), but this UI's generated types do not have those fields yet; `toolTally` still counts from the events.
+Reading the counts from the row is a follow-up once the proto is regenerated.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -5240,3 +5415,9 @@ move into Settings.
 - 2026-12-02: chunk 93: the Crash page marks the panic and the new lines in the code, and the six review points on #318 are fixed (see chunk 93).
 - 2026-12-02: chunk 93, second review: `funcStart` by braces, the step key, `sharedRead` and one `useSince` on the Crash page (see chunk 93).
 - 2026-12-02: chunk 93, third review: the scroll hook takes a callback ref, values go only on lines that ran before the hit, every promise cache uses `sharedRead`, labels are read under their probe call's name (see chunk 93).
+- 2026-12-03: chunk 94 (#431, follow-up of #396): the code view marks the lines that have a probe site in the running build, from GetProbeSites (`GET /v1/debug/probes/sites`, #438).
+  - Asked: mark probeable lines in the existing gutter and offer Add probe only on them; say what the view does with no running build or no answer; fake no site.
+  - Decided: with a build and a site table, a line without a site shows no dot and Add probe is disabled with the reason "no probe site on line N" (the Probe form states it too). With no running build of the repository, or `known: false` (no table to judge by), every line stays probeable as before: the view does not claim a site it does not know. A NOT_FOUND answer means the build has a table but no site in that file, so no line is marked. Any other error is shown, not hidden. `probeSiteLines` and `siteProblem` (debug.ts) are the one place that rule lives; `useProbeBuild` (code-file.tsx) shares the build pick between the form and the gutter.
+  - Found: the build's `repository` is the lake repository id, the code address carries the name; the existing form filter compared them and never matched. It now maps the name to the id through `useRepos`.
+  - Proven: test/probe-sites.test.ts (4 tests; fails before with a missing export); live on a private gateway with a build published through probebuild (5 sites in total.go): headless Chrome marks lines 6, 7, 8, 10, 14 and Add probe on line 9 is disabled with its reason.
+  - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
