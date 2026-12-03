@@ -481,7 +481,7 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 
 // exportedAPI is the exported_api query: the symbols of the files under the path that are
 // exported, by the parser and, for Rust, by the module tree of the commit's tree
-// (Repo.ExportedSQL reads rust_hidden, which Derive writes). A field counts only when a
+// (Repo.ExportedSQL derives the Rust rules of a tree on its first query). A field counts only when a
 // container is asked for: then it is a member of T.
 func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
 	under := call.Args["path"]

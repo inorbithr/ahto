@@ -52,7 +52,6 @@ const (
 	// writes from the tables above so a code browser reads one table.
 	TableTreeFiles   = "tree_files"
 	TablePathChanges = "path_changes"
-	TableRustHidden  = "rust_hidden"
 	// TableAuthorLogins is the GitHub account of each author email of a repository, read
 	// from GitHub's GraphQL API with a sample commit when a token is set (atlas/rfc/0004,
 	// Author logins).
@@ -64,7 +63,7 @@ var Tables = []string{
 	TableRepositories, TableRemotes, TableCrawlRuns, TableSnapshots, TableRefs, TableRefUpdates,
 	TableCommits, TableCommitParents, TableRepoCommits, TableTags, TableTrees, TableTreeEntries, TableBlobs,
 	TableChanges, TableFileVersions, TableSubmodules, TableLanguages, TableBlobContents,
-	TableTreeFiles, TablePathChanges, TableRustHidden, TableAuthorLogins,
+	TableTreeFiles, TablePathChanges, TableAuthorLogins,
 }
 
 // Rows maps each table to its row struct, so a reader can name the columns of a table
@@ -76,7 +75,7 @@ var Rows = map[string]any{
 	TableTags: TagRow{}, TableTrees: TreeRow{}, TableTreeEntries: TreeEntryRow{}, TableBlobs: BlobRow{},
 	TableChanges: ChangeRow{}, TableFileVersions: FileVersionRow{}, TableSubmodules: SubmoduleRow{},
 	TableLanguages: LanguageRow{}, TableBlobContents: BlobContentRow{},
-	TableTreeFiles: TreeFileRow{}, TablePathChanges: PathChangeRow{}, TableRustHidden: RustHiddenRow{},
+	TableTreeFiles: TreeFileRow{}, TablePathChanges: PathChangeRow{},
 	TableAuthorLogins: AuthorLoginRow{},
 }
 
@@ -427,17 +426,6 @@ type TreeFileRow struct {
 	Mode    string  `parquet:"mode" doc:"the octal mode"`
 	Kind    string  `parquet:"kind" doc:"file, exec, symlink, gitlink or other"`
 	OID     string  `parquet:"oid" doc:"the blob, or the commit of a gitlink"`
-}
-
-// RustHiddenRow is a row of rust_hidden: a Rust file that a private out-of-line module of
-// a root tree hides, and the items a pub use of another file brings back (issue 614).
-// Derive writes it once per root tree with a .rs file, from tree_files and imports. The
-// symbols of the file are exported only for an item named here; Item ” marks the file as
-// hidden, '*' a glob re-export, and a row with Path ” marks the tree as done.
-type RustHiddenRow struct {
-	TreeOID string `parquet:"tree_oid" doc:"the root tree"`
-	Path    string `parquet:"path" doc:"the file in a hidden module; empty for the tree itself"`
-	Item    string `parquet:"item" doc:"empty for the file hidden, else an item (or *) a pub use re-exports from it"`
 }
 
 // PathChangeRow is a row of path_changes: a row of changes with its commit's author and

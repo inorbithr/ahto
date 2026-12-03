@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -925,14 +926,60 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 	}
 }
 
-// TestExportedAPIIsAPlainQuery: the module tree is resolved once, when Derive writes
-// rust_hidden, so exported_api is main's plain query with one condition on that table: no
-// CTEs and no read of imports, whatever the path. A path with no Rust (Go, Markdown)
+// TestExportedAPIFirstQueriesRace: the Rust rules of a tree are derived by the first query
+// that needs them, so queries that arrive together (a snapshot nobody has asked yet) must
+// all get the same, correct rows (run with -race).
+func TestExportedAPIFirstQueriesRace(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
+		"c/src/hidden.rs": "pub fn leak() {}\n",
+		"c/src/api.rs":    "pub fn open() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	id := repos.GetRepositories()[0].GetId()
+	const n = 8
+	got := make([][]map[string]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], errs[i] = callBuiltin(t, f.srv.Builtins(), id, "exported_api", map[string]string{"path": "c", "limit": "100"})
+		}()
+	}
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if !has(got[i], map[string]string{"path": "c/src/api.rs", "name": "open"}) || has(got[i], map[string]string{"path": "c/src/hidden.rs", "name": "leak"}) {
+			t.Errorf("query %d: wrong rows %v", i, got[i])
+		}
+	}
+}
+
+// TestExportedAPIIsAPlainQuery: the module tree is resolved once per tree, on the first
+// query (Repo.rustRows), so exported_api is main's plain query with constants for the tree's
+// rows: no CTEs and no read of imports, whatever the path. A path with no Rust (Go, Markdown)
 // answers as the parser's exported says; a Rust crate beside it does not change that.
 func TestExportedAPIIsAPlainQuery(t *testing.T) {
 	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
 	q := exportedAPISQL(call, "s.exported")
-	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") || strings.Contains(q, "rust_hidden") {
+	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") {
 		t.Fatalf("exported_api is not the plain query:\n%s", q)
 	}
 	w := gittest.Init(t)

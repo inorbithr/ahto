@@ -213,7 +213,7 @@ func importOf(x, d string) string {
 	return `(` + underDir(x, d) + ` OR ` + d + ` = ('src/' || ` + x + `) OR ends_with(` + d + `, '/src/' || ` + x + `))`
 }
 
-// The Rust module helpers are the query package's, the same the derive step of rust_hidden reads.
+// The Rust module helpers are the query package's, the same the lazy derive (Repo.rustRows) reads.
 var (
 	dirOf      = query.DirOf
 	extOf      = query.ExtOf

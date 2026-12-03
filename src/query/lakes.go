@@ -33,7 +33,6 @@ var ownerKey = map[string][]string{
 	lake.TableTrees:         {"tree_oid"},
 	lake.TableTreeEntries:   {"tree_oid"},
 	lake.TableTreeFiles:     {"tree_oid"},
-	lake.TableRustHidden:    {"tree_oid"},
 	lake.TableBlobs:         {"blob_oid"},
 	lake.TableBlobContents:  {"blob_oid"},
 	lake.TableFileVersions:  {"path", "path_raw", "blob_oid", "mode"},
