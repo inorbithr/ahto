@@ -1277,6 +1277,41 @@ and requires equal answers, with `file.lookup` spans only before.
 Cost of the choice: a read in the first moments after the warm-up wait takes the walk, as
 before #652, until the background step is done (about 35 ms for the index on this lake).
 
+#### Round two (2026-12-03): what was left on the warm-up path
+
+Asked: the wait was still 124 to 212 ms over before #652, and the cold read of
+`src/strings/builder.go` was unproven. Diffed `warmHeads`, `WarmChain`, `ResolveHeads` and
+the server start between before #652 (975f2b1f) and round one (0a6da305): the serial path
+is now the same queries in the same order. What #652 added is only `IndexHeads` and the
+author key, both now after the wait. What stays: the background step (the index and the
+authors) still runs right after the warm-up and shares the CPU with the first reads for
+about 60 to 90 ms; that is the price of the faster reads that follow.
+
+Measured on an APFS clone of the lake, 6 runs of each build alternated in one set, the
+warm-up wait over 48 samples per build (set 2 repeats it with the final harness):
+
+| Measure (median, min to max) | Before #652 | Main | Branch |
+|---|---|---|---|
+| Warm-up wait, set 1 | 1068 ms | 1255 ms | 1074 ms |
+| Warm-up wait, set 2 | 1067 ms (996 to 1234) | 1246 ms (1158 to 1427) | 1079 ms (1002 to 1198) |
+| Cold, `README.md`, first read | 97 ms (93 to 100) | 125 ms (101 to 148) | 96 ms (91 to 101) |
+| Cold, `src/strings/builder.go` | 355 ms (294 to 406) | 445 ms (297 to 498) | 354 ms (282 to 521) |
+| Cold, `tokio/src/sync/notify.rs` | 411 ms (381 to 470) | 389 ms (356 to 412) | 457 ms (386 to 517) |
+| Named repository, `builder.go`, fresh | 283 ms | 386 ms | 294 ms |
+| Named repository, `notify.rs`, fresh | 269 ms | 398 ms | 348 ms |
+| After the wait and the index, `README.md` | 50 ms | 0.03 ms | 0.03 ms |
+| After the wait and the index, `builder.go` | 181 ms | 30 ms | 29 ms |
+
+The wait is within noise of before #652 (+12 ms) and main is 180 ms over. The warm-read
+gains of #652 are all kept. Still open: the cold `notify.rs` reads on the branch are 45 to
+80 ms over before #652 (the ranges overlap); the cause was not found, the likely one is the
+background step of an earlier state of the same test process.
+
+`TestFirstReadLake` now waits for the index (`state.indexed`, closed when the background
+step is done) and logs it: the index is ready 57 to 91 ms after the wait. DuckDB spilled
+nothing on this lake (the spill directory stayed empty); there is no setting for a 4 GB cap
+(`openViews` sets only the memory limit), so the cap was not applied.
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls

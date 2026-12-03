@@ -140,6 +140,9 @@ type state struct {
 	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
+	// indexed is closed when the background build of the head files and authors is done.
+	indexed     chan struct{}
+	indexedOnce sync.Once
 	// gone is closed when a newer state replaces this one.
 	gone  chan struct{}
 	users sync.WaitGroup
@@ -301,7 +304,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, nil
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -397,15 +400,8 @@ func (s *Server) swap(st *state) {
 // stops when the state is replaced.
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := st.untilGone()
 	defer cancel()
-	go func() {
-		select {
-		case <-st.gone:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 	// The heads, the files of each head, commit graphs and default branch chains first: a
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
@@ -448,15 +444,9 @@ func (s *Server) warmHeads(st *state) {
 // stops when the state is replaced. It holds a user of the state, as warmHeads does.
 func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	defer st.users.Done()
-	ctx, cancel := context.WithCancel(context.Background())
+	defer st.indexedOnce.Do(func() { close(st.indexed) })
+	ctx, cancel := st.untilGone()
 	defer cancel()
-	go func() {
-		select {
-		case <-st.gone:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 	start := time.Now()
 	var wg sync.WaitGroup
 	for _, r := range repos {
@@ -473,6 +463,19 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	}
 	wg.Wait()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
+}
+
+// untilGone returns a context that ends when the state is replaced or cancel is called.
+func (st *state) untilGone() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-st.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.
