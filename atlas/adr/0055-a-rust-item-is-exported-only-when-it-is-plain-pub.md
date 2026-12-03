@@ -313,6 +313,54 @@ Not reached, and why:
   SQL as constants, and that is the module rules at work, not a scan. A cache of the
   compiled condition per path would make repeat calls cheap; not built.
 
+### Closing the last two gaps (2026-12-03, round five)
+
+Asked: no regression for parse and query PRs, so close inside this PR the exported_api
++9 ms on a Rust path and the derive fixed cost (+0.2 s tokio parse, +0.09 s sync).
+
+Found (tokio lake, server, 8 cores pinned, other jobs at load 10 to 130):
+
+- The reader condition listed every row kind in one IN-list, so a path with many hidden files
+  produced a long SQL and a long evaluation. `ExportedSQLUnder` was already cached per
+  (tree, path) on the Repo, so the steady-state cost is the size of that condition.
+- The derive's floor on one tree, from the profile spans (`rust.derive` and its children):
+  engine open about 48 ms, selection 38 ms, rules 139 ms, close 25 ms, write 27 ms.
+- A structural twin (skip the rules when the changed `.rs` blobs have the same imports and
+  symbols, byte offsets included, as a parent commit's derived tree) was built and measured
+  twice and removed: found among all derived trees it cost 380 to 420 ms per tree (more than
+  the rules it saves), and scoped to the parent commit's tree with the fingerprints read by
+  `blob_oid IN (...)` it still cost 59 ms when it hit and 85 ms when it failed. On the sync
+  bench the second new tree fails it, so the total rose (370 ms against 245 ms). It does not
+  pay, so it is not in the code. A line-diff skip ("no mod/use/pub line changed") is not
+  safe: a comment that moves an inline module changes the `'+'||start_byte` rows.
+
+Built: the reader splits the rows into four IN-lists (hidden files, re-exported items,
+exported inline modules, private-type members) and drops a term whose list is empty; the
+derive has perf spans (`rust.derive`, `.select`, `.rules`, `.close`, `.write`).
+`TestExportedAPIAcrossRustFiles` now also covers a comment commit and a re-export commit.
+
+Numbers (interleaved main, main2, new; the noise band is main against main2):
+
+| Measure | main / main2 | this branch |
+|---|---|---|
+| tokio parse wall, two quiet rounds | 8.48 to 8.58 / 8.08 to 8.72 s | 8.23 to 9.00 s (inside the band) |
+| tokio parse user CPU | 46.8 to 47.6 s | 47.2 to 47.9 s (+0.3 s) |
+| etcd parse wall | 12.52 / 12.54 s | 12.56 s |
+| tokio sync of one .rs commit (crawl+parse+derive) | 2.46 s / 2.46 s (band 2.40 to 2.52) | 2.69 s (+0.23 s) |
+| exported_api tokio/src/sync p50 | 53 / 54 ms | 57 ms (+3 ms) |
+| exported_api etcd p50 | 63 / 63 ms | 62 ms |
+| MCP smoke (tokio, etcd) | 0 errors | 0 errors |
+
+Reached: parse wall and CPU within noise on tokio and etcd; etcd exported_api at main.
+
+Floor, not reached: the one-.rs sync is +0.23 s and exported_api on a tokio Rust path
++3 ms. The sync must derive the changed tree (a new tree cannot be answered without the
+rules, and the twin shortcut costs more than it saves); the fixed cost is engine open 48 +
+selection 38 + rules 139 + close and write about 50 ms. Making the rules incremental per
+crate would cut at most the part outside the touched crate, and in tokio the touched crate
+is most of the files; left out for that reason. The measurements on the loaded server have
+about 0.05 s of noise on the sync and 5 ms on the reader.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers

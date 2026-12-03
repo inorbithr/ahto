@@ -795,6 +795,33 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 			t.Errorf("after a docs commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
 		}
 	}
+	// A comment appended to a .rs file moves no declaration: the tree takes the rows of the
+	// derived tree it shares the files with (structuralTwin). A change to the module tree
+	// does not: the rules run and the item comes back.
+	gittest.Commit(t, w, "c/src/api.rs", "pub fn open() {}\nfn private() {}\n// bench\n", "comment")
+	crawlParsed(t, s, w)
+	f = serveSettings(t, w, s)
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": false, "open": true, "Kept": true, "member": false} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a comment commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
+	gittest.Commit(t, w, "c/src/lib.rs", "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\npub mod ext;\nmod ptype;\npub use hidden::leak;\n", "re-export")
+	crawlParsed(t, s, w)
+	f = serveSettings(t, w, s)
+	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"leak": true, "deeper": false, "open": true} {
+		if got := has(rows, map[string]string{"name": name}); got != want {
+			t.Errorf("after a re-export commit: exported_api %s = %v, want %v in\n%v", name, got, want, rows)
+		}
+	}
 }
 
 // TestExportedAPIRustModuleForms: #619 (a member of a crate-private type in another file is

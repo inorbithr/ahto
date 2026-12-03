@@ -9,6 +9,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // The SQL of the Rust module tree. Rust names a module by a path, crate::a::b, whose first
@@ -192,6 +193,7 @@ const rustDeriveMemory = "128MB"
 // only when plain pub on the whole path from the crate root, which the parse of one file
 // cannot see; the readers of symbols.exported (exported_api, search) read this table.
 func DeriveRustHidden(ctx context.Context, l *lake.Lake) (Derived, error) {
+	defer perf.Span(ctx, "rust.derive")()
 	d := Derived{Table: lake.TableRustHidden}
 	e, err := openMem(ctx, l, true, "", rustDeriveMemory)
 	if err != nil {
@@ -201,6 +203,7 @@ func DeriveRustHidden(ctx context.Context, l *lake.Lake) (Derived, error) {
 	// a tree already derived, that tree's rows: the same answer, so they are copied instead of
 	// reading the imports again (a commit that touches no .rs file, the same tree seen from
 	// another ref). A tree with no such twin comes back with null columns.
+	endSel := perf.Span(ctx, "rust.select")
 	res, err := e.SQL(ctx, `WITH sig AS (
   SELECT tree_oid, md5(string_agg(path || ':' || oid, ',' ORDER BY path)) AS s
   FROM tree_files WHERE `+ExtOf("path")+` = '.rs' GROUP BY tree_oid),
@@ -213,6 +216,7 @@ FROM sel JOIN sig n ON n.tree_oid = sel.tree_oid
 LEFT JOIN sig o ON o.s = n.s AND o.tree_oid IN (SELECT tree_oid FROM rust_hidden)
 LEFT JOIN rust_hidden h ON h.tree_oid = o.tree_oid
 ORDER BY sel.tree_oid`)
+	endSel()
 	if err != nil || len(res.Rows) == 0 {
 		return d, errors.Join(err, e.Close())
 	}
@@ -240,7 +244,9 @@ ORDER BY sel.tree_oid`)
 		for _, r := range todo[i:min(i+rustHiddenBatch, len(todo))] {
 			q = append(q, duckdb.QuoteText(r[0].(string)))
 		}
+		endRules := perf.Span(ctx, "rust.rules")
 		out, err := e.SQL(ctx, fmt.Sprintf(rustHiddenSQL, strings.Join(q, ", ")))
+		endRules()
 		if err != nil {
 			return d, errors.Join(err, e.Close())
 		}
@@ -248,9 +254,13 @@ ORDER BY sel.tree_oid`)
 			rows = append(rows, lake.RustHiddenRow{TreeOID: r[0].(string), Path: r[1].(string), Item: r[2].(string)})
 		}
 	}
-	if err := e.Close(); err != nil {
+	endClose := perf.Span(ctx, "rust.close")
+	err = e.Close()
+	endClose()
+	if err != nil {
 		return d, err
 	}
+	defer perf.Span(ctx, "rust.write")()
 	r, err := l.Begin(ctx)
 	if err != nil {
 		return d, err
@@ -322,15 +332,22 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 	var rs *rustSets
 	if len(res.Rows) > 0 {
 		rs = &rustSets{}
-		var hid, keys []string
+		var hid, items, plus, bang []string
 		for _, row := range res.Rows {
 			p, item := row[0].(string), row[1].(string)
-			if item == "" {
+			switch {
+			case item == "":
 				hid = append(hid, duckdb.QuoteText(p))
+			case item[0] == '+':
+				plus = append(plus, duckdb.QuoteText(p+rustKeySep+item))
+			case item[0] == '!':
+				bang = append(bang, duckdb.QuoteText(p+rustKeySep+item))
+			default:
+				items = append(items, duckdb.QuoteText(p+rustKeySep+item))
 			}
-			keys = append(keys, duckdb.QuoteText(p+rustKeySep+item))
 		}
-		rs.hid, rs.keys = strings.Join(hid, ", "), strings.Join(keys, ", ")
+		rs.hid, rs.items = strings.Join(hid, ", "), strings.Join(items, ", ")
+		rs.plus, rs.bang = strings.Join(plus, ", "), strings.Join(bang, ", ")
 	}
 	r.rustTree.Add(key, rs)
 	return rs, nil
@@ -339,20 +356,36 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.
 const rustKeySep = "\x1f"
 
-// rustSets are the rows of rust_hidden of one tree as the lists of an IN: hid the paths of
-// the files in a hidden module, keys every row as path, separator, item.
-type rustSets struct{ hid, keys string }
+// rustSets are the rows of rust_hidden of one tree as the lists of an IN, one per kind of row,
+// so a probe reads only the rows of its kind: hid the paths of the files in a hidden module,
+// items the re-exported items (path, separator, item), plus the inline modules a pub use
+// exports ('+' and the start byte), bang the members of a crate-private type ('!' and the
+// type).
+type rustSets struct{ hid, items, plus, bang string }
 
 func (rs *rustSets) exportedIn(s, path string) string {
-	key := func(item string) string { return `(` + path + ` || chr(31) || ` + item + `) IN (` + rs.keys + `)` }
+	in := func(x, list string) string {
+		if list == "" {
+			return `false`
+		}
+		return `(` + path + ` || chr(31) || ` + x + `) IN (` + list + `)`
+	}
 	hidden := `false`
 	if rs.hid != "" {
 		hidden = path + ` IN (` + rs.hid + `)`
 	}
 	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
-	return `(((` + s + `.exported AND (NOT ` + hidden + ` OR ` + key(`'*'`) + ` OR ` + key(item) + `))
-    OR ` + key(`'+' || `+s+`.start_byte`) + `)
-    AND NOT coalesce(` + key(`'!' || ltrim(`+s+`.container, '*')`) + `, false))`
+	c := `((` + s + `.exported AND (NOT ` + hidden + ` OR ` + in(`'*'`, rs.items) + ` OR ` + in(item, rs.items) + `))`
+	if rs.plus != "" {
+		c += `
+    OR ` + in(`'+' || `+s+`.start_byte`, rs.plus)
+	}
+	c += `)`
+	if rs.bang != "" {
+		c += `
+    AND NOT coalesce(` + in(`'!' || ltrim(`+s+`.container, '*')`, rs.bang) + `, false)`
+	}
+	return `(` + c + `)`
 }
 
 // treeList is the quoted tree oids of the first column of rows, for an IN list.
