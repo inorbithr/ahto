@@ -19,14 +19,15 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/assets.txt"
 # shellcheck source=lib/msi.sh
 . "$here/lib/msi.sh"
+# shellcheck source=lib/sums.sh
+. "$here/lib/sums.sh"
 "$here/checktag.sh" "$tag"
+# A pre-release has no MSI (the same numeric version as its release would share a ProductCode,
+# so MajorUpgrade could not replace it) and so no manifest.
+case "$tag" in *-*) echo "winget.sh: $tag is a pre-release, no manifest" >&2; exit 1 ;; esac
 
 name="$asset_prefix-windows-amd64$windows_msi_ext"
-sha="$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1 }' "$sums")"
-case "$sha" in
-[0-9a-f]*) [ "${#sha}" -eq 64 ] || { echo "winget.sh: bad sum for $name in $sums" >&2; exit 1; } ;;
-*) echo "winget.sh: no sum for $name in $sums" >&2; exit 1 ;;
-esac
+sha="$(sum_of "$sums" "$name")" # not piped: a pipe would hide its exit status
 sha="$(echo "$sha" | tr 'a-f' 'A-F')"
 version="${tag#v}"
 code="$(msi_product_code "$(msi_version "$tag")")"

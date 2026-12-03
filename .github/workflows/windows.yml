@@ -5,7 +5,7 @@
 # ahto.exe and uninstalls it (issue #624). It is the one definition of
 # the Windows build: release.yml calls it for a tag (job build-windows, web-app true, so the
 # zip embeds the web app) and it runs on its own for a pull request that touches what it
-# proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows.
+# proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows and the MSI as ahto-windows-msi (none for a pre-release tag).
 #
 # Why native: ahto uses cgo for DuckDB (atlas/adr/0003); duckdb-go ships a prebuilt
 # windows-amd64 library for MinGW-w64 (go.duckdb.org/libduckdb/windows-amd64), and the
@@ -121,6 +121,7 @@ jobs:
       # The MSI (scripts/msi.sh). WiX 5 is pinned: from 6 on, WiX asks for a paid maintenance
       # fee for some uses, and 5 is MS-RL. Version read 2026-12-03 from nuget.org.
       - name: msi, build
+        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
         run: |
           dotnet tool install --global wix --version 5.0.2
           export PATH="$PATH:$USERPROFILE/.dotnet/tools"
@@ -137,6 +138,7 @@ jobs:
           echo "AHTO_WINDOWS_SIGNING is set, but no signtool step exists yet (issue 624)" >&2
           exit 1
       - name: smoke, msi installs, runs and uninstalls
+        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -153,10 +155,30 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList '/x', $msi, '/qn' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x exit $($p.ExitCode)" }
           if (Test-Path $exe) { throw 'ahto.exe is still there after uninstall' }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if ($path -split ';' | Where-Object { $_.TrimEnd('\') -eq (Join-Path $env:ProgramFiles 'ahto') }) { throw 'the ahto folder is still on the machine PATH after uninstall' }
+      # winget.sh on the real MSI: its sum goes into a SHA256SUMS, the script writes the three
+      # manifest files for a fixed test tag, and the installer file must carry that sum.
+      - name: smoke, winget manifest from the msi
+        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+        run: |
+          sum="$(sha256sum dist/ahto-windows-amd64.msi | cut -d' ' -f1)"
+          printf '%s  ahto-windows-amd64.msi\n' "$sum" >"$RUNNER_TEMP/SHA256SUMS"
+          bash scripts/winget.sh v9.9.9 "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/winget"
+          for f in InOrbit.Ahto.yaml InOrbit.Ahto.installer.yaml InOrbit.Ahto.locale.en-US.yaml; do
+            test -s "$RUNNER_TEMP/winget/$f" || { echo "missing $f" >&2; exit 1; }
+          done
+          grep -qi "InstallerSha256: $sum" "$RUNNER_TEMP/winget/InOrbit.Ahto.installer.yaml" || { echo "the manifest does not carry the msi sum" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-windows
-          path: |
-            dist/ahto-windows-amd64.zip
-            dist/ahto-windows-amd64.msi
+          path: dist/ahto-windows-amd64.zip
+          if-no-files-found: error
+      # A pre-release has no MSI (see the ADR): it shares its numeric version, and so its
+      # ProductCode, with the release, so MajorUpgrade could not replace it.
+      - if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ahto-windows-msi
+          path: dist/ahto-windows-amd64.msi
           if-no-files-found: error

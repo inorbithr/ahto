@@ -3,7 +3,7 @@
      ahto.exe in %ProgramFiles%\ahto, that folder added to the system PATH, an upgrade replaces the
      old version. The values come from msi.sh: Version, ProductCode (one per version) and AhtoExe. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="ahto" Manufacturer="ahto" Version="$(Version)" ProductCode="$(ProductCode)"
+  <Package Name="ahto" Manufacturer="InOrbit" Version="$(Version)" ProductCode="$(ProductCode)"
            UpgradeCode="0B6F1C52-7D4A-5E36-9A1B-4C8E2D7F3A90" Scope="perMachine" Compressed="yes">
     <SummaryInformation Description="ahto: ask questions of your code with SQL" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of ahto is already installed." />

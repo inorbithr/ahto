@@ -14,21 +14,21 @@ base="${3:-https://github.com/${GITHUB_REPOSITORY:-inorbithr/ahto}/releases/down
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=assets.txt
 . "$here/assets.txt"
+# shellcheck source=lib/sums.sh
+. "$here/lib/sums.sh"
 "$here/checktag.sh" "$tag"
 
-sum_of() { # sum_of <os-arch> : the SHA-256 of the archive of that target
-	s="$(awk -v n="$asset_prefix-$1$archive_ext" '$2 == n || $2 == "*" n { print $1 }' "$sums")"
-	case "$s" in
-	[0-9a-f]*) [ "${#s}" -eq 64 ] || { echo "formula.sh: bad sum for $asset_prefix-$1$archive_ext in $sums" >&2; exit 1; } ;;
-	*) echo "formula.sh: no sum for $asset_prefix-$1$archive_ext in $sums" >&2; exit 1 ;;
-	esac
-	echo "$s"
-}
+# Assignments, not $(...) inside the sed arguments: a failed substitution there would not stop
+# the script, and the formula would print with an empty sum.
+sha_darwin_arm64="$(sum_of "$sums" "$asset_prefix-darwin-arm64$archive_ext")"
+sha_darwin_amd64="$(sum_of "$sums" "$asset_prefix-darwin-amd64$archive_ext")"
+sha_linux_arm64="$(sum_of "$sums" "$asset_prefix-linux-arm64$archive_ext")"
+sha_linux_amd64="$(sum_of "$sums" "$asset_prefix-linux-amd64$archive_ext")"
 
 sed -e "s|@VERSION@|${tag#v}|g" -e "s|@BASE@|$base|g" \
 	-e "s|@PREFIX@|$asset_prefix|g" -e "s|@EXT@|$archive_ext|g" -e "s|@ENTRY@|$archive_entry|g" \
-	-e "s|@SHA_DARWIN_ARM64@|$(sum_of darwin-arm64)|" \
-	-e "s|@SHA_DARWIN_AMD64@|$(sum_of darwin-amd64)|" \
-	-e "s|@SHA_LINUX_ARM64@|$(sum_of linux-arm64)|" \
-	-e "s|@SHA_LINUX_AMD64@|$(sum_of linux-amd64)|" \
+	-e "s|@SHA_DARWIN_ARM64@|$sha_darwin_arm64|" \
+	-e "s|@SHA_DARWIN_AMD64@|$sha_darwin_amd64|" \
+	-e "s|@SHA_LINUX_ARM64@|$sha_linux_arm64|" \
+	-e "s|@SHA_LINUX_AMD64@|$sha_linux_amd64|" \
 	"$here/ahto.rb.in"
