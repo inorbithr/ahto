@@ -32,6 +32,51 @@ type Server struct {
 
 	nodes  []*Node
 	shares *Shares
+	ops    Ops
+}
+
+// Ops is what CreateInvite and JoinNetwork do. The command line owns the code (the CA key,
+// the saved settings file), so the gateway is given it here, and the command and the
+// service run the same functions. Unset, both answer UNIMPLEMENTED.
+type Ops struct {
+	Invite func(context.Context, *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error)
+	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
+}
+
+// WithOps sets the invite and join functions and returns the server.
+func (s *Server) WithOps(o Ops) *Server { s.ops = o; return s }
+
+// CreateInvite makes an invite for a network. Its answer is never logged here.
+func (s *Server) CreateInvite(ctx context.Context, req *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
+	if s.ops.Invite == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot make invites")
+	}
+	if req.GetNetwork() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	if req.GetTtlSeconds() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "ttl_seconds must not be negative")
+	}
+	res, err := s.ops.Invite(ctx, req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return res, nil
+}
+
+// JoinNetwork joins a network from an invite. Its request is never logged here.
+func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
+	if s.ops.Join == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot join networks")
+	}
+	if req.GetInvite() == "" || req.GetFingerprint() == "" {
+		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
+	}
+	res, err := s.ops.Join(ctx, req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return res, nil
 }
 
 // DefaultWatchEvery is how often WatchPeers looks for a change.

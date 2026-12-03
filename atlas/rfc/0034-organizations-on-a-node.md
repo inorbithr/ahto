@@ -318,3 +318,39 @@ accepted (the run got an id on the peer; it then failed at the git fetch, becaus
 placeholder, which is after the gate). Limits of the run: both gateways on one host, so no
 network between hosts; the accepting node is its own one-node authority group, not a Raft voter
 of the sender's group; the model key was a placeholder and the run never reached the model.
+
+## Update 2026-12-03: network screens, invite and join in the UI (issue 281)
+
+Found 2026-12-03 (main at the branch point): the UI had no page for networks. The P2PService
+was read only (list, self, peers, watch, members), so a screen could show a network but not
+mint an invite or join one; both lived in the CLI (`cli/p2p_invite.go`). There were no other
+copies of the invite or join logic to fold: the CLI was the only one.
+
+Decided:
+- One implementation. `p2pInvite` and `p2pJoin` now call `createInvite` and `joinNetwork`
+  in `cli/p2p_invite.go`, and the gateway's `Ops` hooks (`src/p2p/service.go`, set in
+  `cli/settings.go` by `p2pOps`) call the same two functions. REST, gRPC and MCP get
+  `CreateInvite` (`POST /v1/p2p/networks/{network}/invites`) and `JoinNetwork`
+  (`POST /v1/p2p/networks:join`), so an agent has what the UI has. `p2p` is admin only.
+- Secrets. The invite and the one-time code are never logged: `keepsNothing` in
+  `src/protocol/calllog.go` keeps neither arguments nor result for these two tools. The UI
+  keeps them in one card's state, shows them once with a copy button, and never writes them to
+  the address or localStorage. The CA key is not a REST argument: the service reads the node's
+  own key file.
+- A join through a running gateway cannot start the network: a gateway holds only the networks
+  it started with. So `JoinNetwork` writes the saved settings and answers
+  `restart_required`, and `saveNetwork` refuses a network id already in the saved settings
+  (this also guards the CLI).
+- Screens. `#/networks` lists Personal (admission `list` or open) and Organization
+  (admission `members`) networks, and the Join card; `#/networks/<id>` shows self, shares,
+  the peers (polled every five seconds, as the list is small), the members, and the Invite
+  card. The network is in the address, per the Design above.
+
+Built: the backend above with `TestP2PServiceInviteAndJoin` and `TestCallLogKeepsNoInvite`;
+`ui/app/src/networks.ts` (typed REST and pure helpers), `views/networks.tsx`, the page in
+`app.tsx`, and `test/networks.test.ts`.
+
+Not built, from the issue: live peer updates over the WatchPeers stream (the page polls),
+admitting a joined peer from the UI (the log's admit is still `ahto p2p admit`), editing shares,
+revoking members, and a Personal network made from the UI
+(`ahto p2p ca init` stays in the CLI).

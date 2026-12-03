@@ -187,6 +187,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if net == nil {
 		net = p2p.NewServer(nil, nil)
 	}
+	net.WithOps(p2pOps(ctx))
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
 	}

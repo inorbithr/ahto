@@ -170,9 +170,13 @@ func P2PCommand() *ucli.Command {
 // in it yet, a network with defaults only, so a node can make keys and an admin can
 // start a log before the config is written.
 func p2pNetwork(ctx context.Context, cmd *ucli.Command) (p2p.Settings, p2p.Network, error) {
+	return networkByID(ctx, cmd.String("network"))
+}
+
+// networkByID is p2pNetwork for an id the caller already has (the flag, or a request).
+func networkByID(ctx context.Context, id string) (p2p.Settings, p2p.Network, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	s := cfg.P2P
-	id := cmd.String("network")
 	n, err := s.Network(id)
 	if err == nil {
 		return s, n, nil

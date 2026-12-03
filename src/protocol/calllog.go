@@ -153,7 +153,7 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 		}
 	}
 	c.ResultBytes = len(text)
-	if !strings.HasPrefix(c.Tool, "identity_") {
+	if !keepsNothing(c.Tool) {
 		c.Arguments, c.ArgumentsCut = keep(req.Params.Arguments, maxLogArguments)
 		if err == nil {
 			c.Result, c.ResultCut = keep([]byte(text), maxLogResult)
@@ -422,4 +422,10 @@ func newLogID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// keepsNothing reports whether a tool's arguments and result are kept in no form: the
+// identity tools, and the p2p tools that carry an invite, a fingerprint or a one-time code.
+func keepsNothing(tool string) bool {
+	return strings.HasPrefix(tool, "identity_") || tool == "p2p_create_invite" || tool == "p2p_join_network"
 }

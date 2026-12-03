@@ -11,7 +11,8 @@
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only. While identity is on, only a network admin may call them; with
+// method is read only but CreateInvite and JoinNetwork, which are `ahto p2p invite` and
+// `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 
 package p2pv1
@@ -29,6 +30,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	P2PService_CreateInvite_FullMethodName = "/ahto.p2p.v1.P2PService/CreateInvite"
+	P2PService_JoinNetwork_FullMethodName  = "/ahto.p2p.v1.P2PService/JoinNetwork"
 	P2PService_ListNetworks_FullMethodName = "/ahto.p2p.v1.P2PService/ListNetworks"
 	P2PService_GetSelf_FullMethodName      = "/ahto.p2p.v1.P2PService/GetSelf"
 	P2PService_ListPeers_FullMethodName    = "/ahto.p2p.v1.P2PService/ListPeers"
@@ -44,6 +47,22 @@ const (
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 type P2PServiceClient interface {
+	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+	// invite` does. The response carries the invite, the fingerprint (send it apart from the
+	// invite) and, for a network with a pre-shared key, the one-time code that opens the key
+	// in the invite. Nothing is stored: the invite and the code are shown once, and the
+	// gateway does not log them. The invite grants nothing until an admin admits the joiner.
+	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+	// no CA key here or no membership log yet.
+	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
+	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+	// the expiry and the fingerprint, adds the network to the saved settings, writes the
+	// membership log's first entry and makes this node's key for it. The response carries
+	// the peer ID for the admin to admit. The network starts at the next restart of the
+	// gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
+	// for an invite that does not read, verify or match the fingerprint, an expired one, a
+	// missing code, or a settings file that cannot take the network.
+	JoinNetwork(ctx context.Context, in *JoinNetworkRequest, opts ...grpc.CallOption) (*JoinNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -85,6 +104,26 @@ type p2PServiceClient struct {
 
 func NewP2PServiceClient(cc grpc.ClientConnInterface) P2PServiceClient {
 	return &p2PServiceClient{cc}
+}
+
+func (c *p2PServiceClient) CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateInviteResponse)
+	err := c.cc.Invoke(ctx, P2PService_CreateInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) JoinNetwork(ctx context.Context, in *JoinNetworkRequest, opts ...grpc.CallOption) (*JoinNetworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinNetworkResponse)
+	err := c.cc.Invoke(ctx, P2PService_JoinNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *p2PServiceClient) ListNetworks(ctx context.Context, in *ListNetworksRequest, opts ...grpc.CallOption) (*ListNetworksResponse, error) {
@@ -163,6 +202,22 @@ func (c *p2PServiceClient) GetMemberAt(ctx context.Context, in *GetMemberAtReque
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 type P2PServiceServer interface {
+	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+	// invite` does. The response carries the invite, the fingerprint (send it apart from the
+	// invite) and, for a network with a pre-shared key, the one-time code that opens the key
+	// in the invite. Nothing is stored: the invite and the code are shown once, and the
+	// gateway does not log them. The invite grants nothing until an admin admits the joiner.
+	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+	// no CA key here or no membership log yet.
+	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
+	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+	// the expiry and the fingerprint, adds the network to the saved settings, writes the
+	// membership log's first entry and makes this node's key for it. The response carries
+	// the peer ID for the admin to admit. The network starts at the next restart of the
+	// gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
+	// for an invite that does not read, verify or match the fingerprint, an expired one, a
+	// missing code, or a settings file that cannot take the network.
+	JoinNetwork(context.Context, *JoinNetworkRequest) (*JoinNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -206,6 +261,12 @@ type P2PServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedP2PServiceServer struct{}
 
+func (UnimplementedP2PServiceServer) CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateInvite not implemented")
+}
+func (UnimplementedP2PServiceServer) JoinNetwork(context.Context, *JoinNetworkRequest) (*JoinNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method JoinNetwork not implemented")
+}
 func (UnimplementedP2PServiceServer) ListNetworks(context.Context, *ListNetworksRequest) (*ListNetworksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListNetworks not implemented")
 }
@@ -243,6 +304,42 @@ func RegisterP2PServiceServer(s grpc.ServiceRegistrar, srv P2PServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&P2PService_ServiceDesc, srv)
+}
+
+func _P2PService_CreateInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).CreateInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_CreateInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).CreateInvite(ctx, req.(*CreateInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_JoinNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).JoinNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_JoinNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).JoinNetwork(ctx, req.(*JoinNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _P2PService_ListNetworks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -353,6 +450,14 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "ahto.p2p.v1.P2PService",
 	HandlerType: (*P2PServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreateInvite",
+			Handler:    _P2PService_CreateInvite_Handler,
+		},
+		{
+			MethodName: "JoinNetwork",
+			Handler:    _P2PService_JoinNetwork_Handler,
+		},
 		{
 			MethodName: "ListNetworks",
 			Handler:    _P2PService_ListNetworks_Handler,

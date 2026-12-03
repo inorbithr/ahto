@@ -504,6 +504,13 @@
   },
   {
     "tag": "p2p",
+    "name": "CreateInvite",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/invites",
+    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and, for a network with a pre-shared key, the one-time code that opens the key\nin the invite. Nothing is stored: the invite and the code are shown once, and the\ngateway does not log them. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet."
+  },
+  {
+    "tag": "p2p",
     "name": "GetMemberAt",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",
@@ -515,6 +522,13 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/self",
     "description": "Returns what this node knows about itself in one network: peer ID, mode, the\naddresses it listens on and the ones it gives others, reachability and its bootstrap\npeers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this\nnode does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "JoinNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks:join",
+    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one, a\nmissing code, or a settings file that cannot take the network."
   },
   {
     "tag": "p2p",

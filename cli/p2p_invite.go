@@ -21,6 +21,9 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/settings"
@@ -89,49 +92,105 @@ func p2pInviteCommand(network ucli.Flag) *ucli.Command {
 }
 
 func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
-	s, n, err := p2pNetwork(ctx, cmd)
+	res, err := createInvite(ctx, inviteParams{
+		Network:   cmd.String("network"),
+		CAKey:     cmd.String("ca-key"),
+		TTL:       cmd.Duration("ttl"),
+		TTLSet:    cmd.IsSet("ttl"),
+		Bootstrap: cmd.StringSlice("bootstrap"),
+	})
 	if err != nil {
 		return err
 	}
-	ttl := cmd.Duration("ttl")
-	if ttl <= 0 || ttl > inviteMaxTTL {
-		return fmt.Errorf("p2p: --ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
+	w := cmd.Root().Writer
+	if _, err = fmt.Fprintf(w, `invite: %s
+fingerprint: %s (send it apart from the invite, by another channel)
+expires: %s
+`, res.Invite, res.Fingerprint, res.Expires.Format(time.RFC3339)); err != nil {
+		return err
 	}
-	if n.PSKFile != "" && !cmd.IsSet("ttl") {
+	joinHint := "ahto p2p join <invite> --fingerprint <fingerprint>"
+	if res.Code != "" {
+		joinHint += " --code-file <file>"
+		if _, err = fmt.Fprintf(w, "code: %s (opens the pre-shared key in the invite; send it apart from the invite and the fingerprint)\n"+
+			"The node gives the code with --code-file <file> (or - for stdin) or %sJOIN_CODE. --code also works but shows in ps and shell history.\n", res.Code, EnvPrefix); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(w, `
+On the new node: %s
+It prints its peer ID; then here: ahto p2p admit <peer id> --network %s --name <label>, and ahto p2p publish.
+`, joinHint, res.Network)
+	return err
+}
+
+// inviteParams is what an invite is made from: the flags of `ahto p2p invite`, or the
+// fields of P2PService.CreateInvite. TTL is the default for a zero TTLSet.
+type inviteParams struct {
+	Network, CAKey string
+	TTL            time.Duration
+	TTLSet         bool
+	Bootstrap      []string
+}
+
+// inviteResult is a made invite. Code is empty unless the network has a pre-shared key.
+type inviteResult struct {
+	Network, Invite, Fingerprint, Code string
+	Expires                            time.Time
+}
+
+// createInvite signs an invite for a network with the CA key on this node. It is the one
+// implementation behind the command and the service.
+func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
+	s, n, err := networkByID(ctx, p.Network)
+	if err != nil {
+		return inviteResult{}, err
+	}
+	ttl := p.TTL
+	if !p.TTLSet && ttl == 0 {
+		ttl = inviteTTL
+	}
+	if ttl <= 0 || ttl > inviteMaxTTL {
+		return inviteResult{}, fmt.Errorf("p2p: --ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
+	}
+	if n.PSKFile != "" && !p.TTLSet {
 		ttl = invitePSKTTL
 	}
-	boot := cmd.StringSlice("bootstrap")
+	boot := p.Bootstrap
 	if len(boot) == 0 {
 		boot = n.Bootstrap
 	}
 	if n.PSKFile != "" {
 		for _, b := range boot {
 			if err := p2p.CheckTCPBootstrap(b); err != nil {
-				return fmt.Errorf("p2p: --bootstrap: %w", err)
+				return inviteResult{}, fmt.Errorf("p2p: --bootstrap: %w", err)
 			}
 		}
 	}
 	if len(boot) == 0 {
-		return fmt.Errorf("p2p: network %s has no bootstrap peers; give --bootstrap <multiaddr>/p2p/<id>", n.ID)
+		return inviteResult{}, fmt.Errorf("p2p: network %s has no bootstrap peers; give --bootstrap <multiaddr>/p2p/<id>", n.ID)
 	}
-	keyPath := caKeyPath(cmd, s, n)
+	keyPath := p.CAKey
+	if keyPath == "" {
+		keyPath = s.CAKeyPath(n)
+	}
 	key, _, err := p2p.LoadKey(keyPath, false)
 	if err != nil {
-		return err
+		return inviteResult{}, err
 	}
 	ca, err := p2p.PublicCA(key)
 	if err != nil {
-		return err
+		return inviteResult{}, err
 	}
 	l, err := openLog(s.LogPath(n), n)
 	if err != nil {
-		return err
+		return inviteResult{}, err
 	}
 	if l.Len() == 0 {
-		return fmt.Errorf("p2p: network %s has no membership log yet; run `ahto p2p ca init` first", n.ID)
+		return inviteResult{}, fmt.Errorf("p2p: network %s has no membership log yet; run `ahto p2p ca init` first", n.ID)
 	}
 	if l.CA() != ca {
-		return fmt.Errorf("p2p: the log of network %s starts with CA %s, but the key at %s is %s", n.ID, l.CA(), keyPath, ca)
+		return inviteResult{}, fmt.Errorf("p2p: the log of network %s starts with CA %s, but the key at %s is %s", n.ID, l.CA(), keyPath, ca)
 	}
 	inv := nodeInvite{
 		V:         inviteVersion,
@@ -145,43 +204,24 @@ func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
 	if n.PSKFile != "" {
 		psk, err := p2p.LoadPSK(s.PSKPath(n))
 		if err != nil {
-			return err
+			return inviteResult{}, err
 		}
 		if code, inv.PSK, err = sealPSK(n.ID, psk); err != nil {
-			return err
+			return inviteResult{}, err
 		}
 	}
 	msg, err := inv.signed()
 	if err != nil {
-		return err
+		return inviteResult{}, err
 	}
 	if inv.Sig, err = key.Sign(msg); err != nil {
-		return err
+		return inviteResult{}, err
 	}
 	b, err := json.Marshal(inv)
 	if err != nil {
-		return err
+		return inviteResult{}, err
 	}
-	w := cmd.Root().Writer
-	if _, err = fmt.Fprintf(w, `invite: %s
-fingerprint: %s (send it apart from the invite, by another channel)
-expires: %s
-`, base64.RawURLEncoding.EncodeToString(b), l.Fingerprint(), inv.Expires.Format(time.RFC3339)); err != nil {
-		return err
-	}
-	joinHint := "ahto p2p join <invite> --fingerprint <fingerprint>"
-	if code != "" {
-		joinHint += " --code-file <file>"
-		if _, err = fmt.Fprintf(w, "code: %s (opens the pre-shared key in the invite; send it apart from the invite and the fingerprint)\n"+
-			"The node gives the code with --code-file <file> (or - for stdin) or %sJOIN_CODE. --code also works but shows in ps and shell history.\n", code, EnvPrefix); err != nil {
-			return err
-		}
-	}
-	_, err = fmt.Fprintf(w, `
-On the new node: %s
-It prints its peer ID; then here: ahto p2p admit <peer id> --network %s --name <label>, and ahto p2p publish.
-`, joinHint, n.ID)
-	return err
+	return inviteResult{Network: n.ID, Invite: base64.RawURLEncoding.EncodeToString(b), Fingerprint: l.Fingerprint(), Code: code, Expires: inv.Expires}, nil
 }
 
 func p2pJoinCommand() *ucli.Command {
@@ -207,9 +247,46 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() != 1 {
 		return errors.New("p2p: give the invite: ahto p2p join <invite> --fingerprint <fingerprint>")
 	}
-	inv, l, err := openInvite(cmd.Args().First(), cmd.String("fingerprint"), time.Now())
+	res, err := joinNetwork(ctx, joinParams{
+		Invite:      cmd.Args().First(),
+		Fingerprint: cmd.String("fingerprint"),
+		Listen:      cmd.StringSlice("p2p-listen"),
+		Code:        func() (string, error) { return joinCode(cmd) },
+	})
 	if err != nil {
 		return err
+	}
+	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
+fingerprint: %s
+peer id: %s
+settings: %s
+
+Send the peer ID%s to the network's admin: ahto p2p admit %s --network %s%s --name <label>, then ahto p2p publish.
+Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
+`, res.Network, res.Fingerprint, res.PeerID, res.Saved, withInvite(res.InviteID, " and the invite id"), res.PeerID, res.Network, withInvite(res.InviteID, " --invite "+res.InviteID))
+	return err
+}
+
+// joinParams is what a join is made from: the arguments of `ahto p2p join`, or the fields
+// of P2PService.JoinNetwork. Code is read only when the invite carries a pre-shared key.
+type joinParams struct {
+	Invite, Fingerprint string
+	Listen              []string
+	Code                func() (string, error)
+}
+
+// joinResult is a finished join.
+type joinResult struct {
+	Network, Fingerprint, PeerID, Saved, InviteID string
+}
+
+// joinNetwork adds the network an invite names to the saved settings, with this node's key
+// and the log's first entry. It is the one implementation behind the command and the
+// service.
+func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
+	inv, l, err := openInvite(p.Invite, p.Fingerprint, time.Now())
+	if err != nil {
+		return joinResult{}, err
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	// The paths serve will use for the network: the same settings plus it, defaulted.
@@ -235,25 +312,25 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	// that stopped after the settings write (issue #362): finish it, under the same CA.
 	if resume {
 		if err := checkHalfJoin(s, n, inv, l); err != nil {
-			return err
+			return joinResult{}, err
 		}
 		// A half join from before the pin has no fingerprint saved: the invite's was just
 		// checked, so save it (issue #383).
 		if n.Fingerprint == "" {
 			if saved, err = pinNetworkFingerprint(ctx, inv.Network, n.CA, l.Fingerprint()); err != nil {
-				return err
+				return joinResult{}, err
 			}
 			n.Fingerprint = l.Fingerprint()
 		}
 	}
 	var psk []byte
 	if len(inv.PSK) > 0 && (!resume || !pskPresent(s, n)) {
-		code, err := joinCode(cmd)
+		code, err := p.Code()
 		if err != nil {
-			return err
+			return joinResult{}, err
 		}
 		if psk, err = openPSK(inv.Network, code, inv.PSK); err != nil {
-			return err
+			return joinResult{}, err
 		}
 	}
 	if !resume {
@@ -261,12 +338,12 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 		if psk != nil {
 			entry["psk_file"] = inv.Network + ".psk"
 		}
-		if ls := cmd.StringSlice("p2p-listen"); len(ls) > 0 {
+		if ls := p.Listen; len(ls) > 0 {
 			entry["listen"] = ls
 		}
 		if psk != nil {
 			if err := writePSKFile(s.PSKPath(n), psk); err != nil {
-				return err
+				return joinResult{}, err
 			}
 		}
 		var err error
@@ -274,34 +351,26 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 			if psk != nil {
 				_ = os.Remove(s.PSKPath(n))
 			}
-			return err
+			return joinResult{}, err
 		}
 	} else if psk != nil {
 		if err := writePSKFile(s.PSKPath(n), psk); err != nil {
-			return err
+			return joinResult{}, err
 		}
 	}
 	// A log file with entries is kept: only a missing or empty one gets the genesis.
 	if held, err := p2p.ReadEntries(s.LogPath(n)); err != nil {
-		return err
+		return joinResult{}, err
 	} else if len(held) == 0 {
 		if err := l.Save(s.LogPath(n)); err != nil {
-			return err
+			return joinResult{}, err
 		}
 	}
 	_, id, err := p2p.LoadKey(s.KeyPath(n), true)
 	if err != nil {
-		return err
+		return joinResult{}, err
 	}
-	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
-fingerprint: %s
-peer id: %s
-settings: %s
-
-Send the peer ID%s to the network's admin: ahto p2p admit %s --network %s%s --name <label>, then ahto p2p publish.
-Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
-`, inv.Network, l.Fingerprint(), id, saved, withInvite(inv, " and the invite id"), id, inv.Network, withInvite(inv, " --invite "+inv.ID))
-	return err
+	return joinResult{Network: inv.Network, Fingerprint: l.Fingerprint(), PeerID: id.String(), Saved: saved, InviteID: inv.ID}, nil
 }
 
 // checkHalfJoin says whether network n, which the settings already name, is a join that
@@ -460,7 +529,15 @@ func openInvite(text, fingerprint string, now time.Time) (nodeInvite, *p2p.Log, 
 // p2p.networks, since the saved file would then hide those networks. It returns the
 // file's path.
 func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string, error) {
-	return editNetworks(ctx, entry, enable, func(list []any) ([]any, error) { return append(list, entry), nil })
+	return editNetworks(ctx, entry, enable, func(list []any) ([]any, error) {
+		// A running gateway holds the networks it started with: one joined since is in the file only.
+		for _, it := range list {
+			if m, ok := it.(map[string]any); ok && m["id"] == entry["id"] {
+				return nil, fmt.Errorf("p2p: network %v is in the saved settings already; restart ahto serve to start it", entry["id"])
+			}
+		}
+		return append(list, entry), nil
+	})
 }
 
 // pinNetworkFingerprint sets the fingerprint of network id, which the saved settings file
@@ -530,9 +607,38 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 }
 
 // withInvite is text when the invite has an id (older invites have none, and cannot be spent).
-func withInvite(inv nodeInvite, text string) string {
-	if inv.ID == "" {
+func withInvite(id, text string) string {
+	if id == "" {
 		return ""
 	}
 	return text
+}
+
+// p2pOps is the invite and join the gateway serves on P2PService, over the same functions as
+// the commands. ctx is the serve context, which holds the settings and the saved file.
+func p2pOps(ctx context.Context) p2p.Ops {
+	return p2p.Ops{
+		Invite: func(_ context.Context, r *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
+			res, err := createInvite(ctx, inviteParams{
+				Network:   r.GetNetwork(),
+				TTL:       time.Duration(r.GetTtlSeconds()) * time.Second,
+				TTLSet:    r.GetTtlSeconds() != 0,
+				Bootstrap: r.GetBootstrap(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &p2pv1.CreateInviteResponse{Network: res.Network, Invite: res.Invite, Fingerprint: res.Fingerprint, Code: res.Code, Expires: timestamppb.New(res.Expires)}, nil
+		},
+		Join: func(_ context.Context, r *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
+			res, err := joinNetwork(ctx, joinParams{
+				Invite: r.GetInvite(), Fingerprint: r.GetFingerprint(), Listen: r.GetListen(),
+				Code: func() (string, error) { return r.GetCode(), nil },
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &p2pv1.JoinNetworkResponse{Network: res.Network, Fingerprint: res.Fingerprint, PeerId: res.PeerID, InviteId: res.InviteID, Settings: res.Saved, RestartRequired: true}, nil
+		},
+	}
 }

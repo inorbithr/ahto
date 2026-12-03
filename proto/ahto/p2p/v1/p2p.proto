@@ -7,7 +7,8 @@ syntax = "proto3";
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only. While identity is on, only a network admin may call them; with
+// method is read only but CreateInvite and JoinNetwork, which are `ahto p2p invite` and
+// `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 package ahto.p2p.v1;
 
@@ -19,6 +20,32 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
 // P2PService reports this node's networks, its own state in each, its peers and the
 // members its network's log names.
 service P2PService {
+  // Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+  // invite` does. The response carries the invite, the fingerprint (send it apart from the
+  // invite) and, for a network with a pre-shared key, the one-time code that opens the key
+  // in the invite. Nothing is stored: the invite and the code are shown once, and the
+  // gateway does not log them. The invite grants nothing until an admin admits the joiner.
+  // Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+  // no CA key here or no membership log yet.
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks/{network}/invites"
+      body: "*"
+    };
+  }
+  // Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+  // the expiry and the fingerprint, adds the network to the saved settings, writes the
+  // membership log's first entry and makes this node's key for it. The response carries
+  // the peer ID for the admin to admit. The network starts at the next restart of the
+  // gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
+  // for an invite that does not read, verify or match the fingerprint, an expired one, a
+  // missing code, or a settings file that cannot take the network.
+  rpc JoinNetwork(JoinNetworkRequest) returns (JoinNetworkResponse) {
+    option (google.api.http) = {
+      post: "/v1/p2p/networks:join"
+      body: "*"
+    };
+  }
   // Lists every network this node runs, in config order, with this node's peer ID, the
   // network's CA and fingerprint, its members, the peers connected now, and what this
   // node shares with it. Takes no input. Empty when p2p is off.
@@ -242,4 +269,59 @@ message GetMemberAtResponse {
   repeated string roles = 5;
   // When its admission ended, as the log then said. Unset when it never did.
   google.protobuf.Timestamp expires = 6;
+}
+
+// CreateInviteRequest is the input of CreateInvite.
+message CreateInviteRequest {
+  // The network id.
+  string network = 1;
+  // How long the invite is valid, in seconds, at most 604800 (168 hours). 0 is 24 hours, or
+  // 1 hour for a network with a pre-shared key.
+  int64 ttl_seconds = 2;
+  // Bootstrap multiaddrs ending in /p2p/<id>. Empty is the network's own.
+  repeated string bootstrap = 3;
+}
+
+// CreateInviteResponse is the output of CreateInvite. It holds secrets: show it once.
+message CreateInviteResponse {
+  // The network id.
+  string network = 1;
+  // The invite, one base64url line.
+  string invite = 2;
+  // The network's fingerprint. Send it apart from the invite.
+  string fingerprint = 3;
+  // The one-time code that opens the pre-shared key in the invite. Empty for a network
+  // with no pre-shared key. Send it apart from the invite and the fingerprint.
+  string code = 4;
+  // When the invite stops being valid.
+  google.protobuf.Timestamp expires = 5;
+}
+
+// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
+message JoinNetworkRequest {
+  // The invite an admin made.
+  string invite = 1;
+  // The network's fingerprint, from the admin, sent apart from the invite.
+  string fingerprint = 2;
+  // The one-time code of an invite that carries a pre-shared key.
+  string code = 3;
+  // This network's own listen multiaddrs, for a node in server mode that is in another
+  // network too.
+  repeated string listen = 4;
+}
+
+// JoinNetworkResponse is the output of JoinNetwork.
+message JoinNetworkResponse {
+  // The network id.
+  string network = 1;
+  // The network's fingerprint, as checked.
+  string fingerprint = 2;
+  // This node's peer ID in the network: the admin admits it.
+  string peer_id = 3;
+  // The invite's id, for `admit --invite`. Empty for an older invite.
+  string invite_id = 4;
+  // The settings file the network was saved to, or says it was there already.
+  string settings = 5;
+  // Always true: the gateway starts the network at its next restart.
+  bool restart_required = 6;
 }

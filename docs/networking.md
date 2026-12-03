@@ -232,7 +232,7 @@ shows in `GET /v1/p2p/networks/{network}/self`.
 | `p2p publish` | hand the log to the bootstrap peers, or `--to` |
 | `p2p psk` | make a pre-shared key file |
 | `p2p invite` | print a signed invite and the fingerprint for a new node |
-| `p2p join <invite>` | join a network from an invite; prints the peer ID to admit |
+| `p2p join <invite>` | join a network from an invite; prints the peer ID to admit. The UI's Networks page (`#/networks`) and the `p2p_create_invite` and `p2p_join_network` tools do the same through the gateway (docs/p2p.md) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign the network's recovery ([identity](identity.md#recovery)) |
 
 Each takes `--network <id>` when the config holds more than one. `admit`, `revoke`, `ca init` and

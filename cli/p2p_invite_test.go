@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,11 @@ import (
 	"testing"
 	"time"
 
+	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -599,5 +605,71 @@ func TestP2PInviteAdmitsOnce(t *testing.T) {
 	}
 	if out, err := ahtoAt(t, f.adminCfg, "network", "--network", "acme"); err != nil || strings.Contains(out, p2) {
 		t.Errorf("the refused peer is in the log: %q %v", out, err)
+	}
+}
+
+// ctxOf runs a throwaway `ahto p2p` subcommand with the config at cfgPath and returns the
+// context it ran in: the one `ahto serve` hands the gateway, with the settings and the
+// saved file.
+func ctxOf(t *testing.T, cfgPath string) context.Context {
+	t.Helper()
+	var got context.Context
+	cmd := New("test")
+	for _, c := range cmd.Commands {
+		if c.Name == "p2p" {
+			c.Commands = append(c.Commands, &ucli.Command{Name: "probe", Action: func(ctx context.Context, _ *ucli.Command) error { got = ctx; return nil }})
+		}
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "probe"}); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// The gateway makes an invite and joins from one over P2PService (issue #281), through the
+// same functions the commands run: an admin's CreateInvite gives what `invite` prints, a
+// node's JoinNetwork saves the network and answers the peer ID, and every refusal the
+// command has is a refusal here.
+func TestP2PServiceInviteAndJoin(t *testing.T) {
+	f := newInviteFixture(t)
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 3600})
+	if err != nil || inv.GetInvite() == "" || inv.GetFingerprint() != f.fingerprint || inv.GetCode() != "" {
+		t.Fatalf("CreateInvite: %v %v", inv, err)
+	}
+	if left := time.Until(inv.GetExpires().AsTime()); left <= 0 || left > time.Hour {
+		t.Errorf("expires in %s, want within the hour", left)
+	}
+	if _, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 8 * 24 * 3600}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("a ttl over 168h: %v", err)
+	}
+	if _, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("no network: %v", err)
+	}
+
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: "sha256:nope"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "do not join") {
+		t.Errorf("join with the wrong fingerprint: %v", err)
+	}
+	res, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()})
+	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "acme" || !res.GetRestartRequired() || res.GetInviteId() == "" {
+		t.Fatalf("JoinNetwork: %v %v", res, err)
+	}
+	if b, _ := os.ReadFile(saved); !strings.Contains(string(b), "id: acme") {
+		t.Errorf("saved file lacks the network:\n%s", b)
+	}
+	// The gateway still runs the networks it started with, so a second join of the same
+	// network is read from the saved file and refused.
+	if _, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: inv.GetInvite(), Fingerprint: inv.GetFingerprint()}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a second join: %v", err)
+	}
+	if _, err := p2p.NewServer(nil, nil).CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme"}); status.Code(err) != codes.Unimplemented {
+		t.Errorf("a server with no ops: %v", err)
 	}
 }
