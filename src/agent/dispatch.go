@@ -359,8 +359,8 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if !repoglob.Any(d.Repos, n.IdentityKey) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is not in agents.dispatch.repos", n.IdentityKey)
 	}
-	if !s.dispatch.Shares.Allows(s.dispatch.Network, n.IdentityKey, p2p.AccessRun) {
-		return status.Errorf(codes.PermissionDenied, "repository %s is not shared with network %q for run access (p2p.networks share)", n.IdentityKey, s.dispatch.Network)
+	if err := s.shareErr(n.IdentityKey); err != nil {
+		return err
 	}
 	for _, h := range run.GetEgressHosts() {
 		if !d.egressAllowed(h) {
@@ -434,8 +434,19 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if fetch == nil {
 		fetch = fetchTree
 	}
+	// The share list is asked again at the fetch: a reload may have removed the share
+	// since the check above.
+	fetchShared := func(ctx context.Context, repo, commit string) ([]byte, error) {
+		if err := s.shareErr(n.IdentityKey); err != nil {
+			return nil, err
+		}
+		return fetch(ctx, repo, commit)
+	}
+	if s.afterAccept != nil {
+		s.afterAccept()
+	}
 	ch := rec.follow(ctx, t, Claude, sandboxed(ctx, sandboxRun{
-		prov: prov, fetch: fetch, agent: ca, cred: cred, repo: run.GetRepoUrl(), commit: run.GetCommit(),
+		prov: prov, fetch: fetchShared, agent: ca, cred: cred, repo: run.GetRepoUrl(), commit: run.GetCommit(),
 		hosts: run.GetEgressHosts(), task: t,
 	}))
 
@@ -445,15 +456,26 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	beat := heartbeat(time.Until(until.AsTime()))
 	hb := make(chan struct{})
 	var revoked atomic.Pointer[error]
+	// admitted asks Recheck; a caller that fails it stops the run for good. The beat and
+	// the send of the patch both ask it.
+	admitted := func() bool {
+		if revoked.Load() != nil {
+			return false
+		}
+		if rc := s.dispatch.Recheck; rc != nil {
+			if err := rc(ctx); err != nil {
+				err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
+				revoked.Store(&err)
+				cancel()
+				return false
+			}
+		}
+		return true
+	}
 	go func() {
 		tick.Until(context.Background(), beat, hb, func(context.Context) bool {
-			if rc := s.dispatch.Recheck; rc != nil {
-				if err := rc(ctx); err != nil {
-					err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
-					revoked.Store(&err)
-					cancel()
-					return false
-				}
+			if !admitted() {
+				return false
 			}
 			if send(&agentv1.DispatchResponse{}) != nil {
 				cancel()
@@ -465,8 +487,11 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	defer close(hb)
 	var sendErr error
 	for e := range ch {
-		if sendErr != nil {
+		if sendErr != nil || revoked.Load() != nil {
 			continue // let the run stop and close its channel
+		}
+		if e.Kind == EventPatch && !admitted() {
+			continue // the caller was removed before its patch: it gets none
 		}
 		if sendErr = send(&agentv1.DispatchResponse{Event: eventPB(e)}); sendErr != nil {
 			cancel()
@@ -476,6 +501,15 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return *err
 	}
 	return sendErr
+}
+
+// shareErr is nil when this node shares repo (an identity key) with the dispatch network
+// for run access. Dispatch asks it before the run starts and the fetch asks it again.
+func (s *Server) shareErr(repo string) error {
+	if s.dispatch.Shares.Allows(s.dispatch.Network, repo, p2p.AccessRun) {
+		return nil
+	}
+	return status.Errorf(codes.PermissionDenied, "repository %s is not shared with network %q for run access (p2p.networks share)", repo, s.dispatch.Network)
 }
 
 // maxCallerRunID is the longest caller_run_id a peer takes.

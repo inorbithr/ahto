@@ -85,20 +85,45 @@ func mcpJSON(out proto.Message) ([]byte, error) {
 	return writeMembers(answer), nil
 }
 
-// mcpRowsSchema is the outputSchema of an answer mcpJSON rewrites: schema, made from md,
-// with rows as a list of lists, a "columns" list of names and a run that keeps only some
-// of its fields. Any other message keeps schema.
+// cellSchema is one cell of a row: any JSON value (a time is an RFC 3339 string, bytes
+// are base64, an integer beyond 2^53 is a decimal string, a nested type is an array or an
+// object, a null is null).
+var cellSchema = map[string]any{"type": []any{"string", "number", "boolean", "null", "array", "object"}}
+
+// rowsSchema is the outputSchema of rows as source_run_query and MCP's function tools
+// answer them: a list of lists of cells.
+func rowsSchema() map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "array", "items": cellSchema}}
+}
+
+// columnsSchema is the column names.
+func columnsSchema() map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+}
+
+// mcpRowsSchema is the outputSchema of an answer made from md. A Batch answer (function_call,
+// function_test) is rewritten by mcpJSON: rows are a list of lists, "columns" are the names
+// and the run keeps only its id, duration_ms and a status that is not "ok". The answer of
+// source_run_query (rows of ListValue) gets the same typed rows. Any other message keeps schema.
 func mcpRowsSchema(md protoreflect.MessageDescriptor, schema map[string]any) map[string]any {
 	fields := md.Fields()
 	rowsField, runField := fields.ByName("rows"), fields.ByName("run")
+	props, _ := schema["properties"].(map[string]any)
 	if !isMessage(rowsField, batchMessage) {
+		if rowsField != nil && rowsField.IsList() && rowsField.Message() != nil &&
+			rowsField.Message().FullName() == "google.protobuf.ListValue" && props != nil {
+			props["rows"] = rowsSchema()
+		}
 		return schema
 	}
-	props, _ := schema["properties"].(map[string]any)
-	props["columns"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
-	props["rows"] = map[string]any{"type": "array", "items": map[string]any{"type": "array"}}
+	props["columns"] = columnsSchema()
+	props["rows"] = rowsSchema()
 	if isMessage(runField, runMessage) {
-		props["run"] = map[string]any{"type": "object"}
+		props["run"] = map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"id":          map[string]any{"type": "string", "description": "The run id; function_get_run gives the whole run."},
+			"duration_ms": map[string]any{"type": "integer"},
+			"status":      map[string]any{"type": "string", "description": `Only when the run is not "ok".`},
+		}}
 	}
 	return schema
 }

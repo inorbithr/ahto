@@ -3573,7 +3573,7 @@ loading of the history on linux and and rest of the repos".
 - One `history/stream` window on linux root took 0.83 s for a month (280 commits) and 3.18–3.98 s for a
   year (2,439–2,833 commits).
 
-**Decided** (ADR 0013, under RFC 0017):
+**Decided** (ADR 0044, under RFC 0017):
 - Read each stop from its own bucket window only, cached by URL.
 - Take the stops' starts from the activity bars.
 - On a file, diff against the previous bucket's stop, else against `<first commit>^`.
@@ -3614,7 +3614,7 @@ window read.
   Arrow answers in the gateway. No Redis or MDBX: a commit's answer never changes and one process serves it,
   so an in-process cache needs no new service and no network hop.
 - A stop is taken from its bucket when the bucket has a commit. On an older gateway the UI keeps the window
-  read of ADR 0013.
+  read of ADR 0044.
 - `usePeople` keeps the full ListAuthors read with no `limit`, because it merges identities into people.
 
 **Built** (`workbench-data.ts`, `views/workbench.tsx`):
@@ -5164,7 +5164,7 @@ move into Settings.
     - `Kv` (workbench) and `Facts` (parts);
     - docs-api's `ParamField` and the new parameter field;
     - functions.tsx's `BUILD` line and the designer's build step.
-- 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
+- 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0044, Study 0022 sixth report).
 - 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
 - 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
 - 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).

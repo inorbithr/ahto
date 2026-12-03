@@ -903,6 +903,74 @@ func TestDispatchRecheck(t *testing.T) {
 	}
 }
 
+// TestDispatchRecheckBeforePatch: a caller removed after the run started but before the
+// next heartbeat gets no patch. Recheck passes until the agent ends and fails at the patch.
+func TestDispatchRecheckBeforePatch(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(context.Context, func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		if m.GetEvent().GetPatch() != nil {
+			t.Fatal("the patch went out to a caller that is no longer admitted")
+		}
+	}
+}
+
+// TestDispatchShareRecheckAtFetch: a reload that removes the share after Dispatch took the
+// run and before the fetch stops the fetch; the run fails and fetches nothing.
+func TestDispatchShareRecheckAtFetch(t *testing.T) {
+	box := &fakeBox{}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var fetched atomic.Bool
+	srv.dispatch.Fetch = func(context.Context, string, string) ([]byte, error) {
+		fetched.Store(true)
+		return []byte("a tar"), nil
+	}
+	srv.afterAccept = func() { srv.dispatch.Shares.Set([]p2p.Network{{ID: testNetwork}}) }
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if fetched.Load() {
+		t.Error("the peer fetched a repository it no longer shares")
+	}
+	var failed bool
+	for _, m := range msgs {
+		if e := m.GetEvent(); e.GetKind() == EventError && strings.Contains(e.GetText(), "not shared") {
+			failed = true
+		}
+		if m.GetEvent().GetPatch() != nil {
+			t.Error("a patch came for an unshared repository")
+		}
+	}
+	if !failed {
+		t.Errorf("%v, messages %v: want an error event that the repository is not shared", err, msgs)
+	}
+}
+
 // A lease_until past the peer's own lease would space the rechecks of the caller as far
 // apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
 func TestDispatchLongLease(t *testing.T) {

@@ -50,6 +50,30 @@ type Grant struct {
 	Live      bool    // admitted and not revoked, the person too
 }
 
+// held is a binding as a snapshot keeps it: the person's side is one view shared by every
+// binding under the person, so a binding costs 24 bytes in the maps, not a whole Grant (#423).
+type held struct {
+	by        *view
+	exp       int64
+	transport RoleSet
+	live      bool
+}
+
+// view is what a person gives every node and credential bound under them.
+type view struct {
+	person string
+	roles  RoleSet
+	scoped []Scope
+}
+
+// grant is h as the Grant the API returns; the zero held is the zero Grant.
+func (h held) grant() Grant {
+	if h.by == nil {
+		return Grant{}
+	}
+	return Grant{Person: h.by.person, Roles: h.by.roles, Scoped: h.by.scoped, Transport: h.transport, Expires: h.exp, Live: h.live}
+}
+
 // Scope is the roles a grant gives for the resources Glob matches (path.Match syntax). For a
 // repository the resource is its identity key, such as github.com/acme/app (repoglob).
 type Scope struct {
@@ -61,8 +85,8 @@ type Scope struct {
 type Snapshot struct {
 	blocked   bool // the log needs a newer reader: authorize nothing
 	certStale bool
-	peers     layered[peer.ID, Grant]
-	creds     layered[string, Grant]
+	peers     layered[peer.ID, held]
+	creds     layered[string, held]
 	idle      map[string]uint64
 	profile   string // the session profile the last policy entry names
 	need      map[string]RoleSet
@@ -210,7 +234,7 @@ func (s *Snapshot) Lookup(id peer.ID) (Grant, bool) {
 		return Grant{}, false
 	}
 	g, ok := s.peers.get(id)
-	return g, ok
+	return g.grant(), ok
 }
 
 // Outage is how long remote calls go on against the last verified snapshot once the
@@ -268,7 +292,7 @@ func (s *Snapshot) AdmitsAt(id peer.ID, at time.Time) (live, named bool) {
 		return false, false
 	}
 	g, ok := s.peers.get(id)
-	return s.liveAt(g, ok, at), ok
+	return s.liveAt(g.grant(), ok, at), ok
 }
 
 // Admits says whether the log lets peer id connect, and whether it decides at all: named is
@@ -279,7 +303,7 @@ func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
 		return false, false
 	}
 	g, ok := s.peers.get(id)
-	return s.live(g, ok), ok
+	return s.live(g.grant(), ok), ok
 }
 
 // allows is the one rule: a live, unexpired grant holding every role the method needs. A
@@ -298,7 +322,7 @@ func (s *Snapshot) Authorize(id peer.ID, method string) bool {
 		return false
 	}
 	g, ok := s.peers.get(id)
-	return s.allows(g, ok, method)
+	return s.allows(g.grant(), ok, method)
 }
 
 // AuthorizeCredential is Authorize for a credential key (type tag, then key).
@@ -307,7 +331,7 @@ func (s *Snapshot) AuthorizeCredential(key []byte, method string) bool {
 		return false
 	}
 	g, ok := getString(s.creds, key)
-	return s.allows(g, ok, method)
+	return s.allows(g.grant(), ok, method)
 }
 
 // Credential is the grant of a credential key (type tag, then key) while it counts: live,
@@ -316,11 +340,11 @@ func (s *Snapshot) Credential(key []byte) (Grant, bool) {
 	if s == nil {
 		return Grant{}, false
 	}
-	g, ok := getString(s.creds, key)
-	if !s.live(g, ok) {
-		return Grant{}, false
+	h, ok := getString(s.creds, key)
+	if g := h.grant(); s.live(g, ok) {
+		return g, true
 	}
-	return g, true
+	return Grant{}, false
 }
 
 // Passkey is the passkey a WebAuthn credential id (rawId) names, revoked or not; Credential
@@ -371,7 +395,7 @@ func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 			return
 		}
 		for k, g := range s.creds.all() {
-			if s.live(g, true) && !yield(k, g) {
+			if gr := g.grant(); s.live(gr, true) && !yield(k, gr) {
 				return
 			}
 		}
@@ -380,6 +404,7 @@ func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 
 // principal is a person, or a workload (keyed by its peer id).
 type principal struct {
+	id     string   // the key it is under in state.who; its bindings name it through this one string
 	adm    [32]byte // hash of the entry that admitted it; a revoke names this
 	live   bool
 	roles  RoleSet            // the union of its network-wide grants
@@ -425,13 +450,12 @@ func (p *principal) set(glob string, r RoleSet) {
 // binding ties a node or a credential to the principal it was made under. A principal
 // admitted again after a revoke is a new one, so the old bindings stay dead.
 type binding struct {
-	who       string
 	p         *principal
 	adm       [32]byte
 	live      bool
 	exp       uint64
 	transport RoleSet
-	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key, which keeps the binding at 96 bytes
+	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key, which keeps the binding at 64 bytes
 }
 
 type state struct {
@@ -557,7 +581,7 @@ func (s *state) lastAdmin(person, key string, t uint64) bool {
 		exp := earliest(b.exp, b.p.exp)
 		switch {
 		case !s.usable(b) || b.p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
-		case b.who == person || k == key:
+		case b.p.id == person || k == key:
 			held = true
 		default:
 			left = true
@@ -582,20 +606,21 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
 	}
-	scopes := map[*principal][]Scope{} // built once per principal, shared by its bindings
-	grant := func(b *binding) Grant {
-		sc, ok := scopes[b.p]
+	views := map[*principal]*view{} // built once per principal, shared by its bindings
+	grant := func(b *binding) held {
+		v, ok := views[b.p]
 		if !ok {
+			v = &view{person: b.p.id, roles: b.p.roles}
 			for glob, r := range b.p.scoped {
-				sc = append(sc, Scope{Glob: glob, Roles: r})
+				v.scoped = append(v.scoped, Scope{Glob: glob, Roles: r})
 			}
-			slices.SortFunc(sc, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
-			scopes[b.p] = sc
+			slices.SortFunc(v.scoped, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
+			views[b.p] = v
 		}
-		return Grant{Person: b.who, Roles: b.p.roles, Scoped: sc, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: s.usable(b)}
+		return held{by: v, transport: b.transport, exp: earliest(b.exp, b.p.exp), live: s.usable(b)}
 	}
-	peerOf := func(id peer.ID) Grant { return grant(s.peers[id]) }
-	credOf := func(k string) Grant { return grant(s.creds[k]) }
+	peerOf := func(id peer.ID) held { return grant(s.peers[id]) }
+	credOf := func(k string) held { return grant(s.creds[k]) }
 	passOf := func(id string) Passkey { return s.pass[id] }
 	invOf := func(h [32]byte) int { return s.inv[h] }
 	inviteOf := func(i int) Invite { return s.invites[i] }
@@ -670,7 +695,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if err := CheckGuardians(f1, e.Arg); err != nil {
 			return err
 		}
-		s.ca, s.guardians, s.threshold, s.signedAt = f0, f1, int(e.Arg), make([]int64, len(f1)/keySize)
+		// The state copies what it keeps out of the entry, so a restored snapshot's bytes are
+		// not held alive by a few key bytes (#423).
+		s.ca, s.guardians, s.threshold, s.signedAt = bytes.Clone(f0), bytes.Clone(f1), int(e.Arg), make([]int64, len(f1)/keySize)
 		s.setAdmin(f0, 0, true)
 		if e.wide {
 			s.minReader = mldsaReader // an older reader cannot parse the log at all
@@ -691,6 +718,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if e.Signer[0] != KeyEd25519 || keyIndex(c.Keys, string(e.Signer[1:])) < 0 {
 			return errors.New("the certificate is not proposed by one of its group")
 		}
+		c.Network, c.Keys, c.Body = bytes.Clone(c.Network), bytes.Clone(c.Keys), bytes.Clone(c.Body)
 		s.cert, s.certStale = c, false
 	case KindDelegate, KindUndelegate:
 		// A new admin key must be strong; removing one only needs it well formed, so a weak
@@ -716,13 +744,13 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		who := string(e.F[2])
 		if who == "" {
 			who = string(f0) // a workload is its own principal
-			s.who[who] = &principal{adm: h, live: true, exp: e.Expires}
+			s.who[who] = &principal{id: who, adm: h, live: true, exp: e.Expires}
 		}
 		p := s.who[who]
 		if p == nil {
 			return errors.New("the person is not admitted")
 		}
-		s.peers[peer.ID(f0)] = &binding{who: who, p: p, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
+		s.peers[peer.ID(f0)] = &binding{p: p, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
 		if s.dirty.who != nil {
 			p.peers = append(p.peers, peer.ID(f0))
 		}
@@ -733,17 +761,17 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		p := s.who[string(f0)]
 		if p == nil || !p.live {
-			p = &principal{}
+			p = &principal{id: string(f0)}
 		}
 		p.adm, p.live, p.exp = h, true, e.Expires
-		s.who[string(f0)] = p
+		s.who[p.id] = p
 		put(s.dirty.who, p)
 	case KindCredential:
 		p := s.who[string(f0)]
 		if p == nil {
 			return errors.New("the person is not admitted")
 		}
-		return s.bind(e, h, string(f0), p, 1)
+		return s.bind(e, h, p, 1)
 	case KindGrant:
 		p := s.who[string(f0)]
 		if p == nil || e.Arg>>32 != 0 {
@@ -863,12 +891,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no person id, or one the log has already")
 		}
 		r := s.invites[i].Roles
-		p := &principal{adm: h, live: true, roles: r, grants: []roleGrant{{h: h, roles: r}}, exp: e.Expires}
-		if err := s.bind(e, h, string(f1), p, 2); err != nil {
+		p := &principal{id: string(f1), adm: h, live: true, roles: r, grants: []roleGrant{{h: h, roles: r}}, exp: e.Expires}
+		if err := s.bind(e, h, p, 2); err != nil {
 			return err
 		}
-		s.who[string(f1)] = p
-		s.invites[i].UsedBy = string(f1)
+		s.who[p.id] = p
+		s.invites[i].UsedBy = p.id
 		put(s.dirty.invites, i)
 	case KindRevokeInvite:
 		i, ok := s.invite(f0)
@@ -906,12 +934,12 @@ func (s *state) setPolicy(e EntryV2, next PasskeyPolicy, roots [][]byte) error {
 	return nil
 }
 
-// bind ties the credential at e.F[at] to person who: the key, then the passkey id and
+// bind ties the credential at e.F[at] to person p: the key, then the passkey id and
 // AAGUID, both empty for a device key, and the passkey's flags in the arg's low byte, its
 // attestation root's tag above them. A key or a
 // passkey id the log has seen is refused, revoked or not (WebAuthn L3 section 7.1), so a
 // registration without attestation cannot take over another person's key.
-func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) error {
+func (s *state) bind(e EntryV2, h [32]byte, p *principal, at int) error {
 	key, id, aaguid := e.F[at], e.F[at+1], e.F[at+2]
 	pk, want := len(id) > 0, 0
 	if pk {
@@ -929,7 +957,7 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 	case pk && s.pass[string(id)].Key != "":
 		return errors.New("the passkey id is bound already")
 	}
-	b := &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
+	b := &binding{p: p, adm: h, live: true, exp: e.Expires}
 	if pk {
 		b.pass = &Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg), Root: e.Arg >> 8}
 		if err := s.auth.Admit(*b.pass); err != nil {
@@ -977,6 +1005,7 @@ type LogV2 struct {
 
 	signed   atomic.Pointer[Checkpoint] // the signed checkpoint the next Restore may start from
 	onSigned func(Checkpoint)           // told of each CA-signed checkpoint this log takes
+	lastCP   uint64                     // the entry count just after the last CA-signed checkpoint entry taken; 0 for none
 }
 
 // Trust is what this node itself verified: the log's first N entries, whose last hashes to
@@ -1026,6 +1055,16 @@ func (l *LogV2) CheckpointDraft() (Draft, Checkpoint) {
 	c := sealCheckpoint(uint64(l.ents.len()), l.head, l.st.encode())
 	sum := sha256.Sum256(c.Raw[checkpointHdr:])
 	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
+}
+
+// CheckpointAge is how many entries the log took since its last CA-signed checkpoint entry,
+// or all of them when it took none (a log started from a marker or a state checkpoint knows
+// no earlier one). A scheduler that holds the CA key issues the next checkpoint when this
+// reaches its interval.
+func (l *LogV2) CheckpointAge() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return uint64(l.ents.len()) - l.lastCP
 }
 
 // Started is how many entries the last Restore took from a state checkpoint and did not
@@ -1220,6 +1259,9 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	}
 	l.st.time = e.Time
 	l.head = h
+	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		l.lastCP = e.Index + 1
+	}
 	return nil
 }
 
@@ -1519,7 +1561,7 @@ func (l *LogV2) Restore(b []byte) error {
 	if err := l.ents.replace(n.ents.mem, b); err != nil {
 		return err
 	}
-	l.head, l.st, l.skipped, l.started = n.head, n.st, n.skipped, n.started
+	l.head, l.st, l.skipped, l.started, l.lastCP = n.head, n.st, n.skipped, n.started, n.lastCP
 	l.publish(n.snap.Load())
 	return nil
 }

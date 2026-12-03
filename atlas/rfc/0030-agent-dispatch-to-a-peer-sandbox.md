@@ -702,6 +702,32 @@ for its node), so it sent no session and B refused the call, which shows the TLS
 not the sign-in over it. The only sandbox provider is Firecracker (Linux), so no run starts
 on macOS either. Both stay open; the Linux test host is the place for them.
 
+## Recheck at the later steps (2026-12-03, issues 390 and 391)
+
+Asked: the Dispatch spec (#286) found two checks done once that must be done again. Found
+(main at da2d457b, spec windows `FetchOnlyShared` and `NoResultAfterRevoke`, 2026-12-02):
+
+- `Shares.Allows` ran once in `Server.Dispatch`. A reload (`Shares.Set`) between that and
+  `fetchTree` did not stop the fetch.
+- `Recheck` ran only on the heartbeat (at most every 30 s). A run that finished between a
+  revoke and the next beat sent its patch to a caller no longer admitted, and the send loop
+  kept draining events after `revoked` was set.
+
+Decided: ask the same functions again, write no second check. The share check is now one
+method, `Server.shareErr`, called in Dispatch and again at the top of the fetch (the
+`Fetch` option is wrapped, so a custom fetch is covered too); a refusal fails the run with
+PERMISSION_DENIED and nothing is fetched. The heartbeat's Recheck is one closure,
+`admitted`, which the heartbeat and the send of the patch event both call; once the caller
+fails it, `revoked` is set, the run is cancelled and no more events go out.
+
+Built: `src/agent/dispatch.go`; tests `TestDispatchRecheckBeforePatch` and
+`TestDispatchShareRecheckAtFetch` (both fail on the old code, pass now; the second uses the
+unexported `afterAccept` seam to reload the shares between accept and fetch). The spec
+`Dispatch.tla` guards `Fetch` with `shared` and `Patch` with `admitted`; the two windows are
+now invariants in `Dispatch.cfg` and `Dispatch.unshare.cfg` and `Dispatch.revoke.cfg` are gone.
+Not covered: other events (tool calls, text) still go out between beats; only the patch, the
+result, is gated.
+
 ### Sign-in over TLS on a second machine (2026-12-03)
 
 Asked (issues 288 and 372): dispatch from a Mac to an https peer on a second machine with

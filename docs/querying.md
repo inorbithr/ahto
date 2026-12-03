@@ -208,6 +208,10 @@ for at most `--timeout` (10 seconds by default, 60 at most); an answer cut at th
 says so on stderr. `--limit` and `--timeout` are refused without `--gateway` or
 `--remote`, and a negative value is refused too.
 
+The gateway runs each such query in a process of its own with an operating-system cap on
+its time and memory (see [Configuration](configuration.md#public-mode)), so a query that
+runs away ends itself with a clear error and the gateway stays up.
+
 The gateway's answer names the DuckDB type of each column (`types`, as `GetSchema` names
 them), and the command prints each value by its type as a local read does: a BIGINT of
 1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier

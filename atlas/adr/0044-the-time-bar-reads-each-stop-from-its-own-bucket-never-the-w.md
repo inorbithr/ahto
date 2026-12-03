@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 13
+number: 44
 title: The time bar reads each stop from its own bucket, never the whole history
 status: accepted
 date: 2026-11-27
@@ -47,3 +47,4 @@ summary: "A time-bar stop (a bar click, a Play step, a City rebuild) reads the h
 
 - 2026-11-27: opened, built and accepted the same day (PRD 0002 chunk 74, RFC 0017).
 - 2026-11-27: the engine's bucket commit landed (PR #39). When a bucket carries its commit, the stop is taken from it and no window is read; the window read stays for older gateways (PRD 0002 chunk 75, Study 0022 seventh report).
+- 2026-12-03: renumbered from 0013 to 0044. ADR 0013 was already taken by "Community and security files follow the SDK before ahto goes public" (both were written on 2026-11-27); this one was the later of the two. The decision and text are unchanged; links to it now say ADR 0044.

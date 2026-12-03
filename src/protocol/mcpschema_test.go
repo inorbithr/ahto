@@ -95,10 +95,11 @@ func TestMCPToolSchemas(t *testing.T) {
 		}
 	}
 
-	// Over the wire only the full list has an outputSchema.
-	for view, s := range map[string]*mcp.ClientSession{"full": connectTo(t, url+"/mcp?tools=full"), "brief": connect(t, url)} {
+	// Over the wire the full list and the brief list of ?tools=schema (issue 387) have an
+	// outputSchema; the brief default has none.
+	for view, s := range map[string]*mcp.ClientSession{"full": connectTo(t, url+"/mcp?tools=full"), "schema": connectTo(t, url+"/mcp?tools=schema"), "brief": connect(t, url)} {
 		for _, tool := range listTools(t, s) {
-			if tool.Name == "task_get" && (tool.OutputSchema != nil) != (view == "full") {
+			if tool.Name == "task_get" && (tool.OutputSchema != nil) != (view != "brief") {
 				t.Errorf("%s list: task_get outputSchema %v", view, tool.OutputSchema != nil)
 			}
 		}
@@ -114,5 +115,33 @@ func TestStructuredResult(t *testing.T) {
 		if r := structuredResult([]byte(s)); r.StructuredContent != nil {
 			t.Errorf("%q has structuredContent", s)
 		}
+	}
+}
+
+// The rows of function_call, function_test and source_run_query are lists of typed cells
+// and the run is an object of its three fields (issue 388).
+func TestMCPRowsSchemaTyped(t *testing.T) {
+	g, _ := serve(t, Settings{})
+	seen := 0
+	for _, rpc := range catalogRpcs() {
+		if rpc.Tool != "function_call" && rpc.Tool != "function_test" && rpc.Tool != "source_run_query" {
+			continue
+		}
+		seen++
+		props := g.tool(rpc).OutputSchema.(map[string]any)["properties"].(map[string]any)
+		rows := props["rows"].(map[string]any)["items"].(map[string]any)
+		cell, _ := rows["items"].(map[string]any)
+		if cell == nil || cell["type"] == nil {
+			t.Errorf("%s: rows cells are untyped: %v", rpc.Tool, rows)
+		}
+		if cols, _ := props["columns"].(map[string]any); cols == nil || cols["items"].(map[string]any)["type"] != "string" {
+			t.Errorf("%s: columns %v", rpc.Tool, props["columns"])
+		}
+		if run, ok := props["run"].(map[string]any); rpc.Tool != "source_run_query" && (!ok || run["properties"] == nil || run["additionalProperties"] != false) {
+			t.Errorf("%s: run %v", rpc.Tool, props["run"])
+		}
+	}
+	if seen != 3 {
+		t.Errorf("found %d of the 3 row tools", seen)
 	}
 }

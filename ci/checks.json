@@ -30,6 +30,7 @@
     {"name": "lint:noir", "run": "mise run lint:noir", "inputs": ["@go"], "needs": ["go", "lint"], "after": ["lint", "lint:plain"]},
     {"name": "test", "run": "mise run test", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:plain", "run": "mise run test:plain", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "test:caps", "run": "mise run test:caps", "inputs": ["@go"], "needs": ["go"]},
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
