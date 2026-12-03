@@ -57,6 +57,7 @@ const (
 	IdentityService_ListGuardians_FullMethodName          = "/ahto.identity.v1.IdentityService/ListGuardians"
 	IdentityService_SetGuardians_FullMethodName           = "/ahto.identity.v1.IdentityService/SetGuardians"
 	IdentityService_StartRecoveryRehearsal_FullMethodName = "/ahto.identity.v1.IdentityService/StartRecoveryRehearsal"
+	IdentityService_CheckpointLog_FullMethodName          = "/ahto.identity.v1.IdentityService/CheckpointLog"
 	IdentityService_SignQuorumRequest_FullMethodName      = "/ahto.identity.v1.IdentityService/SignQuorumRequest"
 	IdentityService_CancelQuorumRequest_FullMethodName    = "/ahto.identity.v1.IdentityService/CancelQuorumRequest"
 	IdentityService_ListAuditEvents_FullMethodName        = "/ahto.identity.v1.IdentityService/ListAuditEvents"
@@ -184,6 +185,11 @@ type IdentityServiceClient interface {
 	// throwaway successor, which proves the network can be recovered; it passes once the
 	// threshold have signed (SignQuorumRequest). Admins only. Takes no input.
 	StartRecoveryRehearsal(ctx context.Context, in *StartRecoveryRehearsalRequest, opts ...grpc.CallOption) (*StartRecoveryRehearsalResponse, error)
+	// Appends one CA-signed checkpoint entry to the membership log now, so a node with no
+	// marker can start from it instead of replaying the log. Admins only. It works only on
+	// a node that holds the network's CA key (the run mode that sets authority.checkpoint_every
+	// loads it); any other node answers FailedPrecondition. Takes no input.
+	CheckpointLog(ctx context.Context, in *CheckpointLogRequest, opts ...grpc.CallOption) (*CheckpointLogResponse, error)
 	// Adds one guardian's signature to an open quorum request (a guardian change or a
 	// rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
 	// and its signature over the request's payload. The signature is the authority, so any
@@ -463,6 +469,16 @@ func (c *identityServiceClient) StartRecoveryRehearsal(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *identityServiceClient) CheckpointLog(ctx context.Context, in *CheckpointLogRequest, opts ...grpc.CallOption) (*CheckpointLogResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckpointLogResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CheckpointLog_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) SignQuorumRequest(ctx context.Context, in *SignQuorumRequestRequest, opts ...grpc.CallOption) (*SignQuorumRequestResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SignQuorumRequestResponse)
@@ -633,6 +649,11 @@ type IdentityServiceServer interface {
 	// throwaway successor, which proves the network can be recovered; it passes once the
 	// threshold have signed (SignQuorumRequest). Admins only. Takes no input.
 	StartRecoveryRehearsal(context.Context, *StartRecoveryRehearsalRequest) (*StartRecoveryRehearsalResponse, error)
+	// Appends one CA-signed checkpoint entry to the membership log now, so a node with no
+	// marker can start from it instead of replaying the log. Admins only. It works only on
+	// a node that holds the network's CA key (the run mode that sets authority.checkpoint_every
+	// loads it); any other node answers FailedPrecondition. Takes no input.
+	CheckpointLog(context.Context, *CheckpointLogRequest) (*CheckpointLogResponse, error)
 	// Adds one guardian's signature to an open quorum request (a guardian change or a
 	// rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
 	// and its signature over the request's payload. The signature is the authority, so any
@@ -736,6 +757,9 @@ func (UnimplementedIdentityServiceServer) SetGuardians(context.Context, *SetGuar
 }
 func (UnimplementedIdentityServiceServer) StartRecoveryRehearsal(context.Context, *StartRecoveryRehearsalRequest) (*StartRecoveryRehearsalResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartRecoveryRehearsal not implemented")
+}
+func (UnimplementedIdentityServiceServer) CheckpointLog(context.Context, *CheckpointLogRequest) (*CheckpointLogResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckpointLog not implemented")
 }
 func (UnimplementedIdentityServiceServer) SignQuorumRequest(context.Context, *SignQuorumRequestRequest) (*SignQuorumRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignQuorumRequest not implemented")
@@ -1220,6 +1244,24 @@ func _IdentityService_StartRecoveryRehearsal_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_CheckpointLog_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckpointLogRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CheckpointLog(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CheckpointLog_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CheckpointLog(ctx, req.(*CheckpointLogRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_SignQuorumRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SignQuorumRequestRequest)
 	if err := dec(in); err != nil {
@@ -1391,6 +1433,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StartRecoveryRehearsal",
 			Handler:    _IdentityService_StartRecoveryRehearsal_Handler,
+		},
+		{
+			MethodName: "CheckpointLog",
+			Handler:    _IdentityService_CheckpointLog_Handler,
 		},
 		{
 			MethodName: "SignQuorumRequest",

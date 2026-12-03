@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ucli "github.com/urfave/cli/v3"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
@@ -46,8 +48,31 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 				&ucli.BoolFlag{Name: "wait", Usage: "after founding, wait at the running gateway until the guardians can recover the network"},
 			},
 			Action: p2pCAInit,
+		}, {
+			Name:  "checkpoint",
+			Usage: "append a CA-signed checkpoint to the membership log now",
+			Description: "A node with no marker starts from it instead of replaying the log (RFC 0014). It asks " +
+				"the running gateway, as this node's owner, which signs with the CA key it holds: run the " +
+				"gateway with authority.checkpoint_every set, on the machine that holds the CA key. The key " +
+				"never leaves that machine.",
+			Flags:  []ucli.Flag{listenFlag},
+			Action: p2pCACheckpoint,
 		}},
 	}
+}
+
+// p2pCACheckpoint asks the running CA-holder gateway for one checkpoint.
+func p2pCACheckpoint(ctx context.Context, cmd *ucli.Command) error {
+	gw, err := openGateway(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	var res identityv1.CheckpointLogResponse
+	if err := gw.call(ctx, http.MethodPost, "/v1/identity/checkpoint", &identityv1.CheckpointLogRequest{}, &res); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Writer, "checkpoint signed; the log holds %d entries\n", res.GetEntries())
+	return err
 }
 
 func p2pAdmitCommand(network ucli.Flag) *ucli.Command {

@@ -244,7 +244,6 @@ tens of thousands of them.
   to 16500 on the cold fixture runs); get_file warm 3464 to 3024. Nothing was lost: the `matched` column when it is
   "name", null cells, false flags and unspecified enums are left out, and a real 0 is kept. ns/op was too noisy on the
   loaded laptop to compare (see study 0031, G27).
-||||||| 0ab08ce9
 - 2026-12-02: chunk 2 (D4) built.
   - What changed: `inproc.Direct` is a `grpc.ClientConnInterface` on the existing `Pipe`.
     It calls a local service's unary handler in the caller's goroutine. `Gateway.Invoke`
@@ -267,3 +266,10 @@ tens of thousands of them.
   - Warm is not under 100 µs p50, so the target is not met. The direct hop was about 3% of
     a warm call. The rest is the MCP and HTTP layers and the JSON work, so they are the next
     thing to profile. The D4 gateway answer cache is the fallback.
+- 2026-12-03: code search from memory built (ADR 0045, study 0050).
+  - `source_search` reads the code kind from an in-memory index of each head's text,
+    bounded by `lake.limits.search_memory` (512MiB) and built in warm. A head with no index
+    yet still runs git grep.
+  - Benchmark repository, Apple M4 Pro: a new code search went from about 13 ms to about
+    7.6 µs, and a cached one is about 1.1 µs. A search over every kind went from about 64 ms
+    to about 35 ms. The rest is the DuckDB kinds, which issue 403 follows up.

@@ -208,3 +208,40 @@ func TestP2PGuardianCommands(t *testing.T) {
 		}
 	})
 }
+
+// `ahto p2p ca checkpoint` asks the running gateway, which holds the CA key when the node
+// is run with authority.checkpoint_every, for one CA-signed checkpoint; a node without the
+// CA key refuses it.
+func TestP2PCACheckpoint(t *testing.T) {
+	run := func(t *testing.T, ctx context.Context, listen string) (string, error) {
+		var out bytes.Buffer
+		root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: io.Discard, Commands: []*ucli.Command{p2pCACommand(&ucli.StringFlag{Name: "network"})}}
+		err := root.Run(ctx, []string{"ahto", "ca", "checkpoint", "--listen", listen})
+		return out.String(), err
+	}
+	t.Run("a node without the CA key refuses", func(t *testing.T) {
+		serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			if _, err := run(t, ctx, strings.TrimPrefix(srv.URL, "http://")); err == nil || !strings.Contains(err.Error(), "CA key") {
+				t.Fatalf("err %v", err)
+			}
+		})
+	})
+	t.Run("the CA holder signs one", func(t *testing.T) {
+		authorityConfig = "{member: true, checkpoint_every: 1000000}"
+		t.Cleanup(func() { authorityConfig = "{member: true}" })
+		serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			before := m.log.Len()
+			out, err := run(t, ctx, strings.TrimPrefix(srv.URL, "http://"))
+			if err != nil || !strings.Contains(out, "checkpoint signed") {
+				t.Fatalf("out %q err %v", out, err)
+			}
+			if m.log.Len() != before+1 || m.log.CheckpointAge() != 0 {
+				t.Fatalf("log %d -> %d, age %d", before, m.log.Len(), m.log.CheckpointAge())
+			}
+		})
+	})
+}

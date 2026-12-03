@@ -936,6 +936,45 @@ func TestDispatchRecheckBeforePatch(t *testing.T) {
 	}
 }
 
+// TestDispatchRecheckBeforeEvents: a caller removed mid-run gets no text or tool-call event
+// after that, not only no patch (issue 421). The agent revokes the caller, then speaks.
+func TestDispatchRecheckBeforeEvents(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"after-revoke-text"}]}}` + "\n")})
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"echo after-revoke-tool"}}]}}` + "\n")})
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		e := m.GetEvent()
+		if e == nil {
+			continue
+		}
+		if strings.Contains(e.GetText(), "after-revoke") || strings.Contains(e.GetTool().GetInputJson(), "after-revoke") {
+			t.Fatalf("an event went out to a caller that is no longer admitted: %v", e)
+		}
+	}
+}
+
 // TestDispatchShareRecheckAtFetch: a reload that removes the share after Dispatch took the
 // run and before the fetch stops the fetch; the run fails and fetches nothing.
 func TestDispatchShareRecheckAtFetch(t *testing.T) {

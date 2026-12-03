@@ -725,8 +725,21 @@ Built: `src/agent/dispatch.go`; tests `TestDispatchRecheckBeforePatch` and
 unexported `afterAccept` seam to reload the shares between accept and fetch). The spec
 `Dispatch.tla` guards `Fetch` with `shared` and `Patch` with `admitted`; the two windows are
 now invariants in `Dispatch.cfg` and `Dispatch.unshare.cfg` and `Dispatch.revoke.cfg` are gone.
-Not covered: other events (tool calls, text) still go out between beats; only the patch, the
-result, is gated.
+Covered by the issue 421 section below: the other events (tool calls, text) are gated too,
+before every event, not only the patch and the result.
+
+### Every event after a revoke (2026-12-03, issue 421)
+
+Asked: the gap noted above. Found (main at 0d0bf5a2): text and tool-call events still
+streamed to a caller revoked mid-run until the next heartbeat; only the patch asked
+`admitted`. Decided: the send loop asks the same `admitted` closure before every event, not
+only the patch, so there is one check and no cache window. Recheck (`identity.Service.Recheck`)
+reads the local session and membership log, so asking per event costs a map lookup, not a
+call out. Once it fails, `revoked` is set, the run is cancelled and nothing more goes out.
+Built: `src/agent/dispatch.go` (the send loop); test `TestDispatchRecheckBeforeEvents`
+(the agent revokes the caller, then emits a text and a tool call; fails on the old code,
+passes now). The spec `Dispatch.tla` gains an `Emit` action guarded by `admitted` like
+`Patch`; `NoResultAfterRevoke` now covers events as well as the patch.
 
 ### Sign-in over TLS on a second machine (2026-12-03)
 

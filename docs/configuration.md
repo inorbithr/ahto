@@ -72,6 +72,7 @@ lake:
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
     answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
+    search_memory: 512MiB        # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
     slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
@@ -96,6 +97,11 @@ engine, and at 80% a large derive could run the machine out of memory.
 wasm function results, the source state cache, kept scans, lapses and Arrow answers),
 together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
 entry counts still apply; `0MiB` turns the byte bound off (RFC 0043).
+
+`search_memory` bounds the code indexes of search: the text files of each repository's
+head, read once after a crawl, so `source_search` finds code lines in memory in a few
+milliseconds instead of running `git grep` on every call. One repository whose text is larger
+than it keeps using `git grep`; `0MiB` turns the indexes off (ADR 0045).
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
