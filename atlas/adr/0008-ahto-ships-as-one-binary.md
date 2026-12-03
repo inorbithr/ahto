@@ -471,3 +471,31 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   its test, `.github/workflows/release.yml` or `mise.toml` change. Both need GNU `sha256sum`,
   which the CI image has. Built: `release:test` in `mise.toml` and its entry in `ci/checks.json`.
   Proof: the task passes; flipping `run=false` to `run=true` in `gate.sh` made it fail (reverted).
+
+## Follow-up: macOS link strips unused C code (2026-12-03, issue #578)
+
+- **Asked.** The next size step for #578 after archives, musl, brew and apt: what else can be cut
+  from the binary without a custom DuckDB build.
+- **Found.** The Linux static link has `-Wl,--gc-sections`; the macOS link had no equivalent,
+  so ld64 kept every object of DuckDB's static libraries that the Go side pulls in. Adding
+  `-extldflags=-Wl,-dead_strip` is the macOS counterpart. Go 1.27.4, darwin/arm64, main
+  f5cd0969, same command both times (`go build -tags duckdb_arrow -trimpath -buildvcs=false
+  -ldflags "-s -w -X main.version=t"`, no web app embedded):
+  - raw: 155,994,418 bytes before, 151,817,122 after (-4.18 MB, -2.7%).
+  - `gzip -9`: 49,258,027 before, 48,184,372 after (-1.07 MB, -2.2%).
+  - `scripts/build.sh darwin/arm64` archive after: 48,393,041 bytes.
+- **Decided.** Add it to the non-static branch of `scripts/build.sh` for darwin only. It is
+  small, but free and the same idea as the Linux flag. Not taken: UPX (see above), dropping the
+  tpch, tpcds and icu libraries (needs a fork of the DuckDB bindings; DuckDB stays the bulk of
+  the file, about 45 MB of code plus its tables).
+- **Proof.** Before and after binaries, each on its own data directory: `crawl` of this
+  checkout gave identical counts (4,869 parsed, 776 commits), `query sql` on commits, a JSON
+  operator, a `Europe/Berlin` time zone conversion (icu), list and regex functions, and a
+  parquet write and read returned the same rows; `ahto doctor` ok; `codesign --verify` valid
+  (ad hoc, linker-signed, as before); `scripts/get.sh --from dist` installed the archive.
+- **Not proven.** A tag release run; the darwin/amd64 build (same flag, not built here); an
+  MCP smoke on a served gateway (no parse, index, query or MCP code changed, only the link).
+- **Left for the owner.** Secrets `AHTO_TAP_TOKEN` and `AHTO_APT_KEY`, the R2 bucket and
+  `lake.ahto.dev` (listed above), and a first tag release to exercise the `tap` and `apt` jobs.
+  The tap repository itself already exists. Notarization (an Apple developer identity) is
+  optional and would remove the `xattr` step for browser downloads.
