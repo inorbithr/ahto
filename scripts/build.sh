@@ -45,11 +45,23 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 	# C of DuckDB's driver and the tree-sitter grammars: say so, or it looks stuck.
 	echo "building $1 (${version}); with an empty Go build cache this takes a minute or more"
 	if [ "${AHTO_STATIC:-}" = 1 ]; then
+		# --allow-multiple-definition is global and the first definition wins silently, so a
+		# missing library or a changed link order would build fine and leave musl's slow malloc
+		# in: check the file now and the binary after the build.
+		if [ -n "${AHTO_MALLOC_LIB:-}" ] && [ ! -f "$AHTO_MALLOC_LIB" ]; then
+			echo "AHTO_MALLOC_LIB=$AHTO_MALLOC_LIB does not exist (apk add mimalloc-dev)" >&2
+			exit 1
+		fi
 		shim="$(mktemp -d)/musl-shim.o"
 		${CC:-cc} -c -O2 -o "$shim" scripts/musl-shim.c
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false \
 			-ldflags "$ldflags -linkmode external -extldflags \"-static -Wl,--gc-sections -Wl,-z,stack-size=${AHTO_STACK_SIZE:-8388608} $shim ${AHTO_MALLOC_LIB:+-Wl,--allow-multiple-definition $AHTO_MALLOC_LIB}\"" -o "$1" ./entrypoint
 		rm -rf "$(dirname "$shim")"
+		# mimalloc reads MIMALLOC_* environment variables, and those names survive the strip.
+		if [ -n "${AHTO_MALLOC_LIB:-}" ] && ! strings "$1" | grep -q MIMALLOC_; then
+			echo "$1 does not contain mimalloc: the allocator override did not link" >&2
+			exit 1
+		fi
 	else
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	fi

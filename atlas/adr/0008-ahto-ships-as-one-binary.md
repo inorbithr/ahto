@@ -178,6 +178,12 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
     glibc's. mimalloc's `operator new` clashes with libstdc++'s, so the link allows multiple
     definitions; its C `malloc` family is what DuckDB's allocations use either way. The
     plain-musl numbers stay here as the reason.
+    `--allow-multiple-definition` is global and the first definition wins without a warning,
+    so a missing library or a changed link order would still build, with musl's slow malloc.
+    The guard is in `build.sh`: with `AHTO_MALLOC_LIB` set it fails when the file is missing
+    and, after the build, when the binary holds no `MIMALLOC_` string (mimalloc's environment
+    variable names, which survive the strip). `apk add mimalloc-dev` is unversioned; the Alpine
+    release of the pinned image decides the version, and that guard catches a wrong one.
   - **The 8 MiB stack was not what the workload needed.** A 128 KiB build ran the same crawl
     (20 to 24 s) and queries without a crash. It stays as a cheap guard
     for deep recursion on worker threads (a parse of a deeply nested file, a wide query plan),
