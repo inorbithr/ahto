@@ -53,8 +53,12 @@ func cmdReport(args []string, stdout io.Writer) error {
 	_, _ = fmt.Fprintf(w, "arm\ttasks\truns\tpass@1\tpass^%d\tin tok\tout tok\tcached\tcalls\ttool errs\tseconds\t$/run\t$ total\terrors\t\n", *k)
 	for _, arm := range r.arms {
 		s := r.byArm[arm]
-		_, _ = fmt.Fprintf(w, "%s\t%d\t%d\t%.3f\t%.3f\t%.0f\t%.0f\t%.0f\t%.1f\t%.1f\t%.0f\t%.3f\t%.2f\t%d\t\n",
-			arm, len(s.tasks), s.runs, s.passAt1(), s.passHatK(*k),
+		hatK := "n/a" // no task has k runs
+		if v, ok := s.passHatK(*k); ok {
+			hatK = fmt.Sprintf("%.3f", v)
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%d\t%d\t%.3f\t%s\t%.0f\t%.0f\t%.0f\t%.1f\t%.1f\t%.0f\t%.3f\t%.2f\t%d\t\n",
+			arm, len(s.tasks), s.runs, s.passAt1(), hatK,
 			s.mean(s.in), s.mean(s.out), s.mean(s.cached), s.mean(s.calls), s.mean(s.refused), s.mean(s.seconds),
 			s.cost/float64(s.runs), s.cost, s.errors)
 	}
@@ -66,7 +70,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 	_, _ = fmt.Fprintln(stdout, "\npass@1 by family")
 	w = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	_, _ = fmt.Fprintf(w, "family\t%s\t\n", strings.Join(r.arms, "\t"))
-	for _, f := range Families {
+	for _, f := range r.families() {
 		row := []string{f}
 		for _, arm := range r.arms {
 			row = append(row, fmt.Sprintf("%.3f", r.of(r.byFamily, arm, f).passAt1()))
@@ -156,8 +160,9 @@ func (s *armStats) passAt1() float64 {
 }
 
 // passHatK is the chance that k runs of a task all pass, mean over tasks, by the unbiased
-// estimate C(c,k)/C(n,k) from n runs with c passes. Tasks with fewer than k runs are left out.
-func (s *armStats) passHatK(k int) float64 {
+// estimate C(c,k)/C(n,k) from n runs with c passes. Tasks with fewer than k runs are left
+// out; ok is false when that leaves none, so a 3-seed run does not read as pass^5 = 0.
+func (s *armStats) passHatK(k int) (v float64, ok bool) {
 	sum, n := 0.0, 0
 	for _, p := range s.tasks {
 		if len(p) < k {
@@ -172,9 +177,24 @@ func (s *armStats) passHatK(k int) float64 {
 		n++
 	}
 	if n == 0 {
-		return 0
+		return 0, false
 	}
-	return sum / float64(n)
+	return sum / float64(n), true
+}
+
+// families are the Families that have runs in some arm, in Families' order: a run of one
+// family does not list the others as 0.
+func (r summary) families() []string {
+	var fs []string
+	for _, f := range Families {
+		for _, arm := range r.arms {
+			if r.of(r.byFamily, arm, f).runs > 0 {
+				fs = append(fs, f)
+				break
+			}
+		}
+	}
+	return fs
 }
 
 // summary is the runs summed up per arm, per arm and family, and per arm and task.
@@ -387,7 +407,7 @@ func (r summary) document(ts []Task) benchDoc {
 			TokensInMean: whole(s.mean(s.in)), TokensOutMean: whole(s.mean(s.out)), TokensCachedMean: whole(s.mean(s.cached)),
 		})
 	}
-	for _, f := range Families {
+	for _, f := range r.families() {
 		e := perArmDoc{head: struct {
 			Family string `json:"family"`
 		}{f}}
