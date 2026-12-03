@@ -3030,3 +3030,30 @@ with no entries, none with the schedule off), `TestSnapshotCarriesSignedCheckpoi
 follower installs the snapshot, starts from the state, keeps the file; a plain snapshot still
 splits as before). `TestSignedCheckpointRestart` now takes its snapshot with no signed file,
 since a carried body would otherwise hide the file fallback it tests.
+
+## Signed checkpoint: the admin command (2026-12-03, issue 443)
+
+Asked: wire `Group.Checkpoint` to a CA-key admin command, `ahto p2p ca checkpoint`, and a
+CA-holder run mode that sets the schedule (issue 274 follow-up).
+
+Found: the CA key is on the admin machine, and the signature must be made where the key is.
+The CLI already reaches the running gateway over loopback as the owner (`openGateway`,
+`ownerSession`, `callProto`), and `p2p.LoadKey` with `CAKeyPath` already loads the key. The
+group already has the one-shot and the schedule (`Group.Checkpoint`, `Group.Checkpoints`).
+
+Decided and built:
+- Setting `authority.checkpoint_every` runs the node as the CA holder. `authorityMember`
+  loads the CA key (`caHolder` in `cli/identity.go`), checks it against the config's `ca`,
+  and calls `Group.Checkpoints`. If the config names no `ca`, the log learns it from the key,
+  so it counts the checkpoints it signs.
+- New admin RPC `CheckpointLog` (`POST /v1/identity/checkpoint`). The service holds a
+  `Checkpointer` and the CA signer; a node without them answers FailedPrecondition. It retries
+  a fork or gap three times, then answers Unavailable. Admin only, as every write.
+- `ahto p2p ca checkpoint` posts to it and prints the log length.
+- The API catalog grows by one (139).
+
+Tests: `TestCheckpointLog` (`src/identity`), `TestP2PCACheckpoint` (`cli`: refused without the
+key; with it, the log grows by one and its checkpoint age is zero).
+
+Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
+draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
