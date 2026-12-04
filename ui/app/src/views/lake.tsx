@@ -143,7 +143,6 @@ import {
   type RailItem,
 } from "./workbench.tsx";
 
-export { plural };
 const monthText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", {
     month: "long",

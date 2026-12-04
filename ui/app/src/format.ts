@@ -42,7 +42,7 @@ export function msText(ms: number): string {
 }
 
 /** 1971-01-01 UTC in ms. A commit dated at the epoch (torvalds/linux has one at 1970-01-01T00:00:01Z) is a
- *  clock that was never set, not a date; the gateway's minPlausibleTS (src/source/repositories.go) is the same floor. */
+ *  clock that was never set, not a date; the gateway's `MinPlausibleTS` (src/query/graph.go) is the same floor, tied by TestPlausibleFloorMatchesUI. */
 const MIN_PLAUSIBLE_MS = Date.UTC(1971, 0, 1);
 
 /** `ms` when it is a date a commit can have, else undefined: a missing, zero or epoch-day time is unknown,

@@ -4906,6 +4906,33 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 `TestRepoSummarySkipsEpochCommit` (an author with an epoch and a 2025-01-01 commit beside a later author; a repository with only an epoch commit; both through `repo_summary` and `ListAuthors`; fail before with `first_time:1740816000` and `last_time:1`) and the
 `lake-data.test.ts` case for the line (fails before with "since Jan 1, 1970").
 
+**Review round 2 (2026-12-04), found and fixed:**
+- `readStats` took the repository's `last_time` from the head commit only, so an epoch-dated head over real
+  history gave `last_time` null while `source_list_authors` showed real dates (fixture "beta"). It is now the head's time when plausible, else the newest
+  plausible last change of any author (`max` of the owners' `Last`).
+- 1970 still came out of the other queries that serve a first or last time: the file summary `last_time`
+  (`src/query/workbench.go`, both the live and the derived form; feeds `file_summary`, `stale_files`, the directory
+  `last_time`), the holders of a path (`src/query/history.go`), the people search `last_ts` (`src/query/search.go`,
+  shown as `PersonHit.last_time`), and the "N change(s), last <date>" owner lines of the explain tools
+  (`src/source/agenttools.go`, two places; an author with only epoch commits now reads "last unknown"). They take
+  the newest plausible time with `FILTER (WHERE ...)`; a file with only epoch commits has no `last_time`, so
+  `stale_files` leaves it out (its date is unknown, not 1970).
+- One floor, one helper: `query.Plausible(ts)` (Go) and `query.PlausibleSQL(col)` (SQL), both next to
+  `MinPlausibleTS` in `src/query/graph.go`. The three copies of the comparison (`owners`, `readStats`, the shared
+  authors SQL) and the new queries all use them.
+- The Go and TS floors are tied by `TestPlausibleFloorMatchesUI` (`src/query/plausible_test.go` reads
+  `format.ts`); the `format.ts` comment named the wrong file and is corrected. No shared generated constant exists
+  in the repository, so a test is the tie.
+- Cleanups: the mangled `firstTS` comment in `repositories.go`; the `export { plural }` shim in `views/lake.tsx` is
+  gone and the six views (settings, functions, debugger, search, home-panels, security) import `plural` from
+  `format.ts`.
+- Test: a fourth case of `TestRepoSummarySkipsEpochCommit` (epoch-dated head over two real commits; through
+  `repo_summary` and the repositories list `last_change_time`); it fails before (`last_time` empty) and passes now.
+- Left as decided: genuine commits before 1971 are not counted as a first or last (the floor above).
+
+- Found while smoke-testing: the in-memory people index (`src/query/searchindex.go`) was a fourth copy of the "last time" rule and still returned 1970 for an author with only epoch commits. It now uses `Plausible`; `TestSearchIndexMatchesSQL` has an epoch-only author that fails without the change.
+- Left as is: the per-commit date in the `explain_change` history line (`<oid> at <date>`) is that commit's own date, not an author's first or last, so it is not floored.
+
 **Proof:** see the pull request.
 
 

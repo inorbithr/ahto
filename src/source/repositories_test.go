@@ -401,6 +401,25 @@ func TestRepoSummarySkipsEpochCommit(t *testing.T) {
 			t.Fatalf("Ann = %v, want 2 commits and first and last 1735689600", a)
 		}
 	})
+	t.Run("an epoch-dated head over real history keeps the newest real last time", func(t *testing.T) {
+		f, _ := serve(t, [2]string{ann, "2025-01-01T00:00:00Z"}, [2]string{bo, "2025-03-01T08:00:00Z"}, [2]string{bo, "@1 +0000"})
+		row := summary(t, f)
+		if row["commits"] != "3" || row["first_time"] != "1735689600" || row["last_time"] != "1740816000" {
+			t.Fatalf("repo_summary = %v, want first_time 1735689600 and last_time 1740816000 (Bo, 2025-03-01), not empty", row)
+		}
+		var found sourcev1.SearchResponse
+		f.rest(t, "/v1/source/search", url.Values{"text": {"Bo"}, "kinds": {"SEARCH_KIND_PERSON"}}, &found)
+		if hits := found.GetGroups()[0].GetHits(); len(hits) != 1 || hits[0].GetPerson().GetLastTime().GetSeconds() != 1740816000 {
+			t.Fatalf("person search for Bo = %v, want last_time 1740816000 (not the epoch commit)", hits)
+		}
+		var got sourcev1.ListRepositoriesResponse
+		f.rest(t, "/v1/source/repositories", url.Values{"stats": {"true"}}, &got)
+		for _, r := range got.GetRepositories() {
+			if r.GetStats().GetLastChangeTime().GetSeconds() != 1740816000 {
+				t.Fatalf("last_change_time = %v, want 1740816000", r.GetStats().GetLastChangeTime())
+			}
+		}
+	})
 	t.Run("a repository with only an epoch commit has no first or last time", func(t *testing.T) {
 		f, head := serve(t, [2]string{ann, "@1 +0000"})
 		row := summary(t, f)

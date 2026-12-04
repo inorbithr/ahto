@@ -5,6 +5,7 @@ import (
 	"context"
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -195,6 +196,13 @@ func (r *Repo) changing(ctx context.Context, g *graph, s *reached, path string) 
 // the same floor (plausibleMs in ui/app/src/format.ts).
 const MinPlausibleTS int64 = 365 * 24 * 3600
 
+// Plausible reports whether the author time ts (Unix seconds) is a date a commit can have: at or
+// after MinPlausibleTS. Every Go place that shows a first or last change time asks this.
+func Plausible(ts int64) bool { return ts >= MinPlausibleTS }
+
+// PlausibleSQL is the SQL of Plausible for the column col, for a FILTER (WHERE ...) clause.
+func PlausibleSQL(col string) string { return col + " >= " + strconv.FormatInt(MinPlausibleTS, 10) }
+
 // owners is the authors of the commits reachable from head that change path (a file or
 // a directory; every commit when empty) with an author time in rg, merges left out, as
 // git log --no-merges --full-history counts them: the most commits first, the first limit
@@ -247,7 +255,7 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 				c.sample = id
 			}
 			c.n++
-			if !p.hasAt[id] || ts < MinPlausibleTS {
+			if !p.hasAt[id] || !Plausible(ts) {
 				continue // counted, but a clock that was never set is no first or last change
 			}
 			if !c.timed {
