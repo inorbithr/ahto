@@ -6,7 +6,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // TestDetachedHeadResolvesAfterRecrawl: a local clone crawled on its branch, then detached
@@ -87,7 +87,7 @@ func TestDetachedNoTargetHint(t *testing.T) {
 		gittest.Git(t, w, "checkout", "-q", "--detach", older)
 		crawlParsed(t, s, w)
 		if null {
-			nullHeadTargets(t, s)
+			laketest.NullHeadTargets(t, s)
 		}
 		// Serve only now: a server that was up before the rewrite may have warmed the head of
 		// the snapshot, and KeepFrom hands that cache to a manifest of the same snapshot id
@@ -109,33 +109,5 @@ func TestDetachedNoTargetHint(t *testing.T) {
 			}
 		}
 		release()
-	}
-}
-
-// nullHeadTargets rewrites the snapshots table as a crawl before issue 731 left it.
-func nullHeadTargets(t *testing.T, s lake.Settings) {
-	t.Helper()
-	l := openWrite(t, s)
-	defer func() { _ = l.Close() }()
-	old, err := lake.ReadTable[lake.SnapshotRow](l, lake.TableSnapshots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := l.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := lake.NewTableWriter[lake.SnapshotRow](l, r, lake.TableSnapshots)
-	for i := range old {
-		old[i].HeadTarget = nil
-	}
-	if _, err := w.Write(old...); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Publish(t.Context(), lake.ManifestChange{Replace: []string{lake.TableSnapshots}}); err != nil {
-		t.Fatal(err)
 	}
 }
