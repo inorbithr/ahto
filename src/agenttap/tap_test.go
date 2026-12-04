@@ -3,6 +3,7 @@ package agenttap
 import (
 	"bytes"
 	"context"
+	"github.com/inorbithr/ahto/src/internal/racetest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -394,7 +395,7 @@ func TestAgentOf(t *testing.T) {
 // TestTapZeroAlloc: once warm, what the tap adds to a request allocates nothing beyond
 // what the proxy does on its own. The tap's share is measured as the difference.
 func TestTapZeroAlloc(t *testing.T) {
-	if raceEnabled {
+	if racetest.Enabled {
 		t.Skip("the race detector allocates")
 	}
 	up := fakeProvider(t)

@@ -1,6 +1,7 @@
 package agenttap
 
 import (
+	"github.com/inorbithr/ahto/src/internal/racetest"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,7 +106,7 @@ func TestResetKeepsBuffers(t *testing.T) {
 }
 
 func TestPacketZeroAlloc(t *testing.T) {
-	if raceEnabled {
+	if racetest.Enabled {
 		t.Skip("the race detector allocates")
 	}
 	var p Packet

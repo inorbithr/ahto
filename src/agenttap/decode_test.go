@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/racetest"
 	"os"
 	"reflect"
 	"strings"
@@ -525,7 +526,7 @@ func checkString(t *testing.T, v []byte) {
 
 // TestZeroAlloc: a decoder or Request reused across replies does not allocate.
 func TestZeroAlloc(t *testing.T) {
-	if raceEnabled {
+	if racetest.Enabled {
 		t.Skip("the race detector allocates")
 	}
 	for _, s := range streams {

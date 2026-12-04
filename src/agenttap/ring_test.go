@@ -1,6 +1,7 @@
 package agenttap
 
 import (
+	"github.com/inorbithr/ahto/src/internal/racetest"
 	"sync"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestRingConcurrent(t *testing.T) {
 }
 
 func TestRingZeroAlloc(t *testing.T) {
-	if raceEnabled {
+	if racetest.Enabled {
 		t.Skip("the race detector allocates")
 	}
 	r := NewRing(64)
