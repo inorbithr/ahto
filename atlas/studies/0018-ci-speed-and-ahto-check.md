@@ -240,7 +240,7 @@ Next steps:
 - **Duplicates seen:** `Repo.Change` (src/check/affected.go) also reads the changed files
   against a merge base. It is for `ahto check affected` and reads the working tree, so it was not
   folded in; the new skip asks git per check, with that check's own pathspecs.
-- **Note:** the `ahto-ci` skill is not tracked in this repository (it lives in local Claude
+- **Note:** the `ahto-ci` skill is not tracked in this repository (it lives in local
   skill folders), so it is not part of this change.
 - **Limits (review of the pull request, 2026-12-04):**
   - The skip trusts main. It does not read a verdict: it says "the inputs did not change, so
@@ -250,3 +250,12 @@ Next steps:
     ordinary cache hit and needs no skip, and a missing one is the case the skip exists for.
   - `vuln` has `salt: daily` and is skipped on unchanged inputs. A new advisory surfaces on
     main's daily run, not on a pull request that does not touch the dependencies.
+  - A Go test can read a file outside the `go` group, which excludes `ui`, `.claude`, docs and
+    dotfiles, so a pull request that edits only that file would skip the Go checks. Found by
+    review: `src/protocol/apicatalog_test.go` reads `ui/app/src/api-catalog.json`, and
+    `skills/skills_test.go` reads `.claude/skills` and `.agents/skills`. A git pathspec cannot
+    re-include a path an exclude removed, so the check `test:outside` runs those two tests with
+    those files as inputs. Every other test and `go:embed` was grepped: they read paths inside
+    the group (`scripts/`, `examples/`, `migrations/`, `sdk/`). Rule: a Go test that reads
+    outside the group needs its file listed in `test:outside` (a test in
+    `src/check/pullrequest_test.go` checks the file list).

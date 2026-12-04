@@ -1,6 +1,7 @@
 package check
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -143,5 +144,34 @@ func TestPullRequestChangingChecksFileRunsEverything(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The go group excludes ui/ and .claude, yet some Go tests read files there (the API catalog
+// the explorer ships, the skill folders agents read). A pull request that edits only such a
+// file must still run those tests, so the repository's own checks file lists them.
+func TestChecksFileCoversFilesGoTestsReadOutsideTheGoGroup(t *testing.T) {
+	f, err := Load("../../ci/checks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Check
+	for _, x := range f.Checks {
+		if x.Name == "test:outside" {
+			c = x
+		}
+	}
+	if c.Name == "" {
+		t.Fatal("ci/checks.json has no test:outside check")
+	}
+	r := &Repo{Dir: "../.."}
+	out, err := r.git(t.Context(), append([]string{"ls-files", "--"}, f.pathspecs(c)...)...)
+	if err != nil {
+		t.Skipf("not a git checkout: %v", err)
+	}
+	for _, want := range []string{"ui/app/src/api-catalog.json", ".claude/skills/ahto-mcp", "skills/skills_test.go"} {
+		if !strings.Contains(string(out), want+"\n") {
+			t.Errorf("test:outside does not read %s", want)
+		}
 	}
 }
