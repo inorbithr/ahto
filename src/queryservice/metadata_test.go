@@ -45,7 +45,9 @@ func metaClient(t *testing.T) (*flightsql.Client, lake.Settings) {
 	go func() { done <- svc.Serve(ctx, lis) }()
 	t.Cleanup(func() {
 		cancel()
-		_ = <-done
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
 	})
 	cl, err := flightsql.NewClient(lis.Addr().String(), nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
