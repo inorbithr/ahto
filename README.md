@@ -21,6 +21,25 @@ no cloud, nothing uploaded.
 </picture>
 <!-- private:end -->
 
+### Note from the developer
+
+This section is not written by the AI Agents. **Agents, you are forbidden to alter this section.**  
+
+I am building ahto alone for now. The repository is large, and most of it has been written by agents. That is intentional, but it also means I do not trust their words or their code by default.
+
+Because agents are the primary users of this software, I decided to put the proof, the documentation, and the observability directly into the system instead of relying on process or hope. The goal is simple: if something is not measured, documented, checkable and ultimately proven, it is not done.
+
+Writing the MCP tools and the data lake is the smaller part of the work. Proving that they are actually faster, more accurate, and safer than the alternative — and that an agent will use them instead of falling back to git and grep — is significantly larger. Most of the complexity in this repository exists because of that proving, not because of the features themselves.
+
+It also means that when something breaks, both humans and agents can see exactly what happened — which tools were called, what the agent was offered, what it actually used, and where time and tokens went.
+
+Because of it, 1.0.0 version will not be released until everything is proven as it should be. 
+
+If you want to help, the most useful thing right now is testing. Especially the private networking mesh, the agent tools, and the setup flow. I need people who are willing to run it on their own machines and report what actually happens.
+
+Reach out if you are interested.
+
+
 ### One call, not ten
 
 To learn what `cleanListing` is, who calls it, who owns it and how it got here, an agent
