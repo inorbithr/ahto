@@ -3,6 +3,7 @@ package source
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,8 +24,40 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
-// osvFeed serves records as one OSV zip feed in place of advisory.Feeds for the test.
-func osvFeed(t *testing.T, name string, records map[string]string) {
+// fakeFeed is one advisory feed body for serveFeeds.
+type fakeFeed struct {
+	name string
+	kind advisory.Kind
+	body []byte
+}
+
+// serveFeeds serves each feed from one local server in place of advisory.Feeds for the test,
+// and restores the list when the test ends. It returns the server URL. A request for any other path is a 404.
+func serveFeeds(t *testing.T, feeds ...fakeFeed) string {
+	t.Helper()
+	bodies := map[string][]byte{}
+	list := make([]advisory.Feed, 0, len(feeds))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, ok := bodies[r.URL.Path]; ok {
+			_, _ = w.Write(b)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	for i, f := range feeds {
+		path := fmt.Sprintf("/feed%d", i)
+		bodies[path] = f.body
+		list = append(list, advisory.Feed{Name: f.name, URL: srv.URL + path, Kind: f.kind, Default: true})
+	}
+	saved := advisory.Feeds
+	advisory.Feeds = list
+	t.Cleanup(func() { advisory.Feeds = saved })
+	return srv.URL
+}
+
+// osvZip packs records (file name to JSON) as one OSV zip feed body.
+func osvZip(t *testing.T, records map[string]string) []byte {
 	t.Helper()
 	var zb bytes.Buffer
 	z := zip.NewWriter(&zb)
@@ -35,11 +68,13 @@ func osvFeed(t *testing.T, name string, records map[string]string) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(zb.Bytes()) }))
-	t.Cleanup(feeds.Close)
-	saved := advisory.Feeds
-	advisory.Feeds = []advisory.Feed{{Name: name, URL: feeds.URL + "/feed.zip", Kind: advisory.OSV, Default: true}}
-	t.Cleanup(func() { advisory.Feeds = saved })
+	return zb.Bytes()
+}
+
+// osvFeed serves records as one OSV zip feed in place of advisory.Feeds for the test.
+func osvFeed(t *testing.T, name string, records map[string]string) {
+	t.Helper()
+	serveFeeds(t, fakeFeed{name, advisory.OSV, osvZip(t, records)})
 }
 
 // TestCommitFindings matches advisories whose ranges are commits (OSV GIT ranges) against
