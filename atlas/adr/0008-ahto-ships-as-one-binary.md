@@ -608,6 +608,7 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   at v0.1.6 and listed only #671. `gh release create` now gets `--notes-start-tag` set to the
   current latest published release (`gh release view`), when there is one, so a failed tag drops
   no pull requests. Proven by the next tag run only.
+<<<<<<< HEAD
 
 ## Update 2026-12-04: a container image people run (issue #578)
 
@@ -647,3 +648,8 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   so the Docker section sits in a private block (the public site does not show it).
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the arm64 image.
+||||||| 84ab5320
+=======
+- **Also (2026-12-04).** The v0.1.8 apt job failed at its `apt-ftparchive` presence check:
+  `ubuntu-latest` has no `apt-utils`. The apt job now installs it (`apt-get install --no-install-recommends apt-utils`) before `scripts/deb.sh`, inside the gated step, and keeps the check. `dpkg-deb`, `gpg`, `gzip`, `tar` and `find` come with the image. Proven by the next tag run only.
+>>>>>>> origin/main
