@@ -65,6 +65,16 @@ var (
 	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
 )
 
+// TestFilePattern is the conventions that name a test file by its own name (not its folder):
+// _test.go, test_x.py, x.test.ts, FooTests.java, _test.rs. The lake's isTest SQL and the
+// self-review's test filter use it, so there is one list. Of's Test role is wider (folders).
+const TestFilePattern = `(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$`
+
+var testFile = regexp.MustCompile(TestFilePattern)
+
+// TestFile says whether p is a test file by its name, as TestFilePattern.
+func TestFile(p string) bool { return testFile.MatchString(p) }
+
 // VendorDir says whether p is inside a folder that holds someone else's copy of code:
 // vendor, third_party, node_modules, Pods and the like. It is the narrow directory rule
 // only; go-enry's wider linguist patterns (dist/, cache/, deps/, external/, debian/,

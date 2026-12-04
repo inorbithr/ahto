@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/inorbithr/ahto/src/filerole"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,7 +270,13 @@ func rustOf(x, col string) string {
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
-	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|(^|/)tests/[^/]+\.rs|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
+	return `regexp_matches(` + col + `, '` + filerole.TestFilePattern + `')`
+}
+
+// isTestFile is isTest plus Rust integration tests (tests/<file>.rs), for the sections that list
+// tests. isTest alone stays for callers and ordering, where a tests/ file is still a caller.
+func isTestFile(col string) string {
+	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '(^|/)tests/[^/]+\.rs$'))`
 }
 
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
@@ -637,7 +644,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
     row_number() OVER (ORDER BY min(near), path, min(line))
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
-  WHERE ` + isTest("path") + ` GROUP BY path, test`,
+  WHERE ` + isTestFile("path") + ` GROUP BY path, test`,
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
@@ -951,7 +958,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
     row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
   FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs` + sameDir + `)
-  WHERE ` + isTest("path") + ` GROUP BY path
+  WHERE ` + isTestFile("path") + ` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
     row_number() OVER (ORDER BY n DESC, path)
@@ -1001,8 +1008,11 @@ func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.
 // name outside them gives no filter and a path outside them no command, so no fragment
 // of an unsafe string reaches a shell.
 const (
-	safePath = `^[A-Za-z0-9_./@+-]+$`
+	safePath = `^[A-Za-z0-9_@+.][A-Za-z0-9_./@+-]*$`
 	safeName = `^[A-Za-z_][A-Za-z0-9_]*$`
+	// safeNode is a Python test id (a class and a test, dotted); safeStem a cargo test target.
+	safeNode = `^[A-Za-z_][A-Za-z0-9_.]*$`
+	safeStem = `^[A-Za-z0-9_][A-Za-z0-9_-]*$`
 )
 
 // jsRunner is the SQL of a one-row CTE naming the JavaScript runner of the repository:
@@ -1018,13 +1028,20 @@ const jsRunner = `SELECT CASE WHEN EXISTS (SELECT 1 FROM f WHERE regexp_matches(
 // titles that -t would match. Rust and JavaScript commands are meant for the crate or
 // package that holds the file; the lake does not know where that is.
 func testCommand(path, test string) string {
-	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + dirOf(path) + ` ||
+	ok := `regexp_matches(` + path + `, '` + safePath + `')`
+	name := `regexp_matches(coalesce(` + test + `, ''), '` + safeName + `')`
+	// A cargo test target is a top-level tests/<stem>.rs of a crate: a Cargo.toml sits
+	// beside the tests folder. src/tests/x.rs is a module and gets no --test.
+	target := `regexp_matches(` + path + `, '^(.*/)?tests/` + `[^/]+\.rs$') AND regexp_matches(regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g'), '` + safeStem + `')
+      AND list_contains((SELECT list(path) FROM f), regexp_replace(` + path + `, 'tests/[^/]+\.rs$', '') || 'Cargo.toml')`
+	return `CASE WHEN ends_with(` + path + `, '_test.go') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
-  WHEN ends_with(` + path + `, '.py') THEN 'pytest ' || ` + path + ` || CASE WHEN coalesce(` + test + `, '') <> '' THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
-  WHEN ends_with(` + path + `, '.rs') AND regexp_matches(` + path + `, '` + safePath + `') THEN 'cargo test' ||
-    CASE WHEN regexp_matches(` + path + `, '(^|/)tests/[^/]+\.rs$') THEN ' --test ' || regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g') ELSE '' END ||
-    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeName + `') THEN ' ' || ` + test + ` ELSE '' END
-  WHEN regexp_matches(` + path + `, '\.(test|spec)\.[cm]?[jt]sx?$') AND regexp_matches(` + path + `, '` + safePath + `') THEN 'npx ' || (SELECT r FROM jsrunner) || ' ' || ` + path + `
+  WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
+  WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN 'cargo test' ||
+    CASE WHEN ` + target + ` THEN ' --test ' || regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g') ELSE '' END ||
+    CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END
+  WHEN regexp_matches(` + path + `, '\.(test|spec)\.[cm]?[jt]sx?$') AND ` + ok + ` THEN 'npx ' || (SELECT r FROM jsrunner) || ' ' || ` + path + `
   END`
 }
 
@@ -1041,14 +1058,14 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
 FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
   UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
-WHERE `+isTest("path")+` GROUP BY path, test`)
+WHERE `+isTestFile("path")+` GROUP BY path, test`)
 	return `SELECT path, line, test, why, command FROM (
   SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, NULL::VARCHAR AS command FROM nf
   UNION ALL
   SELECT 1, near, path, line, test, why, ` + testCommand("path", "test") + ` FROM linked
   UNION ALL
   SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', ` + testCommand("f.path", "NULL::VARCHAR") + `
-  FROM f WHERE ` + isTest("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+  FROM f WHERE ` + isTestFile("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call), nil, nil
 }

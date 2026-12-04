@@ -1114,6 +1114,18 @@ func TestTestCommand(t *testing.T) {
 			{"src/util_test.rs", "a; rm -rf ~", "cargo test"},
 			{"tests/api.rs", "x$(id)", "cargo test --test api"},
 			{"tests/a b.rs", "x", ""},
+			{"src/tests/foo.rs", "t", "cargo test t"},
+			{"tests/a.b.rs", "t", "cargo test t"},
+			{"crates/y/tests/api.rs", "t", "cargo test t"},
+			{"tests/-a.rs", "t", "cargo test t"},
+			{"-x.test.js", "", ""},
+			{"web/-x.test.js", "", "npx " + runner.want + " web/-x.test.js"},
+			{"a b/t_test.py", "x;id", ""},
+			{"a b/t_test.go", "", ""},
+			{"t/test_x.py", "x;id", "pytest t/test_x.py"},
+			{"t/test_x.py", "C.t$(id)", "pytest t/test_x.py"},
+			{"-t/test_x.py", "", ""},
+			{"-g/a_test.go", "TestA", ""},
 			{"web/a.test.ts", "renders", "npx " + runner.want + " web/a.test.ts"},
 			{"web/b.spec.jsx", "", "npx " + runner.want + " web/b.spec.jsx"},
 			{"web/c d.test.js", "", ""},
@@ -1121,7 +1133,7 @@ func TestTestCommand(t *testing.T) {
 			{"web/Foo.java", "", ""},
 			{"README.md", "", ""},
 		} {
-			sql := "WITH f AS (SELECT '" + runner.config + "' AS path), jsrunner AS (" + jsRunner + ") SELECT " +
+			sql := "WITH f AS (SELECT '" + runner.config + "' AS path UNION ALL SELECT 'Cargo.toml' UNION ALL SELECT 'crates/x/Cargo.toml'), jsrunner AS (" + jsRunner + ") SELECT " +
 				testCommand("path", "test") + " AS c FROM (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test)"
 			var got *string
 			if err := db.QueryRowContext(t.Context(), sql, c.path, nullIf(c.test)).Scan(&got); err != nil {
