@@ -127,7 +127,7 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	}
 	dir, err := st.engine.MirrorDir(row.RepoID)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	var data []byte
 	for attempt := 0; ; attempt++ {
@@ -144,7 +144,7 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	case errors.Is(err, errNotBlob), isMissing(err):
 		return nil, status.Errorf(codes.NotFound, "%s is not a blob of %s", oid, row.DisplayName)
 	}
-	return nil, grpcError(err)
+	return nil, StatusOf(err)
 }
 
 var errNotBlob = errors.New("not a blob")

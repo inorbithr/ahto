@@ -307,12 +307,12 @@ description = "Check deploy/ansible: yamllint, ansible-lint, syntax check, and n
 tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
-# Type-checks .github/workflows (#792): expressions, workflow syntax, reusable calls. Pinned per task like
-# the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). One known finding is
-# suppressed in the script (#641); anything else fails.
+# Type-checks .github/workflows (#792, #808): expressions, workflow syntax, reusable calls. Pinned per task like
+# the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). No finding is suppressed:
+# jactionlint accepts the self-repository `$/` call that #641 once suppressed.
 [tasks.actionlint]
-description = "Run the pinned actionlint over .github/workflows; only the known release.yml $/ reusable-call finding (#641) is suppressed"
-tools = { actionlint = "1.7.12" }
+description = "Run the pinned jactionlint (the maintained actionlint fork) over .github/workflows: correctness findings fail"
+tools = { "github:jdx/jactionlint" = "2.7.0" }
 run = "scripts/actionlint.sh"
 
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
@@ -337,6 +337,14 @@ run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-te
 description = "Probe the built gateway: a write without the write token is refused on REST, /ws and /mqtt, a read still works"
 depends = ["build"]
 run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestWriteGateProbe' ./src/protocol"
+
+# The monitor of the remote debug intake (issue #785): starts the built binary with debug.ingest
+# on and fails when a trace with no or a wrong token is accepted, when the right token is not
+# taken, or when the intake answers a read. Run by the ingest-gate:probe entry of ci/checks.json.
+[tasks."ingest-gate:probe"]
+description = "Probe the built gateway: the remote debug intake refuses a missing or wrong token, takes the right one, answers no read"
+depends = ["build"]
+run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestIngestGateProbe' ./src/protocol"
 
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.

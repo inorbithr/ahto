@@ -143,13 +143,13 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := route(ctx, repoQ, q.Get("commit"), q)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer n.Release()
 	rows, err := repoQ.Arrow(ctx, n)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer rows.Release()
@@ -158,7 +158,7 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	kept := &capbuf.Buffer{Max: arrowKept}
 	if _, err := arrow.WriteIPC(io.MultiWriter(cw, kept), rows); err != nil {
 		if !cw.wrote {
-			protocol.FromError(grpcError(err)).Write(w)
+			protocol.FromError(StatusOf(err)).Write(w)
 			return
 		}
 		// The status and some bytes are sent: the client sees a stream cut short.
@@ -218,7 +218,7 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 	}
 	rows, timeout, err := query.SelectArgs(limit, timeout)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	ctx, done, err := s.admitQuery(r.Context(), timeout)

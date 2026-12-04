@@ -32,7 +32,7 @@ func (s *Server) AddRepository(_ context.Context, req *sourcev1.AddRepositoryReq
 	}
 	j, err := s.sync.Add(r)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	return &sourcev1.AddRepositoryResponse{Job: syncJob(j)}, nil
 }
@@ -46,7 +46,7 @@ const maxSyncWait = 600 * time.Second
 func (s *Server) SyncRepository(ctx context.Context, req *sourcev1.SyncRepositoryRequest) (*sourcev1.SyncRepositoryResponse, error) {
 	j, err := s.sync.Sync(ctx, req.GetRepo())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	if w := min(time.Duration(req.GetWaitSeconds())*time.Second, maxSyncWait); w > 0 {
 		j = s.waitJob(ctx, j, w)
@@ -87,7 +87,7 @@ func (s *Server) waitJob(ctx context.Context, j syncer.Job, d time.Duration) syn
 func (s *Server) RemoveRepository(ctx context.Context, req *sourcev1.RemoveRepositoryRequest) (*sourcev1.RemoveRepositoryResponse, error) {
 	repo, err := s.sync.Remove(ctx, req.GetRepo())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	_ = s.refresh(ctx)
 	return &sourcev1.RemoveRepositoryResponse{Id: repo.RepoID, Name: repo.DisplayName}, nil
@@ -97,7 +97,7 @@ func (s *Server) RemoveRepository(ctx context.Context, req *sourcev1.RemoveRepos
 func (s *Server) SetSyncSchedule(ctx context.Context, req *sourcev1.SetSyncScheduleRequest) (*sourcev1.SetSyncScheduleResponse, error) {
 	row, err := s.sync.SetInterval(ctx, req.GetRepo(), time.Duration(req.GetIntervalSeconds())*time.Second)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	var st *state
 	if cur, release, err := s.acquire(ctx); err == nil {
@@ -106,7 +106,7 @@ func (s *Server) SetSyncSchedule(ctx context.Context, req *sourcev1.SetSyncSched
 	}
 	repo, err := s.repository(ctx, st, row)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	return &sourcev1.SetSyncScheduleResponse{Repository: repo}, nil
 }
@@ -191,7 +191,7 @@ func (s *Server) jobsRepo(ctx context.Context, repo string) (string, error) {
 	case errors.Is(err, syncer.ErrNotFound):
 		return repo, nil
 	}
-	return "", grpcError(err)
+	return "", StatusOf(err)
 }
 
 // repository is a repository row with what the state and the syncer know of it; st may be

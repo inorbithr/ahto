@@ -280,6 +280,13 @@ the gateway's, spare workers wait for the next statements, and a worker costs ab
 0.1 s more on a small statement than the service's own process did (see study 0052).
 Still give the container a memory limit and a token.
 
+A statement planned and never fetched is kept for a minute and holds one query slot. One
+client address may leave at most one slot fewer than the service has (3 of 4) parked; the
+next plan from it is refused with `RESOURCE_EXHAUSTED`, and other addresses still get a
+slot. A token on a non-loopback listener with no TLS is sent in clear text; the service
+logs a warning at startup. An unexpected engine error reaches a client as a fixed message,
+with the cause in the service log.
+
 ### The image
 
 `deploy/docker/Dockerfile.query-service` builds the image on top of the ahto image, with the

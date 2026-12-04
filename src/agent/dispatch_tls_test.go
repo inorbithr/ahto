@@ -79,3 +79,17 @@ func TestDialPeerTLS(t *testing.T) {
 		}
 	}
 }
+
+// TestDialPeerRefusesPlainHTTPToARemoteHost: dialPeer never opens a plain gRPC connection
+// to a host that is not this machine; it fails before it dials.
+func TestDialPeerRefusesPlainHTTPToARemoteHost(t *testing.T) {
+	for _, raw := range []string{"http://peer.example.com:9090", "http://10.0.0.1:9090", "http://127.0.0.1.example.com"} {
+		conn, _, err := dialPeer(context.Background(), DispatchPeer{URL: raw})
+		if err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Errorf("%s: error = %v, want a refusal naming loopback", raw, err)
+		}
+		if conn != nil {
+			t.Errorf("%s: dialled anyway", raw)
+		}
+	}
+}

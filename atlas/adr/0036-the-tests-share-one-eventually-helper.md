@@ -99,3 +99,23 @@ Update 2026-12-03 (`TestGroupAddCert` raced leader election, issue 627):
   `lostLead`, and the first certificate goes through the existing `install`/`propose`, which
   already handle a commit lost with the lead. A resend refused as a bad entry after an
   ambiguous loss counts as done when the log holds the entry's epoch. No new wait helper.
+
+Update 2026-12-04 (data races in `TestSecurityRoutes` and `TestWebSocketOrigin`, issue 850):
+
+- Asked: check-full failed now and then on races in tests the PR did not touch (seen on PRs
+  841 and 781), each green on rerun.
+- `TestSecurityRoutes` (`src/source/security_test.go`, added by 790): the test wrote
+  `lakeSrc.settings.Security.FeedMaxAge` on a running server while the poller's
+  `Server.open` copied `s.settings` (`lake.OpenAll(ctx, s.settings)`). A test-side race, and
+  the product is right: settings are set in `New` and never change on a live server (the
+  only reader of `FeedMaxAge` is `feedState`). It did not reproduce in 12 local `-race` runs;
+  the race detector only reports it when the poll tick lands between the two writes.
+- Fix, test only: the feed age is never changed on a live server. `withAge` serves a second
+  and third server over the same lake with the age in its settings (`serveWith`, the one
+  fixture builder), and `posture` takes the server it asks. No production code, no new lock.
+- `TestWebSocketOrigin` (`src/protocol`): the CI trace was no longer retrievable (the failed
+  log is replaced by the rerun), and the race did not reproduce in 20 runs plus 6 parallel
+  runs of `-count=100 -cpu 1,2,48` on a 48 core host. `broker.start` and `broker.close` hold
+  `broker.mu`, and `Serve` runs before the broker is published, so our start and stop order is
+  sound. mochi-mqtt v2.7.9 is the latest release (proxy, 2026-12-04). Not fixed: without the
+  trace a change would be a guess; the next CI occurrence should be pasted into issue 850.

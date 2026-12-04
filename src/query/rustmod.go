@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -308,9 +309,13 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 // head the plain way) gets Head and commitTree, then one count query for a tree with no Rust.
 // It goes through rustAll, so a query that arrives first and this share one derive: whichever
 // comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
-// is left to the lazy path.
+// is left to the lazy path. A repository whose derive fails does not stop the loop: the error is
+// kept, the next repository is warmed, and the errors come back joined (a context cancel still
+// stops the loop). WarmHeads, the chain warm-up and WarmAuthors share this shape; a common
+// helper is a follow-up.
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
+	var errs []error
 	for _, r := range repos {
 		if ctx.Err() != nil {
 			break
@@ -331,10 +336,13 @@ func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 			}
 		}
 		if _, _, err := r.rustAll(ctx, tree); err != nil && ctx.Err() == nil {
-			return err
+			errs = append(errs, fmt.Errorf("%s: %w", r.Row.DisplayName, err))
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errors.Join(errs...)
 }
 
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.

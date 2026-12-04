@@ -90,7 +90,7 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	}
 	commit, err := r.At(ctx, rev, "commit")
 	if err != nil {
-		return nil, 0, fi, grpcError(err)
+		return nil, 0, fi, StatusOf(err)
 	}
 	key := "security.analysis\x00" + r.Row.RepoID + "\x00" + string(commit) + "\x00" + st.feeds
 	if v, ok := x.s.kept.get(key); ok {
@@ -101,7 +101,7 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 		defer st.users.Done()
 		qa, err := r.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) })
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		return &analysis{Analysis: qa, repo: r.Row.DisplayName}, nil
 	}, func(v any) { x.s.kept.add(key, v) })
@@ -151,7 +151,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
 			func(q query.Finding) error { return f.emit(q) })
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		return cs, nil
 	}, func(v any) { x.s.kept.add(key, v) })
@@ -371,7 +371,7 @@ type feedInfo struct {
 func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (feedInfo, error) {
 	rows, err := st.engine.AdvisorySources(ctx)
 	if err != nil {
-		return feedInfo{}, grpcError(err)
+		return feedInfo{}, StatusOf(err)
 	}
 	if len(rows) == 0 {
 		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED}, nil

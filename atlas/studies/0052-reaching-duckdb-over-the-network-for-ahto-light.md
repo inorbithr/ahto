@@ -224,6 +224,61 @@ Not done in step one (done in #771, below): the per-query worker process with op
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
+## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
+
+Asked: the gate review of #770 left four non-blocking items.
+
+- Parked statements (#809). Found by test, 2026-12-04: releasing the query slot once the
+  answer is parked does not help. A parked reader holds one connection of the engine's pool
+  (10 by default, `adapters.Pool`), so ten planned and never fetched statements made the
+  eleventh call wait on the pool, with all slots free. Decided: keep the slot with the
+  statement and cap what one peer may leave parked at one slot fewer than the service has
+  (`parkCap`, 3 of 4 by default), counted per host. Another host always has a slot; the
+  64 and one minute bounds stay. A client behind one NAT shares its cap, which is the
+  price of a cap without sign-in identities. Not chosen: plan with a schema-only query and
+  run at DoGet, which holds nothing but runs the planner twice; it is the way to go if a
+  peer cap proves too coarse.
+- Token in clear text (#810): `ahto query-service` logs a warning at startup when a token
+  is set, the listener is not loopback and TLS is off (`queryservice.ClearToken`).
+- Error text (#811): `source.PublicStatusOf` is `source.StatusOf` with a fixed message for
+  an Internal status, so a lake path in an engine error never reaches a Flight SQL client;
+  the service logs the cause. The gateway keeps `StatusOf` and its text.
+- Folds (#812): `grpcError` is now `source.StatusOf` and the one-line wrapper is gone;
+  `lake.OpenChanged` is the one manifest poll (lake ids and sequences) behind
+  `source.Server.open` and `queryservice.Service.refresh`; `protocol.TLS.Validate` is the
+  "cert and key go together" rule of `protocol.tls` and of `--tls-cert`/`--tls-key`.
+  Found: `ahto serve` has no token flag and no TLS flag parsing of its own (its TLS is
+  `protocol.tls` in settings, its guard the write token), so the token parsing stays in
+  `cli/queryservice.go`; only the TLS rule was shared.
+
+## Result of step two (2026-12-04, #702)
+
+The light build is option C's client. Design choices and what they cost:
+
+- The engine cannot be stubbed behind a build tag: its methods return driver types, and the
+  default `cli` package imports DuckDB in many places. So the light build is a separate
+  entrypoint (`entrypoint/main_light.go`, tag `ahto_light`) over the small package
+  `src/light`, not a flag inside `cli`. The default build is unchanged.
+- The narrowest interface is one method, `SelectEach` (head once, then each row), plus
+  `SelectArrow` for the Arrow route. `*query.Engine` and the Flight SQL `light.Client`
+  both satisfy them, so the SourceService of the light build (`RunQuery`, `StreamQuery`) is
+  written once over the interface.
+- The service's wire API is read-only SELECT. That covers `query sql|file`, the MCP tool
+  `source_run_query` and the Arrow route. It does not cover the typed rpcs (blame, holders,
+  heads, the stores), which run engine code that calls many statements. Serving them from a
+  light build means either typed Flight actions on the service or the full build; both are
+  follow-ups. The gateway of the light build says so by allowing only the two rpcs.
+- The honest line on speed: each statement is now a network round trip. One
+  `source_run_query` costs the same query plus the transport; a path that runs many
+  statements (the chatty `source_*` paths) would pay the round trip per statement. That is
+  why the light build is an option for advanced users and never the default.
+
+Measured (nevio-server, 2026-12-04): no duckdb module in the binary; the static light
+binary is a fraction of the full one and starts in about 10 ms against about 150 ms for the
+full binary (sizes and the run are in the PR). Numbers of the default build against main
+(`mise run bench:mcp`) are in the PR: the default build changed only in the build tag of
+the entrypoint and in where the row limits live.
+
 ## Measured on nevio-server and in a cluster (2026-12-04, #773 and #774)
 
 Asked: record the spike's small and large round trips on nevio-server (#773), and install the
