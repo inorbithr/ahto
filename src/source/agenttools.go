@@ -561,12 +561,17 @@ func listItems(s string) []string {
 }
 
 // sectionsOf is the sections the section param asks for: all of them when it is empty,
-// else the named ones, and an error that lists the names when one is not a section.
+// else the named ones, and an invalid argument that lists the names when one is not a
+// section. Asked for a type's methods, it names exported_api, which lists them.
 func sectionsOf(call function.BuiltinCall) (func(...string) bool, error) {
 	asked := listItems(call.Args["section"])
 	for _, n := range asked {
 		if !slices.Contains(explainSections, n) {
-			return nil, fmt.Errorf("section is a comma-separated list of %s, not %q", strings.Join(explainSections, ", "), n)
+			hint := ""
+			if strings.HasPrefix(strings.ToLower(n), "method") || strings.HasPrefix(strings.ToLower(n), "member") {
+				hint = "; a type's methods are exported_api with container set to the type and path to its folder"
+			}
+			return nil, status.Errorf(codes.InvalidArgument, "section is a comma-separated list of %s, not %q%s", strings.Join(explainSections, ", "), n, hint)
 		}
 	}
 	return func(names ...string) bool {
