@@ -1124,11 +1124,13 @@ func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases [
 		}
 	}
 	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
-	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
-		testCommand("rt.path", "rt.test", true) + " AS c FROM " + nearJoin
+	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test, ?::BOOLEAN AS title), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
+		testCommand("rt.path", "rt.test", "rt.title", true) + " AS c FROM " + nearJoin
 	for _, c := range cases {
 		var got *string
-		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(c.test)).Scan(&got); err != nil {
+		// A test written "title:<text>" is the title of an it() or test() call.
+		test, title := strings.CutPrefix(c.test, "title:")
+		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(test), title).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if g := ptr(got); g != c.want {
@@ -1219,6 +1221,37 @@ func TestTestCommand(t *testing.T) {
 		row{"x/a.test.ts", "", "npx jest x/a.test.ts"},
 		row{"apps/v/a.test.ts", "", "cd apps/v && npx vitest run a.test.ts"},
 		row{"apps/m/a.test.ts", "", ""})
+	// A title adds -t only when it is words (issue 674): a quote, a shell or a regex
+	// character leaves the whole file, and a function name (no title mark) adds nothing.
+	js(testCommandFixture{name: "titles", files: append(web, "web/jest.config.js")},
+		row{"web/a.test.ts", "title:adds two numbers", "cd web && npx jest a.test.ts -t 'adds two numbers'"},
+		row{"web/a.test.ts", "title:it's $(id)", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:a|b", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:-x", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "helper", "cd web && npx jest a.test.ts"})
+	// Java, Kotlin, C# and C or C++ (issue 675): the manifest folder, the class from the file
+	// name, the method only when it is a plain name, and nothing when no manifest is above.
+	other := func(name string, files []string, cases ...row) {
+		testCommandRows(t, db, testCommandFixture{name: name, files: files}, cases)
+	}
+	other("gradle", []string{"app/build.gradle.kts"},
+		row{"app/src/test/java/p/FooTest.java", "adds", "cd app && gradle test --tests '*.FooTest.adds'"},
+		row{"app/src/test/kotlin/p/BarTests.kt", "", "cd app && gradle test --tests '*.BarTests'"},
+		row{"app/src/test/java/p/FooTest.java", "a;id", "cd app && gradle test --tests '*.FooTest'"},
+		row{"app/src/test/java/p/Foo Test.java", "", ""},
+		row{"other/FooTest.java", "", ""})
+	other("maven", []string{"pom.xml"},
+		row{"src/test/java/p/FooTest.java", "adds", "mvn test -Dtest='FooTest#adds'"},
+		row{"src/test/java/p/FooTest.java", "", "mvn test -Dtest=FooTest"},
+		row{"src/test/java/p/FooTest.java", "a b", "mvn test -Dtest=FooTest"})
+	other("dotnet", []string{"tests/App.Tests.csproj"},
+		row{"tests/FooTests.cs", "Adds", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests.Adds'"},
+		row{"tests/FooTests.cs", "", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests'"},
+		row{"src/FooTests.cs", "", ""})
+	other("cmake", []string{"CMakeLists.txt", "native/CMakeLists.txt"},
+		row{"native/foo_test.cc", "TestAdd", "cd native && ctest -R foo_test"},
+		row{"bar_test.c", "", "ctest -R bar_test"},
+		row{"native/a b_test.c", "", ""})
 }
 
 func nullIf(s string) any {
@@ -1246,7 +1279,8 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	gittest.Commit(t, w, "src/util_test.rs", "use crate::add;\n\n#[test]\nfn adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "unit test")
 	gittest.Commit(t, w, "tests/api.rs", "use m::add;\n\n#[test]\nfn it_adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "integration test")
 	gittest.Commit(t, w, "web/a.ts", "export function render() { return 1 }\n", "web")
-	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n", "web test")
+	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n\ndescribe('view', () => {\n  it('renders one', () => { render(); });\n});\n", "web test")
+	gittest.Commit(t, w, "src/calc.rs", "pub fn total(a: i32) -> i32 { a }\n\n#[cfg(test)]\nmod tests {\n    use super::total;\n\n    #[test]\n    fn totals() {\n        assert_eq!(total(1), 1);\n    }\n\n    fn helper() -> i32 {\n        total(2)\n    }\n}\n", "in-file rust tests")
 	gittest.Commit(t, w, "web/notes.md", "no tests\n", "notes")
 	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
 	gittest.Commit(t, w, "crates/x/Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n", "nested crate")
@@ -1266,6 +1300,32 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	}
 	if !has(rows, map[string]string{"path": "src/util_test.rs", "test": "adds", "command": "cargo test adds"}) {
 		t.Errorf("relevant_tests of add = %v", rows)
+	}
+	// A call from tests/*.rs into src/ through use m::add is a caller edge (issue 674).
+	if !has(rows, map[string]string{"path": "tests/api.rs", "test": "it_adds", "command": "cargo test --test api it_adds"}) {
+		t.Errorf("relevant_tests of add lacks the cross-crate integration test: %v", rows)
+	}
+	// A #[test] in an in-file mod tests is a test; its helper next to it is not.
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/calc.rs", "test": "totals", "command": "cargo test totals"}) {
+		t.Errorf("relevant_tests of total lacks the in-file test: %v", rows)
+	}
+	for _, r := range rows {
+		if r["test"] == "helper" {
+			t.Errorf("relevant_tests of total lists a plain helper as a test: %v", rows)
+		}
+	}
+	// An it() title is a test name with a -t filter (a plain helper function has none).
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "render"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "test": "renders one", "command": "cd web && npx jest a.test.ts -t 'renders one'"}) ||
+		!has(rows, map[string]string{"path": "web/a.test.ts", "test": "check", "command": "cd web && npx jest a.test.ts"}) {
+		t.Errorf("relevant_tests of render = %v", rows)
 	}
 	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "tests"})
 	if err != nil {

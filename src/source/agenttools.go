@@ -108,14 +108,14 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
-				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file, only when the package shows its runner; empty for other languages or when unsure.",
+				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file (with -t '<title>' when the test is an it() or test() title that is plain words), gradle test --tests or mvn test -Dtest for Java and Kotlin, dotnet test --filter for C#, ctest -R for C and C++ (each from the nearest build file); only when the package shows its runner, and a name that is not plain words adds no filter; empty for other languages or when unsure. Rust tests inside src (mod tests, #[test]) and calls from tests/*.rs into another crate's src count.",
 			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
 			Columns: []function.Col{pathCol,
 				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
 				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
 				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
-				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test or npx vitest/jest line that runs it; empty for other languages"}},
+				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test, npx vitest/jest, gradle, mvn, dotnet test or ctest line that runs it; empty for other languages"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
@@ -307,6 +307,14 @@ var rustExportsSQL = `WITH RECURSIVE ux AS (
   WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
 ) SELECT * FROM r`
 
+// cratesSQL is crates: the package name of each Cargo.toml (dir, with a trailing slash and
+// empty at the root, and cn, the name with - for _), so a test that names its crate by the
+// package name (use foo_bar::add) reaches a crate whose folder is named otherwise, or that
+// is at the root of the repository. blob_contents may not hold the file; then it has no row.
+const cratesSQL = `SELECT regexp_replace(f.path, '[^/]*$', '') AS dir,
+  replace(regexp_extract(c.text, '(?m)^\s*name\s*=\s*"([^"]+)"', 1), '_', '-') AS cn
+FROM f JOIN blob_contents c ON c.blob_oid = f.oid WHERE f.path = 'Cargo.toml' OR ends_with(f.path, '/Cargo.toml')`
+
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole
 // (tokio::task::coop::consume_budget(), qualifier tokio::task::coop), through a module
@@ -322,20 +330,40 @@ func rustOf(x, col string) string {
 	return `(d.container IS NULL AND ` + extOf(col) + ` = '.rs' AND ` + extOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
     AND ` + mod + ` IS NOT NULL
     AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
-      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1))
+      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
+      OR replace(` + pathHead(mod) + `, '_', '-') IN (SELECT cn FROM crates WHERE crates.dir = regexp_replace(` + root + `, 'src$', '')))
     AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+}
+
+// relImportOf is the SQL that says the call or reference row x, in the file at path col,
+// names the definition d through a relative import of a JS or TS file (import { f } from
+// './a', '../lib/a.js', or a folder with an index file): the import path is resolved against
+// the folder of col, one level up for each ../, and compared with d's path without its
+// extension or with d's folder. A test written in JS or TS imports what it tests, so without
+// this a test is never a caller of a function in another file.
+func relImportOf(x, col string) string {
+	// The parser writes the import path of a name as <module>#<name>; the module is what resolves.
+	ip := `regexp_replace(` + x + `.import_path, '#.*$', '')`
+	dir := `(CASE WHEN ` + dirOf(col) + ` = '' THEN []::VARCHAR[] ELSE string_split(` + dirOf(col) + `, '/') END)`
+	ups := `((length(` + ip + `) - length(replace(` + ip + `, '../', ''))) // 3)`
+	rest := `regexp_replace(regexp_replace(` + ip + `, '^(\./|\.\./)+', ''), '\.(m|c)?[jt]sx?$', '')`
+	target := `array_to_string(list_concat(list_slice(` + dir + `, 1, greatest(0, len(` + dir + `) - ` + ups + `)), [` + rest + `]), '/')`
+	return `(d.container IS NULL AND ` + x + `.resolution = 'import' AND starts_with(` + ip + `, '.')
+    AND ` + extOf("d.path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs') AND ` + extOf(col) + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')
+    AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
 }
 
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
 // in the same file (the parser resolved it), through an import of d's directory, by
-// a bare name in d's own directory and language (one package), or through a Rust
-// module path (rustOf).
+// a bare name in d's own directory and language (one package), or through a relative
+// JS or TS import (relImportOf), or through a Rust module path (rustOf).
 func useOf(x, col string) string {
 	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
   OR (d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL AND ` + dirOf(col) + ` = d.dir
     AND ` + extOf(col) + ` = ` + extOf("d.path") + `)
+  OR ` + relImportOf(x, col) + `
   OR ` + rustOf(x, col) + `)`
 }
 
@@ -502,11 +530,11 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // type checker: a Go parameter's, written in the caller's signature. A method call on a
 // parameter of the method's type ranks first (method of a parameter of its type), and one
 // on a parameter of another type (t.Run with t *testing.T) is not a caller.
-var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
+var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
     CASE WHEN fit THEN 0 ELSE near0 END AS near
-  FROM (SELECT cc.*, coalesce(us.container || '.', '') || coalesce(us.name, '') AS caller,
+  FROM (SELECT cc.*, coalesce(us.container || '.', '') || coalesce(us.name, '') AS caller, us.kind AS ckind,
   CASE WHEN d_container IS NOT NULL AND resolution = 'local' AND ends_with(path, '.go') AND qualifier NOT LIKE '%.%' THEN
     ltrim(regexp_extract_all(us.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(us.signature, '` + goParam + `', 1), qualifier)], '*')
     END AS ptype,
@@ -540,7 +568,7 @@ const goParam = `[(,] ?([A-Za-z_][A-Za-z0-9_]*) (\*?[A-Za-z_][A-Za-z0-9_.]*)`
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
 var refsSQL = `SELECT d_path, d_line, d_name, rc.path, rc.line,
-  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind
+  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind, us.kind AS ukind
 FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in.
@@ -558,6 +586,7 @@ func addUses(p *parts, callers, refs bool) {
 	// us is the symbols of the files the uses are in, read once for both: joining the
 	// symbols table whole to the few uses hashed every symbol of the lake.
 	p.sql("rx", rustExportsSQL)
+	p.sql("crates", cratesSQL)
 	var files []string
 	if callers {
 		p.sql("cc", callSitesSQL)
@@ -567,7 +596,7 @@ func addUses(p *parts, callers, refs bool) {
 		p.sql("rc", refSitesSQL)
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
-	p.sql("us", `SELECT blob_oid, idx, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
+	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -1109,26 +1138,45 @@ const (
 	// safeNode is a Python test id (a class and a test, dotted); safeStem a cargo test target.
 	safeNode = `^[A-Za-z_][A-Za-z0-9_.]*$`
 	safeStem = `^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// safeTitle is an it() or test() title that goes in -t '<title>': words, digits, spaces,
+	// _ and -, so no quote, regex or shell character is in it.
+	safeTitle = `^[A-Za-z0-9][A-Za-z0-9 _-]*$`
 )
 
 // jsTestFile is the pattern of a JavaScript or TypeScript test file name.
 var jsTestFile = filerole.RunnerPattern(filerole.RunnerJS)
 
-// manifests is the SQL of a CTE of the Cargo.toml and package.json files that can matter:
-// one row (oid, dir with a trailing slash and empty at the root, kind cargo or npm) for
-// each manifest that sits above a Rust or JavaScript test row of the CTE rt. The query is
-// empty when rt has no such row (a Go-only change), so the commands cost nothing there.
-var manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' ELSE 'npm' END AS kind FROM (
+// manifestTest is the pattern of the test files whose command names a folder found from a
+// manifest above them: JavaScript, TypeScript, Java, Kotlin, C#, C and C++ (a .rs file is
+// tested apart, since a Rust test may be any .rs file).
+var manifestTest = filerole.RunnerPatterns(filerole.RunnerJS, filerole.RunnerJava, filerole.RunnerKotlin,
+	filerole.RunnerCSharp, filerole.RunnerC, filerole.RunnerCPP)
+
+// manifests is the SQL of a CTE of the manifests that can matter: one row (oid, dir with a
+// trailing slash and empty at the root, kind, tool) for each Cargo.toml (cargo), package.json
+// (npm), pom.xml or build.gradle[.kts] (jvm, tool mvn or gradle), .csproj (dotnet) and
+// CMakeLists.txt (cmake) that sits above a Rust, JavaScript, Java, Kotlin, C# or C or C++
+// test row of the CTE rt. The query is empty when rt has no such row (a Go-only change), so
+// the commands cost nothing there.
+var manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' WHEN name = 'package.json' THEN 'npm'
+    WHEN name = 'pom.xml' OR starts_with(name, 'build.gradle') THEN 'jvm' WHEN name = 'CMakeLists.txt' THEN 'cmake' ELSE 'dotnet' END AS kind,
+  CASE WHEN name = 'pom.xml' THEN 'mvn' WHEN starts_with(name, 'build.gradle') THEN 'gradle' END AS tool FROM (
   SELECT oid, regexp_replace(path, '[^/]*$', '') AS dir, regexp_replace(path, '^.*/', '') AS name FROM f
-  WHERE ends_with(path, 'Cargo.toml') OR ends_with(path, 'package.json')) m
-WHERE name IN ('Cargo.toml', 'package.json')
-  AND EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND (ends_with(rt.path, '.rs') OR regexp_matches(rt.path, '` + jsTestFile + `')))`
+  WHERE regexp_matches(path, '(^|/)(Cargo\.toml|package\.json|pom\.xml|build\.gradle(\.kts)?|CMakeLists\.txt|[^/]+\.csproj)$')) m
+WHERE EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND ` + manifestTestRow("rt.path") + `)`
+
+// manifestTestRow is the SQL that says a path column is a file whose command reads a manifest.
+func manifestTestRow(col string) string {
+	return `(ends_with(` + col + `, '.rs') OR regexp_matches(` + col + `, '` + manifestTest + `'))`
+}
 
 // nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
-// (path, cdir, pdir, runner): the folder of the nearest Cargo.toml above the path (cdir),
-// the folder of the nearest package.json (pdir) and the runner the repository shows for
-// that package; each folder has a trailing slash and is empty at the root, and NULL when
-// no manifest is above the path. The runner is vitest when the package folder holds a
+// (path, cdir, pdir, runner, jdir, jtool, ddir, kdir): the folder of the nearest Cargo.toml
+// above the path (cdir), the folder of the nearest package.json (pdir) and the runner the
+// repository shows for that package, the folder of the nearest pom.xml or build.gradle
+// (jdir) and which of the two it is (jtool, mvn or gradle), the folder of the nearest
+// .csproj (ddir) and of the nearest CMakeLists.txt (kdir); each folder has a trailing
+// slash and is empty at the root, and NULL when no manifest is above the path. The runner is vitest when the package folder holds a
 // vitest config or its package.json test script names vitest, jest when it holds a jest
 // config or its package.json has a jest key or a test script naming jest. It is NULL when
 // nothing shows one, or when both are shown: the command is then empty rather than a
@@ -1138,21 +1186,24 @@ WHERE name IN ('Cargo.toml', 'package.json')
 // costs a join of its own on every row, and a Go-only change paid +20% cold for it on the
 // bench. The CTE is read once, so DuckDB does not materialize it.
 var nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir, max(dir) FILTER (WHERE kind = 'npm') AS pdir,
-  max(CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END) FILTER (WHERE kind = 'npm') AS runner FROM (
-  SELECT path, kind, dir,
+  max(CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END) FILTER (WHERE kind = 'npm') AS runner,
+  max(dir) FILTER (WHERE kind = 'jvm') AS jdir, max(tool) FILTER (WHERE kind = 'jvm') AS jtool,
+  max(dir) FILTER (WHERE kind = 'dotnet') AS ddir, max(dir) FILTER (WHERE kind = 'cmake') AS kdir FROM (
+  SELECT path, kind, dir, tool,
     kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
       OR coalesce(regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bvitest\b'), false)) AS v,
     kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)jest\.config\.[cm]?[jt]s(on)?$'))
       OR coalesce(regexp_matches(c.text, '"jest"\s*:\s*\{') OR regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bjest\b'), false)) AS j
-  FROM (SELECT path, kind, dir, oid FROM (
-      SELECT a.path, m.kind, m.dir, m.oid, row_number() OVER (PARTITION BY a.path, m.kind ORDER BY length(m.dir) DESC) AS rn
+  FROM (SELECT path, kind, dir, tool, oid FROM (
+      SELECT a.path, m.kind, m.dir, m.tool, m.oid, row_number() OVER (PARTITION BY a.path, m.kind ORDER BY length(m.dir) DESC, m.tool) AS rn
       FROM (SELECT path, unnest(list_prepend('', [substr(path, 1, i) for i in range(1, length(path) + 1) if substr(path, i, 1) = '/'])) AS dir
-        FROM (SELECT DISTINCT path FROM rt WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))) a
+        FROM (SELECT DISTINCT path FROM rt WHERE ` + manifestTestRow("path") + `)) a
       JOIN manifests m ON m.dir = a.dir) WHERE rn = 1) n
   LEFT JOIN blob_contents c ON c.blob_oid = n.oid AND n.kind = 'npm') GROUP BY path`
 
 // nearJoin is the FROM of a query over rt that testCommand reads: the nearest Cargo.toml
-// folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner.
+// folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner, and the
+// nearest Gradle or Maven, .csproj and CMake folders as nm.jdir (tool nm.jtool), nm.ddir and nm.kdir.
 const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
 // hasRustOrJSTests says whether the tree at c has a file that testCommand reads the
@@ -1193,7 +1244,7 @@ func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, er
 		return false, err
 	}
 	defer f.Release()
-	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT EXISTS (SELECT 1 FROM (` + f.SQL + `) WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))`, Args: f.Args})
+	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT EXISTS (SELECT 1 FROM (` + f.SQL + `) WHERE ` + manifestTestRow("path") + `)`, Args: f.Args})
 	if err != nil {
 		return false, err
 	}
@@ -1208,14 +1259,19 @@ func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, er
 
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
 // in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
-// vitest or jest for JavaScript and TypeScript, NULL for the rest. The Rust and
-// JavaScript commands name their folder, found from the nearest Cargo.toml or
-// package.json above the file (the join nearJoin over rt): cargo test --manifest-path
-// <crate>/Cargo.toml, and cd <package> && npx <runner> <file relative to it>; at the
-// repository root neither is added. A JavaScript command runs the whole file: the parser
-// names functions, not the it() titles that -t would match. It is NULL when no
-// Cargo.toml or package.json is above the file, or no runner is shown (nearManifests).
-func testCommand(path, test string, poly bool) string {
+// vitest or jest for JavaScript and TypeScript, gradle or mvn for Java and Kotlin, dotnet
+// test for C#, ctest for C and C++, NULL for the rest. The other languages' commands name
+// their folder, found from the nearest manifest above the file (the join nearJoin over rt):
+// cargo test --manifest-path <crate>/Cargo.toml, cd <package> && npx <runner> <file relative
+// to it>, cd <project> && gradle test --tests '*.<Class>[.<method>]' (mvn test
+// -Dtest=<Class>[#<method>]), cd <project> && dotnet test --filter
+// FullyQualifiedName~<Class>[.<method>], cd <folder> && ctest -R <file stem>; at the
+// repository root no cd or --manifest-path is added. title (a column) says test is the
+// title of an it() or test() call, not a function name: a JavaScript command then adds -t
+// '<title>', and without it the whole file runs. A test name or title outside safeName or
+// safeTitle adds nothing, and a path outside safePath gives no command. It is NULL when no
+// manifest is above the file, or no runner is shown (nearManifests).
+func testCommand(path, test, title string, poly bool) string {
 	ok := `regexp_matches(` + path + `, '` + safePath + `')`
 	name := `regexp_matches(coalesce(` + test + `, ''), '` + safeName + `')`
 	// A cargo test target is a top-level tests/<stem>.rs of the crate: relative to the
@@ -1229,12 +1285,29 @@ func testCommand(path, test string, poly bool) string {
       CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END END`
 	js := `CASE WHEN nm.runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
       WHEN nm.pdir = '' THEN 'npx ' || nm.runner || ' ' || ` + path + `
-      ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END`
+      ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END ||
+      CASE WHEN ` + title + ` AND regexp_matches(coalesce(` + test + `, ''), '` + safeTitle + `') THEN ' -t ''' || ` + test + ` || '''' ELSE '' END`
+	// The class of a Java, Kotlin or C# test is its file name (the convention the test file
+	// pattern names), and its method the test name when that is a plain name.
+	class := `regexp_replace(` + path + `, '^.*/|\.(java|kt|cs)$', '', 'g')`
+	cstem := `regexp_replace(` + path + `, '^.*/|\.(c|cc|cpp)$', '', 'g')`
+	method := `CASE WHEN ` + name + ` THEN '.' || ` + test + ` ELSE '' END`
+	in := func(dir string) string { // the cd into a manifest folder, nothing at the repository root
+		return `CASE WHEN ` + dir + ` = '' THEN '' ELSE 'cd ' || rtrim(` + dir + `, '/') || ' && ' END`
+	}
+	jvm := `CASE WHEN nm.jdir IS NULL THEN NULL
+      WHEN nm.jtool = 'mvn' THEN ` + in("nm.jdir") + ` || 'mvn test -Dtest=' || CASE WHEN ` + name + ` THEN '''' || ` + class + ` || '#' || ` + test + ` || '''' ELSE ` + class + ` END
+      ELSE ` + in("nm.jdir") + ` || 'gradle test --tests ''*.' || ` + class + ` || ` + method + ` || '''' END`
+	dotnet := `CASE WHEN nm.ddir IS NULL THEN NULL ELSE ` + in("nm.ddir") + ` || 'dotnet test --filter ''FullyQualifiedName~' || ` + class + ` || ` + method + ` || '''' END`
+	cmake := `CASE WHEN nm.kdir IS NULL THEN NULL ELSE ` + in("nm.kdir") + ` || 'ctest -R ' || ` + cstem + ` END`
 	more := ""
-	if poly { // a tree with no .rs file and no JS test file has no row for these branches
+	if poly { // a tree with none of these files has no row for these branches
 		more = `
   WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
-  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js
+  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js + `
+  WHEN regexp_matches(` + path + `, '` + filerole.RunnerPatterns(filerole.RunnerJava, filerole.RunnerKotlin) + `') AND ` + ok + ` AND regexp_matches(` + class + `, '` + safeName + `') THEN ` + jvm + `
+  WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerCSharp) + `') AND ` + ok + ` AND regexp_matches(` + class + `, '` + safeName + `') THEN ` + dotnet + `
+  WHEN regexp_matches(` + path + `, '` + filerole.RunnerPatterns(filerole.RunnerC, filerole.RunnerCPP) + `') AND ` + ok + ` AND regexp_matches(` + cstem + `, '` + safeStem + `') THEN ` + cmake
 	}
 	return `CASE WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerGo) + `') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
@@ -1256,29 +1329,37 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err != nil {
 		return "", nil, err
 	}
-	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
-FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
-  UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
-WHERE `+isTestFile("path", need)+` GROUP BY path, test`)
-	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why FROM nf
+	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
+	// is a test when its caller is one (an import row of kind test_fn names it).
+	inFile := ""
+	if need {
+		inFile = ` OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
+    WHERE tf.path = u.path AND ti.name = u.test))`
+	}
+	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
+  bool_or(tk = 'test') AS title
+FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near FROM callers
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0 FROM refs) u
+WHERE (`+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
+	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
   UNION ALL
-  SELECT 1, near, path, line, test, why FROM linked
+  SELECT 1, near, path, line, test, why, title FROM linked
   UNION ALL
-  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change'
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', false
   FROM f WHERE ` + isTestFile("f.path", need) + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)`
 	// cut is the rows, nearest first and cut to the limit; the commands are built after the
 	// cut, so a regex runs on at most limit rows and not on every candidate row.
-	cut := `SELECT o, near, path, line, test, why FROM (
+	cut := `SELECT o, near, path, line, test, why, title FROM (
   ` + rows + `
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call)
 	if !need {
 		// A Go or Python tree: no manifest stage and no join; a projection keeps the order of the cut.
-		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", false) + ` END AS command FROM (` + cut + `)`, nil, nil
+		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", "false", false) + ` END AS command FROM (` + cut + `)`, nil, nil
 	}
 	p.sql("rt", cut)
 	p.sql("manifests", manifests)
 	p.sql("near_manifests", nearManifests)
-	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", true) + ` END AS command
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command
 FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
