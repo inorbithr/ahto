@@ -16,8 +16,9 @@ import (
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
-// probeBinEnv names the built ahto binary TestWriteGateProbe runs. Unset, the test is
-// skipped, so `go test ./...` never needs a binary; CI and the release set it.
+// probeBinEnv names the built ahto binary TestWriteGateProbe runs. Unset, a local run
+// skips, so `go test ./...` never needs a binary, and a run with CI set fails; CI and the
+// release job set it.
 const probeBinEnv = "AHTO_PROBE_BIN"
 
 // probeWrite is a write that does nothing on a gateway with no such function: Remove of a
