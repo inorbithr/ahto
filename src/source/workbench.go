@@ -418,7 +418,7 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Types: res.Types, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
-		out.Rows = append(out.Rows, listValue(row))
+		out.Rows = append(out.Rows, jsonval.List(row))
 	}
 	return out, nil
 }
@@ -478,7 +478,7 @@ func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, c
 		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
-		msg.Rows = append(msg.Rows, listValue(row))
+		msg.Rows = append(msg.Rows, jsonval.List(row))
 		msg.Sent++
 		if len(msg.Rows) < chunk {
 			return nil
@@ -571,15 +571,6 @@ func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error)
 		return 0, 0, StatusOf(err)
 	}
 	return rows, timeout, nil
-}
-
-// listValue is one row of a query as a list of JSON values.
-func listValue(row []any) *structpb.ListValue {
-	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
-	for i, v := range row {
-		l.Values[i] = jsonval.Value(v)
-	}
-	return l
 }
 
 // queryError is the status of a failed query a client sent: the deadline when the

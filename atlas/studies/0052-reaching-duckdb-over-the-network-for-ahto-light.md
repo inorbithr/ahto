@@ -467,6 +467,33 @@ Not built here (needs `.github/` and a workflow audit): the release job calling 
 scripts/build.sh` and uploading the archives and `SHA256SUMS-light`, and the service image. Follow-up
 issue, `Refs #831`.
 
+## One Arrow route handler and one row converter (2026-12-04, #856)
+
+Asked: the Arrow query route existed twice (`arrowQuery` in `src/source/arrow.go`,
+`serveArrow` in `src/light/service.go`), and `listValue` existed twice.
+
+Found (code read 2026-12-04, main at 6d010666): `jsonValue` was already folded into
+`jsonval.Value` by #851, so both `listValue` copies were one-line loops over it. The two
+route handlers differed only in the selector (admission, state, repository check and the
+worker in the full build; a context with the timeout in the light build) and in how the
+limit error was wrapped. `query.SelectArgs` already calls `selectlimits.Check` and only
+wraps its error as an invalid argument, which is the status the light route sent, so the
+route needs no second check.
+
+Decided: the handler goes in `src/protocol` (`ServeArrowQuery`, `ArrowHeaders`), which
+both builds already import and which already sits in the graphs of both `./src/source` and
+the light entrypoint, so the light graph gains no package. It takes an `ArrowSelect`: the
+checked SQL, rows and timeout in, a reader and a `done` out. The row converter is
+`jsonval.List`. `query.SelectArgs` stays for the rpcs (it names the errors of the engine).
+
+Built: `protocol.ServeArrowQuery` used by both `arrowQuery` and `serveArrow`;
+`jsonval.List` used by both services; `source.arrowHeaders` is `protocol.ArrowHeaders`.
+Tests: the route checks (SQL from the query or the body, limit, timeout, the 1 MiB cap)
+before the selector runs; one timestamp, blob and NULL row gives equal protobuf rows from
+the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of the light
+entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
+with identical lists.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
