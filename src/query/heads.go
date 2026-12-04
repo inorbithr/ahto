@@ -33,37 +33,45 @@ var commitsCall = regexp.MustCompile(`(?i)\bcommits_of\s*\(\s*'([^']*)'\s*(?:,\s
 // commitsCallAny is a call of commits_of with anything for an argument.
 var commitsCallAny = regexp.MustCompile(`(?i)\bcommits_of\s*\(`)
 
+// revArg is a commits_of(repo, rev) call whose rev is not 'head': a commit id, a branch,
+// a tag or HEAD, as Repo.At takes one.
+type revArg struct{ repo, rev string }
+
+// key is the arg column head_reach keeps the call's rows under: repo@rev, as the macro
+// joins it.
+func (a revArg) key() string { return a.repo + "@" + a.rev }
+
 // repoArgs are the literal repositories q passes commits_of: heads for the 'head' form,
-// names for the one-argument form. every is true when a call of the head form passes
-// something else (NULL for every repository, a column, a subquery, an expression), which
-// then needs every repository; q has the form when it holds 'head' after a call. A mode
-// other than 'head' is an invalid argument.
-func repoArgs(q string) (heads, names []string, every bool, err error) {
+// names for the one-argument form, revs for a commit id, branch, tag or HEAD in place of
+// 'head'. every is true when a call of the head form passes something else (NULL for
+// every repository, a column, a subquery, an expression), which then needs every
+// repository; q has the form when it holds 'head' after a call.
+func repoArgs(q string) (heads, names []string, revs []revArg, every bool) {
 	m := commitsCall.FindAllStringSubmatch(q, -1)
 	for _, s := range m {
 		switch {
 		case s[2] == "" && !strings.Contains(s[0], ","):
 			names = append(names, s[1])
-		case strings.EqualFold(s[2], "head"):
+		case s[2] == "head":
 			heads = append(heads, s[1])
 		default:
-			return nil, nil, false, invalid("commits_of(repo, %q): the only mode is 'head'", s[2])
+			revs = append(revs, revArg{repo: s[1], rev: s[2]})
 		}
 	}
 	if len(commitsCallAny.FindAllString(q, -1)) > len(m) && strings.Contains(strings.ToLower(q), "'head'") {
 		every = true
 	}
-	return heads, names, every, nil
+	return heads, names, revs, every
 }
 
 // fillArgs fills head_reach and repo_arg for the repositories the commits_of calls of q
 // name.
 func (e *Engine) fillArgs(ctx context.Context, q string) error {
-	heads, names, every, err := repoArgs(q)
-	if err != nil {
+	heads, names, revs, every := repoArgs(q)
+	if err := e.repoArgs(ctx, names...); err != nil {
 		return err
 	}
-	if err := e.repoArgs(ctx, names...); err != nil {
+	if err := e.revReach(ctx, revs); err != nil {
 		return err
 	}
 	if every {
@@ -135,6 +143,46 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 			e.headFilled = map[string]bool{}
 		}
 		e.headFilled[id] = true
+	}
+	return nil
+}
+
+// revReach fills head_reach under repo@rev for each call of the rev form, once per
+// engine and call: the commits rev reaches, as git log <rev> lists them. A repository the
+// lakes do not have adds no rows.
+func (e *Engine) revReach(ctx context.Context, revs []revArg) error {
+	if len(revs) == 0 {
+		return nil
+	}
+	e.headMu.Lock()
+	defer e.headMu.Unlock()
+	for _, a := range revs {
+		if e.argFilled[a.key()] {
+			continue
+		}
+		id, err := e.headRepoID(a.repo)
+		if err != nil {
+			return err
+		}
+		if _, ok := e.m.Repos[id]; ok && e.m.Repos[id].LastSnapshot != "" {
+			oids, err := e.revOids(ctx, id, a.rev)
+			if err != nil {
+				return err
+			}
+			rows := make([][]any, 0, len(oids))
+			for _, oid := range oids {
+				rows = append(rows, []any{a.key(), id, oid})
+			}
+			if len(rows) > 0 {
+				if _, err := e.db.AppendRows(context.WithoutCancel(ctx), "", "head_reach", rows); err != nil {
+					return fmt.Errorf("query: head_reach: %w", err)
+				}
+			}
+		}
+		if e.argFilled == nil {
+			e.argFilled = map[string]bool{}
+		}
+		e.argFilled[a.key()] = true
 	}
 	return nil
 }
@@ -227,13 +275,23 @@ func (e *Engine) headRepoID(arg string) (string, error) {
 // headOids are the commits the default branch of repository id reaches: none when the
 // lake has no snapshot of it.
 func (e *Engine) headOids(ctx context.Context, id string) ([]string, error) {
+	return e.revOids(ctx, id, "")
+}
+
+// revOids are the commits rev (Repo.At: empty and HEAD are the default branch, else a
+// ref of the last snapshot or a full commit id) reaches in repository id: none when the
+// lake has no snapshot of it.
+func (e *Engine) revOids(ctx context.Context, id, rev string) ([]string, error) {
 	r, err := e.Repo(lake.RepositoryRow{RepoID: id, DisplayName: id})
 	if err != nil {
 		return nil, err
 	}
-	head, err := r.Head(ctx, "commit")
+	head, err := r.At(ctx, rev, "commit")
 	if err != nil {
-		return nil, fmt.Errorf("query: commits_of(%q, 'head'): %w", id, err)
+		if rev == "" {
+			rev = "head"
+		}
+		return nil, fmt.Errorf("query: commits_of(%q, %q): %w", id, rev, err)
 	}
 	g, s, err := r.reach(ctx, head)
 	if err != nil || s == nil {
