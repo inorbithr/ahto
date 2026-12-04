@@ -1065,6 +1065,9 @@ pub enum FeedState {
     NeverSynced = 1,
     /// At least one feed has synced; no finding means no match in the feeds.
     Synced = 2,
+    /// The latest sync is older than lake.security.feed_max_age (default 7 days). Like
+    /// never synced, a repository with no finding is unknown, not clean; findings still grade.
+    Stale = 3,
 }
 impl FeedState {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1076,6 +1079,7 @@ impl FeedState {
             Self::Unspecified => "FEED_STATE_UNSPECIFIED",
             Self::NeverSynced => "FEED_STATE_NEVER_SYNCED",
             Self::Synced => "FEED_STATE_SYNCED",
+            Self::Stale => "FEED_STATE_STALE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1084,6 +1088,7 @@ impl FeedState {
             "FEED_STATE_UNSPECIFIED" => Some(Self::Unspecified),
             "FEED_STATE_NEVER_SYNCED" => Some(Self::NeverSynced),
             "FEED_STATE_SYNCED" => Some(Self::Synced),
+            "FEED_STATE_STALE" => Some(Self::Stale),
             _ => None,
         }
     }
