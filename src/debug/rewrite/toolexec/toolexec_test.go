@@ -160,6 +160,27 @@ func TestBuildWithWrapper(t *testing.T) {
 	}
 }
 
+// TestBuildWithoutPackageList builds with no AHTO_PROBE_PACKAGES, the default the command
+// documents ("the whole main module"): the standard library is not rewritten, so the build
+// passes, and the module's own code still carries the probe sites (#762).
+func TestBuildWithoutPackageList(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds with the go tool")
+	}
+	root := moduleRoot(t)
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "probebuild")
+	gobuild(t, root, nil, "-o", wrapper, "./entrypoint/probebuild")
+	gobuild(t, root, []string{"AHTO_PROBE_PACKAGES="}, "-toolexec", wrapper, "-o", filepath.Join(dir, "app"), appPkg)
+	r := newReceiver(t, workLine(t))
+	if got := runApp(t, filepath.Join(dir, "app"), r); got != "6" {
+		t.Fatalf("Work(4) = %q", got)
+	}
+	if len(r.hits) != 4 {
+		t.Fatalf("%d hits, want 4: %v", len(r.hits), r.hits)
+	}
+}
+
 func TestSelected(t *testing.T) {
 	root := moduleRoot(t)
 	f := []string{filepath.Join(root, "src/debug/rewrite/toolexec/testdata/app/main.go")}
@@ -177,6 +198,17 @@ func TestSelected(t *testing.T) {
 	}
 	if got, _ := Selected(Config{}, []string{"/usr/local/go/src/fmt/print.go"}); got {
 		t.Error("the standard library is selected")
+	}
+	// A "module std" go.mod above the package (the toolchain's own) is never selected.
+	goroot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(goroot, "src/fmt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goroot, "src/go.mod"), []byte("module std\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Selected(Config{}, []string{filepath.Join(goroot, "src/fmt/print.go")}); got {
+		t.Error("a module std package is selected")
 	}
 	if got := trimmed("/a/b=>mod@v1;/c=>x", "/a/b/f.go"); got != "mod@v1/f.go" {
 		t.Error(got)

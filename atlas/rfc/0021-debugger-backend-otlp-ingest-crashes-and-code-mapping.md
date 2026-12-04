@@ -196,3 +196,4 @@ Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
   time are expired before each probe read or write and on the store's prune path. Tests (`src/debug`, `cli`, `src/protocol`,
   `sdk/go/probe`) and the live proof are in PRD 0005's status log; how the build differs from
   the spike's plan is in Study 0030, "What was built".
+- 2026-12-04: #762 fixed. `probebuild` with no `AHTO_PROBE_PACKAGES` rewrote the standard library: `toolexec.Selected` found `$GOROOT/src/go.mod` (`module std`) above `internal/abi` and took it for the main module, so the build died with an internal compiler error. `Selected` now never selects a `std` or `cmd` module. Test: `TestBuildWithoutPackageList` (fails on main with the ICE) and a `module std` case in `TestSelected`. Not done: a module pulled in with a local `replace` is still selected on the empty list (the toolexec process cannot see the main module's directory); set `AHTO_PROBE_MODULE` or `AHTO_PROBE_PACKAGES`.

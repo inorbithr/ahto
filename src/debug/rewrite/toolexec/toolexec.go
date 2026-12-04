@@ -259,7 +259,9 @@ func Selected(c Config, files []string) (bool, string) {
 	}
 	dir := filepath.Dir(files[0])
 	root, mod := moduleOf(c, dir)
-	if root == "" {
+	if root == "" || mod == "std" || mod == "cmd" {
+		// $GOROOT/src/go.mod is "module std" ($GOROOT/src/cmd/go.mod "module cmd"): the
+		// toolchain is never rewritten, whatever the package list says (#762).
 		return false, ""
 	}
 	for _, f := range files {
