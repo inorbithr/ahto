@@ -267,6 +267,13 @@ run = "scripts/sandbox-image.sh"
 description = "Model-check the TLA+ specs in atlas/specs with TLC: every cfg, or one spec by name (docs/specs.md)"
 run = "scripts/spec-check.sh"
 
+# The DevOps helpers under deploy/ (PRD 0011). The tools are pinned per task, not in [tools],
+# so `mise install` stays light; CI disables tools, so its check sets MISE_DISABLE_TOOLS= (like ui).
+[tasks."deploy:terraform"]
+description = "Check deploy/terraform: fmt, init -backend=false, validate, tflint on every module and example"
+tools = { terraform = "1.17.3", tflint = "0.66.0" }
+run = "scripts/deploy-check.sh terraform"
+
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).

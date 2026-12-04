@@ -1,0 +1,23 @@
+#cloud-config
+# First boot only. Ansible (deploy/ansible, role ahto) does the real setup afterwards:
+# the ahto user, /etc/ahto/ahto.yaml, systemd, Caddy and ufw, as scripts/demo-server.sh.
+hostname: ${hostname}
+package_update: true
+packages:
+  - python3
+  - ca-certificates
+  - curl
+%{ if install_apt ~}
+  - gnupg
+%{ endif ~}
+ssh_authorized_keys:
+%{ for key in ssh_keys ~}
+  - ${jsonencode(trimspace(key))}
+%{ endfor ~}
+%{ if install_apt ~}
+runcmd:
+  - curl -fsSL ${apt_repository}/ahto.gpg -o /usr/share/keyrings/ahto.gpg
+  - echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] ${apt_repository} stable main" > /etc/apt/sources.list.d/ahto.list
+  - apt-get update -qq
+  - apt-get install -y -qq ahto
+%{ endif ~}

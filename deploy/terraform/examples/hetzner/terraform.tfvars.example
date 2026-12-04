@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (git ignores it). Placeholder key only.
+ssh_public_keys = ["ssh-ed25519 AAAAEXAMPLEONLY you@example.org"]
