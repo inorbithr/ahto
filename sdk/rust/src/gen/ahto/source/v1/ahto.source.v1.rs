@@ -1530,6 +1530,23 @@ pub struct GetFileSummaryResponse {
     /// The files changed by the most commits, the most first, then by path.
     #[prost(message, repeated, tag="5")]
     pub top: ::prost::alloc::vec::Vec<FileStat>,
+    /// The same totals per language, at any depth under the path: the most files first,
+    /// then by language. A file the lake gives no language is counted under "".
+    #[prost(message, repeated, tag="6")]
+    pub languages: ::prost::alloc::vec::Vec<LanguageCount>,
+}
+/// LanguageCount is how many files of a language there are and their lines.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LanguageCount {
+    /// The language, as FileStat's; empty for the files with none.
+    #[prost(string, tag="1")]
+    pub language: ::prost::alloc::string::String,
+    /// How many files of it there are.
+    #[prost(int64, tag="2")]
+    pub files: i64,
+    /// The sum of their lines.
+    #[prost(int64, tag="3")]
+    pub lines: i64,
 }
 /// FileStat is a file of the tree of a commit with its history counts.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

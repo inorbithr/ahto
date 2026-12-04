@@ -340,12 +340,10 @@ var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS di
 // same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
-	// _dc is the last doc comment line of each symbol without a name line, read from the
-	// files of _s only: query.DeclLineSQL's correlated form scans every comment of the lake.
-	p.sql(name+"_dc", `SELECT dc.blob_oid, dc.symbol_idx, max(dc.end_line) + 1 AS l FROM comments dc
-WHERE dc.blob_oid IN (SELECT blob_oid FROM `+name+`_s) AND dc.symbol_idx IS NOT NULL GROUP BY 1, 2`)
+	// _dc reads the doc comments of the files of _s only (query.DocEndSQL).
+	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid FROM `+name+`_s`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  coalesce(ds.name_line, dc.l, ds.start_line)::BIGINT AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
+  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
 }
 

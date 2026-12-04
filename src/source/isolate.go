@@ -443,8 +443,20 @@ func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerPro
 		return fail("the query could not be handed to its process: %v", err)
 	}
 	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot}
-	if w := s.takeSpare(ctx); w != nil {
-		// The spare dies with ctx, as a worker started for it does.
+	w, fresh := s.takeSpare(ctx), false
+	for {
+		if w == nil {
+			// No spare could be had: start one for this query.
+			if err := ctx.Err(); err != nil {
+				return fail("the query could not start its process: %v", err)
+			}
+			var err error
+			if w, err = newSpare(); err != nil {
+				return fail("the query could not start its process: %v", err)
+			}
+			fresh = true
+		}
+		// The worker dies with ctx.
 		stop := context.AfterFunc(ctx, w.kill)
 		_, err := w.in.Write(in.Bytes())
 		if err == nil {
@@ -460,24 +472,12 @@ func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerPro
 		if ctx.Err() != nil {
 			return fail("the query could not start its process: %v", ctx.Err())
 		}
-		// The spare had ended (killed from outside): start one for this query as before.
+		if fresh {
+			return fail("the query could not be handed to its process: %v", err)
+		}
+		// The spare had ended (killed from outside): start one for this query.
+		w = nil
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fail("the query could not start its process: %v", err)
-	}
-	cmd := workerCommand(ctx, exe, workerEnv())
-	cmd.Stdin = &in
-	p.cmd, p.tail = cmd, &tailBuffer{}
-	cmd.Stderr = p.tail
-	if p.out, err = cmd.StdoutPipe(); err != nil {
-		return fail("the query could not start its process: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return fail("the query could not start its process: %v", err)
-	}
-	p.dec = gob.NewDecoder(bufio.NewReaderSize(p.out, 64<<10))
-	return p, nil
 }
 
 // workerEnv is the environment of a worker: only what it needs of the parent's.
@@ -497,7 +497,8 @@ type spareWorker struct {
 	kill context.CancelFunc
 }
 
-// newSpare starts a spare worker. Only kill ends it before its request.
+// newSpare starts a worker that waits for its request on standard input: a spare, or the
+// worker of a query no spare was ready for. Only kill ends it before its request.
 func newSpare() (*spareWorker, error) {
 	exe, err := os.Executable()
 	if err != nil {
