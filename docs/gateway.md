@@ -557,6 +557,20 @@ curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
 curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
 ```
 
+### ahto-light
+
+A build with the tag `ahto_light` (`CGO_ENABLED=0 go build -tags ahto_light ./entrypoint`)
+has no cgo and no DuckDB. It reaches the lake through a running `ahto query-service`
+(Arrow Flight SQL) and answers `ahto query sql`, `ahto query file` and `ahto serve`. Its
+gateway offers `source_run_query` (and `source_stream_query` where the surface exposes it) and the
+Arrow route `/arrow/v1/<repo>/query`, nothing else of the source service. Point it at the
+service with `--service` (or `AHTO_QUERY_SERVICE_ADDR`), `--token-file` (or
+`AHTO_QUERY_SERVICE_TOKEN`), and `--tls` with `--ca`.
+
+It is an option for advanced users and never the default: every statement is a network
+round trip to the service, and the commands that need the lake in process (crawl, blame,
+files and so on) are in the full build only.
+
 ## The task service
 
 The task service (`proto/ahto/task/v1/task.proto`, backend `task`) keeps the node's task
