@@ -657,7 +657,7 @@ func (s *Workers) takeSpare(ctx context.Context, key string) *spareWorker {
 			switch {
 			case c.warm && c.key == key:
 				pick = i
-			case pick < 0 || (!c.warm && !(s.spare[pick].warm && s.spare[pick].key == key)):
+			case pick < 0 || (!c.warm && (!s.spare[pick].warm || s.spare[pick].key != key)):
 				pick = i
 			}
 		}
