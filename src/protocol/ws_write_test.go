@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/rs/zerolog"
 )
 
 // wsRaw is a WebSocket to url that sends and reads frames as JSON text.
@@ -150,5 +152,34 @@ func TestWebSocketOrigin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestGatewayCloseWhileMQTTConnects: Close must not stop the broker under a connection that is
+// being set up (mochi-mqtt's Server.Close raced EstablishConnection, issue 850). A closed http
+// server does not wait for hijacked connections, so the gateway has to.
+func TestGatewayCloseWhileMQTTConnects(t *testing.T) {
+	for range 20 {
+		g, err := New(t.Context(), Settings{}, Options{Version: "test", Environment: "development", Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(g.Router())
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/mqtt", &websocket.DialOptions{Subprotocols: []string{"mqtt"}}) //nolint:bodyclose // the library closes it
+				if err == nil {
+					_ = c.CloseNow()
+				}
+			}()
+		}
+		g.Close()
+		wg.Wait()
+		srv.Close()
 	}
 }
