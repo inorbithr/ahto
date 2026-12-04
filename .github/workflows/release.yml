@@ -232,7 +232,8 @@ jobs:
   # The container image (deploy/docker/Dockerfile, target release): the Linux archives that publish
   # just released, in an Alpine image, for amd64 and arm64 (a copy, so no emulated build), pushed
   # to ghcr.io/<owner>/ahto as :<tag> (without the v), and :latest unless the tag is a pre-release,
-  # with a provenance attestation and the registry's SBOM and provenance. The image is checked by
+  # with one signed provenance attestation and the registry's SBOM. The tarballs are checked against the
+  # release's SHA256SUMS first (scripts/verify-release.sh). The image is checked by
   # running its own `version` before anything is pushed (the host's architecture).
   image:
     name: container image
