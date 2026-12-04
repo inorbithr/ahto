@@ -708,6 +708,50 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   built here.
 - **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
 
+## Follow-up: jactionlint replaces actionlint (#808, 2026-12-04)
+
+- **Asked.** `mise run actionlint` prints a deprecation warning: the mise tool `actionlint` is
+  deprecated in favour of the `jactionlint` fork. Move the task to the supported tool, pin the
+  current release, keep the check failing on a bad expression.
+- **Found (2026-12-04).** The claim holds. `jdx/mise` added `jactionlint` and deprecated
+  `actionlint` in the registry on 2026-10-05 (commit `5b57299ab`, #13960); the deprecation text
+  reads "jactionlint is an actively maintained fork of actionlint ... Run `mise use jactionlint`
+  instead". The registry of the mise build here (2026.9.12, older than that commit) lists
+  `actionlint` without a deprecation and does not know `jactionlint`, so the warning does not show
+  on this machine. `jdx/jactionlint` is a standalone repository (not a GitHub fork), created
+  2026-10-05; its NOTICE says it is a fork of `rhysd/actionlint`, keeps its checks and its parser.
+  Latest release: v2.7.0, published 2026-11-28. The upstream actionlint latest is still 1.7.12
+  (2026-03-30).
+- **Decided.** Use `github:jdx/jactionlint` at 2.7.0, pinned in the task, not the bare `jactionlint`
+  shorthand: the shorthand needs a mise that knows the registry entry, and the aqua backend has no
+  registry for `jdx/jactionlint`. Run `--profile correctness`, which is what actionlint checks; the
+  default profile adds policy and security rules (timeouts, concurrency, pinning) that are not this
+  check's job and that zizmor covers. Ignore the `shellcheck` and `pyflakes` rule IDs, as the old
+  `-shellcheck= -pyflakes=` flags did. The `$/` suppression of #641 is dropped: with jactionlint
+  the `windows.yml` call is not a finding (checked with `--no-ignores`), so the pattern would only
+  hide a future finding of the same text.
+- **Built.** `mise.toml` (the task `actionlint` now pins `github:jdx/jactionlint` 2.7.0) and
+  `scripts/actionlint.sh` (same script, new binary and flags). `ci/checks.json` and `.github/` are
+  unchanged.
+- **Proved (2026-12-04).** On the repo's workflows: `mise run actionlint` exit 0, no output. In a
+  scratch copy with `${{ replace(github.ref_name, 'v', '') }}` in a step: `undefined-function
+  "replace"`, exit 1. Not proven: the warning is gone in a mise that prints it (the local mise is
+  older than the deprecation); the tool no longer uses the deprecated `actionlint` shorthand, so
+  the warning has no tool to attach to. The check inside CI runs with the PR's CI.
+- **Gap, found in review (2026-12-04): no checksum from mise.** The reviewer held #844 because the
+  pin `github:jdx/jactionlint` 2.7.0 has no `mise.lock` entry, so mise checks no checksum.
+  `mise lock` (with the seven platforms of the lock) reports "0 platform entries (7 skipped)": mise
+  2026.9.12 does not lock the github backend. `mise.lock` is unchanged.
+- **Decided (same day).** `scripts/actionlint.sh` checks the binary itself before it runs: the
+  sha256 of the installed `jactionlint` must equal the pinned sha256 of the binary inside the 2.7.0
+  archive for that platform (Darwin arm64 and x86_64, Linux x86_64 and aarch64). The archives were
+  checked against `jactionlint_2.7.0_checksums.txt` (sha256 OK, 2026-12-04); the installed binary
+  equals the Darwin arm64 one. Other platforms fail with a message. The sigstore bundle
+  (`packslip.sigstore.json`) is not checked here: it needs `cosign`/`sigstore` on the runner, which
+  the repo does not install. The pin moves with the version.
+- **Proved.** `mise run actionlint` exits 0 with the check. A fake `jactionlint` first on PATH fails
+  with "does not match the pinned 2.7.0 release", exit 1.
+
 ### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
 
 - **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it

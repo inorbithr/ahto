@@ -91,6 +91,29 @@ func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
 	return out, nil
 }
 
+// OpenChanged is OpenAll for a reader that polls for a new manifest (the gateway and the
+// query service): it returns the lakes with their current manifests and their position,
+// the lake ids and manifest sequences in one string. When the position is held, the one
+// the caller serves already, the lakes are closed again and ls is nil.
+func OpenChanged(ctx context.Context, s Settings, held string) (ls []*Lake, ms []Manifest, at string, err error) {
+	ls, err = OpenAll(ctx, s)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	ms = make([]Manifest, len(ls))
+	pos := make([]string, len(ls))
+	for i, l := range ls {
+		ms[i] = l.Current()
+		pos[i] = fmt.Sprint(ms[i].LakeID, ":", ms[i].Seq)
+	}
+	at = strings.Join(pos, " ")
+	if held != "" && held == at {
+		_, _ = closeAll(ls, nil)
+		return nil, nil, at, nil
+	}
+	return ls, ms, at, nil
+}
+
 // closeAll closes ls and returns err.
 func closeAll(ls []*Lake, err error) ([]*Lake, error) {
 	for _, l := range ls {

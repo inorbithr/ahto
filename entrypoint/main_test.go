@@ -1,3 +1,5 @@
+//go:build !ahto_light
+
 package main
 
 import (

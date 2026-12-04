@@ -1,0 +1,7 @@
+debugIngest:
+  enabled: true
+  tokenSecret:
+    name: ahto-ingest-token
+extraEnv:
+  - name: AHTO_LOG_LEVEL
+    value: debug

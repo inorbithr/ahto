@@ -308,7 +308,9 @@ jobs:
   # installed with get.sh (so the archive and its sum are the ones a user gets), started as a
   # throwaway gateway on loopback with its own data dir, and sent a write with no write token over
   # REST, /ws and /mqtt (src/protocol/writeprobe_test.go). The job fails if one is accepted or a
-  # read is not answered. It has no secret and never reads the token the gateway mints.
+  # read is not answered. The same job then probes the remote debug intake (TestIngestGateProbe,
+  # #818): a trace with no or a wrong token is refused, the right one is taken, a read is not
+  # answered. It has no secret and never reads the token the gateway mints.
   write-gate:
     name: write gate probe
     needs: publish
@@ -348,7 +350,9 @@ jobs:
             "ahto version $TAG" | "ahto version ${TAG#v}") ;;
             *) echo "installed '$got', want the release $TAG" >&2; exit 1 ;;
           esac
-          AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^TestWriteGateProbe' ./src/protocol
+          # Both monitors run on the installed binary: the write gate (#669) and the remote debug
+          # intake (#785, #818). One install, one go test run, no second build.
+          AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^Test(WriteGate|IngestGate)Probe' ./src/protocol
 
   # Writes the winget manifest of the release (scripts/winget.sh, from the release's SHA256SUMS)
   # and keeps it as the workflow artifact winget-manifest. It has no secret and submits nothing:

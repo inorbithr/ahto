@@ -69,6 +69,24 @@
         "annotations": {"type": "object"}
       }
     },
+    "debugIngest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "tokenSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "key": {"type": "string", "minLength": 1}}
+        },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]}, "annotations": {"type": "object"}}
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "additionalProperties": false,

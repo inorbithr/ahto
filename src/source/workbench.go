@@ -556,7 +556,7 @@ func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error)
 	}
 	rows, timeout, err := query.SelectArgs(int(limit), timeout)
 	if err != nil {
-		return 0, 0, grpcError(err)
+		return 0, 0, StatusOf(err)
 	}
 	return rows, timeout, nil
 }
@@ -605,7 +605,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		}
 		return st.Err()
 	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
-		return grpcError(err)
+		return StatusOf(err)
 	case public:
 		return status.Error(codes.InvalidArgument, "the query failed")
 	}

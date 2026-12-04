@@ -127,7 +127,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	}
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	k := "Search\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
@@ -234,7 +234,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	}
 	for i, err := range failed {
 		if ctx.Err() != nil || len(repos) == 1 {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		// One repository that cannot answer does not fail a search of all of them.
 		s.logger.Warn().Err(err).Str("repo", repos[i].Row.RepoID).Msg("source: search skipped a repository")

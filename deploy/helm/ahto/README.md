@@ -73,6 +73,7 @@ top-level key fails `helm lint`.
 | `replicaCount` | `1` | One only (single-writer DuckDB). |
 | `config` | log json, `lake.dir: /data/lake` | The `ahto.yaml`, rendered to a ConfigMap at `/etc/ahto/ahto.yaml`. |
 | `args` | `serve --listen 0.0.0.0:8080` | Arguments after `ahto --config /etc/ahto/ahto.yaml`. |
+| `debugIngest` | off | Remote telemetry intake for the debugger: a second port (4318) and Service that take OTLP writes with a token from your Secret (`tokenSecret.name`, `.key`). Write only; the debug service stays closed. See [debugger](../../../docs/debugger.md#sending-telemetry-from-another-host-or-pod). |
 | `extraEnv`, `extraEnvFrom` | empty | Extra environment (`AHTO_*` overrides config). |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes` | on, `20Gi`, cluster default, none, `ReadWriteOnce` | The `/data` volume. Off means an emptyDir. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |

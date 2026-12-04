@@ -27,7 +27,7 @@ What was asked for chunk 1 (2026-11-30):
   attributes to a code reference, panic frames to files by path suffix.
 - Crashes: Go panic text parsed and grouped by stack and build; OTel exception events with
   `exception.stacktrace` taken too.
-- A public gateway, or one with `protocol.allow_remote`, refuses every debug call.
+- A public gateway, or one with `protocol.allow_remote` and no sign-in, refuses every debug call. With sign-in on, `allow_remote` opens reads to the signed-in roles (2026-12-04, issue #780; see the last section).
 
 ## What was found (2026-11-30)
 
@@ -200,3 +200,127 @@ Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
 - 2026-12-04: #784 fixed. The toolexec wrapper runs in each package's directory, so a module pulled in with a local `replace` looked like the main module on an empty package list and was rewritten. For a compile with no package list and no `AHTO_PROBE_MODULE`, the wrapper now reads the working directory of its parent and takes the nearest `go.mod` above it as the main module (`/proc/<ppid>/cwd` on Linux, `lsof` with a 2 s timeout elsewhere). It does so only when the parent executable is `go` (a forking wrapper such as `sh -c` in between keeps the old rule), once per process, and never for `-V=full`: the resolved directory is not part of `Config.String()`, so the tool version and the build cache stay shared across checkout paths. `RewriterVersion` is 6 so builds cached with a rewritten replaced module are not reused. A `go.work` (GOWORK set, or a `go.work` at or above the directory) keeps the old rule, since it has several main modules; name them with `AHTO_PROBE_PACKAGES`. `AHTO_PROBE_MODULE` still wins. Tests: `TestReplacedModuleNotSelected`, `TestMainModuleDir`, `TestParentProbes` (a real child process through `/proc`, `lsof` and `ps`).
 - 2026-12-04: #763 fixed. A stack taken by a deferred recover (`runtime/debug.Stack`) starts with the handler, then `panic(`, then the frames that panicked; `crash.top()` took the first own frame, the handler. It now starts after the `panic(` frame when there is one. Test: `TestCrashTop` (panics in a function, recovers in a defer, checks the file and line of the panic).
 - 2026-12-04 (review): nested panics. A deferred function that panics during a panic gives a stack of handler, `panic(` (second), the deferred function, `panic(` (first), original frames. `top()` starts after the first `panic(` frame, the nearest one, so it lands on the deferred function, which is the real crasher; skipping to the last `panic(` would blame the first, already handled panic. With no `panic(` frame, or only runtime frames after it, the old rules apply. `TestRecoveredPanicTopIsPanickingLine` became the table `TestCrashTop` (no `panic(` frame, `panic(` last, runtime frames only after it, handler then crasher, nested panic synthetic and recovered for real); files compare by base name so a `-trimpath` run passes.
+
+## Remote ingest for containers and pods (2026-12-04, issue #764)
+
+**Asked.** A service in another pod, container or host cannot send telemetry: the image and
+the Helm chart set `protocol.allow_remote`, which closes the debug service and starts no
+receiver, and `--otlp-listen` refuses a non-loopback address because the receiver has no
+sign-in.
+
+**Found (2026-12-04).** One ingest path exists: `Store.Handler()` in `src/debug/otlp.go`
+(`/v1/traces`, `/v1/logs`, `/v1/sites`, and a `GET /v1/probes` read), started by
+`otlpListen` in `cli/settings.go` and gated by a loopback Host check in `read`. The policy
+deny of `debug.*` under `public` or `allow_remote` is in `cli/settings.go` `gateway()`.
+Identity (RFC 0014) exists but the OTLP port is outside the gateway's authorizer, so using it
+would mean a second authentication path on that port. No second receiver was found.
+
+**Decided.**
+- The same handler code serves a second, optional listener (`debug.ingest.listen`). It is off
+  by default, never on in public mode, and registers the write routes only: no probe read,
+  nothing else. Every request needs `Authorization: Bearer <token>` (constant-time compare);
+  the loopback Host check is replaced by the token on this listener only.
+- The shared token comes from `debug.ingest.token_file` or from the environment variable
+  named in `debug.ingest.token_env`, exactly one of them; the token is never in config text,
+  settings or logs. A listen address without a token is a config error, on any address, loopback or not; the token must be at least 16 bytes.
+- Under `allow_remote` the debug service stays closed and `debug.*` stays denied, so no other
+  rpc opens and nothing is readable remotely; the store is opened only to take writes.
+- The image sets nothing; the chart adds the port, a Service and the env from a Secret only
+  when `debugIngest.enabled` is set with a `tokenSecret.name`.
+- Key-based identity for senders (a per-workload key admitted with `AdmitWorkload`) is not
+  built: it needs a signed-request scheme on this port. It is a follow-up. A shared token is
+  one secret for all senders and plain HTTP on the wire, so TLS must sit in front.
+
+**Built.** `src/debug/ingest.go` (settings, token, `IngestHandler`, `ListenIngest`),
+`debug.Settings.Ingest`, wiring in `debugService` for both the loopback and the `allow_remote`
+case, the chart values, schema, Deployment env, `service-ingest.yaml` and
+`ci/debug-ingest-values.yaml`, Dockerfile comment, `docs/debugger.md`. Tests:
+`TestRemoteIngest` and `TestIngestSettings` in `src/debug/ingest_test.go`.
+
+**Review changes (2026-12-04, PR #781 hold).** The loopback receiver and the intake now share
+one `serve` helper in `src/debug/otlp.go` (listen, shutdown, and the server limits:
+ReadHeaderTimeout, ReadTimeout, WriteTimeout, IdleTimeout, MaxHeaderBytes). `Token()` refuses a
+token under 16 bytes, naming the file or variable, never the value. A missing or short token now
+stops `ahto serve` at start on a loopback gateway too, not at the lazy store open. Tests added:
+oversized and gzip bodies, GET and PUT refused, short token, public mode refusing the intake,
+and `debug.*` staying denied under `allow_remote` with the intake on (`TestIngestRefuses`,
+`TestIngestSettings`, `TestDebugIngestSettings`). 
+
+**Second review (2026-12-04, PR #781 hold 2).** ahto has no metrics surface (no Prometheus,
+expvar or OpenTelemetry metric; `src/perf` reads runtime/metrics for node stats only), and
+ADR 0027 (#669) sets the monitor convention to a probe test on the built binary. So the intake
+has a monitor, not counters: `TestIngestGateProbe` (src/protocol/writeprobe_test.go, mise task
+`ingest-gate:probe`, check `ingest-gate:probe` in ci/checks.json) starts the built binary with
+`debug.ingest` on, sends a trace with no, a wrong and a wrong-scheme token (each must be 401),
+then the right one (200), and checks a GET on the intake is not served. It runs on every push
+and pull request through ci/checks.json; the release job (`.github/workflows/release.yml`, as
+`write gate probe` is) is a follow-up that needs a `.github` change. Counters for 401s stay
+future work under issue #785, which waits for a metrics surface. Cleanups: one `startStore`
+helper in `cli/settings.go` (prune and intake) serves both the loopback and the allow_remote
+branch; the token is read once and passed to `ListenIngest`; the ingest tests reuse the
+package's `post` helper. docs/debugger.md: `AHTO_PROBE_PACKAGES` is a comma list of
+import-path prefixes (empty means the whole main module); the 5 s batch delay is the
+OpenTelemetry SDK default.
+
+**Intake counters and the 401 alert (2026-12-04, issue #785).** Found: no metrics registry
+exists (checked `src/` and `cli/` for Prometheus, expvar and OpenTelemetry metrics; only
+`src/perf` runtime/metrics and the signed node stats of RFC 0037). The smallest existing
+surface is node stats, so the counters go there instead of a new metrics stack: `IngestStats`
+in `src/debug/ingest.go` counts accepted, unauthorized and failed per route (any path outside
+the three write routes is `other`, so a scan cannot grow the map) and node stats carry it as
+`ingest` (`nodestats.Body.Ingest`, an optional field, so the schema stays v1). The alert is a
+fixed one-minute window: above `debug.ingest.alert_401_per_minute` (default 30) the gateway
+logs one warning per minute and node stats say `alerting`. Decided against a `/metrics` route on
+the intake because it must answer no read. Not proven: an alert delivered outside the gateway
+log; a Prometheus or OTel exporter is the follow-up if a scraper is wanted.
+
+**Remote reads behind sign-in (2026-12-04, issue #780, PRD 0005 chunk 2).** Found: the
+debugger was closed under `allow_remote` only because there was no sign-in (the refusal text
+said so). With identity on (RFC 0014) the authorizer in `src/identity/authorize.go` is already
+default-deny per service: an admin passes everything, a member only `ChangesNothing` reads,
+and `ApproveProbe`, agent sessions and node stats follow their own rules; members already read
+debug locally with identity on. Decided: no new rule. `debugService(..., signIn)` takes
+`m != nil`; the closed branch applies to public mode, or `allow_remote` without sign-in;
+`Server.store()` refuses a remote gateway only when `RequireSignIn` is off; `gateway()` appends
+the `debug.*` deny only for public or `allow_remote` without identity. `debug.ApproveProbe`,
+`ListAgentSessions` and `GetAgentSession` stay in the MCP deny. The call log stays off under
+`allow_remote`. Tests: `TestDebugReadsUnderAllowRemoteNeedSignIn` (remote without sign-in
+refused, with sign-in open, public refused), `TestDebugIngestSettings` (the intake case without
+sign-in stays closed). Not proven live: a signed-in member over a real remote session.
+
+**Per-sender intake credential (2026-12-04, issue #779): open decision, not built.** Found: a
+workload is admitted with `AdmitWorkload` (a KindAdmit entry: peer id, name, role; no person),
+roles come from `GrantRole`, and it can be revoked. The intake today takes one shared bearer
+token. OTel SDK exporters can send only static headers, so a per-request signature
+(signed-request scheme) cannot be sent by an unmodified exporter. Options:
+(A) a signed-request scheme (each POST signed with the workload key; needs a helper or sidecar
+on the sender side; strongest replay and body binding, heaviest to adopt);
+(B) a short-lived bearer token minted and signed by the workload key (`ahto debug token`,
+expiry of minutes, checked against the membership snapshot for admit and revoke; fits
+static-header exporters, the sender refreshes the header by restart or a file the SDK rereads);
+(C) keep the shared token and rotate it (no per-sender revoke, the status quo).
+Recommendation: B, with the shared token kept during migration and a metric in the existing
+intake counters (#785) for each credential kind. Still to decide by the owner: the grant a
+workload needs (a new `debug.write` role versus admit alone), and how the intake listener
+reaches the membership snapshot (it is a separate listener from the gateway). Nothing was
+built for #779.
+
+**Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
+539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
+the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and
+failed counts and the 401 alert are in PR #804 (issue #785), which merges in the same batch.
+The "second call needs a session (401)" sentence is not in docs/debugger.md any more, so no
+test is owed for it. No second token read or duplicate wiring is left: `startStore` is the
+one prune-and-intake path, and the ingest tests call the package's `post` helper.
+
+**Release gate for the intake (2026-12-04, issue #818).** Asked: the release workflow must run
+`ingest-gate:probe` so a release whose intake accepts a wrong token, no token or a read cannot
+ship. Found: `release.yml` already has the `write-gate` job, which installs the published
+archive with `scripts/get.sh` and runs `TestWriteGateProbe` with `AHTO_PROBE_BIN` naming that
+binary; `TestIngestGateProbe` reads the same variable (`probeBin`), so no new hook was needed.
+Decided: reuse that job and that binary, with no second build and no new job, permission or
+secret; the job's `go test -run` pattern now matches both probes
+(`^Test(WriteGate|IngestGate)Probe`, the squatter test still included). Built: that one
+pattern and the job comment. Run on a local build 2026-12-04: both probes and the squatter
+test pass. The job runs after `publish`, so it flags a bad release; it does not block it
+(the existing choice for the write gate, ADR 0027).

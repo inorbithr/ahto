@@ -25,12 +25,14 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -46,6 +48,11 @@ const DefaultListen = "127.0.0.1:8815"
 // pendingTTL is how long an executed statement waits for its DoGet; maxPending is how
 // many may wait at once. A statement runs when it is planned (GetFlightInfo), so the
 // schema of the answer is known, and the reader waits for the client to fetch it.
+//
+// A parked statement holds a slot, because its reader holds a connection of the engine's
+// pool, so releasing the slot would only move the pin to the pool (#809). What bounds a
+// client that plans and never fetches is a cap per peer: a peer parks at most one slot
+// fewer than the service has (parkCap), so another client always has a slot.
 const (
 	pendingTTL  = time.Minute
 	maxPending  = 64
@@ -78,6 +85,13 @@ func Check(listen, token string) error {
 	return nil
 }
 
+// ClearToken is whether a bearer token would travel in clear text: a token is set, the
+// address is not loopback and TLS is off. The service may run so (behind a TLS proxy), and
+// the command warns when it does (#810).
+func ClearToken(listen, token string, tls bool) bool {
+	return token != "" && !tls && !loopback.Addr(listen)
+}
+
 // state is the engine of one manifest of the lake; calls hold it with users, so the engine
 // of an older manifest closes when its last call ends.
 type state struct {
@@ -96,6 +110,7 @@ func (st *state) close() {
 }
 
 type pending struct {
+	peer    string
 	rr      array.RecordReader
 	cancel  context.CancelFunc
 	release func()
@@ -114,19 +129,22 @@ type Service struct {
 
 	pmu     sync.Mutex
 	waiting map[string]*pending
+	parked  map[string]int // statements waiting per peer
 
-	slots chan struct{} // the queries that run at once (lake.limits.query_running)
+	slots   chan struct{} // the queries that run at once (lake.limits.query_running)
+	parkCap int           // statements one peer may leave waiting
 }
 
 // New opens the lake. A lake that is not readable yet is not an error: calls answer
 // Unavailable until a crawl makes it, as the gateway's do.
 func New(ctx context.Context, opts Options) (*Service, error) {
-	s := &Service{opts: opts, waiting: map[string]*pending{}}
+	s := &Service{opts: opts, waiting: map[string]*pending{}, parked: map[string]int{}}
 	n := opts.Lake.Limits.QueryRunning
 	if n <= 0 {
 		n = 4 // lake.limits.query_running when no settings were loaded
 	}
 	s.slots = make(chan struct{}, n)
+	s.parkCap = max(1, n-1)
 	for id, v := range map[flightsql.SqlInfo]any{
 		flightsql.SqlInfoFlightSqlServerName:     "ahto query-service",
 		flightsql.SqlInfoFlightSqlServerReadOnly: true,
@@ -142,31 +160,22 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 }
 
 // refresh opens the lake and swaps in a new engine when its manifest changed (the same
-// test as source.Server.refresh: the lake ids and manifest sequences).
+// test as source.Server.refresh, lake.OpenChanged).
 func (s *Service) refresh(ctx context.Context) error {
 	s.load.Lock()
 	defer s.load.Unlock()
-	ls, err := lake.OpenAll(ctx, s.opts.Lake)
+	s.mu.RLock()
+	held := ""
+	if s.cur != nil {
+		held = s.cur.at
+	}
+	s.mu.RUnlock()
+	ls, _, key, err := lake.OpenChanged(ctx, s.opts.Lake, held)
 	if err != nil {
 		s.lastErr = err.Error()
 		return err
 	}
-	at := make([]string, len(ls))
-	for i, l := range ls {
-		m := l.Current()
-		at[i] = fmt.Sprint(m.LakeID, ":", m.Seq)
-	}
-	key := strings.Join(at, " ")
-	closeAll := func() {
-		for _, l := range ls {
-			_ = l.Close()
-		}
-	}
-	s.mu.RLock()
-	same := s.cur != nil && s.cur.at == key
-	s.mu.RUnlock()
-	if same {
-		closeAll()
+	if ls == nil {
 		return nil
 	}
 	e, err := query.OpenLakes(ctx, ls)
@@ -177,7 +186,9 @@ func (s *Service) refresh(ctx context.Context) error {
 		if e != nil {
 			_ = e.Close()
 		}
-		closeAll()
+		for _, l := range ls {
+			_ = l.Close()
+		}
 		s.lastErr = err.Error()
 		return err
 	}
@@ -212,7 +223,7 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	}
 	rows, timeout, err := query.SelectArgs(s.opts.Rows, s.opts.Timeout)
 	if err != nil {
-		return nil, source.StatusOf(err)
+		return nil, s.fail(err)
 	}
 	select {
 	case s.slots <- struct{}{}:
@@ -232,7 +243,7 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 		cancel()
 		st.users.Done()
 		<-s.slots
-		return nil, source.StatusOf(err)
+		return nil, s.fail(err)
 	}
 	p := &pending{rr: rr, cancel: cancel}
 	p.release = sync.OnceFunc(func() {
@@ -241,7 +252,7 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 		st.users.Done()
 		<-s.slots
 	})
-	handle, err := s.keep(p)
+	handle, err := s.keep(peerOf(ctx), p)
 	if err != nil {
 		p.release()
 		return nil, err
@@ -261,15 +272,40 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	}, nil
 }
 
-func (s *Service) keep(p *pending) (string, error) {
+// fail is the status a client gets for an engine error, with a fixed message for an
+// unexpected one; the cause is logged.
+func (s *Service) fail(err error) error {
+	st := source.PublicStatusOf(err)
+	if status.Code(st) == codes.Internal {
+		log.Warn().Err(err).Msg("query-service: a query failed")
+	}
+	return st
+}
+
+// peerOf is the host a call came from, "" when it is not known.
+func peerOf(ctx context.Context) string {
+	pr, ok := peer.FromContext(ctx)
+	if !ok || pr.Addr == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(pr.Addr.String())
+	if err != nil {
+		return pr.Addr.String()
+	}
+	return host
+}
+
+func (s *Service) keep(who string, p *pending) (string, error) {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	h := hex.EncodeToString(b[:])
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	if len(s.waiting) >= maxPending {
-		return "", status.Error(codes.ResourceExhausted, "too many statements wait to be fetched")
+	if len(s.waiting) >= maxPending || s.parked[who] >= s.parkCap {
+		return "", status.Error(codes.ResourceExhausted, "too many statements wait to be fetched; fetch the ones planned before planning more")
 	}
+	p.peer = who
+	s.parked[who]++
 	p.timer = time.AfterFunc(pendingTTL, func() {
 		if p := s.take(h); p != nil {
 			p.release()
@@ -286,6 +322,9 @@ func (s *Service) take(h string) *pending {
 	delete(s.waiting, h)
 	if p != nil {
 		p.timer.Stop()
+		if s.parked[p.peer]--; s.parked[p.peer] <= 0 {
+			delete(s.parked, p.peer)
+		}
 	}
 	return p
 }
@@ -311,6 +350,7 @@ func (s *Service) Close() {
 	s.pmu.Lock()
 	ws := s.waiting
 	s.waiting = map[string]*pending{}
+	s.parked = map[string]int{}
 	s.pmu.Unlock()
 	for _, p := range ws {
 		p.timer.Stop()
