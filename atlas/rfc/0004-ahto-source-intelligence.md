@@ -4543,3 +4543,11 @@ uses it. Test-only, so no bench or MCP smoke. Built: both packages call it, and 
 tests check is unchanged. Left alone: about 30 more identical opens in src/query, src/parse, src/bundle,
 src/depwatch, src/function/derive and src/advisory tests (outside the issue; src/query is also being edited for
 issue 822). They are a follow-up.
+
+The rest of the write opens folded into `laketest.OpenWrite` (2026-12-05, issue 868): asked to finish what issue 864
+left. Found: 29 hand-written `lake.Open(..., lake.Write)` plus `t.Fatal` copies in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests. Decided: replace each with `laketest.OpenWrite`; keep a
+`defer Close` only where the lake must be released before the test ends (the helpers `crawlInto` in bundle and query,
+`viewsMatchManifest`, and closures that reopen). Left alone: src/queryservice `metadata_test.go` (checks the Close
+error). `shadow_test.go` closes its writer early before a read open, which OpenWrite allows. Test-only, so no bench or
+MCP smoke. Built: 19 files, what each test checks is unchanged.

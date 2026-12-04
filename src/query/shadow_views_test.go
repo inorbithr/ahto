@@ -11,6 +11,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/runs"
@@ -31,10 +32,7 @@ func TestShadowEveryView(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{"file://" + src})
 	if err != nil {
 		t.Fatal(err)

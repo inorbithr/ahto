@@ -7,6 +7,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // A new lake state's WarmHeads walks only the repositories whose snapshot moved: an
@@ -16,11 +17,7 @@ func TestWarmHeadsChangedRefsOnly(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	mk := func(files ...string) (string, string) {
 		src := gittest.Init(t)
 		for _, f := range files {
@@ -129,11 +126,7 @@ func TestWarmHeadsRefDeletedAndDefaultChanged(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "m1", "m1\n", "m1")
 	gittest.Git(t, src, "checkout", "-q", "-b", "dev")
@@ -204,11 +197,7 @@ func TestWarmHeadsFailingRepoDoesNotStopOthers(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	crawlOne := func(src string, o crawl.Options) string {
 		in, err := crawl.ResolveInputs(s, []string{src})
 		if err != nil {
