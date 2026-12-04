@@ -331,6 +331,22 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": ahto}); err != nil {
 		return err
 	}
+	// A task on one repository gets an MCP URL that names it (?repo=), so a call naming no
+	// repository reads that one, as the clone of the git arms does, and not every
+	// repository in the lake. A cross_repo task keeps the unscoped one.
+	b.scoped = map[string]agent.Agent{}
+	for _, tk := range ts {
+		if len(tk.Pins()) != 1 || b.scoped[tk.RepoID] != nil {
+			continue
+		}
+		s := ahto
+		if s.URL, err = withRepo(f.MCPURL, tk.RepoID); err != nil {
+			return err
+		}
+		if b.scoped[tk.RepoID], err = newAgent(map[string]agent.MCPServer{"ahto": s}); err != nil {
+			return err
+		}
+	}
 
 	// Seed by seed, and the arms of one task next to each other, so every arm meets the
 	// same hour of the day and the same state of the servers.
@@ -449,14 +465,15 @@ type bench struct {
 	f         RunOptions
 	stderr    io.Writer
 	truths    map[string]Truth
-	clones    map[string]string // repo id to its clean clone
-	crossDirs map[string]string // a cross_repo task's id to its folder of links to its clones
-	ahtoDir   string            // the one empty folder every ahto_only run works in
-	ahtoTools []string          // every tool ahto serves
-	readOnly  map[string]bool   // the ones that only read
-	plain     agent.Agent       // the plain git arms'
-	withAhto  agent.Agent       // the arms with ahto's MCP
-	lakeAbs   string            // the lake, which the plain git arms may not read
+	clones    map[string]string      // repo id to its clean clone
+	crossDirs map[string]string      // a cross_repo task's id to its folder of links to its clones
+	ahtoDir   string                 // the one empty folder every ahto_only run works in
+	ahtoTools []string               // every tool ahto serves
+	readOnly  map[string]bool        // the ones that only read
+	plain     agent.Agent            // the plain git arms'
+	withAhto  agent.Agent            // the arms with ahto's MCP
+	scoped    map[string]agent.Agent // repo id to the ahto arms' agent whose MCP reads that repository
+	lakeAbs   string                 // the lake, which the plain git arms may not read
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -485,12 +502,20 @@ func (b *bench) task(t Task, arm string) (agent.Task, agent.Agent) {
 		at.System = bothSystem
 		at.Allow = append(at.Allow, "mcp__ahto")
 		at.Deny = append(at.Deny, b.ahtoDenied()...)
-		return at, b.withAhto
+		return at, b.ahtoAgent(t)
 	default: // AhtoOnly
 		at.Dir, at.Tools, at.Allow, at.System = b.ahtoDir, []string{}, []string{"mcp__ahto"}, ahtoSystem
 		at.Deny = b.ahtoDenied()
-		return at, b.withAhto
+		return at, b.ahtoAgent(t)
 	}
+}
+
+// ahtoAgent is the ahto arms' agent for t: the one scoped to t's repository, when t reads one.
+func (b *bench) ahtoAgent(t Task) agent.Agent {
+	if a := b.scoped[t.RepoID]; a != nil && len(t.Pins()) == 1 {
+		return a
+	}
+	return b.withAhto
 }
 
 // ahtoDenied is the ahto tools both ahto arms are refused: every one that writes.
@@ -713,6 +738,19 @@ func withGroups(raw string) (string, error) {
 		return raw, nil
 	}
 	q.Set("tools", ahtoGroups)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// withRepo is the MCP URL u scoped to one repository: a tool call naming no repository
+// reads repo.
+func withRepo(raw, repo string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("the MCP URL %q: %w", raw, err)
+	}
+	q := u.Query()
+	q.Set("repo", repo)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

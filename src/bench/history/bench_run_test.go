@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,10 +124,12 @@ func TestBenchOnARepository(t *testing.T) {
 	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, wrongs), Cost: 0.04}
 	ahto := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.01}
 	o.WriteToken = "t0k"
+	var urls []string
 	o.NewAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
 		if servers == nil {
 			return plain, nil
 		}
+		urls = append(urls, servers["ahto"].URL)
 		// function_call is a write: ahto's arms carry the gateway's write token.
 		if h := servers["ahto"].Headers[protocol.WriteHeader]; h != "t0k" {
 			t.Errorf("ahto's MCP sends write token %q, want the gateway's", h)
@@ -139,6 +142,10 @@ func TestBenchOnARepository(t *testing.T) {
 	}
 	if len(plain.Tasks) != len(ts) || len(ahto.Tasks) != len(ts) {
 		t.Fatalf("runs: files+git %d, ahto alone %d, want %d each", len(plain.Tasks), len(ahto.Tasks), len(ts))
+	}
+	// The ahto arms of a task on one repository read that repository when a call names none.
+	if !slices.ContainsFunc(urls, func(u string) bool { return strings.Contains(u, "repo="+ts[0].RepoID) }) {
+		t.Errorf("no ahto MCP URL is scoped to %s: %q", ts[0].RepoID, urls)
 	}
 	if d := plain.Tasks[0].Dir; !strings.Contains(d, "sample-"+pin[:12]) {
 		t.Errorf("files+git ran in %s, not a clone at the pin", d)
