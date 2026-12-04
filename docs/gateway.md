@@ -571,6 +571,11 @@ It is an option for advanced users and never the default: every statement is a n
 round trip to the service, and the commands that need the lake in process (crawl, blame,
 files and so on) are in the full build only.
 
+`AHTO_LIGHT=1 scripts/build.sh linux/amd64 darwin/arm64 windows/amd64` builds light archives
+(`ahto-light-<os>-<arch>`, static, no C compiler needed) and `dist/SHA256SUMS-light`. The light
+binary is about a fifth of the size of the full one and starts in a few milliseconds. `mise run
+build:light` (part of `mise run ci`) keeps DuckDB out of it.
+
 ## The task service
 
 The task service (`proto/ahto/task/v1/task.proto`, backend `task`) keeps the node's task
