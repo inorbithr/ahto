@@ -17,4 +17,38 @@ A=secret-value-a B= run "test gate" A B C
 grep -qx 'run=false' "$t/out" || { echo "FAIL: missing did not give run=false" >&2; exit 1; }
 grep -q 'B C' "$t/sum" || { echo "FAIL: summary lacks the missing names" >&2; exit 1; }
 if grep -q 'secret-value' "$t/log" "$t/sum"; then echo "FAIL: a value was printed" >&2; exit 1; fi
-echo "gate-test.sh: ok (all set runs, empty or unset skips, names only)"
+# A name that is not an identifier fails loudly with ::error:: naming it, never a bash crash.
+for bad in " A" 'A\' "A-B" ""; do
+  : >"$t/out"
+  if A=x run "test gate" A "$bad"; then echo "FAIL: bad name '$bad' accepted" >&2; exit 1; fi
+  grep -q '^::error::' "$t/log" || { echo "FAIL: no ::error:: for bad name '$bad'" >&2; exit 1; }
+  grep -q 'invalid variable name' "$t/log" && { echo "FAIL: bash crashed on '$bad'" >&2; exit 1; }
+  [ ! -s "$t/out" ] || { echo "FAIL: run= written for bad name '$bad'" >&2; exit 1; }
+done
+
+# The real calls: take every gate.sh step out of release.yml as YAML, run the run: text with
+# every named variable set, and require run=true (a folded line used to break the names).
+command -v python3 >/dev/null || { echo "gate-test.sh: python3 missing" >&2; exit 1; }
+python3 - "$here/../.github/workflows/release.yml" "$t" <<'PY'
+import os, re, subprocess, sys, yaml
+wf, t = sys.argv[1], sys.argv[2]
+doc = yaml.safe_load(open(wf))
+n = 0
+for jname, job in doc["jobs"].items():
+    for step in job.get("steps", []):
+        run = step.get("run", "")
+        if "scripts/gate.sh" not in run:
+            continue
+        n += 1
+        names = set(re.findall(r"\b[A-Z][A-Z0-9_]{3,}\b", run.split("gate.sh", 1)[1]))
+        env = dict(os.environ, GITHUB_OUTPUT=f"{t}/wf-out", GITHUB_STEP_SUMMARY=f"{t}/wf-sum")
+        env.update({v: "x" for v in names})
+        open(f"{t}/wf-out", "w").close()
+        r = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True,
+                           cwd=os.path.dirname(os.path.dirname(os.path.abspath(wf))) + "/..")
+        if r.returncode != 0 or "run=true" not in open(f"{t}/wf-out").read():
+            sys.exit(f"FAIL: gate step in job {jname} did not pass with all names set: {r.stderr.strip()}")
+if n < 2:
+    sys.exit(f"FAIL: expected the bundle and apt gate steps in release.yml, found {n}")
+PY
+echo "gate-test.sh: ok (all set runs, empty or unset skips, names only, bad names fail, release.yml calls intact)"
