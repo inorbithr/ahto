@@ -185,6 +185,15 @@ helm_kind() {
     --set image.pullPolicy=Never --set resources.requests.cpu=100m --set resources.requests.memory=256Mi
     --set persistence.size=1Gi)
   fail() { kubectl -n "$ns" get all,pvc -o wide || true; kubectl -n "$ns" describe pods || true; kubectl -n "$ns" logs -l app.kubernetes.io/instance=$rel --tail=100 || true; exit 1; }
+  # A crawl inside the pod proves the read-only root filesystem and the /tmp emptyDir are
+  # enough: git clones, the parse stage and the lake all write under /data and /tmp only.
+  # AHTO_CRAWL_URL (default a small public repo) needs egress from the pod.
+  crawl_check() {
+    echo "== crawl in the pod (read-only root, /tmp emptyDir)"
+    kubectl -n "$ns" exec "deploy/$svc" -- ahto crawl --lock-timeout 2m "${AHTO_CRAWL_URL:-https://github.com/inorbithr/homebrew-tap}" || fail
+    kubectl -n "$ns" exec "deploy/$svc" -- ahto query sql "select count(*) as commits from commits" || fail
+    kubectl -n "$ns" get pod -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{" restarts\n"}'
+  }
   echo "== install"
   helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail
   local svc
@@ -196,6 +205,7 @@ helm_kind() {
   }
   healthz
   helm test "$rel" -n "$ns" --timeout 2m || fail
+  crawl_check
   echo "== upgrade"
   helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set podAnnotations.smoke=upgraded --wait --timeout 5m || fail
   healthz
