@@ -1,0 +1,2 @@
+# The query service image copies nothing from the source tree: it builds on the ahto image.
+*

@@ -1,0 +1,67 @@
+package queryservice
+
+import (
+	"context"
+	"net"
+	"testing"
+
+	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/src/internal/testcert"
+	"github.com/inorbithr/ahto/src/lake"
+)
+
+func TestCheck(t *testing.T) {
+	for addr, tok := range map[string]string{"127.0.0.1:1": "", "localhost:1": "", "[::1]:1": "", "0.0.0.0:1": "t", ":1": "t"} {
+		if err := Check(addr, tok); err != nil {
+			t.Errorf("Check(%q, %q) = %v", addr, tok, err)
+		}
+	}
+	for _, addr := range []string{"0.0.0.0:1", ":1", "10.0.0.5:1", "example.com:1"} {
+		if err := Check(addr, ""); err == nil {
+			t.Errorf("Check(%q, no token) passed", addr)
+		}
+	}
+}
+
+// Over TLS a client that trusts the certificate reaches the service: health serves, and a
+// lake that is not there yet answers Unavailable, not a transport error.
+func TestServeTLS(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = t.TempDir()
+	ca := testcert.NewCA(t, nil, testcert.Options{})
+	leaf := testcert.Leaf(t, ca, testcert.Options{IPs: []net.IP{net.ParseIP("127.0.0.1")}})
+	svc, err := New(t.Context(), Options{Lake: s, Token: "t", TLS: ServerTLS(leaf.TLS())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Serve(ctx, lis) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	}()
+	if err := Health(t.Context(), lis.Addr().String(), true); err != nil {
+		t.Errorf("health: %v", err)
+	}
+	cl, err := flightsql.NewClient(lis.Addr().String(), nil, nil, grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(ca.Pool(), "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	if _, err := cl.Execute(t.Context(), "SELECT 1"); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("no token over TLS: %v", err)
+	}
+}

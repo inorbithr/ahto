@@ -177,6 +177,26 @@ Open questions for the spike: round-trip cost of the `source_search` and `source
 paths against a local service; which crawl and parse code (`src/parse/run.go`) needs DuckDB in
 the client; lake access (shared volume first, object store later).
 
+## Result of step one (2026-12-04, #701)
+
+Option C was built as recommended: `ahto query-service` (`src/queryservice`) is a Flight SQL
+server on arrow-go v18.9.0 (`flightsql.BaseServer`, `GetFlightInfoStatement` plus
+`DoGetStatement`). A statement runs when it is planned, so the answer's schema is known and
+the reader waits (at most a minute, at most 64) for the client's DoGet, whose ticket is
+good once. It calls `engine.SelectArrow`, the call of the gateway's HTTP Arrow route, so the
+statement rules and the email hiding are the same. A Go Flight SQL client returns the same
+rows as `ahto query sql -o csv` for the fixed statements of `cli/queryservice_test.go`.
+
+Round trip, small and large result, in process against over Flight SQL on loopback
+(`AHTO_SPIKE=1 go test -tags=duckdb_arrow -run QueryServiceSpike ./cli`, the history fixture
+lake, 100000 rows of three columns for the large one) are in the pull request of #701. The
+transport adds little next to the query on loopback; the open risk named above, the
+chatty `source_*` paths over a real network, is step two and is not measured here.
+
+Not done in step one: the per-query worker process with operating-system caps
+(`source/isolate.go`) is not applied to the service; the engine runs in the service process
+with its own limits, the row cap, the timeout and the slot count.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).

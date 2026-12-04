@@ -804,3 +804,8 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 	}
 	return o, nil
 }
+
+// StatusOf is the gRPC status of an error of the query engine or of a lake read, the one
+// every call of this service answers with; another program that serves the engine's SQL
+// (src/queryservice) answers with the same codes.
+func StatusOf(err error) error { return grpcError(err) }
