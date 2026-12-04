@@ -1,0 +1,21 @@
+{{- if .Values.debugIngest.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ahto.fullname" . }}-ingest
+  labels:
+    {{- include "ahto.labels" . | nindent 4 }}
+  {{- with .Values.debugIngest.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.debugIngest.service.type }}
+  ports:
+    - name: otlp-ingest
+      port: {{ .Values.debugIngest.port }}
+      targetPort: otlp-ingest
+      protocol: TCP
+  selector:
+    {{- include "ahto.selectorLabels" . | nindent 4 }}
+{{- end }}
