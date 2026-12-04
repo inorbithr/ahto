@@ -133,7 +133,7 @@ agents:
   codex:   {enabled: true, auth: subscription, model: "", sandbox: read_only, timeout: 10m}
   grok:    {enabled: false, auth: api_key, model: grok-4, api_key: ""}
   mistral: {enabled: false, auth: api_key, model: devstral-medium-latest, api_key: ""}
-  ollama:  {enabled: false, auth: none, model: qwen2.5-coder:7b, base_url: http://127.0.0.1:11434/v1}
+  ollama:  {enabled: false, auth: none, model: qwen3-coder:30b, base_url: http://127.0.0.1:11434/v1}
   mcp:
     servers:              # attached as tools to every agent
       ahto: {command: [ahto, serve, --stdio]}
@@ -375,3 +375,14 @@ run was made, so it is unverified.
   for the CLIs, MCP headers and `enabled`, and the Agents and connections settings page
   (above, and ADR 0022).
 - 2026-12-01: pinned models per job kind, checked on dispatch and recorded per run (above).
+- 2026-12-04 (issue 794): the default ollama model changed from `qwen2.5-coder:7b` to
+  `qwen3-coder:30b` (`agent.OllamaDefault`, the only place the name is set in code). Found: on
+  Ollama 0.40.21 `qwen2.5-coder:7b` and `:1.5b` return the tool call as JSON text, not as
+  `tool_calls`, so the tool loop ended the run with that text; `qwen3:1.7b` and `qwen3-coder:30b`
+  make structured calls. The ollama.com library lists `tools` for qwen3 and qwen3-coder
+  (checked 2026-12-04). Chosen: qwen3-coder:30b (Apache-2.0, 3.3B active parameters, runs on a
+  CPU); `qwen3:1.7b` is named in the docs for a small machine. Built: `Check` asks `/api/show`
+  and reports "no tool calling" when the model lists capabilities without `tools` (an older
+  server that lists none is not blamed). Limit, found live: `/api/show` lists `tools` for `qwen2.5-coder:7b` too, so the check cannot catch that model; only the live test (`TestLiveOllama`) does. Proved live 2026-12-04 (Ollama 0.40.21, CPU): `TestLiveOllama` passes for `qwen3-coder:30b` (tool_call, tool_result, answer 42, 2 turns, 56 s) and `qwen3:1.7b`, fails for `qwen2.5-coder:7b`. Overlap: PR 789 edits `chat.go` (the stream loop,
+  `turn`) and PR 793 edits `claude.go`, `dispatch.go`, `settings.go` (`httpsURL`); this change
+  touches `Check` and the `defaults` map only, so the hunks do not meet.

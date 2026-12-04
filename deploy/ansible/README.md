@@ -89,7 +89,8 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 - `scripts/deploy-check.sh ansible-docker`: converges the role in one throwaway Ubuntu 24.04
   container with systemd (a stub binary, no real ahto), checks `/api/healthz` through Caddy, a
   second run with `changed=0` and `--check` with no change, then removes the container. Needs
-  docker and network; not in CI.
+  docker and network. CI runs it in `.github/workflows/ansible-converge.yml` (path-filtered,
+  not a required check; ci.yml's image has no docker).
 
 Caddy: the Caddyfile uses `handle_errors`, so it needs a recent Caddy. Ubuntu 24.04's package
 (2.6.2) rejects it. Set `ahto_caddy_repo: true` and the role adds the vendor's APT repository

@@ -347,3 +347,17 @@ An explicit `-j` still wins for the job count.
 **Built.** `Check.NoImage` and `Plan.DocsOnly` in src/check, the flag on the four checks, a unit test (`TestPlanDocsOnly`), docs/checks.md, and the ci.yml plan job (the `docs` step removed, outputs read from `plan`).
 
 **Not proven live.** The workflow change runs for the first time on the PR's own CI.
+
+## TestKeyFixtures hung on the real advisory feeds, 2026-12-04 (#824)
+
+**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on nevio-server).
+
+**Found.** A goroutine dump at `-timeout 3m` (host load 8 to 23) shows the sync handler in `advisory.Sync`, inside `httpcache.Fetch` / `download`, reading an HTTP response body. No lock, no channel, no deadlock: the test had no `osvFeed`, so `advisory.Feeds` was the real list (Go, crates.io, PyPI, Maven, npm 222 MB, Linux, KEV, EPSS) and the sync downloaded it from the internet. The five other tests that sync call `osvFeed` or set their own feeds. The same test passed once on 9f3825a only because the download then finished in time or was cached.
+
+**Decided.** The cause is a missing fake feed, not a lock. `TestKeyFixtures` now serves a local OSV feed with `osvFeed`. `TestMain` in src/source also points `advisory.Feeds` at a refused local port, so a test that syncs without its own feed fails per feed in milliseconds and never waits on the network. `osvFeed` and the other tests restore and replace the list as before.
+
+**Built.** `src/source/codescan_test.go` (`osvFeed` in `TestKeyFixtures`), `src/source/main_test.go` (the default feed guard).
+
+**Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
+
+**Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.

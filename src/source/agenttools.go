@@ -366,8 +366,8 @@ var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.k
 // same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
-	// _dc reads the doc comments of the files of _s only (query.DocEndSQL).
-	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid FROM `+name+`_s`))
+	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
+	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM `+name+`_s WHERE name_line IS NULL`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
   `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
@@ -515,6 +515,8 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 
 // callSitesSQL is cc, the call sites callersSQL reads before it names the function each is
 // in: the symbols are looked up only in the files of these calls (us), not joined whole.
+// di, the files that import a definition's directory, only matters to a method (near0 is
+// 0 for anything else), so it reads the imports of methods' directories only.
 var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
@@ -525,7 +527,7 @@ var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.contai
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
-LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
+LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
