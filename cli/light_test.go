@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/inorbithr/ahto/src/testmcp"
 )
@@ -151,7 +152,105 @@ func cutRows(t *testing.T, s light.Selector, sql string, rows int) (bool, int, e
 func fmtRow(row []any) string {
 	parts := make([]string, len(row))
 	for i, v := range row {
-		parts[i] = strings.TrimSpace(cell(v))
+		parts[i] = strings.TrimSpace(records.Cell(v))
 	}
 	return strings.Join(parts, ",")
+}
+
+// The command line of the light build: the same text as `ahto query sql` for NULL, times
+// and bytes, a limit check before any call, the health check, the plain-token warning, and
+// the variable names of the client equal the ones of the full build.
+func TestLightCommandLine(t *testing.T) {
+	ahto, lakeDir, _ := lakeCLI(t)
+	const token = "s3cret"
+	addr := startQueryService(t, lakeDir, token)
+	t.Setenv(light.EnvToken, token)
+
+	run := func(args ...string) (string, string, error) {
+		var out, errw strings.Builder
+		err := light.Run(t.Context(), append([]string{"ahto"}, args...), "test", &out, &errw)
+		return out.String(), errw.String(), err
+	}
+	const q = "SELECT NULL AS n, TIMESTAMP '2026-01-02 03:04:05' AS t, 'ab'::BLOB AS b, 1 AS i"
+	got, _, err := run("query", "sql", "--service", addr, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ahto("query", "sql", q); got != want {
+		t.Errorf("light text:\n%s\nfull text:\n%s", got, want)
+	}
+	if !strings.Contains(got, "NULL") {
+		t.Errorf("NULL is not printed as NULL:\n%s", got)
+	}
+
+	for _, n := range []string{"-1", "100001"} {
+		if _, _, err := run("query", "sql", "--service", "127.0.0.1:1", "--limit", n, "SELECT 1"); err == nil || !strings.Contains(err.Error(), "row limit") {
+			t.Errorf("--limit %s: %v, want the row limit error before any call", n, err)
+		}
+	}
+
+	if out, _, err := run("health", "--service", addr); err != nil || !strings.Contains(out, "ok") {
+		t.Errorf("health: %q %v", out, err)
+	}
+	if _, _, err := run("health", "--service", "127.0.0.1:1"); err == nil {
+		t.Error("health of nothing passed")
+	}
+
+	var w strings.Builder
+	light.WarnPlainToken(&w, "example.com:8815", token, false)
+	if !strings.Contains(w.String(), "plain text") {
+		t.Errorf("no warning for a remote plain token: %q", w.String())
+	}
+	for _, c := range []struct {
+		addr, tok string
+		tls       bool
+	}{{"127.0.0.1:8815", token, false}, {"example.com:8815", token, true}, {"example.com:8815", "", false}} {
+		w.Reset()
+		light.WarnPlainToken(&w, c.addr, c.tok, c.tls)
+		if w.Len() != 0 {
+			t.Errorf("warned for %+v: %q", c, w.String())
+		}
+	}
+
+	// The client reads the variables the server side of the full build reads.
+	for name, v := range map[string]string{
+		EnvPrefix + "QUERY_SERVICE_ADDR":       light.EnvAddr,
+		EnvPrefix + "QUERY_SERVICE_TOKEN":      light.EnvToken,
+		EnvPrefix + "QUERY_SERVICE_TOKEN_FILE": light.EnvTokenFile,
+		EnvPrefix + "QUERY_SERVICE_CA":         light.EnvCA,
+	} {
+		if name != v {
+			t.Errorf("light variable %q, want %q", v, name)
+		}
+	}
+}
+
+// A timestamp, a blob and a NULL come back from the light source_run_query as the full
+// build answers them (jsonval.Value): the time in RFC 3339 UTC, the bytes in base64, null.
+func TestLightRunQueryValues(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	cl, err := light.Dial(light.Options{Addr: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	rq, err := light.NewService(cl).RunQuery(t.Context(), &sourcev1.RunQueryRequest{
+		Sql: "SELECT NULL AS n, TIMESTAMP '2026-01-02 03:04:05' AS t, 'ab'::BLOB AS b, 7 AS i"})
+	if err != nil || len(rq.GetRows()) != 1 {
+		t.Fatalf("RunQuery: %v", err)
+	}
+	vs := rq.GetRows()[0].GetValues()
+	if vs[0].GetNullValue() != 0 || vs[0].GetKind() == nil {
+		t.Errorf("NULL: %v", vs[0])
+	}
+	if got := vs[1].GetStringValue(); got != "2026-01-02T03:04:05Z" {
+		t.Errorf("timestamp: %v", vs[1])
+	}
+	if got := vs[2].GetStringValue(); got != "YWI=" {
+		t.Errorf("blob: %v", vs[2])
+	}
+	if vs[3].GetNumberValue() != 7 {
+		t.Errorf("int: %v", vs[3])
+	}
 }

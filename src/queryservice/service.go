@@ -448,38 +448,6 @@ func (s *Service) LastError() string {
 	return s.lastErr
 }
 
-// Health asks the health service of a running query-service at addr whether it serves.
-// It is the container health check (`ahto query-service --check`); with TLS the check
-// skips the certificate, since it only asks the process beside it.
-func Health(ctx context.Context, addr string, useTLS bool) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return err
-	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-	}
-	creds := grpc.WithTransportCredentials(insecureCreds())
-	if useTLS {
-		creds = grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec // asks the process on this host
-	}
-	conn, err := grpc.NewClient(net.JoinHostPort(host, port), creds)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	r, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
-	if err != nil {
-		return err
-	}
-	if r.GetStatus() != healthpb.HealthCheckResponse_SERVING {
-		return fmt.Errorf("query-service: health is %s", r.GetStatus())
-	}
-	return nil
-}
-
 // ServerTLS is the TLS config of a listener that serves cert (HTTP/2, TLS 1.2 or later).
 func ServerTLS(cert ...tls.Certificate) *tls.Config {
 	return &tls.Config{Certificates: cert, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}}

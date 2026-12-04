@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/queryservice"
 )
 
@@ -132,7 +133,7 @@ func TestQueryServiceFlightSQL(t *testing.T) {
 	if _, err := cl.Execute(wrong, "SELECT 1"); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("wrong token: %v, want Unauthenticated", err)
 	}
-	if err := queryservice.Health(t.Context(), addr, false); err != nil {
+	if err := light.Health(t.Context(), light.Options{Addr: addr}); err != nil {
 		t.Errorf("health: %v", err)
 	}
 }
