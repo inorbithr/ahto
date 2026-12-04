@@ -35,6 +35,7 @@ ARG AHTO_VERSION=dev
 ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY third_party/xid third_party/xid
 RUN go mod download
 COPY . .
 COPY --from=web /src/ui/app/dist ui/app/dist

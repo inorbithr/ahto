@@ -639,4 +639,11 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   - The port is published on 127.0.0.1 in the docs and the compose file: the gateway has no sign-in.
 - **Built.** The files above, `mise run docker:build`, `deploy/docker/compose.yaml`, a Docker
   section in `docs/getting-started.md` and a link in the README.
+- **Proved 2026-12-04 (host arch, linux/arm64).** The image builds; `version` prints the stamped
+  version, go1.27.4, git 2.49.1, cgo 1; `/healthz` and `/` answer 200; the health check turns
+  healthy; the lake path is under `/data`; the process runs as user 10001. Size: 63.1 MB of
+  content, 248 MB unpacked on disk (Alpine, git, the static binary with the web app).
+- **Found while proving.** The docs build refuses public pages that name the private repository,
+  so the Docker section sits in a private block (the public site does not show it).
+  `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the arm64 image.

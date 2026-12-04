@@ -99,8 +99,10 @@ SQL stays one command away: `ahto query sql "select count(*) from commits"`
 The install checks the release archive against its `SHA256SUMS` and puts the binary in
 `~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
-covers building and testing. To run ahto in a container instead, see
-[Docker](docs/getting-started.md#docker).
+covers building and testing.
+<!-- private:start -->
+To run ahto in a container instead, see [Docker](docs/getting-started.md#docker).
+<!-- private:end -->
 
 ## What you get
 

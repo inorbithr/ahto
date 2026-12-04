@@ -154,6 +154,7 @@ build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`).
 the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
 stops both on Ctrl-C.
 
+<!-- private:start -->
 ## Docker
 
 The image runs `ahto serve` with the web app, and the lake lives on one volume, `/data`. Crawling
@@ -171,6 +172,7 @@ musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's 
 linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
 `mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`
 is its health check.
+<!-- private:end -->
 
 ## Connect a coding agent
 
