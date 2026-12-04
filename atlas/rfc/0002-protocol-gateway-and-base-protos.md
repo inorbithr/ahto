@@ -717,3 +717,35 @@ README. Reviewing the tool builder against the MCP spec surfaced one genuine gap
   one tool because the brief tool list is by design. The connected read-only GitHub App's
   re-crawl should see the real tool list and the stated hints. See the external-check section
   of study 0036.
+
+## Addition: ahto serve --background and --stop (2026-12-04)
+
+Asked: `ahto serve -b` starts the same server detached from the terminal and returns once it
+is listening, with the address and the PID.
+
+Found (code read 2026-12-04): no daemon, pid file or stop command existed. The one guard on a
+second server is DuckDB's file lock on the task, runs and debug stores
+(`src/adapters/duckdb/store.go`, "another process holds it"), which fails late and does not
+name the PID. `scripts/dev-all.sh` backgrounds `serve` with a shell `&` and stops it on exit,
+and `scripts/demo-server.sh` runs it under systemd; both stay, since each has a supervisor.
+
+Decided: serve re-runs the same binary with the same arguments minus `-b`, in a new session
+(`Setsid`; `DETACHED_PROCESS` on Windows, build-tagged), stdin from /dev/null, stdout and
+stderr appended to `serve-<port>.log` in the state folder (`lakedir.State`, over a new
+`datadir.State`: `$XDG_STATE_HOME/ahto`, else `~/.local/state/ahto`), with `serve-<port>.pid`
+beside it (PID, listen address, lake folder). One pair per port so two servers on different
+ports and lakes may run. The parent polls `/healthz` for `--warm-wait` plus 30s (the port is
+closed while the heads load), and on an early exit or timeout prints the end of the log and
+fails. A start is refused when a live pid file has the same port or the same lake folder,
+naming its PID; a stale pid file is removed. `serve --stop` signals the PID (SIGTERM; a kill on
+Windows) and waits up to 30s. A port of 0 is refused, since the parent could not say where the
+server is.
+
+Built: `cli/serve_background.go` with Unix and Windows files, the two flags on `serve`, docs in
+getting-started and commands. Test: `TestServeBackground` (helper-process child on a free port
+and a temp data and state folder: health, an MCP `describe_tools` call, two refused starts,
+stop, PID gone, pid file gone) and `TestWithoutBackground`.
+
+Not built: log rotation (the log is appended), a `status` command, the Windows path was only
+compiled, not run, and a PRD for DevOps helpers did not exist on main on this date.
+
