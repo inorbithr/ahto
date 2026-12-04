@@ -583,6 +583,20 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   removed (`codesign --remove-signature`) fails verify, then passes after the same signing line.
 - **Not proven.** The Intel runner itself; the next tag run proves it.
 
+## Update 2026-12-04: the README lists every install path (issue #578)
+
+- **Asked.** The owner asked for the README to carry the Homebrew and other install
+  instructions, not only `docs/getting-started.md`.
+- **Found.** The README quick start showed only the one-line `install.sh`. The Homebrew,
+  APT and Windows commands were in `docs/getting-started.md` alone. On 2026-12-04 the tap
+  `inorbithr/homebrew-tap` has no `Formula/ahto.rb` yet and the APT repository is first
+  published by the next tag, so both are written as available from that release.
+- **Built.** The README quick start now has the Homebrew, APT and Windows lines, copied from
+  `docs/getting-started.md` so the two say the same, and the upgrade rule (the package
+  manager upgrades its own install, `ahto upgrade` the one-line install).
+- **Not proven.** `brew install inorbithr/tap/ahto` and `apt install ahto` until the first
+  release that publishes them.
+
 ## Update 2026-12-04: gate names arrive intact in the apt and bundle jobs (issue #578)
 
 - **Asked.** Fix the "apt repository" and "crawl bundle" jobs of release run 47316309307 (tag
