@@ -16,6 +16,7 @@ import (
 	"time"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -97,6 +98,7 @@ func TestAuthorize(t *testing.T) {
 	g, _ := f.gateway(t)
 	agents := agentv1.File_ahto_agent_v1_agent_proto.Services().ByName("AgentService")
 	decides := decidev1.File_ahto_decide_v1_decide_proto.Services().ByName("DecideService")
+	debugs := debugv1.File_ahto_debug_v1_debug_proto.Services().ByName("DebugService")
 	rpc := func(name string) *transcode.Rpc {
 		// The test gateway serves identity and base only; an agent rpc is built from its
 		// descriptor with the GET binding its read has in the proto.
@@ -110,6 +112,13 @@ func TestAuthorize(t *testing.T) {
 				verb = http.MethodGet
 			}
 			return &transcode.Rpc{Backend: "agent", Method: md, Bindings: []transcode.Binding{{Verb: verb}}}
+		}
+		if method, ok := strings.CutPrefix(name, "debug."); ok {
+			md := debugs.Methods().ByName(protoreflect.Name(method))
+			if md == nil {
+				t.Fatalf("no rpc %s", name)
+			}
+			return &transcode.Rpc{Backend: "debug", Method: md, Bindings: []transcode.Binding{{Verb: http.MethodGet}}}
 		}
 		if method, ok := strings.CutPrefix(name, "decide."); ok {
 			md := decides.Methods().ByName(protoreflect.Name(method))
@@ -206,6 +215,12 @@ func TestAuthorize(t *testing.T) {
 		{"admin list runs", a, "agent.ListRuns", nil, "p2", codes.OK},
 		{"admin run events", a, "agent.ListRunEvents", nil, "p2", codes.OK},
 		{"admin ask", a, "agent.Ask", nil, "p2", codes.OK},
+		// Agent traffic keeps the same: the headers, tools and prompts of local agents.
+		{"member agent traffic", m, "debug.ListAgentTraffic", nil, "", codes.PermissionDenied},
+		{"member watch agent traffic", m, "debug.WatchAgentTraffic", nil, "", codes.PermissionDenied},
+		{"member traces", m, "debug.FindTraces", nil, "p1", codes.OK},
+		{"admin agent traffic", a, "debug.ListAgentTraffic", nil, "p2", codes.OK},
+		{"admin watch agent traffic", a, "debug.WatchAgentTraffic", nil, "p2", codes.OK},
 		// Dispatch runs an agent for another peer (RFC 0030): a signed-in admin only.
 		{"anon dispatch", anon, "agent.Dispatch", nil, "", codes.Unauthenticated},
 		{"unknown dispatch", caller(t, strings.Repeat("00", 32)), "agent.Dispatch", nil, "", codes.Unauthenticated},

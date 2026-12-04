@@ -24,6 +24,13 @@ import (
 // runCLI runs ahto with a config file holding body and returns stdout.
 func runCLI(t *testing.T, body string, args ...string) (string, error) {
 	t.Helper()
+	out, _, err := runCLI2(t, body, args...)
+	return out, err
+}
+
+// runCLI2 is runCLI that also returns stderr.
+func runCLI2(t *testing.T, body string, args ...string) (string, string, error) {
+	t.Helper()
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "LAKE_DIR"} {
 		t.Setenv(EnvPrefix+k, "")
 	}
@@ -31,11 +38,11 @@ func runCLI(t *testing.T, body string, args ...string) (string, error) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := New("test")
-	cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
+	cmd.Writer, cmd.ErrWriter = &out, &errOut
 	err := cmd.Run(t.Context(), append([]string{"ahto", "--config", path, "--log-level", "error"}, args...))
-	return out.String(), err
+	return out.String(), errOut.String(), err
 }
 
 // ahto doctor fails on a Git older than 2.42.0, warns on one that may lack the

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/decide"
@@ -115,6 +117,17 @@ func (s Settings) Validate() error {
 	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
+// debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
+// when a person approves it in the browser: an agent may ask for one, never approve it
+// (atlas/studies/0030). The agent session log and the agent tap are what agents did: the
+// Debugger reads them, an agent never reads another one's, and only a loopback gateway
+// serves them (atlas/prd/0005, RFC 0045).
+var debuggerOnly = []string{
+	"debug.ApproveProbe",
+	"debug.ListAgentSessions", "debug.GetAgentSession",
+	"debug.ListAgentTraffic", "debug.WatchAgentTraffic",
+}
+
 // gateway builds the gateway from the settings in the context, with the source service
 // over the lake (src/source) and the function service (src/function) over its functions
 // folder. With m (identity on) it serves m's IdentityService and authorizes every call
@@ -176,16 +189,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// read it, so there only the other rpcs are denied, by name; without sign-in it is
 	// denied with the rest.
 	if cfg.Public || cfg.Protocol.AllowRemote {
-		deny := []string{"debug.*"}
-		if m != nil {
-			deny = deny[:0]
-			for _, d := range debugv1.DebugService_ServiceDesc.Methods {
-				if d.MethodName != "GetNodeStats" {
-					deny = append(deny, "debug."+d.MethodName)
-				}
-			}
-		}
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), deny...)
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), debugDeny(m != nil)...)
 	}
 	// The P2PService names this node's peer IDs, addresses and members in each network:
 	// without identity to say who is an admin, only a loopback caller may read it.
@@ -196,11 +200,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
 	}
-	// A probe goes live only when a person approves it in the browser: an agent may ask
-	// for one, never approve it (atlas/studies/0030).
-	// The agent session log is what agents called: the Debugger reads it, an agent never
-	// reads another one's calls. Only a loopback gateway keeps it (atlas/prd/0005).
-	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe", "debug.ListAgentSessions", "debug.GetAgentSession")
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
 	var calls *protocol.CallLog
 	if !cfg.Public && !cfg.Protocol.AllowRemote {
 		calls = protocol.NewCallLog()
@@ -475,18 +475,41 @@ func logLost(lost []runs.Run, err error) {
 	}
 }
 
+// debugDeny names the debugger rpcs a public or remote gateway leaves out of its
+// catalog: all of them without sign-in, and with it every unary and streaming rpc but
+// GetNodeStats, which an admin may read.
+func debugDeny(signIn bool) []string {
+	if !signIn {
+		return []string{"debug.*"}
+	}
+	d := &debugv1.DebugService_ServiceDesc
+	deny := make([]string, 0, len(d.Methods)+len(d.Streams))
+	for _, m := range d.Methods {
+		if m.MethodName != "GetNodeStats" {
+			deny = append(deny, "debug."+m.MethodName)
+		}
+	}
+	for _, st := range d.Streams {
+		deny = append(deny, "debug."+st.StreamName)
+	}
+	return deny
+}
+
 // debugService is the debugger (package debug). Like the task service only `ahto serve`
 // opens its store. A store that does not open (another process holds the file) serves
 // it closed, each call answering UNAVAILABLE with the reason, and the next call tries to
 // open it again, so a freed file heals without a restart. A serve on a port also takes
-// OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
-// protocol.allow_remote) and prunes the store to its retention every hour.
+// OTLP/HTTP on --otlp-listen and runs the agent tap on --tap-listen (both loopback only,
+// never in public mode or with protocol.allow_remote), and prunes the store to its
+// retention every hour.
 func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
 	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
 		// Closed: with public mode or allow_remote every call is refused, so the store is
-		// not even opened, and a receiver asked for by name is an error.
-		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
-			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
+		// not even opened, and a receiver or a tap asked for by name is an error.
+		for _, f := range []string{"otlp-listen", "tap-listen"} {
+			if a := cmd.String(f); cmd.Name == "serve" && cmd.IsSet(f) && a != "" && a != "off" {
+				return nil, nil, fmt.Errorf("--%s is off in public mode and with protocol.allow_remote: it has no sign-in", f)
+			}
 		}
 		srv := debug.NewServer(nil, nil, nil)
 		srv.SetPublic(cfg.Public)
@@ -528,10 +551,16 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		}
 		return addr, err
 	}
+	tap, tapStop, err := tapListen(ctx, cmd, &cfg.Agents)
+	if err != nil {
+		return nil, nil, err
+	}
+	stops = append(stops, tapStop)
 	st, err := debug.Open(ctx, cfg.Debug)
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
 		srv := debug.NewServer(nil, err, src)
+		srv.SetTap(tap)
 		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
 			st, err := debug.Open(rctx, cfg.Debug)
 			if err != nil {
@@ -549,6 +578,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		return srv, stop, nil
 	}
 	srv := debug.NewServer(st, nil, src)
+	srv.SetTap(tap)
 	if _, err := run(srv, st); err != nil {
 		stop()
 		return nil, nil, err
@@ -746,6 +776,8 @@ func ServeCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
+			&ucli.StringFlag{Name: "tap-listen", Value: agenttap.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "TAP_LISTEN"), Usage: "loopback host:port of the agent tap, which passes an agent's model calls through /tap/<provider>/ (anthropic, openai, codex, xai, local/<agent>) and shows them in the debugger; \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
+			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Bool("stop") {

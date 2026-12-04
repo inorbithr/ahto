@@ -42,6 +42,46 @@ curl -s http://127.0.0.1:8080/v1/debug/traces
 {"traces":[{"trace_id":"5b8efff798038103d269b633813fc60c","service":"demo","root":"GET /hello","start":"2023-11-14T22:13:20Z","duration_us":"50000","spans":1,"error":false,"error_message":"","version":""}],"next_page_token":""}
 ```
 
+## Agent traffic
+
+`ahto serve` also runs the agent tap on `127.0.0.1:4319`: a pass-through for an agent's
+model calls that records each one, so you can see what your local agents send and get back.
+An agent goes through it when its base URL points at the tap:
+
+| Route | Goes to |
+|---|---|
+| `/tap/anthropic/` | Claude's base URL (`https://api.anthropic.com` by default) |
+| `/tap/openai/` | Codex's base URL (`https://api.openai.com` by default) |
+| `/tap/codex/` | `https://chatgpt.com/backend-api`, Codex signed in with ChatGPT |
+| `/tap/xai/` | Grok's base URL (`https://api.x.ai/v1` by default) |
+| `/tap/local/<agent>/` | an agent whose base URL is on this machine, such as `ollama` |
+
+For example `ANTHROPIC_BASE_URL=http://127.0.0.1:4319/tap/anthropic claude`. The agent's own
+key passes through; the tap keeps the headers with every secret masked, the model, the
+tools the agent offered, the status, the sizes, the time to the first token and the tokens. It keeps no prompt or output text unless
+`--tap-bodies` is on. The last 4096 calls are kept in memory only. Only a loopback caller
+reads them, and with sign-in on only an admin, as with the [agent runs](agents.md#runs).
+
+| Call | What it returns |
+|---|---|
+| `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99, the routes and the address the tap listens on |
+| `GET /v1/debug/agent/traffic/watch` | each call as it ends; `from_seq` continues a list without a gap |
+
+### Watch it from the command line
+
+`ahto agent tap` lists the last 50 calls (`--limit`, up to 4096), oldest first, with a
+line of P50, P95 and P99 latency, time to the first token, tokens and tool calls under
+them. `--agent`, `--session`, `--name` and `--kind` (`model_request`, `model_response`,
+`tool_call`, `tool_result`, `mcp_call`, `skill_load`, `hook`) narrow it. `--follow` prints
+the list, then each call as it ends, until you stop it. `-o jsonl` and `-o csv` print one
+call per line for a script.
+
+`ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
+input and output through, prints its calls on stderr while it runs and the summary when it
+exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
+Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
+with an API key. Without the tap on (`--tap-listen off`), it says so and runs nothing.
+
 ## Node stats
 
 `ahto node stats` asks the running `ahto serve` on this machine for one snapshot of the CPU,
@@ -97,10 +137,12 @@ path or host. The design is
 | Setting | Default | What it does |
 |---|---|---|
 | `--otlp-listen` (`AHTO_OTLP_LISTEN`) | `127.0.0.1:4318` | where `ahto serve` takes OTLP; `off` turns it off |
+| `--tap-listen` (`AHTO_TAP_LISTEN`) | `127.0.0.1:4319` | where `ahto serve` runs the agent tap; `off` turns it off |
+| `--tap-bodies` (`AHTO_TAP_BODIES`) | off | the tap keeps request bodies and unstreamed reply bodies, masked and cut to 4 KiB |
 | `debug.path` | `debug/debug.duckdb` in ahto's data folder | the store; one process opens it, `ahto serve` |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
-The listener is on loopback only and is never started in public mode or with
+Both listeners are on loopback only and are never started in public mode or with
 `protocol.allow_remote`.
 
 ## Not built yet

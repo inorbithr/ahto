@@ -91,6 +91,16 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.FromString,
                 _registered_method=True)
+        self.ListAgentTraffic = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/ListAgentTraffic',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficResponse.FromString,
+                _registered_method=True)
+        self.WatchAgentTraffic = channel.unary_stream(
+                '/ahto.debug.v1.DebugService/WatchAgentTraffic',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.FromString,
+                _registered_method=True)
 
 
 class DebugServiceServicer:
@@ -254,6 +264,29 @@ class DebugServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListAgentTraffic(self, request, context):
+        """Lists what the agent tap saw pass, newest first: each model request and reply with
+        its tokens, latency and the tools it offered, and the tool, MCP and skill calls the
+        reply asked for, from every agent sent through the tap. The tap keeps the last 4,096
+        packets in memory on a loopback gateway only. Header values that look secret are
+        masked; bodies are kept only when the tap was started with them. The summary gives
+        P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WatchAgentTraffic(self, request, context):
+        """Streams the tap's packets as they pass, oldest first, from from_seq on (0: from
+        now), with a summary frame at most once a second while packets flow. A watcher that
+        falls further behind than the tap keeps is told how many it missed in dropped. It
+        fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+        see this rpc.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DebugServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -331,6 +364,16 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     servicer.GetAgentSession,
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.SerializeToString,
+            ),
+            'ListAgentTraffic': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListAgentTraffic,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficResponse.SerializeToString,
+            ),
+            'WatchAgentTraffic': grpc.unary_stream_rpc_method_handler(
+                    servicer.WatchAgentTraffic,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -740,6 +783,60 @@ class DebugService:
             '/ahto.debug.v1.DebugService/GetAgentSession',
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentSessionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListAgentTraffic(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/ListAgentTraffic',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.ListAgentTrafficResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WatchAgentTraffic(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/WatchAgentTraffic',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.FromString,
             options,
             channel_credentials,
             insecure,

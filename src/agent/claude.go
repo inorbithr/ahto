@@ -27,7 +27,7 @@ func newClaude(cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
 // anthropic runs the claude CLI in API key mode against its base_url (RFC 0016).
 func newClaudeAs(name, kind string, cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
 	return &claudeAgent{cliAgentBase{name: name, kind: kind, cfg: cfg, mcp: mcp, on: on,
-		api: egress.Route{Upstream: cmp.Or(cfg.BaseURL, "https://api.anthropic.com"), Header: "x-api-key", Prefix: "/v1/"}}}
+		api: egress.Route{Upstream: cmp.Or(cfg.BaseURL, AnthropicAPI), Header: "x-api-key", Prefix: "/v1/"}}}
 }
 
 // Run starts the CLI. In API key mode it first starts a credential proxy for the run, so

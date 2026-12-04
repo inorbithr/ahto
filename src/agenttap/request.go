@@ -1,5 +1,11 @@
 package agenttap
 
+import (
+	"bytes"
+	"hash/maphash"
+	"sync"
+)
+
 // ToolDef is one tool a request offered the model. Its schema is counted, not kept.
 type ToolDef struct {
 	Name   []byte // the tool's name; empty for a whole MCP server the provider connects to
@@ -71,18 +77,13 @@ func (r *Request) Read(body []byte) bool {
 
 // def returns the next tool slot, reusing its buffers; nil past maxTools.
 func (r *Request) def() *ToolDef {
-	n := len(r.Tools)
-	switch {
-	case n >= maxTools:
+	if len(r.Tools) >= maxTools {
 		return nil
-	case n < cap(r.Tools):
-		r.Tools = r.Tools[:n+1]
-		d := &r.Tools[n]
-		*d = ToolDef{Name: d.Name[:0], Server: d.Server[:0]}
-		return d
 	}
-	r.Tools = append(r.Tools, ToolDef{})
-	return &r.Tools[n]
+	var d *ToolDef
+	r.Tools, d = grow(r.Tools)
+	*d = ToolDef{Name: d.Name[:0], Server: d.Server[:0]}
+	return d
 }
 
 // readTool reads one tool definition: a function or custom tool, a provider's own tool
@@ -152,4 +153,84 @@ func (r *Request) readMessages(v []byte) {
 			r.MessageBytes += len(msg)
 		}
 	}
+}
+
+// ToolSet is the tools a request offered. Turns that offer the same tools share one
+// ToolSet, made once and never changed after: a packet holds a pointer to it, not a copy.
+type ToolSet struct {
+	Tools []ToolDef // the first maxTools offered
+	Bytes int       // raw bytes of every tool definition offered
+}
+
+// maxToolSets bounds the tool sets the tap remembers; past it it starts again, and
+// packets keep the sets they point to.
+const maxToolSets = 256
+
+// toolSets interns the tool sets requests offer. An agent offers the same tools turn
+// after turn, so after its first turn a lookup finds the set and allocates nothing.
+type toolSets struct {
+	seed maphash.Seed
+	mu   sync.Mutex
+	sets map[uint64]*ToolSet
+}
+
+func newToolSets() *toolSets {
+	return &toolSets{seed: maphash.MakeSeed(), sets: make(map[uint64]*ToolSet)}
+}
+
+// get is the interned set of the tools r offered, or nil when it offered none.
+func (s *toolSets) get(r *Request) *ToolSet {
+	if len(r.Tools) == 0 && r.ToolBytes == 0 {
+		return nil
+	}
+	var h maphash.Hash
+	h.SetSeed(s.seed)
+	for i := range r.Tools {
+		d := &r.Tools[i]
+		_, _ = h.Write(d.Name)
+		_ = h.WriteByte(0)
+		_, _ = h.Write(d.Server)
+		_ = h.WriteByte(0)
+		writeInt(&h, d.Bytes)
+	}
+	writeInt(&h, r.ToolBytes)
+	key := h.Sum64()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ts := s.sets[key]; ts != nil && ts.same(r) {
+		return ts
+	}
+	if len(s.sets) >= maxToolSets {
+		clear(s.sets)
+	}
+	ts := &ToolSet{Tools: make([]ToolDef, len(r.Tools)), Bytes: r.ToolBytes}
+	for i := range r.Tools {
+		d := &r.Tools[i]
+		ts.Tools[i] = ToolDef{Name: bytes.Clone(d.Name), Server: bytes.Clone(d.Server), Bytes: d.Bytes}
+	}
+	s.sets[key] = ts
+	return ts
+}
+
+// same reports whether ts holds the tools r offered.
+func (ts *ToolSet) same(r *Request) bool {
+	if ts.Bytes != r.ToolBytes || len(ts.Tools) != len(r.Tools) {
+		return false
+	}
+	for i := range r.Tools {
+		a, b := &ts.Tools[i], &r.Tools[i]
+		if a.Bytes != b.Bytes || !bytes.Equal(a.Name, b.Name) || !bytes.Equal(a.Server, b.Server) {
+			return false
+		}
+	}
+	return true
+}
+
+func writeInt(h *maphash.Hash, n int) {
+	var b [8]byte
+	for i := range b {
+		b[i] = byte(n >> (8 * i))
+	}
+	_, _ = h.Write(b[:])
 }
