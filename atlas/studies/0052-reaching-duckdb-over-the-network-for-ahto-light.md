@@ -146,8 +146,8 @@ Slower for a remote service:
   The latter adds read latency that local NVMe does not have.
 - Two processes to run, version and secure instead of one.
 
-So "faster" holds for start-up, size, cross-compiling and many gateways sharing a lake, and
-may not hold for a single user on one laptop. Ship ahto-light as an option, never the default,
+So "faster" may hold for start-up, size, cross-compiling and many gateways sharing a lake
+(to be measured by #578 chunk 1 and the #701 spike), and may not hold for a single user on one laptop. Ship ahto-light as an option, never the default,
 and let the benchmark decide the wording (the stability rule: bench against main, numbers in
 the PR).
 
