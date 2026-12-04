@@ -1,10 +1,7 @@
 package source
 
 import (
-	"archive/zip"
-	"bytes"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -26,38 +23,20 @@ import (
 // replaces one affected module with a local folder: it is counted, never a finding.
 func TestSecurityRoutes(t *testing.T) {
 	t.Parallel()
-	var zb bytes.Buffer
-	z := zip.NewWriter(&zb)
-	w, _ := z.Create("GO-2026-0001.json")
-	_, _ = w.Write([]byte(`{"id":"GO-2026-0001","aliases":["CVE-2026-0001"],"summary":"Path traversal in fetcher",
+	osv := `{"id":"GO-2026-0001","aliases":["CVE-2026-0001"],"summary":"Path traversal in fetcher",
 "modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
 "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
 "affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},
  "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]},
  {"package":{"ecosystem":"Go","name":"example.com/folder"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}],
 "references":[{"type":"FIX","url":"https://github.com/example/fetch/commit/0123456789abcdef0123456789abcdef01234567"}],
-"database_specific":{"cwe_ids":["CWE-22"]}}`))
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
+"database_specific":{"cwe_ids":["CWE-22"]}}`
 	kev := `{"catalogVersion":"2026.11.24","vulnerabilities":[{"cveID":"CVE-2026-0001","vendorProject":"Example",
 "product":"Fetch","vulnerabilityName":"Fetch traversal","dateAdded":"2026-11-20","shortDescription":"x",
 "requiredAction":"Patch","dueDate":"2026-12-11","knownRansomwareCampaignUse":"Unknown"}]}`
-	bodies := map[string][]byte{"/go.zip": zb.Bytes(), "/kev.json": []byte(kev)}
-	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if b, ok := bodies[r.URL.Path]; ok {
-			_, _ = w.Write(b)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(feeds.Close)
-	saved := advisory.Feeds
-	advisory.Feeds = []advisory.Feed{
-		{Name: "osv:Go", URL: feeds.URL + "/go.zip", Kind: advisory.OSV, Default: true},
-		{Name: "kev", URL: feeds.URL + "/kev.json", Kind: advisory.KEV, Default: true},
-	}
-	t.Cleanup(func() { advisory.Feeds = saved })
+	feedsURL := serveFeeds(t,
+		fakeFeed{"osv:Go", advisory.OSV, osvZip(t, map[string]string{"GO-2026-0001.json": osv})},
+		fakeFeed{"kev", advisory.KEV, []byte(kev)})
 
 	w0 := fixture(t)
 	clean := strings.TrimSpace(gittest.Git(t, w0, "rev-parse", "HEAD")) // before any dependency
@@ -272,7 +251,7 @@ func TestSecurityRoutes(t *testing.T) {
 		t.Fatalf("sources after a sync = %v", &src)
 	}
 	for _, x := range src.GetSources() {
-		if x.GetStatus() != "ok" || x.GetRecords() != 1 || x.GetFetched() == nil || !strings.HasPrefix(x.GetUrl(), feeds.URL) {
+		if x.GetStatus() != "ok" || x.GetRecords() != 1 || x.GetFetched() == nil || !strings.HasPrefix(x.GetUrl(), feedsURL) {
 			t.Fatalf("source = %v", x)
 		}
 	}
