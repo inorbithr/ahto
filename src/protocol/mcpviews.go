@@ -39,7 +39,7 @@ var coreTools = []string{
 	"source_list_history", "source_list_authors", "source_get_blame",
 	"source_get_file", "source_get_file_summary", "source_get_commit",
 	"source_find_files", "source_search",
-	"function_call", "explain_symbol", "explain_change", "impact", "relevant_tests",
+	"function_call", "explain_symbol", "explain_change", "impact", "relevant_tests", "hot_files",
 }
 
 // maxViews bounds the views the gateway keeps. Past it, a view is built for its

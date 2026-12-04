@@ -38,6 +38,8 @@ var directBuiltins = []directBuiltin{
 		[]string{"name", "path", "paths", "diff", "limit"}, nil},
 	{"relevant_tests", `The tests to run for a diff or a set of paths.`,
 		[]string{"name", "path", "paths", "diff", "limit"}, nil},
+	{"hot_files", `The most changed files: over the last N non-merge commits, or since and until.`,
+		[]string{"last", "since", "until", "path", "limit"}, nil},
 }
 
 // directArgDocs says each argument in a few words.
@@ -50,6 +52,9 @@ var directArgDocs = map[string]string{
 	"diff":       `A unified diff.`,
 	"section":    `One section of the answer.`,
 	"limit":      `At most this many rows.`,
+	"last":       `Only the newest N non-merge commits.`,
+	"since":      `From this time on, or after this commit, tag or branch.`,
+	"until":      `Only commits before this time.`,
 }
 
 func isDirectBuiltin(name string) bool {
@@ -91,7 +96,7 @@ func (g *Gateway) directEntries(entries []toolEntry) []toolEntry {
 func (d directBuiltin) schema() map[string]any {
 	prop := func(n string) map[string]any {
 		typ := "string"
-		if n == "limit" {
+		if n == "limit" || n == "last" {
 			typ = "integer"
 		}
 		return map[string]any{"type": typ, "description": directArgDocs[n]}
