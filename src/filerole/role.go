@@ -72,6 +72,39 @@ var (
 // project's own dist/ or deps/ folder.
 func VendorDir(p string) bool { return vendorDir.MatchString(p) }
 
+// Non-product reasons NonProduct returns: code that ships nothing of the project's own.
+const (
+	AsideTests    = "tests"    // test code, test data and fixtures
+	AsideExamples = "examples" // examples, samples and demos
+	AsideTooling  = "tooling"  // a code generator's or helper's own module (a "_gen" or "_asm" folder)
+	AsideVendored = "vendored" // another project's copy
+)
+
+var (
+	examplePath = regexp.MustCompile(`(?i)(^|/)(examples?|samples?|demos?)/`)
+	// toolingDir is a folder whose name starts with an underscore and a letter: the Go
+	// tool skips it, and projects keep generators and assembly generators there.
+	toolingDir = regexp.MustCompile(`(^|/)_[A-Za-z][^/]*/`)
+)
+
+// NonProduct says why the file at p is not the project's product, or "" when it is: a
+// test, a fixture, an example, a code generator's folder or a vendored copy. A finding
+// there is real in the file but not a fault of what the project ships, so it is set aside
+// rather than counted (RFC 0009).
+func NonProduct(p string) string {
+	switch {
+	case VendorDir(p):
+		return AsideVendored
+	case Of(p, "", false) == Test:
+		return AsideTests
+	case examplePath.MatchString(p):
+		return AsideExamples
+	case toolingDir.MatchString(p):
+		return AsideTooling
+	}
+	return ""
+}
+
 // Of is the role of the file at p (a path from the repository root, slash separated)
 // whose go-enry language is language ("" when none) and whose content go-enry called
 // generated. The first rule that holds wins, in the order of Roles.

@@ -496,6 +496,9 @@ message GetPostureResponse {
   // What the repository's .ahto/security.vex.yaml did: findings listed but not graded
   // because a record says they are not affected or accepted, with its evidence.
   VexSummary vex = 18;
+  // How many findings were set aside, not counted in findings or the grade, because they
+  // are in tests, examples or a generator folder. List them with ListFindings aside.
+  int64 aside = 19;
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.
@@ -629,6 +632,9 @@ message ListFindingsRequest {
   // Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
   // sensitive_file); empty means all. The files are scanned only when a code kind is asked.
   repeated string kinds = 12;
+  // List the findings set aside (in tests, examples, generator folders, vendored
+  // copies) instead of the product's.
+  bool aside = 13;
 }
 
 // Finding is one thing wrong in a repository at a commit.
@@ -692,6 +698,9 @@ message Finding {
   // not apply or is accepted. The finding is listed either way; one with a record that
   // has not lapsed is not graded. Not set when there is no record.
   Vex vex = 22;
+  // Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
+  // code generator's folder) or vendored. Empty for a finding in the product.
+  string aside = 23;
 }
 
 // Vex is a justified determination a repository committed about an advisory
@@ -763,6 +772,9 @@ message ListFindingsResponse {
   // a dependency's first manifest), the largest first; "." for a file at the root. A commit
   // finding has no file and is not counted.
   repeated Facet folders = 12;
+  // How many findings were set aside (in tests, examples, generator folders), left out
+  // of total and of every facet, and listed with aside set on the request.
+  int64 aside = 13;
 }
 
 // StreamFindingsRequest is the input of StreamFindings.

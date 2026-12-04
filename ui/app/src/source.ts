@@ -974,6 +974,8 @@ export type FindingQuery = RepoAt & {
   kevOnly?: boolean;
   fixableOnly?: boolean;
   directOnly?: boolean;
+  /** List the findings the server set aside (in tests, examples, generator folders) instead of the product's. */
+  aside?: boolean;
   ecosystem?: string;
   query?: string;
   /** Finding kinds to keep (vulnerable_dependency, secret, …); none keeps every kind. */
@@ -993,6 +995,7 @@ export const findingsAddress = (q: FindingQuery) =>
       kev_only: q.kevOnly ? "true" : undefined,
       fixable_only: q.fixableOnly ? "true" : undefined,
       direct_only: q.directOnly ? "true" : undefined,
+      aside: q.aside ? "true" : undefined,
       ecosystem: q.ecosystem,
       query: q.query?.trim(),
       kinds: q.kinds?.length ? [...q.kinds] : undefined,

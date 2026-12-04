@@ -88,7 +88,6 @@ func TestCodeFindings(t *testing.T) {
 		"secret:generic-secret:config/settings.go:4":   securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:generic-secret:.env:2":                 securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:private-key:certs/server.pem:1":        securityv1.Severity_SEVERITY_CRITICAL,
-		"secret:aws-access-key:auth/auth_test.go:3":    securityv1.Severity_SEVERITY_LOW, // a test file's
 		"dangerous_call:go-exec-variable:cmd/run.go:5": securityv1.Severity_SEVERITY_MEDIUM,
 		"sensitive_file:env-file:.env":                 securityv1.Severity_SEVERITY_HIGH,
 		"sensitive_file:pem-file:certs/server.pem":     securityv1.Severity_SEVERITY_MEDIUM,
@@ -107,7 +106,7 @@ func TestCodeFindings(t *testing.T) {
 	if len(byID) != len(want) || fl.GetTotal() != int64(len(want)) {
 		t.Errorf("findings = %d (total %d), want %d", len(byID), fl.GetTotal(), len(want))
 	}
-	if k := fl.GetKinds(); len(k) != 5 || k[2].GetValue() != "secret" || k[2].GetCount() != 5 ||
+	if k := fl.GetKinds(); len(k) != 5 || k[2].GetValue() != "secret" || k[2].GetCount() != 4 ||
 		k[3].GetValue() != "dangerous_call" || k[3].GetCount() != 1 || k[4].GetValue() != "sensitive_file" || k[4].GetCount() != 2 {
 		t.Errorf("kinds = %v", k)
 	}
@@ -117,9 +116,22 @@ func TestCodeFindings(t *testing.T) {
 		}
 		return s
 	}
-	if got := strings.Join(folders(), ","); got != ".=2,certs=2,config=2,auth=1,cmd=1" {
+	if got := strings.Join(folders(), ","); got != ".=2,certs=2,config=2,cmd=1" {
 		t.Errorf("folders = %s", got)
 	}
+	// A secret in a test file is set aside: not listed, not counted, shown with aside=true.
+	if fl.GetAside() != 1 {
+		t.Errorf("aside = %d, want 1", fl.GetAside())
+	}
+	var as securityv1.ListFindingsResponse
+	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "aside": {"true"}}), &as); err != nil {
+		t.Fatal(err)
+	}
+	if as.GetTotal() != 1 || as.GetFindings()[0].GetId() != "secret:aws-access-key:auth/auth_test.go:3" ||
+		as.GetFindings()[0].GetAside() != "tests" || as.GetAside() != 1 {
+		t.Errorf("aside list = %v", &as)
+	}
+
 	// direct_only leaves out only the dependencies that are not direct.
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "direct_only": {"true"}}), &fl); err != nil {
 		t.Fatal(err)
@@ -132,7 +144,7 @@ func TestCodeFindings(t *testing.T) {
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"sensitive_file"}}), &fl); err != nil {
 		t.Fatal(err)
 	}
-	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 5 || strings.Join(folders(), ",") != ".=1,certs=1" {
+	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 4 || strings.Join(folders(), ",") != ".=1,certs=1" {
 		t.Errorf("sensitive files = %v", &fl)
 	}
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "query": {"settings.go"}, "severity_min": {"SEVERITY_HIGH"}}), &fl); err != nil {
@@ -150,6 +162,9 @@ func TestCodeFindings(t *testing.T) {
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != int64(len(want)) || p.GetAdvisories() != 0 ||
 		len(p.GetByKind()) != 5 || p.GetCode().GetFiles() < 6 || p.GetCode().GetSkipped() < 1 || p.GetCode().GetTruncated() {
 		t.Errorf("posture = %v", &p)
+	}
+	if p.GetAside() != 1 {
+		t.Errorf("posture aside = %d, want 1", p.GetAside())
 	}
 	counted := map[string]string{}
 	for _, c := range p.GetCode().GetCounted() {

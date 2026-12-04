@@ -95,6 +95,10 @@ type Finding struct {
 	// does not apply or is accepted, with its evidence; nil when none. The finding is
 	// listed either way; see Graded.
 	VEX *VEXStatus `json:"vex,omitempty"`
+	// Aside says why the finding is set aside, not counted as an issue: it is in tests,
+	// examples, a code generator's folder or a vendored copy (filerole.NonProduct). It is
+	// listed on request and never graded. Empty for a finding in the product.
+	Aside string `json:"aside,omitempty"`
 }
 
 // advisoryFacts are the advisories of ids, by id, without the withdrawn ones.

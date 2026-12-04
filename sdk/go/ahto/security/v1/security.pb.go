@@ -2152,7 +2152,10 @@ type GetPostureResponse struct {
 	Code *CodeScan `protobuf:"bytes,17,opt,name=code,proto3" json:"code,omitempty"`
 	// What the repository's .ahto/security.vex.yaml did: findings listed but not graded
 	// because a record says they are not affected or accepted, with its evidence.
-	Vex           *VexSummary `protobuf:"bytes,18,opt,name=vex,proto3" json:"vex,omitempty"`
+	Vex *VexSummary `protobuf:"bytes,18,opt,name=vex,proto3" json:"vex,omitempty"`
+	// How many findings were set aside, not counted in findings or the grade, because they
+	// are in tests, examples or a generator folder. List them with ListFindings aside.
+	Aside         int64 `protobuf:"varint,19,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2311,6 +2314,13 @@ func (x *GetPostureResponse) GetVex() *VexSummary {
 		return x.Vex
 	}
 	return nil
+}
+
+func (x *GetPostureResponse) GetAside() int64 {
+	if x != nil {
+		return x.Aside
+	}
+	return 0
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.
@@ -2828,7 +2838,10 @@ type ListFindingsRequest struct {
 	PageToken string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
 	// sensitive_file); empty means all. The files are scanned only when a code kind is asked.
-	Kinds         []string `protobuf:"bytes,12,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	Kinds []string `protobuf:"bytes,12,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// List the findings set aside (in tests, examples, generator folders, vendored
+	// copies) instead of the product's.
+	Aside         bool `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2947,6 +2960,13 @@ func (x *ListFindingsRequest) GetKinds() []string {
 	return nil
 }
 
+func (x *ListFindingsRequest) GetAside() bool {
+	if x != nil {
+		return x.Aside
+	}
+	return false
+}
+
 // Finding is one thing wrong in a repository at a commit.
 type Finding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3008,7 +3028,10 @@ type Finding struct {
 	// The record in the repository's .ahto/security.vex.yaml that says this advisory does
 	// not apply or is accepted. The finding is listed either way; one with a record that
 	// has not lapsed is not graded. Not set when there is no record.
-	Vex           *Vex `protobuf:"bytes,22,opt,name=vex,proto3" json:"vex,omitempty"`
+	Vex *Vex `protobuf:"bytes,22,opt,name=vex,proto3" json:"vex,omitempty"`
+	// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
+	// code generator's folder) or vendored. Empty for a finding in the product.
+	Aside         string `protobuf:"bytes,23,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3195,6 +3218,13 @@ func (x *Finding) GetVex() *Vex {
 		return x.Vex
 	}
 	return nil
+}
+
+func (x *Finding) GetAside() string {
+	if x != nil {
+		return x.Aside
+	}
+	return ""
 }
 
 // Vex is a justified determination a repository committed about an advisory
@@ -3423,7 +3453,10 @@ type ListFindingsResponse struct {
 	// With every filter applied, per top folder of the finding's file (a code finding's path,
 	// a dependency's first manifest), the largest first; "." for a file at the root. A commit
 	// finding has no file and is not counted.
-	Folders       []*Facet `protobuf:"bytes,12,rep,name=folders,proto3" json:"folders,omitempty"`
+	Folders []*Facet `protobuf:"bytes,12,rep,name=folders,proto3" json:"folders,omitempty"`
+	// How many findings were set aside (in tests, examples, generator folders), left out
+	// of total and of every facet, and listed with aside set on the request.
+	Aside         int64 `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3540,6 +3573,13 @@ func (x *ListFindingsResponse) GetFolders() []*Facet {
 		return x.Folders
 	}
 	return nil
+}
+
+func (x *ListFindingsResponse) GetAside() int64 {
+	if x != nil {
+		return x.Aside
+	}
+	return 0
 }
 
 // StreamFindingsRequest is the input of StreamFindings.
@@ -3921,7 +3961,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x10DependencyCounts\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x16\n" +
 	"\x06direct\x18\x02 \x01(\x03R\x06direct\x12:\n" +
-	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\xa4\x06\n" +
+	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\xba\x06\n" +
 	"\x12GetPostureResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12-\n" +
@@ -3944,7 +3984,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\fmanifest_seq\x18\x0f \x01(\x03R\vmanifestSeq\x120\n" +
 	"\aby_kind\x18\x10 \x03(\v2\x17.ahto.security.v1.FacetR\x06byKind\x12.\n" +
 	"\x04code\x18\x11 \x01(\v2\x1a.ahto.security.v1.CodeScanR\x04code\x12.\n" +
-	"\x03vex\x18\x12 \x01(\v2\x1c.ahto.security.v1.VexSummaryR\x03vex\"\xa5\x01\n" +
+	"\x03vex\x18\x12 \x01(\v2\x1c.ahto.security.v1.VexSummaryR\x03vex\x12\x14\n" +
+	"\x05aside\x18\x13 \x01(\x03R\x05aside\"\xa5\x01\n" +
 	"\bCodeScan\x12\x14\n" +
 	"\x05files\x18\x01 \x01(\x03R\x05files\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x03R\askipped\x12\x14\n" +
@@ -3989,7 +4030,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0fnext_page_token\x18\x05 \x01(\tR\rnextPageToken\x127\n" +
 	"\n" +
 	"ecosystems\x18\x06 \x03(\v2\x17.ahto.security.v1.FacetR\n" +
-	"ecosystems\"\x9b\x03\n" +
+	"ecosystems\"\xb1\x03\n" +
 	"\x13ListFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -4005,7 +4046,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	" \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\v \x01(\tR\tpageToken\x12\x14\n" +
-	"\x05kinds\x18\f \x03(\tR\x05kinds\"\x93\x05\n" +
+	"\x05kinds\x18\f \x03(\tR\x05kinds\x12\x14\n" +
+	"\x05aside\x18\r \x01(\bR\x05aside\"\xa9\x05\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x126\n" +
@@ -4029,7 +4071,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x03cwe\x18\x13 \x01(\tR\x03cwe\x12\x14\n" +
 	"\x05title\x18\x14 \x01(\tR\x05title\x12 \n" +
 	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\x12'\n" +
-	"\x03vex\x18\x16 \x01(\v2\x15.ahto.security.v1.VexR\x03vex\"\xbb\x01\n" +
+	"\x03vex\x18\x16 \x01(\v2\x15.ahto.security.v1.VexR\x03vex\x12\x14\n" +
+	"\x05aside\x18\x17 \x01(\tR\x05aside\"\xbb\x01\n" +
 	"\x03Vex\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12$\n" +
 	"\rjustification\x18\x02 \x01(\tR\rjustification\x12\x1a\n" +
@@ -4045,7 +4088,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\baccepted\x18\x03 \x01(\x03R\baccepted\x12\x16\n" +
 	"\x06lapsed\x18\x04 \x01(\x03R\x06lapsed\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1a\n" +
-	"\bwarnings\x18\x06 \x03(\tR\bwarnings\"\xda\x03\n" +
+	"\bwarnings\x18\x06 \x03(\tR\bwarnings\"\xf0\x03\n" +
 	"\x14ListFindingsResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x125\n" +
@@ -4063,7 +4106,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\fmanifest_seq\x18\n" +
 	" \x01(\x03R\vmanifestSeq\x12-\n" +
 	"\x05kinds\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x05kinds\x121\n" +
-	"\afolders\x18\f \x03(\v2\x17.ahto.security.v1.FacetR\afolders\"\xab\x02\n" +
+	"\afolders\x18\f \x03(\v2\x17.ahto.security.v1.FacetR\afolders\x12\x14\n" +
+	"\x05aside\x18\r \x01(\x03R\x05aside\"\xab\x02\n" +
 	"\x15StreamFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
