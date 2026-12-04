@@ -123,7 +123,7 @@ func (q functionSQL) QueryArrow(ctx context.Context, sql string, args ...any) (a
 		done()
 		return nil, err
 	}
-	r, err := q.s.selectArrow(ctx, st.engine, sql, query.MaxSelectRows)
+	r, err := q.s.workers.selectArrow(ctx, st.engine, sql, query.MaxSelectRows)
 	if err != nil {
 		release()
 		done()

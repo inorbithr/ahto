@@ -131,8 +131,9 @@ type Service struct {
 	waiting map[string]*pending
 	parked  map[string]int // statements waiting per peer
 
-	slots   chan struct{} // the queries that run at once (lake.limits.query_running)
-	parkCap int           // statements one peer may leave waiting
+	workers *source.Workers // runs each query in a worker process (isolate.go)
+	slots   chan struct{}   // the queries that run at once (lake.limits.query_running)
+	parkCap int             // statements one peer may leave waiting
 }
 
 // New opens the lake. A lake that is not readable yet is not an error: calls answer
@@ -144,6 +145,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		n = 4 // lake.limits.query_running when no settings were loaded
 	}
 	s.slots = make(chan struct{}, n)
+	s.workers = source.NewWorkers(opts.Lake, nil, log.Logger)
 	s.parkCap = max(1, n-1)
 	for id, v := range map[flightsql.SqlInfo]any{
 		flightsql.SqlInfoFlightSqlServerName:     "ahto query-service",
@@ -238,7 +240,7 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	// The query outlives this call: its context is the statement's own, ended at its
 	// timeout or when the reader is released.
 	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	rr, err := st.engine.SelectArrow(qctx, sql, rows)
+	rr, err := s.workers.SelectArrow(qctx, st.engine, sql, rows)
 	if err != nil {
 		cancel()
 		st.users.Done()
@@ -347,6 +349,7 @@ func (s *Service) DoGetStatement(ctx context.Context, t flightsql.StatementQuery
 
 // Close releases every statement still waiting and the engine.
 func (s *Service) Close() {
+	defer s.workers.Close()
 	s.pmu.Lock()
 	ws := s.waiting
 	s.waiting = map[string]*pending{}

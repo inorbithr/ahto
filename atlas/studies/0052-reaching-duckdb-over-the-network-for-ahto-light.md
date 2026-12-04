@@ -177,6 +177,33 @@ Open questions for the spike: round-trip cost of the `source_search` and `source
 paths against a local service; which crawl and parse code (`src/parse/run.go`) needs DuckDB in
 the client; lake access (shared volume first, object store later).
 
+## Each statement in a worker (2026-12-04, #771)
+
+Asked: the query service ran `engine.SelectArrow` in its own process, with no operating-system
+cap, so one runaway statement could take the service down. Found: `src/source/isolate.go`
+already did this for the gateway (a child of the same binary, `RLIMIT_CPU` and, on Linux,
+`RLIMIT_AS` and an RSS watch, a slot per worker, two spare workers, rows back as an Arrow
+IPC stream). Its pool state lived on `source.Server`, so the service could not use it
+without a second copy.
+
+Decided and built: the pool moved to an exported `source.Workers` (`NewWorkers`,
+`SelectArrow`, `Close`) that `Server` and `queryservice.Service` both hold; `takePlace`
+became a free function used by the worker pool and the workbench. No isolation code was
+added: the service calls the same `selectArrow` as the gateway's Arrow route, so a public
+program that cannot start a worker still refuses client SQL (`errNoWorker`). The service
+program must call `source.RunQueryWorker` first in `main` (it already does) and so must the
+test program of `cli`.
+
+Measured on the Linux server (load average 8 to 13 on 16 cores, `uptime` in the pull
+request), `AHTO_SPIKE=1 go test -tags=duckdb_arrow -run QueryServiceSpike ./cli`, two
+runs each: a one-row statement over Flight SQL went from 15 to 16 ms (main) to 107 to
+110 ms; the 100000-row statement from 81 to 87 ms to 211 to 216 ms. That is the price of the
+process (start, opening the lake, the Arrow stream through a pipe), paid by the gateway too;
+what it buys is shown by `TestQueryServiceIsolation`: a statement past a 2 s timeout answers
+`DEADLINE_EXCEEDED`, one past `query_memory` answers `RESOURCE_EXHAUSTED`, and the next
+statement is answered. A worker that stays warm between statements would remove most of the
+cost and is a follow-up.
+
 ## Result of step one (2026-12-04, #701)
 
 Option C was built as recommended: `ahto query-service` (`src/queryservice`) is a Flight SQL
@@ -193,7 +220,7 @@ lake, 100000 rows of three columns for the large one) are in the pull request of
 transport adds little next to the query on loopback; the open risk named above, the
 chatty `source_*` paths over a real network, is step two and is not measured here.
 
-Not done in step one: the per-query worker process with operating-system caps
+Not done in step one (done in #771, below): the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 

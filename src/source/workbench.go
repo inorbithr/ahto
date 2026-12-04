@@ -507,7 +507,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 		return ctx, cancel, nil
 	}
 	l := s.settings.Limits
-	if err := s.takePlace(ctx, s.queries, l.QueryWait); err != nil {
+	if err := takePlace(ctx, s.queries, l.QueryWait); err != nil {
 		return nil, nil, err
 	}
 	most := cmp.Or(l.QueryTime, lake.DefaultQueryTime)
@@ -520,7 +520,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 
 // takePlace takes one of the places of the channel places (the public-mode query places,
 // or the worker slots), waiting at most wait.
-func (s *Server) takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
+func takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
 	select {
 	case places <- struct{}{}:
 		return nil

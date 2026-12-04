@@ -20,6 +20,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -272,7 +273,7 @@ func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql s
 			return err
 		}
 	}
-	p, err := s.startWorker(ctx, req)
+	p, err := s.workers.startWorker(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -309,9 +310,47 @@ func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql s
 	return p.noAnswer()
 }
 
+// Workers is the pool of query workers of one program: the slots (lake.limits.query_running)
+// and the spare workers started ahead of the next queries. The workbench (Server) and the
+// query service (src/queryservice) each hold one, so a query of either runs under the same
+// caps of time and memory.
+type Workers struct {
+	settings lake.Settings
+	public   *atomic.Bool // public mode of the program (Server.public)
+	logger   zerolog.Logger
+	// places holds one token for each query worker running, in every mode.
+	places chan struct{}
+	// spare holds query workers started ahead of the next queries (takeSpare); spareWake
+	// closes when the fill under way adds one or ends.
+	spareMu      sync.Mutex
+	spare        []*spareWorker
+	spareWake    chan struct{}
+	spareFilling bool
+	spareFailed  bool
+	spareOff     bool
+}
+
+// NewWorkers is the pool for queries run under set. public tells whether the program is a
+// public gateway (nil: it is not).
+func NewWorkers(set lake.Settings, public *atomic.Bool, logger zerolog.Logger) *Workers {
+	if public == nil {
+		public = new(atomic.Bool)
+	}
+	return &Workers{settings: set, public: public, logger: logger, places: make(chan struct{}, workerSlots(set.Limits))}
+}
+
+// SelectArrow is engine.SelectArrow, run in a worker where the program has them (see
+// selectArrow), for the query service. Releasing the reader ends the worker.
+func (s *Workers) SelectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
+	return s.selectArrow(ctx, engine, sql, rows)
+}
+
+// Close ends the spare workers for good.
+func (s *Workers) Close() { s.closeSpare() }
+
 // arrowIsolated runs sql in a worker and answers its rows as Arrow. Releasing the reader
 // kills the worker if it still runs and gives its slot back. An error is a gRPC status.
-func (s *Server) arrowIsolated(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
+func (s *Workers) arrowIsolated(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
 	p, err := s.startWorker(ctx, workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake()})
 	if err != nil {
 		return nil, err
@@ -321,7 +360,7 @@ func (s *Server) arrowIsolated(ctx context.Context, engine *query.Engine, sql st
 		p.close()
 		switch {
 		case ctx.Err() != nil:
-			return nil, s.queryError(ctx, ctx.Err())
+			return nil, queryStatus(ctx, s.public.Load(), ctx.Err())
 		case p.final != nil:
 			return nil, p.final
 		}
@@ -333,7 +372,7 @@ func (s *Server) arrowIsolated(ctx context.Context, engine *query.Engine, sql st
 // selectArrow is engine.SelectArrow, run in a worker where the program has them. The
 // error is a gRPC status from a worker, or the engine's own error in process; queryError
 // makes either one a status.
-func (s *Server) selectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
+func (s *Workers) selectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
 	// Without Arrow nothing runs, so there is nothing to cap: the engine only validates and
 	// answers ErrArrowNotBuilt, as it did before the worker.
 	if !duckdb.ArrowBuilt || !workerOK() {
@@ -393,7 +432,7 @@ func (r *frameReader) Read(b []byte) (int, error) {
 
 // workerProc is one running worker.
 type workerProc struct {
-	s      *Server
+	s      *Workers
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	out    io.ReadCloser
@@ -409,12 +448,12 @@ type workerProc struct {
 // startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
 // and starts a worker for req under the caps of its timeout: the deadline of ctx, or
 // query.MaxSelectTime when it has none. ctx ending kills the worker. close ends it.
-func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerProc, error) {
+func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerProc, error) {
 	l := s.settings.Limits
-	if err := s.takePlace(ctx, s.workers, l.QueryWait); err != nil {
+	if err := takePlace(ctx, s.places, l.QueryWait); err != nil {
 		return nil, err
 	}
-	slot := sync.OnceFunc(func() { <-s.workers })
+	slot := sync.OnceFunc(func() { <-s.places })
 	timeout := query.MaxSelectTime
 	cancel := context.CancelFunc(func() {})
 	if d, ok := ctx.Deadline(); ok {
@@ -533,7 +572,7 @@ const spares = 2
 // takeSpare is a spare worker, or nil when none could be had, and starts the next ones in
 // the background. When none waits but one is starting, it waits for it (until ctx ends):
 // that one started earlier than a fresh one would.
-func (s *Server) takeSpare(ctx context.Context) *spareWorker {
+func (s *Workers) takeSpare(ctx context.Context) *spareWorker {
 	for {
 		s.spareMu.Lock()
 		var w *spareWorker
@@ -568,7 +607,7 @@ func (s *Server) takeSpare(ctx context.Context) *spareWorker {
 
 // fillSpare starts spare workers until spares wait, then closes wake. It stops at the
 // first that does not start, or when the server closed.
-func (s *Server) fillSpare(wake chan struct{}) {
+func (s *Workers) fillSpare(wake chan struct{}) {
 	for {
 		w, err := newSpare()
 		if err != nil {
@@ -601,7 +640,7 @@ func (s *Server) fillSpare(wake chan struct{}) {
 }
 
 // closeSpare ends the spare workers for good (Close).
-func (s *Server) closeSpare() {
+func (s *Workers) closeSpare() {
 	s.spareMu.Lock()
 	s.spareOff = true
 	ws := s.spare

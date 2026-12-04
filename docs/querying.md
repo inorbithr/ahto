@@ -279,9 +279,15 @@ The gRPC health service answers without the token. Errors use the gateway's gRPC
 (a refused statement is `INVALID_ARGUMENT`, a missing table `NOT_FOUND`, a wrong token
 `UNAUTHENTICATED`).
 
-This first step runs the engine inside the service process, with the engine's own limits.
-The gateway also runs each client query in a worker with an operating-system cap on time
-and memory; the service does not yet, so give the container a memory limit and a token.
+Each statement runs in a worker process of the same binary, as the gateway's client SQL
+does (`src/source/isolate.go`): an operating-system cap on CPU time and, on Linux, memory,
+DuckDB's `memory_limit` from `lake.limits.query_memory` shared by the worker slots, and the
+statement's timeout. A statement past a cap ends its own worker alone: the answer is
+`DEADLINE_EXCEEDED` ("ran past its timeout") or `RESOURCE_EXHAUSTED` (the memory cap), and the
+next statement is answered. The workers share `lake.limits.query_wait` for a free slot with
+the gateway's, spare workers wait for the next statements, and a worker costs about
+0.1 s more on a small statement than the service's own process did (see study 0052).
+Still give the container a memory limit and a token.
 
 A statement planned and never fetched is kept for a minute and holds one query slot. One
 client address may leave at most one slot fewer than the service has (3 of 4) parked; the

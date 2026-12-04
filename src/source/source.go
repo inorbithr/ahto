@@ -81,16 +81,8 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
-	// workers holds one token for each query worker running, in every mode (isolate.go).
-	workers chan struct{}
-	// spare holds query workers started ahead of the next queries (isolate.go takeSpare);
-	// spareWake closes when the fill under way adds one or ends.
-	spareMu      sync.Mutex
-	spare        []*spareWorker
-	spareWake    chan struct{}
-	spareFilling bool
-	spareFailed  bool
-	spareOff     bool
+	// workers runs the queries that need caps (isolate.go); it shares public.
+	workers *Workers
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
@@ -194,8 +186,8 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		workers: make(chan struct{}, workerSlots(s.Limits))}
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
 		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
 	}
@@ -274,7 +266,7 @@ func (s *Server) warmDone(st *state) {
 func (s *Server) Close() error {
 	s.sync.Close()
 	s.cancel()
-	s.closeSpare()
+	s.workers.Close()
 	s.warmDone(nil)
 	s.poll.Wait()
 	s.mu.Lock()

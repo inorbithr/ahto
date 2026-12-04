@@ -244,7 +244,7 @@ func TestQueryWorkerBounds(t *testing.T) {
 		defer close(done)
 		f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM range(3000000000)", Timeout: durationpb.New(3 * time.Second)})
 	}()
-	testwait.Eventually(t, "the first query holds the worker slot", func() bool { return len(f.srv.workers) > 0 })
+	testwait.Eventually(t, "the first query holds the worker slot", func() bool { return len(f.srv.workers.places) > 0 })
 	ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 1"})
 	if ans.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "too many queries") {
 		t.Errorf("a second worker while the one slot is taken: %d %s, want 429", ans.StatusCode, body)
@@ -258,7 +258,7 @@ func TestQueryWorkerTimeoutBeforeStart(t *testing.T) {
 	f := isolateFixture(t)
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
-	p, err := f.srv.startWorker(ctx, workerRequest{})
+	p, err := f.srv.workers.startWorker(ctx, workerRequest{})
 	if err == nil {
 		p.close()
 		t.Fatal("startWorker with an expired deadline started a worker")
@@ -269,7 +269,7 @@ func TestQueryWorkerTimeoutBeforeStart(t *testing.T) {
 	if !strings.Contains(err.Error(), "the query could not start its process") {
 		t.Errorf("startWorker past its deadline: %v, lost the message", err)
 	}
-	if len(f.srv.workers) != 0 {
+	if len(f.srv.workers.places) != 0 {
 		t.Errorf("the worker slot was not given back")
 	}
 }
@@ -297,7 +297,7 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 	// Spare workers wait next to the query's own, so the query's worker is the one past them.
 	wait := func(running bool) bool {
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if (len(f.srv.workers) > 0 && len(childPIDs(t)) > spares) == running {
+			if (len(f.srv.workers.places) > 0 && len(childPIDs(t)) > spares) == running {
 				return true
 			}
 		}
@@ -324,10 +324,10 @@ func TestQueryWorkerSpare(t *testing.T) {
 		}
 	}
 	waiting := func() map[int]bool {
-		f.srv.spareMu.Lock()
-		defer f.srv.spareMu.Unlock()
+		f.srv.workers.spareMu.Lock()
+		defer f.srv.workers.spareMu.Unlock()
 		pids := map[int]bool{}
-		for _, w := range f.srv.spare {
+		for _, w := range f.srv.workers.spare {
 			pids[w.cmd.Process.Pid] = true
 		}
 		return pids
