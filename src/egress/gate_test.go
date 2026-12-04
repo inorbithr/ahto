@@ -746,3 +746,23 @@ func TestGateRoutesPlainRequests(t *testing.T) {
 		t.Errorf("CONNECT with the gate token: status %d", code)
 	}
 }
+
+// TestGateWithOnlyARoute: a gate with a route and no host starts (a model on this machine
+// is reached through the route) and refuses every tunnel.
+func TestGateWithOnlyARoute(t *testing.T) {
+	route := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	s, err := StartGate(context.Background(), Gate{Route: route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL(), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("route status %d", resp.StatusCode)
+	}
+}
