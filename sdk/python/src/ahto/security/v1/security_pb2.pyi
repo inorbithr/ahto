@@ -45,6 +45,7 @@ class FeedState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     FEED_STATE_UNSPECIFIED: _ClassVar[FeedState]
     FEED_STATE_NEVER_SYNCED: _ClassVar[FeedState]
     FEED_STATE_SYNCED: _ClassVar[FeedState]
+    FEED_STATE_STALE: _ClassVar[FeedState]
 
 class FindingOrder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -74,6 +75,7 @@ GRADE_F: Grade
 FEED_STATE_UNSPECIFIED: FeedState
 FEED_STATE_NEVER_SYNCED: FeedState
 FEED_STATE_SYNCED: FeedState
+FEED_STATE_STALE: FeedState
 FINDING_ORDER_UNSPECIFIED: FindingOrder
 FINDING_ORDER_EPSS: FindingOrder
 FINDING_ORDER_PUBLISHED: FindingOrder

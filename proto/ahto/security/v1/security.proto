@@ -417,6 +417,9 @@ enum FeedState {
   FEED_STATE_NEVER_SYNCED = 1;
   // At least one feed has synced; no finding means no match in the feeds.
   FEED_STATE_SYNCED = 2;
+  // The latest sync is older than lake.security.feed_max_age (default 7 days). Like
+  // never synced, a repository with no finding is unknown, not clean; findings still grade.
+  FEED_STATE_STALE = 3;
 }
 
 // GetPostureRequest is the input of GetPosture.
