@@ -1381,3 +1381,57 @@ path, a directory, a named repo, a path only) gave identical hashes on main and 
 `source_list_repositories` differs between two runs of the same binary (its size changes), so it
 is not a signal. `go test -race` on `src/query` and `src/source` pass; golangci-lint 0 issues.
 `TestReadBuildsHeadIndex` checks a read before any warm-up builds the index and walks no tree.
+
+### Public rerun on main 7b3757f4 (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `7b3757f4`, which adds the core tool list
+(#660), listening once the heads are loaded (#662) and the head index a read builds itself
+(#652, #654) to the 2026-12-03 rerun above. `ahto bench history run -only lookup -seeds 3
+-parallel 4 -max-usd 3.5`. The runs were recorded over 3 min 53 s; model spend 3.18 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 6.18 (1.65) | 5.71 | 2.21 | 0.0229 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.22 (1.48) | 6.04 | 2.23 | 0.0254 | 6 |
+| ahto alone | 48 | 47/48 | 7.14 (2.46) | 6.46 | 2.60 | 0.0179 | 6 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.9, 2.0 | 7.5, 2.0 | 7.2, 2.0 |
+| definition | 7.9, 2.7 | 5.0, 2.0 | 4.7, 2.0 |
+| dir author | 6.3, 2.2 | 6.7, 2.2 | 6.7, 2.3 |
+| first added | 5.0, 2.0 | 7.2, 3.0 | 6.3, 2.3 |
+| methods | 8.1, 3.8 | 6.7, 2.2 | 6.8, 2.3 |
+| package size | 5.6, 3.0 | 4.9, 2.2 | 5.0, 2.0 |
+| recent hot | 10.0, 3.2 | 6.4, 2.3 | 7.4, 2.7 |
+| requires | 5.4, 2.0 | 5.3, 2.0 | 5.2, 2.0 |
+
+- ahto alone is 22% cheaper a run than files and git (0.0179 against 0.0229 USD; it was
+  13%) and 0.96 s slower in the mean (it was 1.36 s). Its mean moved from 7.21 s to 7.14 s
+  and its median from 6.87 s to 6.46 s. Files and git, whose tools did not change, went from
+  5.85 s to 6.18 s, so part of the narrower gap is the model service's speed on the day.
+- Tool calls a run: 1.21 files and git, 1.23 files, git and ahto, 1.60 ahto alone (1.54 on
+  2026-12-03). ahto alone called `source_run_query` 18 times, `source_get_file` 16,
+  `source_search` 15, `source_list_history` 6, `source_get_file_summary` 6 and
+  `function_call` 5, and now calls `explain_symbol` directly, which the core list names.
+- `package size` is no longer ahto alone's slowest kind: 5.6 s and 3.0 turns, from 9.8 s and
+  3.8 turns. Its slowest are now `recent hot` (10.0 s) and `call sites` (8.9 s).
+- The one miss is ahto alone on `lookup-go-02`, seed 3 ("of the last 20 non-merge commits up
+  to that commit, which file is changed by the most"). Git's answer is a three-way tie at 3
+  commits (`src/cmd/go.mod`, `src/cmd/go.sum`, `src/cmd/vendor/modules.txt`), and the grader
+  accepts each. The model took the last 20 non-merge commits of the head chain before a
+  commit time instead of the ancestry of the asked commit, counted `src/go.mod` at 3 (git
+  counts 2) and picked it from a four-way tie. Seeds 1 and 2 answered `src/cmd/go.mod`. It had
+  no direct way to ask: `commits_of` takes only `'head'`.
+- Refused calls stay at 12, and none is a file read:
+  - 6 `source_list_history` with a path and no repository (files, git and ahto);
+  - 3 `commits_of(repo, '<commit id>')` (ahto alone);
+  - 1 `explain_symbol` and 1 `function_call` `exported_api` with no repository (ahto alone);
+  - 1 query with an ambiguous column after a join (ahto alone).
+
+Follow-ups:
+
+- `commits_of` with a commit id, so "up to that commit" is one query; it would have answered
+  the miss and the 3 refused calls.
+- Resolve the repository from the path for `source_list_history`, `explain_symbol` and
+  `exported_api`, as `source_get_file` does since #644; 8 of the 12 refused calls.
