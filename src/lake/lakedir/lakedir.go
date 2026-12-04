@@ -1,7 +1,8 @@
 // Package lakedir holds the names of a lake's directory that a program needs without
 // opening the lake: where the default lake is, the LAKE marker, the current manifest's
 // pointer and the cache folder. It imports only the standard library and two small
-// internal packages (atomicfile, datadir), so the small `ahto` front binary finds a lake with the same code as package lake (atlas/studies/0008).
+// internal packages that do too (atomicfile, datadir), so the `ahto` start path finds a
+// lake with the same code as package lake (atlas/studies/0008).
 package lakedir
 
 import (

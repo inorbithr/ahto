@@ -181,3 +181,53 @@ func TestSecretRace(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretTextRace(t *testing.T) {
+	root := openRoot(t)
+	const n = 16
+	type res struct {
+		text string
+		made bool
+		err  error
+	}
+	got := make([]res, n)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i].text, got[i].made, got[i].err = SecretText(root, "k", func() string { return fmt.Sprintf("tok%d", i) })
+		}()
+	}
+	wg.Wait()
+	made := 0
+	for i, r := range got {
+		if r.err != nil || r.text == "" || r.text != got[0].text {
+			t.Fatalf("caller %d got %q, %v; want %q", i, r.text, r.err, got[0].text)
+		}
+		if r.made {
+			made++
+		}
+	}
+	if made != 1 {
+		t.Errorf("%d callers report minted, want 1", made)
+	}
+}
+
+func TestSecretTextBlank(t *testing.T) {
+	root := openRoot(t)
+	if err := WriteIn(root, "k", []byte(" \n")); err != nil {
+		t.Fatal(err)
+	}
+	text, made, err := SecretText(root, "k", func() string { return "fresh" })
+	if err != nil || text != "fresh" || !made {
+		t.Fatalf("blank: %q, %v, %v", text, made, err)
+	}
+	if b, _ := root.ReadFile("k"); string(b) != "fresh\n" {
+		t.Errorf("file = %q", b)
+	}
+	text, made, err = SecretText(root, "k", func() string { return "other" })
+	if err != nil || text != "fresh" || made {
+		t.Fatalf("again: %q, %v, %v", text, made, err)
+	}
+}

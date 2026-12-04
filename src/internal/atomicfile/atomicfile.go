@@ -209,12 +209,12 @@ func SecretText(root *os.Root, name string, mint func() string) (text string, ma
 	return t, true, nil
 }
 
-// readOrMake reads name, or writes what make returns there once; made is true when this
+// readOrMake reads name, or writes what mk returns there once; made is true when this
 // call's bytes are the file. The loser of a race on a new file reads the winner's copy.
-func readOrMake(root *os.Root, name string, make func() ([]byte, error)) (b []byte, made bool, err error) {
+func readOrMake(root *os.Root, name string, mk func() ([]byte, error)) (b []byte, made bool, err error) {
 	b, err = root.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		if b, err = make(); err != nil {
+		if b, err = mk(); err != nil {
 			return nil, false, err
 		}
 		made = true

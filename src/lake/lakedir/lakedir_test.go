@@ -64,3 +64,30 @@ func TestReadOrMintToken(t *testing.T) {
 		t.Fatalf("blank file: %q, %v, %v", tok, minted, err)
 	}
 }
+
+// A token file that is a symlink to a file outside its folder is followed, as ReadToken
+// does: the existing token is returned and nothing is rewritten.
+func TestReadOrMintTokenSymlink(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "secrets", "token")
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "write-token")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks: %v", err)
+	}
+	mint := func() string { t.Error("mint called"); return "fresh" }
+	tok, minted, err := ReadOrMintToken(path, mint)
+	if err != nil || tok != "kept" || minted {
+		t.Fatalf("symlink: %q, %v, %v", tok, minted, err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "kept\n" {
+		t.Errorf("target = %q", b)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("link replaced: %v, %v", fi, err)
+	}
+}
