@@ -4501,3 +4501,21 @@ snapshot and replaces the (small) snapshots table in that publish. An unchanged 
 too and `SkipUnchanged` does not skip it; once repaired, an unchanged crawl writes nothing again.
 Limit: a snapshot whose repository never gets crawled again stays NULL, and `head_tree` is NULL for it.
 Built: `TestHeadTreeOfDetachedHead` (src/source), `TestDetachedTargetRepairedOnRecrawl` (src/crawl).
+
+### A hint for a detached snapshot with no target (2026-12-04, issue 801)
+
+Asked: a detached snapshot that is never crawled again keeps a NULL `head_target`, and reads said
+nothing about why.
+Found: the query layer has no warnings channel on `Result` (a SQL macro cannot add one, so `head_tree`
+stays NULL). The places that already carry read-time words are the error of `Repo.head` (a
+`notFound` that names the repository), the `warnings` of the VEX summary (security only), and the
+`warning` of a crawl result. Only the first is on the path that fails for this snapshot: with one
+tip `Head` answers from it, with several it gave up with "was not crawled and the lake has N crawled
+tips". Repo status (`Repository`) has no notice field. No duplicate mechanism was added.
+Decided: `Repo.head` appends one sentence to that error when the snapshot is detached with a NULL
+target: it names the repository and says to crawl it again. The check is one small query on the
+failing path only, so a read that resolves pays nothing. A snapshot with the target set, or any
+non-detached snapshot, gets the old message. The hint reaches the CLI, MCP tools and the web UI
+through the error they already show. A field on `Repository` for status was left out: it would be
+a new proto field and a per-repo query on every list call.
+Built: `TestDetachedNoTargetHint` (src/source) covers NULL (hint) and set (no error).

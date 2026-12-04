@@ -655,7 +655,19 @@ func (r *Repo) head(ctx context.Context, to string) (git.OID, error) {
 	if len(tips) == 1 {
 		return r.Peel(ctx, tips[0], to)
 	}
-	return "", notFound("the default branch %s of %s was not crawled and the lake has %d crawled tips for it; name a crawled ref or commit id", branch, r.Row.DisplayName, len(tips))
+	return "", notFound("the default branch %s of %s was not crawled and the lake has %d crawled tips for it; name a crawled ref or commit id%s", branch, r.Row.DisplayName, len(tips), r.noDetachedTargetHint(ctx))
+}
+
+// noDetachedTargetHint is the sentence added to a failed head when the snapshot's HEAD is
+// detached and its head_target is NULL: a snapshot written before issue 731 is repaired
+// only when the repository is crawled again (issue 758), so until then the head cannot be
+// told from the other tips (issue 801). Empty for any other snapshot.
+func (r *Repo) noDetachedTargetHint(ctx context.Context) string {
+	res, err := r.e.SQL(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = ? AND head_state = 'detached' AND head_target IS NULL", r.Snapshot)
+	if err != nil || len(res.Rows) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; the snapshot's detached HEAD has no recorded commit (it was written before that was kept), so crawl %s again", r.Row.DisplayName)
 }
 
 // DefaultBranch is the ref the remote's HEAD pointed at in the last snapshot, such as
