@@ -194,6 +194,101 @@ Ranked, smallest change first.
 - zstd 19 (7x the write time);
 - dropping comments text.
 
+## explain_symbol's first call
+
+Date: 2026-12-04. Asked: why `explain_symbol` takes 1.1 to 1.4 s the first time a name is
+asked and 40 to 70 ms after, and does recommendation 2 (sort by name) fix it. Status:
+finding and measurement, no code change.
+
+### Where the first call goes
+
+Measured read-only against the gateway on 127.0.0.1:9090 (main f31e78d7), one call at a
+time, through `source_run_query` and `function_call`.
+
+- The warm call is the answer cache (`callBuiltin`, `builtinCache`, key name, repo, commit,
+  args, version): 0.5 ms in the server. The cost is per name, not per repo or commit.
+- Fresh names in a warm repo (golang/go): HandleFunc 1280 ms, ReadAll 1100 ms; two names
+  that do not exist (`interval_at`, `sleep_until`) 917 and 962 ms. A miss costs as much as
+  a hit, so the time is the scans.
+- The parse tables hold every repository and are sorted by (blob_oid, idx) (`sortKeys`,
+  `src/query/parse.go:20`): 21.5 M symbols, 100.1 M calls (129,870 callees, 259,307 blobs).
+  A name lookup cannot use row-group statistics, so each is a full column scan.
+- Parts, each alone: `calls WHERE callee` 690 to 870 ms (981 MB, 295 files), symbols by
+  name 350 to 500 ms, symbol_refs by name 500 to 700 ms, `tree_files WHERE tree_oid` 120 ms.
+  They run in parallel, so the whole is about the calls scan.
+- Narrowing by blob does not prune (a head's blobs are random hashes over every row group):
+  `calls IN (head files)` 570 to 1040 ms against 914 ms plain. All heads together hold
+  32,891 blobs with 3,091,894 call rows (90,301 callees); selecting that set takes 3.6 s.
+- `agenttools.go` (`callSitesSQL`, `refSitesSQL`) cannot be narrowed to reach 150 ms.
+
+### Recommendation 2, measured
+
+Copies of the real files (read-only on the lake) in scratch, rewritten with DuckDB COPY,
+PARQUET_VERSION V2, zstd 9, sorted three ways: symbols by (name, blob_oid, idx), calls by
+(callee, blob_oid, idx), symbol_refs by (name, blob_oid, idx). `bulk.go` still sets neither
+V2 nor a level on main, so recommendation 1 is not applied. "enc" is the same blob order
+re-encoded V2 zstd 9, to separate the encoding from the sort. In-process DuckDB, cold = first
+run in a fresh database, warm = median of 5. The gateway shows the calls scan at 0.9 s and
+standalone DuckDB over the copies at 115 to 340 ms, so read the ratios, not the absolutes.
+
+Size (MB): symbols 566 orig, 581 enc, 408 by name (-28%); calls 981, 912, 1100 (+12%);
+symbol_refs 767, 528, 672 (-12%). Sort time: symbols 4 s, symbol_refs 17 s, calls 29 s.
+
+Name lookups, warm ms, orig to by-name: calls `callee = X` 207 to 332 becomes 24 to 36;
+symbols `name = X` 114 to 267 becomes 10 to 11; symbol_refs `name = X` 31 to 39 becomes 15 to
+16. The enc copies are no faster than orig, so the gain is the sort. Cold is within a few ms
+of warm after the sort.
+
+Per-blob lookups the other tools rely on, warm ms, orig to by-name:
+
+| Lookup | orig | by name | by name + forced blooms |
+|---|---|---|---|
+| symbols, 5 blobs (outline) | 36 | 169 | 128 |
+| symbols, 1 blob | 22 | 115 | 63 |
+| calls, 5 blobs | 32 | 329 | 205 |
+| calls, 1 blob | 22 | 151 | 90 |
+| symbol_refs, 5 blobs | 36 | 118 | 89 |
+| symbol_refs, 1 blob | 32 | 54 | 49 |
+| symbols join one head's tree_files | 351 | 302 | 276 |
+| calls join one head's tree_files | 539 | 908 | 694 |
+| symbol_refs join one head's tree_files | 508 | 446 | 457 |
+
+Blooms: DuckDB writes them only for dictionary-encoded columns, and by default only 56 of
+176 symbols and 672 of 815 calls row groups had one on blob_oid. Raising
+`STRING_DICTIONARY_PAGE_SIZE_LIMIT` and `DICTIONARY_SIZE_LIMIT` gives all of them. It cost size
+(symbols 408 to 512 MB, calls 1.1 to 1.6 GB, symbol_refs 672 MB to 1.1 GB) and recovers only a
+third of the loss: a blob's rows are spread over nearly every row group once the table is
+sorted by name (173 of 176 groups hold the probe blob in their min/max), so a bloom filter
+has little to skip.
+
+### Verdict
+
+Not a free win. The by-name sort makes the explain_symbol lookups 10 to 30 times faster
+(calls 207 to 332 becomes 24 to 36 ms) but makes per-blob lookups 3 to 10 times slower
+(outline, impact by path, a diff's symbols) and the calls join 1.7 times slower. The calls
+table is also 12% larger.
+
+Compromises:
+- Symbols only: the symbols table shrinks 28%, its name lookup is 10 times faster and its
+  head join is no slower, but a file's outline goes from 22 to 115 ms. The dominant cost of
+  explain_symbol is calls (690 to 870 ms of 1.1 to 1.4 s), so this alone leaves the first
+  call near 1 s.
+- Bloom filters on name and callee do not help: the blob sort has no name locality, so the
+  name filters would have to be probed in every group.
+- Bloom filters on blob_oid in by-name tables: measured above, a partial fix at a large size
+  cost.
+
+Recommendation: do not change `sortKeys` in `parse.go` for calls and symbol_refs. Fix the
+first call with an in-memory index of the heads' calls (callee, blob_oid), 3.1 M rows built
+beside `warmHeads` and `buildHeadIndex`, or with `query.SearchIndex` (ADR 0045), falling back
+to today's scan for a non-head commit. Sorting symbols by name stays recommendation 2 for
+size and Q_def, but weigh the outline slowdown first. A second copy of the tables sorted by
+name is the alternative if the per-blob tools must stay as they are, at the cost of the
+lake's size.
+
+Sources: gateway 9090 profile, 2026-12-04, main f31e78d7; copies sorted and timed in scratch
+with a throwaway Go bench, not committed.
+
 ## What formal methods add
 
 Each recommendation adds compaction rewrites, which change the lake's file set while readers and crawls run. ahto already has the tools for checking this:
