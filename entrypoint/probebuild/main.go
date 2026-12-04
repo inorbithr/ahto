@@ -22,7 +22,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "publish" {
 		os.Exit(publish(os.Args[2:]))
 	}
-	os.Exit(toolexec.Run(toolexec.WithParentModule(toolexec.FromEnv()), os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(toolexec.Run(toolexec.FromEnv(), os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func publish(args []string) int {

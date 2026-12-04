@@ -38,7 +38,7 @@ import (
 )
 
 // RewriterVersion changes when the rewriter's output changes, so cached builds are not reused.
-const RewriterVersion = "5"
+const RewriterVersion = "6"
 
 // Config says which packages are rewritten.
 type Config struct {
@@ -77,7 +77,7 @@ func Run(c Config, args []string, stdout, stderr io.Writer) int {
 	case len(rest) == 1 && rest[0] == "-V=full" && (tool == "compile" || tool == "link"):
 		return version(c, args, stdout, stderr)
 	case tool == "compile":
-		if r, ok := rewriteCompile(c, rest); ok {
+		if r, ok := rewriteCompile(withMainModule(c), rest); ok {
 			defer r.cleanup()
 			rest = r.args
 		}
