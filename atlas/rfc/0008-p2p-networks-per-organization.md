@@ -1379,3 +1379,15 @@ timeout was raised.
 RFC 0034 lifts "one network for now": a node may be in several organizations at once, each
 with its own host, key and listen addresses, and says per network what it shares (`share`,
 default nothing).
+
+## Windows test build (2026-12-04, issue #798)
+
+Asked: `go test ./cli` on Windows failed on `TestP2PServeReloadsPeers`. Found: the issue
+names a `sendReload` stub, but no such name exists. The real cause was
+`syscall.Kill(os.Getpid(), syscall.SIGHUP)` in `cli/p2p_test.go`; `syscall.Kill` does not exist
+on Windows, so the test package did not compile there. Decided: follow the package's own
+split (`serve_background_unix.go` with `//go:build unix` and a Windows twin): a `sendHUP`
+helper in `cli/p2p_reload_unix_test.go` (`unix`) and a stub in `cli/p2p_reload_windows_test.go`
+(`!unix`), and the test skips on `runtime.GOOS == "windows"` with a reason, as
+`TestRunUpgrade` does. No other `cli` test uses `syscall.Kill`. Not changed: the server's
+SIGHUP reload, and `.github/workflows/windows.yml` (#786).

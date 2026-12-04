@@ -9,9 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -91,6 +91,9 @@ func TestP2PKeyCommands(t *testing.T) {
 // disables c in beta and the process gets SIGHUP, c is cut off and b stays in acme: the
 // reload reaches every network, each with its own list.
 func TestP2PServeReloadsPeers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the reload is a SIGHUP to this process, which Windows cannot send")
+	}
 	p2pEnv(t)
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys")
@@ -281,7 +284,7 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			}
 
 			writeConfig(t, cfgPath, config(false))
-			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			if err := sendHUP(); err != nil {
 				return err
 			}
 			testwait.Eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
