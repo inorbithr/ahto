@@ -71,3 +71,28 @@ func TestMintedWriteTokenIsNotLogged(t *testing.T) {
 		}
 	}
 }
+
+// persistedWriteToken keeps the token across a restart (the second call reads it and
+// says it minted nothing) in a 0600 file at the default path; with no data dir each call
+// mints a fresh in-memory token and writes nothing.
+func TestPersistedWriteToken(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	first, minted := persistedWriteToken()
+	if first == "" || !minted {
+		t.Fatalf("first = %q, %v", first, minted)
+	}
+	if again, minted := persistedWriteToken(); again != first || minted {
+		t.Fatalf("restart = %q, %v; want %q, false", again, minted, first)
+	}
+	if fi, err := os.Stat(lakedir.DefaultWriteToken()); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("token file: %v, %v", fi, err)
+	}
+
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", "")
+	a, am := persistedWriteToken()
+	b, bm := persistedWriteToken()
+	if lakedir.DefaultWriteToken() != "" || a == "" || a == b || !am || !bm {
+		t.Fatalf("no data dir: %q %v / %q %v", a, am, b, bm)
+	}
+}

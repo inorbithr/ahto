@@ -1,7 +1,8 @@
 // Package lakedir holds the names of a lake's directory that a program needs without
 // opening the lake: where the default lake is, the LAKE marker, the current manifest's
-// pointer and the cache folder. It imports only the standard library, so the small `ahto`
-// front binary finds a lake with the same code as package lake (atlas/studies/0008).
+// pointer and the cache folder. It imports only the standard library and two small
+// internal packages that do too (atomicfile, datadir), so the `ahto` start path finds a
+// lake with the same code as package lake (atlas/studies/0008).
 package lakedir
 
 import (
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
@@ -53,6 +55,26 @@ func ReadToken(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// ReadOrMintToken is the write token in the file at path, or the one mint returns,
+// written there once (0600, its folder 0700). A file that is there, even a symlink to
+// another folder, is read as ReadToken reads it. minted says this call wrote it. Two callers
+// that race on a new file end up with the same token.
+func ReadOrMintToken(path string, mint func() string) (token string, minted bool, err error) {
+	if t := ReadToken(path); t != "" {
+		return t, false, nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", false, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = root.Close() }()
+	return atomicfile.SecretText(root, filepath.Base(path), mint)
 }
 
 // ManifestName is the file name of the manifest with sequence number seq.
