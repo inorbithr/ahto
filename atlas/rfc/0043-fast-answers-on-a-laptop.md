@@ -327,13 +327,14 @@ tens of thousands of them.
     `'head'` walks no repository's head; `commits_of` takes a rev and the history tools find
     the repository from a path; the folder summary gives files and lines per language;
     explain_symbol refuses an unknown section as an invalid argument.
-  - Measured on a laptop, a lake of 10 repositories, first call of each probe after a
-    restart and about 75 s of warm-up, main `7b3757f4` against the branch:
+  - Measured on a laptop, a lake of 10 repositories, main `7b3757f4` against the branch;
+    first call after a restart and about 75 s of warm-up, and warm as the median of five
+    later calls with a different `limit` each:
 
-    | Probe | main | branch |
-    |---|---|---|
-    | explain_symbol, 5 symbols on golang/go and tokio, mean | 4,247 ms | 1,768 ms |
-    | impact, relevant_tests, explain_change, exported_api, impact, similar_code, mean | 993 ms | 636 ms |
+    | Probe | main first | branch first | main warm | branch warm |
+    |---|---|---|---|---|
+    | explain_symbol, 5 symbols on golang/go and tokio, mean | 4,515 ms | 952 ms | 2,877 ms | 888 ms |
+    | impact, relevant_tests, explain_change, exported_api, impact, similar_code, mean | 678 ms | 612 ms | 714 ms | 586 ms |
 
     The same rows for every probe; impact on tokio's `Semaphore.acquire` has the same 104
     rows with tied rows in another order.

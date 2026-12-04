@@ -1455,22 +1455,30 @@ What changed:
   one call.
 - `explain_symbol` refuses an unknown section as an invalid argument.
 
-Tool latency: the first call of each probe after a restart, about 75 s after start, on a
-laptop with a lake of 10 repositories. G is golang/go and T is tokio.
+Tool latency on a laptop with a lake of 10 repositories; G is golang/go and T is tokio.
+"First" is the first call of each probe after a restart and about 75 s of warm-up. "Warm"
+is the median of the next five calls, each with a different `limit`, so that the answer
+cache does not answer them.
 
-| Probe | main `7b3757f4` (ms) | branch (ms) |
-|---|---|---|
-| explain_symbol ParseUint (G) | 3,670 | 2,692 |
-| explain_symbol FormatComplex (G) | 5,739 | 1,489 |
-| explain_symbol Builder.Grow (G) | 3,456 | 2,313 |
-| explain_symbol consume_budget (T) | 2,720 | 1,395 |
-| explain_symbol notify_waiters (T) | 5,652 | 952 |
-| impact (G) | 1,912 | 661 |
-| relevant_tests (G) | 1,069 | 553 |
-| explain_change (G) | 879 | 604 |
-| exported_api (G) | 348 | 332 |
-| impact (T) | 789 | 753 |
-| similar_code (T) | 961 | 914 |
+| Probe | main `7b3757f4` first (ms) | branch first (ms) | main warm (ms) | branch warm (ms) |
+|---|---|---|---|---|
+| explain_symbol ParseUint (G) | 6,152 | 1,012 | 2,702 | 861 |
+| explain_symbol FormatComplex (G) | 3,306 | 809 | 2,892 | 798 |
+| explain_symbol Builder.Grow (G) | 3,797 | 1,118 | 3,114 | 1,024 |
+| explain_symbol consume_budget (T) | 6,560 | 955 | 2,617 | 914 |
+| explain_symbol notify_waiters (T) | 2,761 | 866 | 3,059 | 844 |
+| impact (G) | 558 | 655 | 647 | 638 |
+| relevant_tests (G) | 664 | 558 | 718 | 541 |
+| explain_change (G) | 833 | 565 | 878 | 571 |
+| exported_api (G) | 369 | 290 | 339 | 289 |
+| impact (T) | 692 | 775 | 731 | 695 |
+| similar_code (T) | 954 | 829 | 974 | 784 |
+
+The branch is faster than main on every probe when warm. explain_symbol is about 4.7 times
+faster on its first call and 3.2 times faster warm (means over the five symbols). An earlier
+version of the branch counted CTE names with one regular expression per CTE; it was 12 ms
+slower than main on a warm explain_symbol, so the names are now counted with a plain word
+scan.
 
 Every probe answered the same rows. `impact` on tokio's `Semaphore.acquire` answered the same
 104 rows as a set, but rows that tie on every sort key came in a different order.

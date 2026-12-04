@@ -5,7 +5,7 @@ title: Symbol answers read comments and calls only for their own files
 status: accepted
 date: 2026-12-04
 public: true
-summary: "explain_symbol, impact, explain_change and similar_code scanned the whole lake's comments and calls tables for every answer, because the lake tables are parquet views and a join filter does not reach the scan. They now filter those tables by blob_oid IN (the files of the matched symbols or uses), which DuckDB pushes into the scan, and take the declaration line from an aggregate joined back instead of a correlated subquery. The first explain_symbol after a restart went from about 4.2 s to about 1.8 s with the same rows."
+summary: "explain_symbol, impact, explain_change and similar_code scanned the whole lake's comments and calls tables for every answer, because the lake tables are parquet views and a join filter does not reach the scan. They now filter those tables by blob_oid IN (the files of the matched symbols or uses), which DuckDB pushes into the scan, and take the declaration line from an aggregate joined back instead of a correlated subquery. The first explain_symbol after a restart went from about 4.5 s to about 1.0 s, and a warm one from about 2.9 s to about 0.9 s, with the same rows."
 ---
 
 ## Context
@@ -25,14 +25,17 @@ symbol answer read every row of `comments` and `calls` in the lake:
 A `blob_oid IN (SELECT blob_oid FROM <small CTE>)` in a top-level `WHERE` is pushed into the
 parquet scan, so the scan skips the row groups of other files.
 
-Measured on a laptop, a lake of 10 repositories, first call of each probe after a restart
-and about 75 s of warm-up, main `7b3757f4` against the branch (study 0009, section
-"Symbol answers that read only their own files"):
+Measured on a laptop, a lake of 10 repositories, main `7b3757f4` against the branch
+(study 0009, section "Symbol answers that read only their own files"). "First" is the first
+call of each probe after a restart and about 75 s of warm-up. "Warm" is the median of the
+next five calls, each with a different `limit` so that the answer cache does not answer.
 
-| Probe | main (ms) | branch (ms) |
-|---|---|---|
-| explain_symbol, 5 symbols on golang/go and tokio, mean | 4,247 | 1,768 |
-| impact, relevant_tests, explain_change, exported_api, impact, similar_code, mean | 993 | 636 |
+| Probe | main first (ms) | branch first (ms) | main warm (ms) | branch warm (ms) |
+|---|---|---|---|---|
+| explain_symbol, 5 symbols on golang/go and tokio, mean | 4,515 | 952 | 2,877 | 888 |
+| impact, relevant_tests, explain_change, exported_api, impact, similar_code, mean | 678 | 612 | 714 | 586 |
+
+The branch is faster than main on every one of the eleven probes when warm.
 
 The rows were the same for all five explain_symbol probes and five of the six function
 probes. The sixth (impact on tokio's `Semaphore.acquire`) has the same 104 rows as a set;
@@ -49,7 +52,9 @@ before.
   their call and reference sites first (`cc`, `rc`) and then `symbols` only for those
   files (`us`).
 - similar_code's shared and own calls read `calls` only for the candidates' files.
-- A CTE named more than once in the built query is marked `AS MATERIALIZED`.
+- A CTE named more than once in the built query is marked `AS MATERIALIZED`. The names are
+  counted with a plain word scan of the built query, not a regular expression per CTE: a
+  compiled expression per CTE cost more than the materialization saved on warm calls.
 
 ## Consequences
 

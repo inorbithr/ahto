@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,10 +193,12 @@ func (p *parts) with(sel string) string {
 			b.WriteString(",\n")
 		}
 		b.WriteString(name)
-		uses := 0
-		word := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
-		for _, later := range append(p.ctes[i+1:len(p.ctes):len(p.ctes)], sel) {
-			uses += len(word.FindAllStringIndex(later, 2))
+		uses := wordUses(sel, name, 2)
+		for _, later := range p.ctes[i+1:] {
+			if uses > 1 {
+				break
+			}
+			uses += wordUses(later, name, 2-uses)
 		}
 		if uses > 1 {
 			b.WriteString(" AS MATERIALIZED (")
@@ -210,6 +211,29 @@ func (p *parts) with(sel string) string {
 	b.WriteString("\n")
 	b.WriteString(sel)
 	return b.String()
+}
+
+// wordUses is how many times name occurs in s as a whole word (not inside a longer
+// identifier), counting up to max.
+func wordUses(s, name string, max int) int {
+	n := 0
+	for i := 0; n < max; {
+		j := strings.Index(s[i:], name)
+		if j < 0 {
+			break
+		}
+		j += i
+		end := j + len(name)
+		if (j == 0 || !identByte(s[j-1])) && (end == len(s) || !identByte(s[end])) {
+			n++
+		}
+		i = end
+	}
+	return n
+}
+
+func identByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // files adds the files of the tree at c as f, and h, the changes of the first-parent
