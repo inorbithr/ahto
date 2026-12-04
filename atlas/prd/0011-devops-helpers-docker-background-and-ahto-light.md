@@ -106,6 +106,12 @@ and `validate` pass on all three directories; `terraform plan -refresh=false` wi
 modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
 signature check; CI runs it), a real apply and destroy.
 
+### 2026-12-04: #705 log rotation and #706 --status
+Asked: cap the `serve -b` log (#705) and add `serve --status` (#706). Both change `cli/serve_background.go`, so one PR.
+Found: the log was opened append-only with no limit; `--stop` held the only pid-file lookup inline.
+Decided: at each `-b` start, a log over 10 MiB moves to `serve-<port>.log.1` (one old file, replaced each time); no new dependency, no rotation while the server runs. `--status` shares one helper with `--stop` (`liveServeRecord`), prints PID, address, uptime (the age of the pid file, written at start) and lake, and returns the same "no background server" error (exit 1) when none.
+Built: `rotateServeLog`, `serveStatus`, the `--status` flag, tests in `cli/serve_background_test.go`, docs in `docs/getting-started.md` and `docs/commands.md`.
+
 ### 2026-12-04: #697 Ansible role built
 
 What was built: `deploy/ansible/` with the role `ahto` (user, `/etc/ahto/ahto.yaml`, units and
@@ -140,6 +146,25 @@ and unit as expected. Not proven: the `apt` and `release` binary sources against
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
 
+## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
+
+**Asked.** A CI job for deploy/helm/ahto: `mise run helm:check`, then a kind install with the #698 image, wait ready, query /healthz, `helm test`, upgrade, uninstall.
+
+**Found.**
+- `helm:check` existed as a mise task (#713) but no check in ci/checks.json ran it, so CI did not lint or render the chart.
+- The #698 container image is built by the `image` job of release.yml from the release archives. The v0.1.8 release run has no such job and the ghcr package is not pullable anonymously (checked 2026-12-04), so a CI job cannot count on pulling it.
+- Latest releases read 2026-12-04: kind v0.33.0, kubectl v1.37.3, helm v4.3.2 (already pinned), jdx/mise-action v5.5.0, actions/checkout v7.0.1.
+
+**Decided.**
+- Lint and template run as the `helm:check` entry of ci/checks.json, in the image job (helm is in `[tools]`, so the image carries it). The loop moved from the mise task into `scripts/deploy-check.sh helm`, next to the terraform and ansible modes; the task calls it.
+- The kind smoke is a script mode, `scripts/deploy-check.sh helm-kind` (task `helm:kind`, kind and kubectl pinned on the task). It builds the image from deploy/docker/Dockerfile's `release` target over the latest release's Linux archive, checked against that release's SHA256SUMS, so no registry or secret is needed. It reaches /healthz through the API server's service proxy, so no port-forward is left behind.
+- It runs in its own workflow, `.github/workflows/helm-kind.yml`, only when the chart, the Dockerfile, the script or the workflow change. It is not a required check. It does not run in the image job (no docker there) and never on a Mac.
+
+**Built.** The two script modes, the `helm:kind` task, the `helm:check` check entry, the workflow, README lines.
+
+**Proof (2026-12-04).** `mise run helm:check` passes on the Mac. `helm-kind` ran once on the dev server (docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2): install, /healthz through the Service, `helm test`, upgrade (revision 2), `helm test`, uninstall, claim kept; 2 m 24 s; the cluster, image and download were gone afterwards. It found a doc error: with release name `ahto` the Service and claim are named `ahto`, not `ahto-ahto`; the chart README was fixed.
+
+**Not proven live.** The workflow itself on a GitHub runner (first run is the PR's own). The check entry in the CI image (the image must have been rebuilt since #713 added helm).
 ## Helm README install commands (issue 740, 2026-12-04)
 
 Asked: the README's install block failed as written (a dogfood run on main 003127c4, chart

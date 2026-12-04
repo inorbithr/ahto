@@ -81,7 +81,12 @@ mise run helm:check
 ```
 
 It runs `helm lint` (which also checks `values.schema.json`) and `helm template` with the
-defaults and with every `ci/*-values.yaml`.
+defaults and with every `ci/*-values.yaml`. It is also the `helm:check` entry of `ci/checks.json`.
+
+`mise run helm:kind` (scripts/deploy-check.sh `helm-kind`) installs the chart in a throwaway kind
+cluster with the image built from the latest release, asks `/healthz` through the Service, runs
+`helm test`, upgrades and uninstalls. It needs docker, so CI runs it
+(`.github/workflows/helm-kind.yml`, when this chart changes), not a developer Mac.
 
 ## Add a value
 
