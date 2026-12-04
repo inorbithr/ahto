@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -516,10 +515,10 @@ func checkModels(key string, c Config) []error {
 }
 
 // httpsURL says whether raw is a base URL a route may use: https, or http to a loopback
-// host (egress.UpstreamURL).
+// host (loopback.HTTPSOrLocal).
 func httpsURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && egress.UpstreamURL(u)
+	return err == nil && loopback.HTTPSOrLocal(u)
 }
 
 // isCustom says whether name is a custom agent.
