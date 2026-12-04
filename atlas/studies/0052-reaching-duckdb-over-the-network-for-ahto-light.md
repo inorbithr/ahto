@@ -1,0 +1,190 @@
+---
+kind: study
+number: 52
+title: Reaching DuckDB over the network for ahto-light
+status: done
+date: 2026-12-04
+public: false
+summary: "ahto embeds DuckDB through cgo in nearly every package. This study lists where, compares the real ways to put DuckDB behind a network service (Quack, Flight SQL with GizmoSQL or our own, HTTP and Postgres-wire extensions), says honestly where a remote DuckDB is faster and slower than an in-process one, and recommends an ahto-owned Flight SQL service that reuses the query worker."
+---
+
+## Asked (owner, 2026-12-04)
+
+An "ahto-light" build that does not embed DuckDB and reaches it through a separate service in a
+Docker image we build, as a faster option for advanced users. Part of PRD 0011.
+
+## How ahto uses DuckDB today
+
+Measured by `grep -l duckdb` over non-test `.go` files on main at 84ab5320 (2026-12-04):
+
+| Package | Files | What it does with DuckDB |
+|---|---|---|
+| `src/query` | 12 | `Engine` (`query.go`): an in-memory DuckDB with one view per lake table over the files the manifest names, plus the browse, find, heads, search and analysis SQL. 29 exported `Engine` methods. |
+| `src/adapters/duckdb` | 10 | The one wrapper (`DB`, a `database/sql` pool): `Open`, `OpenStore`, `Appender`, parquet import and export, `Register` (Go functions called from SQL), `ReplacementScan`, `Attach`, extensions. `arrow.go` (tag `duckdb_arrow`) adds `QueryArrow` and `ImportArrow`; `arrow_off.go` returns `ErrArrowNotBuilt` without the tag. |
+| `src/adapters/arrow` | 1 | Pure Go, no tag: the `Querier` and `Importer` interfaces and `WriteIPC`. DuckDB implements both. |
+| `src/source` | 3 | `isolate.go`: every client SQL runs in a child process of the same binary (the query worker) with an OS memory cap, reading the SQL on stdin and returning rows or an Arrow IPC stream on stdout (RFC 0004, study 0038, #289). `source.go`, `workbench.go` call the engine. |
+| `src/runs`, `src/task`, `src/debug` | 3, 2, 2 | Each keeps its own DuckDB file (`runs/runs.duckdb`, the task file, the debug file) through `duckdb.OpenStore`, with migrations. A second process opening one fails with "Conflicting lock". |
+| `src/parse` | 1 | Builds SQL with `duckdb.QuoteText` for parsing. |
+| `cli` | 4 | `query`, `migrate`, `doctor`, `version`. |
+
+Build: `scripts/build.sh` runs `CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath`. The tag
+makes `ahto serve` answer `/arrow/v1/` and `query export --format arrow` work (RFC 0005). Release
+binaries are 151 to 176 MB and DuckDB is a large part of that (#578, chunk 1 measures the split;
+nothing here claims a number). The DuckDB Go module is `duckdb-go/v2 v2.20001.0` (released
+2026-11-23), DuckDB v2.0.1 (2026-11-20).
+
+The lake: plain Parquet files, bare git mirrors and a manifest (`docs/lake.md`). The engine opens
+DuckDB in memory and reads the Parquet files through views. A remote DuckDB therefore needs the
+same files: a shared volume, or the object store (`src/objstore`) through DuckDB's httpfs.
+
+Two facts shape the seam:
+
+1. Client SQL already crosses a process boundary (`source/isolate.go`). The worker protocol is a
+   request on stdin, rows or Arrow IPC on stdout. A network version swaps the pipe for a stream.
+2. Much SQL is not client SQL. The `source_*` and `function_*` tools, the head index
+   (`head_reach`), `HoldersOf`, the macros and the memo tables run in process through
+   `Engine`, and Go code sits between statements (`heads.go` fills tables in steps, with state in
+   Go maps). That logic cannot move behind a plain "run this SQL" call without moving it too.
+
+## The options
+
+All versions and dates read from the primary sources on 2026-12-04.
+
+### A. Quack, DuckDB's own client-server protocol
+
+- Source: github.com/duckdb/duckdb-quack (MIT, last push 2026-12-02); announced 2026-05-12
+  (duckdb.org/2026/05/12/quack-remote-protocol); docs at duckdb.org/docs/2.0/quack/overview.
+- The earlier assumption that DuckDB has no network server is out of date: `CALL quack_serve('quack:localhost', token = ...)`
+  starts one and the DuckDB docs name Quack as the way to write from several processes
+  (duckdb.org/docs/2.0/connect/concurrency).
+- The README calls it a pre-release and experimental. The FAQ says it is beta, "breaking changes
+  are expected" and "the protocol is not yet stable". Quack v3 (DuckDB 2.0) is not wire
+  compatible with v1 (DuckDB 1.5), per the search summary of the docs.
+- Clients are other DuckDB instances. The FAQ says both client and server are DuckDB. The format
+  is `application/duckdb`, DuckDB's internal serialization, with no published spec. A Go client
+  without libduckdb would have to reimplement an unstable private format.
+- Fit: the server side is excellent (official, MIT, concurrent clients, FAQ: a few thousand
+  writes per second on 8 CPUs and 32 GB; scales to "a few terabytes"; no distributed query).
+  The client side defeats the goal: a gateway that speaks Quack through DuckDB still links
+  libduckdb, so it is not light.
+
+### B. GizmoSQL, Flight SQL over DuckDB
+
+- Source: github.com/gizmodata/gizmosql, release v1.42.5 (2026-12-01); image
+  `gizmodata/gizmosql` on Docker Hub; C++.
+- Core is Apache 2.0, enterprise features are proprietary (README). TLS, mTLS, password and
+  JWT auth, init SQL, Linux amd64 and arm64. DuckDB v1.5.6 stable, v1.4.5 LTS, v2.0.1 edge.
+- The README says GizmoSQL "is in maintenance mode" and recommends a successor named
+  Hardcharger, which this study did not evaluate.
+- Clients: JDBC, ODBC, Python ADBC built on the Go ADBC driver (README). The Go side is the
+  Apache Arrow ADBC Flight SQL driver, pure Go.
+- Fit: runs today with no code, but it is a third party in maintenance mode, it would not know
+  ahto's views, macros or lake manifest (we would ship init SQL that rebuilds them), and the
+  split between core and proprietary code is a risk for an image we publish.
+
+### C. An ahto-owned Flight SQL service (recommended)
+
+- A Go service built on `github.com/apache/arrow-go/v18/arrow/flight/flightsql` (arrow-go
+  v18.9.0, 2026-11-16, Apache 2.0, `flightsql` has a server, `server.go`) wrapping the existing
+  `src/query` engine and `src/adapters/duckdb`. The repository already depends on arrow-go
+  (`src/adapters/arrow`, `source/isolate.go`).
+- The client is the same module's Flight SQL client (`flightsql/client.go`) or the ADBC Go
+  driver. Both are pure Go: the light gateway needs no cgo, so it cross-compiles with plain
+  `go build` and ships small.
+- Reuse: `query.Open` and `Engine` (views, macros, `LockDown`, the read-only check),
+  `duckdb.DB.QueryArrow` and `ImportArrow` (needs `duckdb_arrow`), `arrow.WriteIPC`, the worker
+  admission and caps of `source/isolate.go` (memory cap, slots, timeout), `OpenStore` for the
+  three store files.
+- Cost: we own it. Auth, TLS and version handshake are ours (arrow-go has basic auth and
+  middleware hooks, `server_auth.go`).
+
+### D. HTTP extensions (Query.Farm httpserver)
+
+- github.com/Query-farm/httpserver, MIT, last release v0.1.9 (2025-08-12), pushed 2026-12-01.
+  Serves SQL over HTTP with JSON results. JSON is the wrong format for the volumes ahto
+  streams (Arrow IPC exists for that reason), and the extension is community, not core.
+  Rejected.
+
+### E. Postgres wire front
+
+- PostHog duckgres (MIT) says it was discontinued on 2026-10-08. Snowflake-Labs pg_lake
+  (Apache 2.0, v3.7.4, 2026-11-30) and duckdb/pg_duckdb (MIT, v1.2.2, 2026-11-23) put DuckDB
+  inside Postgres, which adds a Postgres to run and a type translation (Arrow to the Postgres
+  wire text or binary rows) on every result. Rejected for the engine path; it could be an extra
+  surface later.
+
+### F. MotherDuck and the Query.Farm airport extension
+
+- MotherDuck is a hosted service with its own protocol (per its own blog on Quack's relation);
+  it fails "a Docker image that we build". Airport is a DuckDB client for Flight servers
+  (github.com/Query-farm/airport, MIT), so it is the opposite direction: DuckDB reading from
+  a Flight server. Neither fits.
+
+## Is it faster? An honest account
+
+Nothing below is measured by ahto. Each line cites a source or says what to measure.
+
+Faster or better for a remote service:
+- No cgo in the client: a plain static Go binary. #578 is already working on size; whether
+  the light binary is "faster" at start-up, and by how much, is for #578 chunk 1 to measure.
+- A shared warm cache: today every `ahto` process rebuilds DuckDB's buffer cache, the
+  `head_reach` memo and the views. One long-lived service serves many gateways from one warm
+  state (the memo lives in `Engine` per process).
+- A bigger machine: the service can sit on the host with the RAM and the lake disk while
+  gateways run on small ones. The demo caps DuckDB at 4 GB of a 10 GB unit
+  (`scripts/demo-server.sh`).
+- Writers: one process owns each store file, so `serve`, the CLI and a timer job stop meeting
+  "Conflicting lock". DuckDB documents one writer process per file and names Quack for more
+  (duckdb.org/docs/2.0/connect/concurrency).
+
+Slower for a remote service:
+- Every statement pays a network round trip and Arrow serialization; in process pays neither.
+  The `source_*` tools and the head index issue many small statements. A chatty path can
+  lose more in round trips than a big machine gains. This is the main risk and the first
+  thing the spike must measure.
+- The lake files must be reachable by the service: a shared volume or the object store.
+  The latter adds read latency that local NVMe does not have.
+- Two processes to run, version and secure instead of one.
+
+So "faster" holds for start-up, size, cross-compiling and many gateways sharing a lake, and
+may not hold for a single user on one laptop. Ship ahto-light as an option, never the default,
+and let the benchmark decide the wording (the stability rule: bench against main, numbers in
+the PR).
+
+## Recommendation
+
+Option C, with the service built from this repository, in two steps:
+
+1. Step one, client SQL only. Add the service (`ahto query-service`, a subcommand of the full
+   binary, so it reuses every line of `src/query`) and make the isolate worker pluggable: the
+   in-process pipe today, a Flight SQL stream tomorrow. This is the seam that already exists
+   (`source.RunQuery`, `StreamQuery`, the Arrow query route). The light gateway can then answer
+   `ahto query` and `/arrow/v1/`.
+2. Step two, the engine. Extract an interface from `query.Engine` (its 29 exported methods;
+   `SQL`, `Each`, `Explain`, `Export` first) that `src/source` depends on, with the current
+   `Engine` as one implementation and a remote one that calls typed Flight actions. The
+   logic that sits between statements (heads, memo) stays inside the service. The three
+   stores (`task`, `runs`, `debug`) go behind the same service through `database/sql` over ADBC.
+
+Build tag: a new tag `ahto_light` (no cgo) selects the remote implementations and leaves out
+`src/adapters/duckdb`; `go list -deps` must show no duckdb-go in the light binary (acceptance).
+
+Watch Quack: when its protocol is declared stable and a non-DuckDB client or a published
+format appears, it could replace the Flight transport behind the same interface. Reconsider
+GizmoSQL only if it leaves maintenance mode.
+
+Open questions for the spike: round-trip cost of the `source_search` and `source_get_file`
+paths against a local service; which crawl and parse code (`src/parse/run.go`) needs DuckDB in
+the client; lake access (shared volume first, object store later).
+
+## Sources
+
+- duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
+- duckdb.org/2026/05/12/quack-remote-protocol, duckdb.org/docs/2.0/quack/overview, duckdb.org/quack/faq,
+  duckdb.org/docs/2.0/connect/concurrency, github.com/duckdb/duckdb-quack (read 2026-12-04).
+- github.com/gizmodata/gizmosql README and v1.42.5 (2026-12-01).
+- github.com/apache/arrow-go v18.9.0 (2026-11-16), `arrow/flight/flightsql`.
+- github.com/Query-farm/httpserver v0.1.9 (2025-08-12); Query-farm/airport; PostHog/duckgres README
+  (discontinued 2026-10-08); Snowflake-Labs/pg_lake v3.7.4; duckdb/pg_duckdb v1.2.2.
+- In this repository: `src/query/query.go`, `src/source/isolate.go`, `src/adapters/duckdb/`,
+  `src/adapters/arrow/arrow.go`, `scripts/build.sh`, #578, #289.
