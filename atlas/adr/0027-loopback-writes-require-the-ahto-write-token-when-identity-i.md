@@ -42,3 +42,7 @@ persisted `0600` under the data dir) and clients send it via the `Ahto-Write` he
 
 - 2026-12-01: opened with `iohr atlas new`.
 - 2026-12-01: accepted; gate built and tested in the same PR (writegate_test.go).
+- 2026-12-04: the token file is read or minted by `lakedir.ReadOrMintToken`, which stores it
+  through `atomicfile.SecretText` (the text variant of `atomicfile.Secret`): same path, text
+  and newline, mode 0600 in a 0700 folder, and two racing first starts end up with one token.
+  Readers that only read (`lakedir.ReadToken`, the bench) are unchanged.
