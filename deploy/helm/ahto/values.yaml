@@ -1,0 +1,137 @@
+# Values for the ahto chart. Every key is documented here and typed in values.schema.json,
+# so a typo in a key fails `helm lint` instead of being ignored. To add a value, see README.md.
+
+# The image is built by deploy/docker/Dockerfile (ghcr.io/inorbithr/ahto). An empty tag
+# means the chart's appVersion. Pin a version tag (or a digest) in production.
+image:
+  repository: ghcr.io/inorbithr/ahto
+  tag: ""
+  # Set a digest (sha256:...) to pin it; it wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# ahto keeps its lake in a DuckDB file under /data, and DuckDB allows one writer per file.
+# So: one replica, and a Recreate strategy (the old pod stops before the new one starts),
+# never RollingUpdate, which would run two pods on the same file. Do not raise replicaCount.
+replicaCount: 1
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  # ahto does not call the Kubernetes API, so no token is mounted.
+  automountServiceAccountToken: false
+
+# The container arguments after the `ahto` entrypoint. The chart adds --config before them.
+args:
+  - serve
+  - --listen
+  - 0.0.0.0:8080
+
+# The ahto.yaml, rendered to a ConfigMap and mounted at /etc/ahto/ahto.yaml. Any key of
+# the ahto config is valid here. The image sets protocol.allow_remote=true by environment
+# (the gateway listens on the pod network). The gateway has no sign-in: keep the Service
+# ClusterIP and put an authenticating proxy in front of any ingress.
+config:
+  log:
+    format: json
+  lake:
+    dir: /data/lake
+
+# Extra environment for the container: a list of Kubernetes EnvVar objects. Config can also
+# come from AHTO_* variables (AHTO_LOG_LEVEL ...).
+extraEnv: []
+# - name: AHTO_LOG_LEVEL
+#   value: debug
+extraEnvFrom: []
+# - secretRef:
+#     name: ahto-secrets
+
+# The data dir (/data): the lake, settings and keys. Turn it off only for a throwaway
+# install; the data is then an emptyDir and goes with the pod.
+persistence:
+  enabled: true
+  # Use a claim you made yourself; the chart then makes none.
+  existingClaim: ""
+  # "" is the cluster's default class; "-" turns dynamic provisioning off.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 20Gi
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# Off by default. The gateway has no sign-in, so the host must sit behind your own
+# authenticating proxy before it is reachable from outside.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: ahto.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  # - secretName: ahto-tls
+  #   hosts:
+  #     - ahto.example.com
+
+# The lake and parsing are memory heavy; tune from your crawl size. The demo server
+# gives DuckDB 4GB of a 10G unit (scripts/demo-server.sh).
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    memory: 8Gi
+
+# /healthz answers when the process is up, /readyz when every backend is ready
+# (src/protocol/http.go). The first start loads the heads, so the startup probe is generous.
+probes:
+  startup:
+    failureThreshold: 30
+    periodSeconds: 5
+  liveness:
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Non-root with a fixed uid (the image's ahto user, 10001), a read-only root filesystem
+# (writes go to /data and an emptyDir /tmp), no capabilities, the runtime seccomp profile.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+# Extra volumes and mounts, for a CA bundle or a private-repo credential file.
+extraVolumes: []
+extraVolumeMounts: []
