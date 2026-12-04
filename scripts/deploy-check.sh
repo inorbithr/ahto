@@ -6,11 +6,14 @@
 # deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
 # scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
 # throwaway systemd container and checks /healthz through Caddy and a second run that changes
-# nothing (needs docker and network; not in CI). `scripts/deploy-check.sh helm` lints the
+# nothing (needs docker and network; run by
+# .github/workflows/ansible-converge.yml). `scripts/deploy-check.sh helm` lints the
 # chart in deploy/helm/ahto and renders it with its defaults and every ci/*-values.yaml (no
 # cluster). `scripts/deploy-check.sh helm-kind` installs the chart in a throwaway kind cluster
 # with the image built from the latest release, queries /healthz, runs `helm test`, upgrades and
-# uninstalls (needs docker and network; run by .github/workflows/helm-kind.yml, never on a
+# uninstalls (AHTO_IMAGE=<local image> uses that image instead of the release's; AHTO_QUERY_SMOKE=1
+# also enables queryService, queries it with a Flight SQL client and needs go, see query_check;
+# needs docker and network; run by .github/workflows/helm-kind.yml, never on a
 # developer Mac). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
@@ -168,19 +171,26 @@ helm_kind() {
   done
   local cluster=ahto-helm-smoke ns=ahto-smoke rel=ahto img=ahto-helm-smoke:local tmp arch tag
   tmp=$(mktemp -d)
+  # AHTO_IMAGE is an image made from this tree (mise run docker:build), for a chart change that
+  # needs code newer than the latest release (the query service). It is loaded, never removed.
+  local own_img=${AHTO_IMAGE:-}
+  [ -z "$own_img" ] || img=$own_img
+  pf=
   # shellcheck disable=SC2064
-  trap "kind delete cluster --name $cluster >/dev/null 2>&1 || true; docker rmi -f $img >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
+  trap "[ -z \"\${pf:-}\" ] || { kill \$pf; wait \$pf; } 2>/dev/null; kind delete cluster --name $cluster >/dev/null 2>&1 || true; [ -n '$own_img' ] || docker rmi -f $img >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
   case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no release archive for $(uname -m)" >&2; exit 1 ;; esac
-  tag=${AHTO_RELEASE:-$(curl -fsSL https://api.github.com/repos/inorbithr/ahto/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}
-  [ -n "$tag" ] || { echo "no release tag" >&2; exit 1; }
-  echo "== image from release $tag ($arch)"
-  mkdir -p "$tmp/ctx/dist"
-  local base=https://github.com/inorbithr/ahto/releases/download/$tag
-  curl -fsSL -o "$tmp/ctx/dist/ahto-linux-$arch.tar.gz" "$base/ahto-linux-$arch.tar.gz"
-  curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
-  (cd "$tmp/ctx/dist" && grep " ahto-linux-$arch.tar.gz\$" "$tmp/SHA256SUMS" | sha256sum -c -)
-  cp deploy/docker/Dockerfile "$tmp/ctx/Dockerfile"
-  docker build --target release --build-arg "TARGETARCH=$arch" --build-arg "AHTO_VERSION=$tag" -t "$img" "$tmp/ctx" >/dev/null
+  if [ -z "$own_img" ]; then
+    tag=${AHTO_RELEASE:-$(curl -fsSL https://api.github.com/repos/inorbithr/ahto/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}
+    [ -n "$tag" ] || { echo "no release tag" >&2; exit 1; }
+    echo "== image from release $tag ($arch)"
+    mkdir -p "$tmp/ctx/dist"
+    local base=https://github.com/inorbithr/ahto/releases/download/$tag
+    curl -fsSL -o "$tmp/ctx/dist/ahto-linux-$arch.tar.gz" "$base/ahto-linux-$arch.tar.gz"
+    curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+    (cd "$tmp/ctx/dist" && grep " ahto-linux-$arch.tar.gz\$" "$tmp/SHA256SUMS" | sha256sum -c -)
+    cp deploy/docker/Dockerfile "$tmp/ctx/Dockerfile"
+    docker build --target release --build-arg "TARGETARCH=$arch" --build-arg "AHTO_VERSION=$tag" -t "$img" "$tmp/ctx" >/dev/null
+  fi
   echo "== kind cluster"
   kind create cluster --name "$cluster" --wait 180s
   kind load docker-image "$img" --name "$cluster"
@@ -207,6 +217,29 @@ helm_kind() {
     echo "$restarts restarts"
     [ "$restarts" = 0 ] || { echo "the pod restarted during the crawl" >&2; fail; }
   }
+  # The query service (queryService.enabled): a second Deployment that reads the gateway's
+  # data claim read-only (same node, as kind has one), a bearer token from a Secret. After the
+  # crawl the lake holds commits; a Flight SQL client (TestQueryServiceRemote in
+  # cli/queryservice_test.go, the same helpers as the unit tests) counts them through a
+  # port-forward to the Service and checks that a call without the token is refused. Needs an
+  # image with `ahto query-service` (AHTO_IMAGE; a release before v0.1.9 has none) and go.
+  query_check() {
+    echo "== query service (Flight SQL through the Service)"
+    command -v go >/dev/null || { echo "go is not installed (the Flight SQL client is a Go test)" >&2; exit 1; }
+    local token qsvc port=18815
+    token=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    kubectl -n "$ns" create secret generic ahto-query-token --from-literal=token="$token" || fail
+    helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set queryService.enabled=true \
+      --set queryService.tokenSecret.name=ahto-query-token --wait --timeout 5m || fail
+    qsvc=$(kubectl -n "$ns" get svc -l app.kubernetes.io/component=query-service -o jsonpath='{.items[0].metadata.name}')
+    kubectl -n "$ns" port-forward "svc/$qsvc" "$port:8815" >/dev/null 2>&1 &
+    pf=$!
+    for _ in $(seq 1 30); do (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done
+    AHTO_QUERY_ADDR=127.0.0.1:$port AHTO_QUERY_TOKEN=$token \
+      go test -tags=duckdb_arrow -count=1 -v -run '^TestQueryServiceRemote$' ./cli || fail
+    kill "$pf"; wait "$pf" 2>/dev/null || true; pf=
+    echo "the query service answered through the Service"
+  }
   echo "== install"
   helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail
   local svc
@@ -219,6 +252,7 @@ helm_kind() {
   healthz
   helm test "$rel" -n "$ns" --timeout 2m || fail
   crawl_check
+  [ -z "${AHTO_QUERY_SMOKE:-}" ] || query_check
   echo "== upgrade"
   helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set podAnnotations.smoke=upgraded --wait --timeout 5m || fail
   healthz

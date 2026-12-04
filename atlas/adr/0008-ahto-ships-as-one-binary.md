@@ -664,6 +664,23 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
 
+## Follow-up: actionlint runs in CI (#792, 2026-12-04)
+
+- **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
+  `replace()` to `release.yml`, GitHub Actions has no such function, and every check stayed green;
+  actionlint run by hand caught it. A grep of `.github/`, `mise.toml` and `scripts/` found no
+  actionlint step (and no earlier pin).
+- **Decided.** A pinned actionlint run over `.github/workflows/*.yml` as the mise task `actionlint`
+  (`scripts/actionlint.sh`), listed in `ci/checks.json` like `deploy:ansible`: the tool is pinned per
+  task (actionlint 1.7.12, latest release, 2026-03-30) and the entry sets `MISE_DISABLE_TOOLS=`. It
+  needs no `.github/` change, because CI runs every entry of `ci/checks.json`. Only the `$/`
+  reusable call of `windows.yml` (the finding in the note of 2026-12-03, #641) is suppressed, by a
+  message pattern that names that path; the comment in the script says why. Any other finding
+  fails. shellcheck and pyflakes are off so the verdict does not depend on the machine.
+- **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
+  step of `release.yml`: `undefined function "replace"`, exit 1.
+- **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
+
 ## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
 - **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
   provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
@@ -690,3 +707,17 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
   built here.
 - **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
+
+### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
+
+- **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it
+  compiles every `./cli` test file.
+- **Found.** `windows.yml` triggered only on `cli/serve_background*` among the `cli/` files. #798
+  added a `./cli` test that used `syscall.Kill`, which does not build on Windows, and no PR
+  check caught it; #799 fixed it without a Windows run to prove it. The serve `--background`
+  step already runs `go test ... ./cli`, which builds the whole `./cli` test binary, so every
+  `./cli` test file is compiled there.
+- **Decided.** Widen the path filter to `cli/**`; no new step, because the existing `go test`
+  step already compiles all of `./cli` on Windows.
+- **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
+  Windows job (up to 45 minutes) on each PR that touches `cli/`.
