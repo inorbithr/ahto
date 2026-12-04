@@ -1,0 +1,44 @@
+package loopback
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+)
+
+// Serve opens a listener on addr, which must be a loopback address, and serves h on it
+// until ctx ends. It answers the address it listens on. flag names the setting in its
+// errors. A request whose Host is not this machine is refused before h sees it, so a
+// web page cannot reach the listener through a DNS name that points here (DNS
+// rebinding). There is no write timeout: the listeners stream.
+func Serve(ctx context.Context, flag, addr string, h http.Handler) (string, error) {
+	if !Addr(addr) {
+		return "", fmt.Errorf("--%s %s is not a loopback address: it has no sign-in; reach a remote one through an SSH tunnel", flag, addr)
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return "", fmt.Errorf("--%s: %w", flag, err)
+	}
+	srv := &http.Server{Handler: hosts{h}, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
+	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	return ln.Addr().String(), nil
+}
+
+// hosts refuses a request whose Host is not this machine.
+type hosts struct{ h http.Handler }
+
+func (s hosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !Addr(r.Host) {
+		http.Error(w, "this listener takes loopback hosts only", http.StatusForbidden)
+		return
+	}
+	s.h.ServeHTTP(w, r)
+}
