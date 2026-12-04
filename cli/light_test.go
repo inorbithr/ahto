@@ -101,7 +101,7 @@ func TestLightOverQueryService(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- protocol.ServeListener(ctx, g, lis) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); _ = <-done }()
 	base := "http://" + lis.Addr().String()
 
 	sess := testmcp.Session(t, base+"/mcp", nil)
