@@ -58,9 +58,13 @@ func ReadToken(path string) string {
 }
 
 // ReadOrMintToken is the write token in the file at path, or the one mint returns,
-// written there once (0600, its folder 0700). minted says this call wrote it. Two callers
+// written there once (0600, its folder 0700). A file that is there, even a symlink to
+// another folder, is read as ReadToken reads it. minted says this call wrote it. Two callers
 // that race on a new file end up with the same token.
 func ReadOrMintToken(path string, mint func() string) (token string, minted bool, err error) {
+	if t := ReadToken(path); t != "" {
+		return t, false, nil
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", false, err
