@@ -505,3 +505,13 @@ with identical lists.
   (discontinued 2026-10-08); Snowflake-Labs/pg_lake v3.7.4; duckdb/pg_duckdb v1.2.2.
 - In this repository: `src/query/query.go`, `src/source/isolate.go`, `src/adapters/duckdb/`,
   `src/adapters/arrow/arrow.go`, `scripts/build.sh`, #578, #289.
+
+## Audit of #702 and #831 on main (2026-12-05)
+
+Found (main 7bb7b9d1): both issues are met in code. The facts are in
+`atlas/prd/0011-devops-helpers-docker-background-and-ahto-light.md` (item 7 row, the #831 log
+entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
+
+Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
+as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
+closed.
