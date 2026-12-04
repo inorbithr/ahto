@@ -119,8 +119,13 @@ path or host. The design is
 The `--otlp-listen` receiver is on loopback only and is never started in public mode or with
 `protocol.allow_remote`. The [remote intake](#sending-telemetry-from-another-host-or-pod) is the
 other listener: it is off by default, always needs a token of at least 16 bytes, takes writes
-only, and does start with `protocol.allow_remote` (the debug service stays closed there). It is
-never started in public mode.
+only, and does start with `protocol.allow_remote`. It is never started in public mode.
+
+Reading the debugger from another machine needs sign-in. With `protocol.allow_remote` and
+identity off the debug service is closed and every read is refused. With identity on, the
+debug service opens: reads follow the gateway's roles (an admin reads everything, a member
+the read-only calls, nobody else anything), and approving a probe needs a signed-in person.
+In public mode the debugger stays closed. On a loopback gateway nothing changes: no sign-in.
 
 ## Sending from your program
 
