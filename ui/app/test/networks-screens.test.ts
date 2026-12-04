@@ -204,3 +204,38 @@ test("off screen: a gateway that refuses networks gets the explainer, the two li
   assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "remote" }))), /takes clients from other machines/);
   assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "refused" }))), /refuses the networks service/);
 });
+
+test("the page: Loading before GetInfo, the explainer and no ListNetworks call on a refusing gateway, the list on one that serves", async () => {
+  const { NotificationsContext } = (await vite.ssrLoadModule("/src/notifications.tsx")) as typeof import("../src/notifications.tsx");
+  const gw = (denied: string[], pub: boolean) => ({
+    needs: [],
+    count: () => 0,
+    gateway: { data: { info: { public: pub, allow_remote: false, denied_rpcs: denied } } as never, error: null, loading: false, reload: () => {} },
+  });
+  const page = (value: object) => createElement(NotificationsContext.Provider, { value: value as never }, createElement(ui.NetworksPage, { rest: "" }));
+  const real = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    // No provider: the context's default has no GetInfo yet.
+    const loading = text(html(createElement(ui.NetworksPage, { rest: "" })));
+    assert.match(loading, /Loading/);
+    assert.doesNotMatch(loading, /Run it on your machine|Create a network/);
+    const refused = text(html(page(gw(["ahto.p2p.v1.P2PService.ListNetworks"], true))));
+    assert.match(refused, /Run it on your machine/);
+    assert.match(refused, /Off on this public gateway/);
+    assert.doesNotMatch(refused, /Loading|Create a network|Join with an invite/);
+    // The detail address is gated the same way.
+    const detail = text(html(createElement(NotificationsContext.Provider, { value: gw(["ahto.p2p.v1.P2PService.ListNetworks"], true) as never }, createElement(ui.NetworksPage, { rest: "acme" }))));
+    assert.match(detail, /Run it on your machine/);
+    const served = text(html(page(gw([], false))));
+    assert.doesNotMatch(served, /Run it on your machine/);
+    assert.match(served, /Networks/);
+    assert.deepEqual(calls.filter((u) => /networks/i.test(u)), [], "a server render starts no request; the refusing page also mounts no list that could");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
