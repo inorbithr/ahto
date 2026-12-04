@@ -279,6 +279,10 @@ run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3
 description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
 run = "scripts/sandbox-image.sh"
 
+[tasks."sandbox:live"]
+description = "Run the live Firecracker tests (TestLive, TestLiveHost, TestDispatchLive) as root on a Linux host with KVM, after sandbox:image; the test binaries are built as you, so sudo needs no Go"
+run = "scripts/sandbox-live.sh"
+
 # ---- formal specs (RFC 0036) ----
 
 # Opt-in: no gate runs it. It needs Java 11 or newer and caches one pinned tla2tools.jar.
@@ -400,8 +404,16 @@ run = "buf generate"
 
 # ---- gates ----
 
+# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, the
+# same cap as `ahto check run`) instead of mise's 8: mise has no per-task or conditional jobs
+# setting, so a wrapper passes -j. In CI nothing changes: mise's own jobs setting applies.
+# MISE_JOBS or `mise run check:all -j N` still picks a number.
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, merge markers, secrets"
+run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:all; else exec mise run -j "$(go run ./entrypoint/check jobs)" check:all; fi'
+
+[tasks."check:all"]
+description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
 depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
 
 [tasks.ci]

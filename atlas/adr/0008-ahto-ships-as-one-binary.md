@@ -663,3 +663,30 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   so the Docker section sits in a private block (the public site does not show it).
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
+
+## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
+- **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
+  provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
+- **Found (`gh run list` and `--log-failed`, 2026-12-04).** `release.yml` runs on tags only (and
+  by hand); main never starts it. Three tag runs failed, each for its own cause, all fixed on main
+  except the last:
+  - v0.1.6, run 47311960815: the darwin/amd64 install check, "code object is not signed at all"
+    (fixed by #671, ad-hoc signing).
+  - v0.1.7, run 47316309307: the `bundle` and `apt` jobs, `gate.sh: invalid variable name` from
+    a folded YAML line (fixed by #680); the tap job failed as below.
+  - v0.1.8, run 47347561186: the `apt` job, "apt-ftparchive is missing on this runner" (fixed by
+    #695, installs apt-utils); the tap job failed as below.
+  - v0.1.7 and v0.1.8, `homebrew tap`: `gh: Resource not accessible by personal access token
+    (HTTP 403)` at the first call of `scripts/tap.sh`. The token `AHTO_TAP_TOKEN` is set but does
+    not carry Contents and Pull requests write on the tap repository. Not a code fault; the owner
+    re-issues the token. Still open.
+  - The `image` job (#709) merged after the v0.1.8 tag, so it has not run on any tag yet: the
+    missing ghcr image is that, not a failure. The `publish` job succeeded for v0.1.7 and v0.1.8.
+- **Decided.** `image` gets `environment: release` (no secret of it is used; the gate is for a
+  protection rule or tag rule the owner adds later; the environment has none today). The
+  tarballs are checked with the existing `scripts/verify-release.sh` before the build. The Linux
+  build artifacts are named `ahto-linux-<arch>`, so `image` downloads `ahto-linux-*` only.
+  Provenance is attested once, by `attest-build-provenance`, so BuildKit's `provenance` is off;
+  the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
+  built here.
+- **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.

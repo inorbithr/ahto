@@ -79,6 +79,9 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 			if os.Geteuid() != 0 {
 				return errors.New("the sandbox host needs root: run it with sudo")
 			}
+			if err := checkHostBinary(u.Username); err != nil {
+				return err
+			}
 			bin := func(name string) firecracker.Binary {
 				return firecracker.Binary{Path: cmd.String(name), SHA256: cmd.String(name + "-sha256")}
 			}
@@ -101,6 +104,21 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 			return h.Serve(log.Logger.WithContext(ctx))
 		},
 	}
+}
+
+// checkHostBinary refuses to run the host from an executable that user, or anyone but
+// root, can change: the host keeps root for its whole life, so a file the user can rewrite
+// would give the user root. It is the rule the host applies to the jailer and the kernel.
+func checkHostBinary(user string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if _, err := firecracker.TrustedPath(exe, false); err != nil {
+		return fmt.Errorf("the sandbox host runs as root from %s, which %s can change (%w); install a root-owned copy "+
+			"and run that one: sudo install -m 0755 -o root -g root %s /usr/local/bin/ahto", exe, user, err, exe)
+	}
+	return nil
 }
 
 // sandboxStopCommand returns "sandbox stop".

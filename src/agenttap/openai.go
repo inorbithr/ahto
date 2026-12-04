@@ -206,7 +206,7 @@ func (t *Turn) parts(v []byte, message bool) {
 
 // chatEvent reads one event of a Chat Completions stream.
 func (d *Decoder) chatEvent(data []byte) bool {
-	if string(data) == "[DONE]" {
+	if string(bytes.TrimSpace(data)) == "[DONE]" {
 		d.Done = true
 		return true
 	}

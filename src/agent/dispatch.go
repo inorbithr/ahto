@@ -399,7 +399,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	}
 	ca, ok := a.(*claudeAgent)
 	if !ok || ca.name != Claude {
-		return status.Errorf(codes.FailedPrecondition, "agent %s does not run in a sandbox; claude does", a.Info().Name)
+		return status.Errorf(codes.FailedPrecondition, "agent %s does not run in a sandbox; claude does (point agents.claude.base_url at a local Anthropic-compatible model to use one)", a.Info().Name)
 	}
 	if !ca.on {
 		return status.Errorf(codes.FailedPrecondition, "agent %s is disabled in the settings", Claude)

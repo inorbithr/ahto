@@ -108,7 +108,9 @@ ansible_check() {
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
-# the vendor's Caddy (the Caddyfile needs a newer Caddy than Ubuntu's package). Removed at the end.
+# the role's own Caddy repository task (ahto_caddy_repo; the Caddyfile needs a newer Caddy than
+# Ubuntu's package). ansible-core is pinned to 2.21.7: 2.22 needs a newer Python than the 3.12 of
+# Ubuntu 24.04 (checked 2026-12-04 against PyPI). Removed at the end.
 ansible_docker() {
   command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 1; }
   local c=ahto-role-check
@@ -118,11 +120,7 @@ ansible_docker() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
       gnupg openssh-server apt-transport-https >/dev/null
-    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy.gpg
-    echo "deb [signed-by=/usr/share/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
-      >/etc/apt/sources.list.d/caddy.list
-    apt-get update -qq && apt-get install -y -qq caddy >/dev/null
-    python3 -m venv --system-site-packages /v && /v/bin/pip install -q ansible-core
+    python3 -m venv --system-site-packages /v && /v/bin/pip install -q ansible-core==2.21.7
     touch /ready; exec /sbin/init' >/dev/null
   local i
   for i in $(seq 1 90); do docker exec "$c" test -f /ready 2>/dev/null && break; sleep 5; done
@@ -131,9 +129,11 @@ ansible_docker() {
   docker exec "$c" sh -c 'mkdir -p /opt/stub && cp /work/tests/stub-ahto.py /opt/stub/ahto && chmod +x /opt/stub/ahto
     printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3
     /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null'
-  local run='cd /work && ANSIBLE_COLLECTIONS_PATH=/col ANSIBLE_CONFIG=/work/ansible.cfg /v/bin/ansible-playbook -i /inv.ini playbooks/ahto.yml -e ahto_binary_source=path -e ahto_binary_path=/opt/stub/ahto'
-    docker exec "$c" sh -c "$run" >/dev/null
+  local run='cd /work && ANSIBLE_COLLECTIONS_PATH=/col ANSIBLE_CONFIG=/work/ansible.cfg /v/bin/ansible-playbook -i /inv.ini playbooks/ahto.yml -e ahto_binary_source=path -e ahto_binary_path=/opt/stub/ahto -e ahto_caddy_repo=true'
+  local out
+  out=$(docker exec "$c" sh -c "$run" 2>&1) || { echo "$out" | tail -30 >&2; exit 1; }
   echo "converge passes"
+  docker exec "$c" caddy version
   # The service may need a moment after the first start.
   docker exec "$c" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1/api/healthz && exit 0; sleep 1; done; exit 1'
   echo "/api/healthz answers through Caddy"
@@ -152,6 +152,9 @@ helm_check() {
     helm lint "$chart" -f "$f"
     helm template ahto "$chart" -f "$f" >/dev/null
   done
+  # Every pod must set AHTO_CONFIG once, so `kubectl exec ahto crawl` uses the served lake (#712).
+  helm template ahto "$chart" | grep -qc 'name: AHTO_CONFIG' || { echo "AHTO_CONFIG is missing from the Deployment" >&2; exit 1; }
+  [ "$(helm template ahto "$chart" -f "$chart/ci/extra-env-values.yaml" | grep -c 'name: AHTO_CONFIG')" = 1 ] || { echo "AHTO_CONFIG rendered twice with extraEnv" >&2; exit 1; }
 }
 
 # Installs the chart in a kind cluster. The image is deploy/docker/Dockerfile's release target
@@ -185,6 +188,25 @@ helm_kind() {
     --set image.pullPolicy=Never --set resources.requests.cpu=100m --set resources.requests.memory=256Mi
     --set persistence.size=1Gi)
   fail() { kubectl -n "$ns" get all,pvc -o wide || true; kubectl -n "$ns" describe pods || true; kubectl -n "$ns" logs -l app.kubernetes.io/instance=$rel --tail=100 || true; exit 1; }
+  # A crawl inside the pod proves the read-only root filesystem and the /tmp emptyDir are
+  # enough: git clones, the parse stage and the lake all write under /data and /tmp only.
+  # AHTO_CRAWL_URL (default a small public repo) needs egress from the pod.
+  crawl_check() {
+    echo "== crawl in the pod (read-only root, /tmp emptyDir)"
+    kubectl -n "$ns" exec "deploy/$svc" -- ahto crawl --lock-timeout 2m "${AHTO_CRAWL_URL:-https://github.com/inorbithr/homebrew-tap}" || fail
+    # Judge from the gateway's side: the lake the pod serves (lake.dir in ahto.yaml, /data/lake)
+    # must hold the crawl, and the default CLI lake must not exist. Two CLI execs alone cannot
+    # tell, as both would fall back to the same default dir without AHTO_CONFIG.
+    kubectl -n "$ns" exec "deploy/$svc" -- test -e /data/lake/manifest/current || { echo "the crawl is not in the served lake /data/lake" >&2; fail; }
+    ! kubectl -n "$ns" exec "deploy/$svc" -- test -e /data/share/ahto/lake || { echo "a crawl wrote the CLI default lake, not the served one" >&2; fail; }
+    local n restarts
+    n=$(kubectl -n "$ns" exec "deploy/$svc" -- ahto query sql -o csv "select count(*) from commits" | tail -1 | tr -d '\r"')
+    echo "commits in the served lake: $n"
+    [ "${n:-0}" -gt 0 ] 2>/dev/null || { echo "no commits in the served lake" >&2; fail; }
+    restarts=$(kubectl -n "$ns" get pod -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')
+    echo "$restarts restarts"
+    [ "$restarts" = 0 ] || { echo "the pod restarted during the crawl" >&2; fail; }
+  }
   echo "== install"
   helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail
   local svc
@@ -196,6 +218,7 @@ helm_kind() {
   }
   healthz
   helm test "$rel" -n "$ns" --timeout 2m || fail
+  crawl_check
   echo "== upgrade"
   helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set podAnnotations.smoke=upgraded --wait --timeout 5m || fail
   healthz
