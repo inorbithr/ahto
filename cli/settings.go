@@ -115,6 +115,17 @@ func (s Settings) Validate() error {
 	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
+// debuggerOnly are the Debugger's RPCs no MCP client may call. A probe goes live only
+// when a person approves it in the browser: an agent may ask for one, never approve it
+// (atlas/studies/0030). The agent session log and the agent tap are what agents did: the
+// Debugger reads them, an agent never reads another one's, and only a loopback gateway
+// serves them (atlas/prd/0005, RFC 0045).
+var debuggerOnly = []string{
+	"debug.ApproveProbe",
+	"debug.ListAgentSessions", "debug.GetAgentSession",
+	"debug.ListAgentTraffic", "debug.WatchAgentTraffic",
+}
+
 // gateway builds the gateway from the settings in the context, with the source service
 // over the lake (src/source) and the function service (src/function) over its functions
 // folder. With m (identity on) it serves m's IdentityService and authorizes every call
@@ -196,11 +207,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
 	}
-	// A probe goes live only when a person approves it in the browser: an agent may ask
-	// for one, never approve it (atlas/studies/0030).
-	// The agent session log is what agents called: the Debugger reads it, an agent never
-	// reads another one's calls. Only a loopback gateway keeps it (atlas/prd/0005).
-	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe", "debug.ListAgentSessions", "debug.GetAgentSession")
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), debuggerOnly...)
 	var calls *protocol.CallLog
 	if !cfg.Public && !cfg.Protocol.AllowRemote {
 		calls = protocol.NewCallLog()

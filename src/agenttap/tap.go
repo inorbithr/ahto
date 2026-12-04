@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -141,6 +142,9 @@ func (t *Tap) settle(x *exchange) {
 
 // Ring is where the tap records.
 func (t *Tap) Ring() *Ring { return t.ring }
+
+// Routes is the names of the routes the tap serves, sorted.
+func (t *Tap) Routes() []string { return slices.Sorted(maps.Keys(t.routes)) }
 
 // ServeHTTP forwards /tap/<route>/<path> to the route's upstream and records the
 // exchange. Any other path is 404.
