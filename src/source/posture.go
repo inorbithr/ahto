@@ -407,9 +407,11 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		// Nothing, or nothing recent, was compared against: "no finding" is not "safe".
 		switch fi.state {
 		case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
-			out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds never synced, so nothing was checked; run `ahto security sync`"
+			out.Grade = securityv1.Grade_GRADE_UNSPECIFIED
+			out.GradeReason = "advisory feeds never synced, so nothing was checked; run `ahto security sync`; " + reason
 		case securityv1.FeedState_FEED_STATE_STALE:
-			out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds last synced "+fi.at.AsTime().Format("2006-01-02")+", older than lake.security.feed_max_age, so \"no finding\" is not current; run `ahto security sync`"
+			out.Grade = securityv1.Grade_GRADE_UNSPECIFIED
+			out.GradeReason = "advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so \"no finding\" is not current; run `ahto security sync`; " + reason
 		}
 	}
 	if a.VEX.Source != "" {
