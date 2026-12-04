@@ -22,10 +22,20 @@ import (
 // startQueryService serves the lake in lakeDir on a free loopback port and returns the address.
 func startQueryService(t *testing.T, lakeDir, token string, rows ...int) string {
 	t.Helper()
+	return startQueryServiceWith(t, lakeDir, token, nil, queryservice.Options{}, rows...)
+}
+
+// startQueryServiceWith is startQueryService with a change to the lake settings and the
+// options (timeout, version) of the service.
+func startQueryServiceWith(t *testing.T, lakeDir, token string, set func(*lake.Settings), opts queryservice.Options, rows ...int) string {
+	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = lakeDir
-	opts := queryservice.Options{Lake: s, Token: token}
+	if set != nil {
+		set(&s)
+	}
+	opts.Lake, opts.Token = s, token
 	if len(rows) > 0 {
 		opts.Rows = rows[0]
 	}
@@ -173,4 +183,44 @@ func TestQueryServiceRefusesOpenListen(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "go together") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// Each Flight SQL query runs in a query worker (src/source/isolate.go): a query past its
+// time or memory cap ends its own worker alone, the answer says why, and the next query
+// is answered.
+func TestQueryServiceIsolation(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryServiceWith(t, lakeDir, "", func(s *lake.Settings) { s.Limits.QueryMemory = "200MB" },
+		queryservice.Options{Timeout: 2 * time.Second})
+	cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	ok := func(when string) {
+		t.Helper()
+		got, err := flightRows(t.Context(), cl, "SELECT 1 AS one")
+		if err != nil || len(got) != 2 {
+			t.Fatalf("%s: %v %v", when, got, err)
+		}
+	}
+	ok("before")
+	start := time.Now()
+	_, err = flightRows(t.Context(), cl, "SELECT sum(a.range * b.range) FROM range(100000000) a, range(1000000) b")
+	if err == nil {
+		t.Fatal("the runaway query was answered")
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("runaway query took %s, want about its 2s timeout", took)
+	}
+	ok("after the time cap")
+	_, err = flightRows(t.Context(), cl, "SELECT len(list(range)) FROM range(300000000)")
+	if err == nil {
+		t.Fatal("the query past the memory cap was answered")
+	}
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("memory cap: %v, want ResourceExhausted", err)
+	}
+	t.Logf("memory cap: %v", err)
+	ok("after the memory cap")
 }

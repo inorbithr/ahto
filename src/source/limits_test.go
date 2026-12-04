@@ -85,16 +85,16 @@ func TestPublicQueryBounds(t *testing.T) {
 func TestTakePlaceWaits(t *testing.T) {
 	srv := &Server{queries: make(chan struct{}, 1)}
 	srv.queries <- struct{}{}
-	if err := srv.takePlace(t.Context(), srv.queries, 50*time.Millisecond); status.Code(err) != codes.ResourceExhausted {
+	if err := takePlace(t.Context(), srv.queries, 50*time.Millisecond); status.Code(err) != codes.ResourceExhausted {
 		t.Errorf("takePlace on a full gate = %v", err)
 	}
 	go func() { time.Sleep(50 * time.Millisecond); <-srv.queries }()
-	if err := srv.takePlace(t.Context(), srv.queries, 5*time.Second); err != nil {
+	if err := takePlace(t.Context(), srv.queries, 5*time.Second); err != nil {
 		t.Errorf("takePlace with a place given back = %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := srv.takePlace(ctx, srv.queries, time.Second); status.Code(err) != codes.Canceled {
+	if err := takePlace(ctx, srv.queries, time.Second); status.Code(err) != codes.Canceled {
 		t.Errorf("takePlace for a gone client = %v", err)
 	}
 }

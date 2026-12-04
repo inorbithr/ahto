@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/source"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -28,6 +29,9 @@ const testWriteToken = "test-write-token"
 
 // TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
+	if source.RunQueryWorker(os.Args) { // query workers of the query service tests
+		return
+	}
 	dir, err := os.MkdirTemp("", "ahto-cli-test-")
 	if err != nil {
 		panic(err)
