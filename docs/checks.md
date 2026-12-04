@@ -55,6 +55,7 @@ How a check is kept:
 | `salt` | `daily` (a new pass each UTC day, for checks against data that changes on its own) or `commit` (a new pass for each commit, for checks that read history) |
 | `after` | checks that start first when both run, because they share a cache |
 | `needs` | the caches the check uses; `plan` reports them for CI |
+| `no_image` | the check runs without the CI image; `plan` writes `docs_only=true` when every missed check has it |
 
 A checks file may also hold a top-level `env` list of variable names, such as
 `"env": ["DEPLOY_TOKEN"]`. A check runs with a cleaned environment: the path, home, locale, temp,
