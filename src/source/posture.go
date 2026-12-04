@@ -65,22 +65,36 @@ func (a *analysis) cacheSize() int64 {
 // branch head), read once per commit and lake manifest and shared by the calls that ask
 // at the same time (flight.go). seq is that manifest.
 func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, int64, error) {
+	a, seq, _, err := x.analyseFeeds(ctx, repo, rev, false)
+	return a, seq, err
+}
+
+// analyseFeeds is analyse that, when wantFeeds is set, also reads the feed state from the
+// same held lake state, so a posture answer takes the lake once and its grade and feeds
+// come from one snapshot.
+func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds bool) (*analysis, int64, feedInfo, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, feedInfo{}, err
 	}
 	defer release()
+	var fi feedInfo
+	if wantFeeds {
+		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+			return nil, 0, fi, err
+		}
+	}
 	r, err := st.repo(repo)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fi, err
 	}
 	commit, err := r.At(ctx, rev, "commit")
 	if err != nil {
-		return nil, 0, grpcError(err)
+		return nil, 0, fi, grpcError(err)
 	}
 	key := "security.analysis\x00" + r.Row.RepoID + "\x00" + string(commit) + "\x00" + st.feeds
 	if v, ok := x.s.kept.get(key); ok {
-		return v.(*analysis), st.seq, nil
+		return v.(*analysis), st.seq, fi, nil
 	}
 	st.users.Add(1)
 	f, started := x.s.do(fmt.Sprint(key, "\x00", st.seq), func(ctx context.Context, _ *flight) (any, error) {
@@ -96,9 +110,9 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 	}
 	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fi, err
 	}
-	return v.(*analysis), st.seq, nil
+	return v.(*analysis), st.seq, fi, nil
 }
 
 // codeScan is the code scan of repo at commit (query.Repo.ScanCode). It is kept across
@@ -345,31 +359,37 @@ func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream 
 var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": securityv1.Grade_GRADE_B,
 	"C": securityv1.Grade_GRADE_C, "D": securityv1.Grade_GRADE_D, "E": securityv1.Grade_GRADE_E, "F": securityv1.Grade_GRADE_F}
 
-// feedState says whether any advisory feed has synced (the advisory_sources rows GetSources
-// lists) and when the latest was checked.
-func (x *Security) feedState(ctx context.Context) (securityv1.FeedState, *timestamppb.Timestamp, error) {
-	st, release, err := x.s.acquire(ctx)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer release()
+// feedInfo is the state of the advisory feeds and when the latest was checked (nil never).
+type feedInfo struct {
+	state securityv1.FeedState
+	at    *timestamppb.Timestamp
+}
+
+// feedState reads the advisory_sources rows GetSources lists from the held state st and says
+// whether any feed has synced, when the latest was checked, and whether that is older than
+// lake.security.feed_max_age at now (stale; 0 turns the check off).
+func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (feedInfo, error) {
 	rows, err := st.engine.AdvisorySources(ctx)
 	if err != nil {
-		return 0, nil, grpcError(err)
+		return feedInfo{}, grpcError(err)
 	}
 	if len(rows) == 0 {
-		return securityv1.FeedState_FEED_STATE_NEVER_SYNCED, nil, nil
+		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED}, nil
 	}
 	var last int64
 	for _, r := range rows {
 		last = max(last, r.Fetched)
 	}
-	return securityv1.FeedState_FEED_STATE_SYNCED, micros(last), nil
+	fi := feedInfo{state: securityv1.FeedState_FEED_STATE_SYNCED, at: micros(last)}
+	if age := x.s.settings.Security.FeedMaxAge; age > 0 && now.Sub(fi.at.AsTime()) > age {
+		fi.state = securityv1.FeedState_FEED_STATE_STALE
+	}
+	return fi, nil
 }
 
 // GetPosture is a repository's safety level at a commit.
 func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureRequest) (*securityv1.GetPostureResponse, error) {
-	a, seq, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
+	a, seq, fi, err := x.analyseFeeds(ctx, req.GetRepo(), req.GetCommit(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -382,13 +402,15 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
-	out.Feeds, out.FeedsSynced, err = x.feedState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if out.Feeds == securityv1.FeedState_FEED_STATE_NEVER_SYNCED && g == "A" {
-		// Nothing was compared against: "no finding" is not "safe".
-		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds never synced, so nothing was checked; run `ahto security sync`"
+	out.Feeds, out.FeedsSynced = fi.state, fi.at
+	if g == "A" {
+		// Nothing, or nothing recent, was compared against: "no finding" is not "safe".
+		switch fi.state {
+		case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
+			out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds never synced, so nothing was checked; run `ahto security sync`"
+		case securityv1.FeedState_FEED_STATE_STALE:
+			out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds last synced "+fi.at.AsTime().Format("2006-01-02")+", older than lake.security.feed_max_age, so \"no finding\" is not current; run `ahto security sync`"
+		}
 	}
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
