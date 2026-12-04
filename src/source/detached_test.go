@@ -41,3 +41,30 @@ func TestDetachedHeadResolvesAfterRecrawl(t *testing.T) {
 		}
 	}
 }
+
+// TestHeadTreeOfDetachedHead: the head_tree macro and the batched head resolution read the
+// commit a detached snapshot stores in head_target, not a ref of that name (issue 757).
+func TestHeadTreeOfDetachedHead(t *testing.T) {
+	t.Parallel()
+	w := searchFixture(t)
+	f := serveParsed(t, w)
+	ctx := t.Context()
+	older := gittest.Git(t, w, "rev-parse", "HEAD~1")
+	want := gittest.Git(t, w, "rev-parse", older+"^{tree}")
+	gittest.Git(t, w, "checkout", "-q", "--detach", older)
+	crawlParsed(t, f.s, w)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for id := range st.repos {
+		res, err := st.engine.SQL(ctx, "SELECT head_tree(?)", id)
+		if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != want {
+			t.Fatalf("head_tree of a detached HEAD = %v, %v; want %s", res, err, want)
+		}
+	}
+}

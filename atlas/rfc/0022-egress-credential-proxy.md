@@ -651,3 +651,10 @@ both through-proxy tests fail. `GOOS=windows` and `GOOS=linux` builds of `./src/
   check. Package tests pass with the race detector, codex-cli 0.167.0 was seen honouring
   the provider override over a user `config.toml`, and each new test fails with its check
   removed.
+- 2026-12-04: issue #796 (found in the review of #793). The rule "https, or http to a
+  loopback host" was written three times (egress.UpstreamURL, upgrade, decide). It is now
+  one function, `loopback.HTTPSOrLocal`, next to `loopback.Host`, so upgrade and decide do
+  not import egress; `egress.UpstreamURL` is gone. Each caller keeps its own wording and
+  extra checks (decide still refuses credentials in `parseURL`). One table test covers
+  `http://127.0.0.1@evil`, `127.0.0.1.example.test`, an empty host, ftp and `[::1]`. Known
+  copies left: `bundle/fetch.go` (own `isLoopback`) and `agent/settings.go` peerURL.

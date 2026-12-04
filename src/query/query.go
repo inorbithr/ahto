@@ -121,7 +121,7 @@ var latest = map[string]struct{ key, order string }{
 //     id, a branch, a tag or HEAD, what git log <rev> lists (heads.go fills head_reach
 //     under repo@rev first).
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
-//     repository's last snapshot points at.
+//     repository's last snapshot points at, or the commit of a detached HEAD.
 //   - head_files(repo): the columns of files_at, for head_tree(repo).
 var macros = []string{
 	// files_at reads tree_files when it has the root, and walks tree_entries otherwise:
@@ -164,8 +164,8 @@ WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
   JOIN snapshots s ON s.snapshot_id = r.snapshot_id
-  JOIN refs f ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target
-  JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)
+  LEFT JOIN refs f ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target AND s.head_state <> 'detached'
+  JOIN commits c ON c.commit_oid = CASE WHEN s.head_state = 'detached' THEN s.head_target ELSE coalesce(f.peeled_oid, f.target_oid) END
 )`,
 	`CREATE MACRO head_files(repo) AS TABLE
 SELECT * FROM files_at(head_tree(repo))`,

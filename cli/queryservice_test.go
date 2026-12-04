@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/csv"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,4 +225,33 @@ func TestQueryServiceIsolation(t *testing.T) {
 	}
 	t.Logf("memory cap: %v", err)
 	ok("after the memory cap")
+}
+
+// A Flight SQL client reaches a service that runs elsewhere, as the Helm smoke does
+// (scripts/deploy-check.sh helm-kind with AHTO_QUERY_SMOKE=1, through a port-forward): the
+// commits of its lake are counted, and a call without the token is refused. It is skipped
+// unless AHTO_QUERY_ADDR is set; AHTO_QUERY_TOKEN is the bearer token.
+func TestQueryServiceRemote(t *testing.T) {
+	addr := os.Getenv("AHTO_QUERY_ADDR")
+	if addr == "" {
+		t.Skip("set AHTO_QUERY_ADDR (and AHTO_QUERY_TOKEN) to query a running service")
+	}
+	cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	authed := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+os.Getenv("AHTO_QUERY_TOKEN"))
+	rows, err := flightRows(authed, cl, "SELECT count(*) AS n FROM commits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.Atoi(rows[1][0])
+	if err != nil || n < 1 {
+		t.Fatalf("commits: %v", rows)
+	}
+	t.Logf("commits in the served lake: %d", n)
+	if _, err := cl.Execute(t.Context(), "SELECT 1"); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("no token: %v, want Unauthenticated", err)
+	}
 }

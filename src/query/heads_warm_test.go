@@ -197,3 +197,70 @@ func TestWarmHeadsRefDeletedAndDefaultChanged(t *testing.T) {
 		t.Errorf("deleted ref: walks %d rows %d, want 1, 3", e3.headWalks, count(e3))
 	}
 }
+
+// A repository whose head cannot be resolved does not stop the warm-up: WarmHeads returns
+// its error, and the repositories sorted after it are filled all the same.
+func TestWarmHeadsFailingRepoDoesNotStopOthers(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	crawlOne := func(src string, o crawl.Options) string {
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.RepoID
+	}
+	// The bad repository's default branch has a commit the lake does not have, and the
+	// lake has two crawled tips for it, so its head does not resolve.
+	bad := gittest.Init(t)
+	gittest.Commit(t, bad, "m1", "m1\n", "m1")
+	for _, b := range []string{"dev1", "dev2"} {
+		gittest.Git(t, bad, "checkout", "-q", "-b", b, "main")
+		gittest.Commit(t, bad, b, b+"\n", b)
+	}
+	gittest.Git(t, bad, "checkout", "-q", "main")
+	gittest.Commit(t, bad, "m2", "m2\n", "m2")
+	idBad := crawlOne(bad, crawl.Options{Selection: crawl.Selection{Branches: []string{"dev*"}, Baseline: "none"}})
+	good := gittest.Init(t)
+	gittest.Commit(t, good, "a1", "a1\n", "a1")
+	gittest.Commit(t, good, "a2", "a2\n", "a2")
+	idGood := crawlOne(good, crawl.Options{})
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	if err := e.LockDown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Repository ids are time ordered, so the bad one, crawled first, is walked first.
+	if idBad >= idGood {
+		t.Fatalf("the bad repository %s does not sort before the good one %s", idBad, idGood)
+	}
+	if err := e.WarmHeads(t.Context()); err == nil {
+		t.Fatal("WarmHeads returned no error for a repository whose head does not resolve")
+	}
+	if !e.headFilled[idGood] {
+		t.Fatal("WarmHeads left the good repository unfilled after an earlier one failed")
+	}
+	if e.headPrev != nil {
+		t.Error("WarmHeads kept the inherited rows after a failure")
+	}
+	r, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits_of('"+idGood+"', 'head')", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.Rows[0][0].(int64); n != 2 {
+		t.Errorf("head reaches %d commits, want 2", n)
+	}
+}
