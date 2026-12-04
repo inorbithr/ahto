@@ -658,7 +658,7 @@ FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND (? = 'all' O
 UNION ALL
 SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
 FROM rule WHERE rule = 'none'
-) ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
+) ORDER BY pos, path, kind, container, line, signature, commit_oid LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
 }
 
 // explainSections are the sections of explain_symbol, in answer order (the o of u).
@@ -807,7 +807,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
 	addSymbols(p, "t", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
-QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
+QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line, s.name, s.container, s.idx) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM t)`)
 	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
@@ -832,7 +832,7 @@ FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx W
   LEFT JOIN own ON own.blob_oid = o.blob_oid AND own.idx = o.idx
   WHERE o.body_hash = t.body_hash OR (sh.shared IS NOT NULL AND tn.n >= 3))
 WHERE match = 'exact' OR score * 100 >= `+min+`
-ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
+ORDER BY score DESC, same_signature DESC, path, line, name, container LIMIT `+limit(call))
 	// An answer with no match says why in one row: the definition compared (match none,
 	// shared_calls the names it calls), or not_found.
 	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls, ` + matchedSQL + ` AS matched FROM (
@@ -842,7 +842,7 @@ ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
   FROM t WHERE NOT EXISTS (SELECT 1 FROM res)
   UNION ALL
   SELECT 2, NULL, NULL, CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END, NULL, NULL, 'not_found', NULL, NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM t)
-) ORDER BY o, score DESC, same_signature DESC, path, line`, []any{noMatchHint(call), call.Args["name"]}, nil
+) ORDER BY o, score DESC, same_signature DESC, path, line, name, container`, []any{noMatchHint(call), call.Args["name"]}, nil
 }
 
 // MaxImpactRanges is the most changed ranges impact reads: a diff past it is refused,
@@ -1058,10 +1058,10 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sql := nf + `
   UNION ALL
   SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
-    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line) FROM d
+    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line, name, container, idx) FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line)
+    row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line, caller, how, d_path, d_line, d_name)
   FROM ` + callers + `
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
@@ -1078,12 +1078,12 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   UNION ALL
   SELECT 5, 'history', min(path), NULL, ` + query.HideEmailsSQL("author_name") + `,
     left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
-    row_number() OVER (ORDER BY pos) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
+    row_number() OVER (ORDER BY pos, commit_oid) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
   UNION ALL
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
     count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
     CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
+    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
 	}
 	p.sql("u", sql, args...)

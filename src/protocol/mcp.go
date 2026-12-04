@@ -79,6 +79,8 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 		// Added after the call log, so it runs first and the log has the filled repository.
 		s.AddReceivingMiddleware(g.scopeRepo(v.repo))
 	}
+	// Added last, so it runs first: the alias is the advertised name before scopeRepo and the call log see it.
+	s.AddReceivingMiddleware(g.aliasRepo)
 	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}

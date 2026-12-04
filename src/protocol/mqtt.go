@@ -53,9 +53,12 @@ type broker struct {
 	local  *mqtt.Client
 	closed bool
 	slots  chan struct{}
+	conns  sync.WaitGroup // the handlers inside EstablishConnection; close waits for them
 }
 
-// start returns the running broker, or an error once the gateway closed.
+// start returns the running broker, or an error once the gateway closed. On success the
+// caller is counted as a connection and must call b.conns.Done when it is done with the
+// broker, so close does not stop the broker under a connection that is being set up.
 func (b *broker) start(g *Gateway) (*mqtt.Server, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -63,6 +66,7 @@ func (b *broker) start(g *Gateway) (*mqtt.Server, error) {
 		return nil, errors.New("the gateway is closed")
 	}
 	if b.srv != nil {
+		b.conns.Add(1)
 		return b.srv, nil
 	}
 	caps := mqtt.NewDefaultServerCapabilities()
@@ -76,15 +80,22 @@ func (b *broker) start(g *Gateway) (*mqtt.Server, error) {
 		return nil, err
 	}
 	b.srv, b.local, b.slots = srv, srv.NewClient(nil, "local", "ahto", true), make(chan struct{}, MaxBrokerCalls)
+	b.conns.Add(1)
 	return srv, nil
 }
 
+// close stops the broker. Gateway.Close cancels g.ctx first, which ends every connection
+// (the handler's context is tied to it), so the wait is short. mochi-mqtt's Server.Close
+// is not safe against a concurrent EstablishConnection (it adds to the WaitGroup that
+// Close waits on), and a closed http server does not wait for hijacked connections.
 func (b *broker) close() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.closed = true
-	if b.srv != nil {
-		_ = b.srv.Close()
+	srv := b.srv
+	b.mu.Unlock()
+	b.conns.Wait()
+	if srv != nil {
+		_ = srv.Close()
 	}
 }
 
@@ -96,6 +107,7 @@ func (g *Gateway) mqttHandler() http.Handler {
 			writeProblem(w, FromError(status.Error(codes.Unavailable, err.Error())))
 			return
 		}
+		defer g.broker.conns.Done()
 		// The guard already checked Host and Origin, or allow_remote turned that off.
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"mqtt"}, InsecureSkipVerify: true})
 		if err != nil {

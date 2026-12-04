@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -229,7 +230,7 @@ func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
-				if key := g.repoArg(call.Params.Name); key != "" {
+				if key, _ := g.repoArg(call.Params.Name); key != "" {
 					call.Params.Arguments = withDefaultArg(call.Params.Arguments, key, repo)
 				}
 			}
@@ -239,20 +240,65 @@ func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
 }
 
 // repoArg is the argument that names a tool's repository, repo or repository; "" when
-// the tool takes none or is unknown.
-func (g *Gateway) repoArg(tool string) string {
+// the tool takes none or is unknown. alias is the other name, which aliasRepo accepts
+// for it; "" when the tool has both names (or neither) in its schema.
+func (g *Gateway) repoArg(tool string) (key, alias string) {
 	e, ok := g.entry(tool)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	in, _ := e.full.InputSchema.(map[string]any)
 	props, _ := in["properties"].(map[string]any)
-	for _, k := range []string{"repo", "repository"} {
+	names := []string{"repo", "repository"}
+	for i, k := range names {
 		if _, ok := props[k]; ok {
-			return k
+			if _, both := props[names[1-i]]; both {
+				return k, ""
+			}
+			return k, names[1-i]
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// aliasRepo lets every tool that reads one repository take either name: a call that
+// writes the alias (repository for a tool that advertises repo, repo for one that
+// advertises repository) is read as the advertised name. Both names with different
+// values is refused. It runs before scopeRepo and before the tool decodes its arguments,
+// so the source_*, security_* and direct built-in tools share this one rule.
+func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+			if key, alias := g.repoArg(call.Params.Name); alias != "" {
+				args, err := renameArg(call.Params.Arguments, alias, key)
+				if err != nil {
+					return toolError(invalid(err)), nil
+				}
+				call.Params.Arguments = args
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
+// renameArg is args with the argument from written as to. Both with different values is
+// an error. Arguments that are not a JSON object are kept, for the tool to refuse.
+func renameArg(args json.RawMessage, from, to string) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	isObject := len(args) > 0 && json.Unmarshal(args, &m) == nil
+	v, ok := m[from]
+	if !isObject || !ok {
+		return args, nil
+	}
+	if w, both := m[to]; both {
+		var a, b any
+		if json.Unmarshal(v, &a) != nil || json.Unmarshal(w, &b) != nil || !reflect.DeepEqual(a, b) {
+			return nil, fmt.Errorf("%s and %s name the same repository and differ: give one, or the same value", to, from)
+		}
+	}
+	delete(m, from)
+	m[to] = v
+	return json.Marshal(m)
 }
 
 // withDefaultArg is args with key set to value when args has no key, or an empty one.
