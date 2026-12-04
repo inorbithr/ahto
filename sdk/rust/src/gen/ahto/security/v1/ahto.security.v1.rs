@@ -493,6 +493,13 @@ pub struct GetPostureResponse {
     /// are in tests, examples or a generator folder. List them with ListFindings aside.
     #[prost(int64, tag="19")]
     pub aside: i64,
+    /// Whether any advisory feed has synced. While never synced, a repository with no
+    /// finding has no grade (grade unspecified, with the reason), never GRADE_A.
+    #[prost(enumeration="FeedState", tag="20")]
+    pub feeds: i32,
+    /// When the most recent feed was last checked; unset when never synced.
+    #[prost(message, optional, tag="21")]
+    pub feeds_synced: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1044,6 +1051,39 @@ impl Grade {
             "GRADE_D" => Some(Self::D),
             "GRADE_E" => Some(Self::E),
             "GRADE_F" => Some(Self::F),
+            _ => None,
+        }
+    }
+}
+/// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum FeedState {
+    Unspecified = 0,
+    /// No feed has ever synced. Nothing was compared against, so a repository with no
+    /// finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+    NeverSynced = 1,
+    /// At least one feed has synced; no finding means no match in the feeds.
+    Synced = 2,
+}
+impl FeedState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FEED_STATE_UNSPECIFIED",
+            Self::NeverSynced => "FEED_STATE_NEVER_SYNCED",
+            Self::Synced => "FEED_STATE_SYNCED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FEED_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "FEED_STATE_NEVER_SYNCED" => Some(Self::NeverSynced),
+            "FEED_STATE_SYNCED" => Some(Self::Synced),
             _ => None,
         }
     }

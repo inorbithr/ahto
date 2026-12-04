@@ -914,3 +914,19 @@ production check and passes after it).
 Not done: a test in another folder that reads the key by a relative path (`../keys/a.pem`) is
 not seen unless the key is under a test path; non-key fixtures (a token in a non-test-named file
 that tests read) are not covered.
+
+## Update 2026-12-04: no feed synced is unknown, not clean (issue 756)
+
+Asked: a fresh install has never synced an advisory feed, yet every repository graded A
+(no finding), which reads as "safe". Found: `GetPosture` graded from findings only; the
+`advisory_sources` rows that `GetSources` already lists were never consulted
+(src/source/posture.go, src/query/advisory.go `AdvisorySources`). The UI already shows
+"Not graded" for grade 0 with the grade reason (ui/app/src/security-data.ts `findingsCheck`),
+so the fix is on the API side only.
+Decided: reuse the existing feed table, no new feed concept. `GetPostureResponse` gains
+`feeds` (`FEED_STATE_NEVER_SYNCED` or `FEED_STATE_SYNCED`) and `feeds_synced` (latest feed
+check time). While never synced, a would-be grade A becomes `GRADE_UNSPECIFIED` with the reason
+"advisory feeds never synced ... run `ahto security sync`", followed by the usual grade reason (so dangerous-call and VEX text is kept; review 2026-12-04). Real findings (secrets, code)
+keep their grade. REST and `security_get_posture` carry the same fields.
+Built: proto fields, `Security.feedState`, `TestSecurityRoutes` (posture before and after a sync).
+Not done: a staleness threshold (#776, PR #790), a feed banner, a first sync from `serve` and a quick start line (#777).
