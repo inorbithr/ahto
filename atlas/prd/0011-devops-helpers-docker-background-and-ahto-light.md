@@ -106,6 +106,12 @@ and `validate` pass on all three directories; `terraform plan -refresh=false` wi
 modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
 signature check; CI runs it), a real apply and destroy.
 
+### 2026-12-04: #705 log rotation and #706 --status
+Asked: cap the `serve -b` log (#705) and add `serve --status` (#706). Both change `cli/serve_background.go`, so one PR.
+Found: the log was opened append-only with no limit; `--stop` held the only pid-file lookup inline.
+Decided: at each `-b` start, a log over 10 MiB moves to `serve-<port>.log.1` (one old file, replaced each time); no new dependency, no rotation while the server runs. `--status` shares one helper with `--stop` (`liveServeRecord`), prints PID, address, uptime (the age of the pid file, written at start) and lake, and returns the same "no background server" error (exit 1) when none.
+Built: `rotateServeLog`, `serveStatus`, the `--status` flag, tests in `cli/serve_background_test.go`, docs in `docs/getting-started.md` and `docs/commands.md`.
+
 ### 2026-12-04: #697 Ansible role built
 
 What was built: `deploy/ansible/` with the role `ahto` (user, `/etc/ahto/ahto.yaml`, units and
