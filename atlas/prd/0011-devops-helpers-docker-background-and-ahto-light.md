@@ -217,3 +217,39 @@ path (`docker build`, `k3d image import` or `kind load docker-image`, `image.rep
 `image.tag`, `image.pullPolicy=Never`). No template change.
 
 Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
+
+## Helm chart install proof on kind, with a crawl, 2026-12-04 (#712)
+
+**Asked.** Install proof of `deploy/helm/ahto` on kind: install, wait ready, /healthz, `helm test`, upgrade, uninstall. Check that the read-only root filesystem and the `/tmp` emptyDir are enough for a crawl.
+
+**Found.** #711 already added the repeatable proof (`scripts/deploy-check.sh helm-kind`, task `helm:kind`), so no second script was made. It had no crawl step. Run on the dev server (not a Mac) with docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2. The image was built from `deploy/docker/Dockerfile`'s `release` target over the v0.1.8 Linux archive (checksum verified), loaded with `kind load docker-image`; no ghcr image was pulled, because the registry path is #716's work.
+
+A first run with the crawl step found a chart bug. `kubectl exec deploy/ahto -- ahto crawl ...` (the command in `NOTES.txt`) does not read `/etc/ahto/ahto.yaml`, so it wrote the lake to the CLI default (`/data/share/ahto/lake`) while `ahto serve` reads `lake.dir` = `/data/lake`. The crawl succeeded but the gateway never saw it.
+
+**Decided.** Set `AHTO_CONFIG=/etc/ahto/ahto.yaml` in the container (`ahto --help` documents the variable), so every `ahto` process in the pod uses the same config as the gateway. One env entry in the Deployment; `extraEnv` is appended after it. The `NOTES.txt` command stays as it is.
+
+**Built.** The env entry in `templates/deployment.yaml`; a `crawl_check` step in `helm-kind` (crawl a small public repo in the pod, then `ahto query sql "select count(*) from commits"`, then the restart count). `AHTO_CRAWL_URL` overrides the repo.
+
+**Proof (2026-12-04, trimmed).**
+
+```
+== install        STATUS: deployed, REVISION: 1  (--wait 5m)
+/healthz answers through the Service
+helm test ahto-test: Phase Succeeded
+== crawl in the pod (read-only root, /tmp emptyDir)
+config loaded config_paths=["/etc/ahto/ahto.yaml"]
+fetch, 171 objects, 36 commits, 84 trees, parse stage done
+REPOSITORY                         STATUS     REFS  COMMITS  TREES  BLOBS
+github.com/inorbithr/homebrew-tap  published  1     36       84     51
+ahto query sql: commits = 36
+0 restarts
+== upgrade        REVISION: 2, /healthz answers, helm test Succeeded
+== uninstall      the data claim was kept (resource policy), as documented
+total 1m31s; cluster, image, download removed
+```
+
+The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git fetch into the mirror, diff, parse, publish) needed nothing else: no write error, no restart. Everything ahto writes is under `/data` (HOME, XDG dirs) and `/tmp`. The crawl was small (36 commits); a big crawl may need more `/tmp` space (git scratch), so `resources` and a size limit on the `tmp` volume are for the operator to tune.
+
+**Review fix (same day).** The first crawl check could not catch the bug: two CLI execs both fall back to the same default lake. `crawl_check` now judges from the gateway side: `/data/lake/manifest/current` must exist in the pod, the CLI default lake (`/data/share/ahto/lake`) must not, the commit count must be above 0 and the restart count 0. `extraEnv` may set `AHTO_CONFIG` itself (the chart then renders no default, so no duplicate key); `ci/extra-env-values.yaml` covers it and `helm:check` greps the rendered Deployment for exactly one `AHTO_CONFIG`. Re-run on the dev server: install, healthz, helm test, crawl (36 commits in the served lake, 0 restarts), upgrade, uninstall all passed. `helm-kind` needs pod egress to GitHub (the crawl clones over https).
+
+**Not proven live.** A pull from ghcr (no image yet, #716). A large repository crawl. k3d (kind only).
