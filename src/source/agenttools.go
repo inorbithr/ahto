@@ -7,10 +7,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/query"
@@ -105,14 +108,14 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
-				"then the other test files in the changed directories. command is the go test or pytest line that runs it, empty for other languages.",
+				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (with --manifest-path of the nearest Cargo.toml), or cd <package> && npx vitest run or npx jest on the test file, only when the package shows its runner; empty for other languages or when unsure.",
 			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
 			Columns: []function.Col{pathCol,
 				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
 				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
 				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
-				{Name: "command", Type: function.Text, Description: "the go test or pytest line that runs it; empty for other languages"}},
+				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test or npx vitest/jest line that runs it; empty for other languages"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
@@ -338,7 +341,17 @@ func useOf(x, col string) string {
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
-	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
+	return `regexp_matches(` + col + `, '` + filerole.TestFilePattern + `')`
+}
+
+// isTestFile is isTest plus, when poly, Rust integration tests (tests/<file>.rs), for relevant_tests
+// only: its list of tests. explain_symbol and impact keep isTest, so their answers do not change.
+// A tree with no .rs file (poly false) cannot hold one, so it keeps the narrower, cheaper test.
+func isTestFile(col string, poly bool) string {
+	if !poly {
+		return isTest(col)
+	}
+	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '(^|/)tests/[^/]+\.rs$'))`
 }
 
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
@@ -1087,12 +1100,146 @@ func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.
 	return cut(call, ", NULL::VARCHAR AS matched"), nil, nil
 }
 
+// safePath and safeName are the only paths and test names a command is built from: a
+// name outside them gives no filter and a path outside them no command, so no fragment
+// of an unsafe string reaches a shell.
+const (
+	safePath = `^[A-Za-z0-9_@+.][A-Za-z0-9_./@+-]*$`
+	safeName = `^[A-Za-z_][A-Za-z0-9_]*$`
+	// safeNode is a Python test id (a class and a test, dotted); safeStem a cargo test target.
+	safeNode = `^[A-Za-z_][A-Za-z0-9_.]*$`
+	safeStem = `^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+)
+
+// jsTestFile is the pattern of a JavaScript or TypeScript test file name.
+const jsTestFile = `\.(test|spec)\.[cm]?[jt]sx?$`
+
+// manifests is the SQL of a CTE of the Cargo.toml and package.json files that can matter:
+// one row (oid, dir with a trailing slash and empty at the root, kind cargo or npm) for
+// each manifest that sits above a Rust or JavaScript test row of the CTE rt. The query is
+// empty when rt has no such row (a Go-only change), so the commands cost nothing there.
+const manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' ELSE 'npm' END AS kind FROM (
+  SELECT oid, regexp_replace(path, '[^/]*$', '') AS dir, regexp_replace(path, '^.*/', '') AS name FROM f
+  WHERE ends_with(path, 'Cargo.toml') OR ends_with(path, 'package.json')) m
+WHERE name IN ('Cargo.toml', 'package.json')
+  AND EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND (ends_with(rt.path, '.rs') OR regexp_matches(rt.path, '` + jsTestFile + `')))`
+
+// nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
+// (path, cdir, pdir, runner): the folder of the nearest Cargo.toml above the path (cdir),
+// the folder of the nearest package.json (pdir) and the runner the repository shows for
+// that package; each folder has a trailing slash and is empty at the root, and NULL when
+// no manifest is above the path. The runner is vitest when the package folder holds a
+// vitest config or its package.json test script names vitest, jest when it holds a jest
+// config or its package.json has a jest key or a test script naming jest. It is NULL when
+// nothing shows one, or when both are shown: the command is then empty rather than a
+// guess (vite.config only, Playwright, mocha, node:test, bun). The package.json text
+// comes from blob_contents, which may not hold it; then only the config files count.
+// The folders above a path join manifests on equality: a correlated starts_with subquery
+// costs a join of its own on every row, and a Go-only change paid +20% cold for it on the
+// bench. The CTE is read once, so DuckDB does not materialize it.
+const nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir, max(dir) FILTER (WHERE kind = 'npm') AS pdir,
+  max(CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END) FILTER (WHERE kind = 'npm') AS runner FROM (
+  SELECT path, kind, dir,
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
+      OR coalesce(regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bvitest\b'), false)) AS v,
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)jest\.config\.[cm]?[jt]s(on)?$'))
+      OR coalesce(regexp_matches(c.text, '"jest"\s*:\s*\{') OR regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bjest\b'), false)) AS j
+  FROM (SELECT path, kind, dir, oid FROM (
+      SELECT a.path, m.kind, m.dir, m.oid, row_number() OVER (PARTITION BY a.path, m.kind ORDER BY length(m.dir) DESC) AS rn
+      FROM (SELECT path, unnest(list_prepend('', [substr(path, 1, i) for i in range(1, length(path) + 1) if substr(path, i, 1) = '/'])) AS dir
+        FROM (SELECT DISTINCT path FROM rt WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))) a
+      JOIN manifests m ON m.dir = a.dir) WHERE rn = 1) n
+  LEFT JOIN blob_contents c ON c.blob_oid = n.oid AND n.kind = 'npm') GROUP BY path`
+
+// nearJoin is the FROM of a query over rt that testCommand reads: the nearest Cargo.toml
+// folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner.
+const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
+
+// hasRustOrJSTests says whether the tree at c has a file that testCommand reads the
+// manifests for: a .rs file or a JS or TS test file. A Go or Python tree has none, and
+// then relevant_tests skips the two manifest stages (a fixed cost per stage).
+//
+// A commit's tree never changes, so the answer is kept per commit (bounded), and only the
+// first relevant_tests at a commit pays the probe.
+func hasRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+	manifestProbe.Lock()
+	need, ok := manifestProbe.seen[c]
+	manifestProbe.Unlock()
+	if ok {
+		return need, nil
+	}
+	need, err := probeRustOrJSTests(ctx, r, c)
+	if err != nil {
+		return false, err
+	}
+	manifestProbe.Lock()
+	if len(manifestProbe.seen) >= 1024 {
+		clear(manifestProbe.seen)
+	}
+	manifestProbe.seen[c] = need
+	manifestProbe.Unlock()
+	return need, nil
+}
+
+// manifestProbe keeps the answers of hasRustOrJSTests per commit.
+var manifestProbe = struct {
+	sync.Mutex
+	seen map[git.OID]bool
+}{seen: map[git.OID]bool{}}
+
+func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+	f, err := r.FindQuery(ctx, c, "", "")
+	if err != nil {
+		return false, err
+	}
+	defer f.Release()
+	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT EXISTS (SELECT 1 FROM (` + f.SQL + `) WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))`, Args: f.Args})
+	if err != nil {
+		return false, err
+	}
+	defer rd.Release()
+	for rd.Next() {
+		if col, ok := rd.RecordBatch().Column(0).(*array.Boolean); ok && col.Len() > 0 {
+			return col.Value(0), nil
+		}
+	}
+	return false, rd.Err()
+}
+
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
-// in the test file path: go test for Go, pytest for Python, NULL for the rest.
-func testCommand(path, test string) string {
-	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + dirOf(path) + ` ||
+// in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
+// vitest or jest for JavaScript and TypeScript, NULL for the rest. The Rust and
+// JavaScript commands name their folder, found from the nearest Cargo.toml or
+// package.json above the file (the join nearJoin over rt): cargo test --manifest-path
+// <crate>/Cargo.toml, and cd <package> && npx <runner> <file relative to it>; at the
+// repository root neither is added. A JavaScript command runs the whole file: the parser
+// names functions, not the it() titles that -t would match. It is NULL when no
+// Cargo.toml or package.json is above the file, or no runner is shown (nearManifests).
+func testCommand(path, test string, poly bool) string {
+	ok := `regexp_matches(` + path + `, '` + safePath + `')`
+	name := `regexp_matches(coalesce(` + test + `, ''), '` + safeName + `')`
+	// A cargo test target is a top-level tests/<stem>.rs of the crate: relative to the
+	// nearest Cargo.toml the file is tests/<stem>.rs. src/tests/x.rs is a module and
+	// gets no --test.
+	rel := `substr(` + path + `, length(nm.pdir) + 1)`
+	stem := `regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g')`
+	target := `regexp_matches(substr(` + path + `, length(nm.cdir) + 1), '^tests/[^/]+\.rs$') AND regexp_matches(` + stem + `, '` + safeStem + `')`
+	rust := `CASE WHEN nm.cdir IS NULL THEN NULL ELSE 'cargo test' || CASE WHEN nm.cdir <> '' THEN ' --manifest-path ' || nm.cdir || 'Cargo.toml' ELSE '' END ||
+      CASE WHEN ` + target + ` THEN ' --test ' || ` + stem + ` ELSE '' END ||
+      CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END END`
+	js := `CASE WHEN nm.runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
+      WHEN nm.pdir = '' THEN 'npx ' || nm.runner || ' ' || ` + path + `
+      ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END`
+	more := ""
+	if poly { // a tree with no .rs file and no JS test file has no row for these branches
+		more = `
+  WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
+  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js
+	}
+	return `CASE WHEN ends_with(` + path + `, '_test.go') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
-  WHEN ends_with(` + path + `, '.py') THEN 'pytest ' || ` + path + ` || CASE WHEN coalesce(` + test + `, '') <> '' THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
+  WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END` + more + `
   END`
 }
 
@@ -1105,17 +1252,33 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	nf, args := notFound(c, call, target)
 	p.sql("nf", nf, args...)
+	need, err := hasRustOrJSTests(ctx, r, c)
+	if err != nil {
+		return "", nil, err
+	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
 FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
   UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
-WHERE `+isTest("path")+` GROUP BY path, test`)
-	return `SELECT path, line, test, why, command FROM (
-  SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, NULL::VARCHAR AS command FROM nf
+WHERE `+isTestFile("path", need)+` GROUP BY path, test`)
+	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why FROM nf
   UNION ALL
-  SELECT 1, near, path, line, test, why, ` + testCommand("path", "test") + ` FROM linked
+  SELECT 1, near, path, line, test, why FROM linked
   UNION ALL
-  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', ` + testCommand("f.path", "NULL::VARCHAR") + `
-  FROM f WHERE ` + isTest("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
-    AND f.path NOT IN (SELECT path FROM linked)
-) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call), nil, nil
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change'
+  FROM f WHERE ` + isTestFile("f.path", need) + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+    AND f.path NOT IN (SELECT path FROM linked)`
+	// cut is the rows, nearest first and cut to the limit; the commands are built after the
+	// cut, so a regex runs on at most limit rows and not on every candidate row.
+	cut := `SELECT o, near, path, line, test, why FROM (
+  ` + rows + `
+) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call)
+	if !need {
+		// A Go or Python tree: no manifest stage and no join; a projection keeps the order of the cut.
+		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", false) + ` END AS command FROM (` + cut + `)`, nil, nil
+	}
+	p.sql("rt", cut)
+	p.sql("manifests", manifests)
+	p.sql("near_manifests", nearManifests)
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", true) + ` END AS command
+FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }

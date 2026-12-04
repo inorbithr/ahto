@@ -6,7 +6,7 @@
 
 # ahto
 
-Your coding agent stops running `git log` and `grep` itself.
+Your coding agent stops running `git log` and `grep` over and over.
 
 ahto keeps every commit, file, author and symbol of your repositories as tables on your
 disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
