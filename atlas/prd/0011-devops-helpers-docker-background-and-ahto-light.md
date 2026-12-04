@@ -77,6 +77,7 @@ Helm chart values: image, persistence volume for the data dir, service, optional
 
 ## Status log
 
+- 2026-12-04, #707 serve --background test on Windows: the Windows skip in `TestServeBackground` is gone (it still skips under `-short`). The `windows` workflow, which already builds with cgo and DuckDB on `windows-2025`, gains one step that runs the four background tests of `./cli` (detach flags, `processAlive`, `terminate`), and it now also runs for a PR that touches `cli/serve_background*`. No new job and no package split: `./cli` needs the same cgo build the job already has.
 - 2026-12-04, #699 Helm chart: `deploy/helm/ahto` built (Deployment with strategy Recreate and one replica, ConfigMap for `ahto.yaml`, PVC kept on uninstall, Service, optional Ingress, ServiceAccount, `helm test` pod, `values.schema.json`). Probes use the existing `/healthz` and `/readyz` (`src/protocol/http.go`), so no endpoint was added. Image, user (uid 10001), port, `/data` volume and entrypoint are read from the Docker issue's branch (`feat/docker-image`, `deploy/docker/Dockerfile`). Checked here with `mise run helm:check` (`helm lint` plus `helm template`, default and three `ci/*-values.yaml`); no cluster was started, so the install, upgrade and uninstall proof on kind or k3d and the CI job are follow-ups.
 
 ### 2026-12-04: #696 Terraform module built
@@ -146,6 +147,41 @@ and unit as expected. Not proven: the `apt` and `release` binary sources against
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
 
+### 2026-12-04: #723 Caddy repository variable in the role
+
+Asked (issue #723): the role installed the distro Caddy, which fails `caddy validate` on the
+script's Caddyfile (`handle_errors`, Ubuntu 24.04 ships 2.6.2).
+
+Built: `ahto_caddy_repo` (default `false`), `ahto_caddy_repo_url` and `ahto_caddy_repo_key_url`.
+When true, a `deb822_repository` task (signed key, `install_python_debian`) adds the vendor's APT
+repository before the packages are installed. Default is off so the demo host's behaviour is
+unchanged. The container check no longer installs Caddy by hand: it passes
+`-e ahto_caddy_repo=true`, so the converge now covers the task (the hand-written repository lines
+in `scripts/deploy-check.sh` were a second implementation of the same thing and are gone). The
+container's `ansible-core` is pinned to 2.21.7: 2.22.1 is the latest release but pip finds no 2.22
+for the Python 3.12 of Ubuntu 24.04 (checked 2026-12-04), so 2.21.7 is the latest that installs.
+
+Finding while proving it (2026-12-04): the first container run failed. The role's package task
+keeps the apt index for an hour (`cache_valid_time`), so a repository added in the same run was
+never read and apt installed Ubuntu's 2.6.2. The role now runs `apt update_cache` right after the
+repository changes. Proof: in one Ubuntu 24.04 container the converge installs Caddy 2.11.9,
+`/api/healthz` answers through it, the second run and `--check` report `changed=0`; yamllint,
+ansible-lint (production profile), the syntax check and the drift check pass. The checks ran with
+the pinned versions from pip because `mise run deploy:ansible` could not install `uv` on this
+machine today (sigstore TUF fetch failed); CI runs the mise task. The converge failure output is
+now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
+run was arm64; the vendor repository serves amd64 too).
+
+Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
+network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
+Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
+stays ClusterIP; `p2p.enabled` opens TCP and UDP `p2p.port`; listen and announce stay in
+`config.p2p` (one place for config, no second copy in values); joining is `ahto p2p join` in the
+pod plus a restart, documented in the chart README. Built: values, schema, templates,
+`ci/p2p-values.yaml` (picked up by `mise run helm:check`). Proof: helm lint and template with
+the default values and the new values file. Not proven: a cluster, a LoadBalancer with both
+protocols, a real join from an invite in a pod.
+
 ## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
 
 **Asked.** A CI job for deploy/helm/ahto: `mise run helm:check`, then a kind install with the #698 image, wait ready, query /healthz, `helm test`, upgrade, uninstall.
@@ -181,3 +217,39 @@ path (`docker build`, `k3d image import` or `kind load docker-image`, `image.rep
 `image.tag`, `image.pullPolicy=Never`). No template change.
 
 Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
+
+## Helm chart install proof on kind, with a crawl, 2026-12-04 (#712)
+
+**Asked.** Install proof of `deploy/helm/ahto` on kind: install, wait ready, /healthz, `helm test`, upgrade, uninstall. Check that the read-only root filesystem and the `/tmp` emptyDir are enough for a crawl.
+
+**Found.** #711 already added the repeatable proof (`scripts/deploy-check.sh helm-kind`, task `helm:kind`), so no second script was made. It had no crawl step. Run on the dev server (not a Mac) with docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2. The image was built from `deploy/docker/Dockerfile`'s `release` target over the v0.1.8 Linux archive (checksum verified), loaded with `kind load docker-image`; no ghcr image was pulled, because the registry path is #716's work.
+
+A first run with the crawl step found a chart bug. `kubectl exec deploy/ahto -- ahto crawl ...` (the command in `NOTES.txt`) does not read `/etc/ahto/ahto.yaml`, so it wrote the lake to the CLI default (`/data/share/ahto/lake`) while `ahto serve` reads `lake.dir` = `/data/lake`. The crawl succeeded but the gateway never saw it.
+
+**Decided.** Set `AHTO_CONFIG=/etc/ahto/ahto.yaml` in the container (`ahto --help` documents the variable), so every `ahto` process in the pod uses the same config as the gateway. One env entry in the Deployment; `extraEnv` is appended after it. The `NOTES.txt` command stays as it is.
+
+**Built.** The env entry in `templates/deployment.yaml`; a `crawl_check` step in `helm-kind` (crawl a small public repo in the pod, then `ahto query sql "select count(*) from commits"`, then the restart count). `AHTO_CRAWL_URL` overrides the repo.
+
+**Proof (2026-12-04, trimmed).**
+
+```
+== install        STATUS: deployed, REVISION: 1  (--wait 5m)
+/healthz answers through the Service
+helm test ahto-test: Phase Succeeded
+== crawl in the pod (read-only root, /tmp emptyDir)
+config loaded config_paths=["/etc/ahto/ahto.yaml"]
+fetch, 171 objects, 36 commits, 84 trees, parse stage done
+REPOSITORY                         STATUS     REFS  COMMITS  TREES  BLOBS
+github.com/inorbithr/homebrew-tap  published  1     36       84     51
+ahto query sql: commits = 36
+0 restarts
+== upgrade        REVISION: 2, /healthz answers, helm test Succeeded
+== uninstall      the data claim was kept (resource policy), as documented
+total 1m31s; cluster, image, download removed
+```
+
+The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git fetch into the mirror, diff, parse, publish) needed nothing else: no write error, no restart. Everything ahto writes is under `/data` (HOME, XDG dirs) and `/tmp`. The crawl was small (36 commits); a big crawl may need more `/tmp` space (git scratch), so `resources` and a size limit on the `tmp` volume are for the operator to tune.
+
+**Review fix (same day).** The first crawl check could not catch the bug: two CLI execs both fall back to the same default lake. `crawl_check` now judges from the gateway side: `/data/lake/manifest/current` must exist in the pod, the CLI default lake (`/data/share/ahto/lake`) must not, the commit count must be above 0 and the restart count 0. `extraEnv` may set `AHTO_CONFIG` itself (the chart then renders no default, so no duplicate key); `ci/extra-env-values.yaml` covers it and `helm:check` greps the rendered Deployment for exactly one `AHTO_CONFIG`. Re-run on the dev server: install, healthz, helm test, crawl (36 commits in the served lake, 0 restarts), upgrade, uninstall all passed. `helm-kind` needs pod egress to GitHub (the crawl clones over https).
+
+**Not proven live.** A pull from ghcr (no image yet, #716). A large repository crawl. k3d (kind only).

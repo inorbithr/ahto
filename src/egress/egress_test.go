@@ -282,6 +282,24 @@ func TestStartRefusesBadRoutes(t *testing.T) {
 	}
 }
 
+// TestRouteLoopbackHTTP: a plain http upstream is a model on this machine (Ollama), so it
+// is allowed for a loopback host only.
+func TestRouteLoopbackHTTP(t *testing.T) {
+	for up, ok := range map[string]bool{
+		"http://127.0.0.1:11434": true, "http://[::1]:11434": true, "http://localhost:11434": true,
+		"http://10.0.0.5:11434": false, "http://example.test": false, "http://127.0.0.1.example.test": false,
+		"ftp://127.0.0.1": false, "https://example.test": true,
+	} {
+		h, err := NewHandler(context.Background(), Route{Upstream: up, Header: "x-api-key", Value: "k"})
+		if (err == nil) != ok {
+			t.Errorf("%s: err %v, want ok %v", up, err, ok)
+		}
+		if h != nil {
+			h.Close()
+		}
+	}
+}
+
 func TestCloseStopsTheListener(t *testing.T) {
 	up := upstream(t, nil)
 	before := runtime.NumGoroutine()

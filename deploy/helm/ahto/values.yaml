@@ -69,6 +69,18 @@ service:
   port: 8080
   annotations: {}
 
+# The P2P port, off by default. Turn it on to join or serve a P2P network (docs/p2p.md,
+# docs/networking.md). It opens containerPort `port` on TCP and UDP (QUIC) and adds a
+# second Service, `<fullname>-p2p`, whose type and annotations are set here. Set the same
+# port in config.p2p (listen) and, when peers reach this pod by an outside address, config.p2p
+# announce (the LoadBalancer or node address); 4100 is the ahto default.
+p2p:
+  enabled: false
+  port: 4100
+  service:
+    type: ClusterIP
+    annotations: {}
+
 # Off by default. The gateway has no sign-in, so the host must sit behind your own
 # authenticating proxy before it is reachable from outside.
 ingress:

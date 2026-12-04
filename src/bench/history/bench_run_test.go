@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,10 +124,12 @@ func TestBenchOnARepository(t *testing.T) {
 	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, wrongs), Cost: 0.04}
 	ahto := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.01}
 	o.WriteToken = "t0k"
+	var urls []string
 	o.NewAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
 		if servers == nil {
 			return plain, nil
 		}
+		urls = append(urls, servers["ahto"].URL)
 		// function_call is a write: ahto's arms carry the gateway's write token.
 		if h := servers["ahto"].Headers[protocol.WriteHeader]; h != "t0k" {
 			t.Errorf("ahto's MCP sends write token %q, want the gateway's", h)
@@ -139,6 +142,10 @@ func TestBenchOnARepository(t *testing.T) {
 	}
 	if len(plain.Tasks) != len(ts) || len(ahto.Tasks) != len(ts) {
 		t.Fatalf("runs: files+git %d, ahto alone %d, want %d each", len(plain.Tasks), len(ahto.Tasks), len(ts))
+	}
+	// The ahto arms of a task on one repository read that repository when a call names none.
+	if !slices.ContainsFunc(urls, func(u string) bool { return strings.Contains(u, "repo="+ts[0].RepoID) }) {
+		t.Errorf("no ahto MCP URL is scoped to %s: %q", ts[0].RepoID, urls)
 	}
 	if d := plain.Tasks[0].Dir; !strings.Contains(d, "sample-"+pin[:12]) {
 		t.Errorf("files+git ran in %s, not a clone at the pin", d)
@@ -266,13 +273,19 @@ func TestCap(t *testing.T) {
 	}
 }
 
-func TestWithGroups(t *testing.T) {
-	for in, want := range map[string]string{
-		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=core",
-		"http://127.0.0.1:1/mcp?tools=full": "http://127.0.0.1:1/mcp?tools=full",
+func TestWithParam(t *testing.T) {
+	for _, c := range []struct {
+		in, key, value string
+		keep           bool
+		want           string
+	}{
+		{"http://127.0.0.1:1/mcp", "tools", ahtoGroups, true, "http://127.0.0.1:1/mcp?tools=core"},
+		{"http://127.0.0.1:1/mcp?tools=full", "tools", ahtoGroups, true, "http://127.0.0.1:1/mcp?tools=full"},
+		{"http://127.0.0.1:1/mcp?tools=core", "repo", "r1", false, "http://127.0.0.1:1/mcp?repo=r1&tools=core"},
+		{"http://127.0.0.1:1/mcp?repo=r0", "repo", "r1", false, "http://127.0.0.1:1/mcp?repo=r1"},
 	} {
-		if got, err := withGroups(in); err != nil || got != want {
-			t.Errorf("withGroups(%q) = %q, %v; want %q", in, got, err, want)
+		if got, err := withParam(c.in, c.key, c.value, c.keep); err != nil || got != c.want {
+			t.Errorf("withParam(%q, %q, %q, %v) = %q, %v; want %q", c.in, c.key, c.value, c.keep, got, err, c.want)
 		}
 	}
 }

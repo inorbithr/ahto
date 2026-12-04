@@ -36,6 +36,10 @@ const jailPIDs = 64
 // target must be a directory or a regular file. The caller uses the resolved path.
 func trustedPath(p string, dir bool) (string, error) { return trustedPathFor(p, dir, 0) }
 
+// TrustedPath is trustedPath for the commands that run the host: `ahto sandbox host` checks
+// its own executable with it, since that process keeps root for its whole life.
+func TrustedPath(p string, dir bool) (string, error) { return trustedPath(p, dir) }
+
 // trustedPathFor is trustedPath accepting owner as well as root; tests pass their own
 // uid.
 func trustedPathFor(p string, dir bool, owner uint32) (string, error) {

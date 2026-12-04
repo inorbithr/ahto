@@ -111,12 +111,16 @@ func TestDispatchLive(t *testing.T) {
 		key, realKey = "sk-ant-api03-ahto-live-"+strconv.FormatInt(time.Now().UnixNano(), 36), false
 	}
 
+	var localModel string // set by the local subtest: a model served on this machine
 	run := func(t *testing.T, prov sandbox.Provider, prompt string) ([]*agentv1.RunResponse, *agentv1.Patch, runs.Run, liveTables) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		s := peerSettings()
 		s.Claude.APIKey = key
+		if localModel != "" {
+			s.Claude.BaseURL, s.Claude.Model, s.Claude.Models = "http://127.0.0.1:11434", localModel, []string{localModel}
+		}
 		s.Dispatch.Repos = []string{"github.com/octocat/*"}
 		peer := NewServer(NewRegistry(s, Options{Version: "test"}))
 		peerSt := openRuns(t)
@@ -231,7 +235,29 @@ func TestDispatchLive(t *testing.T) {
 			t.Errorf("with a made-up key the run is %s", r.State)
 		}
 	})
+
+	if m := os.Getenv(liveLocalEnv); m != "" {
+		t.Run("local model", func(t *testing.T) {
+			localModel = m
+			var routes []*egress.Handler
+			msgs, patch, r, _ := run(t, routeProvider{p, &routes}, "Reply with the single word pong. Do not use any tool.")
+			last := msgs[len(msgs)-1].GetEvent()
+			t.Logf("state %s (%s), last %s: %.200s", r.State, r.Error, last.GetKind(), last.GetText())
+			if len(routes) != 1 || routes[0].Sent() == 0 || r.State != runs.Finished || patch == nil {
+				t.Fatalf("the run did not finish through the route: %d routes, state %s", len(routes), r.State)
+			}
+			t.Logf("patch: hosts %v, refused %v", patch.GetHosts(), patch.GetRefusedHosts())
+			if !slices.Equal(patch.GetHosts(), []string{"127.0.0.1"}) || len(patch.GetRefusedHosts()) != 0 {
+				t.Errorf("hosts %v, refused %v: want only 127.0.0.1 reached", patch.GetHosts(), patch.GetRefusedHosts())
+			}
+		})
+	}
 }
+
+// liveLocal runs the claude CLI in a microVM against a model on this machine, such as
+// Ollama on 127.0.0.1:11434 (AHTO_LIVE_LOCAL_MODEL names the model). It is inside
+// TestDispatchLive as a subtest.
+const liveLocalEnv = "AHTO_LIVE_LOCAL_MODEL"
 
 // liveTables are the two run tables a dispatched run leaves: the caller's, which ahto
 // agent runs reads through the caller's ListRuns, and the peer's own.

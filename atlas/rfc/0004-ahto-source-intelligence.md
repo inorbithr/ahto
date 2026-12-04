@@ -771,7 +771,7 @@ lineage.
 | snapshot_id | VARCHAR | SHA-256 hex of the canonical ref list |
 | object_format | VARCHAR | |
 | head_state | VARCHAR | `normal`, `detached`, `empty`, `dangling` |
-| head_target | VARCHAR | the default branch name, or NULL |
+| head_target | VARCHAR | the default branch name, the commit of a detached HEAD, or NULL |
 | ref_count | INTEGER | |
 
 - The canonical ref list is the sorted lines `name NUL target NUL peeled NUL selected NUL
@@ -4470,3 +4470,15 @@ A sync a person or a push asked for still records its run.
 A bare `/mcp` and stdio list the 9 core tools and `describe_tools`, about 6 KB where every
 tool was about 65 KB. `?tools=all`, or `protocol.mcp.default_tools: all`, lists every tool,
 and every tool the allow and deny settings keep is callable by name from any list.
+
+## A detached HEAD's target is its commit (2026-12-04, issue 731)
+
+Asked: after a local repository's HEAD is detached and crawled again, reads with no commit failed.
+Found: the crawl wrote a NULL `head_target` for a detached HEAD, though the column is documented
+as the commit of a detached HEAD, so `DefaultBranch` was empty and `Head` fell through to
+"not crawled". Decided: the crawl writes `Advertisement.HeadValue()` (the commit when detached,
+else the default branch); `DefaultBranch` ignores a detached snapshot; `Head` peels the detached
+commit when there is no branch. Built: `TestDetachedHeadResolvesAfterRecrawl` (red before, green
+after). Note: a lake whose snapshot already holds a NULL target keeps it until HEAD moves, because
+the snapshot id is unchanged. The `head_tree` macro still joins refs on `head_target`, so it
+returns nothing for a detached HEAD (follow-up).

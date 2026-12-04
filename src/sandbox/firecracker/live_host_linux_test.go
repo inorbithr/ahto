@@ -29,8 +29,8 @@ import (
 // liveGatewaySocket names, for the child test, the host socket the gateway uses.
 const liveGatewaySocket = "AHTO_SANDBOX_HOST_GATEWAY_SOCKET"
 
-// TestLiveHost runs the sandbox host as root (sudo -E go test, as TestLive) and a gateway
-// as the user who ran sudo: a copy of this test binary, started with that user's uid,
+// TestLiveHost runs the sandbox host as root (mise run sandbox:live builds the test
+// binary as you and runs it under sudo) and a gateway as the user who ran sudo: a copy of this test binary, started with that user's uid,
 // runs TestLiveHostGateway, which boots a sandbox through the host, uses it and asks the
 // host to stop. The test then checks the host refused root's own connection, and that no
 // process, cgroup or folder of the host is left.

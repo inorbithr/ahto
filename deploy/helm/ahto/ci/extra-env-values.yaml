@@ -1,0 +1,6 @@
+# extraEnv that sets AHTO_CONFIG itself: the chart must not render the key twice.
+extraEnv:
+  - name: AHTO_CONFIG
+    value: /etc/ahto/ahto.yaml
+  - name: AHTO_LOG_LEVEL
+    value: debug
