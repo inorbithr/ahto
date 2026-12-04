@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/decide"
@@ -497,14 +499,17 @@ func debugDeny(signIn bool) []string {
 // opens its store. A store that does not open (another process holds the file) serves
 // it closed, each call answering UNAVAILABLE with the reason, and the next call tries to
 // open it again, so a freed file heals without a restart. A serve on a port also takes
-// OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
-// protocol.allow_remote) and prunes the store to its retention every hour.
+// OTLP/HTTP on --otlp-listen and runs the agent tap on --tap-listen (both loopback only,
+// never in public mode or with protocol.allow_remote), and prunes the store to its
+// retention every hour.
 func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
 	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
 		// Closed: with public mode or allow_remote every call is refused, so the store is
-		// not even opened, and a receiver asked for by name is an error.
-		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
-			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
+		// not even opened, and a receiver or a tap asked for by name is an error.
+		for _, f := range []string{"otlp-listen", "tap-listen"} {
+			if a := cmd.String(f); cmd.Name == "serve" && cmd.IsSet(f) && a != "" && a != "off" {
+				return nil, nil, fmt.Errorf("--%s is off in public mode and with protocol.allow_remote: it has no sign-in", f)
+			}
 		}
 		srv := debug.NewServer(nil, nil, nil)
 		srv.SetPublic(cfg.Public)
@@ -546,10 +551,16 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		}
 		return addr, err
 	}
+	tap, tapStop, err := tapListen(ctx, cmd, &cfg.Agents)
+	if err != nil {
+		return nil, nil, err
+	}
+	stops = append(stops, tapStop)
 	st, err := debug.Open(ctx, cfg.Debug)
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
 		srv := debug.NewServer(nil, err, src)
+		srv.SetTap(tap)
 		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
 			st, err := debug.Open(rctx, cfg.Debug)
 			if err != nil {
@@ -567,6 +578,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		return srv, stop, nil
 	}
 	srv := debug.NewServer(st, nil, src)
+	srv.SetTap(tap)
 	if _, err := run(srv, st); err != nil {
 		stop()
 		return nil, nil, err
@@ -764,6 +776,8 @@ func ServeCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
+			&ucli.StringFlag{Name: "tap-listen", Value: agenttap.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "TAP_LISTEN"), Usage: "loopback host:port of the agent tap, which passes an agent's model calls through /tap/<provider>/ (anthropic, openai, codex, xai, local/<agent>) and shows them in the debugger; \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
+			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Bool("stop") {

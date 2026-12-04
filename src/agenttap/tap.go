@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
 // MaxRequest is the most of a request body the tap reads. A longer body still goes
@@ -91,6 +92,13 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 		t.routes[r.Name] = p
 	}
 	return t, nil
+}
+
+// Listen serves the tap on addr, which must be a loopback address, until ctx ends, and
+// answers the address it listens on. The tap forwards the agents' own credentials, so
+// it has no sign-in and never leaves this machine.
+func (t *Tap) Listen(ctx context.Context, addr string) (string, error) {
+	return loopback.Serve(ctx, "tap-listen", addr, t)
 }
 
 // Close drops the routes' idle upstream connections and stops the reader; a request

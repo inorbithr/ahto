@@ -217,7 +217,7 @@ func TestSettingsReadOnlyWhenPublic(t *testing.T) {
 	}
 }
 
-// A public gateway serves neither pprof nor the OTLP receiver: neither has a sign-in
+// A public gateway serves neither pprof, the OTLP receiver nor the agent tap: none has a sign-in
 // (atlas/rfc/0021).
 func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
@@ -234,6 +234,9 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--otlp-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "otlp-listen") {
 		t.Errorf("public --otlp-listen: %v", err)
+	}
+	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--tap-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "tap-listen") {
+		t.Errorf("public --tap-listen: %v", err)
 	}
 }
 
