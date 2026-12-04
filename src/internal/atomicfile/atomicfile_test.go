@@ -1,8 +1,8 @@
 package atomicfile
 
 import (
-	"fmt"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
