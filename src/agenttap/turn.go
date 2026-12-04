@@ -1,0 +1,209 @@
+package agenttap
+
+import "bytes"
+
+const (
+	// MaxEvent is the largest server-sent event the decoder reads; a larger one is counted
+	// in Dropped and skipped, and the stream goes on.
+	MaxEvent = 4 << 20
+
+	maxTools = 256       // tool calls kept per turn and tools per request; more are counted only
+	maxValue = 256       // bytes kept of a model, stop reason, tool id, name or server
+	maxError = 1024      // bytes kept of an error message
+	keepCap  = 256 << 10 // buffers above this are dropped on Reset, not kept for the next turn
+)
+
+// Format is the wire format of a provider's replies.
+type Format uint8
+
+const (
+	// FormatAnthropic is the Messages API (Claude).
+	FormatAnthropic Format = iota + 1
+	// FormatResponses is OpenAI's Responses API (Codex).
+	FormatResponses
+	// FormatChat is the Chat Completions shape (OpenAI, xAI, local servers).
+	FormatChat
+)
+
+func (f Format) String() string {
+	switch f {
+	case FormatAnthropic:
+		return "anthropic"
+	case FormatResponses:
+		return "responses"
+	case FormatChat:
+		return "chat"
+	}
+	return "unknown"
+}
+
+// ToolCall is one tool the model called in a turn. The arguments are counted, not kept.
+type ToolCall struct {
+	Index    int    // the content block, output item or tool call index the provider gave it
+	ID       []byte // the provider's call id
+	Name     []byte // the tool's name as the model called it
+	Server   []byte // the MCP server, from the provider's field or the mcp__server__tool name
+	ArgBytes int64  // decoded bytes of the arguments
+}
+
+// Turn is what a decoder read from one reply. The byte slices are the decoder's own and
+// stay valid until its next Reset.
+type Turn struct {
+	Model      []byte
+	StopReason []byte // the provider's word for why the reply ended
+	Error      []byte // the error the provider sent, when it sent one
+
+	// Token counts as the provider reports them. Anthropic counts InputTokens apart from
+	// the cache reads and writes; OpenAI counts the cached tokens within InputTokens.
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+
+	Tools []ToolCall
+
+	// Content is set once the reply produced output (text, thinking or a tool call); the
+	// gateway reads its first change as the time to first token.
+	Content       bool
+	TextBytes     int64 // decoded bytes of text output
+	ThinkingBytes int64 // decoded bytes of reasoning output
+	Bytes         int64 // body bytes read
+	Events        int64 // server-sent events read
+	Dropped       int64 // events or bodies that could not be read
+	Done          bool  // the reply ended the way the format ends one
+}
+
+// reset empties the turn and keeps its buffers.
+func (t *Turn) reset() {
+	*t = Turn{Model: t.Model[:0], StopReason: t.StopReason[:0], Error: t.Error[:0], Tools: t.Tools[:0]}
+}
+
+// find returns the tool call with index, or nil.
+func (t *Turn) find(index int) *ToolCall {
+	for i := len(t.Tools) - 1; i >= 0; i-- {
+		if t.Tools[i].Index == index {
+			return &t.Tools[i]
+		}
+	}
+	return nil
+}
+
+// tool returns the tool call with index, adding it when new; nil past maxTools.
+func (t *Turn) tool(index int) *ToolCall {
+	if tc := t.find(index); tc != nil {
+		return tc
+	}
+	n := len(t.Tools)
+	switch {
+	case n >= maxTools:
+		return nil
+	case n < cap(t.Tools):
+		t.Tools = t.Tools[:n+1]
+		tc := &t.Tools[n]
+		*tc = ToolCall{Index: index, ID: tc.ID[:0], Name: tc.Name[:0], Server: tc.Server[:0]}
+		return tc
+	}
+	t.Tools = append(t.Tools, ToolCall{Index: index})
+	return &t.Tools[n]
+}
+
+// set takes the raw JSON values of the call's id, name and server; each is kept only when
+// it is a non-empty string. Without a server, one is read from an mcp__server__tool name.
+func (tc *ToolCall) set(id, name, server []byte) {
+	set(&tc.ID, id)
+	set(&tc.Server, server)
+	set(&tc.Name, name)
+	if len(tc.Server) == 0 {
+		if s, _, ok := SplitMCPName(tc.Name); ok {
+			tc.Server = append(tc.Server, s...)
+		}
+	}
+}
+
+var (
+	mcpPrefix = []byte("mcp__")
+	mcpSep    = []byte("__")
+)
+
+// SplitMCPName splits a tool name an agent gives an MCP tool, mcp__<server>__<tool>, into
+// the server and the tool; ok is false for any other name.
+func SplitMCPName(name []byte) (server, tool []byte, ok bool) {
+	if !bytes.HasPrefix(name, mcpPrefix) {
+		return nil, nil, false
+	}
+	rest := name[len(mcpPrefix):]
+	i := bytes.Index(rest, mcpSep)
+	if i <= 0 || i+len(mcpSep) >= len(rest) {
+		return nil, nil, false
+	}
+	return rest[:i], rest[i+len(mcpSep):], true
+}
+
+// usage reads a usage object in any of the three formats.
+func (t *Turn) usage(v []byte) {
+	m, _ := object(v)
+	for {
+		k, val, ok := m.next()
+		if !ok {
+			return
+		}
+		var dst *int64
+		switch string(k) {
+		case "input_tokens", "prompt_tokens":
+			dst = &t.InputTokens
+		case "output_tokens", "completion_tokens":
+			dst = &t.OutputTokens
+		case "cache_read_input_tokens":
+			dst = &t.CacheReadTokens
+		case "cache_creation_input_tokens":
+			dst = &t.CacheWriteTokens
+		case "input_tokens_details", "prompt_tokens_details":
+			if n, ok := number(member(val, "cached_tokens")); ok {
+				t.CacheReadTokens = n
+			}
+			continue
+		default:
+			continue
+		}
+		if n, ok := number(val); ok {
+			*dst = n
+		}
+	}
+}
+
+// setError keeps an error value: a string, or an object's message, else its type, else
+// its code. An error value nested under "error" is read through.
+func (t *Turn) setError(v []byte) {
+	if e := member(v, "error"); e != nil {
+		v = e
+	}
+	if _, ok := rawString(v); !ok {
+		var msg, typ, code []byte
+		m, _ := object(v)
+		for {
+			k, val, ok := m.next()
+			if !ok {
+				break
+			}
+			switch string(k) {
+			case "message":
+				msg = val
+			case "type":
+				typ = val
+			case "code":
+				code = val
+			}
+		}
+		switch {
+		case len(str(msg)) > 0:
+			v = msg
+		case len(str(typ)) > 0:
+			v = typ
+		default:
+			v = code
+		}
+	}
+	if len(str(v)) > 0 {
+		t.Error = appendString(t.Error[:0], v, maxError)
+	}
+}

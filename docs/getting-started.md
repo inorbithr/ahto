@@ -136,6 +136,8 @@ ahto history README.md            # the commits that changed a file, newest firs
 ```sh
 ahto serve                        # then open http://127.0.0.1:8080
 ahto serve --no-ui                # the gateway alone
+ahto serve -b                     # the same server in the background; prints the address and the PID
+ahto serve --stop                 # stop it
 mise run dev:all                  # for work on ui/app: the gateway, then the web app on http://127.0.0.1:8081
 ```
 
@@ -153,6 +155,34 @@ web app out. A binary built in the checkout embeds the web app when `ui/app/dist
 build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`). To work on
 the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
 stops both on Ctrl-C.
+
+`ahto serve -b` (`--background`) starts the same server detached from the terminal, waits until it
+answers `/healthz`, prints the address and the PID, and returns. Its log and pid file are in
+`$XDG_STATE_HOME/ahto` (else `~/.local/state/ahto`), as `serve-<port>.log` and `serve-<port>.pid`.
+A second `-b` on the same port, or on the same lake folder, is refused with the PID of the one
+running. `ahto serve --stop` (with the same `--listen`, if you set one) ends it and waits for it to
+exit. Both need a fixed port; `--listen host:0` is refused. If the server fails to start, `-b`
+prints the end of the log and exits non-zero.
+
+<!-- private:start -->
+## Docker
+
+The image runs `ahto serve` with the web app, and the lake lives on one volume, `/data`. Crawling
+works inside it (the image has Git). Publish the port on 127.0.0.1 only: inside the container the
+gateway listens on all addresses (`protocol.allow_remote`), and it has no sign-in.
+
+```sh
+docker run --detach --name ahto -p 127.0.0.1:8080:8080 -v ahto-data:/data ghcr.io/inorbithr/ahto:latest
+docker exec ahto ahto crawl https://github.com/golang/example   # then open http://127.0.0.1:8080
+docker run --rm ghcr.io/inorbithr/ahto:latest version
+```
+
+`docker compose -f deploy/docker/compose.yaml up --detach` does the same. The image is a static
+musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's build script, for
+linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
+`mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`
+is its health check.
+<!-- private:end -->
 
 ## Connect a coding agent
 

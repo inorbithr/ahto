@@ -154,9 +154,6 @@ func clipPlaces(places string) string {
 	return places
 }
 
-// isTestPath mirrors the lake's isTest convention closely enough for a Go-side filter.
-var isTestPath = regexp.MustCompile(`(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$`)
-
 // senseWeakTests composes exported_api (the exported set) with explain_symbol's "tests that
 // reach it" section: an exported function or method no test reaches is a finding, scored by its
 // caller count so the untested code the most things rely on sorts first. Bounded by Options.TestCap
@@ -174,7 +171,7 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 		if kind != "function" && kind != "method" {
 			continue
 		}
-		if path == "" || name == "" || isTestPath.MatchString(path) {
+		if path == "" || name == "" || filerole.TestFile(path) {
 			continue
 		}
 		if probed >= cap {

@@ -1,0 +1,11 @@
+apiVersion: v2
+name: ahto
+description: The ahto gateway (web app, API and MCP server) with its lake on a volume
+type: application
+version: 0.1.0
+# appVersion is the default image tag. The release workflow or a human bumps it with the image.
+appVersion: "latest"
+home: https://ahto.dev
+sources:
+  - https://github.com/inorbithr/ahto
+kubeVersion: ">=1.27.0-0"

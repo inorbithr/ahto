@@ -213,3 +213,68 @@ func TestCodeFindings(t *testing.T) {
 		t.Errorf("an unknown kind: %d %s", resp.StatusCode, body)
 	}
 }
+
+// TestKeyFixtures: a key file that only a test in its folder reads is set aside (golang/go's
+// crypto/x509/platform_root_key.pem); the same key read by production code, or only
+// resembling a test's file name, stays graded.
+func TestKeyFixtures(t *testing.T) {
+	fake := secscantest.Fake()
+	key := fake["private-key"] + "\n"
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "x509/key.pem", key, "fixture")
+	gittest.Commit(t, w, "x509/x_test.go", "package x509\n\nfunc TestKey() { _ = read(\"key.pem\") }\n", "its test")
+	gittest.Commit(t, w, "app/key.pem", key, "shipped key")
+	gittest.Commit(t, w, "app/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "reader")
+	gittest.Commit(t, w, "app/other_test.go", "package main\n\nfunc TestOther() {}\n", "unrelated test")
+	gittest.Commit(t, w, "both/key.pem", key, "key named by code and a test")
+	gittest.Commit(t, w, "both/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "shipped reader")
+	gittest.Commit(t, w, "both/key_test.go", "package main\n\nfunc TestKey() { _ = read(\"key.pem\") }\n", "test reader")
+	gittest.Commit(t, w, "lib/key.pem", key, "lookalike")
+	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
+	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
+	gittest.Git(t, w, "tag", "v1")
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	ids := func(aside bool) string {
+		var fl securityv1.ListFindingsResponse
+		q := url.Values{"repo": {repo}}
+		if aside {
+			q.Set("aside", "true")
+		}
+		resp, body := f.get(t, "/v1/security/findings?"+q.Encode())
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%d %s", resp.StatusCode, body)
+		}
+		if err := protojson.Unmarshal(body, &fl); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range fl.GetFindings() {
+			got = append(got, x.GetPath()+"="+x.GetAside())
+		}
+		slices.Sort(got)
+		return strings.Join(slices.Compact(got), ",")
+	}
+	if got, want := ids(false), "app/key.pem=,both/key.pem=,lib/key.pem="; got != want {
+		t.Errorf("graded = %s, want %s", got, want)
+	}
+	if got, want := ids(true), "web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
+		t.Errorf("aside = %s, want %s", got, want)
+	}
+}

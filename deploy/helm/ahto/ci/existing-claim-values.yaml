@@ -1,0 +1,5 @@
+persistence:
+  existingClaim: my-ahto-data
+extraEnv:
+  - name: AHTO_LOG_LEVEL
+    value: debug

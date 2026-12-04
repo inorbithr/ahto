@@ -323,3 +323,9 @@ The tap sits between an agent and its model, so it is measured, not assumed:
 - 2026-12-04: review agreed with changes (taken in above); the owner approved the per-process
   wrapper first, asked for headers to be shown with secrets masked, for the Debugger to be
   reused rather than duplicated, and for latency P50, P95 and P99; building started (chunk 1).
+- 2026-12-04: chunk 1 built (PR 694): `src/agenttap` reads Messages, Responses and Chat
+  Completions streams and whole replies, and the request's tools and sizes. 0 allocs/op on
+  200 KiB streams at about 630 to 1,400 MB/s on one core: 2.6× today's chat-agent loop on the
+  same stream, and request reading 2.3× `encoding/json`. Six fuzz targets ran with no
+  crashers. Found while building: the chat agent's SSE loop and four per-agent usage structs
+  repeat what the package reads; both are follow-ups. Next is chunk 2, the gateway.

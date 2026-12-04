@@ -33,6 +33,8 @@ protoc-gen-go-grpc = "1.6.2"
 # mise puts the first tool first on PATH, and a node install can carry its own global pnpm.
 pnpm = "12.9.1"
 node = "24"
+# The Helm chart in deploy/helm/ahto (mise run helm:check).
+helm = "4.3.2"
 
 [env]
 # Use the Go named above. Never download another toolchain because a go.mod asks for it.
@@ -220,6 +222,12 @@ description = "Adapter tests against the Postgres and ClickHouse of compose.yaml
 depends = ["compose:up"]
 run = "set -a && . ./.env && set +a && AHTO_TEST_ADAPTERS=1 go test -race -count=1 -v -run 'TestAgainstAServer' ./src/adapters/postgres ./src/adapters/clickhouse"
 
+# ---- the ahto image (deploy/docker/Dockerfile) ----
+
+[tasks."docker:build"]
+description = "Build the ahto image for this machine's architecture as ahto:dev (the release's build in a container; deploy/docker/Dockerfile). Needs Docker or colima"
+run = "docker build -f deploy/docker/Dockerfile --build-arg AHTO_VERSION=$(scripts/version.sh) -t ahto:dev ."
+
 # ---- local servers (compose.yaml) ----
 
 [tasks."compose:up"]
@@ -237,6 +245,19 @@ run = "docker compose down --volumes"
 [tasks."compose:logs"]
 description = "Follow the logs of Postgres and ClickHouse"
 run = "docker compose logs --follow --tail 100"
+
+# ---- the Helm chart (deploy/helm/ahto) ----
+
+[tasks."helm:check"]
+description = "Lint the Helm chart (values.schema.json included) and render it with the default values and every deploy/helm/ahto/ci/*-values.yaml; needs no cluster"
+run = """
+helm lint deploy/helm/ahto
+helm template ahto deploy/helm/ahto > /dev/null
+for f in deploy/helm/ahto/ci/*-values.yaml; do
+  helm lint deploy/helm/ahto -f "$f"
+  helm template ahto deploy/helm/ahto -f "$f" > /dev/null
+done
+"""
 
 [tasks.bench]
 description = "Benchmarks with allocation counts"

@@ -65,6 +65,16 @@ var (
 	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
 )
 
+// TestFilePattern is the conventions that name a test file by its own name (not its folder):
+// _test.go, test_x.py, x.test.ts, FooTests.java, _test.rs. The lake's isTest SQL and the
+// self-review's test filter use it, so there is one list. Of's Test role is wider (folders).
+const TestFilePattern = `(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$`
+
+var testFile = regexp.MustCompile(TestFilePattern)
+
+// TestFile says whether p is a test file by its name, as TestFilePattern.
+func TestFile(p string) bool { return testFile.MatchString(p) }
+
 // VendorDir says whether p is inside a folder that holds someone else's copy of code:
 // vendor, third_party, node_modules, Pods and the like. It is the narrow directory rule
 // only; go-enry's wider linguist patterns (dist/, cache/, deps/, external/, debian/,
@@ -111,6 +121,39 @@ func NonProduct(p string) string {
 		return AsideExamples
 	case toolingDir.MatchString(p):
 		return AsideTooling
+	}
+	return ""
+}
+
+// keyExt and keyName name key and certificate files: PEM, DER, PKCS#12 and Java stores by
+// extension, OpenSSH private keys by name. No regexp: the scan asks this of every file.
+var (
+	keyExt  = map[string]bool{".pem": true, ".key": true, ".crt": true, ".cer": true, ".der": true, ".p12": true, ".pfx": true, ".jks": true}
+	keyName = map[string]bool{"id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true}
+)
+
+// KeyFile says whether p is a key or certificate file.
+func KeyFile(p string) bool {
+	base := path.Base(p)
+	if keyName[strings.ToLower(base)] {
+		return true
+	}
+	i := strings.LastIndexByte(base, '.')
+	return i >= 0 && len(base)-i <= 4 && keyExt[strings.ToLower(base[i:])]
+}
+
+// TestRole says whether p is a test file or sits in a test folder (the role Test).
+func TestRole(p string) bool { return enry.IsTest(p) || testPath.MatchString(p) }
+
+// KeyFixture says whether the key or certificate at p is a test fixture by its path alone:
+// it sits under testdata/, fixtures/ or another test path the role knows. A key the path does
+// not give away may still be one a test in the same folder reads: the scan checks that (see
+// query.ScanCode). It returns AsideTests or "". It asks TestRole, wider than the test rules
+// of NonProduct, on purpose: a key file has no code to be shipped, so any test path makes it
+// a fixture, where a source file on the same path would stay graded.
+func KeyFixture(p string) string {
+	if KeyFile(p) && TestRole(p) {
+		return AsideTests
 	}
 	return ""
 }
