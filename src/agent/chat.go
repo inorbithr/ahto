@@ -265,10 +265,15 @@ func (a *chatAgent) loop(ctx context.Context, t Task, em *emitter) (string, erro
 			}{true}
 		}
 		msg, err := a.turn(ctx, req, &usage, em)
+		usage.Turns = turn
 		if err != nil {
+			// A failed turn still reports the tokens it used.
+			if usage != (Usage{Turns: turn}) {
+				u := usage
+				em.send(Event{Kind: EventUsage, Usage: &u})
+			}
 			return "", err
 		}
-		usage.Turns = turn
 		u := usage
 		if !em.send(Event{Kind: EventUsage, Usage: &u}) {
 			return "", errStopped
@@ -343,6 +348,11 @@ func (a *chatAgent) turn(ctx context.Context, req chatRequest, usage *Usage, em 
 		return true
 	}
 	err = dec.Stream(resp.Body)
+	// Count what the provider reported even when the stream then fails: the tokens were
+	// spent, so a failed run must not be under-counted.
+	usage.InputTokens += dec.InputTokens
+	usage.OutputTokens += dec.OutputTokens
+	usage.CachedTokens += dec.CacheReadTokens
 	if herr != nil {
 		return msg, herr
 	}
@@ -355,9 +365,6 @@ func (a *chatAgent) turn(ctx context.Context, req chatRequest, usage *Usage, em 
 	if dec.Dropped > 0 {
 		return msg, fmt.Errorf("%s: reading the stream: an event was too large or not JSON", a.name)
 	}
-	usage.InputTokens += dec.InputTokens
-	usage.OutputTokens += dec.OutputTokens
-	usage.CachedTokens += dec.CacheReadTokens
 	msg.Content = text.String()
 	for i := range msg.ToolCalls {
 		c := &msg.ToolCalls[i]
