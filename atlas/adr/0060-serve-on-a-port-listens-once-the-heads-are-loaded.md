@@ -1,0 +1,49 @@
+---
+kind: adr
+number: 60
+title: ahto serve on a port listens once the heads are loaded
+status: accepted
+date: 2026-12-04
+public: true
+summary: "ahto serve on a port listened as soon as the manifest loaded, so the first calls shared the machine with the whole warm-up and the first explain_symbol took 9.4 s. It now listens once the heads of the first manifest are loaded (each repository's head, default branch chain, head_reach and Rust rows), capped by --warm-wait. Waiting for the whole warm-up was measured and rejected: the port opened after 23 s."
+---
+
+## Context
+
+`Server.Start` loads the manifest and warms in two parts. `warmHeads` resolves each
+repository's head and loads its default branch chain, `head_reach` and the Rust rows.
+`warm` runs the security scans and builds the code and search indexes. Both ran after
+`ahto serve` had opened its port, so the first calls ran beside all of it.
+
+Measured on a laptop with a lake of 10 repositories, first calls on the ahto repository
+after a restart (RFC 0043, Status log 2026-12-04):
+
+| | Listen at once | Listen after the whole warm-up | Listen after the heads |
+|---|---|---|---|
+| Port opens after start | at once | 23.4 s | 2.5 to 2.6 s |
+| First explain_symbol | 9,415 ms | 3,195 ms | 6,328 to 6,466 ms |
+| Last of five first answers after start | | 31.1 s | 19.5 to 25.5 s |
+
+Repeat calls answered in 1 to 5 ms in every setup.
+
+## Decision
+
+- `source.Server.Warmed()` returns a channel that closes when `warmHeads` of the first
+  manifest ends, at once when there is no lake, and on `Close`. It logs
+  `source: heads ready` with the time it took.
+- `ahto serve` on a port waits for it before it listens, for at most `--warm-wait`
+  (`AHTO_WARM_WAIT`, default 2m). `0` listens at once. When the cap passes it logs a
+  warning and listens anyway. A stop during the wait exits cleanly.
+- `ahto serve --stdio` does not wait: the agent that started it is already waiting on it.
+- The security scans and the code and search indexes keep warming after the port opens.
+  Later manifests warm beside the calls, as before.
+
+## Consequences
+
+- A client that connects in the first seconds after a restart is refused until the heads
+  are loaded, so health checks and agents need to retry for a few seconds.
+- Every answer that reads the default branch head has it once the port opens. The first
+  calls are slower than after the whole warm-up because they run beside the scans and
+  index builds; the answers still arrive 6 to 12 s sooner.
+- Running the rest of the warm-up at a lower share of the machine while calls run is left
+  open (RFC 0043 follow-up).

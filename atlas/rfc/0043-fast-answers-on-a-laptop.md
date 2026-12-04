@@ -307,7 +307,8 @@ tens of thousands of them.
   - Decided: the heads gate. Every default branch head is ready when the port opens and
     the answers arrive 6 to 12 s sooner than with the whole warm-up gate. Each first call is
     slower than after the whole warm-up because it shares the machine with the security
-    scans and the search indexes still being built.
+    scans and the search indexes still being built. Recorded as ADR 0060
+    (`atlas/adr/0060-serve-on-a-port-listens-once-the-heads-are-loaded.md`).
   - Trade-off: a client that connects in the first seconds is refused instead of waiting, so
     a service health check needs retries.
   - Follow-up: run the rest of the warm-up at a lower share of the machine while calls are
