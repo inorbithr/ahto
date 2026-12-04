@@ -385,7 +385,8 @@ func editJSON(path, key string, server map[string]any) error {
 }
 
 // writePrivate writes a config that holds a token: 0600, its folder made if missing, and
-// written to a temp file renamed into place so a crash never leaves a truncated config. A symlinked config is written through.
+// written to a temp file renamed into place so a crash never leaves a truncated config.
+// A symlinked config is written through the link.
 func writePrivate(path string, b []byte) error {
 	if r, err := filepath.EvalSymlinks(path); err == nil {
 		path = r // a config linked into a dotfiles folder stays a link
