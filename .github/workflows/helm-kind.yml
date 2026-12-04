@@ -1,0 +1,46 @@
+# Installs deploy/helm/ahto in a throwaway kind cluster (scripts/deploy-check.sh helm-kind):
+# the image is built from the latest release's Linux archive, so no registry is needed; then
+# /healthz through the Service, `helm test`, an upgrade and an uninstall. Lint and template
+# are the `helm:check` entry of ci/checks.json. This runs only when the chart, the image
+# recipe, the script or this file change, so it is not a required check. Actions are pinned
+# to commits (tags read 2026-12-04).
+name: helm-kind
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/helm/**
+      - deploy/docker/Dockerfile
+      - scripts/deploy-check.sh
+      - .github/workflows/helm-kind.yml
+  pull_request:
+    paths:
+      - deploy/helm/**
+      - deploy/docker/Dockerfile
+      - scripts/deploy-check.sh
+      - .github/workflows/helm-kind.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-kind-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # helm from mise.toml (locked); kind and kubectl are pinned on the helm:kind task and
+      # installed by mise when it runs.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: helm
+          cache: false
+      - run: mise run helm:kind

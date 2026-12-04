@@ -106,4 +106,80 @@ and `validate` pass on all three directories; `terraform plan -refresh=false` wi
 modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
 signature check; CI runs it), a real apply and destroy.
 
+### 2026-12-04: #705 log rotation and #706 --status
+Asked: cap the `serve -b` log (#705) and add `serve --status` (#706). Both change `cli/serve_background.go`, so one PR.
+Found: the log was opened append-only with no limit; `--stop` held the only pid-file lookup inline.
+Decided: at each `-b` start, a log over 10 MiB moves to `serve-<port>.log.1` (one old file, replaced each time); no new dependency, no rotation while the server runs. `--status` shares one helper with `--stop` (`liveServeRecord`), prints PID, address, uptime (the age of the pid file, written at start) and lake, and returns the same "no background server" error (exit 1) when none.
+Built: `rotateServeLog`, `serveStatus`, the `--status` flag, tests in `cli/serve_background_test.go`, docs in `docs/getting-started.md` and `docs/commands.md`.
+
+### 2026-12-04: #697 Ansible role built
+
+What was built: `deploy/ansible/` with the role `ahto` (user, `/etc/ahto/ahto.yaml`, units and
+timers, Caddy, ufw), `playbooks/ahto.yml`, a README (variables, how to keep the role and the
+script in step, how to add a variable, a role or a playbook), `scripts/deploy-check.sh ansible`
+(yamllint, ansible-lint production profile, syntax check, drift check) and
+`scripts/deploy-check.sh ansible-docker` (container converge). `mise run deploy:ansible` and a
+`ci/checks.json` entry run the first. `scripts/demo-server.sh` got a header comment only; its
+behaviour is unchanged.
+
+Decisions and why:
+- The script stays the source of truth. The templates were extracted verbatim from its heredocs
+  and parameterised only for memory, cpu weight and the Caddy domain. The drift check compares
+  units and Caddyfile byte for byte and `ahto.yaml` as parsed YAML.
+- `tasks/render.yml` holds the three template tasks and uses an `ahto_root` prefix (empty on a
+  server), so the drift check renders the real tasks into a scratch directory.
+- `ahto.yaml` is layered: base, then the read-only `rpcs.deny`, then `ahto_config_overrides`.
+- Binary source is one variable: `existing` (what `scripts/deploy.sh` leaves), `apt`
+  (`deb822_repository`, the older `apt_repository` is deprecated), `release` (SHA256SUMS checked)
+  or `path`.
+- Pinned on 2026-12-04: ansible-core 2.22.1, ansible-lint 26.11.1, yamllint 1.38.0,
+  community.general 14.1.0.
+- Finding: the script's Caddyfile needs a newer Caddy than Ubuntu 24.04's package (2.6.2 fails
+  `caddy validate` on `handle_errors`). The container check uses the vendor repository (2.11.9).
+
+Proof (2026-12-04, no cloud touched): the drift check passes, and fails by file name when a
+timer template or a config key is changed. In one Ubuntu 24.04 container with systemd and a stub
+binary: first converge ok, second run `changed=0`, `--check --diff` `changed=0`, `/healthz` 200
+directly and through Caddy at `/api/healthz`, services and timers active, ufw with OpenSSH, 80
+and 443, ownership and modes as the script sets them; a run with other values changed the config
+and unit as expected. Not proven: the `apt` and `release` binary sources against real servers, a
+real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
+script instead, and molecule is a follow-up.
+
+## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
+
+**Asked.** A CI job for deploy/helm/ahto: `mise run helm:check`, then a kind install with the #698 image, wait ready, query /healthz, `helm test`, upgrade, uninstall.
+
+**Found.**
+- `helm:check` existed as a mise task (#713) but no check in ci/checks.json ran it, so CI did not lint or render the chart.
+- The #698 container image is built by the `image` job of release.yml from the release archives. The v0.1.8 release run has no such job and the ghcr package is not pullable anonymously (checked 2026-12-04), so a CI job cannot count on pulling it.
+- Latest releases read 2026-12-04: kind v0.33.0, kubectl v1.37.3, helm v4.3.2 (already pinned), jdx/mise-action v5.5.0, actions/checkout v7.0.1.
+
+**Decided.**
+- Lint and template run as the `helm:check` entry of ci/checks.json, in the image job (helm is in `[tools]`, so the image carries it). The loop moved from the mise task into `scripts/deploy-check.sh helm`, next to the terraform and ansible modes; the task calls it.
+- The kind smoke is a script mode, `scripts/deploy-check.sh helm-kind` (task `helm:kind`, kind and kubectl pinned on the task). It builds the image from deploy/docker/Dockerfile's `release` target over the latest release's Linux archive, checked against that release's SHA256SUMS, so no registry or secret is needed. It reaches /healthz through the API server's service proxy, so no port-forward is left behind.
+- It runs in its own workflow, `.github/workflows/helm-kind.yml`, only when the chart, the Dockerfile, the script or the workflow change. It is not a required check. It does not run in the image job (no docker there) and never on a Mac.
+
+**Built.** The two script modes, the `helm:kind` task, the `helm:check` check entry, the workflow, README lines.
+
+**Proof (2026-12-04).** `mise run helm:check` passes on the Mac. `helm-kind` ran once on the dev server (docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2): install, /healthz through the Service, `helm test`, upgrade (revision 2), `helm test`, uninstall, claim kept; 2 m 24 s; the cluster, image and download were gone afterwards. It found a doc error: with release name `ahto` the Service and claim are named `ahto`, not `ahto-ahto`; the chart README was fixed.
+
+**Not proven live.** The workflow itself on a GitHub runner (first run is the PR's own). The check entry in the CI image (the image must have been rebuilt since #713 added helm).
+## Helm README install commands (issue 740, 2026-12-04)
+
+Asked: the README's install block failed as written (a dogfood run on main 003127c4, chart
+0.1.0).
+
+Found: with the release named `ahto`, `ahto.fullname` in `templates/_helpers.tpl` is `ahto`
+(the release name contains the chart name), so the Service is `svc/ahto`, not `svc/ahto-ahto`,
+and the claim is `ahto`. `.github/workflows/release.yml` tags the image `${TAG#v}`, so the tag
+has no `v`. No release had pushed an image, so the default tag (`appVersion` `latest`) cannot
+pull. `helm template ahto deploy/helm/ahto` confirms every object is named `ahto`.
+
+Decided: fix the commands, explain the naming rule in one paragraph, and add the local-build
+path (`docker build`, `k3d image import` or `kind load docker-image`, `image.repository`,
+`image.tag`, `image.pullPolicy=Never`). No template change.
+
+Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
+
 - 2026-12-04, #701 `ahto query-service` (item 4, step one of ahto-light): built `src/queryservice` (an Arrow Flight SQL server over the lake) and `cli/queryservice.go`. It reuses `query.OpenLakes`, `engine.LockDown` and `engine.SelectArrow` (the read-only check, the shadow, email hiding and the row limit are the gateway's, not a copy), the manifest poll of `source.refresh` (`source.PollInterval`, the same lake id and sequence test), `source.StatusOf` (the gateway's error to gRPC code map, now exported) and `loopback.Addr`. Auth is a bearer token compared in constant time, required on any non-loopback address; TLS by `--tls-cert` and `--tls-key` or a proxy. The image is `deploy/docker/Dockerfile.query-service` on top of the #709 image (same binary, same non-root user, same architectures); the Helm chart has an optional `queryService` Deployment and Service with its own pod labels. Proof: `cli/queryservice_test.go` starts it on a free port and a Go Flight SQL client gets the rows `ahto query sql -o csv` prints for a fixed set of statements; writes, multi statements, a missing table, a missing and a wrong token are refused; a new crawl shows within the poll; TLS and the health check in `src/queryservice`. Not built here: the worker process of `source/isolate.go` (operating-system time and memory caps per query) is not applied, so step one runs the engine in the service process with the engine's own limits (follow-up); publishing the image needs a `.github/` change (follow-up); the `ahto_light` client is #702. Numbers of the spike are in the PR.

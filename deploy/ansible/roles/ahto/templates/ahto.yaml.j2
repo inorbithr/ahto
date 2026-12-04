@@ -1,0 +1,11 @@
+{#
+  ahto.yaml of the read-only demo (scripts/demo-server.sh). The values come from defaults/main.yml:
+  base, then the read-only denials, then ahto_config_overrides.
+#}
+{% set cfg = ahto_config_base %}
+{% if ahto_read_only %}
+{% set cfg = cfg | combine({'protocol': {'rpcs': {'deny': ahto_rpcs_deny}}}, recursive=True) %}
+{% endif %}
+{% set cfg = cfg | combine(ahto_config_overrides, recursive=True) %}
+# Managed by Ansible (role ahto). Changes here are overwritten on the next run.
+{{ cfg | to_nice_yaml(indent=2, sort_keys=False) }}

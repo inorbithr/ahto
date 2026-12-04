@@ -89,7 +89,7 @@ func fixtureKeys(n int, file func(int) (string, git.OID, int64, bool), read func
 			continue
 		}
 		set := byCode
-		if maybeTest(p) && filerole.TestRole(p) {
+		if maybeTest(p) && filerole.IsTest(p, true) {
 			set = byTest
 		}
 		if !slices.ContainsFunc(names, func(k string) bool { return !set[k] }) {
@@ -116,7 +116,7 @@ func fixtureKeys(n int, file func(int) (string, git.OID, int64, bool), read func
 	return out
 }
 
-// maybeTest is a cheap filter before filerole.TestRole's regexps: every test file name or
+// maybeTest is a cheap filter before filerole.IsTest regexps: every test file name or
 // folder the role knows has "test" or "spec" in it.
 func maybeTest(p string) bool {
 	p = strings.ToLower(p)

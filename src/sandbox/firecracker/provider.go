@@ -20,6 +20,9 @@ const (
 	MaxMemMiB      = 8192
 	MaxVCPU        = 8
 	MaxWorkMiB     = 16384
+
+	DefaultUIDBase      = 900000
+	DefaultMaxSandboxes = 64
 )
 
 // Config says where the provider finds its programs and images, and where it keeps its
@@ -82,10 +85,10 @@ func (c Config) withDefaults() (Config, error) {
 		c.ParentCgroup = "ahto-sandbox"
 	}
 	if c.UIDBase == 0 {
-		c.UIDBase = 900000
+		c.UIDBase = DefaultUIDBase
 	}
 	if c.MaxSandboxes == 0 {
-		c.MaxSandboxes = 64
+		c.MaxSandboxes = DefaultMaxSandboxes
 	}
 	if c.BootTimeout == 0 {
 		c.BootTimeout = 30 * time.Second

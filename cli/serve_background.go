@@ -28,6 +28,10 @@ import (
 // serveStopTimeout is how long --stop waits for the server to leave after SIGTERM.
 const serveStopTimeout = 30 * time.Second
 
+// serveLogMax is the size at which a start moves the log to serve-<port>.log.1 (one old
+// file is kept) and begins a new one.
+const serveLogMax = 10 << 20
+
 // serveExe and serveArgv say what is started again: this binary with its own arguments.
 // A test points them at its own helper process.
 var (
@@ -52,6 +56,14 @@ func serveStateDir() (string, error) {
 
 func servePidPath(dir string, port string) string { return filepath.Join(dir, "serve-"+port+".pid") }
 func serveLogPath(dir string, port string) string { return filepath.Join(dir, "serve-"+port+".log") }
+
+// rotateServeLog moves the log at path to path+".1", replacing an older one, when it is
+// larger than max bytes. A failure is ignored: the log then just keeps growing.
+func rotateServeLog(path string, max int64) {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > max {
+		_ = os.Rename(path, path+".1")
+	}
+}
 
 func readServeRecord(path string) (serveRecord, error) {
 	b, err := os.ReadFile(path)
@@ -135,7 +147,7 @@ func serveAddr(ctx context.Context, cmd *ucli.Command) (port, base string, err e
 	}
 	_, port, err = net.SplitHostPort(strings.TrimPrefix(base, "http://"))
 	if err != nil || port == "0" {
-		return "", "", errors.New("serve: --background and --stop need a fixed port in --listen (not 0)")
+		return "", "", errors.New("serve: --background, --stop and --status need a fixed port in --listen (not 0)")
 	}
 	return port, base, nil
 }
@@ -179,6 +191,7 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	logPath := serveLogPath(dir, port)
+	rotateServeLog(logPath, serveLogMax)
 	logFrom := int64(0) // the log is appended, so a failed start shows only its own lines
 	if fi, err := os.Stat(logPath); err == nil {
 		logFrom = fi.Size()
@@ -288,9 +301,8 @@ func serveStop(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	pidPath := servePidPath(dir, port)
-	r, err := readServeRecord(pidPath)
-	if err != nil || !serveLive(ctx, pidPath, r) {
-		_ = os.Remove(pidPath)
+	r, ok := liveServeRecord(ctx, pidPath)
+	if !ok {
 		return fmt.Errorf("serve: no background server on port %s", port)
 	}
 	if err := terminate(r.PID); err != nil {
@@ -305,5 +317,41 @@ func serveStop(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_ = os.Remove(pidPath)
 	_, err = fmt.Fprintf(cmd.Root().Writer, "stopped ahto serve (PID %d)\n", r.PID)
+	return err
+}
+
+// liveServeRecord is the record at pidPath when it stands for a running server; else the
+// stale file is removed.
+func liveServeRecord(ctx context.Context, pidPath string) (serveRecord, bool) {
+	r, err := readServeRecord(pidPath)
+	if err != nil || !serveLive(ctx, pidPath, r) {
+		_ = os.Remove(pidPath)
+		return serveRecord{}, false
+	}
+	return r, true
+}
+
+// serveStatus prints the PID, address and uptime of the background server on the port, or
+// returns an error (exit code 1) when there is none. The pid file is written at start, so
+// its age is the uptime.
+func serveStatus(ctx context.Context, cmd *ucli.Command) error {
+	port, _, err := serveAddr(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	dir, err := serveStateDir()
+	if err != nil {
+		return err
+	}
+	pidPath := servePidPath(dir, port)
+	r, ok := liveServeRecord(ctx, pidPath)
+	if !ok {
+		return fmt.Errorf("serve: no background server on port %s", port)
+	}
+	up := time.Duration(0)
+	if fi, err := os.Stat(pidPath); err == nil {
+		up = time.Since(fi.ModTime()).Round(time.Second)
+	}
+	_, err = fmt.Fprintf(cmd.Root().Writer, "ahto serve is running on %s (PID %d, up %s, lake %s)\nlog: %s\n", r.Listen, r.PID, up, r.Data, serveLogPath(dir, port))
 	return err
 }
