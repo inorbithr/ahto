@@ -197,6 +197,33 @@ Not done in step one: the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
+## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
+
+Asked: the gate review of #770 left four non-blocking items.
+
+- Parked statements (#809). Found by test, 2026-12-04: releasing the query slot once the
+  answer is parked does not help. A parked reader holds one connection of the engine's pool
+  (10 by default, `adapters.Pool`), so ten planned and never fetched statements made the
+  eleventh call wait on the pool, with all slots free. Decided: keep the slot with the
+  statement and cap what one peer may leave parked at one slot fewer than the service has
+  (`parkCap`, 3 of 4 by default), counted per host. Another host always has a slot; the
+  64 and one minute bounds stay. A client behind one NAT shares its cap, which is the
+  price of a cap without sign-in identities. Not chosen: plan with a schema-only query and
+  run at DoGet, which holds nothing but runs the planner twice; it is the way to go if a
+  peer cap proves too coarse.
+- Token in clear text (#810): `ahto query-service` logs a warning at startup when a token
+  is set, the listener is not loopback and TLS is off (`queryservice.ClearToken`).
+- Error text (#811): `source.PublicStatusOf` is `source.StatusOf` with a fixed message for
+  an Internal status, so a lake path in an engine error never reaches a Flight SQL client;
+  the service logs the cause. The gateway keeps `StatusOf` and its text.
+- Folds (#812): `grpcError` is now `source.StatusOf` and the one-line wrapper is gone;
+  `lake.OpenChanged` is the one manifest poll (lake ids and sequences) behind
+  `source.Server.open` and `queryservice.Service.refresh`; `protocol.TLS.Validate` is the
+  "cert and key go together" rule of `protocol.tls` and of `--tls-cert`/`--tls-key`.
+  Found: `ahto serve` has no token flag and no TLS flag parsing of its own (its TLS is
+  `protocol.tls` in settings, its guard the write token), so the token parsing stays in
+  `cli/queryservice.go`; only the TLS rule was shared.
+
 ## Result of step two (2026-12-04, #702)
 
 The light build is option C's client. Design choices and what they cost:

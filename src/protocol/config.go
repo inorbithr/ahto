@@ -141,6 +141,18 @@ type TLS struct {
 	KeyFile  string `yaml:"key_file"`
 }
 
+// On is whether a certificate is named.
+func (t TLS) On() bool { return t.CertFile != "" }
+
+// Validate refuses one file without the other. It is the one check of the gateway's
+// protocol.tls and of the --tls-cert and --tls-key of `ahto query-service`.
+func (t TLS) Validate() error {
+	if (t.CertFile == "") != (t.KeyFile == "") {
+		return errors.New("needs both cert_file and key_file, which go together")
+	}
+	return nil
+}
+
 // SurfaceSettings configures one surface.
 type SurfaceSettings struct {
 	// Enabled turns the surface off when false. Unset means on.
@@ -286,8 +298,8 @@ func (s Settings) Validate() error {
 	}
 	errs = append(errs, s.Rpcs.validate("protocol.rpcs")...)
 	errs = append(errs, Policy{Allow: s.MCP.Allow, Deny: s.MCP.Deny}.validate("protocol.mcp")...)
-	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
-		errs = append(errs, errors.New("protocol.tls needs both cert_file and key_file"))
+	if err := s.TLS.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("protocol.tls %w", err))
 	}
 	for name, sf := range s.Surfaces {
 		if sf.Path != "" && !strings.HasPrefix(sf.Path, "/") {

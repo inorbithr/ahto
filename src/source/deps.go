@@ -98,7 +98,7 @@ func (x *Deps) target(ctx context.Context, key, rev string) (depwatch.Target, []
 		return x.s.blob(ctx, key, oid)
 	})
 	if err != nil {
-		return depwatch.Target{}, nil, grpcError(err)
+		return depwatch.Target{}, nil, StatusOf(err)
 	}
 	return t, skipped, nil
 }
@@ -123,7 +123,7 @@ func (x *Deps) ListOutdated(ctx context.Context, req *depsv1.ListOutdatedRequest
 	seq := st.seq
 	release()
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	ix, now := depwatch.NewIndex(rows), x.now()
 	out := &depsv1.ListOutdatedResponse{ManifestSeq: seq}
@@ -175,16 +175,16 @@ func (x *Deps) SyncVersions(ctx context.Context, req *depsv1.SyncVersionsRequest
 	}
 	release()
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	l, unlock, err := x.s.sync.OpenWrite(ctx)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	rep, err := depwatch.Sync(ctx, l, o)
 	unlock()
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	if err := x.s.refresh(context.WithoutCancel(ctx)); err != nil {
 		x.s.logger.Warn().Err(err).Msg("refresh after a dependency sync")

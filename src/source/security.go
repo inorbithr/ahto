@@ -49,7 +49,7 @@ func (x *Security) GetSources(ctx context.Context, _ *securityv1.GetSourcesReque
 	defer release()
 	rows, err := st.engine.AdvisorySources(ctx)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	return &securityv1.GetSourcesResponse{Sources: sources(rows), ManifestSeq: st.seq, Known: advisory.Names()}, nil
 }
@@ -67,7 +67,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 	ctx := stream.Context()
 	l, release, err := x.s.sync.OpenWrite(ctx)
 	if err != nil {
-		return grpcError(err)
+		return StatusOf(err)
 	}
 	var sendErr error
 	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: req.GetOffline(), Progress: func(p advisory.Progress) {
@@ -78,7 +78,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 	}})
 	release()
 	if err != nil {
-		return grpcError(err)
+		return StatusOf(err)
 	}
 	// The new tables are in the lake now; the next call reads them, sent or not.
 	if err := x.s.refresh(context.WithoutCancel(ctx)); err != nil {
@@ -120,7 +120,7 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 	defer release()
 	page, err := st.engine.SearchAdvisories(ctx, s)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	out := &securityv1.SearchAdvisoriesResponse{Total: page.Total, Kev: page.KEV, ManifestSeq: st.seq,
 		Ecosystems: facets(page.Ecosystems), Severities: facets(page.Severities),
@@ -144,7 +144,7 @@ func (x *Security) GetAdvisory(ctx context.Context, req *securityv1.GetAdvisoryR
 	defer release()
 	d, err := st.engine.Advisory(ctx, req.GetId())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	out := &securityv1.GetAdvisoryResponse{Advisory: advisoryMsg(&d.Advisory), Details: d.Details, Related: d.Related}
 	for _, a := range d.Affected {
