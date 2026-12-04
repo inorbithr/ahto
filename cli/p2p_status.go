@@ -74,22 +74,30 @@ func (s p2pNetworkStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// errP2PNotServed is what a gateway without P2PService in its catalog answers `p2p status`
-// with. The gateway leaves the service out on purpose when it is public or has
-// protocol.allow_remote and no sign-in (docs/p2p.md), as the container image does, so
-// the bare "no method" says nothing about why.
-var errP2PNotServed = errors.New("this gateway does not serve the P2P status calls: it has protocol.allow_remote (the container image sets it) or public set and no sign-in, so P2PService is left out, loopback callers included. Turn on sign-in (docs/identity.md), or read membership with `ahto p2p network` (docs/p2p.md)")
+// errP2PNotServed is the hint added when a gateway answers `p2p status` with Unimplemented.
+// The usual cause is that the gateway leaves P2PService out on purpose when it is public or
+// has protocol.allow_remote and no sign-in (docs/p2p.md), as the container image does. It is
+// only a likely cause: the catalog answers Unimplemented for any missing method (an older
+// gateway, a protocol.rpcs.deny entry), so the original status is wrapped, not replaced.
+var errP2PNotServed = errors.New("the peer probably does not serve the P2P status calls; usually the gateway has protocol.allow_remote (the container image sets it) or public set and no sign-in, so P2PService is left out, loopback callers included. Turn on sign-in (docs/identity.md), or read membership with `ahto p2p network` (docs/p2p.md)")
+
+// listP2PNetworks is ListNetworks with the hint added for Unimplemented. The original
+// status stays wrapped, so errors.Is and status.FromError still see it; the CLI prints
+// both texts.
+func listP2PNetworks(ctx context.Context, c p2pv1.P2PServiceClient) ([]*p2pv1.Network, error) {
+	list, err := c.ListNetworks(ctx, &p2pv1.ListNetworksRequest{})
+	if status.Code(err) == codes.Unimplemented {
+		return nil, fmt.Errorf("%w: %w", errP2PNotServed, err)
+	}
+	return list.GetNetworks(), err
+}
 
 func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
 	return withGateway(ctx, cmd, p2pv1.NewP2PServiceClient, func(ctx context.Context, c p2pv1.P2PServiceClient) error {
-		list, err := c.ListNetworks(ctx, &p2pv1.ListNetworksRequest{})
-		if status.Code(err) == codes.Unimplemented {
-			return errP2PNotServed
-		}
+		nets, err := listP2PNetworks(ctx, c)
 		if err != nil {
 			return err
 		}
-		nets := list.GetNetworks()
 		if id := cmd.String("network"); id != "" {
 			nets = slices.DeleteFunc(slices.Clone(nets), func(n *p2pv1.Network) bool { return n.GetId() != id })
 			if len(nets) == 0 {

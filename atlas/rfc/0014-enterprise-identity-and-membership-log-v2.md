@@ -3964,6 +3964,11 @@ the issue: an admin listener bound to loopback that the image does not publish; 
 loopback test that also needs a loopback Host and no forwarding header; sign-in on by
 default in the image), so the issue stays open.
 
-Built: `errP2PNotServed` in `cli/p2p_status.go`, and a check in `TestP2PStatus` (a gateway
-with no P2PService returns the allow_remote reason).
+Review (2026-12-04): the catalog answers Unimplemented for any missing method
+(`src/protocol/grpc.go`), so the allow_remote cause is likely, not certain. Reworded to
+"the peer probably does not serve ..." and the original error is wrapped with `%w`.
+
+Built: `errP2PNotServed` in `cli/p2p_status.go` (a hint wrapped around the gateway's own
+status), and a check in `TestP2PStatus` (a gateway with no P2PService returns the likely
+allow_remote reason, and `errors.Is` and the Unimplemented code survive).
 

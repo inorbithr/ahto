@@ -141,7 +141,9 @@ follows the API's access rules above, so with sign-in on it needs an admin.
 
 The container image sets `protocol.allow_remote`, so with no sign-in the gateway in it does not
 serve `P2PService` and `ahto p2p status` (also from `docker exec` or `kubectl exec`) says
-`this gateway does not serve the P2P status calls`. A proxy or a port mapping on the same
+`the peer probably does not serve the P2P status calls` and keeps the gateway's own
+Unimplemented text after it (the same status also comes from an older gateway or a
+`protocol.rpcs.deny` entry, so the reason is a likely one). A proxy or a port mapping on the same
 machine makes remote callers look like loopback, so no caller is exempt without sign-in
 ([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). Turn on sign-in
 ([identity](identity.md)), or read membership from the log with `ahto p2p network`; that reads

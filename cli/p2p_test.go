@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -458,8 +460,23 @@ func TestP2PStatus(t *testing.T) {
 	empty := grpc.NewServer()
 	go func() { _ = empty.Serve(lis) }()
 	t.Cleanup(empty.Stop)
-	if _, err := runCLI(t, "", "p2p", "status", "--gateway", lis.Addr().String()); err == nil || !strings.Contains(err.Error(), "protocol.allow_remote") {
-		t.Errorf("a gateway without P2PService: want the allow_remote reason, got %v", err)
+	_, nsErr := runCLI(t, "", "p2p", "status", "--gateway", lis.Addr().String())
+	if nsErr == nil || !strings.Contains(nsErr.Error(), "probably") || !strings.Contains(nsErr.Error(), "protocol.allow_remote") {
+		t.Errorf("a gateway without P2PService: want the likely allow_remote reason, got %v", nsErr)
+	}
+	// The CLI prints the gateway's own text after the hint ...
+	if !strings.Contains(nsErr.Error(), "unknown service") {
+		t.Errorf("the gateway's own text must stay visible, got %v", nsErr)
+	}
+	// ... and the call keeps the original status, so callers can still test it.
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_, callErr := listP2PNetworks(t.Context(), p2pv1.NewP2PServiceClient(conn))
+	if st, ok := status.FromError(callErr); !errors.Is(callErr, errP2PNotServed) || !ok || st.Code() != codes.Unimplemented {
+		t.Errorf("the original status must survive the hint, got %v", callErr)
 	}
 	off, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{}))
 	if err != nil || !strings.Contains(off, "p2p is off") {
