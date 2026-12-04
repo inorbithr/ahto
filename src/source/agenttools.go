@@ -273,8 +273,8 @@ func isTest(col string) string {
 	return `regexp_matches(` + col + `, '` + filerole.TestFilePattern + `')`
 }
 
-// isTestFile is isTest plus Rust integration tests (tests/<file>.rs), for the sections that list
-// tests. isTest alone stays for callers and ordering, where a tests/ file is still a caller.
+// isTestFile is isTest plus Rust integration tests (tests/<file>.rs), for relevant_tests only: its list
+// of tests. explain_symbol and impact keep isTest, so their answers do not change.
 func isTestFile(col string) string {
 	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '(^|/)tests/[^/]+\.rs$'))`
 }
@@ -644,7 +644,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
     row_number() OVER (ORDER BY min(near), path, min(line))
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
-  WHERE ` + isTestFile("path") + ` GROUP BY path, test`,
+  WHERE ` + isTest("path") + ` GROUP BY path, test`,
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
@@ -958,7 +958,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
     row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
   FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs` + sameDir + `)
-  WHERE ` + isTestFile("path") + ` GROUP BY path
+  WHERE ` + isTest("path") + ` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
     row_number() OVER (ORDER BY n DESC, path)
