@@ -152,6 +152,9 @@ helm_check() {
     helm lint "$chart" -f "$f"
     helm template ahto "$chart" -f "$f" >/dev/null
   done
+  # Every pod must set AHTO_CONFIG once, so `kubectl exec ahto crawl` uses the served lake (#712).
+  helm template ahto "$chart" | grep -qc 'name: AHTO_CONFIG' || { echo "AHTO_CONFIG is missing from the Deployment" >&2; exit 1; }
+  [ "$(helm template ahto "$chart" -f "$chart/ci/extra-env-values.yaml" | grep -c 'name: AHTO_CONFIG')" = 1 ] || { echo "AHTO_CONFIG rendered twice with extraEnv" >&2; exit 1; }
 }
 
 # Installs the chart in a kind cluster. The image is deploy/docker/Dockerfile's release target
@@ -191,8 +194,18 @@ helm_kind() {
   crawl_check() {
     echo "== crawl in the pod (read-only root, /tmp emptyDir)"
     kubectl -n "$ns" exec "deploy/$svc" -- ahto crawl --lock-timeout 2m "${AHTO_CRAWL_URL:-https://github.com/inorbithr/homebrew-tap}" || fail
-    kubectl -n "$ns" exec "deploy/$svc" -- ahto query sql "select count(*) as commits from commits" || fail
-    kubectl -n "$ns" get pod -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}{" restarts\n"}'
+    # Judge from the gateway's side: the lake the pod serves (lake.dir in ahto.yaml, /data/lake)
+    # must hold the crawl, and the default CLI lake must not exist. Two CLI execs alone cannot
+    # tell, as both would fall back to the same default dir without AHTO_CONFIG.
+    kubectl -n "$ns" exec "deploy/$svc" -- test -e /data/lake/manifest/current || { echo "the crawl is not in the served lake /data/lake" >&2; fail; }
+    ! kubectl -n "$ns" exec "deploy/$svc" -- test -e /data/share/ahto/lake || { echo "a crawl wrote the CLI default lake, not the served one" >&2; fail; }
+    local n restarts
+    n=$(kubectl -n "$ns" exec "deploy/$svc" -- ahto query sql -o csv "select count(*) from commits" | tail -1 | tr -d '\r"')
+    echo "commits in the served lake: $n"
+    [ "${n:-0}" -gt 0 ] 2>/dev/null || { echo "no commits in the served lake" >&2; fail; }
+    restarts=$(kubectl -n "$ns" get pod -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')
+    echo "$restarts restarts"
+    [ "$restarts" = 0 ] || { echo "the pod restarted during the crawl" >&2; fail; }
   }
   echo "== install"
   helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail

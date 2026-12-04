@@ -214,4 +214,6 @@ total 1m31s; cluster, image, download removed
 
 The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git fetch into the mirror, diff, parse, publish) needed nothing else: no write error, no restart. Everything ahto writes is under `/data` (HOME, XDG dirs) and `/tmp`. The crawl was small (36 commits); a big crawl may need more `/tmp` space (git scratch), so `resources` and a size limit on the `tmp` volume are for the operator to tune.
 
+**Review fix (same day).** The first crawl check could not catch the bug: two CLI execs both fall back to the same default lake. `crawl_check` now judges from the gateway side: `/data/lake/manifest/current` must exist in the pod, the CLI default lake (`/data/share/ahto/lake`) must not, the commit count must be above 0 and the restart count 0. `extraEnv` may set `AHTO_CONFIG` itself (the chart then renders no default, so no duplicate key); `ci/extra-env-values.yaml` covers it and `helm:check` greps the rendered Deployment for exactly one `AHTO_CONFIG`. Re-run on the dev server: install, healthz, helm test, crawl (36 commits in the served lake, 0 restarts), upgrade, uninstall all passed. `helm-kind` needs pod egress to GitHub (the crawl clones over https).
+
 **Not proven live.** A pull from ghcr (no image yet, #716). A large repository crawl. k3d (kind only).
