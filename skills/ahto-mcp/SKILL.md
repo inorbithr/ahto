@@ -64,7 +64,7 @@ answers the same.
    ```
 
 3. `relevant_tests` with the same target: one row per test, nearest first,
-   with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`, `cargo test --test api name` (a crate's top-level tests/ file), `npx jest web/a.test.ts`; run the cargo and npx ones in the crate or package folder). Run
+   with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`, `cargo test --manifest-path crates/x/Cargo.toml --test api name` (a crate's top-level tests/ file), `cd web && npx jest a.test.ts`; empty when the repository does not show the JS runner). Run
    those. For `Server.Close`:
 
    ```json

@@ -171,7 +171,7 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 			noRunner = append(noRunner, h.Path)
 		default:
 			// A command ahto gives but does not run (cargo test, npx vitest or jest): the
-			// lake does not know the crate or package directory, so the row is a note.
+			// command is for a person (it names its crate or package), so the row is a note.
 			noRunner = append(noRunner, h.Path+" (run: "+h.Command+")")
 		}
 	}

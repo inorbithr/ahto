@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1102,10 +1103,43 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 	}
 }
 
+// testCommandFixture is a tree for TestTestCommand: the files (paths), and the text of
+// the package.json files (blob_contents) by path.
+type testCommandFixture struct {
+	name  string
+	files []string
+	pkg   map[string]string
+}
+
+// testCommandRows runs testCommand over the fixture for each case (path, test, want).
+func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases []struct{ path, test, want string }) {
+	t.Helper()
+	var f, bc []string
+	for i, p := range fx.files {
+		f = append(f, "SELECT '"+p+"' AS path, 'o"+strconv.Itoa(i)+"' AS oid")
+		if txt, ok := fx.pkg[p]; ok {
+			bc = append(bc, "SELECT 'o"+strconv.Itoa(i)+"' AS blob_oid, '"+txt+"' AS text")
+		}
+	}
+	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
+	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), jspkg AS (" + jsPackages + "), crates AS (" + crates + ") SELECT " +
+		testCommand("path", "test") + " AS c FROM (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test)"
+	for _, c := range cases {
+		var got *string
+		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(c.test)).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if g := ptr(got); g != c.want {
+			t.Errorf("%s: testCommand(%q, %q) = %q, want %q", fx.name, c.path, c.test, g, c.want)
+		}
+	}
+}
+
 // TestTestCommand is the command column of relevant_tests per language, as SQL over
-// (path, test) rows: Go, Python, Rust (a tests/ file gets --test), JavaScript and
-// TypeScript (vitest when the tree has a vitest config, else jest), nothing for the rest,
-// and no filter or no command when a name or a path is not safe to give a shell.
+// (path, test) rows: Go, Python, Rust (the crate's manifest, and --test for a tests/
+// file), JavaScript and TypeScript (a runner only when the repository shows it, run from
+// the package folder), nothing for the rest, and no filter or no command when a name or
+// a path is not safe to give a shell.
 func TestTestCommand(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	var s duckdb.Settings
@@ -1115,52 +1149,74 @@ func TestTestCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, runner := range []struct{ name, config, want string }{
-		{"jest", "web/jest.config.js", "jest"},
-		{"vitest", "web/vitest.config.ts", "vitest run"},
-	} {
-		for _, c := range []struct{ path, test, want string }{
-			{"pkg/a/a_test.go", "TestOpen", "go test ./pkg/a -run '^TestOpen$'"},
-			{"pkg/a/a_test.go", "Test'; rm -rf ~ #", "go test ./pkg/a"},
-			{"pkg/a/a_test.go", "", "go test ./pkg/a"},
-			{"t/test_x.py", "C.test_one", "pytest t/test_x.py::C::test_one"},
-			{"crates/x/tests/api.rs", "it_works", "cargo test --test api it_works"},
-			{"tests/api.rs", "", "cargo test --test api"},
-			{"src/util_test.rs", "adds", "cargo test adds"},
-			{"src/util_test.rs", "", "cargo test"},
-			{"src/util_test.rs", "a; rm -rf ~", "cargo test"},
-			{"tests/api.rs", "x$(id)", "cargo test --test api"},
-			{"tests/a b.rs", "x", ""},
-			{"src/tests/foo.rs", "t", "cargo test t"},
-			{"tests/a.b.rs", "t", "cargo test t"},
-			{"crates/y/tests/api.rs", "t", "cargo test t"},
-			{"tests/-a.rs", "t", "cargo test t"},
-			{"-x.test.js", "", ""},
-			{"web/-x.test.js", "", "npx " + runner.want + " web/-x.test.js"},
-			{"a b/t_test.py", "x;id", ""},
-			{"a b/t_test.go", "", ""},
-			{"t/test_x.py", "x;id", "pytest t/test_x.py"},
-			{"t/test_x.py", "C.t$(id)", "pytest t/test_x.py"},
-			{"-t/test_x.py", "", ""},
-			{"-g/a_test.go", "TestA", ""},
-			{"web/a.test.ts", "renders", "npx " + runner.want + " web/a.test.ts"},
-			{"web/b.spec.jsx", "", "npx " + runner.want + " web/b.spec.jsx"},
-			{"web/c d.test.js", "", ""},
-			{"web/e;x.test.js", "", ""},
-			{"web/Foo.java", "", ""},
-			{"README.md", "", ""},
-		} {
-			sql := "WITH f AS (SELECT '" + runner.config + "' AS path UNION ALL SELECT 'Cargo.toml' UNION ALL SELECT 'crates/x/Cargo.toml'), jsrunner AS (" + jsRunner + ") SELECT " +
-				testCommand("path", "test") + " AS c FROM (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test)"
-			var got *string
-			if err := db.QueryRowContext(t.Context(), sql, c.path, nullIf(c.test)).Scan(&got); err != nil {
-				t.Fatal(err)
-			}
-			if g := ptr(got); g != c.want {
-				t.Errorf("%s: testCommand(%q, %q) = %q, want %q", runner.name, c.path, c.test, g, c.want)
-			}
-		}
-	}
+	type row = struct{ path, test, want string }
+	base := testCommandFixture{name: "base", files: []string{"Cargo.toml", "crates/x/Cargo.toml", "crates/z/Cargo.toml"}}
+	testCommandRows(t, db, base, []row{
+		{"pkg/a/a_test.go", "TestOpen", "go test ./pkg/a -run '^TestOpen$'"},
+		{"pkg/a/a_test.go", "Test'; rm -rf ~ #", "go test ./pkg/a"},
+		{"pkg/a/a_test.go", "", "go test ./pkg/a"},
+		{"t/test_x.py", "C.test_one", "pytest t/test_x.py::C::test_one"},
+		{"tests/api.rs", "", "cargo test --test api"},
+		{"src/util_test.rs", "adds", "cargo test adds"},
+		{"src/util_test.rs", "", "cargo test"},
+		{"src/util_test.rs", "a; rm -rf ~", "cargo test"},
+		{"tests/api.rs", "x$(id)", "cargo test --test api"},
+		{"tests/a b.rs", "x", ""},
+		{"src/tests/foo.rs", "t", "cargo test t"},
+		{"tests/a.b.rs", "t", "cargo test t"},
+		{"crates/y/tests/api.rs", "t", "cargo test t"},
+		{"tests/-a.rs", "t", "cargo test t"},
+		// A crate in a folder: the command names its manifest, the nearest one above the file.
+		{"crates/x/tests/api.rs", "it_works", "cargo test --manifest-path crates/x/Cargo.toml --test api it_works"},
+		{"crates/x/tests/api.rs", "", "cargo test --manifest-path crates/x/Cargo.toml --test api"},
+		{"crates/z/src/lib_test.rs", "adds", "cargo test --manifest-path crates/z/Cargo.toml adds"},
+		{"crates/z/src/tests/m.rs", "", "cargo test --manifest-path crates/z/Cargo.toml"},
+		{"crates/x/tests/-a.rs", "", "cargo test --manifest-path crates/x/Cargo.toml"},
+		{"a b/t_test.py", "x;id", ""},
+		{"a b/t_test.go", "", ""},
+		{"t/test_x.py", "x;id", "pytest t/test_x.py"},
+		{"t/test_x.py", "C.t$(id)", "pytest t/test_x.py"},
+		{"-t/test_x.py", "", ""},
+		{"-g/a_test.go", "TestA", ""},
+		{"web/Foo.java", "", ""},
+		{"README.md", "", ""},
+		// No package.json above a JavaScript test: no runner is known.
+		{"web/a.test.ts", "", ""},
+	})
+	// No Cargo.toml in the tree: cargo has no crate to run, so no command.
+	testCommandRows(t, db, testCommandFixture{name: "no-crate", files: []string{"src/lib.rs"}}, []row{{"src/util_test.rs", "adds", ""}})
+	js := func(fx testCommandFixture, cases ...row) { testCommandRows(t, db, fx, cases) }
+	web := []string{"web/package.json"}
+	js(testCommandFixture{name: "jest config", files: append(web, "web/jest.config.js")},
+		row{"web/a.test.ts", "renders", "cd web && npx jest a.test.ts"},
+		row{"web/src/b.spec.jsx", "", "cd web && npx jest src/b.spec.jsx"},
+		row{"web/-x.test.js", "", ""},
+		row{"web/c d.test.js", "", ""},
+		row{"web/e;x.test.js", "", ""},
+		row{"-x.test.js", "", ""},
+		row{"other/a.test.ts", "", ""})
+	js(testCommandFixture{name: "vitest config", files: append(web, "web/vitest.config.ts")},
+		row{"web/a.test.ts", "", "cd web && npx vitest run a.test.ts"})
+	js(testCommandFixture{name: "vite config only", files: append(web, "web/vite.config.ts")},
+		row{"web/a.test.ts", "", ""}, row{"web/a.spec.ts", "", ""})
+	js(testCommandFixture{name: "playwright", files: append(web, "web/playwright.config.ts")},
+		row{"web/e2e/a.spec.ts", "", ""})
+	js(testCommandFixture{name: "jest key", files: web, pkg: map[string]string{"web/package.json": `{"name":"w","jest":{"preset":"ts-jest"}}`}},
+		row{"web/a.test.ts", "", "cd web && npx jest a.test.ts"})
+	js(testCommandFixture{name: "jest devDependency only", files: web, pkg: map[string]string{"web/package.json": `{"devDependencies":{"jest":"^29.0.0"}}`}},
+		row{"web/a.test.ts", "", ""})
+	js(testCommandFixture{name: "vitest script", files: web, pkg: map[string]string{"web/package.json": `{"scripts":{"test":"vitest run --coverage"}}`}},
+		row{"web/a.test.ts", "", "cd web && npx vitest run a.test.ts"})
+	js(testCommandFixture{name: "mocha script", files: web, pkg: map[string]string{"web/package.json": `{"scripts":{"test":"mocha"}}`}},
+		row{"web/a.test.ts", "", ""})
+	js(testCommandFixture{name: "both shown", files: append(web, "web/jest.config.js", "web/vitest.config.ts")},
+		row{"web/a.test.ts", "", ""})
+	// A root package.json needs no cd; the nearest package.json decides per folder, so a
+	// vitest package in a jest repository does not flip the others.
+	js(testCommandFixture{name: "mixed", files: []string{"package.json", "jest.config.js", "apps/v/package.json", "apps/v/vitest.config.ts", "apps/m/package.json"}},
+		row{"x/a.test.ts", "", "npx jest x/a.test.ts"},
+		row{"apps/v/a.test.ts", "", "cd apps/v && npx vitest run a.test.ts"},
+		row{"apps/m/a.test.ts", "", ""})
 }
 
 func nullIf(s string) any {
@@ -1179,7 +1235,7 @@ func ptr(s *string) string {
 
 // TestRelevantTestsLanguages is relevant_tests on a Rust crate and a web package: the
 // integration test that calls add gets cargo test --test, a test file beside a changed
-// file gets the file's runner (jest here, no vitest config), and an unknown language none.
+// file gets the file's runner (jest here, from its config), and an unknown language none.
 func TestRelevantTestsLanguages(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	w := gittest.Init(t)
@@ -1190,6 +1246,12 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	gittest.Commit(t, w, "web/a.ts", "export function render() { return 1 }\n", "web")
 	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n", "web test")
 	gittest.Commit(t, w, "web/notes.md", "no tests\n", "notes")
+	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
+	gittest.Commit(t, w, "crates/x/Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n", "nested crate")
+	gittest.Commit(t, w, "crates/x/src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n", "sub")
+	gittest.Commit(t, w, "crates/x/tests/api.rs", "use x::sub;\n\n#[test]\nfn it_subs() {\n    let d = sub(3, 1);\n    assert_eq!(d, 2);\n}\n", "nested integration test")
+	gittest.Commit(t, w, "lib/a.ts", "export function other() { return 1 }\n", "lib")
+	gittest.Commit(t, w, "lib/a.test.ts", "import { other } from './a'\n\nexport function checkOther() { return other() }\n", "lib test, no package.json")
 	gittest.Git(t, w, "tag", "v1")
 	var s lake.Settings
 	s.SetDefaults()
@@ -1214,7 +1276,21 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !has(rows, map[string]string{"path": "web/a.test.ts", "command": "npx jest web/a.test.ts"}) {
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "command": "cd web && npx jest a.test.ts"}) {
 		t.Errorf("relevant_tests of web = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "crates/x/tests/api.rs", "test": "it_subs", "command": "cargo test --manifest-path crates/x/Cargo.toml --test api it_subs"}) {
+		t.Errorf("relevant_tests of sub = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "lib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "lib/a.test.ts", "command": ""}) {
+		t.Errorf("relevant_tests of lib (no package.json, no runner) = %v", rows)
 	}
 }
