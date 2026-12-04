@@ -55,6 +55,7 @@ How a check is kept:
 | `salt` | `daily` (a new pass each UTC day, for checks against data that changes on its own) or `commit` (a new pass for each commit, for checks that read history) |
 | `after` | checks that start first when both run, because they share a cache |
 | `needs` | the caches the check uses; `plan` reports them for CI |
+| `no_image` | the check runs without the CI image; `plan` writes `docs_only=true` when every missed check has it |
 
 A checks file may also hold a top-level `env` list of variable names, such as
 `"env": ["DEPLOY_TOKEN"]`. A check runs with a cleaned environment: the path, home, locale, temp,
@@ -92,7 +93,7 @@ per package, in the module that holds it, with `-run` naming the tests, and one 
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
 change deleted is reported and skipped. `-j N` sets how many commands run at once (same default
-and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx` job per package and runner with its test files. It exits 1 when any command fails.
+and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). It exits 1 when any command fails.
 
 Limits:
 

@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # deploy-check.sh checks the DevOps helpers under deploy/ without touching any cloud or
 # server: `scripts/deploy-check.sh terraform` runs fmt, init -backend=false, validate and
-# tflint on every module, provider directory and example under deploy/terraform.
-# `mise run deploy:terraform` runs it with the tools pinned in mise.toml. To add a helper,
-# add its case below and a task in mise.toml (deploy/README.md).
+# tflint on every module, provider directory and example under deploy/terraform;
+# `scripts/deploy-check.sh ansible` runs yamllint, ansible-lint and a syntax check on
+# deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
+# scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
+# throwaway systemd container and checks /healthz through Caddy and a second run that changes
+# nothing (needs docker and network; not in CI). `scripts/deploy-check.sh helm` lints the
+# chart in deploy/helm/ahto and renders it with its defaults and every ci/*-values.yaml (no
+# cluster). `scripts/deploy-check.sh helm-kind` installs the chart in a throwaway kind cluster
+# with the image built from the latest release, queries /healthz, runs `helm test`, upgrades and
+# uninstalls (needs docker and network; run by .github/workflows/helm-kind.yml, never on a
+# developer Mac). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
+# case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +34,184 @@ terraform_check() {
   done < <(find deploy/terraform -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u)
 }
 
+# The role's templates, rendered with its defaults, must equal what scripts/demo-server.sh
+# writes: every unit and the Caddyfile byte for byte, ahto.yaml as data (comments and key order
+# differ). The same check runs with a domain, which only adds the named site to the Caddyfile.
+ansible_drift() {
+  local tmp py
+  tmp=$(mktemp -d)
+  # The python that ansible runs on has PyYAML; the system one may not.
+  py=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#!//')
+  local domain
+  for domain in "" demo.example.org; do
+    rm -rf "$tmp/out" "$tmp/want"
+    mkdir -p "$tmp/out" "$tmp/want"
+    ANSIBLE_CONFIG=deploy/ansible/ansible.cfg ansible-playbook -i localhost, -c local \
+      deploy/ansible/tests/render.yml -e "out_dir=$tmp/out" -e "ahto_domain=$domain" >/dev/null
+    "$py" -I - "$tmp/want" "$domain" "$tmp/out/etc" <<'PY'
+import os, re, sys, yaml
+want, domain, out = sys.argv[1:4]
+lines = open('scripts/demo-server.sh').read().split('\n')
+named = f'{domain} {{\n\timport demo\n}}\n' if domain else ''
+files, i = {}, 0
+while i < len(lines):
+    m = re.match(r"cat >(\S+) <<'?EOF'?$", lines[i])
+    if m:
+        j = i + 1
+        while lines[j] != 'EOF':
+            j += 1
+        body = '\n'.join(lines[i + 1:j]) + '\n'
+        files[os.path.basename(m.group(1))] = body.replace('${named}', named)
+        i = j
+    i += 1
+bad = []
+def tree(d):
+    return {f for _, _, fs in os.walk(d) for f in fs}
+role = tree(out)
+for name, body in files.items():
+    got = open(next(os.path.join(r, name) for r, _, fs in os.walk(out) if name in fs)).read()
+    if name == 'ahto.yaml':
+        if yaml.safe_load(got) != yaml.safe_load(body):
+            bad.append(name)
+    elif got != body:
+        bad.append(name)
+        open(os.path.join(want, name), 'w').write(body)
+for name in sorted(role - set(files)):
+    bad.append(f'{name} (in the role, not in the script)')
+for name in sorted(set(files) - role):
+    bad.append(f'{name} (in the script, not in the role)')
+if bad:
+    print('role and scripts/demo-server.sh differ' + (f' (domain {domain})' if domain else '') + ': ' + ', '.join(bad), file=sys.stderr)
+    sys.exit(1)
+PY
+  done
+  rm -rf "$tmp"
+  echo "role matches scripts/demo-server.sh"
+}
+
+ansible_check() {
+  local t
+  for t in yamllint ansible-lint ansible-playbook ansible-galaxy; do
+    command -v "$t" >/dev/null || { echo "$t is not installed (mise run deploy:ansible installs it)" >&2; exit 1; }
+  done
+  # The collections the role calls, into a scratch directory (nothing is installed system-wide).
+  local cols
+  cols=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$cols'" EXIT
+  export ANSIBLE_COLLECTIONS_PATH=$cols ANSIBLE_CONFIG=$PWD/deploy/ansible/ansible.cfg
+  ansible-galaxy collection install -r deploy/ansible/requirements.yml -p "$cols" >/dev/null
+  yamllint -c deploy/ansible/.yamllint deploy/ansible
+  (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
+  ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
+  ansible_drift
+}
+
+# One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and
+# the vendor's Caddy (the Caddyfile needs a newer Caddy than Ubuntu's package). Removed at the end.
+ansible_docker() {
+  command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 1; }
+  local c=ahto-role-check
+  docker rm -f "$c" >/dev/null 2>&1 || true
+  trap 'docker rm -f ahto-role-check >/dev/null 2>&1 || true' EXIT
+  docker run -d --name "$c" --privileged --cgroupns=host ubuntu:24.04 bash -c '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
+      gnupg openssh-server apt-transport-https >/dev/null
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy.gpg
+    echo "deb [signed-by=/usr/share/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
+      >/etc/apt/sources.list.d/caddy.list
+    apt-get update -qq && apt-get install -y -qq caddy >/dev/null
+    python3 -m venv --system-site-packages /v && /v/bin/pip install -q ansible-core
+    touch /ready; exec /sbin/init' >/dev/null
+  local i
+  for i in $(seq 1 90); do docker exec "$c" test -f /ready 2>/dev/null && break; sleep 5; done
+  docker exec "$c" test -f /ready || { echo "container did not come up" >&2; exit 1; }
+  docker cp deploy/ansible "$c:/work"
+  docker exec "$c" sh -c 'mkdir -p /opt/stub && cp /work/tests/stub-ahto.py /opt/stub/ahto && chmod +x /opt/stub/ahto
+    printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3
+    /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null'
+  local run='cd /work && ANSIBLE_COLLECTIONS_PATH=/col ANSIBLE_CONFIG=/work/ansible.cfg /v/bin/ansible-playbook -i /inv.ini playbooks/ahto.yml -e ahto_binary_source=path -e ahto_binary_path=/opt/stub/ahto'
+    docker exec "$c" sh -c "$run" >/dev/null
+  echo "converge passes"
+  # The service may need a moment after the first start.
+  docker exec "$c" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1/api/healthz && exit 0; sleep 1; done; exit 1'
+  echo "/api/healthz answers through Caddy"
+  docker exec "$c" sh -c "$run" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "second run changed something" >&2; exit 1; }
+  echo "second run changes nothing"
+  docker exec "$c" sh -c "$run --check" | grep -E 'changed=0 .*failed=0' >/dev/null || { echo "check mode would change something" >&2; exit 1; }
+  echo "check mode reports no change"
+}
+
+helm_check() {
+  command -v helm >/dev/null || { echo "helm is not installed (mise run helm:check installs it)" >&2; exit 1; }
+  local chart=deploy/helm/ahto f
+  helm lint "$chart"
+  helm template ahto "$chart" >/dev/null
+  for f in "$chart"/ci/*-values.yaml; do
+    helm lint "$chart" -f "$f"
+    helm template ahto "$chart" -f "$f" >/dev/null
+  done
+}
+
+# Installs the chart in a kind cluster. The image is deploy/docker/Dockerfile's release target
+# over the linux archive of a published release (AHTO_RELEASE, default the latest), checked
+# against that release's SHA256SUMS, so no registry is needed. Everything it makes (the cluster,
+# the image, the download) is removed at the end.
+helm_kind() {
+  local t
+  for t in docker kind kubectl helm curl; do
+    command -v "$t" >/dev/null || { echo "$t is not installed (mise run helm:kind installs kind, kubectl and helm)" >&2; exit 1; }
+  done
+  local cluster=ahto-helm-smoke ns=ahto-smoke rel=ahto img=ahto-helm-smoke:local tmp arch tag
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "kind delete cluster --name $cluster >/dev/null 2>&1 || true; docker rmi -f $img >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no release archive for $(uname -m)" >&2; exit 1 ;; esac
+  tag=${AHTO_RELEASE:-$(curl -fsSL https://api.github.com/repos/inorbithr/ahto/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}
+  [ -n "$tag" ] || { echo "no release tag" >&2; exit 1; }
+  echo "== image from release $tag ($arch)"
+  mkdir -p "$tmp/ctx/dist"
+  local base=https://github.com/inorbithr/ahto/releases/download/$tag
+  curl -fsSL -o "$tmp/ctx/dist/ahto-linux-$arch.tar.gz" "$base/ahto-linux-$arch.tar.gz"
+  curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+  (cd "$tmp/ctx/dist" && grep " ahto-linux-$arch.tar.gz\$" "$tmp/SHA256SUMS" | sha256sum -c -)
+  cp deploy/docker/Dockerfile "$tmp/ctx/Dockerfile"
+  docker build --target release --build-arg "TARGETARCH=$arch" --build-arg "AHTO_VERSION=$tag" -t "$img" "$tmp/ctx" >/dev/null
+  echo "== kind cluster"
+  kind create cluster --name "$cluster" --wait 180s
+  kind load docker-image "$img" --name "$cluster"
+  local set=(--namespace "$ns" --create-namespace --set "image.repository=${img%%:*}" --set "image.tag=${img##*:}"
+    --set image.pullPolicy=Never --set resources.requests.cpu=100m --set resources.requests.memory=256Mi
+    --set persistence.size=1Gi)
+  fail() { kubectl -n "$ns" get all,pvc -o wide || true; kubectl -n "$ns" describe pods || true; kubectl -n "$ns" logs -l app.kubernetes.io/instance=$rel --tail=100 || true; exit 1; }
+  echo "== install"
+  helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail
+  local svc
+  svc=$(kubectl -n "$ns" get svc -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].metadata.name}')
+  healthz() {
+    # Through the API server's service proxy, so no port-forward process is left behind.
+    kubectl get --raw "/api/v1/namespaces/$ns/services/$svc:8080/proxy/healthz" >/dev/null || fail
+    echo "/healthz answers through the Service"
+  }
+  healthz
+  helm test "$rel" -n "$ns" --timeout 2m || fail
+  echo "== upgrade"
+  helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set podAnnotations.smoke=upgraded --wait --timeout 5m || fail
+  healthz
+  helm test "$rel" -n "$ns" --timeout 2m || fail
+  echo "== uninstall"
+  helm uninstall "$rel" -n "$ns" --wait
+  [ -z "$(kubectl -n "$ns" get deploy,svc -o name)" ] || { echo "uninstall left objects" >&2; fail; }
+  kubectl -n "$ns" get pvc -o name | grep -q . || { echo "the data claim must outlive helm uninstall (resource-policy keep)" >&2; exit 1; }
+  echo "data claim kept, as documented"
+}
+
 case ${1:-} in
   terraform) terraform_check ;;
-  *) echo "usage: $0 terraform" >&2; exit 2 ;;
+  ansible) ansible_check ;;
+  ansible-docker) ansible_docker ;;
+  helm) helm_check ;;
+  helm-kind) helm_kind ;;
+  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind" >&2; exit 2 ;;
 esac

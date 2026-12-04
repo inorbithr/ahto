@@ -95,3 +95,17 @@ Tests: `TestMCPDirectBuiltins` (listed with read-only hints; explain_symbol and
 function_call of a built-in pass with a write token set and no header; a wasm function Call
 is refused), `TestAuthorize` (public and member: built-in Call allowed, wasm Call refused),
 `TestMCPDirectBuiltinsNeedHook`, `TestCoreNotes`, `TestMCPCoreList`.
+
+## Amendment, 2026-12-04: function_call is listed read-only
+
+Found (issue #735, from the #732 smoke): `function_call` was listed `readOnlyHint` false and
+`destructiveHint` true, so a client that respects the hints asked before every call although
+the built-ins it reaches only read. The wasm functions it can also reach cannot write: the
+module has no file system, network or real clock (`src/function/run.go`), and its host
+imports are `read_blob`, a read-only `query` (`FunctionSQL`) and `log`.
+
+Decided: every function `function_call` reaches only reads, so `tool()` lists it with
+`readOnlyHint` true and `destructiveHint` false (`callHints`, `src/protocol/mcp.go`). Only the
+listed hint changes. `ReadOnly(rpc)` and `ChangesNothing` are unchanged, so a wasm Call still
+needs a write grant; a config override still wins. Any future function kind that can write
+must drop this rule. Test: `TestMCPDirectBuiltins` checks the `tools/list` hints.

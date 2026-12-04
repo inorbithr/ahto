@@ -1,0 +1,69 @@
+---
+# The steps of scripts/demo-server.sh, in its order. Keep a comment with the script's step on
+# each block so a change in one is easy to find in the other.
+
+- name: Install packages (apt-get install caddy ufw git time python3 jq)
+  ansible.builtin.apt:
+    name: "{{ ahto_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ahto_manage_packages | bool
+
+- name: Install the ahto binary
+  ansible.builtin.include_tasks: binary.yml
+
+- name: Create users, groups and directories
+  ansible.builtin.include_tasks: users.yml
+
+# The three template tasks live in render.yml, so tests/render.yml can run them into a scratch
+# directory (ahto_root) and scripts/deploy-check.sh can compare the result with the script.
+- name: Write the config, the systemd units and the Caddyfile
+  ansible.builtin.include_tasks: render.yml
+
+- name: Create /etc/caddy/sites (other sites on this host drop a file here)
+  ansible.builtin.file:
+    path: /etc/caddy/sites
+    state: directory
+    mode: "0755"
+  when: ahto_manage_caddy | bool
+
+- name: Open ssh, http and https in ufw
+  community.general.ufw:
+    rule: allow
+    name: "{{ item.name | default(omit) }}"
+    port: "{{ item.port | default(omit) }}"
+    proto: "{{ item.proto | default(omit) }}"
+  loop:
+    - { name: OpenSSH }
+    - { port: "80", proto: tcp }
+    - { port: "443", proto: tcp }
+  when: ahto_manage_firewall | bool
+
+- name: Enable ufw
+  community.general.ufw:
+    state: enabled
+  when: ahto_manage_firewall | bool
+
+- name: Apply the unit and config changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start ahto and its timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ ['ahto.service'] + ahto_timers_enabled }}"
+  when: ahto_manage_services | bool
+
+- name: Check the Caddyfile (caddy validate)
+  ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile
+  changed_when: false
+  when: ahto_manage_caddy | bool
+
+- name: Enable and start caddy
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    enabled: true
+    state: started
+  when: ahto_manage_caddy | bool and ahto_manage_services | bool

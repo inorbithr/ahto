@@ -75,8 +75,8 @@ func TestPlanTests(t *testing.T) {
 		{Name: "go ./b", Args: []string{"go", "test", "./b"}},
 		{Name: "go ./c", Args: []string{"go", "test", "./c"}},
 		{Name: "go ./tools/x", Dir: "tools", Args: []string{"go", "test", "./x", "-run", "^(TestX)$"}},
-		{Name: "npx jest", Args: []string{"npx", "jest", "js/y.test.ts"}},
-		{Name: "npx vitest run in web", Dir: "web", Args: []string{"npx", "vitest", "run", "src/a.test.ts", "src/b.test.ts"}},
+		{Name: "npx jest", Args: []string{"npx", "--no-install", "jest", "js/y.test.ts"}},
+		{Name: "npx vitest run in web", Dir: "web", Args: []string{"npx", "--no-install", "vitest", "run", "src/a.test.ts", "src/b.test.ts"}},
 		{Name: "pytest", Args: []string{"pytest", "py/test_m.py::test_one", "py/test_n.py"}},
 	}
 	if !reflect.DeepEqual(jobs, want) {

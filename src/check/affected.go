@@ -313,7 +313,7 @@ func (g *testGroups) addCargo(h Hit) bool {
 }
 
 // addNpx takes a hit whose command is [cd <pkg> && ]npx <runner> <file>; one job per
-// package and runner, with its files.
+// package and runner, with its files. The job runs `npx --no-install`, so it never downloads a package.
 func (g *testGroups) addNpx(h Hit) bool {
 	f := strings.Fields(h.Command)
 	dir := ""
@@ -329,7 +329,7 @@ func (g *testGroups) addNpx(h Hit) bool {
 		label += " in " + dir
 	}
 	t := g.group(dir+"\x00"+label, func() *testGroup {
-		return &testGroup{dir: dir, name: label, head: append([]string{"npx"}, runner...)}
+		return &testGroup{dir: dir, name: label, head: append([]string{"npx", "--no-install"}, runner...)}
 	})
 	if !slices.Contains(t.args, file) {
 		t.args = append(t.args, file)

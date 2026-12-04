@@ -38,6 +38,10 @@ const TreeSitterVersion = 6
 // language's (issue 614).
 const RustVersion = TreeSitterVersion + 3
 
+// TypeScriptVersion is TreeSitterVersion plus 1 for TypeScript and TSX: 7 reads `export type *
+// from` as valid (issue 730), so only those blobs parse again.
+const TypeScriptVersion = TreeSitterVersion + 1
+
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
 	switch lang {
@@ -45,6 +49,8 @@ func versionOf(lang string) int {
 		return Version
 	case "Rust":
 		return RustVersion
+	case "TypeScript", "TSX":
+		return TypeScriptVersion
 	}
 	return TreeSitterVersion
 }
