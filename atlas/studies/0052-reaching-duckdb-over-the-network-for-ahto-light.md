@@ -197,6 +197,33 @@ Not done in step one: the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
+## Browsing the lake: the metadata calls (2026-12-04, #775)
+
+Question: a generic Flight SQL tool (a JDBC or ADBC client, a BI tool) lists catalogs,
+schemas and tables before it runs a statement. Step one answered `Unimplemented` to all of
+them, so such a tool could connect and not browse.
+
+Found: arrow-go's `flightsql.BaseServer` has an `Unimplemented` default for each metadata
+call and a reference schema for each answer (`schema_ref`, v18.9.0). The lake already
+has one list of tables: `lake.Tables` plus `query.Engine.Derived()`, which
+`source.Server.GetSchema` shows to the workbench. DuckDB's own catalog is not the list, as
+the shadow views it holds are the lake tables and a client must see only what `SELECT` may
+read.
+
+Decided: `src/queryservice/metadata.go` overrides `GetCatalogs`, `GetDbSchemas`,
+`GetTableTypes` and `GetTables` and builds each answer from that one list, with one catalog
+(`ahto`), one schema (`main`) and one table type (`TABLE`). The calls are stateless: the
+ticket of the answer is the command, and `DoGet` builds the rows again, so nothing waits
+in the pending map and no slot is held. The one exception is `include_schema`, which plans
+`SELECT * FROM <table>` through `Engine.SelectArrow`, reads the Arrow schema of the plan
+and takes one query slot, so it is bound like a statement. Filter patterns follow SQL
+`LIKE`. Not done: primary and foreign keys, `SqlInfo` and XDBC type info (the base server
+answers `Unimplemented`; a tool that needs them falls back to its defaults).
+
+Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
+a crawled lake: the four calls, the catalog filter, a `LIKE` pattern, the table type filter
+and `include_schema` for every table.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
