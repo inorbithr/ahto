@@ -313,7 +313,13 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if err != nil {
 		return nil, err
 	}
-	return cached(ctx, s, "ListHistory", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
+	// A path with no repository reads the one repository that has it (repoOf): the history
+	// bench's agents left the repository out of 6 of its 12 refused calls (study 0009).
+	repo, err := s.repoOf(ctx, req.GetRepo(), req.GetCommit(), req.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	return cached(ctx, s, "ListHistory", repo, req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err

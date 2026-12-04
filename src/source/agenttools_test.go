@@ -337,6 +337,9 @@ func TestAgentTools(t *testing.T) {
 	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
 		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
 	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T", "section": "methods"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "exported_api with container") {
+		t.Errorf("explain_symbol section=methods = %v, want an invalid argument that names exported_api", err)
+	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
 	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {

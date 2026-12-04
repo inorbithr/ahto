@@ -13,8 +13,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -375,6 +377,40 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	}
 	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/missing.go", StartLine: 1}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a path in no repository: %v, want not_found", err)
+	}
+	// The history of a path and a built-in with a path arg find their repository as the file
+	// read does: 8 of the history bench's 12 refused calls named a path and no repository.
+	hist, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Path: "net/openConn.go"})
+	if err != nil || len(hist.GetCommits()) != 1 {
+		t.Fatalf("history of net/openConn.go, no repository: %v, %v", hist, err)
+	}
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Path: "docs/conn.md"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("history of a path in two repositories: %v, want invalid_argument naming both", err)
+	}
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), PathRepo: f.srv.FunctionPathRepo(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(ctx) })
+	ran := map[string]string{}
+	for _, c := range []struct{ path, commit string }{{"net/openConn.go", ""}, {"net/openConn.go", head}, {"other.go", ""}} {
+		out, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", CommitOid: c.commit, Args: map[string]string{"path": c.path}})
+		if err != nil || out.GetRun().GetRepository() == "" {
+			t.Fatalf("co_changes on %s at %q, no repository: %v, %v", c.path, c.commit, out, err)
+		}
+		if r, ok := ran[c.path]; ok && r != out.GetRun().GetRepository() {
+			t.Fatalf("co_changes on %s read %s, then %s", c.path, r, out.GetRun().GetRepository())
+		}
+		ran[c.path] = out.GetRun().GetRepository()
+	}
+	if ran["net/openConn.go"] == ran["other.go"] {
+		t.Fatalf("net/openConn.go and other.go both read %s", ran["other.go"])
+	}
+	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", Args: map[string]string{"path": "docs/conn.md"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("co_changes on a path in two repositories: %v, want invalid_argument naming both", err)
+	}
+	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", Args: map[string]string{"path": "net/missing.go"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "needs a repository") {
+		t.Fatalf("co_changes on a path in no repository: %v, want the repository asked for", err)
 	}
 	// ResolveHeads answers every repository's head and tree as Head does one at a time, so
 	// Head after it runs no query (#644).

@@ -294,9 +294,10 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 			t.Logf("stream: %d %s", resp.StatusCode, b)
 		}
 	}()
+	// Spare workers wait next to the query's own, so the query's worker is the one past them.
 	wait := func(running bool) bool {
 		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if (len(f.srv.workers) > 0 && len(childPIDs(t)) > 0) == running {
+			if (len(f.srv.workers) > 0 && len(childPIDs(t)) > spares) == running {
 				return true
 			}
 		}
@@ -308,6 +309,62 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 	cancel()
 	if !wait(false) {
 		t.Errorf("the worker still runs after its stream was cancelled: %v", childPIDs(t))
+	}
+}
+
+// After a query, spare workers wait; the next query is answered by one of them, and Close
+// ends those still waiting.
+func TestQueryWorkerSpare(t *testing.T) {
+	f := isolateFixture(t)
+	one := func(sql string) {
+		t.Helper()
+		resp, out, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: sql})
+		if resp.StatusCode != http.StatusOK || len(out.GetRows()) != 1 {
+			t.Fatalf("RunQuery %q: %d %s", sql, resp.StatusCode, body)
+		}
+	}
+	waiting := func() map[int]bool {
+		f.srv.spareMu.Lock()
+		defer f.srv.spareMu.Unlock()
+		pids := map[int]bool{}
+		for _, w := range f.srv.spare {
+			pids[w.cmd.Process.Pid] = true
+		}
+		return pids
+	}
+	full := func() map[int]bool {
+		t.Helper()
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if pids := waiting(); len(pids) == spares {
+				return pids
+			}
+		}
+		t.Fatalf("%d spare workers wait, want %d", len(waiting()), spares)
+		return nil
+	}
+	one("SELECT 1 AS one")
+	before := full()
+	one("SELECT 2 AS two")
+	after := full()
+	taken := 0
+	for pid := range before {
+		if !after[pid] {
+			taken++
+		}
+	}
+	if taken != 1 {
+		t.Errorf("spares before %v, after %v: want the query to take one", before, after)
+	}
+	if err := f.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(waiting()); n != 0 {
+		t.Errorf("%d spare workers wait after Close", n)
+	}
+	for _, pid := range childPIDs(t) {
+		if p, _ := strconv.Atoi(pid); after[p] {
+			t.Errorf("spare worker %d still runs after Close", p)
+		}
 	}
 }
 

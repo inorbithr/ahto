@@ -293,6 +293,11 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	if err = e.builtin.refuseCommit(commit); err != nil {
 		return nil, err
 	}
+	if repository == "" {
+		if repository, err = s.pathRepo(ctx, e.builtin, commit, args); err != nil {
+			return nil, err
+		}
+	}
 	if repository, commit, err = s.resolve(ctx, repository, commit); err != nil {
 		return nil, err
 	}

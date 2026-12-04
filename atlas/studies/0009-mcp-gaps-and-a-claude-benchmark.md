@@ -1432,6 +1432,107 @@ The same 16 questions on a gateway built from main `7b3757f4`, which adds the co
 Follow-ups:
 
 - `commits_of` with a commit id, so "up to that commit" is one query; it would have answered
-  the miss and the 3 refused calls.
+  the miss and the 3 refused calls. Done in the next section.
 - Resolve the repository from the path for `source_list_history`, `explain_symbol` and
-  `exported_api`, as `source_get_file` does since #644; 8 of the 12 refused calls.
+  `exported_api`, as `source_get_file` does since #644; 8 of the 12 refused calls. Done in
+  the next section.
+
+### Symbol answers that read only their own files (2026-12-04)
+
+Branch `perf/ahto-alone-fewer-turns` on main `7796bded`. ADR 0061 records the main change.
+
+What changed:
+
+- `explain_symbol`, `impact`, `explain_change` and `similar_code` filter `comments`, `calls`
+  and the callers' `symbols` by `blob_oid IN (SELECT blob_oid FROM <the matched symbols or
+  uses>)`. DuckDB pushes that filter into the parquet scan; a join's filter does not reach
+  it through the lake's views. The declaration line comes from an aggregate that is joined
+  back, not from a correlated subquery. A CTE named more than once is materialized.
+- Two query workers are started ahead of the next query.
+- `commits_of` takes a rev (a commit id, a branch or `'head'`). Without `'head'` it walks no
+  repository's head. The history tools find the repository from a path.
+- The folder summary gives files and lines per language, so "how big is this package" takes
+  one call.
+- `explain_symbol` refuses an unknown section as an invalid argument.
+
+Tool latency on a laptop with a lake of 10 repositories; G is golang/go and T is tokio.
+"First" is the first call of each probe after a restart and about 75 s of warm-up. "Warm"
+is the median of the next five calls, each with a different `limit`, so that the answer
+cache does not answer them.
+
+| Probe | main `7b3757f4` first (ms) | branch first (ms) | main warm (ms) | branch warm (ms) |
+|---|---|---|---|---|
+| explain_symbol ParseUint (G) | 6,152 | 1,012 | 2,702 | 861 |
+| explain_symbol FormatComplex (G) | 3,306 | 809 | 2,892 | 798 |
+| explain_symbol Builder.Grow (G) | 3,797 | 1,118 | 3,114 | 1,024 |
+| explain_symbol consume_budget (T) | 6,560 | 955 | 2,617 | 914 |
+| explain_symbol notify_waiters (T) | 2,761 | 866 | 3,059 | 844 |
+| impact (G) | 558 | 655 | 647 | 638 |
+| relevant_tests (G) | 664 | 558 | 718 | 541 |
+| explain_change (G) | 833 | 565 | 878 | 571 |
+| exported_api (G) | 369 | 290 | 339 | 289 |
+| impact (T) | 692 | 775 | 731 | 695 |
+| similar_code (T) | 954 | 829 | 974 | 784 |
+
+The branch is faster than main on every probe when warm. explain_symbol is about 4.7 times
+faster on its first call and 3.2 times faster warm (means over the five symbols). An earlier
+version of the branch counted CTE names with one regular expression per CTE; it was 12 ms
+slower than main on a warm explain_symbol, so the names are now counted with a plain word
+scan.
+
+Every probe answered the same rows. `impact` on tokio's `Semaphore.acquire` answered the same
+104 rows as a set, but rows that tie on every sort key came in a different order.
+
+The history bench ran on a gateway built from the branch with the same 16 questions:
+`ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`. That was 144 runs
+and 3.20 USD of model spend.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 6.68 (1.67) | 6.16 | 2.23 | 0.0231 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.81 (2.13) | 6.29 | 2.19 | 0.0256 | 2 |
+| ahto alone | 48 | 48/48 | 6.67 (1.65) | 6.23 | 2.35 | 0.0179 | 1 |
+
+| Arm | Seconds mean, main -> branch | Median | Turns | Cost a run (USD) |
+|---|---|---|---|---|
+| files and git | 6.18 -> 6.68 | 5.71 -> 6.16 | 2.21 -> 2.23 | 0.0229 -> 0.0231 |
+| files, git and ahto | 6.22 -> 6.81 | 6.04 -> 6.29 | 2.23 -> 2.19 | 0.0254 -> 0.0256 |
+| ahto alone | 7.14 -> 6.67 | 6.46 -> 6.23 | 2.60 -> 2.35 | 0.0179 -> 0.0179 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.4, 2.0 | 7.9, 2.0 | 8.1, 2.0 |
+| definition | 6.5, 2.8 | 5.4, 2.0 | 5.5, 2.0 |
+| dir author | 7.1, 2.2 | 10.5, 2.5 | 7.3, 2.5 |
+| first added | 6.1, 2.0 | 5.6, 2.0 | 7.5, 2.3 |
+| methods | 8.3, 3.7 | 6.8, 2.2 | 7.1, 2.3 |
+| package size | 5.1, 2.0 | 6.3, 2.3 | 5.2, 2.0 |
+| recent hot | 6.2, 2.2 | 6.9, 2.5 | 7.3, 2.7 |
+| requires | 5.7, 2.0 | 5.1, 2.0 | 5.4, 2.0 |
+
+- ahto alone answered 48 of 48. It is level with files and git on time (6.67 s against 6.68 s
+  in the mean; on main it was 0.96 s slower). It is 23% cheaper a run (0.0179 against
+  0.0231 USD). Files and git, whose tools did not change, moved from 6.18 s to 6.68 s on the
+  day, so part of the closed gap is the model service's speed.
+- ahto alone fell from 2.60 to 2.35 turns and from 1.60 to 1.35 tool calls a run. Refused
+  calls fell from 12 to 3.
+- `package size` takes 2.0 turns (was 3.0) and `recent hot` 6.2 s and 2.2 turns (was 10.0 s
+  and 3.2).
+- `methods` is still ahto alone's slowest kind: 8.3 s and 3.7 turns. On `lookup-tokio-04`
+  ("the methods of `Notify` in `tokio/src/sync`"), two seeds out of three took 5 and 6
+  turns. Each time the model first read a line or two of the file, searched code for `pub
+  fn`, and then read hundreds of lines. In one of those runs, one `exported_api` call with
+  `container` answered the question, but only after the third turn.
+- `definition` takes 2.8 turns. On `lookup-go-01` (`ParseDuration`), one seed called
+  `explain_symbol` and finished in 2 turns. The others went through `source_search` first,
+  whose symbol hits are at the head commit, not the asked one, and then read the file.
+
+Follow-ups:
+
+- `methods`: make `exported_api` with `container` easier to find for "the methods of X"
+  questions, for example from the `source_get_file_summary` description or as a symbol
+  search hit's next step. This is a tool description and listing change, so it should be
+  measured on the same bench before it ships.
+- `definition`: symbol hits from `source_search` at the asked commit, or with the
+  declaration line, so the model does not need to read the file again.
+

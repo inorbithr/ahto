@@ -1474,6 +1474,19 @@ message GetFileSummaryResponse {
   int64 folders = 4;
   // The files changed by the most commits, the most first, then by path.
   repeated FileStat top = 5;
+  // The same totals per language, at any depth under the path: the most files first,
+  // then by language. A file the lake gives no language is counted under "".
+  repeated LanguageCount languages = 6;
+}
+
+// LanguageCount is how many files of a language there are and their lines.
+message LanguageCount {
+  // The language, as FileStat's; empty for the files with none.
+  string language = 1;
+  // How many files of it there are.
+  int64 files = 2;
+  // The sum of their lines.
+  int64 lines = 3;
 }
 
 // FileStat is a file of the tree of a commit with its history counts.
