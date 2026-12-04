@@ -253,7 +253,21 @@ jobs:
       - env:
           TAG: ${{ github.ref_name }}
         run: |
-          sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor
+          # The release assets can be missing for a moment after publish (a 404, which curl's
+          # --retry does not retry), so try the install up to 5 times, 20 seconds apart.
+          installed=
+          for attempt in 1 2 3 4 5; do
+            if sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor; then
+              installed=1
+              break
+            fi
+            echo "install of $TAG failed (attempt $attempt of 5)" >&2
+            if [ "$attempt" -lt 5 ]; then sleep 20; fi
+          done
+          if [ -z "$installed" ]; then
+            echo "could not install $TAG with get.sh after 5 attempts; the release assets may not be published" >&2
+            exit 1
+          fi
           got="$("$RUNNER_TEMP/bin/ahto" --version)"
           case "$got" in
             "ahto version $TAG" | "ahto version ${TAG#v}") ;;
