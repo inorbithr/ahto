@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/source"
 )
@@ -99,7 +100,7 @@ func (s *Service) GetFlightInfoTables(_ context.Context, c flightsql.GetTables, 
 	return metaInfo(desc, tablesSchema(c)), nil
 }
 
-// DoGetTables lists the tables that pass the filters (source.ListTables, the list of the
+// DoGetTables lists the tables that pass the filters (lake.TableNames, the list of the
 // workbench's schema view). With include_schema it plans SELECT * of each one for its
 // columns, in a query worker under a query slot like any statement.
 func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arrow.Schema, <-chan flight.StreamChunk, error) {
@@ -113,7 +114,7 @@ func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arro
 	var names []string
 	if catalogMatches(c.GetCatalog()) && likeMatches(c.GetDBSchemaFilterPattern(), SchemaName) &&
 		(len(c.GetTableTypes()) == 0 || slices.ContainsFunc(c.GetTableTypes(), func(t string) bool { return strings.EqualFold(t, TableType) })) {
-		names = source.ListTables(st.engine.Derived())
+		names = lake.TableNames(st.engine.Derived())
 		names = slices.DeleteFunc(names, func(n string) bool { return !likeMatches(c.GetTableNameFilterPattern(), n) })
 	}
 	var schemas [][]byte
