@@ -51,6 +51,14 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if .Values.p2p.enabled }}
+            - name: p2p-tcp
+              containerPort: {{ .Values.p2p.port }}
+              protocol: TCP
+            - name: p2p-quic
+              containerPort: {{ .Values.p2p.port }}
+              protocol: UDP
+            {{- end }}
           {{- with .Values.extraEnv }}
           env:
             {{- toYaml . | nindent 12 }}
