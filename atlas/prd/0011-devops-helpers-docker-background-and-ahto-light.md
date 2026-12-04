@@ -177,3 +177,12 @@ demo script), not a required check, same pinned action commits. Lint and the dri
 `ci/checks.json` (`deploy:ansible`). Built: the workflow, and the "not in CI" wording in the
 script header and the role README is corrected. Proof: the script ran green locally (see #723);
 the workflow's first run is on the PR. Not proven: a run on the hosted runner before the PR ran.
+
+### 2026-12-04: #722 held for a decision
+
+Asked: make `scripts/demo-server.sh` call the role. Found: the issue does not settle whether the
+demo host gets ansible-core, which Caddy source the demo uses, whether the script stays as a
+wrapper, or whether ufw belongs in the role. Decided: stop and report, change nothing; the
+questions are on the issue (comment of 2026-12-04). Cheapest path once decided: a wrapper that
+runs `ansible-playbook -c local` with the demo's variables, then delete the heredocs and the drift
+check, proven by the container converge and a diff of rendered files.
