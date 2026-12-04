@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -12,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/mochi-mqtt/server/v2/packets"
 
 	"github.com/inorbithr/ahto/src/testwait"
@@ -58,22 +56,15 @@ func TestWriteGateProbe(t *testing.T) {
 	})
 
 	t.Run("ws", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		c := dial(ctx, t, url+"/ws", "")
+		send, recv := wsRaw(t, url)
 		call := func(id, rpc, body string) Frame {
 			t.Helper()
 			msg, _ := json.Marshal(Frame{Type: FrameCall, ID: id, Rpc: rpc, Body: json.RawMessage(body)})
-			if err := c.Write(ctx, websocket.MessageText, msg); err != nil {
-				t.Fatal(err)
-			}
+			send(string(msg))
 			for {
-				_, raw, err := c.Read(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
+				raw := recv()
 				var f Frame
-				if err := json.Unmarshal(raw, &f); err != nil {
+				if err := json.Unmarshal([]byte(raw), &f); err != nil {
 					t.Fatalf("frame %s: %v", raw, err)
 				}
 				if f.ID == id && f.Type != FrameEnd {
