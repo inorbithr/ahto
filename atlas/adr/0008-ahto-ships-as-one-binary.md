@@ -738,3 +738,16 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   "replace"`, exit 1. Not proven: the warning is gone in a mise that prints it (the local mise is
   older than the deprecation); the tool no longer uses the deprecated `actionlint` shorthand, so
   the warning has no tool to attach to. The check inside CI runs with the PR's CI.
+- **Gap, found in review (2026-12-04): no checksum from mise.** The reviewer held #844 because the
+  pin `github:jdx/jactionlint` 2.7.0 has no `mise.lock` entry, so mise checks no checksum.
+  `mise lock` (with the seven platforms of the lock) reports "0 platform entries (7 skipped)": mise
+  2026.9.12 does not lock the github backend. `mise.lock` is unchanged.
+- **Decided (same day).** `scripts/actionlint.sh` checks the binary itself before it runs: the
+  sha256 of the installed `jactionlint` must equal the pinned sha256 of the binary inside the 2.7.0
+  archive for that platform (Darwin arm64 and x86_64, Linux x86_64 and aarch64). The archives were
+  checked against `jactionlint_2.7.0_checksums.txt` (sha256 OK, 2026-12-04); the installed binary
+  equals the Darwin arm64 one. Other platforms fail with a message. The sigstore bundle
+  (`packslip.sigstore.json`) is not checked here: it needs `cosign`/`sigstore` on the runner, which
+  the repo does not install. The pin moves with the version.
+- **Proved.** `mise run actionlint` exits 0 with the check. A fake `jactionlint` first on PATH fails
+  with "does not match the pinned 2.7.0 release", exit 1.

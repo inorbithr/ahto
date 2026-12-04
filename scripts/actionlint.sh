@@ -15,4 +15,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 command -v jactionlint >/dev/null || { echo "jactionlint is not installed (mise run actionlint installs it)" >&2; exit 1; }
+
+# mise cannot lock the github backend (mise.lock has no entry, so mise checks no checksum), so the
+# binary is checked here. Each hash is the sha256 of the jactionlint binary inside the 2.7.0 release
+# archive for that platform; the archive was checked against jactionlint_2.7.0_checksums.txt
+# (2026-12-04). Any other binary, or a platform not listed, fails. Bump the pin with the version.
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) want=36d9f891e68cf806e4fd95f0fd4acef8a5bd48d84fa2e67e460048d8d180c3dd ;;
+  Darwin-x86_64) want=5a5264aac59b67b62d361d9d8ee6bc3ad6ba121f6a60798c19baf46fe2f0cdee ;;
+  Linux-x86_64) want=16db0348ce20d88c48b11ec672227b95be0831aafb1af6b7689517ba47dcd1c4 ;;
+  Linux-aarch64) want=0f564f1cd0ef0234cdc816d288678a7f31fb4b64d81ef5efcfbd08468be4b51a ;;
+  *) echo "no pinned jactionlint 2.7.0 hash for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+esac
+if command -v sha256sum >/dev/null; then got=$(sha256sum "$(command -v jactionlint)" | cut -d' ' -f1)
+else got=$(shasum -a 256 "$(command -v jactionlint)" | cut -d' ' -f1); fi
+[ "$got" = "$want" ] || { echo "jactionlint binary does not match the pinned 2.7.0 release (sha256 $got)" >&2; exit 1; }
+
 exec jactionlint --profile correctness --no-hints -i '^(shellcheck|pyflakes)$' .github/workflows/*.yml
