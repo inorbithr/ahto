@@ -233,6 +233,9 @@ func TestKeyFixtures(t *testing.T) {
 	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
 	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
 	gittest.Git(t, w, "tag", "v1")
+	// The sync must not reach the real feeds (a 222 MB npm zip among them): a hang, #824.
+	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
+"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/example/other","events":[{"introduced":"0"}]}]}]}`})
 
 	var s lake.Settings
 	s.SetDefaults()
