@@ -323,3 +323,15 @@ An explicit `-j` still wins for the job count.
 **Built.** `src/check/load.go` adds `DefaultJobs` and `Repo.ShareMachine`. The priority code is in `priority_darwin.go` and `priority_other.go`. `Repo.environ` appends `GOMAXPROCS` when `Repo.Procs` is set. All three commands use them. Tests are in `src/check/load_test.go`.
 
 **Not proven live.** Nobody has yet measured the load average of a full local `ahto check run` before and after the change on the same tree.
+
+### Follow-up, 2026-12-04: mise's own jobs off CI (issue #736)
+
+**Asked.** Cap mise's parallel jobs for `mise run check` off CI the way `DefaultJobs()` caps `ahto check run`, and measure the load before and after.
+
+**Found.** mise's `jobs` setting is 8 here (its default) and `check` starts 19 dependency tasks under it, each a Go or pnpm command that uses every CPU. `[settings] jobs` in `mise.toml` is a plain integer: a template in it is refused, and it applies in CI too. mise has no per-task jobs setting. `mise run -j N` and `MISE_JOBS` work, and a `mise run -j 2` called from a task keeps two tasks at a time (checked with a four-task toy file).
+
+**Decided.** `check` is now a thin task and the old dependency list is `check:all`. Off CI, `check` runs `mise run -j "$(go run ./entrypoint/check jobs)" check:all`, where `ahto check jobs` prints `DefaultJobs()` (a quarter of the CPUs, at least one: 3 on 14 CPUs), so there is one source for the number. In CI, or when `MISE_JOBS` is set, it runs `mise run check:all` with mise's own setting, so CI is unchanged. `ci` and `release` still depend on `check`. The CI workflows run each task through `ahto-check`, not `mise run check`, and `.github/` is untouched.
+
+**Built.** `mise.toml` (`check`, `check:all`), `ahto check jobs` in `src/check/main.go`, `TestJobsCommand` in `src/check/load_test.go`.
+
+**Not proven live.** The load average of a full local `mise run check` before and after was not measured: the Mac sat at a load average of 50 to 87 from other sessions on 2026-12-04, so a before and after run on it would say nothing.
