@@ -312,3 +312,15 @@ failed counts and the 401 alert are in PR #804 (issue #785), which merges in the
 The "second call needs a session (401)" sentence is not in docs/debugger.md any more, so no
 test is owed for it. No second token read or duplicate wiring is left: `startStore` is the
 one prune-and-intake path, and the ingest tests call the package's `post` helper.
+
+**Release gate for the intake (2026-12-04, issue #818).** Asked: the release workflow must run
+`ingest-gate:probe` so a release whose intake accepts a wrong token, no token or a read cannot
+ship. Found: `release.yml` already has the `write-gate` job, which installs the published
+archive with `scripts/get.sh` and runs `TestWriteGateProbe` with `AHTO_PROBE_BIN` naming that
+binary; `TestIngestGateProbe` reads the same variable (`probeBin`), so no new hook was needed.
+Decided: reuse that job and that binary, with no second build and no new job, permission or
+secret; the job's `go test -run` pattern now matches both probes
+(`^Test(WriteGate|IngestGate)Probe`, the squatter test still included). Built: that one
+pattern and the job comment. Run on a local build 2026-12-04: both probes and the squatter
+test pass. The job runs after `publish`, so it flags a bad release; it does not block it
+(the existing choice for the write gate, ADR 0027).
