@@ -1,0 +1,17 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: ahto_manage_services | bool
+
+- name: Restart ahto
+  ansible.builtin.systemd_service:
+    name: ahto.service
+    state: restarted
+  when: ahto_manage_services | bool
+
+- name: Reload caddy
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    state: reloaded
+  when: ahto_manage_services | bool

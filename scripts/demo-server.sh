@@ -7,6 +7,11 @@
 #
 #   scripts/demo-server.sh            # set up and (re)start
 #   DOMAIN=demo.example.org scripts/demo-server.sh   # Caddy gets a certificate for it
+#
+# This script is the source of truth for what a demo server runs. The Ansible role
+# deploy/ansible/roles/ahto does the same steps with variables; `scripts/deploy-check.sh ansible`
+# fails when its units, Caddyfile or ahto.yaml differ from the files written below. Change a
+# unit here, then copy it into the role's templates/ (deploy/ansible/README.md).
 set -euo pipefail
 
 [[ $(id -u) == 0 ]] || { echo "run as root" >&2; exit 1; }

@@ -1,0 +1,20 @@
+[Unit]
+Description=ahto speed pass for the site
+OnFailure=ahto-failed@%n.service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=HOME=/var/lib/ahto-speed HOME_DIR=/var/lib/ahto-speed
+Environment=AHTO=/usr/local/bin/ahto OUT=/srv/ahto-site/speed/server.json
+ExecStart=/opt/ahto/src/scripts/speed-publish.sh
+TimeoutStartSec=2h
+MemoryMax={{ ahto_speed_memory_max }}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto-speed /srv/ahto-site/speed

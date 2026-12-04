@@ -1,0 +1,17 @@
+[Unit]
+Description=probe the published ahto APT repository
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/apt/ahto.gpg
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/opt/ahto/src/scripts/apt-probe.sh
+TimeoutStartSec=2min
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

@@ -7,7 +7,7 @@ tool. They are small on purpose: each one mirrors something that already works
 | Directory | What it does | Check |
 | --- | --- | --- |
 | `terraform/` | one cloud server, a firewall and an SSH key (Hetzner first) | `mise run deploy:terraform` |
-| `ansible/` | the `ahto` role: user, config, systemd, Caddy, ufw (added by #697) | `mise run deploy:ansible` |
+| `ansible/` | the `ahto` role: user, config, systemd, Caddy, ufw | `mise run deploy:ansible` |
 
 ## Rules for every helper
 
