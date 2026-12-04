@@ -3,6 +3,7 @@ package agenttap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -652,7 +653,7 @@ func TestStream(t *testing.T) {
 
 	// A failed read comes back.
 	d.Reset(FormatChat)
-	if err := d.Stream(io.MultiReader(strings.NewReader("data: "+a+"\n\n"), errReader{})); err != io.ErrClosedPipe {
+	if err := d.Stream(io.MultiReader(strings.NewReader("data: "+a+"\n\n"), errReader{})); !errors.Is(err, io.ErrClosedPipe) {
 		t.Errorf("read error: %v", err)
 	}
 }

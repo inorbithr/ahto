@@ -354,7 +354,12 @@ Decided and built:
   oversize line did before, only at the lower bound. `maxLine` stays for the CLI JSONL in
   `process.go`.
 - Usage: a stream that sends usage twice was summed by the old loop; the `Turn` keeps the
-  last. Providers send it once, in the last chunk.
+  last. That is right for a provider that sends usage once, or as running totals; it would be
+  wrong only for one that sends per-chunk deltas, and none is known. Usage is no longer added
+  when the stream fails after a usage chunk (the run fails anyway). The `Turn` also reads
+  `input_tokens`, `output_tokens` and `cache_read_input_tokens`, so a chat-compatible server
+  that sends those counts them too. Each event is parsed twice (the `Turn`, then the hook),
+  which is fine at chat volume.
 - `[DONE]` is trimmed before the compare (a test pins a trailing space and a tab).
 - `Turn.NotSSE()` is `Events == 0 && Bytes > 0`. The gateway (chunk 2) reads such a body again
   with `Body`. The chat agent keeps its old behaviour for this case.
