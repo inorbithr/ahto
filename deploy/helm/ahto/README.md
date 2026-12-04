@@ -8,10 +8,31 @@ volume. The image is the one `deploy/docker/Dockerfile` builds
 
 ```sh
 helm install ahto ./deploy/helm/ahto --namespace ahto --create-namespace \
-  --set image.tag=v0.1.8
-kubectl -n ahto port-forward svc/ahto-ahto 8080:8080   # then open http://127.0.0.1:8080
-helm test ahto -n ahto                                 # asks /readyz through the Service
+  --set image.tag=0.1.8
+kubectl -n ahto port-forward svc/ahto 8080:8080   # then open http://127.0.0.1:8080
+helm test ahto -n ahto                            # asks /readyz through the Service
 ```
+
+The image tag has no `v`: the release workflow pushes `ghcr.io/inorbithr/ahto:0.1.8` for the
+git tag `v0.1.8`. Every object is named `<release>-ahto`, except that a release name which
+already contains `ahto` (like `ahto`) gives just that name, so here the Service, the Deployment
+and the claim are all `ahto`. With `helm install demo ...` the Service is `svc/demo-ahto`;
+`helm status` and the install notes print the name.
+
+### Before the first published image
+
+No release has pushed the image yet, and the default tag is the chart's `appVersion`
+(`latest`), so a plain install leaves the pod in `ImagePullBackOff`. Build the image and load it
+into your cluster instead:
+
+```sh
+docker build -f deploy/docker/Dockerfile -t ahto:dev .
+k3d image import ahto:dev -c <cluster>        # or: kind load docker-image ahto:dev
+helm install ahto ./deploy/helm/ahto --namespace ahto --create-namespace \
+  --set image.repository=ahto --set image.tag=dev --set image.pullPolicy=Never
+```
+
+On a registry you push to, set `image.repository` and `image.tag` and leave the pull policy.
 
 The gateway has no sign-in. The Service is a ClusterIP and the ingress is off. Put your own
 authenticating proxy in front before any ingress host is reachable from outside.
@@ -19,7 +40,7 @@ authenticating proxy in front before any ingress host is reachable from outside.
 ## Upgrade, uninstall
 
 ```sh
-helm upgrade ahto ./deploy/helm/ahto -n ahto --reuse-values --set image.tag=v0.1.9
+helm upgrade ahto ./deploy/helm/ahto -n ahto --reuse-values --set image.tag=0.1.9
 helm uninstall ahto -n ahto
 ```
 
@@ -28,7 +49,7 @@ allows one writer per file, so two pods must never run on the same volume. For t
 reason `replicaCount` is capped at 1 in `values.schema.json`.
 
 The chart keeps the data claim on `helm uninstall` (`helm.sh/resource-policy: keep`). Delete it
-yourself when you are done: `kubectl -n ahto delete pvc ahto-ahto`.
+yourself when you are done: `kubectl -n ahto delete pvc ahto` (`<release>-ahto` for another release name).
 
 ## Values
 

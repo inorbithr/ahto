@@ -139,3 +139,20 @@ and 443, ownership and modes as the script sets them; a run with other values ch
 and unit as expected. Not proven: the `apt` and `release` binary sources against real servers, a
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
+
+## Helm README install commands (issue 740, 2026-12-04)
+
+Asked: the README's install block failed as written (a dogfood run on main 003127c4, chart
+0.1.0).
+
+Found: with the release named `ahto`, `ahto.fullname` in `templates/_helpers.tpl` is `ahto`
+(the release name contains the chart name), so the Service is `svc/ahto`, not `svc/ahto-ahto`,
+and the claim is `ahto`. `.github/workflows/release.yml` tags the image `${TAG#v}`, so the tag
+has no `v`. No release had pushed an image, so the default tag (`appVersion` `latest`) cannot
+pull. `helm template ahto deploy/helm/ahto` confirms every object is named `ahto`.
+
+Decided: fix the commands, explain the naming rule in one paragraph, and add the local-build
+path (`docker build`, `k3d image import` or `kind load docker-image`, `image.repository`,
+`image.tag`, `image.pullPolicy=Never`). No template change.
+
+Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
