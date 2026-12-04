@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -284,6 +285,11 @@ func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
 // renameArg is args with the argument from written as to. Both with different values is
 // an error. Arguments that are not a JSON object are kept, for the tool to refuse.
 func renameArg(args json.RawMessage, from, to string) (json.RawMessage, error) {
+	// Most calls do not write the alias: skip the decode unless the key can be there, spelled
+	// plainly or with a JSON escape (a backslash).
+	if !bytes.Contains(args, []byte(`"`+from+`"`)) && !bytes.Contains(args, []byte(`\`)) {
+		return args, nil
+	}
 	var m map[string]json.RawMessage
 	isObject := len(args) > 0 && json.Unmarshal(args, &m) == nil
 	v, ok := m[from]

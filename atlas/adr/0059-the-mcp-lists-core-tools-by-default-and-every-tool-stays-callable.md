@@ -127,3 +127,19 @@ This is one place for the generated tools and the direct built-ins, not a check 
 the transcoder, so REST, gRPC and the other surfaces are unchanged. The skill text now names
 both. Tests: `TestAliasRepo`, `TestMCPDirectBuiltins` (each built-in with `repo`, and the
 differing pair).
+
+## Amendment, 2026-12-04: the alias costs nothing on a call that has none (issue #860)
+
+Found (`mise run bench:mcp`, nevio-server, interleaved samples against main 19a92ddf): after
+the alias, `aliasRepo` decoded the arguments of every call to a tool that takes a repository,
+and warm calls ran 3 to 5% slower with 9 more allocations, at the edge of noise.
+
+Decided: `renameArg` returns the arguments untouched, with no decode, unless they hold the
+alias key as `"repository"` or `"repo"` text or a backslash (a JSON-escaped spelling, which
+decodes to the same key). Every other call, the common case, pays one byte scan. A caller that
+writes the alias still gets the rewrite, the equal-values rule and the differing-values error.
+Other per-call decodes found and left alone: `withDefaultArg` (`scopeRepo`, only on a scoped
+view), the argument decode in `mcpbuiltin.go` and the size fit in `mcpsize.go`; each reads
+different fields for a different job, and folding them into one decode is a larger change.
+Tests: `TestAliasRepo` (arguments pass byte for byte with no alias; an escaped alias is still
+read). Numbers are in the PR.
