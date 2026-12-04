@@ -583,6 +583,20 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   removed (`codesign --remove-signature`) fails verify, then passes after the same signing line.
 - **Not proven.** The Intel runner itself; the next tag run proves it.
 
+## Update 2026-12-04: the README lists every install path (issue #578)
+
+- **Asked.** The owner asked for the README to carry the Homebrew and other install
+  instructions, not only `docs/getting-started.md`.
+- **Found.** The README quick start showed only the one-line `install.sh`. The Homebrew,
+  APT and Windows commands were in `docs/getting-started.md` alone. On 2026-12-04 the tap
+  `inorbithr/homebrew-tap` has no `Formula/ahto.rb` yet and the APT repository is first
+  published by the next tag, so both are written as available from that release.
+- **Built.** The README quick start now has the Homebrew, APT and Windows lines, copied from
+  `docs/getting-started.md` so the two say the same, and the upgrade rule (the package
+  manager upgrades its own install, `ahto upgrade` the one-line install).
+- **Not proven.** `brew install inorbithr/tap/ahto` and `apt install ahto` until the first
+  release that publishes them.
+
 ## Update 2026-12-04: gate names arrive intact in the apt and bundle jobs (issue #578)
 
 - **Asked.** Fix the "apt repository" and "crawl bundle" jobs of release run 47316309307 (tag
@@ -608,3 +622,44 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   at v0.1.6 and listed only #671. `gh release create` now gets `--notes-start-tag` set to the
   current latest published release (`gh release view`), when there is one, so a failed tag drops
   no pull requests. Proven by the next tag run only.
+- **Also (2026-12-04).** The v0.1.8 apt job failed at its `apt-ftparchive` presence check:
+  `ubuntu-latest` has no `apt-utils`. The apt job now installs it (`apt-get install --no-install-recommends apt-utils`) before `scripts/deb.sh`, inside the gated step, and keeps the check. `dpkg-deb`, `gpg`, `gzip`, `tar` and `find` come with the image. Proven by the next tag run only.
+
+## Update 2026-12-04: a container image people run (issue #578)
+
+- **Asked.** A Docker image of ahto for people to run, not the CI image (`ci/Dockerfile`), built
+  from source with the release's script and flags, for linux/amd64 and linux/arm64, with a compose
+  example, a mise task, docs and a publish job.
+- **Found (read 2026-12-04).** `ci/Dockerfile` and the root `.dockerignore` are the CI tool image
+  and keep `.git`; nothing else built an ahto image. `compose.yaml` holds only the adapter test
+  servers. The Linux release binary is static musl (`AHTO_STATIC=1`, mimalloc) built in a pinned
+  Alpine Go image (`release.yml`), so it needs no glibc. `ahto serve` takes `--listen` and needs
+  `protocol.allow_remote` for a non-loopback address; `/healthz` is the health endpoint; crawling
+  runs `git` (2.42.0 or newer). `scripts/demo-server.sh` is a systemd setup, not reusable here
+  beyond its config keys. No duplicates of an image build were found.
+- **Decided.**
+  - `deploy/docker/Dockerfile`, context the repository root, with its own ignore file
+    (`Dockerfile.dockerignore`, which BuildKit prefers over the root one, so the CI image's
+    context is untouched). `deploy/docker/` leaves room for a second image beside it.
+  - Stages: the web app (pnpm 12.9.1, node 24 as in `mise.toml`), then `scripts/build.sh` with the
+    release's environment in the same pinned Alpine Go image, then Alpine 3.22 (the release's
+    clean-machine image) with `git` and CA certificates. Not distroless: `crawl` needs `git`.
+  - Non-root user 10001, data under `/data` (one volume), `HEALTHCHECK` on `/healthz`, OCI labels
+    with Apache-2.0, `ENTRYPOINT ["ahto"]`, `CMD serve --listen 0.0.0.0:8080`.
+  - A second target, `release`, copies the Linux archive of a published release. The publish job
+    uses it for both architectures with no emulated build. The default target, `source`, builds
+    from source; a foreign architecture is built under emulation, which is slow.
+  - Publish: job `image` in `release.yml`, after `publish`, to `ghcr.io/inorbithr/ahto` as `:<tag>`
+    and `:latest` (not for pre-releases), provenance and SBOM, an attestation, with the actions'
+    pins reused from `ci-image.yml` and `release.yml`.
+  - The port is published on 127.0.0.1 in the docs and the compose file: the gateway has no sign-in.
+- **Built.** The files above, `mise run docker:build`, `deploy/docker/compose.yaml`, a Docker
+  section in `docs/getting-started.md` and a link in the README.
+- **Proved 2026-12-04 (host arch, linux/arm64).** The image builds; `version` prints the stamped
+  version, go1.27.4, git 2.49.1, cgo 1; `/healthz` and `/` answer 200; the health check turns
+  healthy; the lake path is under `/data`; the process runs as user 10001. Size: 63.1 MB of
+  content, 248 MB unpacked on disk (Alpine, git, the static binary with the web app).
+- **Found while proving.** The docs build refuses public pages that name the private repository,
+  so the Docker section sits in a private block (the public site does not show it).
+  `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
+- **Not proven.** The publish job (tag runs only) and the amd64 image.

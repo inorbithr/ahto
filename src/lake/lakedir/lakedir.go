@@ -30,6 +30,10 @@ const (
 // else $HOME/.local/share/ahto/lake; "" when neither is set.
 func Default() string { return datadir.Join("lake") }
 
+// State is elem below ahto's state folder, for logs and pid files ($XDG_STATE_HOME/ahto,
+// else $HOME/.local/state/ahto); "" when neither is set.
+func State(elem ...string) string { return datadir.State(elem...) }
+
 // DefaultWriteToken is the write token file beside the default lake, "" when there is no
 // data dir. It is the one place that derives the path from the data folder.
 func DefaultWriteToken() string { return datadir.Join("write-token") }
