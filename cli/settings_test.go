@@ -432,7 +432,8 @@ func TestServeLogsFeedNotice(t *testing.T) {
 	}
 	if got := buf.String(); strings.Count(got, "ahto security sync") != 1 || !strings.Contains(got, "no advisory feed has ever synced") {
 		t.Fatalf("startup log = %q", got)
-||||||| 7827ea7f
+	}
+}
 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
