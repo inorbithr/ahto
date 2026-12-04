@@ -153,7 +153,13 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 ```
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
-from a file takes in a change on `SIGHUP`. A revoked peer's connections close as the entry
+from a file takes in a change on `SIGHUP`.
+
+If the CA key sits on the node that is itself the bootstrap and runs the gateway (one server and
+a laptop or two), there is no other node to publish to, and a node cannot dial itself.
+`publish` skips its own address, and when that was the only target it says so and tells you to
+send `SIGHUP` to the running gateway (`kill -HUP <pid>`, or `docker kill -s HUP <container>`).
+Until then the change is only in the file: a revoked peer stays connected. A revoked peer's connections close as the entry
 arrives, and a connection that was still being set up when the revoke landed closes the
 moment it registers; the log keeps the revoke, since it is never trimmed.
 
