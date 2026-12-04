@@ -663,3 +663,20 @@ func waitClosed(t *testing.T, url string) {
 		return false
 	})
 }
+
+// TestClaudeCostOnlyForAnthropic: the CLI prices tokens as Claude tokens, so a run against
+// another base_url keeps no cost.
+func TestClaudeCostOnlyForAnthropic(t *testing.T) {
+	line := []byte(`{"type":"result","subtype":"success","result":"x","num_turns":1,"total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}`)
+	for noCost, want := range map[bool]float64{false: 0.01, true: 0} {
+		p := &claudeParser{names: map[string]string{}, noCost: noCost}
+		if got := p.line(line)[0].Usage.CostUSD; got != want {
+			t.Errorf("noCost %v: cost %v, want %v", noCost, got, want)
+		}
+	}
+	for base, want := range map[string]bool{"": true, "https://api.anthropic.com": true, "https://models.example": false, "http://127.0.0.1:11434": false} {
+		if got := newClaude(Config{BaseURL: base}, nil, true).anthropicAPI(); got != want {
+			t.Errorf("base %q: anthropicAPI %v, want %v", base, got, want)
+		}
+	}
+}
