@@ -361,3 +361,13 @@ An explicit `-j` still wins for the job count.
 **Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
 
 **Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.
+
+## One fake advisory feed helper in src/source tests, 2026-12-04 (#826, #824)
+
+**Asked.** #826: `osvFeed` and `TestSecurityRoutes` each built a fake feed server and saved and restored `advisory.Feeds` by hand. #824 was reported with it as a second test issue.
+
+**Found.** #824 was already fixed and merged in #825 (see the section above); nothing is left to do there, so this PR only `Refs` it. The duplicate was exactly the two copies named in #826. Other fake feeds in `src/advisory` (`advisory_test.go`, `real_test.go`) serve the advisory package's own parser tests from a different package and are not reachable from `src/source` tests (test helpers do not cross packages), so they stay.
+
+**Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
+
+**Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.
