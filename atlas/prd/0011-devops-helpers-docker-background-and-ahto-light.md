@@ -170,7 +170,6 @@ the pinned versions from pip because `mise run deploy:ansible` could not install
 machine today (sigstore TUF fetch failed); CI runs the mise task. The converge failure output is
 now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
 run was arm64; the vendor repository serves amd64 too).
-||||||| e92eceb5
 
 ## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
 
