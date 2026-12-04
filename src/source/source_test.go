@@ -782,6 +782,11 @@ func TestNoLake(t *testing.T) {
 	}
 	srv.Start()
 	defer func() { _ = srv.Close() }()
+	select {
+	case <-srv.Warmed(): // no lake: nothing to warm, so `ahto serve` does not wait
+	default:
+		t.Fatal("Warmed is open although Start found no lake")
+	}
 	if _, err := srv.Resolve(t.Context(), &sourcev1.ResolveRequest{}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("Resolve without a lake: %v", err)
 	}
@@ -870,4 +875,21 @@ func TestFeedsOf(t *testing.T) {
 			base = next
 		}
 	}
+}
+
+// TestWarmedAfterWarmUp: under Start, Warmed closes once the heads of the first manifest
+// are loaded.
+func TestWarmedAfterWarmUp(t *testing.T) {
+	f := serve(t, fixture(t))
+	select {
+	case <-f.srv.Warmed():
+	case <-time.After(30 * time.Second):
+		t.Fatal("Warmed did not close after the heads loaded")
+	}
+	st := f.srv.peek()
+	if st == nil || st.engine == nil || len(st.live) == 0 {
+		t.Fatal("no warmed state")
+	}
+	_ = f.srv.Close()
+	<-f.srv.Warmed() // Close after the close: no double close
 }

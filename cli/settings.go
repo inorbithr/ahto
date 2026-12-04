@@ -119,8 +119,9 @@ func (s Settings) Validate() error {
 // over the lake (src/source) and the function service (src/function) over its functions
 // folder. With m (identity on) it serves m's IdentityService and authorizes every call
 // with it. net is the P2PService over the running networks; nil serves one with none.
-// start loads both; closeAll closes everything.
-func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server) (g *protocol.Gateway, start, closeAll func(), err error) {
+// start loads both and answers the source service's warm-up signal (source.Server.Warmed);
+// closeAll closes everything.
+func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server) (g *protocol.Gateway, start func() <-chan struct{}, closeAll func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
@@ -262,7 +263,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
-	start = func() { src.Start(); fns.Start(ctx) }
+	start = func() <-chan struct{} { src.Start(); fns.Start(ctx); return src.Warmed() }
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
@@ -704,6 +705,33 @@ func webApp(cmd *ucli.Command) fs.FS {
 	return ui
 }
 
+// awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
+// closes) or max has passed, so the first calls find every default branch head ready. It answers false when the process is stopped while it
+// waits (a clean stop: the port never opens); max 0 does not wait.
+func awaitWarm(ctx context.Context, warmed <-chan struct{}, max time.Duration) bool {
+	if max <= 0 {
+		return true
+	}
+	select {
+	case <-warmed:
+		return true
+	default:
+	}
+	began := time.Now()
+	log.Info().Dur("max", max).Msg("gateway: waiting for the heads before listening")
+	t := time.NewTimer(max)
+	defer t.Stop()
+	select {
+	case <-warmed:
+		log.Info().Dur("waited", time.Since(began)).Msg("gateway: heads ready, listening")
+	case <-t.C:
+		log.Warn().Dur("waited", time.Since(began)).Msg("gateway: heads still loading, listening anyway (--warm-wait)")
+	case <-ctx.Done():
+		return false
+	}
+	return true
+}
+
 // ServeCommand returns the "serve" command, which runs the gateway until interrupted, or
 // with --stdio serves MCP to the process that started it.
 func ServeCommand() *ucli.Command {
@@ -716,6 +744,7 @@ func ServeCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
+			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -745,7 +774,9 @@ func ServeCommand() *ucli.Command {
 				return err
 			}
 			defer closeAll()
-			start()
+			if !awaitWarm(ctx, start(), cmd.Duration("warm-wait")) {
+				return nil
+			}
 			return protocol.Serve(ctx, g)
 		},
 	}
