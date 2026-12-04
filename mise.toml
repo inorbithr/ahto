@@ -34,7 +34,7 @@ protoc-gen-go-grpc = "1.6.2"
 pnpm = "12.9.1"
 node = "24"
 # The Helm chart in deploy/helm/ahto (mise run helm:check).
-helm = "4.3.0"
+helm = "4.3.2"
 
 [env]
 # Use the Go named above. Never download another toolchain because a go.mod asks for it.
