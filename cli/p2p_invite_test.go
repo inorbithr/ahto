@@ -184,7 +184,6 @@ func TestP2PJoinFinishesAHalfJoin(t *testing.T) {
 	}
 }
 
-<<<<<<< Updated upstream
 // A half join from before the pin has no fingerprint saved: finishing it saves the invite's
 // (issue #383), after the CA check, and the node then checks its log against it.
 func TestP2PJoinHalfJoinSavesTheFingerprint(t *testing.T) {
@@ -226,9 +225,6 @@ func TestP2PJoinHalfJoinSavesTheFingerprint(t *testing.T) {
 	}
 }
 
-||||||| Stash base
-=======
->>>>>>> Stashed changes
 // A half join is finished only under the CA and fingerprint the settings hold.
 func TestP2PJoinHalfJoinRefusesAnotherNetworkCA(t *testing.T) {
 	f := newInviteFixture(t)
