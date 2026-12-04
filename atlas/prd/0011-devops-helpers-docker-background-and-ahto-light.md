@@ -172,6 +172,28 @@ machine today (sigstore TUF fetch failed); CI runs the mise task. The converge f
 now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
 run was arm64; the vendor repository serves amd64 too).
 
+### 2026-12-04: #721 converge in CI
+
+Asked: a molecule or CI converge for the Ansible role, preferring the existing
+`scripts/deploy-check.sh ansible-docker` if cheaper. Decided: run that script, not molecule.
+Molecule would add a config, a driver and a pinned dependency to reach the same one converge the
+script already does (container, stub binary, healthz, idempotence, check mode). `ci.yml` runs
+inside the CI image, which has no docker, so the converge is a workflow of its own,
+`.github/workflows/ansible-converge.yml`, modelled on `tla.yml`: path-filtered (role, script,
+demo script), not a required check, same pinned action commits. Lint and the drift check stay in
+`ci/checks.json` (`deploy:ansible`). Built: the workflow, and the "not in CI" wording in the
+script header and the role README is corrected. Proof: the script ran green locally (see #723);
+the workflow's first run is on the PR. Not proven: a run on the hosted runner before the PR ran.
+
+### 2026-12-04: #722 held for a decision
+
+Asked: make `scripts/demo-server.sh` call the role. Found: the issue does not settle whether the
+demo host gets ansible-core, which Caddy source the demo uses, whether the script stays as a
+wrapper, or whether ufw belongs in the role. Decided: stop and report, change nothing; the
+questions are on the issue (comment of 2026-12-04). Cheapest path once decided: a wrapper that
+runs `ansible-playbook -c local` with the demo's variables, then delete the heredocs and the drift
+check, proven by the container converge and a diff of rendered files.
+
 Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
 network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
 Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service

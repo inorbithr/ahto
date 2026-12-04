@@ -312,6 +312,7 @@ func (e *Engine) revOids(ctx context.Context, id, rev string) ([]string, error) 
 // WarmHeads fills head_reach for every repository, one at a time, so the first
 // head-form query on a new lake version does not pay for the walk. A query that names
 // one repository waits for at most one other repository's fill. It stops when ctx ends.
+// A repository that fails does not stop the others: the errors are returned together.
 func (e *Engine) WarmHeads(ctx context.Context) error {
 	if e.dir == "" {
 		return nil
@@ -324,12 +325,13 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	var errs []error
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := e.headReach(ctx, []string{id}); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
 	// The inherited rows are copied into headKept by now: let the previous state's
@@ -337,5 +339,5 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 	e.headMu.Lock()
 	e.headPrev = nil
 	e.headMu.Unlock()
-	return nil
+	return errors.Join(errs...)
 }

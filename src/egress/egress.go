@@ -83,21 +83,11 @@ type Handler struct {
 	sent   atomic.Int64
 }
 
-// UpstreamURL says whether u may be a route's upstream: https, or http to a loopback host
-// (a model on this machine, such as Ollama). Only the host side of the route dials it; the
-// guest never gets a path to a loopback address.
-func UpstreamURL(u *url.URL) bool {
-	if u.Host == "" {
-		return false
-	}
-	return u.Scheme == "https" || u.Scheme == "http" && loopback.Host(u.Hostname())
-}
-
 // NewHandler checks r and builds its handler. Its Token is the key a client must send.
 // Close it when no request is left.
 func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 	up, err := url.Parse(r.Upstream)
-	if err != nil || !UpstreamURL(up) {
+	if err != nil || !loopback.HTTPSOrLocal(up) {
 		return nil, fmt.Errorf("egress: upstream %q is not an https URL (http only to a loopback host)", r.Upstream)
 	}
 	if http.CanonicalHeaderKey(r.Header) == "" || r.Value == "" {
