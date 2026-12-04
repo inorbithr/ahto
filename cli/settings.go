@@ -304,16 +304,12 @@ func persistedWriteToken() (string, bool) {
 	if path == "" {
 		return mintToken(), true // no data dir: a fresh token each run
 	}
-	if t := lakedir.ReadToken(path); t != "" {
-		return t, false
+	if t, made, err := lakedir.ReadOrMintToken(path, mintToken); err == nil {
+		return t, made
+	} else {
+		log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
 	}
-	t := mintToken()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if err := settings.WriteFile(path, []byte(t+"\n")); err != nil {
-			log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
-		}
-	}
-	return t, true
+	return mintToken(), true
 }
 
 // mintToken is 32 random bytes as hex.
