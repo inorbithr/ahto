@@ -326,6 +326,19 @@ func TestChatStreamShapes(t *testing.T) {
 		t.Errorf("bad chunk: %v", err)
 	}
 
+	// A stream that fails after a usage chunk still counts that usage.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{
+			`{"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4}}}`,
+			`{"choices":[`,
+		}
+	}}
+	base = f.start(t)
+	r, err = Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, "")))
+	if err == nil || r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+		t.Errorf("failed stream: usage %+v err %v", r.Usage, err)
+	}
+
 	// An event past the size the reader takes fails the run.
 	f = &fakeChat{answer: func(int, map[string]any) []string {
 		return []string{`{"choices":[{"delta":{"content":"` + strings.Repeat("x", 5<<20) + `"}}]}`}
