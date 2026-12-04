@@ -894,15 +894,22 @@ Decided: a key or certificate file (`.pem`, `.key`, `.crt`, `.cer`, `.der`, `.p1
 `id_rsa`-like names; `filerole.KeyFile`) is a test fixture, set aside as `tests`, when (a) its path
 is a test path the role knows (`filerole.KeyFixture`: `testdata/`, `fixtures/`, `spec/`, a test
 folder; only for key files, so `internal/fixtures/db.go` is still graded) or (b) a test file in the
-same folder (`filerole.TestFile`, the role's own test rule) names it: its base name appears in the
-test's text as a whole name (`my-key.pem` does not name `key.pem`). (b) is `fixtureKeys` in
-`src/query/codescan.go`, a pass between the file listing and the scan: only the test files of a
-folder that holds an unresolved key file are read, so a repository without keys pays a path
-check per file (`BenchmarkKeyFile` 31 ns, a regexp version was 707 ns; `BenchmarkFixtureKeys` 7.6 ms
-for 100,000 files with 100 key files and 2,000 tests, against `BenchmarkOf` 11 us a file). A key in
-production code that tests also read stays graded: only a test's mention counts, a mention in
-`main.go` does not. Both the `private-key` secret and the `pem-file` sensitive-file finding of the
-fixture are set aside. Tests: `TestKeyFixture`, `TestKeyFixtures` (fails on main).
+same folder (`filerole.TestFile`, the role's own test rule) names it and no other file in that folder
+does: its base name appears in the test's text as a whole name (`my-key.pem` does not name
+`key.pem`). (b) is `fixtureKeys` in `src/query/codescan.go`, a pass between the file listing and the
+scan: only the files of a folder that holds an unresolved key file are read (each once, through the
+scan's own blob reader, and not again once every key of the folder is known to be named by that
+kind of file), so a repository without keys pays a path check per file (`BenchmarkKeyFile` 31 ns, a
+regexp version was 707 ns; `BenchmarkFixtureKeys` 7.7 ms for 100,000 files with 100 key files and
+2,000 tests, 7.5 ms before the production check, against `BenchmarkOf` 11 us a file). A key that
+shipped code in its folder also names stays graded: any mention in a file that is not a test (`main.go`,
+a README) keeps it graded, even when a test names it too; a mention in another folder is not seen.
+Both the `private-key` secret and the `pem-file` sensitive-file finding of the fixture are set aside.
+End to end, the code scan of traefik/traefik (2,440 files, 42 key files) took 0.50 s on main and
+0.44 to 0.56 s on this change, five runs each, and set 26 more findings aside; caddyserver/caddy
+(780 files) was 0.15 s on both with no change in findings. Tests: `TestKeyFixture`, `TestKeyFixtures`
+(fails on main; its `both/` case, a key that `main.go` and a test both name, failed before the
+production check and passes after it).
 
 Not done: a test in another folder that reads the key by a relative path (`../keys/a.pem`) is
 not seen unless the key is under a test path; non-key fixtures (a token in a non-test-named file

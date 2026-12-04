@@ -226,6 +226,9 @@ func TestKeyFixtures(t *testing.T) {
 	gittest.Commit(t, w, "app/key.pem", key, "shipped key")
 	gittest.Commit(t, w, "app/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "reader")
 	gittest.Commit(t, w, "app/other_test.go", "package main\n\nfunc TestOther() {}\n", "unrelated test")
+	gittest.Commit(t, w, "both/key.pem", key, "key named by code and a test")
+	gittest.Commit(t, w, "both/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "shipped reader")
+	gittest.Commit(t, w, "both/key_test.go", "package main\n\nfunc TestKey() { _ = read(\"key.pem\") }\n", "test reader")
 	gittest.Commit(t, w, "lib/key.pem", key, "lookalike")
 	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
 	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
@@ -268,7 +271,7 @@ func TestKeyFixtures(t *testing.T) {
 		slices.Sort(got)
 		return strings.Join(slices.Compact(got), ",")
 	}
-	if got, want := ids(false), "app/key.pem=,lib/key.pem="; got != want {
+	if got, want := ids(false), "app/key.pem=,both/key.pem=,lib/key.pem="; got != want {
 		t.Errorf("graded = %s, want %s", got, want)
 	}
 	if got, want := ids(true), "web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
