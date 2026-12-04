@@ -548,7 +548,7 @@ func (e *Engine) ResolveHeads(ctx context.Context, repos []*Repo) error {
 		return nil // one repository is as fast through Head
 	}
 	res, err := e.SQL(ctx, `SELECT s.snapshot_id, s.head_target, coalesce(f.peeled_oid, f.target_oid)
-FROM (SELECT snapshot_id, head_target FROM snapshots WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) s
+FROM (SELECT snapshot_id, CASE WHEN head_state = 'detached' THEN NULL ELSE head_target END AS head_target FROM snapshots WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) s
 LEFT JOIN (SELECT snapshot_id, name, peeled_oid, target_oid FROM refs WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) f
 ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target`, snaps)
 	if err != nil {

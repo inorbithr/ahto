@@ -6,6 +6,14 @@ what else in the code puts it at risk, and this page says how ahto keeps itself 
 
 ## The advisory feeds
 
+A new install has no feeds. Until the first sync, a posture answer says `feeds: never_synced` and a
+repository with no finding has no grade (unknown), not grade A. Run the sync below once.
+
+An old sync is treated the same way. When the latest check is older than `lake.security.feed_max_age`
+(default `168h`, 7 days; `0` turns the check off), a posture answer says `feeds: stale` with the time of
+that check, and a repository with no finding is unknown, not grade A. A repository with findings still
+grades, since those findings are real. `ahto security sync` clears it.
+
 ```sh
 ahto security sync                 # the default feeds
 ahto security sync all             # every feed ahto knows

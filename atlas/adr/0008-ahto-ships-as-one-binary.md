@@ -663,3 +663,61 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   so the Docker section sits in a private block (the public site does not show it).
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
+
+## Follow-up: actionlint runs in CI (#792, 2026-12-04)
+
+- **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
+  `replace()` to `release.yml`, GitHub Actions has no such function, and every check stayed green;
+  actionlint run by hand caught it. A grep of `.github/`, `mise.toml` and `scripts/` found no
+  actionlint step (and no earlier pin).
+- **Decided.** A pinned actionlint run over `.github/workflows/*.yml` as the mise task `actionlint`
+  (`scripts/actionlint.sh`), listed in `ci/checks.json` like `deploy:ansible`: the tool is pinned per
+  task (actionlint 1.7.12, latest release, 2026-03-30) and the entry sets `MISE_DISABLE_TOOLS=`. It
+  needs no `.github/` change, because CI runs every entry of `ci/checks.json`. Only the `$/`
+  reusable call of `windows.yml` (the finding in the note of 2026-12-03, #641) is suppressed, by a
+  message pattern that names that path; the comment in the script says why. Any other finding
+  fails. shellcheck and pyflakes are off so the verdict does not depend on the machine.
+- **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
+  step of `release.yml`: `undefined function "replace"`, exit 1.
+- **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
+
+## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
+- **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
+  provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
+- **Found (`gh run list` and `--log-failed`, 2026-12-04).** `release.yml` runs on tags only (and
+  by hand); main never starts it. Three tag runs failed, each for its own cause, all fixed on main
+  except the last:
+  - v0.1.6, run 47311960815: the darwin/amd64 install check, "code object is not signed at all"
+    (fixed by #671, ad-hoc signing).
+  - v0.1.7, run 47316309307: the `bundle` and `apt` jobs, `gate.sh: invalid variable name` from
+    a folded YAML line (fixed by #680); the tap job failed as below.
+  - v0.1.8, run 47347561186: the `apt` job, "apt-ftparchive is missing on this runner" (fixed by
+    #695, installs apt-utils); the tap job failed as below.
+  - v0.1.7 and v0.1.8, `homebrew tap`: `gh: Resource not accessible by personal access token
+    (HTTP 403)` at the first call of `scripts/tap.sh`. The token `AHTO_TAP_TOKEN` is set but does
+    not carry Contents and Pull requests write on the tap repository. Not a code fault; the owner
+    re-issues the token. Still open.
+  - The `image` job (#709) merged after the v0.1.8 tag, so it has not run on any tag yet: the
+    missing ghcr image is that, not a failure. The `publish` job succeeded for v0.1.7 and v0.1.8.
+- **Decided.** `image` gets `environment: release` (no secret of it is used; the gate is for a
+  protection rule or tag rule the owner adds later; the environment has none today). The
+  tarballs are checked with the existing `scripts/verify-release.sh` before the build. The Linux
+  build artifacts are named `ahto-linux-<arch>`, so `image` downloads `ahto-linux-*` only.
+  Provenance is attested once, by `attest-build-provenance`, so BuildKit's `provenance` is off;
+  the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
+  built here.
+- **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
+
+### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
+
+- **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it
+  compiles every `./cli` test file.
+- **Found.** `windows.yml` triggered only on `cli/serve_background*` among the `cli/` files. #798
+  added a `./cli` test that used `syscall.Kill`, which does not build on Windows, and no PR
+  check caught it; #799 fixed it without a Windows run to prove it. The serve `--background`
+  step already runs `go test ... ./cli`, which builds the whole `./cli` test binary, so every
+  `./cli` test file is compiled there.
+- **Decided.** Widen the path filter to `cli/**`; no new step, because the existing `go test`
+  step already compiles all of `./cli` on Windows.
+- **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
+  Windows job (up to 45 minutes) on each PR that touches `cli/`.

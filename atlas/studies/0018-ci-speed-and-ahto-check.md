@@ -324,6 +324,18 @@ An explicit `-j` still wins for the job count.
 
 **Not proven live.** Nobody has yet measured the load average of a full local `ahto check run` before and after the change on the same tree.
 
+### Follow-up, 2026-12-04: mise's own jobs off CI (issue #736)
+
+**Asked.** Cap mise's parallel jobs for `mise run check` off CI the way `DefaultJobs()` caps `ahto check run`, and measure the load before and after.
+
+**Found.** mise's `jobs` setting is 8 here (its default) and `check` starts 19 dependency tasks under it, each a Go or pnpm command that uses every CPU. `[settings] jobs` in `mise.toml` is a plain integer: a template in it is refused, and it applies in CI too. mise has no per-task jobs setting. `mise run -j N` and `MISE_JOBS` work, and a `mise run -j 2` called from a task keeps two tasks at a time (checked with a four-task toy file).
+
+**Decided.** `check` is now a thin task and the old dependency list is `check:all`. Off CI, `check` runs `mise run -j "$(go run ./entrypoint/check jobs)" check:all`, where `ahto check jobs` prints `DefaultJobs()` (a quarter of the CPUs, at least one: 3 on 14 CPUs), so there is one source for the number. In CI, or when `MISE_JOBS` is set, it runs `mise run check:all` with mise's own setting, so CI is unchanged. `ci` and `release` still depend on `check`. The CI workflows run each task through `ahto-check`, not `mise run check`, and `.github/` is untouched.
+
+**Built.** `mise.toml` (`check`, `check:all`), `ahto check jobs` in `src/check/main.go`, `TestJobsCommand` in `src/check/load_test.go`.
+
+**Not proven live.** The load average of a full local `mise run check` before and after was not measured: the Mac sat at a load average of 50 to 87 from other sessions on 2026-12-04, so a before and after run on it would say nothing.
+
 ## The docs-only list lives in ci/checks.json, 2026-12-04 (#717)
 
 **Asked.** The plan job of ci.yml listed the checks that run without the CI image (docs:public, merge-markers, ui, secrets) in a shell `case`, a second copy of what ci/checks.json already names.
@@ -335,3 +347,17 @@ An explicit `-j` still wins for the job count.
 **Built.** `Check.NoImage` and `Plan.DocsOnly` in src/check, the flag on the four checks, a unit test (`TestPlanDocsOnly`), docs/checks.md, and the ci.yml plan job (the `docs` step removed, outputs read from `plan`).
 
 **Not proven live.** The workflow change runs for the first time on the PR's own CI.
+
+## TestKeyFixtures hung on the real advisory feeds, 2026-12-04 (#824)
+
+**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on nevio-server).
+
+**Found.** A goroutine dump at `-timeout 3m` (host load 8 to 23) shows the sync handler in `advisory.Sync`, inside `httpcache.Fetch` / `download`, reading an HTTP response body. No lock, no channel, no deadlock: the test had no `osvFeed`, so `advisory.Feeds` was the real list (Go, crates.io, PyPI, Maven, npm 222 MB, Linux, KEV, EPSS) and the sync downloaded it from the internet. The five other tests that sync call `osvFeed` or set their own feeds. The same test passed once on 9f3825a only because the download then finished in time or was cached.
+
+**Decided.** The cause is a missing fake feed, not a lock. `TestKeyFixtures` now serves a local OSV feed with `osvFeed`. `TestMain` in src/source also points `advisory.Feeds` at a refused local port, so a test that syncs without its own feed fails per feed in milliseconds and never waits on the network. `osvFeed` and the other tests restore and replace the list as before.
+
+**Built.** `src/source/codescan_test.go` (`osvFeed` in `TestKeyFixtures`), `src/source/main_test.go` (the default feed guard).
+
+**Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
+
+**Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.

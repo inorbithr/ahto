@@ -479,8 +479,12 @@ func (s *Server) warmHeads(st *state) {
 	}()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: chain warm-up")
 	start = time.Now()
+	// A repository whose walk fails leaves only its own rows to the first query; the
+	// others and the Rust rows are still warmed.
 	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head_reach warm-up")
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
@@ -804,3 +808,8 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 	}
 	return o, nil
 }
+
+// StatusOf is the gRPC status of an error of the query engine or of a lake read, the one
+// every call of this service answers with; another program that serves the engine's SQL
+// (src/queryservice) answers with the same codes.
+func StatusOf(err error) error { return grpcError(err) }

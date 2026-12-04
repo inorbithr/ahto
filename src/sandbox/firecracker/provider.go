@@ -148,8 +148,8 @@ func resolve(spec sandbox.Spec) (size, error) {
 		return s, fmt.Errorf("firecracker: %d MiB of memory is outside 128 to %d", s.machine.MemMiB, MaxMemMiB)
 	case s.workMiB < 16 || s.workMiB > MaxWorkMiB:
 		return s, fmt.Errorf("firecracker: a %d MiB work disk is outside 16 to %d", s.workMiB, MaxWorkMiB)
-	case spec.Egress != nil && len(spec.Egress.Hosts) == 0:
-		return s, errors.New("firecracker: egress lists no host; pass a nil Egress for no network")
+	case spec.Egress != nil && len(spec.Egress.Hosts) == 0 && spec.Egress.Route == nil:
+		return s, errors.New("firecracker: egress lists no host and no route; pass a nil Egress for no network")
 	}
 	return s, nil
 }

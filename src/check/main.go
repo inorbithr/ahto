@@ -22,6 +22,7 @@ const Usage = `ahto check: run a repository's checks and skip the ones whose inp
                                       also write misses=, needs=, docs_only= and need_<cache>= there
   ahto check key [flags] NAME...      print each check's key and whether it is stored
   ahto check mtime                    set each tracked file's time to its last commit
+  ahto check jobs                     print the -j default (mise.toml caps mise's jobs with it)
   ahto check affected [flags]         run the tests the change since the base can reach
                                       (ahto check affected --help for its flags)
 
@@ -36,6 +37,10 @@ Flags (before the names):
 func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		_, _ = fmt.Fprint(stdout, Usage)
+		return 0
+	}
+	if args[0] == "jobs" {
+		_, _ = fmt.Fprintln(stdout, DefaultJobs())
 		return 0
 	}
 	if err := dispatch(ctx, args[0], args[1:], stdout, stderr); err != nil {
