@@ -46,3 +46,9 @@ persisted `0600` under the data dir) and clients send it via the `Ahto-Write` he
   through `atomicfile.SecretText` (the text variant of `atomicfile.Secret`): same path, text
   and newline, mode 0600 in a 0700 folder, and two racing first starts end up with one token.
   Readers that only read (`lakedir.ReadToken`, the bench) are unchanged.
+- 2026-12-04: a monitor proves the gate on the built binary (#669): `TestWriteGateProbe`
+  (`mise run write-gate:probe`) starts it as a throwaway loopback gateway and sends a write
+  with no token over REST, /ws and /mqtt, which must all answer permission_denied, with a read
+  on each that must succeed. It runs on main and after each release (`release.yml`, job
+  `write-gate`). Checked 2026-12-04 against a binary whose allowWrite returns nil: all three
+  surfaces accepted the write and the probe failed; with the gate as it is, it passes.

@@ -128,6 +128,19 @@ used: the one-hour credentials publish gets cannot read bucket settings. The API
 lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
 Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
 
+### The write gate probe
+
+A gateway on loopback with identity off asks for its write token on every write. The in-process
+tests prove that; `mise run write-gate:probe` proves it on the built binary. It starts
+`dist/ahto` as a throwaway gateway (identity off, a port of its own, a data dir of its own, an
+environment with no `AHTO_*` variable), then sends a write with no token over REST (no
+`Ahto-Write` header), `/ws` (no `auth` frame) and `/mqtt` (no header), and fails when any is
+accepted. It also reads on each, so a gateway that is down or refuses everything does not pass.
+It never reads the token the gateway mints, so it has none to send. It runs as the
+`write-gate:probe` check on every push to main and pull request, and as the `write gate probe`
+job of the release, on the archive that was just published. By hand, against any binary:
+`AHTO_PROBE_BIN=/path/to/ahto AHTO_PROBE_PORT=18322 go test -run TestWriteGateProbe ./src/protocol`.
+
 ### Release highlights
 
 The notes of a release start with the highlights you write by hand and go on with the notes

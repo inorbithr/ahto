@@ -88,7 +88,7 @@ func TestWriteGateProbe(t *testing.T) {
 		}
 		// No auth frame was sent, so the write has no token.
 		if f := call("w", probeRpc, `{"name":"`+probeFunction+`"}`); f.Type != FrameError || f.Error == nil || f.Error.Code != "permission_denied" {
-			t.Errorf("write with no auth frame was accepted: %+v, want a permission_denied error", f)
+			t.Errorf("write with no auth frame was accepted: type %q, error %v, want a permission_denied error", f.Type, f.Error)
 		}
 	})
 
@@ -118,7 +118,7 @@ func startProbeGateway(t *testing.T, bin string) string {
 	t.Helper()
 	port := os.Getenv("AHTO_PROBE_PORT")
 	if port == "" {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
