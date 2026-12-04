@@ -1,6 +1,7 @@
 # Publishes a release when a tag v* is pushed: ahto for linux and darwin on amd64 and arm64
 # as ahto-<os>-<arch>.tar.gz archives (and, for old clients, the raw ahto-<os>-<arch> binaries;
-# ADR 0018), ahto-windows-amd64.zip and .msi (windows.yml), SHA256SUMS, scripts/get.sh and scripts/get.ps1
+# ADR 0018), ahto-windows-amd64.zip and .msi (windows.yml), SHA256SUMS, the light archives
+# ahto-light-<os>-<arch> (no DuckDB, #831) with SHA256SUMS-light, scripts/get.sh and scripts/get.ps1
 # (the installers) and a build provenance attestation for each file, on the GitHub release of
 # that tag. The installer's default source is the newest
 # release (releases/latest/download), so publishing one is all the install needs.
@@ -84,10 +85,12 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: linux/amd64, name: linux-amd64, os: ubuntu-24.04, linux: true }
-          - { target: linux/arm64, name: linux-arm64, os: ubuntu-24.04-arm, linux: true }
-          - { target: darwin/arm64, name: darwin-arm64, os: macos-15, linux: false }
-          - { target: darwin/amd64, name: darwin-amd64, os: macos-15-intel, linux: false }
+          # light: the targets of the light build (AHTO_LIGHT=1) this leg makes. It needs no C
+          # compiler, so the Linux leg also makes the windows one (the full windows build is windows.yml).
+          - { target: linux/amd64, name: linux-amd64, os: ubuntu-24.04, linux: true, light: "linux/amd64 windows/amd64" }
+          - { target: linux/arm64, name: linux-arm64, os: ubuntu-24.04-arm, linux: true, light: "linux/arm64" }
+          - { target: darwin/arm64, name: darwin-arm64, os: macos-15, linux: false, light: "darwin/arm64" }
+          - { target: darwin/amd64, name: darwin-amd64, os: macos-15-intel, linux: false, light: "darwin/amd64" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,22 +110,29 @@ jobs:
       - if: ${{ !matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-        run: mise exec -- scripts/build.sh "$TARGET"
+          LIGHT_TARGETS: ${{ matrix.light }}
+        run: |
+          mise exec -- scripts/build.sh "$TARGET"
+          # shellcheck disable=SC2086 # LIGHT_TARGETS is a list of targets from the matrix
+          AHTO_LIGHT=1 mise exec -- scripts/build.sh $LIGHT_TARGETS
       # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
       # The files are made the runner user's again at the end, so the later steps can read them.
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
+          LIGHT_TARGETS: ${{ matrix.light }}
         run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e LIGHT_TARGETS -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
               # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
               apk add --no-cache build-base git mimalloc-dev
               git config --global --add safe.directory /src
               scripts/build.sh "$TARGET"
+              AHTO_LIGHT=1 scripts/build.sh $LIGHT_TARGETS
               chown -R "$HOST_UID:$HOST_GID" dist src/webui/dist'
       - env:
           TARGET: ${{ matrix.target }}
+          LIGHT_TARGETS: ${{ matrix.light }}
         run: |
           . scripts/assets.txt
           name="$asset_prefix-$(echo "$TARGET" | tr / -)"
@@ -138,6 +148,21 @@ jobs:
             echo "dist/$name has no web app (${entry:-no entry chunk})" >&2
             exit 1
           fi
+          # The light archives (#831): built, named as the release uploads them, and the raw
+          # binaries removed (only the archives are assets). The one of this target runs.
+          for t in $LIGHT_TARGETS; do
+            lname="$asset_prefix-light-$(echo "$t" | tr / -)"
+            case "$t" in windows/*) lext=$windows_archive_ext; lexe=.exe ;; *) lext=$archive_ext; lexe= ;; esac
+            test -s "dist/$lname$lext" || { echo "dist/$lname$lext is missing" >&2; exit 1; }
+            if [ "$t" = "$TARGET" ]; then
+              got="$("dist/$lname" --version)"
+              case "$got" in
+                "ahto $GITHUB_REF_NAME (light)" | "ahto ${GITHUB_REF_NAME#v} (light)") ;;
+                *) echo "dist/$lname says '$got', want the release $GITHUB_REF_NAME" >&2; exit 1 ;;
+              esac
+            fi
+            rm -f "dist/$lname$lexe"
+          done
           if [ "${TARGET%/*}" = linux ] && ! file "dist/$name" | grep -Eq 'statically linked|static-pie linked'; then
             echo "dist/$name is not a static binary" >&2
             exit 1
@@ -170,7 +195,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-${{ matrix.name }} # ahto-linux-amd64: the image job downloads the Linux ones only
-          path: dist/ahto-*-* # the archives and, for the transition, the raw binaries (ADR 0018)
+          path: dist/ahto-*-* # the archives (full and light) and, for the transition, the raw full binaries (ADR 0018)
           if-no-files-found: error
 
   # Windows is built and proven in windows.yml (one definition, also run for pull requests):
@@ -206,8 +231,14 @@ jobs:
           . scripts/assets.txt
           cp scripts/get.sh scripts/get.ps1 dist/
           cd dist
-          sha256sum "$asset_prefix"-*-* get.sh get.ps1 >SHA256SUMS
-          cat SHA256SUMS
+          # The light archives (#831) have their own sums file, so SHA256SUMS stays the full assets.
+          full=()
+          for f in "$asset_prefix"-*-*; do
+            case "$f" in "$asset_prefix"-light-*) ;; *) full+=("$f") ;; esac
+          done
+          sha256sum "${full[@]}" get.sh get.ps1 >SHA256SUMS
+          sha256sum "$asset_prefix"-light-* >SHA256SUMS-light
+          cat SHA256SUMS SHA256SUMS-light
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -232,7 +263,9 @@ jobs:
   # The container image (deploy/docker/Dockerfile, target release): the Linux archives that publish
   # just released, in an Alpine image, for amd64 and arm64 (a copy, so no emulated build), pushed
   # to ghcr.io/<owner>/ahto as :<tag> (without the v), and :latest unless the tag is a pre-release,
-  # with one signed provenance attestation and the registry's SBOM. The tarballs are checked against the
+  # with one signed provenance attestation and the registry's SBOM. The query service image
+# (Dockerfile.query-service, ghcr.io/<owner>/ahto-query-service, same tags) is built on that image
+# by digest and pushed the same way. The tarballs are checked against the
   # release's SHA256SUMS first (scripts/verify-release.sh). The image is checked by
   # running its own `version` before anything is pushed (the host's architecture).
   image:
@@ -278,8 +311,13 @@ jobs:
           image="ghcr.io/${owner,,}/ahto"
           tags="$image:${TAG#v}"
           case "$TAG" in *-*) ;; *) tags="$tags,$image:latest" ;; esac
-          echo "image=$image" >>"$GITHUB_OUTPUT"
-          echo "tags=$tags" >>"$GITHUB_OUTPUT"
+          {
+            echo "image=$image"
+            echo "tags=$tags"
+            # The query service image (deploy/docker/Dockerfile.query-service) has the same tags.
+            echo "qs-image=$image-query-service"
+            echo "qs-tags=${tags//$image:/$image-query-service:}"
+          } >>"$GITHUB_OUTPUT"
       - env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -302,6 +340,29 @@ jobs:
         with:
           subject-name: ${{ steps.name.outputs.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      # The query service image (#701): the ahto image just pushed (by digest) plus another
+      # entrypoint, so it is a copy per architecture (no RUN, no emulation), same tags, same
+      # registry and login. Its own `--version` check runs on the pushed digest.
+      - id: qs
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.query-service
+          platforms: linux/amd64,linux/arm64
+          build-args: AHTO_IMAGE=${{ steps.name.outputs.image }}@${{ steps.push.outputs.digest }}
+          provenance: false
+          sbom: true
+          push: true
+          tags: ${{ steps.name.outputs.qs-tags }}
+      - env:
+          QS_REF: ${{ steps.name.outputs.qs-image }}@${{ steps.qs.outputs.digest }}
+        run: |
+          test "$(docker run --rm --entrypoint ahto "$QS_REF" --version)" = "ahto version $TAG"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.qs-image }}
+          subject-digest: ${{ steps.qs.outputs.digest }}
           push-to-registry: true
 
   # The monitor of the loopback write gate (#669), on the binary that was just published: it is
