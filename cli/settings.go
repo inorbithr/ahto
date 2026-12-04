@@ -309,7 +309,7 @@ func persistedWriteToken() (string, bool) {
 	}
 	t := mintToken()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {
+		if err := settings.WriteFile(path, []byte(t+"\n")); err != nil {
 			log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
 		}
 	}
