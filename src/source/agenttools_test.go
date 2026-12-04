@@ -1122,8 +1122,8 @@ func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases [
 		}
 	}
 	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
-	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), jspkg AS (" + jsPackages + "), crates AS (" + crates + ") SELECT " +
-		testCommand("path", "test") + " AS c FROM (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test)"
+	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
+		testCommand("rt.path", "rt.test") + " AS c FROM " + nearJoin
 	for _, c := range cases {
 		var got *string
 		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(c.test)).Scan(&got); err != nil {

@@ -1102,58 +1102,80 @@ const (
 	safeStem = `^[A-Za-z0-9_][A-Za-z0-9_-]*$`
 )
 
-// jsPackages is the SQL of a CTE, one row per package.json folder (dir, with a trailing
-// slash, empty at the root), naming the runner the repository shows for it: vitest when
-// the folder holds a vitest config or its package.json test script names vitest, jest
-// when it holds a jest config or its package.json has a jest key or a test script naming
-// jest. The runner is NULL when nothing shows one, or when both are shown: the command is
-// then empty rather than a guess (vite.config only, Playwright, mocha, node:test, bun).
-// The package.json text comes from blob_contents, which may not hold it; then only the
-// config files count.
-const jsPackages = `SELECT dir, CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END AS runner FROM (
-  SELECT p.dir,
-    EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = p.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
-      OR EXISTS (SELECT 1 FROM blob_contents c WHERE c.blob_oid = p.oid AND regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bvitest\b')) AS v,
-    EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = p.dir AND regexp_matches(f.path, '(^|/)jest\.config\.[cm]?[jt]s(on)?$'))
-      OR EXISTS (SELECT 1 FROM blob_contents c WHERE c.blob_oid = p.oid AND (regexp_matches(c.text, '"jest"\s*:\s*\{') OR regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bjest\b'))) AS j
-  FROM (SELECT oid, regexp_replace(path, 'package\.json$', '') AS dir FROM f WHERE regexp_matches(path, '(^|/)package\.json$')) p)`
+// jsTestFile is the pattern of a JavaScript or TypeScript test file name.
+const jsTestFile = `\.(test|spec)\.[cm]?[jt]sx?$`
 
-// crates is the SQL of a CTE, one row per Cargo.toml folder (dir, with a trailing slash,
-// empty at the root).
-const crates = `SELECT regexp_replace(path, 'Cargo\.toml$', '') AS dir FROM f WHERE regexp_matches(path, '(^|/)Cargo\.toml$')`
+// manifests is the SQL of a CTE of the Cargo.toml and package.json files that can matter:
+// one row (oid, dir with a trailing slash and empty at the root, kind cargo or npm) for
+// each manifest that sits above a Rust or JavaScript test row of the CTE rt. The query is
+// empty when rt has no such row (a Go-only change), so the commands cost nothing there.
+const manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' ELSE 'npm' END AS kind FROM (
+  SELECT oid, regexp_replace(path, '[^/]*$', '') AS dir, regexp_replace(path, '^.*/', '') AS name FROM f
+  WHERE ends_with(path, 'Cargo.toml') OR ends_with(path, 'package.json')) m
+WHERE name IN ('Cargo.toml', 'package.json')
+  AND EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND (ends_with(rt.path, '.rs') OR regexp_matches(rt.path, '` + jsTestFile + `')))`
+
+// nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
+// (path, cdir, pdir, runner): the folder of the nearest Cargo.toml above the path (cdir),
+// the folder of the nearest package.json (pdir) and the runner the repository shows for
+// that package; each folder has a trailing slash and is empty at the root, and NULL when
+// no manifest is above the path. The runner is vitest when the package folder holds a
+// vitest config or its package.json test script names vitest, jest when it holds a jest
+// config or its package.json has a jest key or a test script naming jest. It is NULL when
+// nothing shows one, or when both are shown: the command is then empty rather than a
+// guess (vite.config only, Playwright, mocha, node:test, bun). The package.json text
+// comes from blob_contents, which may not hold it; then only the config files count.
+// The folders above a path join manifests on equality: a correlated starts_with subquery
+// costs a join of its own on every row, and a Go-only change paid +20% cold for it on the
+// bench. The CTE is read once, so DuckDB does not materialize it.
+const nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir, max(dir) FILTER (WHERE kind = 'npm') AS pdir,
+  max(CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END) FILTER (WHERE kind = 'npm') AS runner FROM (
+  SELECT path, kind, dir,
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
+      OR coalesce(regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bvitest\b'), false)) AS v,
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)jest\.config\.[cm]?[jt]s(on)?$'))
+      OR coalesce(regexp_matches(c.text, '"jest"\s*:\s*\{') OR regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bjest\b'), false)) AS j
+  FROM (SELECT path, kind, dir, oid FROM (
+      SELECT a.path, m.kind, m.dir, m.oid, row_number() OVER (PARTITION BY a.path, m.kind ORDER BY length(m.dir) DESC) AS rn
+      FROM (SELECT path, unnest(list_prepend('', [substr(path, 1, i) for i in range(1, length(path) + 1) if substr(path, i, 1) = '/'])) AS dir
+        FROM (SELECT DISTINCT path FROM rt WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))) a
+      JOIN manifests m ON m.dir = a.dir) WHERE rn = 1) n
+  LEFT JOIN blob_contents c ON c.blob_oid = n.oid AND n.kind = 'npm') GROUP BY path`
+
+// nearJoin is the FROM of a query over rt that testCommand reads: the nearest Cargo.toml
+// folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner.
+const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
 // in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
 // vitest or jest for JavaScript and TypeScript, NULL for the rest. The Rust and
 // JavaScript commands name their folder, found from the nearest Cargo.toml or
-// package.json above the file (the CTEs crates and jspkg): cargo test --manifest-path
+// package.json above the file (the join nearJoin over rt): cargo test --manifest-path
 // <crate>/Cargo.toml, and cd <package> && npx <runner> <file relative to it>; at the
 // repository root neither is added. A JavaScript command runs the whole file: the parser
 // names functions, not the it() titles that -t would match. It is NULL when no
-// Cargo.toml or package.json is above the file, or no runner is shown (jsPackages).
+// Cargo.toml or package.json is above the file, or no runner is shown (nearManifests).
 func testCommand(path, test string) string {
 	ok := `regexp_matches(` + path + `, '` + safePath + `')`
 	name := `regexp_matches(coalesce(` + test + `, ''), '` + safeName + `')`
 	// A cargo test target is a top-level tests/<stem>.rs of the crate: relative to the
 	// nearest Cargo.toml the file is tests/<stem>.rs. src/tests/x.rs is a module and
 	// gets no --test.
-	rel := `substr(` + path + `, length(dir) + 1)`
+	rel := `substr(` + path + `, length(nm.pdir) + 1)`
 	stem := `regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g')`
-	target := `regexp_matches(` + rel + `, '^tests/[^/]+\.rs$') AND regexp_matches(` + stem + `, '` + safeStem + `')`
-	rust := `(SELECT 'cargo test' || CASE WHEN dir <> '' THEN ' --manifest-path ' || dir || 'Cargo.toml' ELSE '' END ||
+	target := `regexp_matches(substr(` + path + `, length(nm.cdir) + 1), '^tests/[^/]+\.rs$') AND regexp_matches(` + stem + `, '` + safeStem + `')`
+	rust := `CASE WHEN nm.cdir IS NULL THEN NULL ELSE 'cargo test' || CASE WHEN nm.cdir <> '' THEN ' --manifest-path ' || nm.cdir || 'Cargo.toml' ELSE '' END ||
       CASE WHEN ` + target + ` THEN ' --test ' || ` + stem + ` ELSE '' END ||
-      CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END
-    FROM crates WHERE starts_with(` + path + `, dir) ORDER BY length(dir) DESC LIMIT 1)`
-	js := `(SELECT CASE WHEN runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
-      WHEN dir = '' THEN 'npx ' || runner || ' ' || ` + path + `
-      ELSE 'cd ' || rtrim(dir, '/') || ' && npx ' || runner || ' ' || ` + rel + ` END
-    FROM jspkg WHERE starts_with(` + path + `, dir) ORDER BY length(dir) DESC LIMIT 1)`
+      CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END END`
+	js := `CASE WHEN nm.runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
+      WHEN nm.pdir = '' THEN 'npx ' || nm.runner || ' ' || ` + path + `
+      ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END`
 	return `CASE WHEN ends_with(` + path + `, '_test.go') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
   WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
   WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
-  WHEN regexp_matches(` + path + `, '\.(test|spec)\.[cm]?[jt]sx?$') AND ` + ok + ` THEN ` + js + `
+  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js + `
   END`
 }
 
@@ -1166,19 +1188,23 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	nf, args := notFound(c, call, target)
 	p.sql("nf", nf, args...)
-	p.sql("jspkg", jsPackages)
-	p.sql("crates", crates)
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
 FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
   UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
 WHERE `+isTestFile("path")+` GROUP BY path, test`)
-	return `SELECT path, line, test, why, command FROM (
-  SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, NULL::VARCHAR AS command FROM nf
+	// rt is the rows, nearest first and cut to the limit; the commands are built after the
+	// cut, from the manifests above the rows that are Rust or JavaScript tests.
+	p.sql("rt", `SELECT o, near, path, line, test, why FROM (
+  SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why FROM nf
   UNION ALL
-  SELECT 1, near, path, line, test, why, ` + testCommand("path", "test") + ` FROM linked
+  SELECT 1, near, path, line, test, why FROM linked
   UNION ALL
-  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', ` + testCommand("f.path", "NULL::VARCHAR") + `
-  FROM f WHERE ` + isTestFile("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change'
+  FROM f WHERE `+isTestFile("f.path")+` AND `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)
-) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call), nil, nil
+) ORDER BY o, near, path, line NULLS FIRST LIMIT `+limit(call))
+	p.sql("manifests", manifests)
+	p.sql("near_manifests", nearManifests)
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test") + ` END AS command
+FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
