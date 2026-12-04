@@ -73,6 +73,7 @@ top-level key fails `helm lint`.
 | `replicaCount` | `1` | One only (single-writer DuckDB). |
 | `config` | log json, `lake.dir: /data/lake` | The `ahto.yaml`, rendered to a ConfigMap at `/etc/ahto/ahto.yaml`. |
 | `args` | `serve --listen 0.0.0.0:8080` | Arguments after `ahto --config /etc/ahto/ahto.yaml`. |
+| `debugIngest` | off | Remote telemetry intake for the debugger: a second port (4318) and Service that take OTLP writes with a token from your Secret (`tokenSecret.name`, `.key`). Write only; the debug service stays closed. See [debugger](../../../docs/debugger.md#sending-telemetry-from-another-host-or-pod). |
 | `extraEnv`, `extraEnvFrom` | empty | Extra environment (`AHTO_*` overrides config). |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes` | on, `20Gi`, cluster default, none, `ReadWriteOnce` | The `/data` volume. Off means an emptyDir. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |
@@ -99,6 +100,9 @@ defaults and with every `ci/*-values.yaml`. It is also the `helm:check` entry of
 cluster with the image built from the latest release, asks `/healthz` through the Service, runs
 `helm test`, upgrades and uninstalls. It needs docker, so CI runs it
 (`.github/workflows/helm-kind.yml`, when this chart changes), not a developer Mac.
+`AHTO_IMAGE=<image> AHTO_QUERY_SMOKE=1 mise run helm:kind` runs it with an image built from the
+tree and also enables `queryService`, then counts the crawled commits with a Flight SQL client
+through the Service (needs go; the latest release has no `query-service` yet).
 
 ## Add a value
 

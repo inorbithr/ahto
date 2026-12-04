@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,9 +129,9 @@ func probeBin(t *testing.T) string {
 
 // startProbeGateway runs bin as `serve` on a free loopback port and returns its URL once
 // the child itself says it listens there and answers a read.
-func startProbeGateway(t *testing.T, bin string) string {
+func startProbeGateway(t *testing.T, bin string, env ...string) string {
 	t.Helper()
-	url, err := launchProbeGateway(t, bin, probeFreeAddr(t))
+	url, err := launchProbeGateway(t, bin, probeFreeAddr(t), env...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,17 +139,17 @@ func startProbeGateway(t *testing.T, bin string) string {
 }
 
 // launchProbeGateway runs bin as `serve` on addr. The gateway gets a data dir and a home of
-// its own and an environment of three variables, so no token, config or port of the machine
+// its own and an environment of three variables plus env, so no token, config or port of the machine
 // reaches it; the process ends with the test. It returns only when the child has logged
 // "gateway is listening" on addr and is still running and the address answers a read: a
 // gateway that already holds the address answers too, but the child then fails to bind and
 // never logs it, so the probe cannot pass against another gateway.
-func launchProbeGateway(t *testing.T, bin, addr string) (string, error) {
+func launchProbeGateway(t *testing.T, bin, addr string, env ...string) (string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), bin, "serve", "--listen", addr, "--otlp-listen", "off") //nolint:gosec // the binary under test
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_DATA_HOME=" + dir}
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_DATA_HOME=" + dir}, env...)
 	out := &testwait.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
@@ -201,6 +202,51 @@ func launchProbeGateway(t *testing.T, bin, addr string) (string, error) {
 			return "", errors.New("the gateway does not answer a read on " + addr + ":\n" + out.String())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestIngestGateProbe is the monitor of the remote debug intake (issue #785, RFC 0021): it
+// starts the built binary with debug.ingest on a port of its own and a token of its own, and
+// sends a trace with no token and with a wrong token (each must be 401), then with the right
+// token (200, so a gateway that refuses everything does not pass). Reads stay out of reach: a
+// GET on the intake with the right token is not served. It reads no token the gateway mints;
+// the token is the probe's. It passes only against the gateway it started.
+//
+//	AHTO_PROBE_BIN=dist/ahto go test -run TestIngestGateProbe ./src/protocol
+func TestIngestGateProbe(t *testing.T) {
+	bin := probeBin(t)
+	const token = "probe-ingest-token-0123456789"
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ingest := probeFreeAddr(t)
+	startProbeGateway(t, bin, "AHTO_DEBUG_INGEST_LISTEN="+ingest, "AHTO_DEBUG_INGEST_TOKEN_FILE="+file)
+	url := "http://" + ingest
+	const empty = `{"resourceSpans":[]}`
+	post := func(auth string) int {
+		t.Helper()
+		h := []string{"Content-Type", "application/json"}
+		if auth != "" {
+			h = append(h, "Authorization", auth)
+		}
+		code, _ := do(t, http.MethodPost, url+"/v1/traces", empty, h...)
+		return code
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for post("Bearer "+token) != http.StatusOK { // the intake starts with the gateway
+		if time.Now().After(deadline) {
+			t.Fatal("the intake does not take a trace with the right token on " + ingest)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for name, auth := range map[string]string{"no token": "", "wrong token": "Bearer " + token + "x", "wrong scheme": "Basic " + token} {
+		if code := post(auth); code != http.StatusUnauthorized {
+			t.Errorf("%s: %d, want 401", name, code)
+		}
+	}
+	if code, _ := do(t, http.MethodGet, url+"/v1/probes?service=a&version=b", "", "Authorization", "Bearer "+token); code == http.StatusOK {
+		t.Error("the intake answered a read")
 	}
 }
 
