@@ -270,6 +270,39 @@ Measured on a local gateway (main `67635030`, every backend loaded): the bare `/
 tools, 60,411 B of `tools/list` and 4,646 B of instructions; the core list is 9 tools,
 5,687 B and 232 B, plus `describe_tools`.
 
+## Proposed, not decided: members start runs (2026-12-04)
+
+Status: **proposed**. Letting a member start a run is a security change, so the owner decides
+it. Nothing below is built.
+
+### Found
+
+- Today every `AgentService` method, starting and cancelling a run included, is admin only
+  (`adminOnly` in `src/identity/authorize.go`). Chunk 5 (G23) let a member *read* the runs
+  they started; it did not let them start one.
+- `runs.started_by` (migration 00013) already records who started a run, so an owner check on
+  start and cancel needs no new column.
+- A run already carries the limits a member's run would need: `MaxTurns` (0 means no limit for
+  claude, `src/agent/agent.go`), `egress_hosts` and, since chunk 6, `edit_paths`.
+
+### Proposed rules
+
+1. Identity must be on. The caller is a member by `identity.Standing`; a node with identity off
+   keeps today's behaviour (every caller is admin).
+2. A member's run goes to a peer sandbox only, never to the serving node's own workspace.
+3. `started_by` is the caller. Cancel takes the same check: a member cancels only their own
+   runs; an admin cancels any run.
+4. Each person has a concurrency cap and a budget.
+5. A member's run must set `max_turns` and give non-empty `egress_hosts` and `edit_paths`; a
+   request without them is refused before dispatch.
+
+### Open before a decision
+
+- The cap and budget numbers, and where they are configured.
+- Whether a member may pick the peer, or the node picks one.
+- The threat model: what a member's run can reach through the peer, and what the audit log
+  records for it.
+
 ## Alternatives considered
 
 - **Give `CoChangesQuery` a form over a set of paths** (the study's first suggestion).
@@ -348,3 +381,4 @@ tools, 60,411 B of `tools/list` and 4,646 B of instructions; the core list is 9 
 - 2026-12-03: review of PR 568 held it for two gaps, both closed. `docs/commands.md` had no row for `ahto check affected`; it now has one beside `check run` (flags `--base`, `-j`, `-n`, `--repo`, exit 1 on a failing test, the limits). README only links the checks page by area, so it needed no change. The branch was merged with main again, and `go test -count=1 -tags=duckdb_arrow` ran on `./src/check`, `./cli` and `./src/source` (results in the PR body).
 - 2026-12-03: ADR 0059 built: the core list (9 tools and `describe_tools`) is the default of a bare `/mcp` and stdio; `?tools=all` and `default_tools: all` list every tool; every tool the allow and deny settings keep is callable by name from any list (`hiddenCall`), where a tool outside the view answered "unknown tool"; `describe_tools` with no names names every tool. Measured on a local gateway (main `67635030`): bare `/mcp` 114 tools, 60,411 B and 4,646 B of instructions before; core 9 tools, 5,687 B and 232 B. Tests: `TestMCPCoreDefault`, `TestMCPBrief` (bare `/mcp` lists the core tools the gateway has).
 - 2026-12-03: ADR 0059 amended: `explain_symbol`, `explain_change`, `impact` and `relevant_tests` are core MCP tools of their own, with `source_get_file_summary` and `source_get_commit` (`src/protocol/mcpbuiltin.go`, `coreTools`). Found: they were reachable only through `function_call`, which the per-call write check treated as a write, so a loopback gateway with a write token and no `Ahto-Write` header refused it. A Call of a built-in is now read-only there (`Options.Builtin`, `callsBuiltin`); a wasm function Call stays gated. Measured with a gateway built from the branch against one built from main, over the real catalog on stdio: core 10 tools and 5,988 B before, 16 tools and 8,497 B after; the full catalog 114 tools and 57,002 B before, 118 tools and 58,881 B after (the four tools are also listed there; the brief list recorded above at 64,739 B was taken on another date). Tests: `TestMCPDirectBuiltins`. Follow-up, same day: the two read-only decisions are one, `protocol.ChangesNothing(rpc, req, builtin)` (`ReadOnly`, or a Call of a built-in); `Invoke` and `identity.Service.Authorize` (public visitor with no session, and member) both use it, with the same `fns.IsBuiltin` hook set on `identity.Service.Builtin`. Found before: a public gateway refused `explain_symbol` to a visitor with no session and a member role counted it a write; a wasm Call stays refused in all three places (`TestAuthorize`: public and member built-in Call allowed, public and member wasm Call refused). The `ahto_explain` and `ahto_review` prompts, the instructions text, AGENTS.md and the ahto-mcp skill now name the direct tools once instead of `function_call`; core instructions plus notes are 2,223 B against the 2,300 B budget; the tool lists are unchanged (core 16 tools 8,497 B, all 118 tools 58,881 B).
+- 2026-12-04: members starting runs recorded as proposed, not decided (section above). The owner decides it as a security change; nothing is built.
