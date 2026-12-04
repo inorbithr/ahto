@@ -74,3 +74,32 @@ Helm chart values: image, persistence volume for the data dir, service, optional
 - Making ahto-light the default, or any speed claim before a measurement.
 - Quack, MotherDuck or Postgres-wire fronts (see the study).
 - Secrets management beyond optional env files.
+
+## Status log
+
+### 2026-12-04: #696 Terraform module built
+
+What was built: `deploy/terraform/` with `modules/server` (provider-agnostic inputs, validated; the
+cloud-init text; no cloud resource), `providers/hetzner` (server, firewall 22/80/443 as ufw in
+`scripts/demo-server.sh`, SSH key) and `examples/hetzner`. Outputs: `address`, `user`,
+`ansible_inventory`. `deploy/README.md` holds the rules and how to add a helper;
+`scripts/deploy-check.sh` and the `deploy:terraform` mise task run fmt, `init -backend=false`,
+validate and tflint on every directory; `ci/checks.json` runs it.
+
+Decisions and why:
+- A Terraform module cannot be provider-agnostic in resources, so the shared part is the inputs,
+  the cloud-init and the output contract, and each provider is a directory that follows it. A new
+  provider is one new directory plus an example.
+- Pinned on 2026-12-04: Terraform 1.17.3, hcloud provider 1.71.0 (registry), tflint 0.66.0.
+  The lock file is committed for the example only.
+- Default server type `cx43` (16 GB) because the demo unit allows `MemoryMax=10G`. No Hetzner data
+  source is used, so a plan needs no account.
+- cloud-init does the minimum (python3, a key, optionally the APT package); the Ansible role
+  (#697) does the setup, so the script's steps are written once.
+- Tools are pinned on the mise task, not in `[tools]`, so `mise install` stays light.
+
+Proof (2026-12-04, Terraform 1.17.3, no cloud touched): `terraform fmt -check`, `init -backend=false`
+and `validate` pass on all three directories; `terraform plan -refresh=false` with a dummy
+64-character token shows 3 to add (server, firewall with ports 22, 80, 443, key); both bootstrap
+modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
+signature check; CI runs it), a real apply and destroy.
