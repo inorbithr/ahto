@@ -119,3 +119,26 @@ Update 2026-12-04 (data races in `TestSecurityRoutes` and `TestWebSocketOrigin`,
   `broker.mu`, and `Serve` runs before the broker is published, so our start and stop order is
   sound. mochi-mqtt v2.7.9 is the latest release (proxy, 2026-12-04). Not fixed: without the
   trace a change would be a guess; the next CI occurrence should be pasted into issue 850.
+
+Update 2026-12-04 (race 2 of issue 850, `TestWebSocketOrigin`, found in the CI trace):
+
+- Seen in check-full run 47432350745 on PR 846: `DATA RACE` between mochi-mqtt
+  `Server.Close()` (the `serveWith` cleanup, `protocol_test.go:41`, through `Gateway.Close` and
+  `broker.close`) and `EstablishConnection` (`mqttHandler`, `mqtt.go:110`).
+- Cause, ours and in product code. The earlier note was right that `broker.mu` orders `start`
+  and `close`, but it guards only the broker pointer. The handler calls `EstablishConnection`
+  after `start` returned, outside the lock. A WebSocket is hijacked, so `httptest.Server.Close`
+  (and a real http server's shutdown) does not wait for its handler. `Close` could therefore
+  run while a handler was still inside `attachClient`, which does `Listeners.ClientsWg.Add(1)`
+  while `Server.Close` waits on the same group (`CloseAll`). That is a WaitGroup Add racing
+  Wait, and `hooks.Stop` runs under it too. A gateway shutdown while a client connects hits
+  the same path in production, so the fix is in product code. mochi-mqtt v2.7.9 is the latest
+  release (Go proxy, 2026-12-04); it documents no safe Close during a connect, so no bump.
+- Fix: `broker.start` counts the caller in a `sync.WaitGroup` (`conns`, added under `mu` while
+  not closed); the handler calls `Done` when `EstablishConnection` returns; `broker.close`
+  marks closed, releases `mu`, waits for `conns`, then closes the server. `Gateway.Close`
+  already cancels `g.ctx` first, and the handler's context is tied to it, so every connection
+  ends and the wait is short. A connection that starts after close is refused by `start`.
+- Test: `TestGatewayCloseWhileMQTTConnects` dials `/mqtt` four times while `Close` runs, 20
+  rounds. Result of the targeted runs is in the PR body.
+

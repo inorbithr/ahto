@@ -4527,4 +4527,9 @@ under a server that was already up. The server warms each repository's head in t
 before the rewrite was answered from the cache and the NULL was never read. A real lake never changes
 a snapshot row in place (a crawl writes a new snapshot id). Fix: the test now builds and rewrites the
 lake first and starts the server afterwards. The assertion is unchanged. The helper
-`nullHeadTargets` repeats `nullDetachedTargets` (src/crawl); folding them is issue 848.
+`nullHeadTargets` repeated `nullDetachedTargets` (src/crawl); folding them is issue 848.
+
+One helper for the NULL head target (2026-12-04, issue 848): asked to fold the two copies. Found: no test-support
+package for the lake existed (`src/git/gittest` is git only). Decided: `laketest.NullHeadTargets` in the new
+`src/lake/laketest`, imported only by tests, so it stays out of the binary. It keeps the one-minute lock wait of
+the source copy, which is harmless for the crawl test. Built: both tests call it; what they check is unchanged.

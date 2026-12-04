@@ -234,3 +234,54 @@ func TestScopeRepo(t *testing.T) {
 		}
 	}
 }
+
+// Every tool that reads one repository takes repo and repository alike: the alias is
+// rewritten to the advertised name, both names with one value are fine, and both with
+// different values are refused.
+func TestAliasRepo(t *testing.T) {
+	schema := func(key string) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{key: map[string]any{"type": "string"}, "q": map[string]any{"type": "string"}}}
+	}
+	g := &Gateway{}
+	g.setEntries([]toolEntry{
+		{full: &mcp.Tool{Name: "source_list_history", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "security_get_posture", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "explain_symbol", InputSchema: schema("repository")}},
+		{full: &mcp.Tool{Name: "both", InputSchema: map[string]any{"properties": map[string]any{"repo": 1, "repository": 1}}}},
+		{full: &mcp.Tool{Name: "ping", InputSchema: schema("message")}},
+	})
+	var seen string
+	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
+		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
+		return nil, nil
+	}
+	h := g.aliasRepo(next)
+	for _, c := range []struct{ tool, args, want, fail string }{
+		{"source_list_history", `{"repository":"a","q":"x"}`, `{"q":"x","repo":"a"}`, ""},
+		{"security_get_posture", `{"repository":"a"}`, `{"repo":"a"}`, ""},
+		{"source_list_history", `{"repo":"a"}`, `{"repo":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","q":"x"}`, `{"q":"x","repository":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","repository":"a"}`, `{"repository":"a"}`, ""},
+		{"explain_symbol", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","repository":"b"}`, "", "differ"},
+		{"source_list_history", `{"repo":"a","repository":"b"}`, "", "differ"},
+		{"both", `{"repo":"a","repository":"b"}`, `{"repo":"a","repository":"b"}`, ""},
+		{"explain_symbol", `[1]`, `[1]`, ""},
+		{"explain_symbol", ``, ``, ""},
+		{"ping", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+	} {
+		seen = ""
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
+		res, err := h(t.Context(), "tools/call", req)
+		if c.fail != "" {
+			r, _ := res.(*mcp.CallToolResult)
+			if err != nil || r == nil || !r.IsError || !strings.Contains(text(t, r), c.fail) || seen != "" {
+				t.Errorf("%s %s: %v, %v, %q; want a tool error with %q", c.tool, c.args, res, err, seen, c.fail)
+			}
+			continue
+		}
+		if err != nil || seen != c.want {
+			t.Errorf("%s %s: %s, %v; want %s", c.tool, c.args, seen, err, c.want)
+		}
+	}
+}
