@@ -218,10 +218,8 @@ path (`docker build`, `k3d image import` or `kind load docker-image`, `image.rep
 
 Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
 
-<<<<<<< HEAD
 - 2026-12-04, #701 `ahto query-service` (item 4, step one of ahto-light): built `src/queryservice` (an Arrow Flight SQL server over the lake) and `cli/queryservice.go`. It reuses `query.OpenLakes`, `engine.LockDown` and `engine.SelectArrow` (the read-only check, the shadow, email hiding and the row limit are the gateway's, not a copy), the manifest poll of `source.refresh` (`source.PollInterval`, the same lake id and sequence test), `source.StatusOf` (the gateway's error to gRPC code map, now exported) and `loopback.Addr`. Auth is a bearer token compared in constant time, required on any non-loopback address; TLS by `--tls-cert` and `--tls-key` or a proxy. The image is `deploy/docker/Dockerfile.query-service` on top of the #709 image (same binary, same non-root user, same architectures); the Helm chart has an optional `queryService` Deployment and Service with its own pod labels. Proof: `cli/queryservice_test.go` starts it on a free port and a Go Flight SQL client gets the rows `ahto query sql -o csv` prints for a fixed set of statements; writes, multi statements, a missing table, a missing and a wrong token are refused; a new crawl shows within the poll; TLS and the health check in `src/queryservice`. Not built here: the worker process of `source/isolate.go` (operating-system time and memory caps per query) is not applied, so step one runs the engine in the service process with the engine's own limits (follow-up); publishing the image needs a `.github/` change (follow-up); the `ahto_light` client is #702. Numbers of the spike are in the PR.
-||||||| 91c3aca9
-=======
+
 ## Helm chart install proof on kind, with a crawl, 2026-12-04 (#712)
 
 **Asked.** Install proof of `deploy/helm/ahto` on kind: install, wait ready, /healthz, `helm test`, upgrade, uninstall. Check that the read-only root filesystem and the `/tmp` emptyDir are enough for a crawl.
@@ -257,4 +255,3 @@ The root filesystem is read-only and `/tmp` is an emptyDir, and the crawl (git f
 **Review fix (same day).** The first crawl check could not catch the bug: two CLI execs both fall back to the same default lake. `crawl_check` now judges from the gateway side: `/data/lake/manifest/current` must exist in the pod, the CLI default lake (`/data/share/ahto/lake`) must not, the commit count must be above 0 and the restart count 0. `extraEnv` may set `AHTO_CONFIG` itself (the chart then renders no default, so no duplicate key); `ci/extra-env-values.yaml` covers it and `helm:check` greps the rendered Deployment for exactly one `AHTO_CONFIG`. Re-run on the dev server: install, healthz, helm test, crawl (36 commits in the served lake, 0 restarts), upgrade, uninstall all passed. `helm-kind` needs pod egress to GitHub (the crawl clones over https).
 
 **Not proven live.** A pull from ghcr (no image yet, #716). A large repository crawl. k3d (kind only).
->>>>>>> origin/main
