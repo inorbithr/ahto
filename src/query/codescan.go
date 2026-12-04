@@ -137,6 +137,9 @@ ORDER BY f.path`, args, func(row []any) error {
 		if f.role == filerole.Test {
 			x.Severity = "low"
 		}
+		if h.Kind == secscan.KindSecret || h.Kind == secscan.KindSensitive {
+			x.Aside = filerole.NonProduct(f.path) // a key in a fixture is not a leak of the product
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		cs.Findings = append(cs.Findings, x)

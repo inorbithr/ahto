@@ -74,7 +74,7 @@ export const kindsFrom = (fkind: string | null): readonly string[] | undefined =
 /** Whether the kinds include a dependency finding, the only kind that is direct or transitive. */
 export const hasDependencies = (kinds: readonly string[] | undefined) => !kinds || kinds.includes("vulnerable_dependency");
 
-const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind"] as const;
+const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind", "faside"] as const;
 const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
 const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
 
@@ -104,6 +104,7 @@ export function findingQueryFrom(here: At, p: URLSearchParams): FindingQuery {
     kevOnly: p.get("fkev") === "1",
     fixableOnly: p.get("ffix") === "1",
     directOnly,
+    aside: p.get("faside") === "1",
     ecosystem: p.get("feco") ?? undefined,
     order: p.get("forder") || "epss",
     pageSize: PAGE,
@@ -162,12 +163,14 @@ export function FindingsTab({ here }: { here: At }) {
   const kev = int(shown?.kev);
   const fixable = int(shown?.fixable);
   const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
-  const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem || fkind);
+  const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem || q.aside || fkind);
   const ecos = (shown?.ecosystems ?? []).map((f) => f.value);
   if (q.ecosystem && !ecos.includes(q.ecosystem)) ecos.push(q.ecosystem);
   // The kinds facet counts every kind whatever kind is picked, so the select can say what each holds.
   const byKind = kindCounts(shown?.kinds ?? []);
   const sum = (keys: readonly string[]) => keys.reduce((n, k) => n + (byKind[k] ?? 0), 0);
+  // Findings in tests, examples and generator folders are not counted as issues; the server says how many it set aside.
+  const aside = int(shown?.aside);
   const counted = (n: number) => (shown ? ` (${num(n)})` : "");
   // Exploited, fixed and direct are facts about a dependency's advisory, so they are shares of the dependency
   // findings (the kinds facet keeps the other filters); a secret, a risky call or a sensitive file has none of
@@ -216,6 +219,13 @@ export function FindingsTab({ here }: { here: At }) {
         <Seg label="Lowest severity" value={q.severityMin ?? ""} options={SEV_OPTIONS} onChange={(v) => set({ fsev: v || null })} />
         {advised || q.kevOnly ? <SwitchField on={!!q.kevOnly} label="Exploited (KEV)" onChange={(v) => set({ fkev: v ? "1" : null })} /> : null}
         {advised || q.fixableOnly ? <SwitchField on={!!q.fixableOnly} label="Has a fix" onChange={(v) => set({ ffix: v ? "1" : null })} /> : null}
+        {aside || q.aside ? (
+          <SwitchField
+            on={!!q.aside}
+            label={`In tests and examples${counted(aside)}`}
+            onChange={(v) => set({ faside: v ? "1" : null })}
+          />
+        ) : null}
         {deps ? <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} /> : null}
         {filtered ? (
           <button
@@ -230,6 +240,14 @@ export function FindingsTab({ here }: { here: At }) {
           </button>
         ) : null}
       </div>
+
+      {aside > 0 ? (
+        <p className="text-muted-foreground text-[12.5px]">
+          {q.aside
+            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted or graded.`
+            : `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`}
+        </p>
+      ) : null}
 
       {res.error && !shown ? (
         <Panel title="Findings" pad>

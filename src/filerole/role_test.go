@@ -66,3 +66,66 @@ func TestVendorDir(t *testing.T) {
 		}
 	}
 }
+
+// TestNonProduct holds the paths of real false positives found on public repositories:
+// keys in test vectors and fixtures, and a code generator's module.
+func TestNonProduct(t *testing.T) {
+	for p, want := range map[string]string{
+		"src/crypto/hpke/testdata/hpke-pq.json":                AsideTests,
+		"src/crypto/tls/testdata/example-key.pem":              AsideTests,
+		"src/crypto/ecdh/ecdh_test.go":                         AsideTests,
+		"tests/test_flight_deck/test_auth.py":                  AsideTests,
+		"tests/fixtures/config.json":                           AsideTests,
+		"examples/chat/server.py":                              AsideExamples,
+		"docs/Samples/app.js":                                  AsideExamples,
+		"src/crypto/internal/fips140/sha3/_asm/go.mod":         AsideTooling,
+		"src/simd/archsimd/_gen/go.mod":                        AsideTooling,
+		"web/node_modules/x/package-lock.json":                 AsideVendored,
+		"src/crypto/x509/platform_root_key.pem":                "", // a fixture only its content gives away
+		"desktop/package-lock.json":                            "",
+		"uv.lock":                                              "",
+		"src/app/__init__.py":                                  "",
+		"src/pkg/__tests__/a.test.ts":                          AsideTests,
+		"src/main.go":                                          "",
+		"config/prod.env":                                      "",
+		"cmd/server/_internal_not_a_dir.go":                    "",
+		"internal/sampler/sampler.go":                          "",
+		"demos.go":                                             "",
+		"src/crypto/x509/testdata/policy_intermediate_any.pem": AsideTests,
+		"spec/models/user_spec.rb":                             AsideTests,
+		"tests/spec/openapi.go":                                AsideTests,
+		"_tools/gen.go":                                        AsideTooling,
+		"samples/app.py":                                       AsideExamples,
+		// Shipped code a wide rule once set aside.
+		"src/pip/_internal/cli/main.py": "",
+		"src/_pytest/a.py":              "",
+		"web/_next/static/a.js":         "",
+		"pkg/example/client.go":         "",
+		"cmd/demo/main.go":              "",
+		"src/Demo/main.rs":              "",
+		"app/spec/openapi.go":           "",
+		"internal/fixtures/db.go":       "",
+	} {
+		if got := NonProduct(p); got != want {
+			t.Errorf("NonProduct(%q) = %q; want %q", p, got, want)
+		}
+	}
+}
+
+// BenchmarkNonProduct is the cost of the verdict ScanCode asks for once per secret or
+// sensitive file; BenchmarkOf is the classification it already paid for every file.
+func BenchmarkNonProduct(b *testing.B) {
+	paths := []string{"src/crypto/hpke/testdata/hpke-pq.json", "src/_gen/go.mod", "examples/chat/server.py", "cmd/real.go", "vendor/x/y.go"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = NonProduct(paths[i%len(paths)])
+	}
+}
+
+func BenchmarkOf(b *testing.B) {
+	paths := []string{"src/crypto/hpke/testdata/hpke-pq.json", "src/_gen/go.mod", "examples/chat/server.py", "cmd/real.go", "vendor/x/y.go"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = Of(paths[i%len(paths)], "", false)
+	}
+}

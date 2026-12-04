@@ -47,6 +47,15 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 | `dangerous_call` | a call such as a shell or `eval` with a variable, TLS checks turned off or a broken hash (rules after gosec, bandit, flawfinder and eslint-plugin-security) |
 | `sensitive_file` | a file such as a private key or a credentials file |
 
+A finding in a file that is not what the project ships is set aside: a secret or sensitive file
+in a test (a `tests/` or `testdata/` folder, a `_test.go` or `.spec.` file name), in an `examples/` or
+`samples/` folder, in Go's `_asm` and `_gen` folders or a `_`-prefixed folder at the root, or in vendored
+code (a folder such as `pkg/example/`, `app/spec/` or `src/_pytest/` is shipped code and stays graded), and a dependency finding whose every manifest
+is one of those (the `_asm` and `_gen` modules of a Go repository). Those are not listed, not
+counted and not graded; `posture` and the list say how many (`aside`), and `findings --aside`
+(`aside=true` on the API, "In tests and examples" in the web app) lists them. One rule decides:
+`filerole.NonProduct`. Dangerous calls and audit rules in tests are counted, not listed.
+
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 

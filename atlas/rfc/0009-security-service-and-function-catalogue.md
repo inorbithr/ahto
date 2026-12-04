@@ -491,7 +491,8 @@ for a call.
   they say where to look, not what is wrong. Dangerous calls in tests are counted too: a
   test file (`filerole.Test`, now with `tests.rs` and `tests.py`), a Go `_test.go` file, or
   a Rust test region (`#[cfg(test)]` module, `#[test]` function). Secrets in tests stay
-  listed, at low, because a real key in a test is still a leak.
+  listed, at low, because a real key in a test is still a leak. (Superseded 2026-12-04: see
+  "Findings set aside" below; a secret in a test is now set aside, not graded.)
 - Each count says how many are documented (a `// SAFETY:` comment or a `# Safety` doc
   section above, the Rust convention) and how many are in tests.
 - Calls are read on masked source (comments and strings blanked, offsets kept, per
@@ -823,3 +824,64 @@ match `GHSA-xyz`, `CVE-9` not `CVE-90`). `max_severity` and the package worst se
 count VEX-excluded findings: only the grade leaves them out. The node-based parse is kept
 (instead of `yaml.Load` with known fields) because `file:line` for every fault and unknown-key
 detection need the `yaml.Node` lines, and decode errors carry no file name.
+
+## Findings set aside: tests, examples, generator folders (2026-12-04)
+
+Asked: the Findings tab listed false positives as issues. Looked at on the public demo's
+API (2026-12-04) for `golang/go` and `kstevica/captain-claw`.
+
+Found:
+
+- `golang/go`, 191 findings, 79 on the default tab (every kind but `dangerous_call`). 76 of the
+  79 are not issues: 37 secrets in test data (`testdata` JSON, `_test.go`, `testdata/*.pem`), 29
+  `pem-file` hits on `testdata` certificates, and 10 `golang.org/x/mod` advisories (2 advisories
+  at 5 versions) pinned only by the generator modules `_asm/go.mod` and `_gen/go.mod`, which the
+  toolchain ignores. 3 stay: `src/crypto/x509/platform_root_cert.pem` and
+  `platform_root_key.pem` are fixtures that no path rule can tell from a real key.
+- `kstevica/captain-claw`, 606 findings: 374 `vulnerable_dependency`, 56 `secret`, 176
+  `dangerous_call`. The default tab's 430 is 374 + 56. The 374 are real advisories, but counted
+  per advisory per package version (54 package versions, 338 distinct advisories; pillow 56,
+  electron 46, pypdf 45). Of the 56 secrets, 52 are in test paths and 4 are `generic-secret`
+  noise (a key name such as `"google_oauth:client_secret"`, a prose f-string). So it is not 430
+  independent issues.
+- Cause: `ScanCode` listed a Test-role secret at low (`src/query/codescan.go`); `counted()` only
+  covered dangerous calls and audit rules; dependency findings were kept whatever manifest pinned
+  them (`src/query/analysis.go`); and the grade and the default tab counted all of it.
+
+Decided: a finding in a file that is not what the project ships is set aside. It is tagged
+`Finding.aside` (`tests`, `examples`, `tooling`, `vendored`), left out of the list, the counts,
+the facets and the grade, and listed on request (`ListFindings.aside`, the UI filter "In tests and
+examples"); `ListFindingsResponse.aside` and `GetPostureResponse.aside` say how many. The rule is
+one function, `filerole.NonProduct`: vendored copies (`filerole.VendorDir`), tests (a `tests/`,
+`testdata/`, `__tests__/` or `e2e/` folder, or a test file name), examples (a plural `examples/`
+or `samples/` folder anywhere, or a top-level `example/`, `sample/` or `demo/`) and generator
+folders (Go's `_asm/` and `_gen/` anywhere, any `_`-prefixed folder at the repository root). A
+dependency finding is set aside only when every manifest that pins it is non-product. A real
+key in a test is no longer graded: a leaked key in a fixture is far rarer than a fake one, and the
+set-aside list keeps it one click away. Dangerous calls in tests stay on the `counted` mechanism:
+Rust has thousands of test `unsafe` blocks, which cannot be listed.
+
+Built: `src/filerole/role.go` (`NonProduct`), `Finding.Aside` and `Graded()`, `FindingFilter.Aside`
+and `setAside` in `src/query/analysis.go`, the tag in `ScanCode`, the filter and counts in
+`src/source/posture.go`, the proto fields, regenerated SDKs, and the Findings tab. Tests:
+`TestNonProduct`, `TestSetAside`, `TestAsideIsNotAnIssue` (they do not compile on main) and
+`TestCodeFindings` (a test secret is set aside, listed with `aside=true`).
+
+Review, same day: the first cut held back real code. `examples?/` and `demos?/` at any depth set
+aside `pkg/example/client.go`, `cmd/demo/main.go` and `src/Demo/main.rs`; a `_`-folder at any depth
+set aside pip's `_internal/`, `_pytest/` and Next's `_next/`; and `NonProduct` reused the role's
+test rule, whose `spec/` and `fixtures/` folders caught `app/spec/openapi.go` and
+`internal/fixtures/db.go`. The rules above are the narrower ones: those eight paths are
+negative cases in `TestNonProduct`, and `testdata/`, `_test.go` and the `_asm`/`_gen` modules of
+golang/go stay set aside. `spec/` and `fixtures/` count only with a test file name or under a
+test folder. `NonProduct` no longer calls `Of` (2.3 us a path against 12.3 before). The
+Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: it reads the
+file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
+`filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
+
+Not done: the `generic-secret` rule still reads key names and prose as secrets; `pem-file`
+flags public certificates; `ScanCode` calls `filerole.Of` with `generated=false` because the
+generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
+not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
+skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
+before matching rather than setting their findings aside.

@@ -489,6 +489,10 @@ pub struct GetPostureResponse {
     /// because a record says they are not affected or accepted, with its evidence.
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
+    /// How many findings were set aside, not counted in findings or the grade, because they
+    /// are in tests, examples or a generator folder. List them with ListFindings aside.
+    #[prost(int64, tag="19")]
+    pub aside: i64,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -655,6 +659,10 @@ pub struct ListFindingsRequest {
     /// sensitive_file); empty means all. The files are scanned only when a code kind is asked.
     #[prost(string, repeated, tag="12")]
     pub kinds: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// List the findings set aside (in tests, examples, generator folders, vendored
+    /// copies) instead of the product's.
+    #[prost(bool, tag="13")]
+    pub aside: bool,
 }
 /// Finding is one thing wrong in a repository at a commit.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -740,6 +748,10 @@ pub struct Finding {
     /// has not lapsed is not graded. Not set when there is no record.
     #[prost(message, optional, tag="22")]
     pub vex: ::core::option::Option<Vex>,
+    /// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
+    /// code generator's folder) or vendored. Empty for a finding in the product.
+    #[prost(string, tag="23")]
+    pub aside: ::prost::alloc::string::String,
 }
 /// Vex is a justified determination a repository committed about an advisory
 /// (.ahto/security.vex.yaml): it is shown with its evidence and never hides the finding.
@@ -836,6 +848,10 @@ pub struct ListFindingsResponse {
     /// finding has no file and is not counted.
     #[prost(message, repeated, tag="12")]
     pub folders: ::prost::alloc::vec::Vec<Facet>,
+    /// How many findings were set aside (in tests, examples, generator folders), left out
+    /// of total and of every facet, and listed with aside set on the request.
+    #[prost(int64, tag="13")]
+    pub aside: i64,
 }
 /// StreamFindingsRequest is the input of StreamFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -78,6 +78,7 @@ func SecurityCommand() *ucli.Command {
 					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
 					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a known fix: a fixed version or a fixed commit"},
+					&ucli.BoolFlag{Name: "aside", Usage: "list the findings set aside (in tests, examples, generator folders or vendored code) instead of the others"},
 					&ucli.StringSliceFlag{Name: "kind", Usage: "only this kind of finding: " + strings.Join(query.Kinds, ", ") + "; repeat for more"},
 					&ucli.BoolFlag{Name: "stream", Usage: "print each finding as it is found, the advisories' then the code scan's; json prints one per line"},
 				},
@@ -260,6 +261,7 @@ type postureDoc struct {
 	Exposure   []query.Exposure       `json:"exposure"`
 	Code       *query.CodeScan        `json:"code"`
 	VEX        query.VEXReport        `json:"vex"`
+	Aside      int                    `json:"aside"`      // findings in tests, examples, generator folders or vendored code, not counted
 	NotGraded  map[string]int         `json:"not_graded"` // findings a VEX record keeps out of the grade, by status
 }
 
@@ -281,6 +283,11 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			d.ByKind[k] = 0
 		}
 		for _, f := range a.Findings {
+			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
+				d.Aside++
+				d.Findings--
+				continue
+			}
 			d.BySeverity[f.Severity]++
 			if f.KEV {
 				d.KEV++
@@ -303,6 +310,9 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		add("repo", d.Repo)
 		add("commit", d.Commit)
 		add("grade", d.Grade+": "+d.Reason)
+		if d.Aside > 0 {
+			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
+		}
 		var sev []string
 		for _, s := range query.Severities {
 			sev = append(sev, s+" "+strconv.Itoa(d.BySeverity[s]))
@@ -373,7 +383,7 @@ func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 }
 
 func securityFindings(ctx context.Context, cmd *ucli.Command) error {
-	ff := query.FindingFilter{SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"), FixableOnly: cmd.Bool("fixable"),
+	ff := query.FindingFilter{SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"), FixableOnly: cmd.Bool("fixable"), Aside: cmd.Bool("aside"),
 		Kinds: cmd.StringSlice("kind"), Query: strings.Join(cmd.Args().Slice(), " ")}
 	if err := query.CheckKinds(ff.Kinds); err != nil {
 		return fmt.Errorf("--kind: %w", err)

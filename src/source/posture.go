@@ -370,6 +370,11 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	ids := map[string]bool{}
 	var oldest *int64
 	for _, f := range a.Findings {
+		if f.Aside != "" {
+			out.Aside++ // set aside: not an issue, not in the counts, listed on request
+			out.Findings--
+			continue
+		}
 		bySev[f.Severity]++
 		byKind[f.Kind]++
 		if v := f.VEX; v != nil && out.Vex != nil {
@@ -478,10 +483,18 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
 	for _, f := range a.Findings {
-		if !ff.Keep(&f) {
+		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
+		side := ff
+		side.Aside = f.Aside != "" // the filters apply to either side; Aside says which is listed
+		if !side.Keep(&f) {
 			continue
 		}
-		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
+		if f.Aside != "" && ecoOK && side.KeepKind(&f) {
+			out.Aside++
+		}
+		if side.Aside != ff.Aside {
+			continue
+		}
 		if ff.KeepKind(&f) && f.Ecosystem != "" { // a code finding has none
 			byEco[f.Ecosystem]++
 		}
@@ -526,7 +539,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 // findingFilter reads the filters ListFindings and StreamFindings share, but the ecosystem.
 func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, error) {
 	ff := query.FindingFilter{KEVOnly: req.GetKevOnly(), FixableOnly: req.GetFixableOnly(),
-		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery()}
+		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Aside: req.GetAside()}
 	if v := req.GetSeverityMin(); v != securityv1.Severity_SEVERITY_UNSPECIFIED {
 		ff.SeverityMin = severityName(v)
 	}
@@ -542,7 +555,7 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	m := &securityv1.Finding{Id: f.Key(), Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
 		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
 		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits, Severity: severityEnum(f.Severity),
-		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint}
+		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside}
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}

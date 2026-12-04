@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
@@ -111,6 +112,9 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 	if a.Findings, a.Exposure, err = r.e.MatchDependencies(ctx, pinned); err != nil {
 		return nil, err
 	}
+	for i := range a.Findings {
+		a.Findings[i].Aside = setAside(a.Findings[i].Paths)
+	}
 	commits, err := r.MatchCommits(ctx, commit)
 	if err != nil {
 		return nil, err
@@ -168,6 +172,8 @@ func (a *Analysis) Grade() (grade, reason string) {
 	dangerous, notAffected, accepted, lapsed := 0, 0, 0, 0
 	for _, f := range a.Findings {
 		switch {
+		case f.Aside != "":
+			// set aside: listed on request, neither graded nor counted
 		case f.Kind == KindDangerous:
 			dangerous++
 		case f.Graded():
@@ -277,6 +283,7 @@ type FindingFilter struct {
 	KEVOnly, FixableOnly, DirectOnly bool
 	Query                            string   // words, all of which are in the package, ids or summary
 	Kinds                            []string // these kinds of finding only; empty for all
+	Aside                            bool     // the findings set aside (in tests, examples) instead of the product's
 }
 
 // KeepKind says whether f is of a kind ff asks for.
@@ -305,6 +312,9 @@ func (f *Finding) Key() string {
 
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {
+	if (f.Aside != "") != ff.Aside {
+		return false
+	}
 	if ff.SeverityMin != "" && SeverityRank(f.Severity) > SeverityRank(ff.SeverityMin) {
 		return false
 	}
@@ -327,4 +337,19 @@ func HasWords(s string, words []string) bool {
 		}
 	}
 	return true
+}
+
+// setAside is the reason a dependency finding is set aside: every manifest that pins the
+// version is outside the product (a test fixture, an example, a generator's module), so the
+// advisory is not a fault of what the project ships. "" when any manifest is the product's.
+func setAside(manifests []string) string {
+	reason := ""
+	for _, p := range manifests {
+		r := filerole.NonProduct(p)
+		if r == "" {
+			return ""
+		}
+		reason = r
+	}
+	return reason
 }

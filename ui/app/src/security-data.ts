@@ -32,10 +32,11 @@ export const MANIFEST_ECOSYSTEM: Record<string, string> = {
 };
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-/** Fixtures and vendored copies: manifests there are not what the project itself depends on. */
-const ASIDE = /(^|\/)(testdata|test\/fixtures|fixtures|__fixtures__|vendor|third_party|node_modules)\//;
+/** Fixtures and vendored copies: manifests there are not what the project itself depends on. The server's file
+ *  role says so (filerole: "test" and "vendor"), the one rule the findings' aside tag also starts from. */
+const aside = (f: Manifest) => f.role === "test" || f.role === "vendor";
 
-export type Manifest = { path: string; lines: number };
+export type Manifest = { path: string; lines: number; role?: string };
 export type Ecosystem = { name: string; files: Manifest[]; aside: number };
 
 /** The manifests among `files`, by ecosystem: the most files first, and in each the shallowest paths first
@@ -52,9 +53,9 @@ export function ecosystems(files: readonly Manifest[]): Ecosystem[] {
   const depth = (p: string) => p.split("/").length;
   return [...by].map(([name, list]) => {
     const sorted = [...list].sort(
-      (a, b) => Number(ASIDE.test(a.path)) - Number(ASIDE.test(b.path)) || depth(a.path) - depth(b.path) || a.path.localeCompare(b.path),
+      (a, b) => Number(aside(a)) - Number(aside(b)) || depth(a.path) - depth(b.path) || a.path.localeCompare(b.path),
     );
-    return { name, files: sorted, aside: sorted.filter((f) => ASIDE.test(f.path)).length };
+    return { name, files: sorted, aside: sorted.filter(aside).length };
   }).sort((a, b) => b.files.length - b.aside - (a.files.length - a.aside) || a.name.localeCompare(b.name));
 }
 
