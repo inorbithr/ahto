@@ -1,0 +1,8 @@
+---
+# ansible-playbook -i inventory.ini deploy/ansible/playbooks/ahto.yml -e ahto_domain=demo.example.org
+# See ../README.md. The hosts come from your inventory (never committed).
+- name: Deploy ahto
+  hosts: ahto
+  become: true
+  roles:
+    - role: ahto

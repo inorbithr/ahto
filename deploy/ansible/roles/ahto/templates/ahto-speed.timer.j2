@@ -1,0 +1,9 @@
+[Unit]
+Description=run the ahto speed pass every night at a quiet hour
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

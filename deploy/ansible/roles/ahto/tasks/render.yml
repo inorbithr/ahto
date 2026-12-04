@@ -1,0 +1,26 @@
+---
+# ahto_root is empty on a server; tests/render.yml sets it to a scratch directory.
+- name: Write /etc/ahto/ahto.yaml
+  ansible.builtin.template:
+    src: ahto.yaml.j2
+    dest: "{{ ahto_root }}/etc/ahto/ahto.yaml"
+    mode: "0644"
+  notify: Restart ahto
+
+- name: Write the systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ ahto_root }}/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: "{{ ahto_units }}"
+  notify:
+    - Reload systemd
+    - Restart ahto
+
+- name: Write the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ ahto_root }}/etc/caddy/Caddyfile"
+    mode: "0644"
+  when: ahto_manage_caddy | bool
+  notify: Reload caddy
