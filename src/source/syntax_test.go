@@ -16,6 +16,7 @@ import (
 // TestGetSyntax: the tree of a Go file at a commit, parsed on demand before ahto parse and
 // read from syntax_nodes after it, node for node the same as go/parser gives.
 func TestGetSyntax(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	v1 := "package demo\n\n// F is f.\nfunc F() int { return 1 }\n"
 	v2 := "package demo\n\nfunc G(s string) string { return s + \"\xff\" }\n"

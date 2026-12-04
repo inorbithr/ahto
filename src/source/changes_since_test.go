@@ -48,6 +48,7 @@ func sinceFixture(t *testing.T) (w string, oids map[string]string) {
 }
 
 func TestChangesSince(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	w, oids := sinceFixture(t)
 	var s lake.Settings
@@ -168,6 +169,7 @@ func TestChangesSince(t *testing.T) {
 // TestHistoryBodies checks the commit body in explain_symbol, explain_change and
 // symbol_history.
 func TestHistoryBodies(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	w, _ := sinceFixture(t)
 	var s lake.Settings

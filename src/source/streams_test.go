@@ -129,6 +129,7 @@ func (f *fixtureServer) watchRoute(t *testing.T, route string, q url.Values) fun
 // answer, in chunks, with running counts and done on the last message; StreamHistory's
 // counts equal git diff-tree against the first parent.
 func TestStreams(t *testing.T) {
+	t.Parallel()
 	w := activityFixture(t)
 	gittest.Git(t, w, "rm", "-q", "docs/guide.md")
 	gittest.Git(t, w, "commit", "-q", "-m", "drop the guide", "--author", "ana <ana@example.com>")
@@ -294,7 +295,7 @@ func TestStreamTimeLapse(t *testing.T) {
 
 	// lapse is the frames git gives: per frame "start commits authors newest" and then
 	// "status path size" by path.
-	lapse := func(p, bucket string) [][]string {
+	lapse0 := func(p, bucket string) [][]string {
 		args := []string{"log", "--no-renames", "--first-parent", "--reverse", "--format=%H %P %at", head}
 		if p != "" {
 			args = append(args, "--", p)
@@ -363,6 +364,17 @@ func TestStreamTimeLapse(t *testing.T) {
 			t.Fatalf("%q %s: %d frames from git log, %d buckets from gitActivity", p, bucket, len(out), len(acts))
 		}
 		return out
+	}
+
+	// git's frames depend on the path and the bucket alone, not on the part sizes the
+	// loops below vary, and the subtests read the same history: each is read once.
+	lapseMemo := map[[2]string][][]string{}
+	lapse := func(p, bucket string) [][]string {
+		k := [2]string{p, bucket}
+		if _, ok := lapseMemo[k]; !ok {
+			lapseMemo[k] = lapse0(p, bucket)
+		}
+		return lapseMemo[k]
 	}
 
 	// stream reads a time-lapse stream as lapse writes git's, checking the parts.

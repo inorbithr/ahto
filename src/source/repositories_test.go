@@ -23,6 +23,7 @@ import (
 // The Repositories board: a query on the name, the orders, the pages, the state counts and
 // the stats of each row, with public mode hiding emails in names.
 func TestListRepositoriesBoard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
@@ -137,6 +138,7 @@ func TestListRepositoriesBoard(t *testing.T) {
 // removed repository leaves both, and a call that names it is refused as NotFound. The
 // head's subject has its emails masked.
 func TestRepoSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
@@ -234,6 +236,7 @@ func TestRepoSummary(t *testing.T) {
 // once each however many emails case or name they used, masked, and only the people of
 // the repository a call names.
 func TestSharedAuthors(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	root := t.TempDir()
 	repo := func(name string) string {
@@ -303,6 +306,7 @@ func TestSharedAuthors(t *testing.T) {
 // ResolveRepo is what the gateway's scoped-role check resolves a repository with: a live
 // repository resolves by name and by id, a removed one by neither.
 func TestResolveRepoRefusesRemoved(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)

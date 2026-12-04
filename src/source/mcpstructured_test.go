@@ -23,6 +23,7 @@ import (
 // one, a server stream (base_watch, answered as a Collected) and function_call, whose rows
 // MCP rewrites; the brief list sends text only.
 func TestMCPStructuredContent(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for _, p := range []string{"a.go", "b.go", "c.go"} {
 		gittest.Commit(t, w, p, "package x\n", "add "+p)

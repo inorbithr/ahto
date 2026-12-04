@@ -28,6 +28,7 @@ import (
 // SQL (SearchFiles, SearchSymbols, SearchCommits, SearchPeople), as
 // TestCodeIndexGrepMatchesGitGrep holds the code index to git grep.
 func TestSearchIndexMatchesSQL(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	// Names and paths with upper case, non-ASCII letters and a shared word, and a second
 	// symbol of one name in two files.
@@ -105,6 +106,7 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 // lake's files and the state, not this repository's rows, so its search index stays ready (no
 // rebuild), and the cache holds one search index per repository (#482).
 func TestSearchIndexKeptAcrossOtherRepositoryWrites(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serveParsed(t, w)
 	f.srv.warming.Store(false)
@@ -228,6 +230,7 @@ func searchIndexEntries(s *Server) int {
 // TestSearchIndexStampMovesWhenSymbolsLand: symbols arrive after a head is first searched,
 // with no new snapshot, and the repository's own key must change then (#482).
 func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serve(t, w) // crawled and derived, not parsed
 	ctx := t.Context()
@@ -270,6 +273,7 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 // search_memory, the cache drops one, and the next search that needs it logs one line naming
 // the bound (#482). A rebuild of an index replaced by a new commit logs nothing.
 func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
+	t.Parallel()
 	buf := &testwait.Buffer{}
 	// No Start: Start warms the indexes from its own goroutine, which reads the logger and
 	// the cache while this test sets them (#504). refresh opens the lake without warming.
@@ -317,6 +321,7 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 // repository holding the commit, as the entry already did (repoAt); one that names neither
 // reads the one repository whose head has the path (repoOf).
 func TestGetFileRangeRepoFromCommit(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serveParsed(t, w)
 	f.srv.warming.Store(false)
@@ -503,6 +508,7 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 // a_hidden.rs sits behind a private mod x; and sorts first by path, so ranking by the parser
 // flag alone puts it first. The SQL and the in-memory index must both put z_api.rs first.
 func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
+	t.Parallel()
 	if !duckdb.ArrowBuilt {
 		t.Skip("run with -tags=duckdb_arrow")
 	}
@@ -547,6 +553,7 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 // first exported condition on the head derives nothing, as the lazy path would on a repository
 // that was not warmed; both answer the same condition.
 func TestWarmRustFillsTheHeadTree(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
@@ -610,6 +617,7 @@ func TestWarmRustFillsTheHeadTree(t *testing.T) {
 }
 
 func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
+	t.Parallel()
 	if !duckdb.ArrowBuilt {
 		t.Skip("run with -tags=duckdb_arrow")
 	}
