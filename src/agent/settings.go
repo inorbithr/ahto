@@ -616,13 +616,11 @@ func (d *Dispatch) validate() []error {
 func peerURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	switch {
-	case err != nil || u.Host == "" || u.Opaque != "":
+	case err != nil || u.Hostname() == "" || u.Opaque != "":
 		return nil, fmt.Errorf("%q is not a URL", raw)
 	case u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
 		return nil, fmt.Errorf("%q: give the scheme, host and port only", raw)
-	case u.Scheme == "https":
-		return u, nil
-	case u.Scheme == "http" && loopback.Host(u.Hostname()):
+	case loopback.HTTPSOrLocal(u):
 		return u, nil
 	case u.Scheme == "http":
 		return nil, fmt.Errorf("%q: plain http is for a loopback host only; use https", raw)
