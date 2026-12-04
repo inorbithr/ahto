@@ -481,15 +481,10 @@ issue, `Refs #831`.
 
 ## Audit of #702 and #831 on main (2026-12-05)
 
-Asked: start the workers for #702 (no-cgo light build) and #831 (light archives and image) now that
-the light stack is on main.
+Found (main 7bb7b9d1): both issues are met in code. The facts are in
+`atlas/prd/0011-devops-helpers-docker-background-and-ahto-light.md` (item 7 row, the #831 log
+entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
 
-Found (main 7bb7b9d1): the code is all there. `src/light` (#833, 64a21917; folds in #851, b88ec719),
-`entrypoint/main_light.go`, the `build:light` mise task in `ci` (#862, f74cc9bb; `ci/checks.json`
-line 38), and `AHTO_LIGHT=1 scripts/build.sh` for the archives and `SHA256SUMS-light`. The
-query-service image exists as `deploy/docker/Dockerfile.query-service` (#772). What is left is only
-work outside this repo's code: the release job uploading the light archives and publishing the image
-(`.github/`, #861), and typed Flight actions for the other commands (#830).
-
-Decided: no new code, no parallel build path. #702 closed as done (its remaining items are #830 and
-#861). #831 closed as a duplicate of #861.
+Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
+as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
+closed.
