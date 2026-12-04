@@ -258,6 +258,15 @@ next one is refused with `RESOURCE_EXHAUSTED`. The service reads the lake and ne
 writes it, so it can run beside a crawl or a gateway on the same lake; a new manifest is
 picked up within a second, as the gateway does.
 
+A generic Flight SQL tool can browse the lake. The service answers `GetCatalogs` (one catalog,
+`ahto`), `GetDbSchemas` (one schema, `main`), `GetTableTypes` (`TABLE`) and `GetTables`: a
+table for each table of the lake and each derived table of the engine, the list
+`source_get_schema` shows. `GetTables` takes the catalog, schema and table name patterns (SQL
+`LIKE`, `%` and `_`) and the table types, and with `include_schema` gives the Arrow schema
+of each table. These calls hold no statement and no query slot, except `include_schema`,
+which plans `SELECT *` of each table and takes one slot while it does. `SqlInfo` reports the server name, version and read-only flag; the key calls and the
+XDBC type list answer an empty set, as the lake declares no keys.
+
 | Option | What it does |
 |---|---|
 | `--listen` (`AHTO_QUERY_SERVICE_LISTEN`) | address to bind, `127.0.0.1:8815` by default |

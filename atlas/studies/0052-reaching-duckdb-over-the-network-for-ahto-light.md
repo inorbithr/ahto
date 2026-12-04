@@ -197,6 +197,40 @@ Not done in step one: the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
+## Browsing the lake: the metadata calls (2026-12-04, #775)
+
+Question: a generic Flight SQL tool (a JDBC or ADBC client, a BI tool) lists catalogs,
+schemas and tables before it runs a statement. Step one answered `Unimplemented` to all of
+them, so such a tool could connect and not browse.
+
+Found: arrow-go's `flightsql.BaseServer` has an `Unimplemented` default for each metadata
+call and a reference schema for each answer (`schema_ref`, v18.9.0). The lake already
+has one list of tables: `lake.Tables` plus `query.Engine.Derived()`, which
+`source.Server.GetSchema` shows to the workbench. DuckDB's own catalog is not the list, as
+the shadow views it holds are the lake tables and a client must see only what `SELECT` may
+read.
+
+Decided: `src/queryservice/metadata.go` overrides `GetCatalogs`, `GetDbSchemas`,
+`GetTableTypes` and `GetTables` and builds each answer from that one list, with one catalog
+(`ahto`), one schema (`main`) and one table type (`TABLE`). The calls are stateless: the
+ticket of the answer is the command, and `DoGet` builds the rows again, so nothing waits
+in the pending map and no slot is held. The one exception is `include_schema`, which plans
+`SELECT * FROM <table>` through `Engine.SelectArrow`, reads the Arrow schema of the plan
+and takes one query slot, so it is bound like a statement. Filter patterns follow SQL
+`LIKE`.
+
+Added in the same PR (#837): `SqlInfo` already named the server and its read-only flag;
+it now also reports the server version (the CLI's version, passed in `Options.Version`). The
+primary, exported, imported and cross-reference key calls answer an empty set with their
+`schema_ref` schema, through the same `metaInfo` and `oneBatch`, because the lake declares
+no keys. XDBC type info answers an empty list with its schema, a valid answer that makes a
+tool use Arrow's own types; a real list needs a mapping from DuckDB types and is a
+follow-up.
+
+Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
+a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
+and `include_schema` for every table.
+
 ## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
 
 Asked: the gate review of #770 left four non-blocking items.

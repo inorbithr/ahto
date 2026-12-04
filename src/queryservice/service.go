@@ -7,6 +7,7 @@
 package queryservice
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -71,6 +72,8 @@ type Options struct {
 	// query.SelectArgs, the gateway's).
 	Rows    int
 	Timeout time.Duration
+	// Version is what SqlInfo reports as the server version (the CLI's version).
+	Version string
 }
 
 // Check refuses an address that is not loopback when there is no token, the rule of
@@ -146,6 +149,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		flightsql.SqlInfoFlightSqlServerName:     "ahto query-service",
 		flightsql.SqlInfoFlightSqlServerReadOnly: true,
 		flightsql.SqlInfoFlightSqlServerSql:      false,
+		flightsql.SqlInfoFlightSqlServerVersion:  cmp.Or(opts.Version, "unknown"),
 	} {
 		if err := s.RegisterSqlInfo(id, v); err != nil {
 			return nil, err

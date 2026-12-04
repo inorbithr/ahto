@@ -10,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -135,6 +139,128 @@ func TestQueryServiceFlightSQL(t *testing.T) {
 	}
 	if err := light.Health(t.Context(), light.Options{Addr: addr}); err != nil {
 		t.Errorf("health: %v", err)
+	}
+}
+
+// A generic Flight SQL tool browses the lake: catalogs, schemas, table types and tables
+// (filtered, and with their Arrow schemas), the same tables `ahto query` can read.
+func TestQueryServiceMetadata(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	ctx := t.Context()
+
+	rows := func(info *flight.FlightInfo, err error) [][]string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rdr, err := cl.DoGet(ctx, info.Endpoint[0].Ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rdr.Release()
+		var out [][]string
+		for rdr.Next() {
+			rec := rdr.RecordBatch()
+			for i := 0; i < int(rec.NumRows()); i++ {
+				row := make([]string, 0, rec.NumCols())
+				for _, col := range rec.Columns() {
+					if col.DataType().ID() == arrow.BINARY {
+						row = append(row, "<binary>")
+						continue
+					}
+					row = append(row, col.ValueStr(i))
+				}
+				out = append(out, row)
+			}
+		}
+		if rdr.Err() != nil {
+			t.Fatal(rdr.Err())
+		}
+		return out
+	}
+	if got := rows(cl.GetCatalogs(ctx)); len(got) != 1 || got[0][0] != queryservice.CatalogName {
+		t.Errorf("catalogs = %v", got)
+	}
+	if got := rows(cl.GetDBSchemas(ctx, &flightsql.GetDBSchemasOpts{})); len(got) != 1 || got[0][1] != queryservice.SchemaName {
+		t.Errorf("schemas = %v", got)
+	}
+	if got := rows(cl.GetDBSchemas(ctx, &flightsql.GetDBSchemasOpts{Catalog: new("other")})); len(got) != 0 {
+		t.Errorf("schemas of another catalog = %v", got)
+	}
+	if got := rows(cl.GetTableTypes(ctx)); len(got) != 1 || got[0][0] != queryservice.TableType {
+		t.Errorf("table types = %v", got)
+	}
+	all := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{}))
+	names := map[string]bool{}
+	for _, r := range all {
+		names[r[2]] = true
+	}
+	for _, want := range lake.Tables {
+		if !names[want] {
+			t.Errorf("table %s is not listed", want)
+		}
+	}
+	if got := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{TableNameFilterPattern: new("commit%")})); len(got) < 1 {
+		t.Errorf("commit%% matched %v", got)
+	} else {
+		for _, r := range got {
+			if !strings.HasPrefix(r[2], "commit") {
+				t.Errorf("commit%% matched %v", r)
+			}
+		}
+	}
+	if got := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{TableTypes: []string{"VIEW"}})); len(got) != 0 {
+		t.Errorf("VIEW tables = %v", got)
+	}
+
+	// SqlInfo names the server and its version; the key calls and the XDBC types answer
+	// an empty set instead of Unimplemented.
+	si := rows(cl.GetSqlInfo(ctx, []flightsql.SqlInfo{flightsql.SqlInfoFlightSqlServerName, flightsql.SqlInfoFlightSqlServerVersion}))
+	if len(si) != 2 || !strings.Contains(si[0][1], "ahto") || si[1][1] == "" {
+		t.Errorf("sql info = %v", si)
+	}
+	ref := flightsql.TableRef{Table: "commits"}
+	for name, got := range map[string][][]string{
+		"primary keys":  rows(cl.GetPrimaryKeys(ctx, ref)),
+		"exported keys": rows(cl.GetExportedKeys(ctx, ref)),
+		"imported keys": rows(cl.GetImportedKeys(ctx, ref)),
+		"cross keys":    rows(cl.GetCrossReference(ctx, ref, flightsql.TableRef{Table: "files"})),
+		"xdbc types":    rows(cl.GetXdbcTypeInfo(ctx, nil)),
+	} {
+		if len(got) != 0 {
+			t.Errorf("%s = %v, want none", name, got)
+		}
+	}
+
+	if got := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{IncludeSchema: true})); len(got) != len(all) {
+		t.Errorf("include_schema listed %d tables, want %d", len(got), len(all))
+	}
+	// With include_schema the Arrow schema of a table lists the columns SELECT * returns.
+	info, err := cl.GetTables(ctx, &flightsql.GetTablesOpts{TableNameFilterPattern: new("commits"), IncludeSchema: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdr, err := cl.DoGet(ctx, info.Endpoint[0].Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Release()
+	if !rdr.Next() || rdr.RecordBatch().NumRows() != 1 {
+		t.Fatalf("no commits row: %v", rdr.Err())
+	}
+	raw := rdr.RecordBatch().Column(4).(*array.Binary).Value(0)
+	sch, err := flight.DeserializeSchema(raw, memory.DefaultAllocator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sch.FieldsByName("commit_oid"); !ok {
+		t.Errorf("commits schema = %v", sch)
 	}
 }
 
