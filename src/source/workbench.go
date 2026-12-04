@@ -3,12 +3,9 @@ package source
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -556,7 +553,7 @@ func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error)
 	}
 	rows, timeout, err := query.SelectArgs(int(limit), timeout)
 	if err != nil {
-		return 0, 0, grpcError(err)
+		return 0, 0, StatusOf(err)
 	}
 	return rows, timeout, nil
 }
@@ -565,7 +562,7 @@ func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error)
 func listValue(row []any) *structpb.ListValue {
 	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
 	for i, v := range row {
-		l.Values[i] = jsonValue(v)
+		l.Values[i] = jsonval.Value(v)
 	}
 	return l
 }
@@ -605,7 +602,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		}
 		return st.Err()
 	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
-		return grpcError(err)
+		return StatusOf(err)
 	case public:
 		return status.Error(codes.InvalidArgument, "the query failed")
 	}
@@ -652,59 +649,6 @@ func unixTime(ts *int64) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(time.Unix(*ts, 0))
-}
-
-// jsonValue is a value DuckDB returned as JSON: a time in RFC 3339, bytes in base64, an
-// integer beyond 2^53 or a float that is not finite as a string, a list or a struct as
-// JSON, and anything else as its text.
-func jsonValue(v any) *structpb.Value {
-	switch x := v.(type) {
-	case nil:
-		return structpb.NewNullValue()
-	case bool:
-		return structpb.NewBoolValue(x)
-	case string:
-		return structpb.NewStringValue(x)
-	case []byte:
-		return structpb.NewStringValue(base64.StdEncoding.EncodeToString(x))
-	case time.Time:
-		return structpb.NewStringValue(x.UTC().Format(time.RFC3339Nano))
-	case float32:
-		return jsonval.Float(float64(x))
-	case float64:
-		return jsonval.Float(x)
-	case *big.Int:
-		if x.IsInt64() {
-			return jsonval.Int(x.Int64())
-		}
-		return structpb.NewStringValue(x.String())
-	case []any:
-		l := &structpb.ListValue{Values: make([]*structpb.Value, len(x))}
-		for i, e := range x {
-			l.Values[i] = jsonValue(e)
-		}
-		return structpb.NewListValue(l)
-	case map[string]any:
-		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, len(x))}
-		for k, e := range x {
-			st.Fields[k] = jsonValue(e)
-		}
-		return structpb.NewStructValue(st)
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return jsonval.Int(rv.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return jsonval.Uint(rv.Uint())
-	case reflect.Map:
-		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, rv.Len())}
-		for it := rv.MapRange(); it.Next(); {
-			st.Fields[fmt.Sprint(it.Key().Interface())] = jsonValue(it.Value().Interface())
-		}
-		return structpb.NewStructValue(st)
-	}
-	return structpb.NewStringValue(fmt.Sprint(v))
 }
 
 // isStatus is whether err is a gRPC status already.

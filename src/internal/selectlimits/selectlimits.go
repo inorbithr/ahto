@@ -5,6 +5,8 @@ package selectlimits
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -15,6 +17,37 @@ const (
 	DefaultTime = 10 * time.Second
 	MaxTime     = 60 * time.Second
 )
+
+// MaxQueryBytes is the largest SQL a query route reads from a POST body.
+const MaxQueryBytes = 1 << 20
+
+// IntParam is the integer query parameter name, 0 when it is absent. Its error is a
+// message for the client.
+func IntParam(q url.Values, name string) (int, error) {
+	v := q.Get(name)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q is not a number", name, v)
+	}
+	return n, nil
+}
+
+// DurationParam is the duration query parameter name such as 5s, 0 when it is absent.
+// Its error is a message for the client.
+func DurationParam(q url.Values, name string) (time.Duration, error) {
+	v := q.Get(name)
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q is not a duration such as 5s", name, v)
+	}
+	return d, nil
+}
 
 // Check is the row limit (DefaultRows when 0, at most MaxRows) and the timeout
 // (DefaultTime when 0, at most MaxTime) of a select. Its error is a message for the client.

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -59,6 +60,31 @@ type Options struct {
 	// system roots.
 	TLS    bool
 	CAFile string
+	// SkipVerify skips the certificate check. Only the container health check of a service
+	// on this host uses it (`ahto query-service --check`); it is never set from a flag.
+	SkipVerify bool
+}
+
+// creds are the transport credentials of o: plain, or TLS with the CA (or the system roots).
+func (o Options) creds() (grpc.DialOption, error) {
+	if !o.TLS {
+		return grpc.WithTransportCredentials(insecure.NewCredentials()), nil
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.SkipVerify {
+		cfg.InsecureSkipVerify = true //nolint:gosec // a health check of the service on this host
+	} else if o.CAFile != "" {
+		pem, err := os.ReadFile(o.CAFile) //nolint:gosec // the operator names it
+		if err != nil {
+			return nil, fmt.Errorf("query service: CA file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("query service: the CA file holds no certificate")
+		}
+		cfg.RootCAs = pool
+	}
+	return grpc.WithTransportCredentials(credentials.NewTLS(cfg)), nil
 }
 
 // Client is a Flight SQL client of the query service. It is a Selector and an
@@ -79,21 +105,9 @@ func Dial(o Options) (*Client, error) {
 	if o.Addr == "" {
 		o.Addr = DefaultAddr
 	}
-	creds := grpc.WithTransportCredentials(insecure.NewCredentials())
-	if o.TLS {
-		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if o.CAFile != "" {
-			pem, err := os.ReadFile(o.CAFile) //nolint:gosec // the operator names it
-			if err != nil {
-				return nil, fmt.Errorf("query service: CA file: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, errors.New("query service: the CA file holds no certificate")
-			}
-			cfg.RootCAs = pool
-		}
-		creds = grpc.WithTransportCredentials(credentials.NewTLS(cfg))
+	creds, err := o.creds()
+	if err != nil {
+		return nil, err
 	}
 	fc, err := flightsql.NewClient(o.Addr, nil, nil, creds)
 	if err != nil {
@@ -184,13 +198,18 @@ func Select(ctx context.Context, s Selector, sql string, rows int) (res Result, 
 	return res, truncated, err
 }
 
-// Cell is value i of col as a JSON value: nil, a bool, an int64, a float64 or a string.
+// Cell is value i of col as a Go value of the full build's rows: nil, a bool, an int64, a
+// float64, a string, a time.Time or bytes.
 // Types that have no JSON form (dates, decimals, lists, structs) are their text.
 func Cell(col arrow.Array, i int) any {
-	if col.IsNull(i) {
+	if _, ok := col.(*array.Null); ok || col.IsNull(i) {
 		return nil
 	}
 	switch a := col.(type) {
+	case *array.Timestamp:
+		return a.Value(i).ToTime(a.DataType().(*arrow.TimestampType).Unit).UTC()
+	case *array.Binary:
+		return slices.Clone(a.Value(i))
 	case *array.Boolean:
 		return a.Value(i)
 	case *array.Int8:

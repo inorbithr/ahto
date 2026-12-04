@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +16,7 @@ import (
 	pb "github.com/inorbithr/ahto/sdk/go"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -30,9 +29,8 @@ const Name = "source"
 var Rpcs = []string{"source.RunQuery", "source.StreamQuery"}
 
 const (
-	arrowPath     = "/arrow/v1/"
-	queryRoute    = "query"
-	maxQueryBytes = 1 << 20
+	arrowPath  = "/arrow/v1/"
+	queryRoute = "query"
 )
 
 // Service is SourceService with RunQuery and StreamQuery over a Selector. Every other rpc
@@ -90,11 +88,7 @@ func fail(ctx context.Context, err error) error {
 func listValue(row []any) *structpb.ListValue {
 	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
 	for i, v := range row {
-		sv, err := structpb.NewValue(v)
-		if err != nil {
-			sv = structpb.NewStringValue(strings.TrimSpace(err.Error()))
-		}
-		l.Values[i] = sv
+		l.Values[i] = jsonval.Value(v)
 	}
 	return l
 }
@@ -175,28 +169,26 @@ func serveArrow(a ArrowSelector, w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sql := q.Get("sql")
 	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryBytes+1))
+		body, err := io.ReadAll(io.LimitReader(r.Body, selectlimits.MaxQueryBytes+1))
 		if err != nil {
 			protocol.FromError(status.Error(codes.InvalidArgument, "reading the body failed")).Write(w)
 			return
 		}
-		if len(body) > maxQueryBytes {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", maxQueryBytes)).Write(w)
+		if len(body) > selectlimits.MaxQueryBytes {
+			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", selectlimits.MaxQueryBytes)).Write(w)
 			return
 		}
 		sql = string(body)
 	}
-	limit, err := intParam(q, "limit")
+	limit, err := selectlimits.IntParam(q, "limit")
 	if err != nil {
-		protocol.FromError(err).Write(w)
+		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
 		return
 	}
-	var timeout time.Duration
-	if t := q.Get("timeout"); t != "" {
-		if timeout, err = time.ParseDuration(t); err != nil {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "timeout %q is not a duration such as 5s", t)).Write(w)
-			return
-		}
+	timeout, err := selectlimits.DurationParam(q, "timeout")
+	if err != nil {
+		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
+		return
 	}
 	rows, timeout, err := selectlimits.Check(limit, timeout)
 	if err != nil {
@@ -217,17 +209,4 @@ func serveArrow(a ArrowSelector, w http.ResponseWriter, r *http.Request) {
 	ew := protocol.Encode(w, protocol.Encoding(r))
 	defer func() { _ = ew.Close() }()
 	_, _ = arrow.WriteIPC(ew, rr) // the status is sent; a cut stream is the client's to see
-}
-
-// intParam is the integer query parameter name, 0 when absent.
-func intParam(q url.Values, name string) (int, error) {
-	v := q.Get(name)
-	if v == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, status.Errorf(codes.InvalidArgument, "%s %q is not a number", name, v)
-	}
-	return n, nil
 }

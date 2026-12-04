@@ -125,7 +125,7 @@ func (s *Server) runBuiltin(b function.Builtin, q runQuery) function.Builtin {
 			err = status.Error(codes.PermissionDenied, "not a network admin")
 		}
 		if err != nil {
-			return nil, grpcError(query.Refusal(err))
+			return nil, StatusOf(query.Refusal(err))
 		}
 		owner := person
 		if admin {

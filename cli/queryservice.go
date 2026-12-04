@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
 
@@ -12,6 +11,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/light"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/queryservice"
 )
 
@@ -28,7 +28,7 @@ func QueryServiceCommand() *ucli.Command {
 		Category: "Start here",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Value: queryservice.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "QUERY_SERVICE_LISTEN"), Usage: "host:port to bind; a non-loopback address needs a token"},
-			&ucli.StringFlag{Name: "token-file", Sources: ucli.EnvVars(EnvPrefix + "QUERY_SERVICE_TOKEN_FILE"), Usage: "file that holds the bearer token (the env AHTO_QUERY_SERVICE_TOKEN holds it instead)"},
+			&ucli.StringFlag{Name: "token-file", Sources: ucli.EnvVars(light.EnvTokenFile), Usage: "file that holds the bearer token (the env AHTO_QUERY_SERVICE_TOKEN holds it instead)"},
 			&ucli.StringFlag{Name: "tls-cert", Sources: ucli.EnvVars(EnvPrefix + "QUERY_SERVICE_TLS_CERT"), Usage: "PEM certificate chain; with --tls-key the listener is TLS"},
 			&ucli.StringFlag{Name: "tls-key", Sources: ucli.EnvVars(EnvPrefix + "QUERY_SERVICE_TLS_KEY"), Usage: "PEM private key of --tls-cert"},
 			&ucli.IntFlag{Name: "rows", Sources: ucli.EnvVars(EnvPrefix + "QUERY_SERVICE_ROWS"), Usage: "rows one query returns at most (0: the gateway default, 1000; the most is 100000)"},
@@ -41,7 +41,7 @@ func QueryServiceCommand() *ucli.Command {
 				return err
 			}
 			if cmd.Bool("check") {
-				return queryservice.Health(ctx, listen, tlsConf != nil)
+				return light.Health(ctx, light.Options{Addr: listen, TLS: tlsConf != nil, SkipVerify: true})
 			}
 			token, err := queryServiceToken(cmd.String("token-file"))
 			if err != nil {
@@ -59,6 +59,9 @@ func QueryServiceCommand() *ucli.Command {
 			if err != nil {
 				svc.Close()
 				return err
+			}
+			if queryservice.ClearToken(lis.Addr().String(), token, tlsConf != nil) {
+				log.Warn().Str("addr", lis.Addr().String()).Msg("query-service: the bearer token travels in clear text: the listener is not loopback and TLS is off; set --tls-cert and --tls-key, or put a TLS proxy in front")
 			}
 			scheme := "grpc"
 			if tlsConf != nil {
@@ -78,11 +81,12 @@ func QueryServiceCommand() *ucli.Command {
 func queryServiceToken(file string) (string, error) { return light.Token(file) }
 
 func queryServiceTLS(certFile, keyFile string) (*tls.Config, error) {
-	if certFile == "" && keyFile == "" {
-		return nil, nil
+	t := protocol.TLS{CertFile: certFile, KeyFile: keyFile}
+	if err := t.Validate(); err != nil {
+		return nil, fmt.Errorf("query-service: --tls-cert and --tls-key: %w", err)
 	}
-	if certFile == "" || keyFile == "" {
-		return nil, errors.New("query-service: --tls-cert and --tls-key go together")
+	if !t.On() {
+		return nil, nil
 	}
 	c, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {

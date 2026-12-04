@@ -47,13 +47,16 @@ func TestSecurityRoutes(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w0, false)
 	var lakeSrc *Server
-	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
-		lakeSrc = src
+	withSecurity := func(src *Server) ([]protocol.Local, []protocol.Surface) {
 		local, err := src.Security().Local()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return []protocol.Local{local}, nil
+	}
+	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		lakeSrc = src
+		return withSecurity(src)
 	})
 
 	// Before a sync: no sources, an empty search with every severity key.
@@ -201,25 +204,32 @@ func TestSecurityRoutes(t *testing.T) {
 	}
 	// Synced and no match is grade A (the commit before go.mod has no dependency); a sync
 	// older than lake.security.feed_max_age is stale: no finding is unknown, findings grade.
-	posture := func(commit string) *securityv1.GetPostureResponse {
+	// A server reads its settings while it polls, so the feed age is never changed on a
+	// running one: each age is its own server over the same lake.
+	withAge := func(age time.Duration) *fixtureServer {
+		s := s
+		s.Security.FeedMaxAge = age
+		return serveWith(t, w0, s, withSecurity)
+	}
+	posture := func(f *fixtureServer, commit string) *securityv1.GetPostureResponse {
 		var r securityv1.GetPostureResponse
 		f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}, "commit": {commit}}, &r)
 		return &r
 	}
-	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+	if pc := posture(f, clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
 		t.Fatalf("synced, no match = %v", pc)
 	}
-	lakeSrc.settings.Security.FeedMaxAge = time.Nanosecond
-	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
+	stale := withAge(time.Nanosecond)
+	if pc := posture(stale, clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
 		pc.GetFeedsSynced() == nil || !strings.Contains(pc.GetGradeReason(), "feed_max_age") ||
 		!strings.Contains(pc.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
 		t.Fatalf("stale, no match = %v", pc)
 	}
-	if ps := posture(""); ps.GetGrade() != securityv1.Grade_GRADE_F || ps.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE {
+	if ps := posture(stale, ""); ps.GetGrade() != securityv1.Grade_GRADE_F || ps.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE {
 		t.Fatalf("stale with a finding = %v", ps)
 	}
-	lakeSrc.settings.Security.FeedMaxAge = 0 // off
-	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+	off := withAge(0)
+	if pc := posture(off, clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
 		t.Fatalf("check off = %v", pc)
 	}
 	var dl securityv1.ListDependenciesResponse

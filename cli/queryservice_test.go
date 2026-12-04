@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/queryservice"
 )
 
@@ -132,7 +133,7 @@ func TestQueryServiceFlightSQL(t *testing.T) {
 	if _, err := cl.Execute(wrong, "SELECT 1"); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("wrong token: %v, want Unauthenticated", err)
 	}
-	if err := queryservice.Health(t.Context(), addr, false); err != nil {
+	if err := light.Health(t.Context(), light.Options{Addr: addr}); err != nil {
 		t.Errorf("health: %v", err)
 	}
 }
@@ -174,6 +175,52 @@ func TestQueryServiceRefusesOpenListen(t *testing.T) {
 	_, err = runCLI(t, "", "query-service", "--tls-cert", "x")
 	if err == nil || !strings.Contains(err.Error(), "go together") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A client that plans statements and never fetches them is stopped at one slot fewer than
+// the service has, so another client still plans and fetches (#809). A peer is a host, so
+// the second client dials from another loopback address (every 127.x.x.x is this host on
+// Linux; the test skips where it is not).
+func TestQueryServiceParkedStatementsLeaveASlot(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	dial := func(from string) *flightsql.Client {
+		d := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+		cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithContextDialer(func(ctx context.Context, a string) (net.Conn, error) { return d.DialContext(ctx, "tcp", a) }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cl.Close() })
+		return cl
+	}
+	const q = "SELECT count(*) AS n FROM commits"
+	lazy, other := dial("127.0.0.1"), dial("127.0.0.2")
+	if _, err := flightRows(t.Context(), other, q); err != nil {
+		t.Skipf("no second loopback address here: %v", err)
+	}
+	var planned int
+	for i := 0; i < 10; i++ {
+		if _, err := lazy.Execute(t.Context(), q); err != nil {
+			if status.Code(err) != codes.ResourceExhausted {
+				t.Fatalf("plan %d: %v", i, err)
+			}
+			break
+		}
+		planned++
+	}
+	if planned != 3 { // the default 4 slots, less one
+		t.Fatalf("one client parked %d statements, want 3", planned)
+	}
+	rows, err := flightRows(t.Context(), other, q)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("another client: %v %v", rows, err)
+	}
+	// The client that parked three is still held at three.
+	info, err := lazy.Execute(t.Context(), q)
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("a fourth plan: %v %v", info, err)
 	}
 }
 

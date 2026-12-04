@@ -197,6 +197,33 @@ Not done in step one: the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
+## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
+
+Asked: the gate review of #770 left four non-blocking items.
+
+- Parked statements (#809). Found by test, 2026-12-04: releasing the query slot once the
+  answer is parked does not help. A parked reader holds one connection of the engine's pool
+  (10 by default, `adapters.Pool`), so ten planned and never fetched statements made the
+  eleventh call wait on the pool, with all slots free. Decided: keep the slot with the
+  statement and cap what one peer may leave parked at one slot fewer than the service has
+  (`parkCap`, 3 of 4 by default), counted per host. Another host always has a slot; the
+  64 and one minute bounds stay. A client behind one NAT shares its cap, which is the
+  price of a cap without sign-in identities. Not chosen: plan with a schema-only query and
+  run at DoGet, which holds nothing but runs the planner twice; it is the way to go if a
+  peer cap proves too coarse.
+- Token in clear text (#810): `ahto query-service` logs a warning at startup when a token
+  is set, the listener is not loopback and TLS is off (`queryservice.ClearToken`).
+- Error text (#811): `source.PublicStatusOf` is `source.StatusOf` with a fixed message for
+  an Internal status, so a lake path in an engine error never reaches a Flight SQL client;
+  the service logs the cause. The gateway keeps `StatusOf` and its text.
+- Folds (#812): `grpcError` is now `source.StatusOf` and the one-line wrapper is gone;
+  `lake.OpenChanged` is the one manifest poll (lake ids and sequences) behind
+  `source.Server.open` and `queryservice.Service.refresh`; `protocol.TLS.Validate` is the
+  "cert and key go together" rule of `protocol.tls` and of `--tls-cert`/`--tls-key`.
+  Found: `ahto serve` has no token flag and no TLS flag parsing of its own (its TLS is
+  `protocol.tls` in settings, its guard the write token), so the token parsing stays in
+  `cli/queryservice.go`; only the TLS rule was shared.
+
 ## Result of step two (2026-12-04, #702)
 
 The light build is option C's client. Design choices and what they cost:
@@ -279,6 +306,41 @@ the script. The chart needed no fix: the pod's read-only data mount, the token S
 exec health check and the selector labels (the gateway Service never reaches the query pods)
 all worked as written. Not covered: TLS (`tlsSecretName`), a second node (the claim is
 ReadWriteOnce), and a Service of another type.
+
+## Folds and checks after the review of #833 (2026-12-04, #845)
+
+Asked: the review of #833 found duplicates and gaps in the light build, none blocking.
+Found (searched 2026-12-04 on origin/main 64a21917): `intParam` and the 1 MiB query body
+limit were in `src/light/service.go` and `src/source/arrow.go`, and the `timeout=` parse
+was in both too; the light text table printed NULL as `-` and printed times and bytes as
+the driver's text, where `ahto query` prints NULL, RFC 3339 times and quoted bytes
+(`cli/query.go` `cell`); the light `--limit` went unchecked to the service; the light
+client sent the token in plain text to any address; the light build had no health check;
+the env names of the client repeated literals of `cli/queryservice.go`.
+
+Decided and built:
+
+- `src/internal/selectlimits` (stdlib only) holds `IntParam`, `DurationParam` and
+  `MaxQueryBytes`; both Arrow routes use them. The graph of `./src/source` is unchanged.
+- One cell formatter, `records.Cell` (stdlib only, so both builds share it). The light
+  `Cell` now gives times as `time.Time` (UTC) and bytes as `[]byte`, and the null type as
+  nil, so the text is the same in both builds and JSON times match too.
+- `ahto query --limit` of the light build goes through `selectlimits.Check` before any
+  call.
+- `light.WarnPlainToken` writes a stderr warning when a token goes without TLS to a
+  non-loopback address (`loopback.Addr`).
+- `Health` moved from `src/queryservice` to `src/light` (it needs only gRPC), so
+  `ahto health` of the light build and `ahto query-service --check` of the full build are
+  one function. It checks TLS and the CA like a query; only the container check of a
+  service on this host (`--check`) skips verification (`Options.SkipVerify`, no flag sets
+  it), so a man in the middle cannot answer `ahto health --tls` for a remote service.
+- Review fix (HOLD at 9b2aea03): the light `listValue` used `structpb.NewValue`, which
+  rejects `time.Time` and sends bytes as base64 text only by accident. `jsonValue` moved
+  from `src/source/workbench.go` to `jsonval.Value` (already in the graph of
+  `./src/source`), and both builds use it: time in RFC 3339 UTC, bytes in base64, NULL as
+  null. Folds `jsonValue` vs `listValue` of #856.
+- The client env names are pinned by a test against `EnvPrefix`; `--token-file` of the
+  full build now reads the constant of `light`.
 
 ## Sources
 

@@ -82,12 +82,12 @@ func (s *Server) timeLapseArrow(ctx context.Context, req *sourcev1.StreamTimeLap
 	window := func(fr query.Frames, batch int) error {
 		n, err := lc.r.TimeLapseQuery(ctx, lc.commit, req.GetPath(), req.GetBucket(), lc.rg, fr)
 		if err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		defer n.Release()
 		rd, err := lc.r.Arrow(ctx, n)
 		if err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		defer rd.Release()
 		for rd.Next() {
@@ -99,7 +99,7 @@ func (s *Server) timeLapseArrow(ctx context.Context, req *sourcev1.StreamTimeLap
 			}
 		}
 		if err := rd.Err(); err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		return e.flush()
 	}

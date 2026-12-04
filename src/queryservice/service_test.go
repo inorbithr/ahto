@@ -13,6 +13,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/light"
 )
 
 func TestCheck(t *testing.T) {
@@ -53,8 +54,16 @@ func TestServeTLS(t *testing.T) {
 			t.Errorf("serve: %v", err)
 		}
 	}()
-	if err := Health(t.Context(), lis.Addr().String(), true); err != nil {
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true, SkipVerify: true}); err != nil {
 		t.Errorf("health: %v", err)
+	}
+	// Health checks the certificate like a query: the CA passes, the system roots do not.
+	caFile := ca.WriteCert(t, t.TempDir(), "ca.pem")
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true, CAFile: caFile}); err != nil {
+		t.Errorf("health with the CA: %v", err)
+	}
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true}); err == nil {
+		t.Error("health passed against a certificate the system roots do not trust")
 	}
 	cl, err := flightsql.NewClient(lis.Addr().String(), nil, nil, grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(ca.Pool(), "")))
 	if err != nil {
@@ -63,5 +72,23 @@ func TestServeTLS(t *testing.T) {
 	defer func() { _ = cl.Close() }()
 	if _, err := cl.Execute(t.Context(), "SELECT 1"); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("no token over TLS: %v", err)
+	}
+}
+
+func TestClearToken(t *testing.T) {
+	for _, c := range []struct {
+		addr, tok string
+		tls, want bool
+	}{
+		{"0.0.0.0:1", "t", false, true},
+		{"10.0.0.5:1", "t", false, true},
+		{"0.0.0.0:1", "t", true, false},
+		{"127.0.0.1:1", "t", false, false},
+		{"[::1]:1", "t", false, false},
+		{"0.0.0.0:1", "", false, false},
+	} {
+		if got := ClearToken(c.addr, c.tok, c.tls); got != c.want {
+			t.Errorf("ClearToken(%q, %q, %v) = %v", c.addr, c.tok, c.tls, got)
+		}
 	}
 }

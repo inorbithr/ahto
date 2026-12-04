@@ -15,6 +15,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -61,9 +62,6 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 // queryRoute is the route of RunQuery on the Arrow surface. Its answer changes with the
 // lake and its SQL may be long, so it takes POST too and is never cached.
 const queryRoute = "query"
-
-// maxQueryBytes is the largest SQL the query route reads from a POST body.
-const maxQueryBytes = 1 << 20
 
 // arrowSurface serves the full answers of FindFiles, GetActivity, ListFileStats and
 // RunQuery as Arrow IPC streams: GET /arrow/v1/<repo>/files?commit=<id>&text=<text>,
@@ -143,13 +141,13 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := route(ctx, repoQ, q.Get("commit"), q)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer n.Release()
 	rows, err := repoQ.Arrow(ctx, n)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer rows.Release()
@@ -158,7 +156,7 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	kept := &capbuf.Buffer{Max: arrowKept}
 	if _, err := arrow.WriteIPC(io.MultiWriter(cw, kept), rows); err != nil {
 		if !cw.wrote {
-			protocol.FromError(grpcError(err)).Write(w)
+			protocol.FromError(StatusOf(err)).Write(w)
 			return
 		}
 		// The status and some bytes are sent: the client sees a stream cut short.
@@ -193,32 +191,30 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 	q := r.URL.Query()
 	sql := q.Get("sql")
 	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryBytes+1))
+		body, err := io.ReadAll(io.LimitReader(r.Body, selectlimits.MaxQueryBytes+1))
 		if err != nil {
 			protocol.FromError(status.Error(codes.InvalidArgument, "reading the body failed")).Write(w)
 			return
 		}
-		if len(body) > maxQueryBytes {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", maxQueryBytes)).Write(w)
+		if len(body) > selectlimits.MaxQueryBytes {
+			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", selectlimits.MaxQueryBytes)).Write(w)
 			return
 		}
 		sql = string(body)
 	}
-	limit, err := intParam(q, "limit")
+	limit, err := selectlimits.IntParam(q, "limit")
 	if err != nil {
-		protocol.FromError(err).Write(w)
+		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
 		return
 	}
-	var timeout time.Duration
-	if t := q.Get("timeout"); t != "" {
-		if timeout, err = time.ParseDuration(t); err != nil {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "timeout %q is not a duration such as 5s", t)).Write(w)
-			return
-		}
+	timeout, err := selectlimits.DurationParam(q, "timeout")
+	if err != nil {
+		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
+		return
 	}
 	rows, timeout, err := query.SelectArgs(limit, timeout)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	ctx, done, err := s.admitQuery(r.Context(), timeout)
@@ -281,17 +277,4 @@ func parseTime(v string) (time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, v)
 	return t, err == nil
-}
-
-// intParam is the integer query parameter name, 0 when it is absent.
-func intParam(q url.Values, name string) (int, error) {
-	v := q.Get(name)
-	if v == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, status.Errorf(codes.InvalidArgument, "%s %q is not a number", name, v)
-	}
-	return n, nil
 }

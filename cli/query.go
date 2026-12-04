@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -20,6 +19,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // QueryCommand returns the "query" command group (atlas/rfc/0004, Query engine).
@@ -223,7 +223,7 @@ func printResult(cmd *ucli.Command, res query.Result) error {
 	for _, row := range res.Rows {
 		at := len(t.Cells)
 		for _, v := range row {
-			t.Cells = append(t.Cells, cell(v))
+			t.Cells = append(t.Cells, records.Cell(v))
 		}
 		t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
 	}
@@ -301,33 +301,6 @@ func queryExport(ctx context.Context, cmd *ucli.Command) error {
 		_, err = fmt.Fprintf(cmd.Root().Writer, "wrote %d rows to %s\n", n, out)
 		return err
 	})
-}
-
-// cell is a value as text: NULL for nil, bytes as a quoted string, times in RFC 3339.
-func cell(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return "NULL"
-	case string:
-		return x
-	case []byte:
-		return strconv.Quote(string(x))
-	case time.Time:
-		return x.UTC().Format(time.RFC3339Nano)
-	case bool:
-		return strconv.FormatBool(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case int32:
-		return strconv.FormatInt(int64(x), 10)
-	case int:
-		return strconv.Itoa(x)
-	case uint64:
-		return strconv.FormatUint(x, 10)
-	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	}
-	return fmt.Sprint(v)
 }
 
 func queryTables(ctx context.Context, cmd *ucli.Command) error {
