@@ -70,7 +70,9 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
 # their directory. `check mtime` sets each tracked file's mtime to its last commit, as CI
 # does, so test cache keys match. A failing gate must not fail the image: what it compiled
 # is cached all the same, and --continue-on-error lets the other gates warm their caches
-# when one fails (without it a red lint stops the tests). `mise run build` warms the -trimpath build of scripts/build.sh,
+# when one fails (without it a red lint stops the tests). The failure is not hidden: it is
+# printed above and again as a WARNING line. CI=true runs check:all with mise's own jobs,
+# as the CI jobs do, instead of the local cap. `mise run build` warms the -trimpath build of scripts/build.sh,
 # which `mise run ci` runs after the gate. Then the repository goes, and the lists of the
 # image's own cache files stay for ci/cache-delta.sh.
 ARG REPO_DIR=/__w/ahto/ahto
@@ -79,7 +81,8 @@ COPY . .
 RUN go run ./entrypoint/check mtime || true; \
 	go mod download; \
 	go build ./... || true; \
-	mise run --continue-on-error check || true; \
+	CI=true mise run --continue-on-error check:all \
+		|| echo "WARNING: check:all failed (see above); the image keeps the caches it warmed" >&2; \
 	mise run build || true; \
 	rm -rf /__w /root/.cache /root/.local /root/go /tmp/*; \
 	mkdir -p /opt/ci; \

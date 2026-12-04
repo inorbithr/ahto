@@ -48,7 +48,10 @@ lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
-host. The key still never enters the program: ahto's key proxy sets it on the way out.
+host. The key still never enters the program: ahto's key proxy sets it on the way out. The URL
+is https, or plain http to a loopback address (a model on the same machine, such as Ollama).
+For a model that does not bill like Claude, the run's cost stays empty: the CLI's own price
+assumes Claude tokens, so ahto drops it unless the base URL is the Anthropic API.
 
 `protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
 program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
@@ -166,6 +169,26 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   the laptop stops renewing the lease and the run ends `lost`.
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
+
+To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
+the Anthropic Messages API at `/v1/messages`:
+
+```yaml
+agents:
+  claude:
+    enabled: true
+    auth: api_key
+    api_key: ollama          # any value; Ollama ignores it
+    base_url: http://127.0.0.1:11434
+    model: qwen2.5-coder:1.5b
+    models: [qwen2.5-coder:1.5b]
+```
+
+The microVM gets no network for this: the model is reached through the peer's route, which runs
+on the peer and sends the request to the loopback address. The microVM cannot open a tunnel to
+that address (the gate refuses addresses that are not public), and the run's `patch` event
+names the host the route really sent to (`127.0.0.1`), not `api.anthropic.com`. With any other
+`base_url` the gate lists that host, not `api.anthropic.com`.
 
 On the laptop, name the peer:
 
