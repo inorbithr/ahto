@@ -39,6 +39,7 @@
     {"name": "docs:public", "run": "mise run docs:public", "inputs": ["README.md", "docs", "scripts/docs-public.sh", "mise.toml"]},
     {"name": "deploy:ansible", "run": "MISE_DISABLE_TOOLS= mise run deploy:ansible", "inputs": ["deploy/ansible", "scripts/deploy-check.sh", "scripts/demo-server.sh", "mise.toml"]},
     {"name": "deploy:terraform", "run": "MISE_DISABLE_TOOLS= mise run deploy:terraform", "inputs": ["deploy/terraform", "scripts/deploy-check.sh", "mise.toml"]},
+    {"name": "helm:check", "run": "mise run helm:check", "inputs": ["deploy/helm", "scripts/deploy-check.sh", "mise.toml", "mise.lock"]},
     {"name": "apt:probe:test", "run": "mise run apt:probe:test", "inputs": ["scripts/apt-probe.sh", "scripts/apt-probe-test.sh", "mise.toml"]},
     {"name": "release:test", "run": "mise run release:test", "inputs": ["scripts/verify-sums.sh", "scripts/verify-sums-test.sh", "scripts/gate.sh", "scripts/gate-test.sh", "scripts/winget.sh", "scripts/winget-test.sh", "scripts/winget", "scripts/lib/msi.sh", "scripts/lib/sums.sh", "scripts/formula.sh", "scripts/assets.txt", ".github/workflows/release.yml", "mise.toml"]},
     {"name": "merge-markers", "run": "mise run merge-markers", "inputs": ["."], "salt": "commit"},
