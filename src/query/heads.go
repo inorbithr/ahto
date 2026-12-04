@@ -325,19 +325,14 @@ func (e *Engine) WarmHeads(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	var errs []error
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := e.headReach(ctx, []string{id}); err != nil {
-			errs = append(errs, err)
-		}
+	err := WarmEach(ctx, ids, func(id string) error { return e.headReach(ctx, []string{id}) })
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	// The inherited rows are copied into headKept by now: let the previous state's
 	// oid slices go.
 	e.headMu.Lock()
 	e.headPrev = nil
 	e.headMu.Unlock()
-	return errors.Join(errs...)
+	return err
 }
