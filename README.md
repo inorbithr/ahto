@@ -121,6 +121,9 @@ PowerShell. The package manager upgrades its own install (`brew upgrade ahto`, `
 one-line install. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
+<!-- private:start -->
+To run ahto in a container instead, see [Docker](docs/getting-started.md#docker).
+<!-- private:end -->
 
 ## What you get
 

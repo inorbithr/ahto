@@ -1,0 +1,23 @@
+# ahto as a container, for a machine that runs it (not the adapter servers of the root
+# compose.yaml, which `mise run compose:up` starts for tests).
+#
+#   docker compose -f deploy/docker/compose.yaml up --detach        # the web app at http://127.0.0.1:8080
+#   AHTO_IMAGE=ahto:dev docker compose -f deploy/docker/compose.yaml up   # a local build (mise run docker:build)
+#   docker compose -f deploy/docker/compose.yaml exec ahto ahto crawl https://github.com/golang/example
+#
+# The port is published on 127.0.0.1 only: the gateway has no sign-in (protocol.allow_remote
+# is on inside the container), so put your own authenticating proxy in front of it before
+# you publish it on another address. The lake is the volume ahto-data.
+name: ahto-server
+
+services:
+  ahto:
+    image: ${AHTO_IMAGE:-ghcr.io/inorbithr/ahto:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AHTO_PORT:-8080}:8080"
+    volumes:
+      - ahto-data:/data
+
+volumes:
+  ahto-data:
