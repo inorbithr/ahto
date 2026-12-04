@@ -243,6 +243,9 @@ const (
 	FeedState_FEED_STATE_NEVER_SYNCED FeedState = 1
 	// At least one feed has synced; no finding means no match in the feeds.
 	FeedState_FEED_STATE_SYNCED FeedState = 2
+	// The latest sync is older than lake.security.feed_max_age (default 7 days). Like
+	// never synced, a repository with no finding is unknown, not clean; findings still grade.
+	FeedState_FEED_STATE_STALE FeedState = 3
 )
 
 // Enum value maps for FeedState.
@@ -251,11 +254,13 @@ var (
 		0: "FEED_STATE_UNSPECIFIED",
 		1: "FEED_STATE_NEVER_SYNCED",
 		2: "FEED_STATE_SYNCED",
+		3: "FEED_STATE_STALE",
 	}
 	FeedState_value = map[string]int32{
 		"FEED_STATE_UNSPECIFIED":  0,
 		"FEED_STATE_NEVER_SYNCED": 1,
 		"FEED_STATE_SYNCED":       2,
+		"FEED_STATE_STALE":        3,
 	}
 )
 
@@ -4222,11 +4227,12 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\aGRADE_C\x10\x03\x12\v\n" +
 	"\aGRADE_D\x10\x04\x12\v\n" +
 	"\aGRADE_E\x10\x05\x12\v\n" +
-	"\aGRADE_F\x10\x06*[\n" +
+	"\aGRADE_F\x10\x06*q\n" +
 	"\tFeedState\x12\x1a\n" +
 	"\x16FEED_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FEED_STATE_NEVER_SYNCED\x10\x01\x12\x15\n" +
-	"\x11FEED_STATE_SYNCED\x10\x02*}\n" +
+	"\x11FEED_STATE_SYNCED\x10\x02\x12\x14\n" +
+	"\x10FEED_STATE_STALE\x10\x03*}\n" +
 	"\fFindingOrder\x12\x1d\n" +
 	"\x19FINDING_ORDER_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FINDING_ORDER_EPSS\x10\x01\x12\x1b\n" +
