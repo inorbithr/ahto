@@ -23,8 +23,16 @@ const MaxRequest = 4 << 20
 // maxSessions bounds the turn counters the tap keeps; past it they start again.
 const maxSessions = 4096
 
+// DefaultListen is where `ahto serve` opens the tap: beside the OTLP receiver
+// (debug.DefaultListen), on loopback only.
+const DefaultListen = "127.0.0.1:4319"
+
+// Local is the route prefix of a model on this machine: /tap/local/<name>/...
+const Local = "local"
+
 // Route is one upstream the tap forwards to: requests to /tap/<Name>/<path> go to
-// Upstream with <path> joined on, with the agent's own credentials.
+// Upstream with <path> joined on, with the agent's own credentials. A Name is one path
+// segment, or Local, "/" and one segment for a model on this machine.
 type Route struct {
 	Name     string // a path segment: "anthropic", "openai", "codex", "xai"
 	Upstream string // https, or http on a loopback host
@@ -70,7 +78,8 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 	t.pool.New = func() any { return &exchange{done: make(chan struct{}, 1)} }
 	go t.reader(ctx)
 	for _, r := range routes {
-		if r.Name == "" || strings.ContainsAny(r.Name, "/.") || t.routes[r.Name] != nil {
+		if r.Name == "" || r.Name == Local || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
+			t.routes[r.Name] != nil {
 			t.Close()
 			return nil, fmt.Errorf("agenttap: route name %q is empty, repeated or not one path segment", r.Name)
 		}
@@ -150,7 +159,7 @@ func (t *Tap) Routes() []string { return slices.Sorted(maps.Keys(t.routes)) }
 // exchange. Any other path is 404.
 func (t *Tap) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rest, ok := strings.CutPrefix(req.URL.Path, "/tap/")
-	name, _, _ := strings.Cut(rest, "/")
+	name := rest[:routeLen(rest)]
 	p := t.routes[name]
 	if !ok || p == nil {
 		http.NotFound(w, req)
@@ -161,10 +170,7 @@ func (t *Tap) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		req.URL.Path = "/"
 	}
 	if raw := strings.TrimPrefix(req.URL.RawPath, "/tap/"); req.URL.RawPath != "" {
-		req.URL.RawPath = ""
-		if i := strings.IndexByte(raw, '/'); i >= 0 {
-			req.URL.RawPath = raw[i:]
-		}
+		req.URL.RawPath = raw[routeLen(raw):]
 	}
 
 	x := t.pool.Get().(*exchange)
@@ -458,6 +464,28 @@ func (t *Tap) nextTurn(session []byte) uint64 {
 	*n = 1
 	t.turns[string(session)] = n
 	return 1
+}
+
+// routeLen is the length of the route name that starts path (after "/tap/"): its first
+// segment, or its first two when the first is Local. A name with an empty segment is
+// cut short, so it matches no route.
+func routeLen(path string) int {
+	n := strings.IndexByte(path, '/')
+	if n < 0 {
+		return len(path)
+	}
+	if n == 0 || path[:n] != Local {
+		return n
+	}
+	rest := path[n+1:]
+	m := strings.IndexByte(rest, '/')
+	if m < 0 {
+		m = len(rest)
+	}
+	if m == 0 {
+		return n
+	}
+	return n + 1 + m
 }
 
 // formatOf is the wire format a provider path speaks, or 0.

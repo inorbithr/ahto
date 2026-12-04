@@ -363,6 +363,10 @@ func TestNewTapRefuses(t *testing.T) {
 	for _, rs := range [][]Route{
 		{{"", "https://x"}},
 		{{"a/b", "https://x"}},
+		{{"local", "https://x"}},
+		{{"local/", "https://x"}},
+		{{"local/a/b", "https://x"}},
+		{{"local/..", "https://x"}},
 		{{"..", "https://x"}},
 		{{"a", "https://x"}, {"a", "https://x"}},
 		{{"a", "http://x"}},
@@ -370,6 +374,41 @@ func TestNewTapRefuses(t *testing.T) {
 		if tap, err := NewTap(t.Context(), NewRing(8), rs, Options{}); err == nil {
 			tap.Close()
 			t.Errorf("%v: accepted", rs)
+		}
+	}
+}
+
+// TestTapLocalRoute: a model on this machine is reached at /tap/local/<name>/..., the
+// two segments taken as its route; /tap/local alone, or another name, is not found.
+func TestTapLocalRoute(t *testing.T) {
+	up := fakeProvider(t)
+	defer up.Close()
+	tap, err := NewTap(t.Context(), NewRing(16), []Route{{"local/ollama", up.URL}}, Options{Transport: up.Client().Transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(tap)
+	defer func() { srv.Close(); tap.Close() }()
+	req := `{"model":"claude-opus-4-1","messages":[{"role":"user","content":"hi"}]}`
+	key := map[string]string{"Authorization": "Bearer agent-key"}
+	if code, _ := call(t, srv, "/tap/local/ollama/json/v1/messages", req, key); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if ps := packets(t, tap, 2); string(ps[0].Provider) != "local/ollama" {
+		t.Errorf("provider %q, want local/ollama", ps[0].Provider)
+	}
+	for _, path := range []string{"/tap/local", "/tap/local/", "/tap/local//ollama/v1/messages", "/tap/local/other/v1/messages", "/tap/ollama/v1/messages"} {
+		if code, _ := call(t, srv, path, req, key); code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, code)
+		}
+	}
+}
+
+func TestRouteLen(t *testing.T) {
+	for in, want := range map[string]int{"": 0, "anthropic": 9, "anthropic/v1": 9, "/x": 0, "local": 5, "local/": 5,
+		"local/a": 7, "local/a/v1": 7, "local//a": 5, "localx/a": 6} {
+		if got := routeLen(in); got != want {
+			t.Errorf("routeLen(%q) = %d, want %d", in, got, want)
 		}
 	}
 }
