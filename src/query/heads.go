@@ -77,6 +77,9 @@ func (e *Engine) fillArgs(ctx context.Context, q string) error {
 	if every {
 		return e.headReach(ctx, nil)
 	}
+	if len(heads) == 0 {
+		return nil // nil would mean every repository
+	}
 	return e.headReach(ctx, heads)
 }
 

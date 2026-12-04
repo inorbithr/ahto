@@ -72,6 +72,14 @@ func TestHeadCommits(t *testing.T) {
 		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", res.RepoID)); n != int64(5) {
 			t.Errorf("locked %v: commits_of has %v commits, want 5", locked, n)
 		}
+		// The one-argument form and the rev form walk no repository's head: on a lake of
+		// many repositories that walk cost a second.
+		if !locked {
+			_ = count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'HEAD')", res.RepoID))
+			if len(e.headFilled) != 0 {
+				t.Errorf("commits_of without 'head' filled the head of %v", e.headFilled)
+			}
+		}
 		// The one-argument form takes a name too, with the same resolution as the head form.
 		dn, _ := count(fmt.Sprintf("SELECT display_name FROM repositories WHERE repo_id = '%s'", res.RepoID)).(string)
 		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", dn)); n != int64(5) {
