@@ -1294,3 +1294,69 @@ func TestRelevantTestsLanguages(t *testing.T) {
 		t.Errorf("relevant_tests of lib (no package.json, no runner) = %v", rows)
 	}
 }
+
+// TestRelevantTestsManifestStage: a tree with no Rust file and no JS test file never
+// builds the manifests and near_manifests stages (a fixed cost per stage); a tree with
+// one builds both, and the Go row's command is the same either way.
+func TestRelevantTestsManifestStage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	stages := func(files map[string]string) (names []string, cmd string) {
+		w := gittest.Init(t)
+		for p, txt := range files {
+			gittest.Commit(t, w, p, txt, "add "+p)
+		}
+		gittest.Git(t, w, "tag", "v1")
+		srv, id := benchServer(t, w)
+		st, release, err := srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		r, err := st.repo(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := commitArg(t.Context(), r, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &parts{}
+		defer p.free()
+		if _, _, err := relevantTests(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Add"}}, p); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": "Add"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row["path"] == "a_test.go" {
+				cmd = row["command"]
+			}
+		}
+		return p.names, cmd
+	}
+	goOnly := map[string]string{
+		"go.mod":    "module m\n\ngo 1.22\n",
+		"a.go":      "package m\n\nfunc Add(a, b int) int { return a + b }\n",
+		"a_test.go": "package m\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) { _ = Add(1, 2) }\n",
+	}
+	names, goCmd := stages(goOnly)
+	if slices.Contains(names, "near_manifests") || slices.Contains(names, "manifests") {
+		t.Errorf("Go-only tree built the manifest stages: %v", names)
+	}
+	if goCmd != "go test ./ -run '^TestAdd$'" {
+		t.Errorf("Go-only command = %q", goCmd)
+	}
+	mixed := map[string]string{"web/a.test.ts": "export function check() { return 1 }\n"}
+	for k, v := range goOnly {
+		mixed[k] = v
+	}
+	names, mixedCmd := stages(mixed)
+	if !slices.Contains(names, "near_manifests") || !slices.Contains(names, "manifests") {
+		t.Errorf("tree with a JS test did not build the manifest stages: %v", names)
+	}
+	if mixedCmd != goCmd {
+		t.Errorf("Go command differs: %q vs %q", mixedCmd, goCmd)
+	}
+}

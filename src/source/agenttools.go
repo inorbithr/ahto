@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -1146,6 +1148,62 @@ const nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cd
 // folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner.
 const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
+// noNearJoin is nearJoin for a tree with no Rust file and no JS test file: no row can be
+// a Rust or JS test, so every nm column is NULL and the manifests and near_manifests
+// stages are never built.
+const noNearJoin = `rt CROSS JOIN (SELECT NULL::VARCHAR AS cdir, NULL::VARCHAR AS pdir, NULL::VARCHAR AS runner) nm`
+
+// hasRustOrJSTests says whether the tree at c has a file that testCommand reads the
+// manifests for: a .rs file or a JS or TS test file. A Go or Python tree has none, and
+// then relevant_tests skips the two manifest stages (a fixed cost per stage).
+//
+// A commit's tree never changes, so the answer is kept per commit (bounded), and only the
+// first relevant_tests at a commit pays the probe.
+func hasRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+	manifestProbe.Lock()
+	need, ok := manifestProbe.seen[c]
+	manifestProbe.Unlock()
+	if ok {
+		return need, nil
+	}
+	need, err := probeRustOrJSTests(ctx, r, c)
+	if err != nil {
+		return false, err
+	}
+	manifestProbe.Lock()
+	if len(manifestProbe.seen) >= 1024 {
+		clear(manifestProbe.seen)
+	}
+	manifestProbe.seen[c] = need
+	manifestProbe.Unlock()
+	return need, nil
+}
+
+// manifestProbe keeps the answers of hasRustOrJSTests per commit.
+var manifestProbe = struct {
+	sync.Mutex
+	seen map[git.OID]bool
+}{seen: map[git.OID]bool{}}
+
+func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+	f, err := r.FindQuery(ctx, c, "", "")
+	if err != nil {
+		return false, err
+	}
+	defer f.Release()
+	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT EXISTS (SELECT 1 FROM (` + f.SQL + `) WHERE ends_with(path, '.rs') OR regexp_matches(path, '` + jsTestFile + `'))`, Args: f.Args})
+	if err != nil {
+		return false, err
+	}
+	defer rd.Release()
+	for rd.Next() {
+		if col, ok := rd.RecordBatch().Column(0).(*array.Boolean); ok && col.Len() > 0 {
+			return col.Value(0), nil
+		}
+	}
+	return false, rd.Err()
+}
+
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
 // in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
 // vitest or jest for JavaScript and TypeScript, NULL for the rest. The Rust and
@@ -1203,8 +1261,14 @@ WHERE `+isTestFile("path")+` GROUP BY path, test`)
   FROM f WHERE `+isTestFile("f.path")+` AND `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT `+limit(call))
-	p.sql("manifests", manifests)
-	p.sql("near_manifests", nearManifests)
+	from := noNearJoin
+	if need, err := hasRustOrJSTests(ctx, r, c); err != nil {
+		return "", nil, err
+	} else if need {
+		p.sql("manifests", manifests)
+		p.sql("near_manifests", nearManifests)
+		from = nearJoin
+	}
 	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test") + ` END AS command
-FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
+FROM ` + from + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }

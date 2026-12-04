@@ -317,3 +317,18 @@ func BenchmarkAgentTests(b *testing.B) {
 		benchGit(b, w, "ls-files", "--", "*_test.go")
 	})
 }
+
+// BenchmarkAgentTestsPolyglot is BenchmarkAgentTests on the same repository with a Rust
+// test and a JS test (a jest package in the target's directory), so relevant_tests builds
+// its manifest stages and a JS row is in the answer.
+func BenchmarkAgentTestsPolyglot(b *testing.B) {
+	w := benchRepo(b)
+	gittest.Commit(b, w, "p0/package.json", "{\"name\":\"p0\",\"jest\":{}}\n", "package")
+	gittest.Commit(b, w, "p0/x.test.ts", "export function checkX() { return 1 }\n", "js test")
+	gittest.Commit(b, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(b, w, "tests/api.rs", "#[test]\nfn it_adds() {}\n", "rust test")
+	gittest.Git(b, w, "tag", "v2")
+	benchArmsAt(b, w, "relevant_tests", map[string]string{"name": benchTarget}, 1, func(b *testing.B, w string) {
+		benchGit(b, w, "grep", "-n", "-w", benchTarget)
+	})
+}
