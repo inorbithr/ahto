@@ -276,3 +276,17 @@ test("streamSSE sends a POST body as JSON", async () => {
   assert.equal(seen.init?.method, "POST");
   assert.equal(seen.init?.body, '{"sql":"select 1"}');
 });
+
+test("the socket sends the write token as its first frame, and nothing without one", async () => {
+  for (const [token, want] of [["tok", [{ type: "auth", token: "tok" }]], [undefined, []]] as const) {
+    const fake = fakeSocket();
+    const sock = new StreamSocket(fake.make, 30_000, 30_000, Date.now, () => token);
+    const done = sock.call({ rpc: "base.Ping", path: "/x" }, () => {});
+    fake.open();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(fake.made[0].sent.slice(0, want.length), want);
+    assert.equal(fake.made[0].sent[want.length]?.type, "call");
+    fake.frame({ type: "end", id: String(fake.made[0].sent[want.length].id) });
+    await done;
+  }
+});

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -71,6 +72,12 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		local := loopback.Addr(r.RemoteAddr) && loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		// A WebSocket upgrade (/ws, /mqtt) has no CORS: a page on another loopback port could open it and
+		// read every answer, which HTTP does not allow. It takes an upgrade with no Origin (a program) or
+		// from the gateway's own page.
+		if local && origin != "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !OwnOrigin(origin, r.Host) {
+			local = false
+		}
 		if !g.settings.AllowRemote && !local {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return
