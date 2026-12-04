@@ -307,3 +307,11 @@ func LoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	return err == nil && loopback.Host(u.Hostname())
 }
+
+// OwnOrigin reports whether an Origin names the host and port the request was sent to. A WebSocket
+// upgrade is not bound by CORS: the browser lets a page on any loopback port open one and read it, so
+// the guard asks for the page to come from the gateway itself.
+func OwnOrigin(origin, host string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && LoopbackOrigin(origin) && u.Host == host
+}

@@ -406,7 +406,19 @@ export class StreamSocket {
   private idleMs: number;
   private downMs: number;
   private now: () => number;
-  constructor(make: () => SocketLike, idleMs = 30_000, downMs = 30_000, now: () => number = Date.now) {
+  private token: () => string | undefined;
+  /** `token` is the gateway's write token, sent as the first frame of every socket (src/protocol/ws.go, "auth"): a
+   *  browser cannot set the Ahto-Write header on an upgrade. The gateway hands its own page the token as
+   *  `window.ahtoWriteToken` (src/protocol/ui.go) when its write gate is on; the dev server adds the header itself,
+   *  so there is none and no frame. */
+  constructor(
+    make: () => SocketLike,
+    idleMs = 30_000,
+    downMs = 30_000,
+    now: () => number = Date.now,
+    token: () => string | undefined = () => (globalThis as { ahtoWriteToken?: string }).ahtoWriteToken,
+  ) {
+    this.token = token;
     this.make = make;
     this.idleMs = idleMs;
     this.downMs = downMs;
@@ -426,6 +438,8 @@ export class StreamSocket {
       let opened = false;
       ws.onopen = () => {
         opened = true;
+        const t = this.token();
+        if (t) ws.send(JSON.stringify({ type: "auth", token: t })); // before any call
         resolve(ws);
       };
       ws.onmessage = (e) => this.frame(e.data);

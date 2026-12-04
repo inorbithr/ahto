@@ -140,6 +140,11 @@ The gateway answers each call with zero or more `data` frames, then one `end` or
 `{"type":"cancel","id":"1"}` stops a call. The `id` is yours to choose. One connection holds
 up to 64 open calls, and a stream is sent in full as it comes.
 
+On a loopback gateway with sign-in off, a write needs the gateway's write token. A browser cannot set
+the `Ahto-Write` header on a WebSocket upgrade, so send the token as the first frame,
+`{"type":"auth","token":"<token>"}`; a client that can set the header on the upgrade needs no frame. A WebSocket upgrade (`/ws`, `/mqtt`) is taken with no `Origin` (a program) or the gateway's own origin; a page on another port, even on loopback, gets 403, as it cannot read an HTTP answer either.
+Without a valid token a write is refused as over HTTP; reads never need it.
+
 A write may carry `"idempotency_key":"7f6c2e"` in its call frame, so a retry has one effect
 ([idempotency keys](#idempotency-keys)).
 
