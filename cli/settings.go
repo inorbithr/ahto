@@ -263,7 +263,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
-	start = func() <-chan struct{} { src.Start(); fns.Start(ctx); return src.Warmed() }
+	start = func() <-chan struct{} {
+		src.Start()
+		fns.Start(ctx)
+		if !cmd.Bool("stdio") {
+			logFeedNotice(ctx, src.Security())
+		}
+		return src.Warmed()
+	}
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
@@ -756,6 +763,15 @@ func webApp(cmd *ucli.Command) fs.FS {
 		return nil
 	}
 	return ui
+}
+
+// logFeedNotice logs the one startup line that says no advisory feed has synced (or the
+// sync is stale) and names `ahto security sync`. serve does not sync on its own: that is a
+// network call at startup.
+func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Context) string }) {
+	if msg := sec.FeedNotice(ctx); msg != "" {
+		log.Warn().Msg(msg)
+	}
 }
 
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
