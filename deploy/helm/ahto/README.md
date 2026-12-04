@@ -8,10 +8,31 @@ volume. The image is the one `deploy/docker/Dockerfile` builds
 
 ```sh
 helm install ahto ./deploy/helm/ahto --namespace ahto --create-namespace \
-  --set image.tag=v0.1.8
+  --set image.tag=0.1.8
 kubectl -n ahto port-forward svc/ahto 8080:8080   # then open http://127.0.0.1:8080
-helm test ahto -n ahto                                 # asks /readyz through the Service
+helm test ahto -n ahto                            # asks /readyz through the Service
 ```
+
+The image tag has no `v`: the release workflow pushes `ghcr.io/inorbithr/ahto:0.1.8` for the
+git tag `v0.1.8`. Every object is named `<release>-ahto`, except that a release name which
+already contains `ahto` (like `ahto`) gives just that name, so here the Service, the Deployment
+and the claim are all `ahto`. With `helm install demo ...` the Service is `svc/demo-ahto`;
+`helm status` and the install notes print the name.
+
+### Before the first published image
+
+No release has pushed the image yet, and the default tag is the chart's `appVersion`
+(`latest`), so a plain install leaves the pod in `ImagePullBackOff`. Build the image and load it
+into your cluster instead:
+
+```sh
+docker build -f deploy/docker/Dockerfile -t ahto:dev .
+k3d image import ahto:dev -c <cluster>        # or: kind load docker-image ahto:dev
+helm install ahto ./deploy/helm/ahto --namespace ahto --create-namespace \
+  --set image.repository=ahto --set image.tag=dev --set image.pullPolicy=Never
+```
+
+On a registry you push to, set `image.repository` and `image.tag` and leave the pull policy.
 
 The gateway has no sign-in. The Service is a ClusterIP and the ingress is off. Put your own
 authenticating proxy in front before any ingress host is reachable from outside.
@@ -19,7 +40,7 @@ authenticating proxy in front before any ingress host is reachable from outside.
 ## Upgrade, uninstall
 
 ```sh
-helm upgrade ahto ./deploy/helm/ahto -n ahto --reuse-values --set image.tag=v0.1.9
+helm upgrade ahto ./deploy/helm/ahto -n ahto --reuse-values --set image.tag=0.1.9
 helm uninstall ahto -n ahto
 ```
 
@@ -28,7 +49,7 @@ allows one writer per file, so two pods must never run on the same volume. For t
 reason `replicaCount` is capped at 1 in `values.schema.json`.
 
 The chart keeps the data claim on `helm uninstall` (`helm.sh/resource-policy: keep`). Delete it
-yourself when you are done: `kubectl -n ahto delete pvc ahto`.
+yourself when you are done: `kubectl -n ahto delete pvc ahto` (`<release>-ahto` for another release name).
 
 ## Values
 
@@ -45,6 +66,7 @@ top-level key fails `helm lint`.
 | `extraEnv`, `extraEnvFrom` | empty | Extra environment (`AHTO_*` overrides config). |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes` | on, `20Gi`, cluster default, none, `ReadWriteOnce` | The `/data` volume. Off means an emptyDir. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |
+| `p2p.enabled`, `p2p.port`, `p2p.service.type`, `p2p.service.annotations` | `false`, `4100`, `ClusterIP`, empty | The P2P port: TCP and UDP (QUIC) container ports and a second Service `<fullname>-p2p`. See "P2P". |
 | `ingress.enabled`, `.className`, `.hosts`, `.tls`, `.annotations` | off | Optional ingress. |
 | `resources` | 500m / 2Gi request, 8Gi limit | Tune from your crawl size. |
 | `probes.startup`, `.liveness`, `.readiness` | `/healthz`, `/healthz`, `/readyz` | Timing only; paths are in the template. |
@@ -90,3 +112,23 @@ no second pod on the same `/data`.
 - The DuckDB query service of ahto-light (PRD 0011, issue #701), which will be a second
   Deployment in this chart.
 - Probes assume the image's `/healthz` and `/readyz` (`src/protocol/http.go`).
+
+## P2P
+
+Set `p2p.enabled=true` to open the P2P port on the pod and get the `<fullname>-p2p` Service
+(TCP and UDP on `p2p.port`). The gateway Service stays as it was. For peers outside the
+cluster use `p2p.service.type=LoadBalancer` (both protocols on one LoadBalancer needs
+Kubernetes 1.26 or newer and a provider that allows it) or `NodePort`, and give the address
+peers can reach in `config.p2p.announce` (see `ci/p2p-values.yaml` and docs/p2p.md).
+
+To join a network from an invite, run `ahto p2p join` in the pod:
+
+```sh
+kubectl exec -it deploy/ahto -- ahto p2p join --invite <invite> --fingerprint <fp>
+kubectl rollout restart deploy/ahto
+```
+
+It writes `settings.yaml`, the node key and the log into the data volume (`/data`), so the
+volume must be a PVC (`persistence.enabled`). `p2p join` is refused when `config.p2p.networks`
+is set in the chart config, so leave that out and let the joined network come from the saved
+settings. A running gateway only holds the networks it started with, so restart after the join.

@@ -56,6 +56,14 @@ spec:
               containerPort: {{ .Values.debugIngest.port }}
               protocol: TCP
             {{- end }}
+            {{- if .Values.p2p.enabled }}
+            - name: p2p-tcp
+              containerPort: {{ .Values.p2p.port }}
+              protocol: TCP
+            - name: p2p-quic
+              containerPort: {{ .Values.p2p.port }}
+              protocol: UDP
+            {{- end }}
           {{- if or .Values.extraEnv .Values.debugIngest.enabled }}
           env:
             {{- with .Values.extraEnv }}

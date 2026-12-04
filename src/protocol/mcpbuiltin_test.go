@@ -52,6 +52,11 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	for _, tool := range listTools(t, bare) {
 		listed[tool.Name] = tool
 	}
+	// function_call reaches built-ins and sandboxed wasm functions, which only read: its
+	// hints say so, though a wasm Call still needs a write grant.
+	if a := listed["function_call"].Annotations; !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
+		t.Errorf("function_call hints: %+v", a)
+	}
 	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests", "hot_files"} {
 		tool := listed[name]
 		if tool == nil {

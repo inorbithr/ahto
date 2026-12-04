@@ -106,6 +106,12 @@ and `validate` pass on all three directories; `terraform plan -refresh=false` wi
 modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
 signature check; CI runs it), a real apply and destroy.
 
+### 2026-12-04: #705 log rotation and #706 --status
+Asked: cap the `serve -b` log (#705) and add `serve --status` (#706). Both change `cli/serve_background.go`, so one PR.
+Found: the log was opened append-only with no limit; `--stop` held the only pid-file lookup inline.
+Decided: at each `-b` start, a log over 10 MiB moves to `serve-<port>.log.1` (one old file, replaced each time); no new dependency, no rotation while the server runs. `--status` shares one helper with `--stop` (`liveServeRecord`), prints PID, address, uptime (the age of the pid file, written at start) and lake, and returns the same "no background server" error (exit 1) when none.
+Built: `rotateServeLog`, `serveStatus`, the `--status` flag, tests in `cli/serve_background_test.go`, docs in `docs/getting-started.md` and `docs/commands.md`.
+
 ### 2026-12-04: #697 Ansible role built
 
 What was built: `deploy/ansible/` with the role `ahto` (user, `/etc/ahto/ahto.yaml`, units and
@@ -140,6 +146,16 @@ and unit as expected. Not proven: the `apt` and `release` binary sources against
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
 
+Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
+network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
+Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
+stays ClusterIP; `p2p.enabled` opens TCP and UDP `p2p.port`; listen and announce stay in
+`config.p2p` (one place for config, no second copy in values); joining is `ahto p2p join` in the
+pod plus a restart, documented in the chart README. Built: values, schema, templates,
+`ci/p2p-values.yaml` (picked up by `mise run helm:check`). Proof: helm lint and template with
+the default values and the new values file. Not proven: a cluster, a LoadBalancer with both
+protocols, a real join from an invite in a pod.
+
 ## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
 
 **Asked.** A CI job for deploy/helm/ahto: `mise run helm:check`, then a kind install with the #698 image, wait ready, query /healthz, `helm test`, upgrade, uninstall.
@@ -159,3 +175,19 @@ script instead, and molecule is a follow-up.
 **Proof (2026-12-04).** `mise run helm:check` passes on the Mac. `helm-kind` ran once on the dev server (docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2): install, /healthz through the Service, `helm test`, upgrade (revision 2), `helm test`, uninstall, claim kept; 2 m 24 s; the cluster, image and download were gone afterwards. It found a doc error: with release name `ahto` the Service and claim are named `ahto`, not `ahto-ahto`; the chart README was fixed.
 
 **Not proven live.** The workflow itself on a GitHub runner (first run is the PR's own). The check entry in the CI image (the image must have been rebuilt since #713 added helm).
+## Helm README install commands (issue 740, 2026-12-04)
+
+Asked: the README's install block failed as written (a dogfood run on main 003127c4, chart
+0.1.0).
+
+Found: with the release named `ahto`, `ahto.fullname` in `templates/_helpers.tpl` is `ahto`
+(the release name contains the chart name), so the Service is `svc/ahto`, not `svc/ahto-ahto`,
+and the claim is `ahto`. `.github/workflows/release.yml` tags the image `${TAG#v}`, so the tag
+has no `v`. No release had pushed an image, so the default tag (`appVersion` `latest`) cannot
+pull. `helm template ahto deploy/helm/ahto` confirms every object is named `ahto`.
+
+Decided: fix the commands, explain the naming rule in one paragraph, and add the local-build
+path (`docker build`, `k3d image import` or `kind load docker-image`, `image.repository`,
+`image.tag`, `image.pullPolicy=Never`). No template change.
+
+Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.

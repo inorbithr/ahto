@@ -288,12 +288,13 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 
 	x := &extractor{src: src, lines: lineStarts(src), res: res}
 	if hasErr {
-		res.Status = lake.ParseSyntaxError
 		var first *tsn
-		var count int
+		var count, skipped int
 		var each func(n *tsn)
 		each = func(n *tsn) {
-			if n.kind == "ERROR" || n.missing {
+			if n.kind == "ERROR" && isExportTypeStar(n) {
+				skipped++
+			} else if n.kind == "ERROR" || n.missing {
 				count++
 				if first == nil {
 					first = n
@@ -304,11 +305,12 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 			}
 		}
 		each(top)
-		if count == 0 {
-			count = 1
+		// A tree whose only errors are the `export type *` form is a valid file.
+		if first != nil || skipped == 0 {
+			res.Status = lake.ParseSyntaxError
+			res.Errors = max(count, 1)
+			res.Error = "syntax error"
 		}
-		res.Errors = count
-		res.Error = "syntax error"
 		if first != nil {
 			res.Error = fmt.Sprintf("line %d: syntax error", x.line(first.start))
 			if first.missing {
@@ -931,3 +933,21 @@ var builtins = map[string]map[string]bool{
 }
 
 func init() { builtins["C++"] = builtins["C"] }
+
+// isExportTypeStar: tree-sitter-typescript v0.23.2, still the latest release on 2026-12-04,
+// has no rule for TypeScript 5.0 `export type * from "m"` and `export type * as ns from "m"`
+// (upstream issue 348). It parses them as an export_statement with an ERROR node that holds
+// only the `type` keyword, followed by `*` or a namespace_export and the from clause. That
+// ERROR is not a syntax error of the file.
+func isExportTypeStar(n *tsn) bool {
+	if n.kind != "ERROR" || len(n.kids) != 1 || n.kids[0].kind != "type" || n.parent == nil || n.parent.kind != "export_statement" {
+		return false
+	}
+	sib := n.parent.kids
+	for i, k := range sib {
+		if k == n && i+1 < len(sib) && (sib[i+1].kind == "*" || sib[i+1].kind == "namespace_export") {
+			return true
+		}
+	}
+	return false
+}
