@@ -81,17 +81,19 @@ func TestDetachedNoTargetHint(t *testing.T) {
 		// A clone of its own, crawled on its branch, then detached and crawled again: two tips.
 		w := t.TempDir()
 		gittest.Git(t, searchFixture(t), "clone", "-q", ".", w)
-		f := serveParsed(t, w)
+		s := parsedLake(t, w)
 		ctx := t.Context()
 		older := gittest.Git(t, w, "rev-parse", "HEAD~1")
 		gittest.Git(t, w, "checkout", "-q", "--detach", older)
-		crawlParsed(t, f.s, w)
+		crawlParsed(t, s, w)
 		if null {
-			nullHeadTargets(t, f.s)
+			nullHeadTargets(t, s)
 		}
-		if err := f.srv.refresh(ctx); err != nil {
-			t.Fatal(err)
-		}
+		// Serve only now: a server that was up before the rewrite may have warmed the head of
+		// the snapshot, and KeepFrom hands that cache to a manifest of the same snapshot id
+		// (#644), so the NULL head_target would never be read. The rewrite happens in place,
+		// which a real lake never does to a snapshot.
+		f := serveSettings(t, w, s)
 		st, release, err := f.srv.acquire(ctx)
 		if err != nil {
 			t.Fatal(err)

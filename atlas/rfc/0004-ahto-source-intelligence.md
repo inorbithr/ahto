@@ -4519,3 +4519,12 @@ non-detached snapshot, gets the old message. The hint reaches the CLI, MCP tools
 through the error they already show. A field on `Repository` for status was left out: it would be
 a new proto field and a per-repo query on every list call.
 Built: `TestDetachedNoTargetHint` (src/source) covers NULL (hint) and set (no error).
+Flaky test, fixed (2026-12-04, CI run 47424223204): `TestDetachedNoTargetHint` failed with a nil head
+error, about 1 run in 10 under load (reproduced with 8 test binaries in parallel; not alone, 20 runs
+with `-race` passed). Cause is in the test, not the hint: it rewrote `head_target` to NULL in place
+under a server that was already up. The server warms each repository's head in the background, and
+`Repo.KeepFrom` (#644) hands that cache to a new manifest of the same snapshot id, so a head warmed
+before the rewrite was answered from the cache and the NULL was never read. A real lake never changes
+a snapshot row in place (a crawl writes a new snapshot id). Fix: the test now builds and rewrites the
+lake first and starts the server afterwards. The assertion is unchanged. The helper
+`nullHeadTargets` repeats `nullDetachedTargets` (src/crawl); folding them is issue 848.
