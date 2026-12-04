@@ -3,16 +3,14 @@ package cli
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
-	"os"
-	"strings"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/queryservice"
 )
@@ -78,21 +76,9 @@ func QueryServiceCommand() *ucli.Command {
 	}
 }
 
-// queryServiceToken is the bearer token: the file, else AHTO_QUERY_SERVICE_TOKEN, else none.
-func queryServiceToken(file string) (string, error) {
-	if file != "" {
-		b, err := os.ReadFile(file) //nolint:gosec // the operator names it
-		if err != nil {
-			return "", fmt.Errorf("query-service: token file: %w", err)
-		}
-		t := strings.TrimSpace(string(b))
-		if t == "" {
-			return "", errors.New("query-service: the token file is empty")
-		}
-		return t, nil
-	}
-	return strings.TrimSpace(os.Getenv(EnvPrefix + "QUERY_SERVICE_TOKEN")), nil
-}
+// queryServiceToken is the bearer token: the file, else AHTO_QUERY_SERVICE_TOKEN, else none
+// (one reader for the server and the light client).
+func queryServiceToken(file string) (string, error) { return light.Token(file) }
 
 func queryServiceTLS(certFile, keyFile string) (*tls.Config, error) {
 	t := protocol.TLS{CertFile: certFile, KeyFile: keyFile}

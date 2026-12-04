@@ -18,6 +18,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -337,12 +338,12 @@ func monthsBetween(a, b time.Time) int {
 	return max(m, 0)
 }
 
-// Row limits and the default timeout of Select, for SQL a client sends.
+// Row limits and the default timeout of Select, for SQL a client sends (selectlimits).
 const (
-	DefaultSelectRows = 1000
-	MaxSelectRows     = 100000
-	DefaultSelectTime = 10 * time.Second
-	MaxSelectTime     = 60 * time.Second
+	DefaultSelectRows = selectlimits.DefaultRows
+	MaxSelectRows     = selectlimits.MaxRows
+	DefaultSelectTime = selectlimits.DefaultTime
+	MaxSelectTime     = selectlimits.MaxTime
 )
 
 // sqlInString is why client SQL may not call query, query_table or
@@ -573,16 +574,9 @@ func utf16Len(s string) int {
 // SelectArgs are the row limit (DefaultSelectRows when 0, at most MaxSelectRows) and the
 // timeout (DefaultSelectTime when 0, at most MaxSelectTime) of Select.
 func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
-	switch {
-	case rows < 0 || rows > MaxSelectRows:
-		return 0, 0, invalid("the row limit is %d; it is between 1 and %d", rows, MaxSelectRows)
-	case timeout < 0 || timeout > MaxSelectTime:
-		return 0, 0, invalid("the timeout is %s; it is at most %s", timeout, MaxSelectTime)
-	case rows == 0:
-		rows = DefaultSelectRows
-	}
-	if timeout == 0 {
-		timeout = DefaultSelectTime
+	rows, timeout, err := selectlimits.Check(rows, timeout)
+	if err != nil {
+		return 0, 0, invalid("%s", err)
 	}
 	return rows, timeout, nil
 }

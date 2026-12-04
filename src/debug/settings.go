@@ -21,6 +21,8 @@ type Settings struct {
 	// RetentionDays is how many days the store keeps spans, logs, builds and crashes,
 	// counted from when ahto received them: 7 by default, 1 to 90.
 	RetentionDays int `yaml:"retention_days"`
+	// Ingest is the optional remote write-only intake (ingest.go). Off by default.
+	Ingest Ingest `yaml:"ingest"`
 }
 
 // SetDefaults fills the default path and retention.
@@ -37,6 +39,9 @@ func (s Settings) Validate() error {
 	}
 	if s.RetentionDays < 1 || s.RetentionDays > 90 {
 		errs = append(errs, fmt.Errorf("debug.retention_days %d is not 1 to 90", s.RetentionDays))
+	}
+	if err := s.Ingest.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

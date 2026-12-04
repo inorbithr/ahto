@@ -224,6 +224,34 @@ Asked: the gate review of #770 left four non-blocking items.
   `protocol.tls` in settings, its guard the write token), so the token parsing stays in
   `cli/queryservice.go`; only the TLS rule was shared.
 
+## Result of step two (2026-12-04, #702)
+
+The light build is option C's client. Design choices and what they cost:
+
+- The engine cannot be stubbed behind a build tag: its methods return driver types, and the
+  default `cli` package imports DuckDB in many places. So the light build is a separate
+  entrypoint (`entrypoint/main_light.go`, tag `ahto_light`) over the small package
+  `src/light`, not a flag inside `cli`. The default build is unchanged.
+- The narrowest interface is one method, `SelectEach` (head once, then each row), plus
+  `SelectArrow` for the Arrow route. `*query.Engine` and the Flight SQL `light.Client`
+  both satisfy them, so the SourceService of the light build (`RunQuery`, `StreamQuery`) is
+  written once over the interface.
+- The service's wire API is read-only SELECT. That covers `query sql|file`, the MCP tool
+  `source_run_query` and the Arrow route. It does not cover the typed rpcs (blame, holders,
+  heads, the stores), which run engine code that calls many statements. Serving them from a
+  light build means either typed Flight actions on the service or the full build; both are
+  follow-ups. The gateway of the light build says so by allowing only the two rpcs.
+- The honest line on speed: each statement is now a network round trip. One
+  `source_run_query` costs the same query plus the transport; a path that runs many
+  statements (the chatty `source_*` paths) would pay the round trip per statement. That is
+  why the light build is an option for advanced users and never the default.
+
+Measured (nevio-server, 2026-12-04): no duckdb module in the binary; the static light
+binary is a fraction of the full one and starts in about 10 ms against about 150 ms for the
+full binary (sizes and the run are in the PR). Numbers of the default build against main
+(`mise run bench:mcp`) are in the PR: the default build changed only in the build tag of
+the entrypoint and in where the row limits live.
+
 ## Measured on nevio-server and in a cluster (2026-12-04, #773 and #774)
 
 Asked: record the spike's small and large round trips on nevio-server (#773), and install the

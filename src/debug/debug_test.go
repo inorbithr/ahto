@@ -338,7 +338,9 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func post(t *testing.T, url, ct string, body []byte, gz bool) (int, string) {
+// post sends body to url. header is name, value pairs set on the request; a "Host" pair sets
+// the request's Host.
+func post(t *testing.T, url, ct string, body []byte, gz bool, header ...string) (int, string) {
 	t.Helper()
 	if gz {
 		var buf bytes.Buffer
@@ -354,6 +356,13 @@ func post(t *testing.T, url, ct string, body []byte, gz bool) (int, string) {
 	req.Header.Set("Content-Type", ct)
 	if gz {
 		req.Header.Set("Content-Encoding", "gzip")
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		if header[i] == "Host" {
+			req.Host = header[i+1]
+			continue
+		}
+		req.Header.Set(header[i], header[i+1])
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
