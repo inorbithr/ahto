@@ -1655,4 +1655,57 @@ branch before the qualified search (144 runs, 2.87 USD), against the `8cfdf05e` 
 
 Not done:
 
-- `methods`: make `exported_api` with `container` the first call the model makes.
+- `methods`: make `exported_api` with `container` the first call the model makes. Dropped
+  after the rerun below.
+
+### Public rerun on main f31e78d7 (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `f31e78d7`, which adds the repository
+found from a symbol name or a folder path (#687, the section above) to the `8cfdf05e`
+rerun. `ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`. The runs
+were recorded over 4 min 3 s; model spend 2.89 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 47/48 | 6.59 (1.61) | 6.10 | 2.10 | 0.0214 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.76 (2.08) | 6.36 | 2.12 | 0.0237 | 0 |
+| ahto alone | 48 | 48/48 | 6.94 (2.30) | 6.34 | 2.25 | 0.0151 | 0 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.8, 2.0 | 7.7, 2.0 | 8.1, 2.0 |
+| definition | 5.9, 2.0 | 5.2, 2.0 | 5.8, 2.0 |
+| dir author | 6.6, 2.0 | 9.4, 2.2 | 6.9, 2.0 |
+| first added | 6.7, 2.0 | 5.9, 2.0 | 7.2, 2.2 |
+| methods | 9.9, 4.0 | 7.7, 2.3 | 6.5, 2.2 |
+| package size | 5.5, 2.0 | 5.2, 2.0 | 5.8, 2.0 |
+| recent hot | 6.7, 2.0 | 7.9, 2.5 | 7.3, 2.5 |
+| requires | 5.5, 2.0 | 4.9, 2.0 | 5.2, 2.0 |
+
+- Both ahto arms answered all 48; files and git missed `lookup-tokio-05` on one seed (it
+  answered a commit id). No call was refused in any arm.
+- ahto alone is 29% cheaper a run than files and git (0.0151 against 0.0214 USD).
+- ahto alone is 0.35 s slower in the mean and 0.24 s in the median. One task makes most of
+  the difference: `lookup-tokio-04` (the methods of `Notify`, answered right on every seed)
+  took 13.0 s, 11.4 s and 16.2 s at 4, 3 and 6 calls. The model first read the file's
+  opening lines with `source_get_file` and searched `pub fn`, and only then called
+  `exported_api` with `container` and the path, which answered. Without that task ahto
+  alone takes 6.50 s in the mean against 6.57 s for files and git.
+- Every call in these runs named its repository, so the lookup from a name or a folder
+  (#687) did not run here; it removed the refused calls of the `8cfdf05e` rerun, and none
+  came back.
+- `definition` went from 2.7 turns and 6.9 s (at `8cfdf05e`) to 2.0 turns and 5.9 s for ahto
+  alone.
+- Tool calls a run: 1.10 files and git, 1.12 files, git and ahto, 1.25 ahto alone. ahto
+  alone called `source_get_file` 14 times, `source_run_query` 13, `source_search` 12,
+  `explain_symbol` 7, `source_list_history` 6 and `source_get_file_summary` 6.
+
+Decided: the `methods` follow-up is dropped.
+
+- The core tool descriptions are at their byte budget (2341 of 2345), so a line steering
+  `methods` questions to `exported_api` would push out another tool's guidance.
+- The steering for `exported_api` with `container` is already in its description, and the
+  model reaches it on two of three seeds.
+- Counting a Rust type's methods through its trait impls would over-count (`Notify` would
+  answer 8 against 7).
+- The gain is about 0.8 s on one task out of 16.
