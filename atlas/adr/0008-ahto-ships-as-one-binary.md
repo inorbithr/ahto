@@ -690,3 +690,17 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
   built here.
 - **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
+
+### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
+
+- **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it
+  compiles every `./cli` test file.
+- **Found.** `windows.yml` triggered only on `cli/serve_background*` among the `cli/` files. #798
+  added a `./cli` test that used `syscall.Kill`, which does not build on Windows, and no PR
+  check caught it; #799 fixed it without a Windows run to prove it. The serve `--background`
+  step already runs `go test ... ./cli`, which builds the whole `./cli` test binary, so every
+  `./cli` test file is compiled there.
+- **Decided.** Widen the path filter to `cli/**`; no new step, because the existing `go test`
+  step already compiles all of `./cli` on Windows.
+- **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
+  Windows job (up to 45 minutes) on each PR that touches `cli/`.
