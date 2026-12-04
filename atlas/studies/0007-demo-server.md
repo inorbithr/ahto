@@ -1358,6 +1358,26 @@ ready pull request, then deploy.
 - **MCP tools.** A bare `tools/list` at `https://demo.ahto.dev/api/mcp` is about 8.5 KB and now
   names `explain_symbol`, `explain_change`, `impact` and `relevant_tests` beside the source tools.
 
+## Demo at b447d002: serve opens its port once the heads are loaded (2026-12-04)
+
+- **Shipped.** main b447d002 (deploy built `v0.1.5-90-gb447d002`) after main CI passed on that
+  commit. It includes #662: `ahto serve` waits for the head load before it listens
+  (`--warm-wait`, 2 min default; ADR 0060). Before the merge, a bench against main showed every
+  row within noise, the first `source_get_file` after start was about 20 ms faster on a small
+  lake, the port opened about 90 ms later there, and an MCP smoke run answered as main did with
+  writes still refused.
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 00:30:23 UTC,
+  done 00:30:44 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart, then 200 at 00:31:09 UTC: with #662 the
+  port opens only after the heads load, so Caddy has no upstream for those seconds. `tools/list`
+  at `https://demo.ahto.dev/api/mcp` names 16 tools, the core tools among them.
+- **Public safety.** The check over the demo and ahto.dev found no hit; every finding was a
+  dismissed loopback, documentation address, placeholder path or masked email.
+- **Found.** `/api/healthz` now answers only `{"status":"ok"}`, so the version is read from the
+  deploy's own `ahto version` line, not from the live endpoint. Each deploy now has a short
+  window of 502s on `/api/*`; how long it lasts on the demo's lake was not measured.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
