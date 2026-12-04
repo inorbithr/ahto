@@ -69,22 +69,62 @@ func readServeRecord(path string) (serveRecord, error) {
 	return serveRecord{PID: pid, Listen: f[1], Data: f[2]}, nil
 }
 
+// serveStartWindow is how long a server may take to start answering. Inside it a live PID is
+// trusted; after it the server must answer /healthz, or the PID is taken as recycled.
+const serveStartWindow = 10 * time.Minute
+
+// serveLive is whether the pid file at path still stands for a running ahto server. A bare
+// PID is not enough: after a crash or a reboot the number may belong to another process.
+func serveLive(ctx context.Context, path string, r serveRecord) bool {
+	if !processAlive(r.PID) {
+		return false
+	}
+	if healthy(ctx, "http://"+r.Listen) {
+		return true
+	}
+	fi, err := os.Stat(path)
+	return err == nil && time.Since(fi.ModTime()) < serveStartWindow
+}
+
+// lakeKey is a lake folder in one spelling, so a relative path, an absolute one and a
+// symlink to it compare equal.
+func lakeKey(p string) string {
+	if p == "" {
+		return ""
+	}
+	if a, err := filepath.Abs(p); err == nil {
+		p = a
+	}
+	if e, err := filepath.EvalSymlinks(p); err == nil {
+		p = e
+	}
+	return p
+}
+
 // runningServe is the live background server on port or on data, if any. A pid file whose
 // process is gone is stale and removed.
-func runningServe(dir, port, data string) (serveRecord, bool) {
+func runningServe(ctx context.Context, dir, port, data string) (serveRecord, bool) {
 	files, _ := filepath.Glob(filepath.Join(dir, "serve-*.pid"))
 	for _, f := range files {
 		r, err := readServeRecord(f)
-		if err != nil || !processAlive(r.PID) {
+		if err != nil || !serveLive(ctx, f, r) {
 			_ = os.Remove(f)
 			continue
 		}
 		_, p, _ := net.SplitHostPort(r.Listen)
-		if p == port || (data != "" && r.Data == data) {
+		if p == port || (data != "" && lakeKey(r.Data) == lakeKey(data)) {
 			return r, true
 		}
 	}
 	return serveRecord{}, false
+}
+
+// removeIfPID removes the pid file only while it still names pid, so a failed start never
+// deletes the file of a server that won the same port.
+func removeIfPID(path string, pid int) {
+	if r, err := readServeRecord(path); err == nil && r.PID == pid {
+		_ = os.Remove(path)
+	}
 }
 
 // serveAddr is the port the server would listen on, and the base URL to reach it.
@@ -131,7 +171,7 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	data := cfg.Lake.Dir
-	if r, ok := runningServe(dir, port, data); ok {
+	if r, ok := runningServe(ctx, dir, port, data); ok {
 		return fmt.Errorf("serve: a background server already runs (PID %d, %s, lake %s); stop it with `ahto serve --stop`", r.PID, r.Listen, r.Data)
 	}
 	exe, err := serveExe()
@@ -139,6 +179,10 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	logPath := serveLogPath(dir, port)
+	logFrom := int64(0) // the log is appended, so a failed start shows only its own lines
+	if fi, err := os.Stat(logPath); err == nil {
+		logFrom = fi.Size()
+	}
 	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -157,15 +201,28 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 	pid := child.Process.Pid
 	pidPath := servePidPath(dir, port)
 	rec := fmt.Sprintf("%d\n%s\n%s\n", pid, strings.TrimPrefix(base, "http://"), data)
-	if err := os.WriteFile(pidPath, []byte(rec), 0o600); err != nil {
+	// O_EXCL: of two starts racing for one port only one writes the pid file.
+	pf, err := os.OpenFile(pidPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = pf.WriteString(rec)
+		if cerr := pf.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
 		_ = child.Process.Kill()
+		<-exited
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("serve: another start is under way on port %s (see %s)", port, pidPath)
+		}
+		_ = os.Remove(pidPath)
 		return err
 	}
 	fail := func(why string) error {
 		_ = child.Process.Kill()
 		<-exited
-		_ = os.Remove(pidPath)
-		return fmt.Errorf("serve: %s; the log %s ends:\n%s", why, logPath, logTail(logPath))
+		removeIfPID(pidPath, pid)
+		return fmt.Errorf("serve: %s; the log %s ends:\n%s", why, logPath, logTail(logPath, logFrom))
 	}
 	// The port stays closed while the heads load (--warm-wait), so wait that long and more.
 	deadline := time.After(cmd.Duration("warm-wait") + 30*time.Second)
@@ -174,8 +231,8 @@ func serveBackground(ctx context.Context, cmd *ucli.Command) error {
 	for {
 		select {
 		case <-exited:
-			_ = os.Remove(pidPath)
-			return fmt.Errorf("serve: the server exited at start; the log %s ends:\n%s", logPath, logTail(logPath))
+			removeIfPID(pidPath, pid)
+			return fmt.Errorf("serve: the server exited at start; the log %s ends:\n%s", logPath, logTail(logPath, logFrom))
 		case <-deadline:
 			return fail("the server did not answer in time")
 		case <-ctx.Done():
@@ -206,11 +263,14 @@ func healthy(ctx context.Context, base string) bool {
 	return res.StatusCode == http.StatusOK
 }
 
-// logTail is the last lines the server wrote since the start.
-func logTail(path string) string {
+// logTail is the last lines of the log from byte offset from, the start of this run.
+func logTail(path string, from int64) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err.Error()
+	}
+	if from > 0 && from <= int64(len(b)) {
+		b = b[from:]
 	}
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	return strings.Join(lines[max(0, len(lines)-15):], "\n")
@@ -229,7 +289,7 @@ func serveStop(ctx context.Context, cmd *ucli.Command) error {
 	}
 	pidPath := servePidPath(dir, port)
 	r, err := readServeRecord(pidPath)
-	if err != nil || !processAlive(r.PID) {
+	if err != nil || !serveLive(ctx, pidPath, r) {
 		_ = os.Remove(pidPath)
 		return fmt.Errorf("serve: no background server on port %s", port)
 	}

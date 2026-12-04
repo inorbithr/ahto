@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/testwait"
 )
@@ -142,3 +144,32 @@ func TestWithoutBackground(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// A pid file whose PID is alive but does not answer, and is older than the start window, is
+// a recycled PID: it is not a running server, so it neither blocks a start nor gets a signal.
+func TestServeLiveRecycledPID(t *testing.T) {
+	dir := t.TempDir()
+	path := servePidPath(dir, "1")
+	rec := serveRecord{PID: os.Getpid(), Listen: "127.0.0.1:1", Data: dir}
+	body := fmt.Sprintf("%d\n%s\n%s\n", rec.PID, rec.Listen, rec.Data)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if !serveLive(ctx, path, rec) {
+		t.Fatal("a fresh pid file with a live PID should count as starting")
+	}
+	old := time.Now().Add(-2 * serveStartWindow)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if serveLive(ctx, path, rec) {
+		t.Fatal("an old pid file that does not answer should be stale")
+	}
+	if _, ok := runningServe(ctx, dir, "1", dir); ok {
+		t.Fatal("a stale pid file should not refuse a start")
+	}
+	if lakeKey(dir) != lakeKey(filepath.Join(dir, ".")) {
+		t.Fatal("lakeKey should treat equal paths as equal")
+	}
+}
