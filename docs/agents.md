@@ -27,7 +27,7 @@ others are off until you set them.
 | `codex` | on, `read_only` | the `codex` program, with your sign-in |
 | `grok` | off | an HTTP API (`base_url`, `model` `grok-4`), needs `api_key` |
 | `mistral` | off | an HTTP API (model `devstral-medium-latest`), needs `api_key` |
-| `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen2.5-coder:7b`), needs no key |
+| `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen3-coder:30b`, or `qwen3:1.7b` on a small machine), needs no key |
 | `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
@@ -108,7 +108,7 @@ with identity on.
 
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
-`agents.mcp.servers`; `claude` and `codex` use their own tools.
+`agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
 `agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
