@@ -448,44 +448,54 @@ func (b *benchRequest) reset() {
 	b.req.URL.Path, b.req.URL.RawPath = b.path, ""
 }
 
-// discard is a ResponseWriter that keeps nothing.
+// discard is a ResponseWriter that keeps nothing but when the last byte came.
 type discard struct {
 	h    http.Header
 	code int
 	n    int
+	last time.Time
 }
 
 func (d *discard) Header() http.Header { return d.h }
 func (d *discard) WriteHeader(c int)   { d.code = c }
 func (d *discard) Write(p []byte) (int, error) {
 	d.n += len(p)
+	d.last = time.Now()
 	return len(p), nil
 }
 func (d *discard) Flush() {}
 func (d *discard) reset() {
 	clear(d.h)
-	d.code, d.n = 0, 0
+	d.code, d.n, d.last = 0, 0, time.Time{}
 }
 
 // BenchmarkTap and BenchmarkPassthrough send the same streamed exchange to the same
 // upstream, through the tap and through its bare route: the difference is the tap's cost.
-// Each reports the 99th percentile of its request times.
-func BenchmarkTap(b *testing.B)         { benchExchange(b, true) }
-func BenchmarkPassthrough(b *testing.B) { benchExchange(b, false) }
+// BenchmarkTapInline is the tap with its reader stopped, so every request is read after
+// its reply. Each reports the 99th percentile of its request times, and of its tail: from
+// the reply's last byte to the handler's return, which the agent waits out before the
+// reply's end reaches it.
+func BenchmarkTap(b *testing.B)         { benchExchange(b, "tap") }
+func BenchmarkTapInline(b *testing.B)   { benchExchange(b, "inline") }
+func BenchmarkPassthrough(b *testing.B) { benchExchange(b, "passthrough") }
 
-func benchExchange(b *testing.B, tapped bool) {
+func benchExchange(b *testing.B, mode string) {
 	up := fakeProvider(b)
 	defer up.Close()
 	tap, _ := newTap(b, up, false)
 	var h http.Handler = tap
 	path := "/tap/anthropic/v1/messages"
-	if !tapped {
+	switch mode {
+	case "passthrough":
 		h, path = tap.routes["anthropic"], "/v1/messages"
+	case "inline":
+		tap.Close()
+		<-tap.gone
 	}
 	body := []byte(requestBody(20))
 	r := newBenchRequest(path, body)
 	w := &discard{h: http.Header{}}
-	ds := make([]time.Duration, 0, b.N)
+	ds, tails := make([]time.Duration, 0, b.N), make([]time.Duration, 0, b.N)
 	b.SetBytes(int64(len(body)))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -493,13 +503,16 @@ func benchExchange(b *testing.B, tapped bool) {
 		w.reset()
 		start := time.Now()
 		h.ServeHTTP(w, r.req)
-		ds = append(ds, time.Since(start))
+		end := time.Now()
+		ds, tails = append(ds, end.Sub(start)), append(tails, end.Sub(w.last))
 		if w.code != http.StatusOK {
 			b.Fatalf("status %d", w.code)
 		}
 	}
 	_, _, p99 := Percentiles(ds)
+	_, _, tail := Percentiles(tails)
 	b.ReportMetric(float64(p99.Microseconds()), "p99-µs")
+	b.ReportMetric(float64(tail.Microseconds()), "tail-p99-µs")
 }
 
 func TestBodyReaderGivesTheRest(t *testing.T) {
@@ -517,5 +530,107 @@ func TestBodyReaderGivesTheRest(t *testing.T) {
 		if err != nil || out.String() != "read and the rest" {
 			t.Errorf("WriteTo %v: got %q, %v", viaWriteTo, out.String(), err)
 		}
+	}
+}
+
+func TestTapOfferedTools(t *testing.T) {
+	up := fakeProvider(t)
+	defer up.Close()
+	tap, srv := newTap(t, up, false)
+	h := map[string]string{"X-Api-Key": "agent-key", "X-Claude-Code-Session-Id": "s-1"}
+	for _, body := range []string{requestBody(3), requestBody(3), requestBody(4)} {
+		if code, _ := call(t, srv, "/tap/anthropic/json/v1/messages", body, h); code != http.StatusOK {
+			t.Fatalf("status %d", code)
+		}
+	}
+	ps := packets(t, tap, 9)
+	first, same, changed := &ps[1], &ps[4], &ps[7]
+	for _, p := range []*Packet{first, same, changed} {
+		if p.Kind != KindModelResponse || p.Tools == nil || p.SystemBytes == 0 || p.MessageBytes == 0 {
+			t.Fatalf("reply %+v: want the offered tools and the context sizes", pview(p))
+		}
+	}
+	if n := len(first.Tools.Tools); n != 3 || string(first.Tools.Tools[0].Name) != "mcp__ahto__tool_0" ||
+		string(first.Tools.Tools[0].Server) != "ahto" || first.Tools.Tools[0].Bytes == 0 {
+		t.Errorf("first turn offered %d tools, first %q on %q", n, first.Tools.Tools[0].Name, first.Tools.Tools[0].Server)
+	}
+	if same.Tools != first.Tools {
+		t.Error("a turn offering the same tools does not share the first turn's set")
+	}
+	if changed.Tools == first.Tools || len(changed.Tools.Tools) != 4 {
+		t.Errorf("a turn offering a fourth tool got %d tools, shared %v", len(changed.Tools.Tools), changed.Tools == first.Tools)
+	}
+	if ps[0].Tools != nil {
+		t.Error("the request packet carries tools; only the reply should")
+	}
+}
+
+// TestTapReadsWithoutReader: a request the reader cannot take, because its queue is full
+// or it has stopped, is read on the reply's way out and still gives the offered tools.
+func TestTapReadsWithoutReader(t *testing.T) {
+	for name, stall := range map[string]func(*Tap){
+		"queue full": func(tap *Tap) {
+			// The reader takes a request whose done is already full and stays there until
+			// cleanup; readQueue more fill its queue, whether or not it has taken that one yet.
+			stuck := &exchange{done: make(chan struct{}, 1)}
+			stuck.done <- struct{}{}
+			tap.jobs <- stuck
+			for range readQueue {
+				tap.jobs <- &exchange{done: make(chan struct{}, 1)}
+			}
+			t.Cleanup(func() { <-stuck.done })
+		},
+		"reader stopped": func(tap *Tap) { tap.Close(); <-tap.gone },
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := fakeProvider(t)
+			defer up.Close()
+			tap, srv := newTap(t, up, false)
+			stall(tap)
+			h := map[string]string{"X-Api-Key": "agent-key", "X-Claude-Code-Session-Id": "s-1"}
+			for range 2 {
+				if code, _ := call(t, srv, "/tap/anthropic/json/v1/messages", requestBody(3), h); code != http.StatusOK {
+					t.Fatalf("status %d", code)
+				}
+			}
+			ps := packets(t, tap, 6)
+			if p := &ps[1]; p.Tools == nil || len(p.Tools.Tools) != 3 || p.SystemBytes == 0 {
+				t.Fatalf("reply %+v: want the 3 offered tools and the context sizes", pview(p))
+			}
+			if ps[4].Tools != ps[1].Tools {
+				t.Error("the second turn does not share the first turn's set")
+			}
+		})
+	}
+}
+
+func TestToolSets(t *testing.T) {
+	s := newToolSets()
+	var r Request
+	if s.get(&r) != nil {
+		t.Error("a request with no tools got a set")
+	}
+	read := func(n int) *ToolSet {
+		if !r.Read([]byte(requestBody(n))) {
+			t.Fatalf("request of %d tools not read", n)
+		}
+		return s.get(&r)
+	}
+	a := read(2)
+	if read(2) != a {
+		t.Error("the same tools gave a new set")
+	}
+	r.Tools[1].Bytes++ // same names, a changed definition
+	if b := s.get(&r); b == a || b.Tools[1].Bytes != a.Tools[1].Bytes+1 {
+		t.Error("a changed definition shared the old set")
+	}
+	for i := range maxToolSets {
+		read(i + 3)
+	}
+	if len(s.sets) > maxToolSets {
+		t.Errorf("%d sets kept, want at most %d", len(s.sets), maxToolSets)
+	}
+	if len(a.Tools) != 2 || string(a.Tools[0].Name) != "mcp__ahto__tool_0" {
+		t.Errorf("a set changed after the table started again: %+v", a.Tools)
 	}
 }

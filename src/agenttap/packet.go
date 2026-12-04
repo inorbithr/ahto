@@ -92,6 +92,12 @@ type Packet struct {
 	TTFT             time.Duration
 	Bytes            int64
 
+	// On a model response: what the turn's request spent its context on. Tools is shared
+	// with every turn that offered the same tools and never changed.
+	Tools        *ToolSet
+	SystemBytes  int64 // raw bytes of the system prompt and instructions
+	MessageBytes int64 // raw bytes of the conversation, system messages apart
+
 	Headers []Header
 	Body    []byte
 	BodyCut bool
@@ -111,13 +117,8 @@ func (p *Packet) AddHeader(name, value string) {
 	if len(p.Headers) == maxHeaders {
 		return
 	}
-	n := len(p.Headers)
-	if n < cap(p.Headers) {
-		p.Headers = p.Headers[:n+1]
-	} else {
-		p.Headers = append(p.Headers, Header{})
-	}
-	h := &p.Headers[n]
+	var h *Header
+	p.Headers, h = grow(p.Headers)
 	h.Name = appendCut(h.Name[:0], name, maxField)
 	h.Value = h.Value[:0]
 	if !probe.Secret(name) {
@@ -178,14 +179,21 @@ func (p *Packet) copyTo(dst *Packet) {
 	dst.Error = append(errb[:0], p.Error...)
 	dst.Body = append(body[:0], p.Body...)
 	for i := range p.Headers {
-		if len(hs) < cap(hs) {
-			hs = hs[:len(hs)+1]
-		} else {
-			hs = append(hs, Header{})
-		}
-		h := &hs[i]
+		var h *Header
+		hs, h = grow(hs)
 		h.Name = append(h.Name[:0], p.Headers[i].Name...)
 		h.Value = append(h.Value[:0], p.Headers[i].Value...)
 	}
 	dst.Headers = hs
+}
+
+// grow lengthens s by one and gives the new element: the old one past its length when
+// the capacity allows, so its buffers serve again and the caller resets what it needs.
+func grow[T any](s []T) ([]T, *T) {
+	if n := len(s); n < cap(s) {
+		s = s[:n+1]
+	} else {
+		s = append(s, *new(T))
+	}
+	return s, &s[len(s)-1]
 }

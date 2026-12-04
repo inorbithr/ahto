@@ -48,14 +48,26 @@ type Tap struct {
 	bodies bool
 	pool   sync.Pool // *exchange
 
+	sets *toolSets
+
+	// The reader: one goroutine that reads whole requests while their model thinks, so
+	// the reply never waits for it. jobs is its queue; quit stops it; gone is closed once
+	// it has stopped.
+	jobs chan *exchange
+	quit chan struct{}
+	gone chan struct{}
+	once sync.Once
+
 	mu    sync.Mutex
 	turns map[string]*uint64 // the last turn number per session
 }
 
 // NewTap builds the routes. Close it when no request is left.
 func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, error) {
-	t := &Tap{ring: ring, routes: make(map[string]*egress.Passthrough, len(routes)), bodies: o.Bodies, turns: map[string]*uint64{}}
-	t.pool.New = func() any { return new(exchange) }
+	t := &Tap{ring: ring, routes: make(map[string]*egress.Passthrough, len(routes)), bodies: o.Bodies, sets: newToolSets(), turns: map[string]*uint64{},
+		jobs: make(chan *exchange, readQueue), quit: make(chan struct{}), gone: make(chan struct{})}
+	t.pool.New = func() any { return &exchange{done: make(chan struct{}, 1)} }
+	go t.reader(ctx)
 	for _, r := range routes {
 		if r.Name == "" || strings.ContainsAny(r.Name, "/.") || t.routes[r.Name] != nil {
 			t.Close()
@@ -71,10 +83,59 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 	return t, nil
 }
 
-// Close drops the routes' idle upstream connections.
+// Close drops the routes' idle upstream connections and stops the reader; a request
+// still in flight reads its own body. It is safe to call more than once.
 func (t *Tap) Close() {
+	t.once.Do(func() { close(t.quit) })
 	for _, p := range t.routes {
 		p.Close()
+	}
+}
+
+// readQueue is how many requests may wait for the reader. A request that finds it full
+// is read after its reply has passed, as the reader would have, only later.
+const readQueue = 64
+
+// reader reads queued requests until Close or ctx ends.
+func (t *Tap) reader(ctx context.Context) {
+	defer close(t.gone)
+	for {
+		select {
+		case x := <-t.jobs:
+			t.read(x)
+			x.done <- struct{}{}
+		case <-t.quit:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// read reads x's whole request: the tools it offered, interned, and its context sizes.
+func (t *Tap) read(x *exchange) {
+	x.req.Read(x.body)
+	x.tools = t.sets.get(&x.req)
+}
+
+// settle returns once x's request has been read: by the reader if x is queued, else here.
+// After it the reader holds no reference to x.
+func (t *Tap) settle(x *exchange) {
+	if !x.queued {
+		t.read(x)
+		return
+	}
+	x.queued = false
+	select {
+	case <-x.done:
+		return
+	case <-t.gone:
+	}
+	// The reader has stopped: it read x before it stopped, or never took it.
+	select {
+	case <-x.done:
+	default:
+		t.read(x)
 	}
 }
 
@@ -130,6 +191,11 @@ type exchange struct {
 	whole io.ReadCloser // io.NopCloser(&mem), made once per exchange
 	rd    bodyReader    // body, then whatever was left unread, for a longer one
 	model []byte        // the model the request asked for
+
+	req    Request       // the whole request, read by the reader while the model thinks
+	tools  *ToolSet      // req's tools, interned
+	queued bool          // handed to the reader and not yet settled
+	done   chan struct{} // the reader's signal that it has read req; made once
 
 	w     recorder
 	sse   bool
@@ -270,6 +336,14 @@ func (t *Tap) request(x *exchange, req *http.Request) {
 		p.SetBody(x.body)
 	}
 	t.ring.Push(p)
+	if x.format != 0 {
+		// The reader only reads x.body, as the proxy does; nothing writes it until settle.
+		select {
+		case t.jobs <- x:
+			x.queued = true
+		default:
+		}
+	}
 }
 
 // response records the reply, then a packet per tool call it made.
@@ -298,6 +372,13 @@ func (t *Tap) response(x *exchange) {
 	case p.Status >= http.StatusBadRequest:
 		SetField(&p.Error, http.StatusText(p.Status))
 	}
+	if x.format != 0 {
+		// The whole request, read by now as a rule. A body cut at MaxRequest still gives
+		// what came before the cut.
+		t.settle(x)
+		p.Tools = x.tools
+		p.SystemBytes, p.MessageBytes = int64(x.req.SystemBytes), int64(x.req.MessageBytes)
+	}
 	addHeaders(p, x.w.Header())
 	if t.bodies && !x.sse && len(x.reply) > 0 {
 		p.SetBody(x.reply)
@@ -325,6 +406,10 @@ func (t *Tap) response(x *exchange) {
 
 // put returns x to the pool holding no reference to the request and no large buffer.
 func (t *Tap) put(x *exchange) {
+	if x.queued { // the proxy panicked before response
+		t.settle(x)
+	}
+	x.tools = nil
 	x.w = recorder{}
 	x.rd = bodyReader{}
 	x.mem.Reset(nil)
