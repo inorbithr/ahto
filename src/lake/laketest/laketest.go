@@ -9,16 +9,27 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 )
 
-// NullHeadTargets rewrites the snapshots table as a crawl before issue 731 left it: the
-// target of a detached HEAD is NULL. A server on the same lake may still hold the writer
-// lock for its warm-up, so the open waits for it (one minute) instead of failing at once.
-func NullHeadTargets(t testing.TB, s lake.Settings) {
+// OpenWrite opens the lake of s for writing and closes it when the test ends (an earlier
+// Close is fine). A server on the same lake may still hold the writer lock for its
+// warm-up, so the open waits for it (one minute), as a second ahto process would with
+// lake.lock_timeout, instead of failing at once.
+func OpenWrite(t testing.TB, s lake.Settings) *lake.Lake {
 	t.Helper()
 	s.LockTimeout = time.Minute
 	l, err := lake.Open(t.Context(), s, lake.Write)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l
+}
+
+// NullHeadTargets rewrites the snapshots table as a crawl before issue 731 left it: the
+// target of a detached HEAD is NULL. It opens the lake with OpenWrite and closes it before
+// it returns.
+func NullHeadTargets(t testing.TB, s lake.Settings) {
+	t.Helper()
+	l := OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	old, err := lake.ReadTable[lake.SnapshotRow](l, lake.TableSnapshots)
 	if err != nil {
