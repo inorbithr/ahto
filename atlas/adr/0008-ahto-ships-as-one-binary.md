@@ -664,7 +664,6 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
 
-<<<<<<< HEAD
 ## Follow-up: actionlint runs in CI (#792, 2026-12-04)
 
 - **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
@@ -681,8 +680,7 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
   step of `release.yml`: `undefined function "replace"`, exit 1.
 - **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
-||||||| 4a497e8e
-=======
+
 ## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
 - **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
   provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
@@ -709,4 +707,3 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
   built here.
 - **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
->>>>>>> origin/main
