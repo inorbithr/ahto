@@ -92,3 +92,56 @@ func TestPullRequestShallowMergeRunsEverything(t *testing.T) {
 		t.Fatalf("a shallow merge gave base %q", base)
 	}
 }
+
+func TestSkipBaseOnlyForPullRequestEvents(t *testing.T) {
+	r, _ := prFixture(t)
+	for _, ev := range []string{"", "push", "workflow_dispatch", "schedule"} {
+		if base, why := r.SkipBase(t.Context(), ev); base != "" || why != "" {
+			t.Fatalf("event %q: base %q why %q", ev, base, why)
+		}
+	}
+	if base, why := r.SkipBase(t.Context(), "pull_request"); base != "HEAD^1" || why != "" {
+		t.Fatalf("pull_request: base %q why %q", base, why)
+	}
+}
+
+func TestSkipBaseGitErrorRunsEverything(t *testing.T) {
+	r := &Repo{Dir: t.TempDir() + "/not-a-repo"}
+	base, why := r.SkipBase(t.Context(), "pull_request")
+	if base != "" || why == "" {
+		t.Fatalf("base %q why %q", base, why)
+	}
+}
+
+// A pull request that edits ci/checks.json changes what every check runs, yet the go-like
+// group excludes ci/, so equal inputs must not skip anything.
+func TestPullRequestChangingChecksFileRunsEverything(t *testing.T) {
+	for _, path := range []string{"ci/checks.json", "ci/Dockerfile", ".github/workflows/ci.yml", "src/check/x.go"} {
+		t.Run(path, func(t *testing.T) {
+			r, f := fixture(t, `{
+  "groups": {"code": [".", ":!docs", ":!ci", ":!.github"]},
+  "checks": [
+    {"name": "code", "run": "true", "inputs": ["@code"], "needs": ["go"]},
+    {"name": "docs", "run": "true", "inputs": ["docs"]}
+  ]
+}`)
+			gittest.Git(t, r.Dir, "switch", "-q", "-c", "pr")
+			gittest.Commit(t, r.Dir, path, "changed\n", "edit infra")
+			gittest.Git(t, r.Dir, "switch", "-q", "main")
+			gittest.Commit(t, r.Dir, "b.txt", "b2\n", "main moves")
+			gittest.Git(t, r.Dir, "switch", "-q", "-c", "merge")
+			gittest.Git(t, r.Dir, "merge", "-q", "--no-ff", "-m", "merge pr", "pr")
+			base, why := r.SkipBase(t.Context(), "pull_request")
+			if base != "" || why == "" {
+				t.Fatalf("base %q why %q", base, why)
+			}
+			r.Base = base
+			got := outcomes(t, r, f)
+			for _, n := range []string{"code", "docs"} {
+				if got[n].Outcome == "skipped" {
+					t.Fatalf("%s skipped", n)
+				}
+			}
+		})
+	}
+}

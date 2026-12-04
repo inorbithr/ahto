@@ -215,6 +215,13 @@ Next steps:
      (`Repo.PullRequestBase`). A plain commit, a shallow fetch or an unreadable parent runs
      every check as before, with a line on stderr. The checkout is `fetch-depth: 0` so both
      parents are present.
+  3a. The skip is also off for the whole run when the pull request changes how checks run:
+     anything under `ci/`, `.github/workflows`, `src/check` or `entrypoint/check` differs
+     between `HEAD^1` and `HEAD` (`Repo.SkipBase`). The `go` group excludes `ci/` and
+     `.github`, so equal inputs alone would have skipped every Go check for an edit to
+     `ci/checks.json`, `ci/Dockerfile`, `ci/cache-delta.sh` or the workflow. A git error in that
+     comparison also turns the skip off, with a line on stderr saying why. Only the
+     `pull_request` event gets a base.
   4. A push to main sets no base: every check runs and saves its verdict as before. Main stays
      the gate. A skipped check stores nothing.
   5. No workflow change. `GITHUB_EVENT_NAME` is already set in the job, and `need_go` is false
@@ -233,5 +240,13 @@ Next steps:
 - **Duplicates seen:** `Repo.Change` (src/check/affected.go) also reads the changed files
   against a merge base. It is for `ahto check affected` and reads the working tree, so it was not
   folded in; the new skip asks git per check, with that check's own pathspecs.
-- **Note:** the `ahto-ci` skill is kept local (commit 0a2e905d) and is not in this repository,
-  so it is not part of this change.
+- **Note:** the `ahto-ci` skill is not tracked in this repository (it lives in local Claude
+  skill folders), so it is not part of this change.
+- **Limits (review of the pull request, 2026-12-04):**
+  - The skip trusts main. It does not read a verdict: it says "the inputs did not change, so
+    main's run owns this check". Main's run can be cancelled (cancel-in-progress) or red, and
+    then nothing proved that check for the base. The required `check` on main stays the gate.
+    A verdict lookup would not add safety: a stored pass for an unchanged key is already an
+    ordinary cache hit and needs no skip, and a missing one is the case the skip exists for.
+  - `vuln` has `salt: daily` and is skipped on unchanged inputs. A new advisory surfaces on
+    main's daily run, not on a pull request that does not touch the dependencies.

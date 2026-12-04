@@ -87,11 +87,9 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 	r.Pass = f.Env
 	// A pull request's checks that read nothing the pull request changed belong to main's
 	// own run, which saves their verdicts; a push to main runs them all as before.
-	if os.Getenv("GITHUB_EVENT_NAME") == "pull_request" {
-		r.Base = r.PullRequestBase(ctx)
-		if r.Base == "" {
-			_, _ = fmt.Fprintln(stderr, "ahto check: pull request without readable merge parents: running every check")
-		}
+	var why string
+	if r.Base, why = r.SkipBase(ctx, os.Getenv("GITHUB_EVENT_NAME")); why != "" {
+		_, _ = fmt.Fprintln(stderr, why)
 	}
 	r.Store, err = cas.Open(*cacheDir, cas.Options{MaxBytes: 64 << 20})
 	if err != nil {

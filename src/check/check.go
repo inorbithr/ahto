@@ -183,6 +183,34 @@ func (r *Repo) PullRequestBase(ctx context.Context) string {
 	return "HEAD^1"
 }
 
+// pullRequestInfra are the paths that define how checks run: the checks file, the image, the
+// cache script, the workflows and this package. A pull request that touches any of them
+// changes what every check means, so no check is skipped (the go group excludes ci/ and
+// .github, so path equality alone would miss them).
+var pullRequestInfra = []string{"ci", ".github/workflows", "src/check", "entrypoint/check"}
+
+// SkipBase is the base commit for skipping on this run, and a line for stderr saying why
+// there is none. Only a pull_request event gets one; the event is the caller's, so tests
+// pass it. It is empty, and everything runs, when HEAD has no readable merge parents, when
+// the pull request changes how checks run (pullRequestInfra), or when git cannot say.
+func (r *Repo) SkipBase(ctx context.Context, event string) (base, why string) {
+	if event != "pull_request" {
+		return "", ""
+	}
+	base = r.PullRequestBase(ctx)
+	if base == "" {
+		return "", "ahto check: pull request without readable merge parents: running every check"
+	}
+	out, err := r.git(ctx, append([]string{"diff", "--name-only", "-z", base, "HEAD", "--"}, pullRequestInfra...)...)
+	if err != nil {
+		return "", "ahto check: cannot compare the pull request with its base: running every check"
+	}
+	if len(out) != 0 {
+		return "", "ahto check: the pull request changes how checks run (ci/, .github/workflows, src/check): running every check"
+	}
+	return base, ""
+}
+
 // skipUnchanged is the reason a check does not run on a pull request: its inputs are the
 // same at the base as at HEAD. A check with a commit salt reads the history, so it always
 // runs. An error means "cannot tell", never "skip".
