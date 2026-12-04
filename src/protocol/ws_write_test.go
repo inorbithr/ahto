@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -107,5 +108,47 @@ func TestWebSocketHandlerWithoutGuard(t *testing.T) {
 	send(`{"type":"call","id":"w","rpc":"echo.Say","body":{"text":"x"}}`)
 	if got := recv(); !strings.Contains(got, `"code":"permission_denied"`) {
 		t.Errorf("frame = %s, want permission_denied", got)
+	}
+}
+
+// TestWebSocketOrigin: a WebSocket upgrade has no CORS, so the guard takes one only with no Origin
+// (a program) or the gateway's own origin. A page on another loopback port is refused on /ws and
+// /mqtt, as it cannot read an HTTP answer either.
+func TestWebSocketOrigin(t *testing.T) {
+	_, url := serve(t, Settings{})
+	cases := []struct {
+		name, origin string
+		ok           bool
+	}{
+		{"no origin", "", true},
+		{"same origin", url, true},
+		{"other loopback port", "http://127.0.0.1:1", false},
+		{"other loopback name", "http://localhost" + strings.TrimPrefix(url, "http://127.0.0.1"), false},
+		{"other site", "https://example.com", false},
+	}
+	for _, path := range []string{"/ws", "/mqtt"} {
+		for _, tc := range cases {
+			t.Run(path+" "+tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+				defer cancel()
+				opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+				if tc.origin != "" {
+					opts.HTTPHeader.Set("Origin", tc.origin)
+				}
+				if path == "/mqtt" {
+					opts.Subprotocols = []string{"mqtt"}
+				}
+				c, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http")+path, opts) //nolint:bodyclose // the library closes it
+				if err == nil {
+					_ = c.CloseNow()
+				}
+				if tc.ok && err != nil {
+					t.Fatalf("Origin %q refused: %v", tc.origin, err)
+				}
+				if !tc.ok && (err == nil || resp == nil || resp.StatusCode != http.StatusForbidden) {
+					t.Fatalf("Origin %q: err %v, resp %v; want a 403", tc.origin, err, resp)
+				}
+			})
+		}
 	}
 }
