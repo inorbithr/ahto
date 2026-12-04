@@ -28,6 +28,11 @@ import (
 // are in no name, so a search that finds them by email shows.
 func searchFixture(t *testing.T) string {
 	t.Helper()
+	return sharedRepo(t, "search", buildSearchFixture)
+}
+
+func buildSearchFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
 	day := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
 	commit := func(p, content, msg, author, email string) {
@@ -98,6 +103,7 @@ func hitNames(g *sourcev1.SearchGroup) []string {
 }
 
 func TestSearch(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serveParsed(t, w)
 	head := gittest.Git(t, w, "rev-parse", "HEAD")
@@ -337,6 +343,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestCodeMatcher(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		text   string
 		words  []string
@@ -369,6 +376,7 @@ func TestCodeMatcher(t *testing.T) {
 // TestCodeMatcherMatchesRegexp: the matcher ranks and marks each line as the regexps it
 // replaced did (query.WordStart, and (?i) on each word), Unicode case folding included.
 func TestCodeMatcherMatchesRegexp(t *testing.T) {
+	t.Parallel()
 	texts := []string{"", "conn", "openConn(conn)", "reconnect", "OPENCONN", "open_conn", "x1Conn",
 		"ü über ÜBERall", "abcd", "a\xffconn", "\xffconn", "KELVIN \u212a ok", "ſtart start", "ΣΊΣΥΦΟΣ σίσυφος ς",
 		"İstanbul istanbul", "straße STRASSE ẞ", "fooBar foo_bar 9bar", "éclair Éclair àÉclair", "\ufffdx"}

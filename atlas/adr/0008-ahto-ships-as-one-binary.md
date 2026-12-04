@@ -568,3 +568,43 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `lake.ahto.dev` (listed above), and a first tag release to exercise the `tap` and `apt` jobs.
   The tap repository itself already exists. Notarization (an Apple developer identity) is
   optional and would remove the `xattr` step for browser downloads.
+
+## Update 2026-12-04: ad-hoc sign darwin/amd64 in the build
+
+- **Found.** The v0.1.6 tag release failed in "build darwin/amd64" on the Intel macOS runner.
+  The macOS smoke step runs `codesign --verify` and got "code object is not signed at all, in
+  architecture x86_64". Apple's linker signs arm64 output on its own, not x86_64. The check was
+  added after v0.1.5, so this was its first run on Intel. The dry run skips the build matrix,
+  so nothing caught it. The "Not proven" line above (darwin/amd64 not built here) was the gap.
+- **Decided.** `scripts/build.sh` ad-hoc signs a darwin binary (`codesign --force --sign -`)
+  when it does not already verify. It runs inside `build()`, so it comes before the archive and
+  `SHA256SUMS`. arm64 is untouched, because it already verifies. No `.github/` change.
+- **Proof.** On darwin/arm64: `scripts/build.sh` output verifies. A copy with its signature
+  removed (`codesign --remove-signature`) fails verify, then passes after the same signing line.
+- **Not proven.** The Intel runner itself; the next tag run proves it.
+
+## Update 2026-12-04: gate names arrive intact in the apt and bundle jobs (issue #578)
+
+- **Asked.** Fix the "apt repository" and "crawl bundle" jobs of release run 47316309307 (tag
+  v0.1.7), which failed with `scripts/gate.sh: line 17: AHTO_PUBLISH_R2_API_TOKEN: invalid
+  variable name`. v0.1.5 had passed.
+- **Found.** Both gate calls in `release.yml` were plain YAML scalars with a `\` line
+  continuation. A plain scalar folds the newline into a space, so bash got `\ NAME`, an escaped
+  space, and the name reached `gate.sh` with a leading space; `${!n:-}` then crashed. Every other
+  `run:` with a `\` in `.github/workflows/*.yml` (ci.yml, release.yml) is already a `|` block, so
+  nothing else had the problem. `actionlint` 1.7.12 gives the same output with and without the
+  bug (shellcheck sees valid shell after YAML folding), and zizmor does not check this either,
+  so neither CI check could catch it. The dry run from #641 and #642 runs the gate on a
+  fork-less env where the names are all set on one line, and so did not see it.
+- **Decided.** Make both gate calls `|` block scalars (backslash continuation kept). Make
+  `gate.sh` reject a name that is not `[A-Za-z_][A-Za-z0-9_]*` with `::error::` that names the bad
+  argument in quotes, exit 2, no trimming. Names only, never values.
+- **Built.** `scripts/gate.sh` (identifier check), `scripts/gate-test.sh` (bad names fail loudly;
+  every `gate.sh` step of `release.yml` is parsed as YAML and its `run:` text is executed with all
+  its names set, which must give `run=true`), run by `mise run release:test`. Before the fix the
+  new test fails on the bundle job; after it passes.
+- **Not proven.** The real apt and bundle publish, which only runs on a tag.
+- **Also (same PR).** v0.1.6 was tagged but its build failed, so v0.1.7's generated notes started
+  at v0.1.6 and listed only #671. `gh release create` now gets `--notes-start-tag` set to the
+  current latest published release (`gh release view`), when there is one, so a failed tag drops
+  no pull requests. Proven by the next tag run only.

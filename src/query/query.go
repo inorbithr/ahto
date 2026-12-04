@@ -117,6 +117,9 @@ var latest = map[string]struct{ key, order string }{
 //     head_reach first). repo is named as in the one-argument form; NULL is every
 //     repository's, one row per repository and commit, so a query compares repositories
 //     by grouping on repo_id.
+//   - commits_of(repo, rev): the head form at rev in place of the default branch: a commit
+//     id, a branch, a tag or HEAD, what git log <rev> lists (heads.go fills head_reach
+//     under repo@rev first).
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
 //     repository's last snapshot points at.
 //   - head_files(repo): the columns of files_at, for head_tree(repo).
@@ -153,7 +156,10 @@ SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commi
 WHERE mode = 'head' AND h.arg = repo
 UNION ALL
 SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
-WHERE mode = 'head' AND repo IS NULL AND h.arg = h.repo_id`,
+WHERE mode = 'head' AND repo IS NULL AND h.arg = h.repo_id
+UNION ALL
+SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
+WHERE mode <> 'head' AND h.arg = repo || '@' || mode`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r

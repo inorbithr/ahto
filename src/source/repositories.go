@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -178,12 +179,6 @@ func (s *Server) lastError(repo string) string {
 	return ""
 }
 
-// minPlausibleTS is 1971-01-01 UTC, in Unix seconds. A commit whose author time is a second or a
-// day after the epoch (torvalds/linux has one at 1970-01-01T00:00:01Z) is a clock that was never
-// set, not the day the work began, so "since" and the first change skip it. The UI's
-// plausibleMs (ui/app/src/format.ts) holds the same floor.
-const minPlausibleTS int64 = 365 * 24 * 3600
-
 // repoStats is what RepositoryStats says of a repository, before public mode hides
 // anything.
 type repoStats struct {
@@ -199,7 +194,7 @@ type repoStats struct {
 	lastAuthor string
 	// lastSubject is the first line of the head's message, emails not yet hidden.
 	lastSubject string
-	// firstTS is the author time of the earliest change at or after minPlausibleTS, 0 when
+	// firstTS is the author time of the earliest change at or after query.MinPlausibleTS (owners skips earlier ones), 0 when
 	// unknown; names is every
 	// author's name, one each, and nameless how many authors have none, for LakeTotals.
 	firstTS  int64
@@ -282,7 +277,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		if name != "" && len(out.top) < 3 {
 			out.top = append(out.top, name)
 		}
-		if p.First != nil && *p.First >= minPlausibleTS && (out.firstTS == 0 || *p.First < out.firstTS) {
+		if p.First != nil && (out.firstTS == 0 || *p.First < out.firstTS) {
 			out.firstTS = *p.First
 		}
 	}
@@ -296,7 +291,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		return nil, err
 	}
 	if len(last) > 0 {
-		if last[0].AuthorTS != nil {
+		if last[0].AuthorTS != nil && *last[0].AuthorTS >= query.MinPlausibleTS {
 			out.lastTS = *last[0].AuthorTS
 		}
 		out.lastAuthor = deref(last[0].Author)
@@ -503,7 +498,7 @@ func (s *Server) sharedAuthors() function.Builtin {
 a AS (SELECT ` + query.AuthorKeySQL("c") + ` AS k, c.author_name, c.author_ts, c.commit_oid, l.repo, l.repo_id
   FROM ` + lake.TableRepoCommits + ` rc JOIN live l ON l.repo_id = rc.repo_id JOIN commits c ON c.commit_oid = rc.commit_oid)
 SELECT ` + query.HideEmailsSQL("arg_max(author_name, author_ts)") + ` AS author, count(DISTINCT repo) AS repo_count,
-  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) AS last_time
+  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) FILTER (WHERE author_ts >= ` + strconv.FormatInt(query.MinPlausibleTS, 10) + `) AS last_time
 FROM a WHERE k IS NOT NULL GROUP BY k
 HAVING count(DISTINCT repo) >= 2 AND (?::VARCHAR IS NULL OR bool_or(repo_id = ?))
 ORDER BY repo_count DESC, commits DESC, author LIMIT ` + limit(call), args, nil

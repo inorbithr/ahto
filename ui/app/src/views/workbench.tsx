@@ -66,7 +66,7 @@ import {
   type CodeRoute,
   type Lines,
 } from "../code-route.ts";
-import { bytesText, dayText } from "../format.ts";
+import { bytesText, dayText, plural } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
@@ -1778,7 +1778,6 @@ export function Bars({
   );
 }
 
-const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
 const bucketLine = (m: Slot, scale: Scale) =>
   m.gap
     ? `No commits ${rangeText(m.gap, scale)} · ${plural(stepsBetween(m.gap.from, m.gap.to, scale), scale)}`

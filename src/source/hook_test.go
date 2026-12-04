@@ -54,6 +54,7 @@ func (f *fixtureServer) deliver(t *testing.T, method, event, sig string, secret,
 // TestHook drives the GitHub webhook route: off without a secret, then signatures,
 // events, a repository the lake does not hold and one it does.
 func TestHook(t *testing.T) {
+	t.Parallel()
 	w := fixture(t)
 	var s lake.Settings
 	s.SetDefaults()

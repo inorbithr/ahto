@@ -14,6 +14,12 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 missing=""
 for n in "$@"; do
+  # A name that is not an identifier (a stray space or backslash from a folded YAML line) must
+  # fail loudly, not crash bash in the indirect expansion. The name is not a value; print it.
+  if ! [[ "$n" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "::error::gate.sh: '$n' is not a valid variable name (check the run: line in the workflow)" >&2
+    exit 2
+  fi
   if [ -z "${!n:-}" ]; then missing="$missing $n"; fi
 done
 if [ -n "$missing" ]; then

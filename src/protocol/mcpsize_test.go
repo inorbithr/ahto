@@ -508,9 +508,9 @@ func TestMCPCoreList(t *testing.T) {
 	for _, note := range coreDescriptions {
 		n += len(note)
 	}
-	// 2300: the notes of source_get_file_summary and source_get_commit, which the core view lists.
+	// 2345: the notes of source_get_file_summary (with its per-language split), source_get_commit and the schema (commits_of's columns), which the core view lists.
 	t.Logf("core instructions and notes: %d bytes", n)
-	if budget := 2300; n > budget {
+	if budget := 2345; n > budget {
 		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
 	}
 }

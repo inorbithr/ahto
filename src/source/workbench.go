@@ -80,6 +80,9 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 		for _, f := range sum.Top {
 			out.Top = append(out.Top, fileStat(f))
 		}
+		for _, l := range sum.Languages {
+			out.Languages = append(out.Languages, &sourcev1.LanguageCount{Language: l.Language, Files: l.Files, Lines: l.Lines})
+		}
 		return out, nil
 	})
 }

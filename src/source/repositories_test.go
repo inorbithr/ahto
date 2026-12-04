@@ -1,6 +1,7 @@
 package source
 
 import (
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ import (
 // The Repositories board: a query on the name, the orders, the pages, the state counts and
 // the stats of each row, with public mode hiding emails in names.
 func TestListRepositoriesBoard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
@@ -137,6 +139,7 @@ func TestListRepositoriesBoard(t *testing.T) {
 // removed repository leaves both, and a call that names it is refused as NotFound. The
 // head's subject has its emails masked.
 func TestRepoSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
@@ -234,6 +237,7 @@ func TestRepoSummary(t *testing.T) {
 // once each however many emails case or name they used, masked, and only the people of
 // the repository a call names.
 func TestSharedAuthors(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	root := t.TempDir()
 	repo := func(name string) string {
@@ -303,6 +307,7 @@ func TestSharedAuthors(t *testing.T) {
 // ResolveRepo is what the gateway's scoped-role check resolves a repository with: a live
 // repository resolves by name and by id, a removed one by neither.
 func TestResolveRepoRefusesRemoved(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := func(name string) string {
 		dir := filepath.Join(root, name)
@@ -347,24 +352,64 @@ func TestResolveRepoRefusesRemoved(t *testing.T) {
 // never set: the repository's first_time, and the lake's first change, are the earliest commit
 // that is not.
 func TestRepoSummarySkipsEpochCommit(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "zero-dated")
-	gittest.Git(t, "", "init", "-q", "-b", "main", dir)
-	gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "zero", "--author=Ann Lee <ann@example.com>", "--date=@1 +0000")
-	gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "real", "--author=Bo <bo@example.org>", "--date=2025-03-01T08:00:00Z")
-	gittest.Git(t, dir, "tag", "v1")
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	crawlInto(t, s, dir, false)
-	f := serveSettings(t, dir, s)
-	rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", nil)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("repo_summary: %v %v", rows, err)
+	commit := func(t *testing.T, dir, author, date string) {
+		t.Helper()
+		gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "c "+date, "--author="+author, "--date="+date)
 	}
-	if rows[0]["commits"] != "2" || rows[0]["first_time"] != "1740816000" {
-		t.Fatalf("repo_summary = %v, want 2 commits and first_time 1740816000 (2025-03-01), not the 1970 commit", rows[0])
+	serve := func(t *testing.T, commits ...[2]string) (*fixtureServer, string) {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "zero-dated")
+		gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+		for _, c := range commits {
+			commit(t, dir, c[0], c[1])
+		}
+		gittest.Git(t, dir, "tag", "v1")
+		var s lake.Settings
+		s.SetDefaults()
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		crawlInto(t, s, dir, false)
+		return serveSettings(t, dir, s), gittest.Git(t, dir, "rev-parse", "HEAD")
 	}
-	if got := totals([]*repoStats{{firstTS: 0}}).GetFirstChangeTime(); got != nil {
-		t.Fatalf("a lake with no plausible first change reports %v", got)
+	summary := func(t *testing.T, f *fixtureServer) map[string]string {
+		t.Helper()
+		rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", nil)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("repo_summary: %v %v", rows, err)
+		}
+		return rows[0]
 	}
+	authors := func(t *testing.T, f *fixtureServer, head string) map[string]*sourcev1.Owner {
+		t.Helper()
+		var got sourcev1.ListAuthorsResponse
+		f.rest(t, "/v1/source/authors", url.Values{"commit": {head}}, &got)
+		by := map[string]*sourcev1.Owner{}
+		for _, a := range got.GetAuthors() {
+			by[a.GetName()] = a
+		}
+		return by
+	}
+	const ann, bo = "Ann Lee <ann@example.com>", "Bo <bo@example.org>"
+
+	t.Run("an author with an epoch commit and real ones keeps the real first", func(t *testing.T) {
+		f, head := serve(t, [2]string{ann, "@1 +0000"}, [2]string{ann, "2025-01-01T00:00:00Z"}, [2]string{bo, "2025-03-01T08:00:00Z"})
+		row := summary(t, f)
+		if row["commits"] != "3" || row["first_time"] != "1735689600" || row["last_time"] != "1740816000" {
+			t.Fatalf("repo_summary = %v, want 3 commits, first_time 1735689600 (Ann, 2025-01-01) and last_time 1740816000", row)
+		}
+		a := authors(t, f, head)["Ann Lee"]
+		if a.GetCommits() != 2 || a.GetFirstTime().GetSeconds() != 1735689600 || a.GetLastTime().GetSeconds() != 1735689600 {
+			t.Fatalf("Ann = %v, want 2 commits and first and last 1735689600", a)
+		}
+	})
+	t.Run("a repository with only an epoch commit has no first or last time", func(t *testing.T) {
+		f, head := serve(t, [2]string{ann, "@1 +0000"})
+		row := summary(t, f)
+		if row["commits"] != "1" || row["first_time"] != "" || row["last_time"] != "" {
+			t.Fatalf("repo_summary = %v, want 1 commit and no first_time or last_time", row)
+		}
+		a := authors(t, f, head)["Ann Lee"]
+		if a.GetCommits() != 1 || a.GetFirstTime() != nil || a.GetLastTime() != nil {
+			t.Fatalf("Ann = %v, want 1 commit and no first or last time", a)
+		}
+	})
 }

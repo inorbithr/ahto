@@ -136,6 +136,7 @@ func sectionLimit(def int) function.Param {
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
 // their args (positional, so in the same order) and what each holds.
 type parts struct {
+	names   []string
 	ctes    []string
 	args    []any
 	release []func()
@@ -143,7 +144,8 @@ type parts struct {
 
 // add puts n as the table name.
 func (p *parts) add(name string, n query.Named) {
-	p.ctes = append(p.ctes, name+" AS ("+n.SQL+")")
+	p.names = append(p.names, name)
+	p.ctes = append(p.ctes, n.SQL)
 	p.args = append(p.args, n.Args...)
 	if n.Release != nil {
 		p.release = append(p.release, n.Release)
@@ -176,8 +178,62 @@ func agentQuery(build agentTool) lakeQuery {
 			p.free()
 			return query.Named{}, err
 		}
-		return query.Named{SQL: "WITH " + strings.Join(p.ctes, ",\n") + "\n" + sel, Args: append(p.args, args...), Release: p.free}, nil
+		return query.Named{SQL: p.with(sel), Args: append(p.args, args...), Release: p.free}, nil
 	}
+}
+
+// with is the parts as the CTEs of the query sel. A part that the later parts and sel
+// name more than once is materialized: computed once, not once per use (explain_symbol's
+// sections read d, callers, refs and x from several branches of one union).
+func (p *parts) with(sel string) string {
+	var b strings.Builder
+	b.WriteString("WITH ")
+	for i, name := range p.names {
+		if i > 0 {
+			b.WriteString(",\n")
+		}
+		b.WriteString(name)
+		uses := wordUses(sel, name, 2)
+		for _, later := range p.ctes[i+1:] {
+			if uses > 1 {
+				break
+			}
+			uses += wordUses(later, name, 2-uses)
+		}
+		if uses > 1 {
+			b.WriteString(" AS MATERIALIZED (")
+		} else {
+			b.WriteString(" AS (")
+		}
+		b.WriteString(p.ctes[i])
+		b.WriteString(")")
+	}
+	b.WriteString("\n")
+	b.WriteString(sel)
+	return b.String()
+}
+
+// wordUses is how many times name occurs in s as a whole word (not inside a longer
+// identifier), counting up to max.
+func wordUses(s, name string, max int) int {
+	n := 0
+	for i := 0; n < max; {
+		j := strings.Index(s[i:], name)
+		if j < 0 {
+			break
+		}
+		j += i
+		end := j + len(name)
+		if (j == 0 || !identByte(s[j-1])) && (end == len(s) || !identByte(s[end])) {
+			n++
+		}
+		i = end
+	}
+	return n
+}
+
+func identByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // files adds the files of the tree at c as f, and h, the changes of the first-parent
@@ -284,8 +340,11 @@ var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS di
 // same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
+	// _dc reads the doc comments of the files of _s only (query.DocEndSQL).
+	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid FROM `+name+`_s`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  `+query.DeclLineSQL("ds")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc FROM `+name+`_s ds`)
+  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
+FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
 }
 
 // symbolName is the name and container params as the symbols table has them: a leading
@@ -421,21 +480,25 @@ var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
     CASE WHEN fit THEN 0 ELSE near0 END AS near
-  FROM (SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
-  cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
+  FROM (SELECT cc.*, coalesce(us.container || '.', '') || coalesce(us.name, '') AS caller,
+  CASE WHEN d_container IS NOT NULL AND resolution = 'local' AND ends_with(path, '.go') AND qualifier NOT LIKE '%.%' THEN
+    ltrim(regexp_extract_all(us.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(us.signature, '` + goParam + `', 1), qualifier)], '*')
+    END AS ptype,
+  ptype = ltrim(d_container, '*') OR ends_with(ptype, '.' || ltrim(d_container, '*')) AS fit
+FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WHERE fit IS NOT FALSE)`
+
+// callSitesSQL is cc, the call sites callersSQL reads before it names the function each is
+// in: the symbols are looked up only in the files of these calls (us), not joined whole.
+var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
-    ELSE 3 END AS near0,
-  CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
-    ltrim(regexp_extract_all(cs.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(cs.signature, '` + goParam + `', 1), c.qualifier)], '*')
-    END AS ptype,
-  ptype = ltrim(d.container, '*') OR ends_with(ptype, '.' || ltrim(d.container, '*')) AS fit
+    ELSE 3 END AS near0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
-LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
@@ -445,7 +508,7 @@ WHERE d.kind <> 'field' AND (
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR ` + rustOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
-    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))) WHERE fit IS NOT FALSE)`
+    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
 
 // goParam matches one "name Type" of a Go signature, the name in group 1 and the type's
 // name (a pointer's star and a package qualifier kept, type arguments left out) in group
@@ -455,10 +518,14 @@ const goParam = `[(,] ?([A-Za-z_][A-Za-z0-9_]*) (\*?[A-Za-z_][A-Za-z0-9_.]*)`
 
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
-var refsSQL = `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
-  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, x.kind
+var refsSQL = `SELECT d_path, d_line, d_name, rc.path, rc.line,
+  coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind
+FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
+
+// refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in.
+var refSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
+  x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-LEFT JOIN symbols us ON us.blob_oid = x.blob_oid AND us.idx = x.symbol_idx
 WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
   OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
@@ -469,9 +536,22 @@ WHERE d.container IS NULL AND d.kind <> 'field' AND (
 // addUses adds callers and refs, the calls of and references to the definitions d, each
 // only when asked, and rx, the Rust modules that name them, which both read.
 func addUses(p *parts, callers, refs bool) {
-	if callers || refs {
-		p.sql("rx", rustExportsSQL)
+	if !callers && !refs {
+		return
 	}
+	// us is the symbols of the files the uses are in, read once for both: joining the
+	// symbols table whole to the few uses hashed every symbol of the lake.
+	p.sql("rx", rustExportsSQL)
+	var files []string
+	if callers {
+		p.sql("cc", callSitesSQL)
+		files = append(files, "SELECT blob_oid FROM cc")
+	}
+	if refs {
+		p.sql("rc", refSitesSQL)
+		files = append(files, "SELECT blob_oid FROM rc")
+	}
+	p.sql("us", `SELECT blob_oid, idx, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
 	if callers {
 		p.sql("callers", callersSQL)
 	}
@@ -491,7 +571,7 @@ func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
 	if onlyD {
 		narrow = ` AND h.path IN (SELECT path FROM d)`
 	}
-	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s")+` AS line, s.end_line::BIGINT AS end_line
+	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s", "SELECT new_oid FROM h")+` AS line, s.end_line::BIGINT AS end_line
 FROM h JOIN symbols s ON s.blob_oid = h.new_oid
 WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, args...)
@@ -561,12 +641,17 @@ func listItems(s string) []string {
 }
 
 // sectionsOf is the sections the section param asks for: all of them when it is empty,
-// else the named ones, and an error that lists the names when one is not a section.
+// else the named ones, and an invalid argument that lists the names when one is not a
+// section. Asked for a type's methods, it names exported_api, which lists them.
 func sectionsOf(call function.BuiltinCall) (func(...string) bool, error) {
 	asked := listItems(call.Args["section"])
 	for _, n := range asked {
 		if !slices.Contains(explainSections, n) {
-			return nil, fmt.Errorf("section is a comma-separated list of %s, not %q", strings.Join(explainSections, ", "), n)
+			hint := ""
+			if strings.HasPrefix(strings.ToLower(n), "method") || strings.HasPrefix(strings.ToLower(n), "member") {
+				hint = "; a type's methods are exported_api with container set to the type and path to its folder"
+			}
+			return nil, status.Errorf(codes.InvalidArgument, "section is a comma-separated list of %s, not %q%s", strings.Join(explainSections, ", "), n, hint)
 		}
 	}
 	return func(names ...string) bool {
@@ -625,7 +710,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
     row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee)
-  FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx WHERE c.callee <> ''
+  FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx
+  WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM d)
   GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path`,
 		"reference": `
   SELECT 5, 'reference', path, line, "user", kind || ' use'` + ofTarget + `,
@@ -694,16 +780,17 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	addSymbols(p, "t", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
-	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
+	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM t)`)
 	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
 FROM f JOIN symbols s ON s.blob_oid = f.oid, t
 WHERE s.kind IN ('function', 'method') AND `+extOf("f.path")+` = `+extOf("t.path")+` AND NOT (s.blob_oid = t.blob_oid AND s.idx = t.idx)`)
 	// shared is the candidates that call at least one of the names, with their own count.
 	p.sql("shared", `SELECT o.blob_oid, o.idx, count(DISTINCT tc.k) AS shared FROM o
 JOIN calls c ON c.blob_oid = o.blob_oid AND c.caller_idx = o.idx JOIN tc ON tc.k = coalesce(c.qualifier || '.', '') || c.callee
+WHERE c.blob_oid IN (SELECT blob_oid FROM o)
 GROUP BY o.blob_oid, o.idx`)
 	p.sql("own", `SELECT c.blob_oid, c.caller_idx AS idx, count(DISTINCT coalesce(c.qualifier || '.', '') || c.callee) AS n
-FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' GROUP BY 1, 2`)
+FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM shared) GROUP BY 1, 2`)
 	min := strconv.Itoa(call.Int("min_score"))
 	p.sql("res", `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
   SELECT o.path, `+query.DeclLineSQL("o")+` AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,

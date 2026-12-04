@@ -25,6 +25,7 @@ import (
 // author whose email is not a noreply address, and Unlinked for one GitHub links to no
 // account. A second run asks nothing.
 func TestListAuthorsGitHubLogins(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for i, author := range []string{"Ann <ann@example.com>", "Ann <ann@example.com>", "Bo <bo@example.com>", "Octo <1+octo@users.noreply.github.com>"} {
 		if err := os.WriteFile(filepath.Join(w, "a.txt"), []byte(strings.Repeat("x", i+1)), 0o600); err != nil {

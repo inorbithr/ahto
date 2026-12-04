@@ -20,6 +20,7 @@ import (
 // time is when it landed. ListHistory and StreamHistory, from the base tables and from
 // the read models, at the root and on a path.
 func TestHistoryCommitTime(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.txt", "one\n", "first")
 	// Written in June 2025, landed with the fixture's committer time, 2026-01-02.

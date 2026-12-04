@@ -150,7 +150,8 @@ at. Write it before you push the tag: say in a few plain sentences what a user g
 change, such as a new command or a breaking change. Start it at the text itself, without a
 title, because the release already has one. A tag with no file gets the generated notes only.
 Editing the file after the release is published changes nothing; edit the release on GitHub
-instead.
+instead. The generated notes start at the last published release, not at the previous tag, so
+the pull requests of a tag whose build failed (and so has no release) are not lost.
 
 <!-- private:start -->
 ```sh

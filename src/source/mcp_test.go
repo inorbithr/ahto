@@ -23,6 +23,7 @@ import (
 // The answers an MCP client reads in place of a file or a schema (atlas/studies/0009).
 
 func TestFileText(t *testing.T) {
+	t.Parallel()
 	data := []byte("one\ntwo\nthree\n")
 	for _, c := range []struct {
 		start, end int
@@ -57,6 +58,7 @@ func TestFileText(t *testing.T) {
 }
 
 func TestGetSchema(t *testing.T) {
+	t.Parallel()
 	s := &Server{}
 	all, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{})
 	if err != nil || len(all.GetTables()) != len(lake.Tables) {
@@ -91,6 +93,7 @@ func TestGetSchema(t *testing.T) {
 // truncated and next_start_line, and reading on from next_start_line reaches the end
 // with every line once (atlas/studies/0011, the retest of 2026-11-27).
 func TestMCPLinePages(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	lines := make([]string, 300)
 	for i := range lines {
@@ -241,6 +244,7 @@ func TestMCPLinePages(t *testing.T) {
 // With function tables in the list, the error names the fn_ tables the lake lacks, each
 // once, and not the ones it has or the ordinary tables.
 func TestGetSchemaMissingFunctionTables(t *testing.T) {
+	t.Parallel()
 	f := serveLake(t, activityFixture(t), false)
 	_, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits,fn_b,fn_a,fn_b"})
 	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), `"fn_b,fn_a"`) || strings.Contains(err.Error(), "commits") {

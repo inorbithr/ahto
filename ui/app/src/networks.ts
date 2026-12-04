@@ -8,7 +8,7 @@
 // `finishJoin` take or answer it in a body only, and the gateway keeps neither the arguments nor the answer
 // of the calls marked secret in its call log. The grant `admitMember` answers is a secret too.
 import { type Store } from "./local.ts";
-import { call, unserved } from "./api.ts";
+import { call, type Info, unserved } from "./api.ts";
 
 export type Share = { repo: string; access: string };
 export type Network = {
@@ -138,9 +138,20 @@ export const memberState = (m: Pick<Member, "revoked" | "live" | "connected">) =
 /** A peer ID cut for a row: the first and last characters. The whole one stays in the title. */
 export const shortPeer = (id: string) => (id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id);
 
-/** Whether a failed read means this gateway does not serve networks at all (an older build): the router's "no
- *  route matches", an rpc it does not have, a 404 or an unimplemented answer. The page then says so in one
- *  sentence and hides its actions; any other failure (a timeout, a refusal) is a different notice. */
+/** The rpc whose refusal (GetInfo's denied_rpcs) means the whole P2PService is off. */
+const NETWORKS_RPC = "ahto.p2p.v1.P2PService.ListNetworks";
+
+/** Why a gateway does not offer networks, or null when it does. The gateway names the refused rpcs in
+ *  `denied_rpcs` (cli/settings.go: a public gateway, or one open to other machines, with no sign-in to say who
+ *  an admin is, refuses the whole service), so the page reads that and makes no call; `public` and `allow_remote`
+ *  say which sentence to show. A gateway that refuses it for another reason (a policy) gets "refused". */
+export const networksOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rpcs">): "public" | "remote" | "refused" | null =>
+  info.denied_rpcs?.includes(NETWORKS_RPC) ? (info.public ? "public" : info.allow_remote ? "remote" : "refused") : null;
+
+/** Whether a failed read means this gateway does not serve networks at all (an older build, since a refusal is
+ *  `networksOff`): the router's "no route matches", an rpc it does not have, a 404 or an unimplemented answer.
+ *  The page then says so in one sentence and hides its actions; any other failure (a timeout, a refusal) is a
+ *  different notice. */
 export const gatewayLacksNetworks = (message: string | null | undefined): boolean =>
   !!message && (unserved(message) || /\b404\b|unimplemented|not implemented|method not allowed/i.test(message));
 

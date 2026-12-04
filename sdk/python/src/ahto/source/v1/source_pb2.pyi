@@ -1099,18 +1099,30 @@ class GetFileSummaryRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., top: _Optional[int] = ...) -> None: ...
 
 class GetFileSummaryResponse(_message.Message):
-    __slots__ = ("files", "bytes", "lines", "folders", "top")
+    __slots__ = ("files", "bytes", "lines", "folders", "top", "languages")
     FILES_FIELD_NUMBER: _ClassVar[int]
     BYTES_FIELD_NUMBER: _ClassVar[int]
     LINES_FIELD_NUMBER: _ClassVar[int]
     FOLDERS_FIELD_NUMBER: _ClassVar[int]
     TOP_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGES_FIELD_NUMBER: _ClassVar[int]
     files: int
     bytes: int
     lines: int
     folders: int
     top: _containers.RepeatedCompositeFieldContainer[FileStat]
-    def __init__(self, files: _Optional[int] = ..., bytes: _Optional[int] = ..., lines: _Optional[int] = ..., folders: _Optional[int] = ..., top: _Optional[_Iterable[_Union[FileStat, _Mapping]]] = ...) -> None: ...
+    languages: _containers.RepeatedCompositeFieldContainer[LanguageCount]
+    def __init__(self, files: _Optional[int] = ..., bytes: _Optional[int] = ..., lines: _Optional[int] = ..., folders: _Optional[int] = ..., top: _Optional[_Iterable[_Union[FileStat, _Mapping]]] = ..., languages: _Optional[_Iterable[_Union[LanguageCount, _Mapping]]] = ...) -> None: ...
+
+class LanguageCount(_message.Message):
+    __slots__ = ("language", "files", "lines")
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    LINES_FIELD_NUMBER: _ClassVar[int]
+    language: str
+    files: int
+    lines: int
+    def __init__(self, language: _Optional[str] = ..., files: _Optional[int] = ..., lines: _Optional[int] = ...) -> None: ...
 
 class FileStat(_message.Message):
     __slots__ = ("path", "kind", "size", "lines", "language", "commits", "authors", "last_commit", "last_time", "role")

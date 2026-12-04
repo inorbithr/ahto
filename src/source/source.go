@@ -82,6 +82,14 @@ type Server struct {
 	queries chan struct{}
 	// workers holds one token for each query worker running, in every mode (isolate.go).
 	workers chan struct{}
+	// spare holds query workers started ahead of the next queries (isolate.go takeSpare);
+	// spareWake closes when the fill under way adds one or ends.
+	spareMu      sync.Mutex
+	spare        []*spareWorker
+	spareWake    chan struct{}
+	spareFilling bool
+	spareFailed  bool
+	spareOff     bool
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
@@ -265,6 +273,7 @@ func (s *Server) warmDone(st *state) {
 func (s *Server) Close() error {
 	s.sync.Close()
 	s.cancel()
+	s.closeSpare()
 	s.warmDone(nil)
 	s.poll.Wait()
 	s.mu.Lock()

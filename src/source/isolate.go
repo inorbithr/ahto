@@ -442,22 +442,174 @@ func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerPro
 	if err := gob.NewEncoder(&in).Encode(req); err != nil {
 		return fail("the query could not be handed to its process: %v", err)
 	}
+	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot}
+	w, fresh := s.takeSpare(ctx), false
+	for {
+		if w == nil {
+			// No spare could be had: start one for this query.
+			if err := ctx.Err(); err != nil {
+				return fail("the query could not start its process: %v", err)
+			}
+			var err error
+			if w, err = newSpare(); err != nil {
+				return fail("the query could not start its process: %v", err)
+			}
+			fresh = true
+		}
+		// The worker dies with ctx.
+		stop := context.AfterFunc(ctx, w.kill)
+		_, err := w.in.Write(in.Bytes())
+		if err == nil {
+			err = w.in.Close()
+		}
+		if err == nil {
+			p.cmd, p.out, p.tail = w.cmd, w.out, w.tail
+			p.dec = gob.NewDecoder(bufio.NewReaderSize(p.out, 64<<10))
+			return p, nil
+		}
+		stop()
+		w.discard()
+		if ctx.Err() != nil {
+			return fail("the query could not start its process: %v", ctx.Err())
+		}
+		if fresh {
+			return fail("the query could not be handed to its process: %v", err)
+		}
+		// The spare had ended (killed from outside): start one for this query.
+		w = nil
+	}
+}
+
+// workerEnv is the environment of a worker: only what it needs of the parent's.
+func workerEnv() []string {
+	return childenv.Build(os.Environ(), []string{"PATH", "TMPDIR", "LANG", "LC_*"}, "MALLOC_ARENA_MAX=2")
+}
+
+// spareWorker is a worker started before its query: it has loaded the program and waits
+// for its request on standard input. Starting a process costs the gateway more the more
+// memory it holds (on macOS a fork copies the page tables: 35 ms on a fresh gateway, over
+// 130 ms on a warm one), so the next query takes the spare and does not wait for it.
+type spareWorker struct {
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	out  io.ReadCloser
+	tail *tailBuffer
+	kill context.CancelFunc
+}
+
+// newSpare starts a worker that waits for its request on standard input: a spare, or the
+// worker of a query no spare was ready for. Only kill ends it before its request.
+func newSpare() (*spareWorker, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return fail("the query could not start its process: %v", err)
+		return nil, err
 	}
-	cmd := workerCommand(ctx, exe, childenv.Build(os.Environ(), []string{"PATH", "TMPDIR", "LANG", "LC_*"}, "MALLOC_ARENA_MAX=2"))
-	cmd.Stdin = &in
-	p := &workerProc{s: s, cmd: cmd, cancel: cancel, tail: &tailBuffer{}, caps: c, slot: slot}
-	cmd.Stderr = p.tail
-	if p.out, err = cmd.StdoutPipe(); err != nil {
-		return fail("the query could not start its process: %v", err)
+	ctx, kill := context.WithCancel(context.Background())
+	w := &spareWorker{cmd: workerCommand(ctx, exe, workerEnv()), tail: &tailBuffer{}, kill: kill}
+	w.cmd.Stderr = w.tail
+	if w.in, err = w.cmd.StdinPipe(); err == nil {
+		if w.out, err = w.cmd.StdoutPipe(); err == nil {
+			err = w.cmd.Start()
+		}
 	}
-	if err := cmd.Start(); err != nil {
-		return fail("the query could not start its process: %v", err)
+	if err != nil {
+		kill()
+		return nil, err
 	}
-	p.dec = gob.NewDecoder(bufio.NewReaderSize(p.out, 64<<10))
-	return p, nil
+	return w, nil
+}
+
+// discard kills a spare and waits for it.
+func (w *spareWorker) discard() {
+	w.kill()
+	_ = w.in.Close()
+	_ = w.cmd.Wait()
+}
+
+// spares is how many spare workers wait. Two keep a spare ready for back-to-back calls and
+// for the parallel calls of one agent turn; each costs an idle process (about 65 MB).
+const spares = 2
+
+// takeSpare is a spare worker, or nil when none could be had, and starts the next ones in
+// the background. When none waits but one is starting, it waits for it (until ctx ends):
+// that one started earlier than a fresh one would.
+func (s *Server) takeSpare(ctx context.Context) *spareWorker {
+	for {
+		s.spareMu.Lock()
+		var w *spareWorker
+		if n := len(s.spare); n > 0 {
+			w = s.spare[n-1]
+			s.spare = s.spare[:n-1]
+		}
+		filling, wake := s.spareFilling, s.spareWake
+		if !s.spareOff && !filling {
+			s.spareFilling, s.spareFailed, filling = true, false, true
+			s.spareWake = make(chan struct{})
+			wake = s.spareWake
+			go s.fillSpare(wake)
+		}
+		s.spareMu.Unlock()
+		if w != nil || !filling {
+			return w
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return nil
+		}
+		s.spareMu.Lock()
+		failed := s.spareFailed
+		s.spareMu.Unlock()
+		if failed {
+			return nil
+		}
+	}
+}
+
+// fillSpare starts spare workers until spares wait, then closes wake. It stops at the
+// first that does not start, or when the server closed.
+func (s *Server) fillSpare(wake chan struct{}) {
+	for {
+		w, err := newSpare()
+		if err != nil {
+			s.logger.Warn().Err(err).Msg("source: a spare query worker did not start")
+		}
+		s.spareMu.Lock()
+		keep := w != nil && !s.spareOff && len(s.spare) < spares
+		if keep {
+			s.spare = append(s.spare, w)
+		}
+		done := !keep || len(s.spare) >= spares
+		if done {
+			s.spareFilling = false
+			s.spareFailed = w == nil
+			close(wake)
+		} else if s.spareWake == wake {
+			// Wake those waiting for this one; the next fill gets its own channel.
+			s.spareWake = make(chan struct{})
+			close(wake)
+			wake = s.spareWake
+		}
+		s.spareMu.Unlock()
+		if w != nil && !keep {
+			w.discard()
+		}
+		if done {
+			return
+		}
+	}
+}
+
+// closeSpare ends the spare workers for good (Close).
+func (s *Server) closeSpare() {
+	s.spareMu.Lock()
+	s.spareOff = true
+	ws := s.spare
+	s.spare = nil
+	s.spareMu.Unlock()
+	for _, w := range ws {
+		w.discard()
+	}
 }
 
 // next is the next frame of the answer. An error says the worker sent no more: it ended,
