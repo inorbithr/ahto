@@ -109,3 +109,7 @@ Awaiting the owner's design approval. No UI pull request until then.
 ## Packets table fit (2026-12-04)
 
 Cause of the right-hand clip: the shared `TABLE` const hard-codes `min-w-[820px]` (and the packets view added a wider override), so with the inspector open the table (about 752 px card at 1440, 592 px at 1280) was wider than its card and scrolled, cutting the Model column. Fix: the card is a container (`@container`), the table takes `min-w-0!`, and columns drop by card width (Session, In, Out, Bytes below 56rem; Agent below 48rem; Dir below 42rem; the agent name moves into the summary line). Model truncates with an ellipsis and a title tooltip. The phone layout (below md) is unchanged. Checked at 1440, 1280 and 390 px, light and dark.
+
+### Second pass (2026-12-04)
+
+Model ids are never truncated: the Model cell is nowrap and the Kind detail line gives the space (it truncates instead). Headers stack name over value in the inspector and use a 14rem name column in the Raw view; a comma list (anthropic-beta) takes one item per line, and values break at spaces or hyphens, anywhere only when a single word is wider than the column. The Sessions card is a `@container` too: Provider goes below 80rem, Started below 64rem, and the three latency cells merge into one "p50 · p95 · p99" cell below 72rem; no horizontal scroll at 1440 or 1280.

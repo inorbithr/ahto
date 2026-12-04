@@ -32,9 +32,26 @@ const MID = "@max-4xl:hidden";
 const MID2 = "@max-3xl:hidden";
 const MID3 = "@max-2xl:hidden";
 
-/** Headers as a name and value table: the same `Facts` the inspector uses for its rows; no key column, so long header names are not cut. Values arrive masked and are shown as given. */
-function Headers({ rows, empty }: { rows: readonly { name: string; value: string }[] | undefined; empty: string }) {
-  return rows?.length ? <Facts wrap rows={rows.map((h): [string, string] => [h.name, h.value])} /> : <p className="text-muted-foreground text-[12px] leading-[1.5]">{empty}</p>;
+/** Headers as name and value. `stack` puts the name above the value (the narrow inspector); otherwise a 14rem name column (the Raw view). A comma list (anthropic-beta) takes one item per line; a value breaks only at spaces and hyphens, and anywhere only when one word is wider than the column. */
+function Headers({ rows, empty, stack }: { rows: readonly { name: string; value: string }[] | undefined; empty: string; stack?: boolean }) {
+  if (!rows?.length) return <p className="text-muted-foreground text-[12px] leading-[1.5]">{empty}</p>;
+  return (
+    <dl className={cn("text-[12.5px]", stack ? "space-y-2.5" : "grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5")}>
+      {rows.map((h) => (
+        <div key={h.name} className={stack ? "" : "contents"}>
+          <dt className="text-muted-foreground min-w-0 font-mono text-[11.5px] leading-[18px] break-words">{h.name}</dt>
+          <dd className="min-w-0 font-mono text-[12px] leading-[18px] [overflow-wrap:anywhere]">
+            {h.value.split(/,\s*/).map((v, i, all) => (
+              <div key={i}>
+                {v}
+                {i < all.length - 1 ? "," : ""}
+              </div>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 /** The count and the latency and first-token percentiles of the packets in view, as the packets give them. */
@@ -131,12 +148,12 @@ function Packets({ params, set }: Q) {
                 <td className={cn(PHONE, MID3, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
                 <td className="max-md:max-w-[150px] md:min-w-[120px]">
                   <div className="whitespace-nowrap">{KIND_TEXT[p.kind]}</div>
-                  <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[200px]">
+                  <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[130px] @3xl:max-w-[200px]">
                     <span className="@3xl:hidden">{p.agent} · </span>
                     {p.summary}
                   </div>
                 </td>
-                <td className={cn(PHONE, "max-w-[110px] truncate font-mono")} title={p.model || undefined}>{p.model || "-"}</td>
+                <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.model || "-"}</td>
                 <td className={cn(PHONE, MID, NUM)}>{dash(p.tokIn)}</td>
                 <td className={cn(PHONE, MID, NUM)}>{dash(p.tokOut)}</td>
                 <td className={NUM}>{p.ms ? lat(p.ms) : "-"}</td>
@@ -198,7 +215,7 @@ function PacketDetail({ p }: { p: TapPacket }) {
         />
       </Sec>
       <Sec sentence title={p.dir === "out" ? "Request headers" : "Response headers"} aside={<span className="text-muted-foreground font-mono text-[11px]">secrets masked</span>}>
-        <Headers rows={p.headers} empty="None. A local tool or skill call has no HTTP headers." />
+        <Headers stack rows={p.headers} empty="None. A local tool or skill call has no HTTP headers." />
       </Sec>
       <Sec sentence title="Trace">
         <Kv rows={[["Source", "gateway"], ["Trace id", hex(p.n, 32).slice(0, 16) + "…"], ["Span id", hex(p.n + 90, 16)]]} />
@@ -218,21 +235,22 @@ function PacketDetail({ p }: { p: TapPacket }) {
 function Sessions() {
   return (
     <>
-      <section className={cn(CARD, "relative overflow-x-auto")}>
-        <table className={cn(TABLE, "min-w-[1240px]")}>
+      <section className={cn(CARD, "@container relative overflow-x-auto")}>
+        <table className={cn(TABLE, "min-w-0!")}>
           <thead className={HEAD}>
             <tr>
               <th className={TH}>Session</th>
               <th className={TH}>Agent</th>
-              <th className={TH}>Provider</th>
+              <th className={cn(TH, "@max-7xl:hidden")}>Provider</th>
               <th className={TH}>Model</th>
-              <th className={TH}>Started</th>
+              <th className={cn(TH, "@max-5xl:hidden")}>Started</th>
               <th className={cn(TH, "text-right")}>Turns</th>
               <th className={cn(TH, "text-right")}>Tokens in</th>
               <th className={cn(TH, "text-right")}>Tokens out</th>
-              <th className={cn(TH, "text-right")}>Latency p50</th>
-              <th className={cn(TH, "text-right")}>p95</th>
-              <th className={cn(TH, "text-right")}>p99</th>
+              <th className={cn(TH, "text-right @max-6xl:hidden")}>Latency p50</th>
+              <th className={cn(TH, "text-right @max-6xl:hidden")}>p95</th>
+              <th className={cn(TH, "text-right @max-6xl:hidden")}>p99</th>
+              <th className={cn(TH, "text-right @6xl:hidden")}>Latency p50 · p95 · p99</th>
               <th className={TH}>Capture</th>
               <th className={TH}>Bodies</th>
             </tr>
@@ -244,17 +262,18 @@ function Sessions() {
               <tr key={s.id} className={ROW}>
                 <td className="font-mono whitespace-nowrap">{s.id}</td>
                 <td>{s.agent}</td>
-                <td>{s.provider}</td>
-                <td className="font-mono">{s.model}</td>
-                <td className="text-muted-foreground font-mono">{s.started}</td>
+                <td className="@max-7xl:hidden">{s.provider}</td>
+                <td className="font-mono whitespace-nowrap">{s.model}</td>
+                <td className="text-muted-foreground font-mono @max-5xl:hidden">{s.started}</td>
                 <td className={NUM}>{s.turns}</td>
                 <td className={NUM}>{s.tokIn === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokIn)}`}</td>
                 <td className={NUM}>{s.tokOut === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokOut)}`}</td>
                 {q.map((v, i) => (
-                  <td key={i} className={NUM}>
+                  <td key={i} className={cn(NUM, "@max-6xl:hidden")}>
                     {v}
                   </td>
                 ))}
+                <td className={cn(NUM, "@6xl:hidden")}>{q.join(" · ")}</td>
                 <td>
                   <Pill square tone={s.source === "Gateway" ? "live" : "info"}>
                     {s.source}
