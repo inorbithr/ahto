@@ -383,6 +383,6 @@ run was made, so it is unverified.
   (checked 2026-12-04). Chosen: qwen3-coder:30b (Apache-2.0, 3.3B active parameters, runs on a
   CPU); `qwen3:1.7b` is named in the docs for a small machine. Built: `Check` asks `/api/show`
   and reports "no tool calling" when the model lists capabilities without `tools` (an older
-  server that lists none is not blamed). Limit, found live: `/api/show` lists `tools` for `qwen2.5-coder:7b` too, so the check cannot catch that model; only the live test (`TestLiveOllama`) does. Overlap: PR 789 edits `chat.go` (the stream loop,
+  server that lists none is not blamed). Limit, found live: `/api/show` lists `tools` for `qwen2.5-coder:7b` too, so the check cannot catch that model; only the live test (`TestLiveOllama`) does. Proved live 2026-12-04 (Ollama 0.40.21, CPU): `TestLiveOllama` passes for `qwen3-coder:30b` (tool_call, tool_result, answer 42, 2 turns, 56 s) and `qwen3:1.7b`, fails for `qwen2.5-coder:7b`. Overlap: PR 789 edits `chat.go` (the stream loop,
   `turn`) and PR 793 edits `claude.go`, `dispatch.go`, `settings.go` (`httpsURL`); this change
   touches `Check` and the `defaults` map only, so the hunks do not meet.
