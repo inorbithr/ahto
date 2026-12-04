@@ -199,16 +199,19 @@ func TestSelected(t *testing.T) {
 	if got, _ := Selected(Config{}, []string{"/usr/local/go/src/fmt/print.go"}); got {
 		t.Error("the standard library is selected")
 	}
-	// A "module std" go.mod above the package (the toolchain's own) is never selected.
-	goroot := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(goroot, "src/fmt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(goroot, "src/go.mod"), []byte("module std\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := Selected(Config{}, []string{filepath.Join(goroot, "src/fmt/print.go")}); got {
-		t.Error("a module std package is selected")
+	// A "module std" or "module cmd" go.mod above the package (the toolchain's own) is
+	// never selected.
+	for _, mod := range []string{"std", "cmd"} {
+		goroot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(goroot, "src/fmt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(goroot, "src/go.mod"), []byte("module "+mod+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := Selected(Config{}, []string{filepath.Join(goroot, "src/fmt/print.go")}); got {
+			t.Errorf("a module %s package is selected", mod)
+		}
 	}
 	if got := trimmed("/a/b=>mod@v1;/c=>x", "/a/b/f.go"); got != "mod@v1/f.go" {
 		t.Error(got)
