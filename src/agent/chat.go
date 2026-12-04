@@ -82,7 +82,45 @@ func (a *chatAgent) Check(ctx context.Context) Status {
 	}) {
 		return Status{Reason: fmt.Sprintf("model %s is not on the server; pull it first", a.cfg.Model)}
 	}
+	if a.quirks.listsModel {
+		if r := a.noTools(ctx); r != "" {
+			return Status{Reason: r}
+		}
+	}
 	return Status{Ready: true, Version: a.cfg.BaseURL}
+}
+
+// noTools asks Ollama (/api/show, beside the /v1 API) what the model can do. It returns a
+// reason when the model lists capabilities without "tools": it would write a tool call as
+// text and the run would end with that text. An older server that lists none, or any
+// failure, gives "" (the model is not blamed on a guess).
+func (a *chatAgent) noTools(ctx context.Context) string {
+	b, err := json.Marshal(map[string]string{"model": a.cfg.Model})
+	if err != nil {
+		return ""
+	}
+	u := strings.TrimSuffix(strings.TrimSuffix(a.cfg.BaseURL, "/"), "/v1") + "/api/show"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(b))
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&show) != nil {
+		return ""
+	}
+	if len(show.Capabilities) == 0 || slices.Contains(show.Capabilities, "tools") {
+		return ""
+	}
+	return fmt.Sprintf("model %s has no tool calling (capabilities: %s), so MCP tools would never run; use a model with the tools capability, such as %s",
+		a.cfg.Model, strings.Join(show.Capabilities, ", "), OllamaDefault)
 }
 
 // do sends one request to the API. A status other than 200 is an error with the API's

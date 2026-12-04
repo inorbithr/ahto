@@ -26,6 +26,7 @@ type fakeChat struct {
 	status   int
 	body     string
 	models   []string
+	caps     map[string][]string // /api/show capabilities by model; nil: the route does not exist
 }
 
 func (f *fakeChat) start(t *testing.T) string {
@@ -40,6 +41,15 @@ func (f *fakeChat) start(t *testing.T) string {
 			return
 		}
 		switch r.URL.Path {
+		case "/api/show":
+			var req struct{ Model string }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			caps, ok := f.caps[req.Model]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": caps})
 		case "/v1/models":
 			var data []map[string]string
 			for _, m := range f.models {
@@ -232,6 +242,19 @@ func TestChatErrorsAndQuirks(t *testing.T) {
 	cfg.Model = "llama3.3:70b"
 	if s := newChat(Ollama, cfg, nil, true, nil, "").Check(ctx); s.Ready || !strings.Contains(s.Reason, "pull it first") {
 		t.Errorf("ollama missing model %+v", s)
+	}
+	// A model without the tools capability is not ready; one with it, or a server that
+	// lists no capabilities, is.
+	f = &fakeChat{models: []string{"plain", "coder", "old"}, caps: map[string][]string{"plain": {"completion"}, "coder": {"completion", "tools"}}}
+	base = f.start(t)
+	for model, ready := range map[string]bool{"plain": false, "coder": true, "old": true} {
+		s := newChat(Ollama, Config{Auth: AuthNone, Model: model, BaseURL: base}, nil, true, nil, "").Check(ctx)
+		if s.Ready != ready || (!ready && !strings.Contains(s.Reason, "no tool calling")) {
+			t.Errorf("ollama %s: %+v", model, s)
+		}
+	}
+	if OllamaDefault == "qwen2.5-coder:7b" {
+		t.Error("the default ollama model does not call tools")
 	}
 	if f.auth[0] != "" {
 		t.Errorf("ollama sent a key: %q", f.auth[0])
