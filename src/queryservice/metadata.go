@@ -16,7 +16,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/source"
 )
 
 // What a generic Flight SQL tool sees when it browses the lake: one catalog with one
@@ -126,7 +125,7 @@ func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arro
 		for _, n := range names {
 			rr, err := st.engine.SelectArrow(ctx, "SELECT * FROM "+n, 1)
 			if err != nil {
-				return nil, nil, source.StatusOf(err)
+				return nil, nil, s.fail(err)
 			}
 			schemas = append(schemas, flight.SerializeSchema(rr.Schema(), memory.DefaultAllocator))
 			rr.Release()
