@@ -297,7 +297,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 	}
 	if contains(f.Arms, FilesGitAhto) || contains(f.Arms, AhtoOnly) {
-		if f.MCPURL, err = withGroups(f.MCPURL); err != nil {
+		if f.MCPURL, err = withParam(f.MCPURL, "tools", ahtoGroups, true); err != nil {
 			return err
 		}
 		if b.ahtoTools, b.readOnly, err = listTools(ctx, f.MCPURL); err != nil {
@@ -340,7 +340,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 			continue
 		}
 		s := ahto
-		if s.URL, err = withRepo(f.MCPURL, tk.RepoID); err != nil {
+		if s.URL, err = withParam(f.MCPURL, "repo", tk.RepoID, false); err != nil {
 			return err
 		}
 		if b.scoped[tk.RepoID], err = newAgent(map[string]agent.MCPServer{"ahto": s}); err != nil {
@@ -726,31 +726,19 @@ func (s *spending) reserve(arm string, runUSD float64) float64 {
 	return perRun[arm].usd
 }
 
-// withGroups is the MCP URL of the ahto arms: ahtoGroups' tools only, unless the URL
-// already names its own view with ?tools=.
-func withGroups(raw string) (string, error) {
+// withParam is the MCP URL raw with the query parameter key set to value. keep leaves a
+// key the URL already has as it is: the ahto arms get ahtoGroups' tools only unless the
+// URL names its own view with ?tools=, while ?repo= always scopes a pinned question.
+func withParam(raw, key, value string, keep bool) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", fmt.Errorf("the MCP URL %q: %w", raw, err)
 	}
 	q := u.Query()
-	if q.Has("tools") {
+	if keep && q.Has(key) {
 		return raw, nil
 	}
-	q.Set("tools", ahtoGroups)
-	u.RawQuery = q.Encode()
-	return u.String(), nil
-}
-
-// withRepo is the MCP URL u scoped to one repository: a tool call naming no repository
-// reads repo.
-func withRepo(raw, repo string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("the MCP URL %q: %w", raw, err)
-	}
-	q := u.Query()
-	q.Set("repo", repo)
+	q.Set(key, value)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

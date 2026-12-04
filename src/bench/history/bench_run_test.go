@@ -273,13 +273,19 @@ func TestCap(t *testing.T) {
 	}
 }
 
-func TestWithGroups(t *testing.T) {
-	for in, want := range map[string]string{
-		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=core",
-		"http://127.0.0.1:1/mcp?tools=full": "http://127.0.0.1:1/mcp?tools=full",
+func TestWithParam(t *testing.T) {
+	for _, c := range []struct {
+		in, key, value string
+		keep           bool
+		want           string
+	}{
+		{"http://127.0.0.1:1/mcp", "tools", ahtoGroups, true, "http://127.0.0.1:1/mcp?tools=core"},
+		{"http://127.0.0.1:1/mcp?tools=full", "tools", ahtoGroups, true, "http://127.0.0.1:1/mcp?tools=full"},
+		{"http://127.0.0.1:1/mcp?tools=core", "repo", "r1", false, "http://127.0.0.1:1/mcp?repo=r1&tools=core"},
+		{"http://127.0.0.1:1/mcp?repo=r0", "repo", "r1", false, "http://127.0.0.1:1/mcp?repo=r1"},
 	} {
-		if got, err := withGroups(in); err != nil || got != want {
-			t.Errorf("withGroups(%q) = %q, %v; want %q", in, got, err, want)
+		if got, err := withParam(c.in, c.key, c.value, c.keep); err != nil || got != c.want {
+			t.Errorf("withParam(%q, %q, %q, %v) = %q, %v; want %q", c.in, c.key, c.value, c.keep, got, err, c.want)
 		}
 	}
 }
