@@ -29,6 +29,9 @@ const testWriteToken = "test-write-token"
 
 // TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
+	if os.Getenv(tapChildEnv) != "" {
+		tapChild()
+	}
 	dir, err := os.MkdirTemp("", "ahto-cli-test-")
 	if err != nil {
 		panic(err)

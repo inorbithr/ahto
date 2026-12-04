@@ -53,6 +53,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch; off by default, and a run on a peer needs Linux and Firecracker ([agents](agents.md#use-it)) |
 | `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
+| `agent tap` | the calls your local agents made through the [agent tap](debugger.md#agent-traffic), with P50, P95 and P99; `--follow` prints each call as it ends, and `agent tap -- claude ...` runs an agent through the tap and prints its calls on stderr ([debugger](debugger.md#watch-it-from-the-command-line)) |
 | `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |
 | `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link |
 | `task ready`, `task plan`, `task chain`, `task late` | the tasks to start next, the open tasks fitted into days at `--hours-per-day` from `--start`, the longest chain of dependencies by hours, and what is late |

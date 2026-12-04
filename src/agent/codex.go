@@ -73,20 +73,20 @@ func (a *codexAgent) args(t Task, proxy string) []string {
 		args = append(args, "-m", m)
 	}
 	if proxy != "" {
-		args = append(args, "-c", "model_provider="+tomlString("openai"), "-c", "openai_base_url="+tomlString(proxy+"/v1"))
+		args = append(args, "-c", "model_provider="+TOMLString("openai"), "-c", "openai_base_url="+TOMLString(proxy+"/v1"))
 	}
 	for _, n := range sortedKeys(a.mcp) {
 		s, key := a.mcp[n], "mcp_servers."+tomlKey(n)
 		if s.URL != "" {
-			args = append(args, "-c", key+".url="+tomlString(s.URL))
+			args = append(args, "-c", key+".url="+TOMLString(s.URL))
 			for _, h := range sortedKeys(s.Headers) {
-				args = append(args, "-c", key+".env_http_headers."+tomlKey(h)+"="+tomlString(mcpHeaderEnv(n, h)))
+				args = append(args, "-c", key+".env_http_headers."+tomlKey(h)+"="+TOMLString(mcpHeaderEnv(n, h)))
 			}
 			continue
 		}
-		args = append(args, "-c", key+".command="+tomlString(s.Command[0]), "-c", key+".args="+tomlArray(s.Command[1:]))
+		args = append(args, "-c", key+".command="+TOMLString(s.Command[0]), "-c", key+".args="+tomlArray(s.Command[1:]))
 		for _, k := range sortedKeys(s.Env) {
-			args = append(args, "-c", key+".env."+tomlKey(k)+"="+tomlString(s.Env[k]))
+			args = append(args, "-c", key+".env."+tomlKey(k)+"="+TOMLString(s.Env[k]))
 		}
 	}
 	return append(args, "-")
@@ -103,8 +103,8 @@ func (a *codexAgent) env(proxy keyRoute) []string {
 	return childEnv([]string{"CODEX_HOME"}, set)
 }
 
-// tomlString writes s as a TOML basic string.
-func tomlString(s string) string {
+// TOMLString writes s as a TOML basic string.
+func TOMLString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range s {
@@ -125,7 +125,7 @@ func tomlString(s string) string {
 func tomlArray(items []string) string {
 	q := make([]string, len(items))
 	for i, s := range items {
-		q[i] = tomlString(s)
+		q[i] = TOMLString(s)
 	}
 	return "[" + strings.Join(q, ", ") + "]"
 }
@@ -134,7 +134,7 @@ func tomlArray(items []string) string {
 func tomlKey(k string) string {
 	for _, r := range k {
 		if !bareChar(r) {
-			return tomlString(k)
+			return TOMLString(k)
 		}
 	}
 	if k == "" {

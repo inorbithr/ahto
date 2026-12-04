@@ -3,14 +3,31 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // tapRing is how many packets the agent tap keeps: a list's largest page.
@@ -67,4 +84,321 @@ func tapListen(ctx context.Context, cmd *ucli.Command, s *agent.Settings) (*agen
 	}
 	log.Info().Str("addr", "http://"+bound+"/tap/").Msg("agent tap listening")
 	return tap, stop, nil
+}
+
+// agentTap is `ahto agent tap`: the agent tap's packets as a list, followed as they
+// come, or those of one command it runs through the tap (atlas/rfc/0045).
+func agentTap() *ucli.Command {
+	return &ucli.Command{
+		Name:      "tap",
+		Usage:     "list or follow your agents' model calls through the agent tap, or run an agent through it",
+		ArgsUsage: "[-- command [args...]]",
+		Description: "Lists the newest packets, oldest first, then their summary. --follow keeps printing " +
+			"packets as they come. With a command, runs it with its model calls sent through the tap " +
+			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url) and prints its packets on " +
+			"stderr while it runs, then their summary.",
+		Flags: []ucli.Flag{
+			&ucli.BoolFlag{Name: "follow", Aliases: []string{"f"}, Usage: "keep printing packets as they come, until interrupted"},
+			&ucli.StringFlag{Name: "agent", Usage: "only this agent's packets"},
+			&ucli.StringFlag{Name: "session", Usage: "only this session's packets"},
+			&ucli.StringFlag{Name: "name", Usage: "only the packets that name this tool or skill"},
+			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
+			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
+			gatewayFlag(""),
+			outputFlag(),
+		},
+		Action: runAgentTap,
+	}
+}
+
+func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
+	f := &debugv1.AgentTrafficFilter{
+		Agent: cmd.String("agent"), Session: cmd.String("session"), Name: cmd.String("name"), Kinds: cmd.StringSlice("kind"),
+	}
+	wrap := cmd.Args().Present()
+	if (wrap || cmd.Bool("follow")) && cmd.String("output") == "json" {
+		return errors.New("a followed tap prints one packet per line: use -o jsonl, csv or text")
+	}
+	return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+		size := int32(min(max(cmd.Int("limit"), 1), tapRing)) //nolint:gosec // bounded
+		if wrap {
+			size = 1 // only where the tap is and its next seq
+		}
+		out, err := c.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{Filter: f, PageSize: size})
+		if err != nil {
+			return err
+		}
+		if !out.GetEnabled() {
+			return errors.New("the agent tap is off on this gateway; start `ahto serve` with --tap-listen")
+		}
+		if wrap {
+			return tapRun(ctx, cmd, c, f, out)
+		}
+		pk := slices.Clone(out.GetPackets())
+		slices.Reverse(pk) // oldest first, as a follow goes on
+		if !cmd.Bool("follow") {
+			t := newTable(len(pk), tapHeader...)
+			for _, p := range pk {
+				t.Add(packetCells(p)...)
+			}
+			if err := printProto(cmd, pk, out, t); err != nil {
+				return err
+			}
+			if cmd.String("output") == "text" && len(pk) > 0 {
+				_, err = fmt.Fprintln(cmd.Writer, summaryLine(out.GetSummary()))
+			}
+			return err
+		}
+		p := newTapPrinter(cmd.Writer, cmd.ErrWriter, cmd.String("output"))
+		for _, m := range pk {
+			if err := p.packet(m); err != nil {
+				return err
+			}
+		}
+		return tapWatch(ctx, c, f, out.GetNextSeq(), p)
+	})
+}
+
+// tapRun runs the command of cmd's arguments with its model calls through the tap that
+// out names, prints its packets on stderr while it runs and their summary after, and
+// exits with its exit code.
+func tapRun(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient, f *debugv1.AgentTrafficFilter, out *debugv1.ListAgentTrafficResponse) error {
+	if out.GetAddr() == "" {
+		return errors.New("the agent tap has no listener; start `ahto serve` with --tap-listen")
+	}
+	cfg, _ := config.FromContext[Settings](ctx)
+	args, env := tapCommand(out.GetAddr(), cmd.Args().Slice(), cfg.Agents.Codex.Auth)
+	p := newTapPrinter(cmd.ErrWriter, cmd.ErrWriter, cmd.String("output"))
+	wctx, stop := context.WithCancel(ctx)
+	defer stop()
+	watched := make(chan error, 1)
+	go func() { watched <- tapWatch(wctx, c, f, out.GetNextSeq(), p) }()
+
+	child := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // the person's own command
+	child.Stdin, child.Stdout, child.Stderr = cmd.Root().Reader, cmd.Writer, p
+	child.Env = append(os.Environ(), env...)
+	runErr := child.Run()
+
+	// The tap records a packet after its reply, and a stream sends a summary at most
+	// once a second: wait for the last ones briefly.
+	p.settle(tapGrace, tapSummaryWait)
+	stop()
+	werr := <-watched
+	if s := p.lastSummary(); s != nil && cmd.String("output") == "text" {
+		_, _ = fmt.Fprintln(cmd.ErrWriter, summaryLine(s))
+	}
+	if ee := (*exec.ExitError)(nil); errors.As(runErr, &ee) {
+		return ucli.Exit("", max(ee.ExitCode(), 1))
+	}
+	return cmp.Or(runErr, werr)
+}
+
+const (
+	tapGrace       = 250 * time.Millisecond  // for the packets of the last reply
+	tapSummaryWait = 1250 * time.Millisecond // for the summary after them
+)
+
+// tapCommand is args with the model calls of the agent it starts sent through the tap
+// at addr, and the environment to add. claude reads ANTHROPIC_BASE_URL. codex takes
+// openai_base_url on its command line and sends <base>/responses and <base>/models: at
+// the ChatGPT backend when it signs in with a subscription, at the API with a key.
+func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
+	base := "http://" + addr + "/tap/"
+	env := []string{"ANTHROPIC_BASE_URL=" + base + "anthropic"}
+	if filepath.Base(args[0]) == "codex" {
+		u := base + "codex/codex"
+		if codexAuth == agent.AuthAPIKey {
+			u = base + "openai/v1"
+		}
+		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(u)}, args[1:]...)
+	}
+	return args, env
+}
+
+// tapWatch prints the packets from seq from on until ctx ends or the stream does.
+func tapWatch(ctx context.Context, c debugv1.DebugServiceClient, f *debugv1.AgentTrafficFilter, from uint64, p *tapPrinter) error {
+	st, err := c.WatchAgentTraffic(ctx, &debugv1.WatchAgentTrafficRequest{Filter: f, FromSeq: from})
+	for err == nil {
+		var m *debugv1.WatchAgentTrafficResponse
+		if m, err = st.Recv(); err != nil {
+			break
+		}
+		if d := m.GetDropped(); d > 0 {
+			p.note(fmt.Sprintf("%d packets were missed: the tap kept newer ones before they were read", d))
+		}
+		switch {
+		case m.GetPacket() != nil:
+			err = p.packet(m.GetPacket())
+		case m.GetSummary() != nil:
+			p.summary(m.GetSummary())
+		}
+	}
+	if errors.Is(err, io.EOF) || ctx.Err() != nil || status.Code(err) == codes.Canceled {
+		err = nil // the stream ended or the caller stopped it
+	}
+	return err
+}
+
+// tapHeader is the columns of a packet row.
+var tapHeader = []string{"TIME", "AGENT", "KIND", "MODEL", "NAME", "STATUS", "IN", "OUT", "TTFT", "LATENCY", "ERROR"}
+
+// tapWidths are the text widths of a followed row's columns, the last unpadded.
+var tapWidths = []int{12, 10, 14, 22, 24, 6, 7, 7, 8, 8, 0}
+
+// packetCells is p as the cells of tapHeader; what an agent or a peer sent is flattened.
+func packetCells(p *debugv1.AgentPacket) []string {
+	at := "-"
+	if p.GetTime() != nil {
+		at = p.GetTime().AsTime().Local().Format("15:04:05.000")
+	}
+	name := p.GetName()
+	if s := p.GetMcpServer(); s != "" {
+		name = s + "/" + name
+	}
+	num := func(n int64) string {
+		if n == 0 {
+			return "-"
+		}
+		return strconv.FormatInt(n, 10)
+	}
+	return []string{
+		at, records.Dash(flat(p.GetAgent(), 10)), p.GetKind(), records.Dash(flat(p.GetModel(), 22)),
+		records.Dash(flat(name, 24)), num(int64(p.GetStatus())), num(p.GetInputTokens()), num(p.GetOutputTokens()),
+		micros(p.GetTtftUs()), micros(p.GetLatencyUs()), records.Dash(flat(p.GetError(), 80)),
+	}
+}
+
+// micros is a duration in microseconds, short: µs, ms or s; "-" when 0.
+func micros(us int64) string {
+	switch {
+	case us <= 0:
+		return "-"
+	case us < 1000:
+		return strconv.FormatInt(us, 10) + "µs"
+	case us < 1e6:
+		return strconv.FormatFloat(float64(us)/1e3, 'f', 1, 64) + "ms"
+	}
+	return strconv.FormatFloat(float64(us)/1e6, 'f', 2, 64) + "s"
+}
+
+// summaryLine is s on one line: replies and errors, latency and time to first token
+// percentiles, tokens and tool calls.
+func summaryLine(s *debugv1.AgentTrafficSummary) string {
+	return fmt.Sprintf("%d replies, %d errors · latency p50 %s p95 %s p99 %s · ttft p50 %s p95 %s p99 %s · "+
+		"tokens in %d out %d cache read %d write %d · %d tool calls",
+		s.GetReplies(), s.GetErrors(),
+		micros(s.GetLatencyP50Us()), micros(s.GetLatencyP95Us()), micros(s.GetLatencyP99Us()),
+		micros(s.GetTtftP50Us()), micros(s.GetTtftP95Us()), micros(s.GetTtftP99Us()),
+		s.GetInputTokens(), s.GetOutputTokens(), s.GetCacheReadTokens(), s.GetCacheWriteTokens(), s.GetToolCalls())
+}
+
+// tapPrinter prints packets one per line as they come, in text, csv or jsonl, with its
+// notes on a second writer. It is also the io.Writer a wrapped command's stderr goes
+// through, so their lines do not interleave.
+type tapPrinter struct {
+	mu      sync.Mutex
+	w, errw io.Writer
+	format  string
+	csv     *csv.Writer
+	head    bool // the header is out
+	sum     *debugv1.AgentTrafficSummary
+	seen    bool          // a packet came
+	settled bool          // no packet came since the last summary
+	sumc    chan struct{} // a summary came
+}
+
+func newTapPrinter(w, errw io.Writer, format string) *tapPrinter {
+	return &tapPrinter{w: w, errw: errw, format: format, csv: csv.NewWriter(w), settled: true, sumc: make(chan struct{}, 1)}
+}
+
+func (p *tapPrinter) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.w.Write(b)
+}
+
+func (p *tapPrinter) packet(m *debugv1.AgentPacket) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seen, p.settled = true, false
+	switch p.format {
+	case "jsonl":
+		raw, err := transcode.MarshalOptions(false).Marshal(m)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(p.w, "%s\n", raw)
+		return err
+	case "csv":
+		if !p.head {
+			p.head = true
+			_ = p.csv.Write(tapHeader)
+		}
+		_ = p.csv.Write(packetCells(m))
+		p.csv.Flush()
+		return p.csv.Error()
+	}
+	var b strings.Builder
+	row := func(cells []string) {
+		for i, c := range cells {
+			if tapWidths[i] == 0 {
+				b.WriteString(c)
+				continue
+			}
+			fmt.Fprintf(&b, "%-*s  ", tapWidths[i], c)
+		}
+		b.WriteString("\n")
+	}
+	if !p.head {
+		p.head = true
+		row(tapHeader)
+	}
+	row(packetCells(m))
+	_, err := io.WriteString(p.w, b.String())
+	return err
+}
+
+func (p *tapPrinter) summary(s *debugv1.AgentTrafficSummary) {
+	p.mu.Lock()
+	p.sum, p.settled = s, true
+	p.mu.Unlock()
+	select {
+	case p.sumc <- struct{}{}:
+	default:
+	}
+}
+
+func (p *tapPrinter) lastSummary() *debugv1.AgentTrafficSummary {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.seen {
+		return nil
+	}
+	return p.sum
+}
+
+func (p *tapPrinter) note(s string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, _ = fmt.Fprintln(p.errw, "ahto agent tap: "+s)
+}
+
+// settle waits grace for the last packets, then up to wait more for a summary after them.
+func (p *tapPrinter) settle(grace, wait time.Duration) {
+	time.Sleep(grace)
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for {
+		p.mu.Lock()
+		done := p.settled
+		p.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-p.sumc:
+		case <-t.C:
+			return
+		}
+	}
 }

@@ -2,16 +2,24 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc"
 
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
+	"github.com/inorbithr/ahto/src/debug"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // TestTapRoutes: the provider routes follow each agent's base URL, and every agent whose
@@ -125,4 +133,226 @@ func TestTapListen(t *testing.T) {
 			t.Fatal("the call was not recorded")
 		}
 	}
+}
+
+// TestTapCommand: claude's calls go through the tap by its base URL; codex's by its
+// openai_base_url, at the ChatGPT backend's route when it signs in with a subscription
+// and at the API's with a key; the command keeps its own arguments.
+func TestTapCommand(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		auth string
+		want string
+	}{
+		{[]string{"claude", "-p", "hi"}, agent.AuthSubscription, "claude -p hi"},
+		{[]string{"/bin/codex", "exec", "hi"}, agent.AuthSubscription, `/bin/codex -c openai_base_url="http://127.0.0.1:9/tap/codex/codex" exec hi`},
+		{[]string{"codex", "exec"}, agent.AuthAPIKey, `codex -c openai_base_url="http://127.0.0.1:9/tap/openai/v1" exec`},
+	} {
+		args, env := tapCommand("127.0.0.1:9", c.args, c.auth)
+		if got := strings.Join(args, " "); got != c.want {
+			t.Errorf("%v: %s, want %s", c.args, got, c.want)
+		}
+		if !slices.Equal(env, []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:9/tap/anthropic"}) {
+			t.Errorf("env %v", env)
+		}
+	}
+}
+
+func TestMicros(t *testing.T) {
+	for us, want := range map[int64]string{0: "-", 999: "999µs", 1500: "1.5ms", 2_340_000: "2.34s"} {
+		if got := micros(us); got != want {
+			t.Errorf("micros(%d) = %q, want %q", us, got, want)
+		}
+	}
+}
+
+// tapChildEnv makes the test binary tapChild: the command a wrapped tap runs.
+const tapChildEnv = "AHTO_TEST_TAP_CHILD"
+
+// tapChild sends one model call to ANTHROPIC_BASE_URL, says so on stdout and exits 3.
+func tapChild() {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages", strings.NewReader(`{"model":"m","messages":[]}`))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+		var resp *http.Response
+		if resp, err = http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(2)
+	}
+	_, _ = os.Stdout.WriteString("child done\n")
+	os.Exit(3)
+}
+
+// tapGateway serves a debug service with a listening tap whose anthropic route goes to
+// a fake model, and answers the gateway's and the tap's addresses.
+func tapGateway(t *testing.T) (gw string, tap *agenttap.Tap) {
+	t.Helper()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"type":"message","model":"m","content":[],"usage":{"input_tokens":5,"output_tokens":7}}`))
+	}))
+	t.Cleanup(up.Close)
+	tap, err := agenttap.NewTap(t.Context(), agenttap.NewRing(64), []agenttap.Route{{Name: "anthropic", Upstream: up.URL}}, agenttap.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tap.Close)
+	if _, err := tap.Listen(t.Context(), "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	srv := debug.NewServer(nil, nil, nil)
+	srv.SetTap(tap)
+	lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grpc.NewServer()
+	debugv1.RegisterDebugServiceServer(g, srv)
+	go func() { _ = g.Serve(lis) }()
+	t.Cleanup(g.Stop)
+	return lis.Addr().String(), tap
+}
+
+// tapCall sends one model call through the tap and waits until both its packets are kept.
+func tapCall(t *testing.T, tap *agenttap.Tap) {
+	t.Helper()
+	n := tap.Ring().Last()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+tap.Addr()+"/tap/anthropic/v1/messages",
+		strings.NewReader(`{"model":"m","messages":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	for deadline := time.Now().Add(5 * time.Second); tap.Ring().Last() < n+2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the tap kept no packets")
+		}
+	}
+}
+
+// TestAgentTap: the list prints the call's request and reply oldest first with the
+// reply's tokens and a summary line, and one JSON object per packet with -o jsonl; a
+// gateway with the tap off says how to turn it on; a followed tap refuses -o json.
+func TestAgentTap(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+
+	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 4 || !strings.Contains(rows[1], "model_request") || !strings.Contains(rows[2], "model_response") {
+		t.Fatalf("list:\n%s", out)
+	}
+	if f := strings.Fields(rows[2]); !slices.Contains(f, "5") || !slices.Contains(f, "7") {
+		t.Errorf("reply row lacks its tokens: %s", rows[2])
+	}
+	if !strings.HasPrefix(rows[3], "1 replies, 0 errors · latency p50 ") || !strings.Contains(rows[3], "tokens in 5 out 7") {
+		t.Errorf("summary: %s", rows[3])
+	}
+
+	out, err = runCLI(t, "", "agent", "tap", "--gateway", gw, "--kind", "model_response", "-o", "jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Kind        string `json:"kind"`
+		OutputToken string `json:"output_tokens"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &p); err != nil || p.Kind != "model_response" || p.OutputToken != "7" {
+		t.Errorf("jsonl %q: %+v %v", out, p, err)
+	}
+
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "-f", "-o", "json"); err == nil || !strings.Contains(err.Error(), "jsonl") {
+		t.Errorf("follow -o json: %v", err)
+	}
+
+	off := debug.NewServer(nil, nil, nil)
+	lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grpc.NewServer()
+	debugv1.RegisterDebugServiceServer(g, off)
+	go func() { _ = g.Serve(lis) }()
+	defer g.Stop()
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", lis.Addr().String()); err == nil || !strings.Contains(err.Error(), "--tap-listen") {
+		t.Errorf("tap off: %v", err)
+	}
+}
+
+// TestAgentTapFollow: a followed tap prints the backlog, then a call made after it.
+func TestAgentTapFollow(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var out testwait.Buffer
+	done := make(chan error, 1)
+	go func() {
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = &out, &out
+		done <- cmd.Run(ctx, []string{"ahto", "--log-level", "error", "agent", "tap", "-f", "--gateway", gw, "-o", "jsonl"})
+	}()
+	for deadline := time.Now().Add(5 * time.Second); strings.Count(out.String(), "\n") < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no backlog: %q", out.String())
+		}
+	}
+	tapCall(t, tap)
+	for deadline := time.Now().Add(5 * time.Second); strings.Count(out.String(), "\n") < 4; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the new call was not followed: %q", out.String())
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("follow ended with %v", err)
+	}
+}
+
+// TestAgentTapRun: a wrapped command's model calls go through the tap; its packets and
+// the summary of its run go to stderr, its own output to stdout, and its exit code is
+// the tap's.
+func TestAgentTapRun(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap) // before the run: not in its summary
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(tapChildEnv, "1")
+	exited := -1
+	defer func(f func(int)) { ucli.OsExiter = f }(ucli.OsExiter)
+	ucli.OsExiter = func(code int) { exited = code }
+
+	out, errOut, err := runCLI2(t, "", "agent", "tap", "--gateway", gw, "--", exe)
+	if exited != 3 && !strings.Contains(errString(err), "exit") {
+		t.Errorf("exit %d, err %v", exited, err)
+	}
+	if out != "child done\n" {
+		t.Errorf("stdout %q", out)
+	}
+	if strings.Count(errOut, "model_request") != 1 || strings.Count(errOut, "model_response") != 1 ||
+		!strings.Contains(errOut, "1 replies, 0 errors") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

@@ -66,6 +66,21 @@ tools the agent offered, the status, the sizes, the time to the first token and 
 | `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99, the routes and the address the tap listens on |
 | `GET /v1/debug/agent/traffic/watch` | each call as it ends; `from_seq` continues a list without a gap |
 
+### Watch it from the command line
+
+`ahto agent tap` lists the last 50 calls (`--limit`, up to 4096), oldest first, with a
+line of P50, P95 and P99 latency, time to the first token, tokens and tool calls under
+them. `--agent`, `--session`, `--name` and `--kind` (`model_request`, `model_response`,
+`tool_call`, `tool_result`, `mcp_call`, `skill_load`, `hook`) narrow it. `--follow` prints
+the list, then each call as it ends, until you stop it. `-o jsonl` and `-o csv` print one
+call per line for a script.
+
+`ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
+input and output through, prints its calls on stderr while it runs and the summary when it
+exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
+Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
+with an API key. Without the tap on (`--tap-listen off`), it says so and runs nothing.
+
 ## Node stats
 
 `ahto node stats` asks the running `ahto serve` on this machine for one snapshot of the CPU,
