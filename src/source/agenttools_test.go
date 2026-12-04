@@ -19,9 +19,11 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -1123,7 +1125,7 @@ func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases [
 	}
 	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
 	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
-		testCommand("rt.path", "rt.test") + " AS c FROM " + nearJoin
+		testCommand("rt.path", "rt.test", true) + " AS c FROM " + nearJoin
 	for _, c := range cases {
 		var got *string
 		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(c.test)).Scan(&got); err != nil {
@@ -1358,5 +1360,93 @@ func TestRelevantTestsManifestStage(t *testing.T) {
 	}
 	if mixedCmd != goCmd {
 		t.Errorf("Go command differs: %q vs %q", mixedCmd, goCmd)
+	}
+}
+
+// TestHasRustOrJSTestsCache: the probe answers by what the tree holds, and keeps the
+// answer per commit (a commit's tree never changes), so only the first call queries.
+func TestHasRustOrJSTestsCache(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	probe := func(files map[string]string) (bool, git.OID, *query.Repo, func()) {
+		w := gittest.Init(t)
+		for p, txt := range files {
+			gittest.Commit(t, w, p, txt, "add "+p)
+		}
+		gittest.Git(t, w, "tag", "v1")
+		srv, id := benchServer(t, w)
+		st, release, err := srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := st.repo(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := commitArg(t.Context(), r, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := hasRustOrJSTests(t.Context(), r, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, c, r, release
+	}
+	goOnly, c, r, release := probe(map[string]string{"a.go": "package m\n", "a_test.go": "package m\n"})
+	defer release()
+	if goOnly {
+		t.Error("Go-only tree reported Rust or JS tests")
+	}
+	manifestProbe.Lock()
+	v, ok := manifestProbe.seen[c]
+	manifestProbe.Unlock()
+	if !ok || v {
+		t.Errorf("answer not kept for the commit: %v %v", v, ok)
+	}
+	// A kept answer is read back without a query: poison it and see it returned.
+	manifestProbe.Lock()
+	manifestProbe.seen[c] = true
+	manifestProbe.Unlock()
+	if got, err := hasRustOrJSTests(t.Context(), r, c); err != nil || !got {
+		t.Errorf("second call did not read the kept answer: %v %v", got, err)
+	}
+	rs, _, _, rel2 := probe(map[string]string{"Cargo.toml": "[package]\nname = \"m\"\n", "src/lib.rs": "pub fn add() {}\n"})
+	defer rel2()
+	if !rs {
+		t.Error("a tree with only .rs files reported no Rust tests")
+	}
+	js, _, _, rel3 := probe(map[string]string{"web/a.test.ts": "export const x = 1\n"})
+	defer rel3()
+	if !js {
+		t.Error("a tree with a JS test reported none")
+	}
+}
+
+// TestRelevantTestsRustOnly: a tree of only .rs files (no Go, no JS) lists the crate's
+// integration test with its cargo command, and its stages are built.
+func TestRelevantTestsRustOnly(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	for p, txt := range map[string]string{
+		"Cargo.toml":   "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":   "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+		"tests/api.rs": "use m::add;\n\n#[test]\nfn adds() { assert_eq!(add(1, 2), 3); }\n",
+	} {
+		gittest.Commit(t, w, p, txt, "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	srv, id := benchServer(t, w)
+	rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"path": "tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, row := range rows {
+		if row["path"] == "tests/api.rs" {
+			got = row["command"]
+		}
+	}
+	if got != "cargo test --test api" {
+		t.Errorf("rows = %v, command = %q", rows, got)
 	}
 }

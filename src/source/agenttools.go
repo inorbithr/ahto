@@ -331,9 +331,13 @@ func isTest(col string) string {
 	return `regexp_matches(` + col + `, '` + filerole.TestFilePattern + `')`
 }
 
-// isTestFile is isTest plus Rust integration tests (tests/<file>.rs), for relevant_tests only: its list
-// of tests. explain_symbol and impact keep isTest, so their answers do not change.
-func isTestFile(col string) string {
+// isTestFile is isTest plus, when poly, Rust integration tests (tests/<file>.rs), for relevant_tests
+// only: its list of tests. explain_symbol and impact keep isTest, so their answers do not change.
+// A tree with no .rs file (poly false) cannot hold one, so it keeps the narrower, cheaper test.
+func isTestFile(col string, poly bool) string {
+	if !poly {
+		return isTest(col)
+	}
 	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '(^|/)tests/[^/]+\.rs$'))`
 }
 
@@ -1148,11 +1152,6 @@ const nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cd
 // folder as nm.cdir, the nearest package.json folder and runner as nm.pdir and nm.runner.
 const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
-// noNearJoin is nearJoin for a tree with no Rust file and no JS test file: no row can be
-// a Rust or JS test, so every nm column is NULL and the manifests and near_manifests
-// stages are never built.
-const noNearJoin = `rt CROSS JOIN (SELECT NULL::VARCHAR AS cdir, NULL::VARCHAR AS pdir, NULL::VARCHAR AS runner) nm`
-
 // hasRustOrJSTests says whether the tree at c has a file that testCommand reads the
 // manifests for: a .rs file or a JS or TS test file. A Go or Python tree has none, and
 // then relevant_tests skips the two manifest stages (a fixed cost per stage).
@@ -1213,7 +1212,7 @@ func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, er
 // repository root neither is added. A JavaScript command runs the whole file: the parser
 // names functions, not the it() titles that -t would match. It is NULL when no
 // Cargo.toml or package.json is above the file, or no runner is shown (nearManifests).
-func testCommand(path, test string) string {
+func testCommand(path, test string, poly bool) string {
 	ok := `regexp_matches(` + path + `, '` + safePath + `')`
 	name := `regexp_matches(coalesce(` + test + `, ''), '` + safeName + `')`
 	// A cargo test target is a top-level tests/<stem>.rs of the crate: relative to the
@@ -1228,12 +1227,16 @@ func testCommand(path, test string) string {
 	js := `CASE WHEN nm.runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
       WHEN nm.pdir = '' THEN 'npx ' || nm.runner || ' ' || ` + path + `
       ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END`
+	more := ""
+	if poly { // a tree with no .rs file and no JS test file has no row for these branches
+		more = `
+  WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
+  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js
+	}
 	return `CASE WHEN ends_with(` + path + `, '_test.go') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
   WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
-    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
-  WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
-  WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js + `
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END` + more + `
   END`
 }
 
@@ -1246,29 +1249,33 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	nf, args := notFound(c, call, target)
 	p.sql("nf", nf, args...)
+	need, err := hasRustOrJSTests(ctx, r, c)
+	if err != nil {
+		return "", nil, err
+	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
 FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
   UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
-WHERE `+isTestFile("path")+` GROUP BY path, test`)
-	// rt is the rows, nearest first and cut to the limit; the commands are built after the
-	// cut, from the manifests above the rows that are Rust or JavaScript tests.
-	p.sql("rt", `SELECT o, near, path, line, test, why FROM (
-  SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why FROM nf
+WHERE `+isTestFile("path", need)+` GROUP BY path, test`)
+	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why FROM nf
   UNION ALL
   SELECT 1, near, path, line, test, why FROM linked
   UNION ALL
   SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change'
-  FROM f WHERE `+isTestFile("f.path")+` AND `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg)
-    AND f.path NOT IN (SELECT path FROM linked)
-) ORDER BY o, near, path, line NULLS FIRST LIMIT `+limit(call))
-	from := noNearJoin
-	if need, err := hasRustOrJSTests(ctx, r, c); err != nil {
-		return "", nil, err
-	} else if need {
-		p.sql("manifests", manifests)
-		p.sql("near_manifests", nearManifests)
-		from = nearJoin
+  FROM f WHERE ` + isTestFile("f.path", need) + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+    AND f.path NOT IN (SELECT path FROM linked)`
+	// cut is the rows, nearest first and cut to the limit; the commands are built after the
+	// cut, so a regex runs on at most limit rows and not on every candidate row.
+	cut := `SELECT o, near, path, line, test, why FROM (
+  ` + rows + `
+) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call)
+	if !need {
+		// A Go or Python tree: no manifest stage and no join; a projection keeps the order of the cut.
+		return `SELECT path, line, test, why, CASE WHEN o = 0 THEN NULL ELSE ` + testCommand("path", "test", false) + ` END AS command FROM (` + cut + `)`, nil, nil
 	}
-	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test") + ` END AS command
-FROM ` + from + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
+	p.sql("rt", cut)
+	p.sql("manifests", manifests)
+	p.sql("near_manifests", nearManifests)
+	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", true) + ` END AS command
+FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
