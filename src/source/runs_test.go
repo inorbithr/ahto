@@ -133,6 +133,7 @@ func (f *runFixture) call(t *testing.T, name string, args map[string]string) ([]
 // table and a public gateway are refused with 403 by RunQuery, StreamQuery and the run
 // built-ins, and the Arrow query route and a function's SQL never read them.
 func TestRunTablePermissions(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 	_, resp, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT id, state FROM runs ORDER BY created_at", Limit: 10})
@@ -194,6 +195,7 @@ func TestRunTablePermissions(t *testing.T) {
 // (atlas/rfc/0033). Nothing else answers: the lake tables are missing, the engine reads no
 // file, and the run views stay an admin's only.
 func TestRunsWithoutLake(t *testing.T) {
+	t.Parallel()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -231,6 +233,7 @@ func TestRunsWithoutLake(t *testing.T) {
 // run_changes and run_summary answer the run table in a few bounded rows, through the
 // function service with no repository, and with every secret, login and address masked.
 func TestRunBuiltins(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 
@@ -378,6 +381,7 @@ func TestRunBuiltins(t *testing.T) {
 // TestRunModelCost: a finished run's model, tokens and cost read back over SQL from the
 // run views, with no lake, and from the run_summary function.
 func TestRunModelCost(t *testing.T) {
+	t.Parallel()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -408,6 +412,7 @@ func TestRunModelCost(t *testing.T) {
 // gets an empty answer, a run with no started_by (made with identity off, or before the
 // column) is an admin's only, and SQL over the run views stays an admin's.
 func TestRunBuiltinsOfAMember(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	f := newRunFixture(t)
 	ctx := t.Context()

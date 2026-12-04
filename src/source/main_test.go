@@ -2,11 +2,58 @@ package source
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
+
+// repoTemplates are the fixture repositories built once for the package (sharedRepo), in
+// a directory TestMain removes when the tests end.
+var repoTemplates struct {
+	root string
+	mu   sync.Mutex
+	made map[string]*sync.Once
+	dirs map[string]string
+}
+
+// sharedRepo is a fresh copy of the repository build makes, for a test to own: it may
+// commit to it. A fixture history takes hundreds of git processes to build, so the
+// first call per name builds it and every call copies it (a file copy of a small
+// repository costs a few milliseconds). build must give the same repository every time.
+func sharedRepo(t *testing.T, name string, build func(*testing.T) string) string {
+	t.Helper()
+	repoTemplates.mu.Lock()
+	once := repoTemplates.made[name]
+	if once == nil {
+		once = new(sync.Once)
+		repoTemplates.made[name] = once
+	}
+	repoTemplates.mu.Unlock()
+	once.Do(func() {
+		src := build(t)
+		dst := filepath.Join(repoTemplates.root, name)
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+			t.Fatal(err)
+		}
+		repoTemplates.mu.Lock()
+		repoTemplates.dirs[name] = dst
+		repoTemplates.mu.Unlock()
+	})
+	repoTemplates.mu.Lock()
+	tmpl := repoTemplates.dirs[name]
+	repoTemplates.mu.Unlock()
+	if tmpl == "" {
+		t.Fatalf("the %s fixture could not be built", name)
+	}
+	dst := filepath.Join(t.TempDir(), "repo")
+	if err := os.CopyFS(dst, os.DirFS(tmpl)); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
 
 // The tests run client queries in query workers, as ahto does (isolate.go): the test
 // program is the worker, so its main answers WorkerArg first.
@@ -29,5 +76,12 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv("AHTO_TEST_FAKE_PARENT"); path != "" {
 		fakeParent(path)
 	}
-	os.Exit(m.Run())
+	root, err := os.MkdirTemp("", "ahto-source-repos-")
+	if err != nil {
+		panic(err)
+	}
+	repoTemplates.root, repoTemplates.made, repoTemplates.dirs = root, map[string]*sync.Once{}, map[string]string{}
+	code := m.Run()
+	_ = os.RemoveAll(root)
+	os.Exit(code)
 }

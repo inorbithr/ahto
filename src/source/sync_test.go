@@ -68,6 +68,7 @@ func (f *fixtureServer) waitJob(t *testing.T, id string) *sourcev1.SyncJob {
 
 // TestSyncRoutes drives the add, sync, schedule and remove routes over REST.
 func TestSyncRoutes(t *testing.T) {
+	t.Parallel()
 	f := serve(t, fixture(t))
 	var list sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &list)
@@ -184,6 +185,7 @@ func TestSyncRoutes(t *testing.T) {
 }
 
 func TestSyncJobStep(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC)
 	j := syncJob(syncer.Job{ID: "j", State: syncer.StateRunning, Stage: "crawling",
 		Step: &syncer.Step{Name: "read", Done: 450, Total: 1000, Detail: "commits 12", Started: at}})

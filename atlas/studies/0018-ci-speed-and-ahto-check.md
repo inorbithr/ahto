@@ -112,3 +112,75 @@ Next steps:
 - **Not done:** `TestRun` is now the longest at about 24 s. It compiles modules of its own
   that no other test shares. `src/function/derive` takes about 67 s under `-race` for the
   same reason and could take the same cache.
+
+## src/source, 2026-12-04
+
+- **Asked** (owner, 2026-12-04): `go test ./src/source` took about 139 s on an idle laptop and
+  over 280 s when two agents ran it at once. Make it much faster with test changes only.
+- **Found** (2026-12-04, a laptop shared with other agents, Apple M4 Pro, go1.27.4):
+  - Before, one run took 409 s in the package at a load average of 13 to 17
+    (`scripts/test-slowest.sh`, `go test -json`, `-count=1`). Nothing in the package called
+    `t.Parallel()`.
+  - The cost is process spawning, not compute. A CPU profile of `TestGetReviewNone` showed
+    0.56 s of CPU in 4 s of wall time. Every test rebuilt its fixture: `gittest.Init` plus
+    `gittest.Commit` per commit (write, add, commit, rev-parse is four git processes), then a
+    crawl and a DuckDB derive. Four fixture builders (`fixture`, `activityFixture`,
+    `searchFixture`, `agentFixture`) each ran once per test that used them.
+  - The git-oracle tests (`TestStreamTimeLapse`, `TestTreeHistoryMatchGit`,
+    `TestFindActivityMatchGit`) run git per commit, path and bucket, on a base and a derived
+    lake. `TestStreamTimeLapse` asked the same (path, bucket) git question six times per
+    subtest.
+  - No tool listed the slowest tests (RFC 0015 quotes such a list without a source), so
+    `scripts/test-slowest.sh` and the mise task `test:slowest` were added. They rank tests and
+    subtests by Elapsed from `go test -json`, keep the JSON for comparison, and print the load.
+- **Decided:** tests only, three changes.
+  1. Each fixture history is built once per package (`sharedRepo` in `main_test.go`, template
+     in a directory made by `TestMain`) and every test gets its own file copy, so a test that
+     commits still owns its repository.
+  2. `TestStreamTimeLapse` memoizes its git oracle per (path, bucket).
+  3. `t.Parallel()` on every top-level test that has its own temporary directory and touches no
+     global, and on the two lake subtests of `TestFindActivityMatchGit`. Left serial, with the
+     reason: `isolate_test.go` (package globals `workers` and `workerCaps`, `t.Setenv`),
+     `TestStreamTimeLapse` (globals `lapsePart`, `lapseFirst`), the tests that call
+     `osvFeed` (it replaces the global `advisory.Feeds`; found when `TestSecurityVEX` and
+     `TestCommitFindings` failed in the first parallel run), `limits_test.go`, `flight_test.go`,
+     `firstread_lake_test.go`, `headindex_race_test.go`, `slowcall_test.go`,
+     `function_test.go`, `TestEngineSwap` and `TestWarmHoldsState` (timing or caps). The
+     `base` and `derived` subtests of `TestTreeHistoryMatchGit` stay serial: both commit to one
+     repository.
+- **Built:** `src/source/main_test.go` (`sharedRepo`, `TestMain`), the four fixture wrappers in
+  `source_test.go`, `find_test.go`, `search_test.go`, `agenttools_test.go`, the memo in
+  `streams_test.go`, `t.Parallel()` in 35 test files, `scripts/test-slowest.sh`, `mise.toml`.
+- **Proof** (package time, `-count=1`):
+
+  | Run | Package time | Load average at start |
+  |---|---|---|
+  | Before | 409 s | 13.3 17.5 16.2 |
+  | Shared fixtures only | 246 s | 10.3 14.8 15.5 |
+  | After, busy laptop | 196 s | 53.7 43.1 28.9 |
+  | After, quieter laptop | 129 s | 8.1 25.0 30.1 |
+
+  Top tests (top level), before to after (quieter run; parallel tests include the time they
+  wait for a free slot, so their Elapsed overstates the work):
+
+  | Test | Before | After |
+  |---|---|---|
+  | TestStreamTimeLapse | 61.8 s | 12.6 s (busy run) |
+  | TestTreeHistoryMatchGit | 23.0 s | 62.6 s (waits; subtests 31 s and 20 s) |
+  | TestFindActivityMatchGit | 19.7 s | 11.6 s (busy run) |
+  | TestEngineSwap | 15.7 s | 3.8 s (busy run) |
+  | TestWarmHoldsState | 15.1 s | 2.4 s (busy run) |
+  | TestSlowSourceCallLogQuiet | 13.2 s | 2.8 s (busy run) |
+  | TestRawAndCacheHeaders | 10.6 s | 21.9 s (busy run, parallel wait) |
+  | TestStreams | 9.3 s | 21.1 s (parallel wait) |
+  | TestGetFileSurvivesANewManifest | 9.3 s | under 10 s, off the list |
+  | TestSyncRoutes | 9.1 s | 13.7 s (parallel wait) |
+
+  `-count=3 -shuffle=on` over the package passes (425 s for three runs, load falling from 75
+  to 9). `gofmt -l` and `go vet -tags=duckdb_arrow ./src/source` report nothing. CI does not run
+  `src/source` under `-race` in `ci/checks.json`, so it was not run.
+- **Not done:** the load changed between runs, so only the package time is a fair comparison;
+  per-test numbers move with load. `TestTreeHistoryMatchGit` is the longest left, since its
+  git-oracle loop is serial per lake. Tests that build a small repository inline still pay for
+  git processes. The four lake setups (`crawlInto`, `parsedLake`, `serveLake`,
+  `isolateFixture`) repeat the same settings lines and were not folded.

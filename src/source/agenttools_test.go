@@ -29,6 +29,11 @@ import (
 // then only another function of its file.
 func agentFixture(t *testing.T) string {
 	t.Helper()
+	return sharedRepo(t, "agent", buildAgentFixture)
+}
+
+func buildAgentFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
 	open := func(sig, extra string) string {
 		return `package a
@@ -182,6 +187,7 @@ func has(rows []map[string]string, want map[string]string) bool {
 }
 
 func TestAgentTools(t *testing.T) {
+	t.Parallel()
 	w := agentFixture(t)
 	var s lake.Settings
 	s.SetDefaults()
@@ -601,6 +607,7 @@ func TestAgentTools(t *testing.T) {
 }
 
 func TestChangedRanges(t *testing.T) {
+	t.Parallel()
 	got, err := changedRanges(`--- a/x.go
 +++ b/x.go
 @@ -3,4 +3,3 @@
@@ -647,6 +654,7 @@ func plain(rows []map[string]string) []map[string]string {
 // the directory src/net/url, and its callers are listed. A directory that only ends in
 // the import path (src/cmd/internal/net/url) is not the package imported.
 func TestImportCallersUnderASourceRoot(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "src/go.mod", "module std\n\ngo 1.24\n", "module")
 	gittest.Commit(t, w, "src/net/url/url.go", "package url\n\n// Parse parses.\nfunc Parse() {}\n", "url")
@@ -682,6 +690,7 @@ func TestImportCallersUnderASourceRoot(t *testing.T) {
 // and from inside a macro's token tree. A function of another module, with the same name,
 // that nothing re-exports is not the one called.
 func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"tokio/src/lib.rs":                      "pub mod task;\npub mod sync;\n",
@@ -732,6 +741,7 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 // the file; a pub use in another file brings an item back, matched on the module path and
 // the item name (issue 614).
 func TestExportedAPIAcrossRustFiles(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"c/src/lib.rs":         "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\npub mod ext;\nmod ptype;\n",
@@ -835,6 +845,7 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 // not exported), #620 (#[path] and mod x; inside an inline module), #621 (a pub use names an
 // inline module of another file, and a chain of pub use through hidden files).
 func TestExportedAPIRustModuleForms(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\npub mod f;\npub mod h;\npub mod i;\npub mod j;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
@@ -936,6 +947,7 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 // that needs them, so queries that arrive together (a snapshot nobody has asked yet) must
 // all get the same, correct rows (run with -race).
 func TestExportedAPIFirstQueriesRace(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
@@ -983,6 +995,7 @@ func TestExportedAPIFirstQueriesRace(t *testing.T) {
 // rows: no CTEs and no read of imports, whatever the path. A path with no Rust (Go, Markdown)
 // answers as the parser's exported says; a Rust crate beside it does not change that.
 func TestExportedAPIIsAPlainQuery(t *testing.T) {
+	t.Parallel()
 	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
 	q := exportedAPISQL(call, "s.exported")
 	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") {
@@ -1024,6 +1037,7 @@ func TestExportedAPIIsAPlainQuery(t *testing.T) {
 // answer after it at the same commit, so the parse must change every lake built-in's
 // Version, explain_symbol's (which also names the advisory files) among them.
 func TestAnswerVersionMovesWithTheLake(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	w := agentFixture(t)
 	var s lake.Settings

@@ -25,6 +25,7 @@ import (
 // through the search, detail and sources routes, and checks the refusals. The go.mod
 // replaces one affected module with a local folder: it is counted, never a finding.
 func TestSecurityRoutes(t *testing.T) {
+	t.Parallel()
 	var zb bytes.Buffer
 	z := zip.NewWriter(&zb)
 	w, _ := z.Create("GO-2026-0001.json")

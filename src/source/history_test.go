@@ -71,6 +71,7 @@ func historyFixture(t *testing.T, base time.Time) string {
 // git log on the same repository, with the read models derived and not: every commit
 // reachable from the head counts, a merge and a branch never merged do not.
 func TestHistoryBuiltins(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	w := historyFixture(t, base)
 	lines := func(args ...string) []string {

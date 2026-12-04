@@ -16,6 +16,7 @@ import (
 // marked; it is refused while the gateway accepts remote clients, and it stops at
 // maxFolders.
 func TestListFolders(t *testing.T) {
+	t.Parallel()
 	f := serve(t, searchFixture(t))
 	root := t.TempDir()
 	for _, d := range []string{"b", "a", ".hidden"} {

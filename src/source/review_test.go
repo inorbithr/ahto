@@ -23,6 +23,7 @@ func (n noNet) RoundTrip(*http.Request) (*http.Response, error) {
 // A commit of a repository on no known forge, with no Reviewed-on trailer, has no review,
 // asks no one, and answers on REST too.
 func TestGetReviewNone(t *testing.T) {
+	t.Parallel()
 	f := serve(t, fixture(t))
 	calls := 0
 	f.srv.forge = &forge.Client{HTTP: &http.Client{Transport: noNet{&calls}}}
@@ -40,6 +41,7 @@ func TestGetReviewNone(t *testing.T) {
 
 // In public mode every name and text of a review loses its email addresses.
 func TestReviewOfHidesEmails(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	rv := &forge.Review{Kind: "gerrit_change", Number: 1, Title: "x by a@b.example", Author: "a@b.example",
 		Reviewers: []forge.Reviewer{{Name: "c@d.example", Verdict: "Code-Review+2"}},

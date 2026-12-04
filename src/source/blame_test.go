@@ -18,6 +18,7 @@ import (
 // GetBlame gives each line of a file the commit, path and line `git blame` gives it, and
 // each commit its author and subject; a commit fixes the answer, so it is immutable.
 func TestBlameMatchGit(t *testing.T) {
+	t.Parallel()
 	w := activityFixture(t)
 	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
 	f := serveLake(t, w, false)
@@ -149,6 +150,7 @@ func TestBlameMatchGit(t *testing.T) {
 // author for limit 0, as gRPC and REST say, and the first limit of them otherwise;
 // authors_total counts them all either way.
 func TestBlameAuthorsLimit(t *testing.T) {
+	t.Parallel()
 	b := &sourcev1.GetBlameResponse{TotalLines: 78}
 	for i := range 12 {
 		c := fmt.Sprintf("c%02d", i)
