@@ -6,7 +6,8 @@
 # deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
 # scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
 # throwaway systemd container and checks /healthz through Caddy and a second run that changes
-# nothing (needs docker and network; not in CI). `mise run deploy:terraform` and
+# nothing (needs docker and network; CI runs it in
+# .github/workflows/ansible-converge.yml). `mise run deploy:terraform` and
 # `mise run deploy:ansible` run the first two with the tools pinned in mise.toml. To add a helper, add its case below and a task in
 # mise.toml (deploy/README.md).
 set -euo pipefail
