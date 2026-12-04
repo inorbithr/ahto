@@ -16,6 +16,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://ahto.internal:4318 OTEL_EXPORTER_OTLP_HEADER
 
 It takes `POST /v1/traces`, `/v1/logs` and `/v1/sites` only, each with `Authorization: Bearer <token>`; a missing or wrong token is 401. It reads nothing back, opens no other rpc, and works with `protocol.allow_remote`, where the debug service stays closed (reading needs a loopback gateway). The token is plain HTTP on the wire: put TLS in front. The Helm chart exposes it with `debugIngest.enabled`; the Docker image only with the variables above. Not in public mode.
 
+The intake counts what it does. `ahto node stats` shows `ingest <route>` rows (`/v1/traces`, `/v1/logs`, `/v1/sites`, and `other` for any other path) with `accepted`, `unauthorized` (401) and `failed` counts since the gateway started, and the signed document carries them as the `ingest` object. When the 401s of one minute pass `debug.ingest.alert_401_per_minute` (30 by default) the gateway logs one warning, `debug ingest: 401 rate above the limit`, and node stats report `alerting: true` until that minute ends. A wrong or leaked token and a scan both show up there. `mise run ingest-gate:probe` is the other monitor: it checks the gate refuses and accepts what it should on the built binary.
+
 ## What is built
 
 `ahto serve` listens for OpenTelemetry over OTLP/HTTP on `127.0.0.1:4318`, the port exporters
@@ -110,14 +112,20 @@ path or host. The design is
 | `--otlp-listen` (`AHTO_OTLP_LISTEN`) | `127.0.0.1:4318` | where `ahto serve` takes OTLP; `off` turns it off |
 | `debug.path` | `debug/debug.duckdb` in ahto's data folder | the store; one process opens it, `ahto serve` |
 | `debug.ingest.listen` (`AHTO_DEBUG_INGEST_LISTEN`) | off | `host:port` of the [remote intake](#sending-telemetry-from-another-host-or-pod); needs a token below |
+| `debug.ingest.alert_401_per_minute` | 30 | 401s in one minute above which the intake logs a warning and node stats report `alerting` |
 | `debug.ingest.token_file`, `debug.ingest.token_env` | none | exactly one: a file holding the shared token, or the name of an environment variable that holds it. The token never goes in the config |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
 The `--otlp-listen` receiver is on loopback only and is never started in public mode or with
 `protocol.allow_remote`. The [remote intake](#sending-telemetry-from-another-host-or-pod) is the
 other listener: it is off by default, always needs a token of at least 16 bytes, takes writes
-only, and does start with `protocol.allow_remote` (the debug service stays closed there). It is
-never started in public mode.
+only, and does start with `protocol.allow_remote`. It is never started in public mode.
+
+Reading the debugger from another machine needs sign-in. With `protocol.allow_remote` and
+identity off the debug service is closed and every read is refused. With identity on, the
+debug service opens: reads follow the gateway's roles (an admin reads everything, a member
+the read-only calls, nobody else anything), and approving a probe needs a signed-in person.
+In public mode the debugger stays closed. On a loopback gateway nothing changes: no sign-in.
 
 ## Sending from your program
 

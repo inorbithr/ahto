@@ -162,7 +162,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ts.SetPublic(cfg.Public)
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
-	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
+	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, m != nil)
 	if err != nil {
 		closeRuns()
 		closeTasks()
@@ -175,7 +175,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// GetNodeStats is the exception (atlas/rfc/0037): with sign-in on an admin may still
 	// read it, so there only the other rpcs are denied, by name; without sign-in it is
 	// denied with the rest.
-	if cfg.Public || cfg.Protocol.AllowRemote {
+	if cfg.Public || (cfg.Protocol.AllowRemote && m == nil) {
 		deny := []string{"debug.*"}
 		if m != nil {
 			deny = deny[:0]
@@ -488,7 +488,7 @@ func logLost(lost []runs.Run, err error) {
 // open it again, so a freed file heals without a restart. A serve on a port also takes
 // OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
 // protocol.allow_remote) and prunes the store to its retention every hour.
-func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
+func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source, signIn bool) (*debug.Server, func(), error) {
 	// A token that is missing or too short stops the start, not the first debug call that
 	// opens the store.
 	var tok string
@@ -498,9 +498,12 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 			return nil, nil, err
 		}
 	}
-	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
-		// Closed: with public mode or allow_remote every call is refused, so the store is
-		// not even opened, and a receiver asked for by name is an error.
+	// With sign-in on (signIn: the gateway has identity) allow_remote does not close the
+	// debugger: the gateway's authorizer answers who may read (atlas/rfc/0021, issue #780).
+	remoteClosed := cfg.Protocol.AllowRemote && !signIn
+	if cmd.Name != "serve" || cfg.Public || remoteClosed {
+		// Closed: with public mode or allow_remote without sign-in every call is refused, so
+		// the store is not even opened, and a receiver asked for by name is an error.
 		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
 			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
 		}
@@ -936,5 +939,6 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
+		Ingest: debug.IntakeStats().Snapshot,
 	}
 }

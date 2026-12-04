@@ -27,7 +27,7 @@ What was asked for chunk 1 (2026-11-30):
   attributes to a code reference, panic frames to files by path suffix.
 - Crashes: Go panic text parsed and grouped by stack and build; OTel exception events with
   `exception.stacktrace` taken too.
-- A public gateway, or one with `protocol.allow_remote`, refuses every debug call.
+- A public gateway, or one with `protocol.allow_remote` and no sign-in, refuses every debug call. With sign-in on, `allow_remote` opens reads to the signed-in roles (2026-12-04, issue #780; see the last section).
 
 ## What was found (2026-11-30)
 
@@ -261,6 +261,49 @@ branch; the token is read once and passed to `ListenIngest`; the ingest tests re
 package's `post` helper. docs/debugger.md: `AHTO_PROBE_PACKAGES` is a comma list of
 import-path prefixes (empty means the whole main module); the 5 s batch delay is the
 OpenTelemetry SDK default.
+
+**Intake counters and the 401 alert (2026-12-04, issue #785).** Found: no metrics registry
+exists (checked `src/` and `cli/` for Prometheus, expvar and OpenTelemetry metrics; only
+`src/perf` runtime/metrics and the signed node stats of RFC 0037). The smallest existing
+surface is node stats, so the counters go there instead of a new metrics stack: `IngestStats`
+in `src/debug/ingest.go` counts accepted, unauthorized and failed per route (any path outside
+the three write routes is `other`, so a scan cannot grow the map) and node stats carry it as
+`ingest` (`nodestats.Body.Ingest`, an optional field, so the schema stays v1). The alert is a
+fixed one-minute window: above `debug.ingest.alert_401_per_minute` (default 30) the gateway
+logs one warning per minute and node stats say `alerting`. Decided against a `/metrics` route on
+the intake because it must answer no read. Not proven: an alert delivered outside the gateway
+log; a Prometheus or OTel exporter is the follow-up if a scraper is wanted.
+
+**Remote reads behind sign-in (2026-12-04, issue #780, PRD 0005 chunk 2).** Found: the
+debugger was closed under `allow_remote` only because there was no sign-in (the refusal text
+said so). With identity on (RFC 0014) the authorizer in `src/identity/authorize.go` is already
+default-deny per service: an admin passes everything, a member only `ChangesNothing` reads,
+and `ApproveProbe`, agent sessions and node stats follow their own rules; members already read
+debug locally with identity on. Decided: no new rule. `debugService(..., signIn)` takes
+`m != nil`; the closed branch applies to public mode, or `allow_remote` without sign-in;
+`Server.store()` refuses a remote gateway only when `RequireSignIn` is off; `gateway()` appends
+the `debug.*` deny only for public or `allow_remote` without identity. `debug.ApproveProbe`,
+`ListAgentSessions` and `GetAgentSession` stay in the MCP deny. The call log stays off under
+`allow_remote`. Tests: `TestDebugReadsUnderAllowRemoteNeedSignIn` (remote without sign-in
+refused, with sign-in open, public refused), `TestDebugIngestSettings` (the intake case without
+sign-in stays closed). Not proven live: a signed-in member over a real remote session.
+
+**Per-sender intake credential (2026-12-04, issue #779): open decision, not built.** Found: a
+workload is admitted with `AdmitWorkload` (a KindAdmit entry: peer id, name, role; no person),
+roles come from `GrantRole`, and it can be revoked. The intake today takes one shared bearer
+token. OTel SDK exporters can send only static headers, so a per-request signature
+(signed-request scheme) cannot be sent by an unmodified exporter. Options:
+(A) a signed-request scheme (each POST signed with the workload key; needs a helper or sidecar
+on the sender side; strongest replay and body binding, heaviest to adopt);
+(B) a short-lived bearer token minted and signed by the workload key (`ahto debug token`,
+expiry of minutes, checked against the membership snapshot for admit and revoke; fits
+static-header exporters, the sender refreshes the header by restart or a file the SDK rereads);
+(C) keep the shared token and rotate it (no per-sender revoke, the status quo).
+Recommendation: B, with the shared token kept during migration and a metric in the existing
+intake counters (#785) for each credential kind. Still to decide by the owner: the grant a
+workload needs (a new `debug.write` role versus admit alone), and how the intake listener
+reaches the membership snapshot (it is a separate listener from the gateway). Nothing was
+built for #779.
 
 **Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
 539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:

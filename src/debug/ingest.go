@@ -10,6 +10,12 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/nodestats"
 )
 
 // Ingest is the remote write-only intake (atlas/rfc/0021, 2026-12-04). It is the same
@@ -26,7 +32,14 @@ type Ingest struct {
 	TokenFile string `yaml:"token_file"`
 	// TokenEnv is the NAME of an environment variable holding the token.
 	TokenEnv string `yaml:"token_env"`
+	// Alert401PerMinute is the 401 count in one minute above which the gateway logs a
+	// warning (once per minute) and node stats report alerting. Zero is DefaultAlert401.
+	Alert401PerMinute int `yaml:"alert_401_per_minute"`
 }
+
+// DefaultAlert401 is Alert401PerMinute when it is zero: a wrong token on a few senders at
+// restart stays under it, a scan or a guess does not.
+const DefaultAlert401 = 30
 
 // On says whether the remote intake is asked for.
 func (i Ingest) On() bool { return i.Listen != "" }
@@ -41,6 +54,9 @@ func (i Ingest) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(i.Listen); err != nil {
 		return fmt.Errorf("debug.ingest.listen %q is not host:port: %w", i.Listen, err)
+	}
+	if i.Alert401PerMinute < 0 {
+		return errors.New("debug.ingest.alert_401_per_minute cannot be negative")
 	}
 	if (i.TokenFile == "") == (i.TokenEnv == "") {
 		return errors.New("debug.ingest needs exactly one of token_file and token_env (the token itself never goes in the config)")
@@ -75,10 +91,122 @@ func (i Ingest) Token() (string, error) {
 	return tok, nil
 }
 
+// IngestStats counts what the intake did, by route (issue #785): exports accepted, requests
+// answered 401, and requests that passed the token but failed. It also keeps the 401s of the
+// current minute for the alert. Node stats (nodestats.Body.Ingest) read it.
+type IngestStats struct {
+	mu     sync.Mutex
+	routes map[string]*nodestats.IngestRoute
+	// window is the minute the 401 count belongs to; alerted says the warning was logged.
+	window  time.Time
+	unauth  int
+	alerted bool
+	limit   int
+	now     func() time.Time
+}
+
+// intakeStats is the process's intake counters; one intake runs per process.
+var intakeStats = &IngestStats{}
+
+// IntakeStats returns the counters of the process's remote intake, for node stats.
+func IntakeStats() *IngestStats { return intakeStats }
+
+// route names a request path for counting. A path outside the three write routes is
+// "other", so a scan cannot grow the map.
+func route(path string) string {
+	switch path {
+	case "/v1/traces", "/v1/logs", "/v1/sites":
+		return path
+	}
+	return "other"
+}
+
+func (s *IngestStats) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *IngestStats) count(path string, status int) {
+	r := route(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.routes[r]
+	if c == nil {
+		if s.routes == nil {
+			s.routes = map[string]*nodestats.IngestRoute{}
+		}
+		c = &nodestats.IngestRoute{}
+		s.routes[r] = c
+	}
+	switch {
+	case status == http.StatusUnauthorized:
+		c.Unauthorized++
+		s.unauthLocked()
+	case status < 400:
+		c.Accepted++
+	default:
+		c.Failed++
+	}
+}
+
+// unauthLocked adds a 401 to the minute and logs the alert the first time the minute passes
+// the limit.
+func (s *IngestStats) unauthLocked() {
+	now := s.clock()
+	if now.Sub(s.window) >= time.Minute {
+		s.window, s.unauth, s.alerted = now, 0, false
+	}
+	s.unauth++
+	limit := s.limit
+	if limit <= 0 {
+		limit = DefaultAlert401
+	}
+	if s.unauth > limit && !s.alerted {
+		s.alerted = true
+		log.Warn().Int("unauthorized_last_minute", s.unauth).Int("limit", limit).
+			Msg("debug ingest: 401 rate above the limit; a token may be wrong, leaked or scanned")
+	}
+}
+
+// Snapshot answers the counters; nil when the intake has taken no request.
+func (s *IngestStats) Snapshot() *nodestats.Ingest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.routes == nil {
+		return nil
+	}
+	out := &nodestats.Ingest{Routes: make(map[string]nodestats.IngestRoute, len(s.routes)), AlertPerMinute: s.limit}
+	if out.AlertPerMinute <= 0 {
+		out.AlertPerMinute = DefaultAlert401
+	}
+	for k, v := range s.routes {
+		out.Routes[k] = *v
+	}
+	if s.clock().Sub(s.window) < time.Minute {
+		out.Unauthorized1m = s.unauth
+		out.Alerting = s.alerted
+	}
+	return out
+}
+
+// statusWriter keeps the status the handler wrote.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(c int) { w.status = c; w.ResponseWriter.WriteHeader(c) }
+
 // IngestHandler is the remote intake: POST /v1/traces, /v1/logs and /v1/sites, each needing
 // the token as `Authorization: Bearer <token>`. No other route exists on it, so the probe
-// list and every read stay out of reach.
+// list and every read stay out of reach. Every request is counted in IntakeStats.
 func (st *Store) IngestHandler(token string) http.Handler {
+	return st.ingestHandler(token, intakeStats)
+}
+
+func (st *Store) ingestHandler(token string, stats *IngestStats) http.Handler {
 	o := otlp{st: st, remote: true}
 	want := sha256.Sum256([]byte(token))
 	mux := http.NewServeMux()
@@ -91,9 +219,12 @@ func (st *Store) IngestHandler(token string) http.Handler {
 		if !ok || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ahto-ingest"`)
 			http.Error(w, "the ingest token is missing or wrong", http.StatusUnauthorized)
+			stats.count(r.URL.Path, http.StatusUnauthorized)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		mux.ServeHTTP(sw, r)
+		stats.count(r.URL.Path, sw.status)
 	})
 }
 
@@ -108,5 +239,8 @@ func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string) (str
 	if err != nil {
 		return "", fmt.Errorf("debug.ingest.listen: %w", err)
 	}
+	intakeStats.mu.Lock()
+	intakeStats.limit = in.Alert401PerMinute
+	intakeStats.mu.Unlock()
 	return serve(ctx, ln, st.IngestHandler(token)), nil
 }

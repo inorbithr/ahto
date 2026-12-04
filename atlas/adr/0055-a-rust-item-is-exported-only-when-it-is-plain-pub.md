@@ -443,6 +443,19 @@ Decision and build:
 - Test: `TestWarmRustFillsTheHeadTree` records no `rust.derive` span on the first
   `ExportedSQLUnder` after the warm-up and one span without it, with equal results.
 
+2026-12-04, issue 819: `WarmRust` returned at the first `rustAll` error, so one repository whose
+Rust rows could not be derived left every repository after it cold. Asked: carry on with the
+next repository, report the failures, stop on context cancel, like `WarmHeads` in PR 817.
+Found: the loop in `rustmod.go` was the only warm loop on main with this early return; the
+caller in `source.go` already logs the returned error as a warning. Decided: collect the errors
+(each named by the repository's display name) with `errors.Join`, keep going, and return the
+context error first when the context ends. Not done: folding the four warm loops (`WarmHeads`,
+the chain warm-up, `WarmAuthors`, `WarmRust`) into one helper. `WarmHeads` with the same fix
+is still in PR 817, so the fold waits for it and is filed as a follow-up. Built:
+`TestWarmRustContinuesAfterAFailingRepository` (a repository sorted first whose database is
+closed, a good one after it; fails on the old code with "database is closed" returned unwrapped
+and the good tree cold, passes now) with two hooks in `export_test.go`.
+
 Numbers (nevio-server, 8 cores pinned, GOMAXPROCS=8, interleaved main, branch and main2;
 main2 is a copy of main and gives the noise band; load 10 to 19):
 

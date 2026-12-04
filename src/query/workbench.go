@@ -82,7 +82,7 @@ LEFT JOIN blobs b ON f.kind IN ('file', 'exec', 'symlink') AND b.blob_oid = f.oi
 LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
 LEFT JOIN h ON h.path = f.path
 WHERE f.path IS NOT NULL AND ` + fcond + `
-ORDER BY f.path`
+ORDER BY f.path, v.language NULLS LAST, v.role NULLS LAST, b.size NULLS LAST, b.line_count NULLS LAST`
 	args := append(append(files, ch.id, start), xargs...)
 	return Named{SQL: q, Args: append(args, fargs...), Release: release}, nil
 }
