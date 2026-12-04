@@ -4890,21 +4890,20 @@ desktop and 390 px) and of the Debugger off page.
   later; no author in any of them has a `first_time` of 0 or missing.
 - The server has the same minimum: `repoStats.firstTS` (`src/source/repositories.go`, the per-author loop) feeds
   `LakeTotals.first_change_time` and the `repo_summary` built-in's `first_time`; it took 1 for that repository.
-- `ListAuthors` (`unixTime`, `src/source/workbench.go`) reports the commit's own time and stays as it is: it is the
-  recorded fact, the callers decide what is a date.
+- Review found the first fix too narrow: it filtered an author's first (their minimum), so an author with one epoch
+  commit and real ones dropped out of `first_time`; `last_time` and `source_list_authors` still served 1970.
 - Date helpers: `dayText` and `whenText` (`ui/app/src/format.ts`) are the shared ones and were reused. `plural` was
-  written three times (`views/lake.tsx`, `views/lenses.tsx`, `views/workbench.tsx`); the first two were folded into
-  `format.ts`, `workbench.tsx`'s differs (`toLocaleString()` with a fixed plural) and is left for a follow-up.
+  written three times (`views/lake.tsx`, `views/lenses.tsx`, `views/workbench.tsx`); all three are folded into `format.ts`.
 
 **Decided:** a time before 1971-01-01 UTC is a clock that was never set, so it is unknown. The floor is one year
 past the epoch so the genuine 1972 history of golang/go stays. Unknown is left out ("since ..." is dropped, or the
 lake's first month with a commit stands in, as before for a lake with no people); the page does not print 1970.
-The server and the UI each hold the floor (`minPlausibleTS`, `plausibleMs`), named in each other's comment.
+The server and the UI each hold the floor (`query.MinPlausibleTS`, `plausibleMs`), named in each other's comment.
 
-**Built:** `minPlausibleTS` in the stats loop; `plausibleMs` in `format.ts`, applied in `peopleFrom` (a person's
+**Built:** `query.MinPlausibleTS`, applied per commit where `owners` (`src/query/graph.go`) builds each author's first and last (the commit still counts; an author with only epoch commits has no first or last), and to the repository's `last_time` and the shared-authors `last_time` (`src/source/repositories.go`); `plausibleMs` in `format.ts`, applied in `peopleFrom` (a person's
 first and last), `spanOf` (people and months) and so on every place that shows a person's first date (People
 lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`) so a test can reach it. Tests:
-`TestRepoSummarySkipsEpochCommit` (a repository with a commit at `@1`; fails before with `first_time:1`) and the
+`TestRepoSummarySkipsEpochCommit` (an author with an epoch and a 2025-01-01 commit beside a later author; a repository with only an epoch commit; both through `repo_summary` and `ListAuthors`; fail before with `first_time:1740816000` and `last_time:1`) and the
 `lake-data.test.ts` case for the line (fails before with "since Jan 1, 1970").
 
 **Proof:** see the pull request.
