@@ -4834,6 +4834,40 @@ tests in `test/networks.test.ts` and `test/networks-screens.test.ts`.
 Join, waiting row, Finish) and on a stub that answers 404 (unsupported), in light and dark and at 390 px. The
 Join answer with a grant key was not run live: it needs a second node's invite on a pre-shared-key network.
 
+### Chunk 98: Home never says "since Jan 1, 1970" (2026-12-04)
+
+**Asked:** the Home line of the public demo read "7 repositories · 321,654 changes by 47,153 people since Jan 1,
+1970 · last change Dec 4, 2026"; the page must never show 1970.
+
+**Found:**
+- The line is `Heading` in `ui/app/src/views/home-board.tsx`; its "since" is `spanOf(repos).first`
+  (`ui/app/src/lake-data.ts`), the smallest `first` of every person the lake lists.
+- The demo's `GET /api/v1/source/authors?repo=github.com/torvalds/linux` (saved and read on 2026-12-04) holds one
+  author with `"first_time":"1970-01-01T00:00:01Z"` (58 commits, last 2008-12-25): a commit authored one second
+  after the epoch. It is a real value, not a missing Timestamp, which is why the old `t.first ? ...` guard (it
+  only catches 0) let it through. The other six repositories start at 1972 (golang/go, real imported history) or
+  later; no author in any of them has a `first_time` of 0 or missing.
+- The server has the same minimum: `repoStats.firstTS` (`src/source/repositories.go`, the per-author loop) feeds
+  `LakeTotals.first_change_time` and the `repo_summary` built-in's `first_time`; it took 1 for that repository.
+- `ListAuthors` (`unixTime`, `src/source/workbench.go`) reports the commit's own time and stays as it is: it is the
+  recorded fact, the callers decide what is a date.
+- Date helpers: `dayText` and `whenText` (`ui/app/src/format.ts`) are the shared ones and were reused. `plural` was
+  written three times (`views/lake.tsx`, `views/lenses.tsx`, `views/workbench.tsx`); the first two were folded into
+  `format.ts`, `workbench.tsx`'s differs (`toLocaleString()` with a fixed plural) and is left for a follow-up.
+
+**Decided:** a time before 1971-01-01 UTC is a clock that was never set, so it is unknown. The floor is one year
+past the epoch so the genuine 1972 history of golang/go stays. Unknown is left out ("since ..." is dropped, or the
+lake's first month with a commit stands in, as before for a lake with no people); the page does not print 1970.
+The server and the UI each hold the floor (`minPlausibleTS`, `plausibleMs`), named in each other's comment.
+
+**Built:** `minPlausibleTS` in the stats loop; `plausibleMs` in `format.ts`, applied in `peopleFrom` (a person's
+first and last), `spanOf` (people and months) and so on every place that shows a person's first date (People
+lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`) so a test can reach it. Tests:
+`TestRepoSummarySkipsEpochCommit` (a repository with a commit at `@1`; fails before with `first_time:1`) and the
+`lake-data.test.ts` case for the line (fails before with "since Jan 1, 1970").
+
+**Proof:** see the pull request.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

@@ -178,6 +178,12 @@ func (s *Server) lastError(repo string) string {
 	return ""
 }
 
+// minPlausibleTS is 1971-01-01 UTC, in Unix seconds. A commit whose author time is a second or a
+// day after the epoch (torvalds/linux has one at 1970-01-01T00:00:01Z) is a clock that was never
+// set, not the day the work began, so "since" and the first change skip it. The UI's
+// plausibleMs (ui/app/src/format.ts) holds the same floor.
+const minPlausibleTS int64 = 365 * 24 * 3600
+
 // repoStats is what RepositoryStats says of a repository, before public mode hides
 // anything.
 type repoStats struct {
@@ -193,7 +199,8 @@ type repoStats struct {
 	lastAuthor string
 	// lastSubject is the first line of the head's message, emails not yet hidden.
 	lastSubject string
-	// firstTS is the author time of the earliest change, 0 when unknown; names is every
+	// firstTS is the author time of the earliest change at or after minPlausibleTS, 0 when
+	// unknown; names is every
 	// author's name, one each, and nameless how many authors have none, for LakeTotals.
 	firstTS  int64
 	names    []string
@@ -275,7 +282,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		if name != "" && len(out.top) < 3 {
 			out.top = append(out.top, name)
 		}
-		if p.First != nil && (out.firstTS == 0 || *p.First < out.firstTS) {
+		if p.First != nil && *p.First >= minPlausibleTS && (out.firstTS == 0 || *p.First < out.firstTS) {
 			out.firstTS = *p.First
 		}
 	}

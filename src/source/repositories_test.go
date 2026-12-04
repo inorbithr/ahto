@@ -342,3 +342,29 @@ func TestResolveRepoRefusesRemoved(t *testing.T) {
 		}
 	}
 }
+
+// A commit authored one second after the epoch (torvalds/linux has one) is a clock that was
+// never set: the repository's first_time, and the lake's first change, are the earliest commit
+// that is not.
+func TestRepoSummarySkipsEpochCommit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "zero-dated")
+	gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+	gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "zero", "--author=Ann Lee <ann@example.com>", "--date=@1 +0000")
+	gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "real", "--author=Bo <bo@example.org>", "--date=2025-03-01T08:00:00Z")
+	gittest.Git(t, dir, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, dir, false)
+	f := serveSettings(t, dir, s)
+	rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", nil)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("repo_summary: %v %v", rows, err)
+	}
+	if rows[0]["commits"] != "2" || rows[0]["first_time"] != "1740816000" {
+		t.Fatalf("repo_summary = %v, want 2 commits and first_time 1740816000 (2025-03-01), not the 1970 commit", rows[0])
+	}
+	if got := totals([]*repoStats{{firstTS: 0}}).GetFirstChangeTime(); got != nil {
+		t.Fatalf("a lake with no plausible first change reports %v", got)
+	}
+}
