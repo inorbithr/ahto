@@ -30,7 +30,8 @@ type Notifications = {
   gateway: { data: Gateway | null; error: string | null; loading: boolean; reload: () => void };
 };
 
-const Ctx = createContext<Notifications>({
+/** Exported so a test can mount a page under a given gateway answer. */
+export const NotificationsContext = createContext<Notifications>({
   needs: [],
   count: () => 0,
   gateway: { data: null, error: null, loading: true, reload: () => {} },
@@ -66,11 +67,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const gateway = useLoad(getGateway, "gateway", 10_000);
   const needs = gatewayNeeds(gateway);
   const count = (page: string) => needs.filter((n) => n.page === page).length;
-  return <Ctx.Provider value={{ needs, count, gateway }}>{children}</Ctx.Provider>;
+  return <NotificationsContext.Provider value={{ needs, count, gateway }}>{children}</NotificationsContext.Provider>;
 }
 
 /** The one list. */
-export const useNotifications = () => useContext(Ctx);
+export const useNotifications = () => useContext(NotificationsContext);
 
 /** Whether the gateway takes `rpc` (api.ts RPC): false on the read-only demo for its writes. */
 export const useAllowed = (rpc: string) => allowedBy(useNotifications().gateway.data?.info, rpc);

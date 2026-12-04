@@ -77,6 +77,11 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 			ldflags="$ldflags -extldflags=-Wl,-dead_strip"
 		fi
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+		# Apple's linker signs arm64 output on its own, not x86_64, and the macOS smoke runs
+		# `codesign --verify`: ad-hoc sign what does not verify, before the archive and the sums.
+		if [ "$(go env GOOS)" = darwin ] && command -v codesign >/dev/null 2>&1 && ! codesign --verify "$1" 2>/dev/null; then
+			codesign --force --sign - "$1"
+		fi
 	fi
 	echo "built $1 (${version})"
 }

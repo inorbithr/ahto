@@ -568,3 +568,17 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `lake.ahto.dev` (listed above), and a first tag release to exercise the `tap` and `apt` jobs.
   The tap repository itself already exists. Notarization (an Apple developer identity) is
   optional and would remove the `xattr` step for browser downloads.
+
+## Update 2026-12-04: ad-hoc sign darwin/amd64 in the build
+
+- **Found.** The v0.1.6 tag release failed in "build darwin/amd64" on the Intel macOS runner.
+  The macOS smoke step runs `codesign --verify` and got "code object is not signed at all, in
+  architecture x86_64". Apple's linker signs arm64 output on its own, not x86_64. The check was
+  added after v0.1.5, so this was its first run on Intel. The dry run skips the build matrix,
+  so nothing caught it. The "Not proven" line above (darwin/amd64 not built here) was the gap.
+- **Decided.** `scripts/build.sh` ad-hoc signs a darwin binary (`codesign --force --sign -`)
+  when it does not already verify. It runs inside `build()`, so it comes before the archive and
+  `SHA256SUMS`. arm64 is untouched, because it already verifies. No `.github/` change.
+- **Proof.** On darwin/arm64: `scripts/build.sh` output verifies. A copy with its signature
+  removed (`codesign --remove-signature`) fails verify, then passes after the same signing line.
+- **Not proven.** The Intel runner itself; the next tag run proves it.

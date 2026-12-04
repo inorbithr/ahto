@@ -4834,6 +4834,47 @@ tests in `test/networks.test.ts` and `test/networks-screens.test.ts`.
 Join, waiting row, Finish) and on a stub that answers 404 (unsupported), in light and dark and at 390 px. The
 Join answer with a grant key was not run live: it needs a second node's invite on a pre-shared-key network.
 
+### Chunk 98: Networks on a public gateway explain themselves, the way the Debugger does (2026-12-04)
+
+**Asked:** the Networks page of a public gateway (the demo) said "This gateway does not serve networks; update
+ahto to use them." The demo runs current main, so the advice was wrong, and a visitor learned nothing about what
+Networks are. Give it the Debugger's off page: what Networks are, the two lines that run them on your own
+machine, why they are off here, and small pictures of what the page shows.
+
+**Found:**
+- The sentence came from chunk 97's `gatewayLacksNetworks` branch in `NetworkListScreen`
+  (`ui/app/src/views/networks.tsx`): the gateway answered 404 "no route matches the path", which the UI took for an
+  older build.
+- The 404 is a deliberate deny, not a missing route. `cli/settings.go` (the `m == nil` block that follows the
+  Debugger's) refuses `ahto.p2p.v1.P2PService.*` on a gateway that is public or takes remote clients and has no
+  identity, because a network lists this machine's peer IDs, addresses and members and, without sign-in, nothing
+  says who may read them. `GetInfo.denied_rpcs` carries the refused names, so the UI can know before it asks.
+- The Debugger already had the page (`Off`, `Preview`, `Snippet`, `Code` in `views/debugger.tsx`, chunk 85),
+  and `views/tasks.tsx` carries a third, smaller copy (an inline note, "Tasks are the owner's own...").
+
+**Decided:**
+- `NetworksPage` waits for `GetInfo`, then shows the explainer when `denied_rpcs` holds the networks service
+  (`networksOff` in `networks.ts`: public, remote or refused, each with its own reason) and makes no networks
+  call. Public mode is still read from `GetInfo` only (ADR 0005); the deny list is what decides the page, and
+  `public` only picks the words.
+- The "older build" sentence stays for a gateway that is not denying and still lacks the route, reworded to say
+  so: "This gateway is an older build and does not have networks; update ahto to use them."
+- The pictures show only what the page renders today: network cards (kind, peers), an invite with the fingerprint
+  sent apart, and a member list with its states (connected, offline, revoked). No addresses, names or paths.
+- One shared off page: `RunHere` (the card) and `Preview` (the picture box and caption) move from the Debugger to
+  `ui/app/src/off.tsx`, with `Snippet`, `Code` and the two install lines. The Debugger renders the same markup.
+
+**Built:** `ui/app/src/off.tsx`; `networksOff` and `NetworksOffScreen` with three drawn previews; the Debugger
+switched to the shared parts; tests in `test/networks.test.ts` (the deny list to a reason) and
+`test/networks-screens.test.ts` (the explainer with the two lines and no actions; the older-build sentence).
+
+**Not done (reported):** `views/tasks.tsx` keeps its inline public note; folding it into `RunHere` needs its own
+wording and was left for a later chunk.
+
+**Proof:** see the pull request: `npm test`, `npx tsc --noEmit`, `npx vite build`, the leak scans of `dist`, and
+headless screenshots of a gateway built from this branch with public mode on and off (Networks, light and dark,
+desktop and 390 px) and of the Debugger off page.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -5501,3 +5542,4 @@ move into Settings.
   - Found: the build's `repository` is the lake repository id, the code address carries the name; the existing form filter compared them and never matched. It now maps the name to the id through `useRepos`.
   - Proven: test/probe-sites.test.ts (4 tests; fails before with a missing export); live on a private gateway with a build published through probebuild (5 sites in total.go): headless Chrome marks lines 6, 7, 8, 10, 14 and Add probe on line 9 is disabled with its reason.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
+- 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.

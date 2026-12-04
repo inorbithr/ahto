@@ -3,7 +3,8 @@
 // invite for it. Create and Join are the two things the CLI does with a network, and each opens in a dialog
 // only when asked for, with the listen addresses behind "Advanced". Finish joining shows only for a join that
 // waits for a grant (the Join answer carried a grant key), as a step after Join and as a row on the list. A
-// gateway that does not serve networks gets one calm sentence and no actions. Every number comes from the
+// gateway that refuses networks (a public one; GetInfo's denied_rpcs) gets the Debugger's explainer instead
+// (off.tsx) and makes no call; one that lacks them (an older build) gets one calm sentence and no actions. Every number comes from the
 // gateway's P2PService (networks.ts); nothing is invented.
 //
 // Secrets: the invite and the grant key are shown once in the card that minted them, with a copy button,
@@ -14,6 +15,8 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowLeft, Network as NetworkIcon, Plus, TriangleAlert, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ApiError, useLoad } from "../api.ts";
+import { useNotifications } from "../notifications.tsx";
+import { Code, Preview, RunHere } from "../off.tsx";
 import {
   addrsOf,
   admitMember,
@@ -38,6 +41,7 @@ import {
   listMembers,
   listNetworks,
   listPeers,
+  networksOff,
   markWaiting,
   needsGrant,
   type Peer,
@@ -73,13 +77,138 @@ const errText = (e: unknown) =>
   e instanceof ApiError ? e.message : e instanceof Error ? e.message : "failed";
 
 export function NetworksPage({ rest }: { rest: string }) {
+  const g = useNotifications().gateway;
+  const info = g.data?.info;
   const id = networkFromRest(rest);
+  // GetInfo says first whether the gateway refuses networks, so a refusing one is asked nothing.
+  const off = info ? networksOff(info) : null;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7 max-sm:px-4">
-      {id ? <NetworkView id={id} /> : <NetworkList />}
+      {!info ? (
+        g.error ? <ReadFailed title="The gateway is not answering" error={g.error} retry={g.reload} /> : <Note>Loading…</Note>
+      ) : off ? (
+        <NetworksOffScreen off={off} />
+      ) : id ? (
+        <NetworkView id={id} />
+      ) : (
+        <NetworkList />
+      )}
     </div>
   );
 }
+
+const LEDE = "The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone.";
+
+/** Why networks are off here. A public gateway or one open to other machines has no sign-in, so nothing says who
+ *  may read a network's peer IDs, addresses and members (cli/settings.go, where the service is refused). */
+const OFF_WHY = {
+  public: "Off on this public gateway, because a network lists this machine's peer IDs, addresses and members, and a public gateway has no sign-in to say who may read them.",
+  remote: "Off on this gateway: it takes clients from other machines, and without sign-in nothing says who may read a network's peer IDs, addresses and members.",
+  refused: "Off on this gateway: it refuses the networks service.",
+};
+
+/** The Networks page on a gateway that refuses it: the Debugger's card (what they are, the two lines that run
+ *  them on your own machine, why they are off here) and small drawn examples of what the page then shows. No
+ *  call is made and there are no actions. Exported for test/networks-screens.test.ts. */
+export function NetworksOffScreen({ off }: { off: "public" | "remote" | "refused" }) {
+  return (
+    <>
+      <PageHead eyebrow="Networks" title="Networks" lede={LEDE} />
+      <div className="grid gap-4">
+        <RunHere
+          text={
+            <>
+              A network connects your machines, and an organization&apos;s, to each other. <Code>ahto serve</Code> opens this page on{" "}
+              <Code>127.0.0.1:8080</Code>: create a network, invite another machine with a signed invite, or join one an admin invited you to.
+              A network shares only the repositories you list for it.
+            </>
+          }
+          why={OFF_WHY[off]}
+        />
+        <div className="grid gap-4 md:grid-cols-3">
+          <Preview title="Your networks, as cards" text="Each network with its kind and who is connected; open one for what it admits and shares.">
+            <PreviewCards />
+          </Preview>
+          <Preview title="Invite a machine" text="Make an invite for a network and send its fingerprint by another route; it shows once.">
+            <PreviewInvite />
+          </Preview>
+          <Preview title="Who is connected" text="A network's members, each connected, offline or revoked.">
+            <PreviewMembers />
+          </Preview>
+        </div>
+      </div>
+    </>
+  );
+}
+
+const MINI = "bg-card rounded-md border px-2.5 py-1.5 text-[10.5px]";
+
+const PreviewCards = () => (
+  <div className="grid gap-2">
+    {(
+      [
+        ["home", "Personal", "2 connected", "muted"],
+        ["studio", "Organization", "3 connected of 5 members", "info"],
+      ] as const
+    ).map(([name, kind, peers, tone]) => (
+      <div key={name} className={MINI}>
+        <div className="flex items-center justify-between gap-2 text-[11.5px] font-semibold">
+          <span className="flex items-center gap-1.5">
+            <Dot tone="ok" />
+            {name}
+          </span>
+          <Pill tone={tone}>{kind}</Pill>
+        </div>
+        <div className="text-muted-foreground mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+          <span>Peers</span>
+          <span className="text-foreground truncate">{peers}</span>
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+const PreviewInvite = () => (
+  <div className="grid gap-2 text-[10.5px]">
+    <div>
+      <div className="text-muted-foreground mb-1">Invite</div>
+      <div className="bg-muted/60 grid gap-1 rounded-md border px-2 py-1.5">
+        <span className="bg-muted-foreground/30 h-1.5 w-full rounded" />
+        <span className="bg-muted-foreground/30 h-1.5 w-4/5 rounded" />
+      </div>
+    </div>
+    <div>
+      <div className="text-muted-foreground mb-1">Fingerprint, sent apart</div>
+      <div className="bg-muted/60 rounded-md border px-2 py-1.5">
+        <span className="bg-muted-foreground/30 block h-1.5 w-2/3 rounded" />
+      </div>
+    </div>
+    <div className="flex gap-2">
+      <span className="rounded-md border px-2 py-0.5 font-medium">Copy</span>
+      <span className="text-muted-foreground py-0.5">Shown once</span>
+    </div>
+  </div>
+);
+
+const PreviewMembers = () => (
+  <div className="grid gap-1.5">
+    {(
+      [
+        ["laptop", "connected", "ok", "live"],
+        ["workstation", "offline", "idle", "muted"],
+        ["spare", "revoked", "bad", "bad"],
+      ] as const
+    ).map(([name, state, dot, tone]) => (
+      <div key={name} className={cn(MINI, "flex items-center justify-between gap-2 py-1")}>
+        <span className="flex items-center gap-1.5 font-medium">
+          <Dot tone={dot} />
+          {name}
+        </span>
+        <Pill tone={tone}>{state}</Pill>
+      </div>
+    ))}
+  </div>
+);
 
 /** The browser's store, or nothing when there is none (the server render in the tests). */
 
@@ -127,14 +256,14 @@ export function NetworkListScreen({
       <PageHead
         eyebrow="Networks"
         title="Networks"
-        lede="The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone."
+        lede={LEDE}
         aside={!lacks && !empty && nets ? actions : undefined}
       />
       {lacks ? (
         <Card>
           <p role="status" className="text-muted-foreground flex items-center gap-2.5 text-[13px]">
             <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-            This gateway does not serve networks; update ahto to use them.
+            This gateway is an older build and does not have networks; update ahto to use them.
           </p>
         </Card>
       ) : error ? (
