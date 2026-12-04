@@ -17,7 +17,7 @@ type codexAgent struct{ cliAgentBase }
 
 func newCodex(cfg Config, mcp map[string]MCPServer, on bool) *codexAgent {
 	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on,
-		api:    egress.Route{Upstream: cmp.Or(cfg.BaseURL, "https://api.openai.com"), Header: "Authorization", Prefix: "/v1/"},
+		api:    egress.Route{Upstream: cmp.Or(cfg.BaseURL, OpenAIAPI), Header: "Authorization", Prefix: "/v1/"},
 		minKey: codexMinKey}}
 }
 
