@@ -187,16 +187,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// read it, so there only the other rpcs are denied, by name; without sign-in it is
 	// denied with the rest.
 	if cfg.Public || cfg.Protocol.AllowRemote {
-		deny := []string{"debug.*"}
-		if m != nil {
-			deny = deny[:0]
-			for _, d := range debugv1.DebugService_ServiceDesc.Methods {
-				if d.MethodName != "GetNodeStats" {
-					deny = append(deny, "debug."+d.MethodName)
-				}
-			}
-		}
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), deny...)
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), debugDeny(m != nil)...)
 	}
 	// The P2PService names this node's peer IDs, addresses and members in each network:
 	// without identity to say who is an admin, only a loopback caller may read it.
@@ -480,6 +471,26 @@ func logLost(lost []runs.Run, err error) {
 	if err != nil {
 		log.Warn().Err(err).Msg("the run table could not mark lost runs")
 	}
+}
+
+// debugDeny names the debugger rpcs a public or remote gateway leaves out of its
+// catalog: all of them without sign-in, and with it every unary and streaming rpc but
+// GetNodeStats, which an admin may read.
+func debugDeny(signIn bool) []string {
+	if !signIn {
+		return []string{"debug.*"}
+	}
+	d := &debugv1.DebugService_ServiceDesc
+	deny := make([]string, 0, len(d.Methods)+len(d.Streams))
+	for _, m := range d.Methods {
+		if m.MethodName != "GetNodeStats" {
+			deny = append(deny, "debug."+m.MethodName)
+		}
+	}
+	for _, st := range d.Streams {
+		deny = append(deny, "debug."+st.StreamName)
+	}
+	return deny
 }
 
 // debugService is the debugger (package debug). Like the task service only `ahto serve`
