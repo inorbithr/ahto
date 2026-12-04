@@ -257,3 +257,11 @@ branch; the token is read once and passed to `ListenIngest`; the ingest tests re
 package's `post` helper. docs/debugger.md: `AHTO_PROBE_PACKAGES` is a comma list of
 import-path prefixes (empty means the whole main module); the 5 s batch delay is the
 OpenTelemetry SDK default.
+
+**Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
+539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
+the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and
+failed counts and the 401 alert are in PR #804 (issue #785), which merges in the same batch.
+The "second call needs a session (401)" sentence is not in docs/debugger.md any more, so no
+test is owed for it. No second token read or duplicate wiring is left: `startStore` is the
+one prune-and-intake path, and the ingest tests call the package's `post` helper.
