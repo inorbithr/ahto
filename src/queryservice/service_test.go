@@ -13,6 +13,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/light"
 )
 
 func TestCheck(t *testing.T) {
@@ -53,7 +54,7 @@ func TestServeTLS(t *testing.T) {
 			t.Errorf("serve: %v", err)
 		}
 	}()
-	if err := Health(t.Context(), lis.Addr().String(), true); err != nil {
+	if err := light.Health(t.Context(), lis.Addr().String(), true); err != nil {
 		t.Errorf("health: %v", err)
 	}
 	cl, err := flightsql.NewClient(lis.Addr().String(), nil, nil, grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(ca.Pool(), "")))

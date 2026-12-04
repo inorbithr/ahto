@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -184,13 +185,18 @@ func Select(ctx context.Context, s Selector, sql string, rows int) (res Result, 
 	return res, truncated, err
 }
 
-// Cell is value i of col as a JSON value: nil, a bool, an int64, a float64 or a string.
+// Cell is value i of col as a Go value of the full build's rows: nil, a bool, an int64, a
+// float64, a string, a time.Time or bytes.
 // Types that have no JSON form (dates, decimals, lists, structs) are their text.
 func Cell(col arrow.Array, i int) any {
-	if col.IsNull(i) {
+	if _, ok := col.(*array.Null); ok || col.IsNull(i) {
 		return nil
 	}
 	switch a := col.(type) {
+	case *array.Timestamp:
+		return a.Value(i).ToTime(a.DataType().(*arrow.TimestampType).Unit).UTC()
+	case *array.Binary:
+		return slices.Clone(a.Value(i))
 	case *array.Boolean:
 		return a.Value(i)
 	case *array.Int8:

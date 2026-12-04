@@ -12,6 +12,8 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/records"
 )
@@ -48,6 +50,15 @@ func getenv(key, def string) string {
 	return def
 }
 
+// WarnPlainToken writes a warning to w when a bearer token goes to a service that is not on
+// this host over a connection without TLS: anyone on the path can read it.
+func WarnPlainToken(w io.Writer, addr, token string, useTLS bool) {
+	if token == "" || useTLS || loopback.Addr(addr) {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "ahto: warning: the token is sent in plain text to %s; use --tls (and --ca) for an address that is not loopback\n", addr)
+}
+
 // connFlags are the flags every command that reaches the service takes.
 type connFlags struct {
 	addr, tokenFile, ca string
@@ -61,11 +72,14 @@ func (c *connFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.ca, "ca", os.Getenv(EnvCA), "CA certificate file for --tls (default: the system roots)")
 }
 
-func (c *connFlags) dial() (*Client, error) {
+// dial connects to the service. A token that would travel in plain text to another host
+// is warned about on warn.
+func (c *connFlags) dial(warn io.Writer) (*Client, error) {
 	tok, err := Token(c.tokenFile)
 	if err != nil {
 		return nil, err
 	}
+	WarnPlainToken(warn, c.addr, tok, c.tls || c.ca != "")
 	return Dial(Options{Addr: c.addr, Token: tok, TLS: c.tls || c.ca != "", CAFile: c.ca})
 }
 
@@ -76,6 +90,7 @@ Usage:
   ahto query file [flags] <file>   run the SELECT in a file ("-" is stdin)
   ahto serve [flags]               serve MCP and HTTP (source_run_query, source_stream_query,
                                    /arrow/v1/<repo>/query) over the query service
+  ahto health [flags]              ask the query service whether it serves (exit 1 if not)
   ahto version
 
 The commands that need the lake in process (crawl, files, blame, ...) are in the full build.
@@ -95,7 +110,9 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 		_, err := io.WriteString(stdout, usage)
 		return err
 	case "query":
-		return runQuery(ctx, args[2:], stdout)
+		return runQuery(ctx, args[2:], stdout, stderr)
+	case "health":
+		return runHealth(ctx, args[2:], stdout)
 	case "serve":
 		return runServe(ctx, args[2:], version, stderr)
 	}
@@ -103,7 +120,7 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 	return fmt.Errorf("%q is not in the light build", args[1])
 }
 
-func runQuery(ctx context.Context, args []string, stdout io.Writer) error {
+func runQuery(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || (args[0] != "sql" && args[0] != "file") {
 		return errors.New("query needs sql or file")
 	}
@@ -134,15 +151,15 @@ func runQuery(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		sql = string(b)
 	}
-	cl, err := cf.dial()
+	rows, _, err := selectlimits.Check(*limit, 0)
+	if err != nil {
+		return err
+	}
+	cl, err := cf.dial(stderr)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = cl.Close() }()
-	rows := *limit
-	if rows == 0 {
-		rows = 1000
-	}
 	res, truncated, err := Select(ctx, cl, sql, rows)
 	if err != nil {
 		return err
@@ -151,9 +168,25 @@ func runQuery(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	if truncated {
-		fmt.Fprintf(os.Stderr, "ahto: the answer was cut at %d rows\n", rows)
+		_, _ = fmt.Fprintf(stderr, "ahto: the answer was cut at %d rows\n", rows)
 	}
 	return nil
+}
+
+// runHealth is the health check of the light build: the query service answers its health
+// service (the full build has the same check, `ahto query-service --check`).
+func runHealth(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	var cf connFlags
+	cf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := Health(ctx, cf.addr, cf.tls || cf.ca != ""); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(stdout, "ok: %s serves\n", cf.addr)
+	return err
 }
 
 func printResult(w io.Writer, format string, res Result) error {
@@ -162,11 +195,7 @@ func printResult(w io.Writer, format string, res Result) error {
 		for _, row := range res.Rows {
 			at := len(t.Cells)
 			for _, v := range row {
-				if v == nil {
-					t.Cells = append(t.Cells, records.Dash(""))
-				} else {
-					t.Cells = append(t.Cells, fmt.Sprint(v))
-				}
+				t.Cells = append(t.Cells, records.Cell(v))
 			}
 			t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
 		}
@@ -191,7 +220,7 @@ func runServe(ctx context.Context, args []string, version string, stderr io.Writ
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cl, err := cf.dial()
+	cl, err := cf.dial(stderr)
 	if err != nil {
 		return err
 	}

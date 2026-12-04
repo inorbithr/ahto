@@ -80,6 +80,8 @@ Helm chart values: image, persistence volume for the data dir, service, optional
 - 2026-12-04, #707 serve --background test on Windows: the Windows skip in `TestServeBackground` is gone (it still skips under `-short`). The `windows` workflow, which already builds with cgo and DuckDB on `windows-2025`, gains one step that runs the four background tests of `./cli` (detach flags, `processAlive`, `terminate`), and it now also runs for a PR that touches `cli/serve_background*`. No new job and no package split: `./cli` needs the same cgo build the job already has.
 - 2026-12-04, #699 Helm chart: `deploy/helm/ahto` built (Deployment with strategy Recreate and one replica, ConfigMap for `ahto.yaml`, PVC kept on uninstall, Service, optional Ingress, ServiceAccount, `helm test` pod, `values.schema.json`). Probes use the existing `/healthz` and `/readyz` (`src/protocol/http.go`), so no endpoint was added. Image, user (uid 10001), port, `/data` volume and entrypoint are read from the Docker issue's branch (`feat/docker-image`, `deploy/docker/Dockerfile`). Checked here with `mise run helm:check` (`helm lint` plus `helm template`, default and three `ci/*-values.yaml`); no cluster was started, so the install, upgrade and uninstall proof on kind or k3d and the CI job are follow-ups.
 
+- 2026-12-04, #845 ahto-light folds and checks (study 0052, last section): one `intParam`, `DurationParam` and `maxQueryBytes` in `selectlimits`; one text formatter `records.Cell` for both builds; `--limit` checked; a plain-text token warning; `ahto health` in the light build; env names pinned.
+
 ### 2026-12-04: #696 Terraform module built
 
 What was built: `deploy/terraform/` with `modules/server` (provider-agnostic inputs, validated; the

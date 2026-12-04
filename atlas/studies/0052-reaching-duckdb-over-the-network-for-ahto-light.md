@@ -280,6 +280,34 @@ exec health check and the selector labels (the gateway Service never reaches the
 all worked as written. Not covered: TLS (`tlsSecretName`), a second node (the claim is
 ReadWriteOnce), and a Service of another type.
 
+## Folds and checks after the review of #833 (2026-12-04, #845)
+
+Asked: the review of #833 found duplicates and gaps in the light build, none blocking.
+Found (searched 2026-12-04 on origin/main 64a21917): `intParam` and the 1 MiB query body
+limit were in `src/light/service.go` and `src/source/arrow.go`, and the `timeout=` parse
+was in both too; the light text table printed NULL as `-` and printed times and bytes as
+the driver's text, where `ahto query` prints NULL, RFC 3339 times and quoted bytes
+(`cli/query.go` `cell`); the light `--limit` went unchecked to the service; the light
+client sent the token in plain text to any address; the light build had no health check;
+the env names of the client repeated literals of `cli/queryservice.go`.
+
+Decided and built:
+
+- `src/internal/selectlimits` (stdlib only) holds `IntParam`, `DurationParam` and
+  `MaxQueryBytes`; both Arrow routes use them. The graph of `./src/source` is unchanged.
+- One cell formatter, `records.Cell` (stdlib only, so both builds share it). The light
+  `Cell` now gives times as `time.Time` (UTC) and bytes as `[]byte`, and the null type as
+  nil, so the text is the same in both builds and JSON times match too.
+- `ahto query --limit` of the light build goes through `selectlimits.Check` before any
+  call.
+- `light.WarnPlainToken` writes a stderr warning when a token goes without TLS to a
+  non-loopback address (`loopback.Addr`).
+- `Health` moved from `src/queryservice` to `src/light` (it needs only gRPC), so
+  `ahto health` of the light build and `ahto query-service --check` of the full build are
+  one function.
+- The client env names are pinned by a test against `EnvPrefix`; `--token-file` of the
+  full build now reads the constant of `light`.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
