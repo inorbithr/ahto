@@ -449,6 +449,18 @@ func TestP2PStatus(t *testing.T) {
 	if err == nil || !strings.Contains(nsOut, "self store down") || strings.Contains(nsOut, "12D3KooWlaptop") {
 		t.Errorf("GetSelf failure: %q %v", nsOut, err)
 	}
+	// A gateway that leaves P2PService out (allow_remote with no sign-in) is named as the
+	// reason, not "no method".
+	lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := grpc.NewServer()
+	go func() { _ = empty.Serve(lis) }()
+	t.Cleanup(empty.Stop)
+	if _, err := runCLI(t, "", "p2p", "status", "--gateway", lis.Addr().String()); err == nil || !strings.Contains(err.Error(), "protocol.allow_remote") {
+		t.Errorf("a gateway without P2PService: want the allow_remote reason, got %v", err)
+	}
 	off, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{}))
 	if err != nil || !strings.Contains(off, "p2p is off") {
 		t.Errorf("p2p off: %q %v", off, err)

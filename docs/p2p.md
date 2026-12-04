@@ -139,6 +139,14 @@ acme     12D3KooWHTeF...  laptop-1  inbound    -        /ip4/127.0.0.1/tcp/65255
 as the API returns them. It prints no key. With p2p off it prints `p2p is off` and exits 0. It
 follows the API's access rules above, so with sign-in on it needs an admin.
 
+The container image sets `protocol.allow_remote`, so with no sign-in the gateway in it does not
+serve `P2PService` and `ahto p2p status` (also from `docker exec` or `kubectl exec`) says
+`this gateway does not serve the P2P status calls`. A proxy or a port mapping on the same
+machine makes remote callers look like loopback, so no caller is exempt without sign-in
+([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). Turn on sign-in
+([identity](identity.md)), or read membership from the log with `ahto p2p network`; that reads
+the file and shows members, not live connections.
+
 ## Invite and join
 
 Joining used to mean copying the network id, the CA key and the bootstrap addresses into the

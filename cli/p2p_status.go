@@ -3,11 +3,14 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -71,9 +74,18 @@ func (s p2pNetworkStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// errP2PNotServed is what a gateway without P2PService in its catalog answers `p2p status`
+// with. The gateway leaves the service out on purpose when it is public or has
+// protocol.allow_remote and no sign-in (docs/p2p.md), as the container image does, so
+// the bare "no method" says nothing about why.
+var errP2PNotServed = errors.New("this gateway does not serve the P2P status calls: it has protocol.allow_remote (the container image sets it) or public set and no sign-in, so P2PService is left out, loopback callers included. Turn on sign-in (docs/identity.md), or read membership with `ahto p2p network` (docs/p2p.md)")
+
 func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
 	return withGateway(ctx, cmd, p2pv1.NewP2PServiceClient, func(ctx context.Context, c p2pv1.P2PServiceClient) error {
 		list, err := c.ListNetworks(ctx, &p2pv1.ListNetworksRequest{})
+		if status.Code(err) == codes.Unimplemented {
+			return errP2PNotServed
+		}
 		if err != nil {
 			return err
 		}

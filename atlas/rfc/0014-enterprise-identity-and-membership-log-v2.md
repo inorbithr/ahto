@@ -3920,3 +3920,29 @@ Decided: add `Payload []byte` (`json:"payload"`) to `requestRow`. The text table
 
 Built: the field, and a check in `TestP2PGuardianCommands` that the JSON payload of an open
 change parses back (`p2p.ParseQuorum`) to the request id. It failed before the field existed.
+
+## The container image and P2PService status (issue 737, 2026-12-04)
+
+Asked: `ahto p2p status` fails inside the container image with "the gateway has no method
+/ahto.p2p.v1.P2PService/ListNetworks", also for a call on the container's own loopback.
+The issue suggested serving `P2PService` to loopback callers when `allow_remote` is set, or
+an admin listener.
+
+Found (origin/main 003127c4 and later, read 2026-12-04): `cli/settings.go` adds
+`ahto.p2p.v1.P2PService.*` to `protocol.rpcs.deny` when there is no identity and the
+gateway is `public` or has `allow_remote`; the image sets `AHTO_PROTOCOL_ALLOW_REMOTE=true`
+(`deploy/docker/Dockerfile`). This is the rule of this RFC's Scope: behind a local reverse
+proxy, a sidecar or a port mapping every caller looks like loopback, so with `allow_remote`
+no caller is exempt, loopback included. The suggested loopback exemption would undo it.
+The gateway answers a denied method with a bare "no method" (`src/protocol/grpc.go`).
+
+Decided: keep the rule. Fix only the message: `ahto p2p status` names `allow_remote` (or
+`public`) and the two ways out, sign-in on, or `ahto p2p network`. docs/p2p.md says the
+same. A way to read status in a container without sign-in is a product choice (options on
+the issue: an admin listener bound to loopback that the image does not publish; a stricter
+loopback test that also needs a loopback Host and no forwarding header; sign-in on by
+default in the image), so the issue stays open.
+
+Built: `errP2PNotServed` in `cli/p2p_status.go`, and a check in `TestP2PStatus` (a gateway
+with no P2PService returns the allow_remote reason).
+
