@@ -170,8 +170,9 @@ func uiFile(ui fs.FS, name, token string, w http.ResponseWriter, r *http.Request
 }
 
 // injectWriteToken puts a small inline script into index.html that adds the Ahto-Write
-// header to the page's own same-origin /api requests, so the app the gateway serves itself
-// passes the write gate (atlas/studies/0036). The browser's same-origin policy keeps a
+// header to the page's own same-origin /api requests, and keeps the token as
+// window.ahtoWriteToken for the page's WebSocket, which cannot set a header, so the app
+// the gateway serves itself passes the write gate (atlas/studies/0036). The browser's same-origin policy keeps a
 // cross-site page from reading this one's HTML, so the token stays out of an attacker's
 // reach. The token is JSON-encoded (HTML-escaped), so it cannot break out of the script.
 func injectWriteToken(html []byte, token string) []byte {
@@ -179,7 +180,7 @@ func injectWriteToken(html []byte, token string) []byte {
 	if err != nil {
 		return html
 	}
-	script := []byte(`<script>(function(){var t=` + string(enc) + `;if(!t)return;` +
+	script := []byte(`<script>(function(){var t=` + string(enc) + `;if(!t)return;window.ahtoWriteToken=t;` +
 		`var api=location.origin+"/api";var of=window.fetch.bind(window);` +
 		`window.fetch=function(i,o){try{var u=(typeof i==="string"?i:(i&&i.url))||"";` +
 		`var abs=new URL(u,location.href).href;` +

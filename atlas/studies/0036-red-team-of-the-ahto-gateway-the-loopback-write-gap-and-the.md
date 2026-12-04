@@ -486,3 +486,18 @@ binary, `//nolint:gosec`, correctly *listed, not graded*); and
 "No real credential is ever involved"). The last is a false positive `placeholderMark`
 does not catch, and the canonical VEX case: recorded as a concrete example on issue 572.
 No code change: the fixture and the nolint'd calls are correct as written.
+
+## Follow-up (2026-12-04): the write token over `/ws`
+
+Asked: does a write over `/ws` reach the write gate with no Caller, and can the app write over `/ws` at all?
+
+Found, in code and by a test on the code as it stood:
+
+- `/ws` runs behind the same guard as every other route, so each call already carried the upgrade request's Caller, with an empty `WriteToken`. A write over `/ws` with the gate live was refused (permission denied), not let through. The test `no auth frame` passed on the old code.
+- The cost was the other way round: a browser cannot set `Ahto-Write` on an upgrade, so the app served by the gateway could not write over `/ws` when the gate was live. Only the dev server worked, because its proxy adds the header to upgrades.
+- The handler itself did not guarantee a Caller: reached without the guard, a write ran with a nil Caller, which `allowWrite` lets through. Test `TestWebSocketHandlerWithoutGuard` failed on the old code (`frame = {"type":"data",...echo: x}`, want permission_denied).
+- Origin: the guard (`http.go`, `guard`) accepts a request whose socket, Host and Origin are loopback (`LoopbackOrigin`); any loopback port passes, not only the page's own. `/ws` and `/mqtt` accept with `InsecureSkipVerify` because that check is already done. Another page on a loopback port can therefore open `/ws`, but without the token it can still only read, as over HTTP. With `allow_remote` the check is off by design.
+
+Decided and built: `/ws` keeps one Caller per connection (`upgradeCaller`, or an empty Caller when there is none). The first frame may be `{"type":"auth","token":...}`; a correct token (same constant-time comparison as `allowWrite`, now `writeTokenOK`, with one shared `errWriteToken`) is attached to the connection's Caller, a wrong one gets the same refusal as HTTP, and a later auth frame is refused. A client may still set the header on the upgrade. The page the gateway serves keeps its injected token as `window.ahtoWriteToken` and `StreamSocket` sends it as the auth frame on open; the dev server needs none.
+
+Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.
