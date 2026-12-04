@@ -313,4 +313,32 @@ tens of thousands of them.
     a service health check needs retries.
   - Follow-up: run the rest of the warm-up at a lower share of the machine while calls are
     running, and have the warm-up build what explain_symbol's first call reads (D5).
+- 2026-12-04: symbol answers read only their own files (branch perf/ahto-alone-fewer-turns).
+  - Found: the lake tables are parquet views, and DuckDB does not push a join's filter
+    through them into the scan. The declaration line (a correlated subquery over
+    `comments`) and the callers, callees and references joins (over `calls` and `symbols`)
+    read every row in the lake for each answer.
+  - Changed: `comments`, `calls` and the callers' `symbols` are filtered by
+    `blob_oid IN (SELECT blob_oid FROM <the matched symbols or uses>)` at the top level, which
+    is pushed into the scan; the declaration line comes from an aggregate joined back; a CTE
+    named more than once is materialized. Recorded as ADR 0061
+    (`atlas/adr/0061-symbol-answers-read-comments-and-calls-for-their-own-files.md`).
+  - Also: two query workers are kept started ahead of the next query; `commits_of` without
+    `'head'` walks no repository's head; `commits_of` takes a rev and the history tools find
+    the repository from a path; the folder summary gives files and lines per language;
+    explain_symbol refuses an unknown section as an invalid argument.
+  - Measured on a laptop, a lake of 10 repositories, main `7b3757f4` against the branch;
+    first call after a restart and about 75 s of warm-up, and warm as the median of five
+    later calls with a different `limit` each:
 
+    | Probe | main first | branch first | main warm | branch warm |
+    |---|---|---|---|---|
+    | explain_symbol, 5 symbols on golang/go and tokio, mean | 4,515 ms | 952 ms | 2,877 ms | 888 ms |
+    | impact, relevant_tests, explain_change, exported_api, impact, similar_code, mean | 678 ms | 612 ms | 714 ms | 586 ms |
+
+    The same rows for every probe; impact on tokio's `Semaphore.acquire` has the same 104
+    rows with tied rows in another order.
+  - History bench, 16 lookup questions x 3 seeds x 3 arms, 144 runs: ahto alone 48/48,
+    6.67 s mean against 6.68 s for files and git, 0.0179 against 0.0231 USD a run, 2.35
+    turns (was 2.60). Study 0009, section "Symbol answers that read only their own files".
+  - Follow-up: D5 (have the warm-up build what explain_symbol's first call reads) is still open.

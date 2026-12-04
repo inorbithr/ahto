@@ -72,6 +72,14 @@ func TestHeadCommits(t *testing.T) {
 		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", res.RepoID)); n != int64(5) {
 			t.Errorf("locked %v: commits_of has %v commits, want 5", locked, n)
 		}
+		// The one-argument form and the rev form walk no repository's head: on a lake of
+		// many repositories that walk cost a second.
+		if !locked {
+			_ = count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'HEAD')", res.RepoID))
+			if len(e.headFilled) != 0 {
+				t.Errorf("commits_of without 'head' filled the head of %v", e.headFilled)
+			}
+		}
 		// The one-argument form takes a name too, with the same resolution as the head form.
 		dn, _ := count(fmt.Sprintf("SELECT display_name FROM repositories WHERE repo_id = '%s'", res.RepoID)).(string)
 		if n := count(fmt.Sprintf("SELECT count(*) FROM commits_of('%s')", dn)); n != int64(5) {
@@ -100,6 +108,19 @@ func TestHeadCommits(t *testing.T) {
 		}
 		if n := count("SELECT count(*) FROM commits_of(NULL, 'head') WHERE repo_id = '" + res.RepoID + "'"); n != int64(len(want)) {
 			t.Errorf("locked %v: commits_of(NULL, 'head') has %v commits of the repository, want %d", locked, n, len(want))
+		}
+		// A commit id, a branch or HEAD in place of 'head' lists what git log <rev> lists.
+		side := strings.Fields(gittest.Git(t, src, "log", "--format=%H", "side"))
+		for _, c := range []struct {
+			repo, rev string
+			want      int
+		}{{res.RepoID, side[0], len(side)}, {name, "side", len(side)}, {res.RepoID, "HEAD", len(want)}, {res.RepoID, want[1], len(want) - 1}} {
+			if n := count(fmt.Sprintf("SELECT count(DISTINCT commit_oid) FROM commits_of('%s', '%s')", c.repo, c.rev)); n != int64(c.want) {
+				t.Errorf("locked %v: commits_of(%q, %q) has %v commits, want %d", locked, c.repo, c.rev, n, c.want)
+			}
+		}
+		if _, _, err := e.Select(t.Context(), fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'no-such-ref')", res.RepoID), 1); err == nil {
+			t.Errorf("locked %v: commits_of with an unknown ref answered", locked)
 		}
 		if n := count("SELECT count(*) FROM commits_of('no-such-repo', 'head')"); n != int64(0) {
 			t.Errorf("locked %v: commits_of head form of an unknown repository has %v rows", locked, n)
@@ -133,9 +154,10 @@ func TestRepoArgs(t *testing.T) {
 	for _, c := range []struct {
 		q            string
 		heads, names string
-		every, bad   bool
+		revs         string
+		every        bool
 	}{
-		{q: "SELECT * FROM commits_of('a', 'head') JOIN COMMITS_OF ( 'b' , 'HEAD' ) USING (commit_oid)", heads: "[a b]", names: "[]"},
+		{q: "SELECT * FROM commits_of('a', 'head') JOIN COMMITS_OF ( 'b' , 'HEAD' ) USING (commit_oid)", heads: "[a]", names: "[]", revs: "[{b HEAD}]"},
 		{q: "SELECT * FROM commits_of('a'), commits_of('b')", heads: "[]", names: "[a b]"},
 		{q: "SELECT * FROM commits_of(repo_id, 'head')", heads: "[]", names: "[]", every: true},
 		{q: "SELECT * FROM commits_of('a', 'head'), commits_of((SELECT 'b'), 'head')", heads: "[a]", names: "[]", every: true},
@@ -144,17 +166,14 @@ func TestRepoArgs(t *testing.T) {
 		{q: "SELECT * FROM commits_of('a' || x, 'head')", heads: "[]", names: "[]", every: true},
 		{q: "SELECT * FROM commits_of('a'||'b', 'head')", heads: "[]", names: "[]", every: true},
 		{q: "SELECT * FROM commits_of('a'||'b')", heads: "[]", names: "[]"},
-		{q: "SELECT * FROM commits_of('a', 'tail')", bad: true},
+		{q: "SELECT * FROM commits_of('a', 'v1.2'), commits_of('b', 'c58fec1c')", heads: "[]", names: "[]", revs: "[{a v1.2} {b c58fec1c}]"},
 	} {
-		heads, names, every, err := repoArgs(c.q)
-		if c.bad {
-			if !errors.Is(err, ErrInvalid) {
-				t.Errorf("repoArgs(%q) error = %v, want ErrInvalid", c.q, err)
-			}
-			continue
+		heads, names, revs, every := repoArgs(c.q)
+		if c.revs == "" {
+			c.revs = "[]"
 		}
-		if err != nil || fmt.Sprint(heads) != c.heads || fmt.Sprint(names) != c.names || every != c.every {
-			t.Errorf("repoArgs(%q) = %v %v %v %v, want %s %s %v", c.q, heads, names, every, err, c.heads, c.names, c.every)
+		if fmt.Sprint(heads) != c.heads || fmt.Sprint(names) != c.names || fmt.Sprint(revs) != c.revs || every != c.every {
+			t.Errorf("repoArgs(%q) = %v %v %v %v, want %s %s %s %v", c.q, heads, names, revs, every, c.heads, c.names, c.revs, c.every)
 		}
 	}
 }

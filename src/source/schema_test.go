@@ -21,6 +21,7 @@ import (
 // with the columns DuckDB reads from them, next to the lake's own tables (a play retest,
 // 2026-11-29: fn_todo_count of 203,153 rows was missing from it).
 func TestGetSchemaFunctionTables(t *testing.T) {
+	t.Parallel()
 	const example = "../../examples/functions/todo_count"
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.go", "package a\n\n// TODO one\n", "a")
@@ -97,6 +98,7 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 // Every column a built-in answers has a description, so ahto query schema and the
 // function listing say what it holds (issue 304).
 func TestBuiltinColumnsDescribed(t *testing.T) {
+	t.Parallel()
 	for _, b := range (&Server{}).Builtins() {
 		for _, c := range b.Columns {
 			if strings.TrimSpace(c.Description) == "" {

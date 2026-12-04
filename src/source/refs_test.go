@@ -11,6 +11,7 @@ import (
 )
 
 func TestListRefs(t *testing.T) {
+	t.Parallel()
 	w := fixture(t)
 	f := serve(t, w)
 

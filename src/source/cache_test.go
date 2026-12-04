@@ -10,6 +10,7 @@ import (
 
 // sizeOf weighs each kind of cached answer, and a byte-bound lru never passes its bound.
 func TestSizeOfAndByteBound(t *testing.T) {
+	t.Parallel()
 	msg := wrapperspb.String(strings.Repeat("x", 1000))
 	for _, c := range []struct {
 		v    any
