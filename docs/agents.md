@@ -108,7 +108,7 @@ with identity on.
 
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
-`agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`.
+`agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
 `agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
