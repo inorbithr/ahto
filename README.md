@@ -97,7 +97,28 @@ SQL stays one command away: `ahto query sql "select count(*) from commits"`
 ([querying](docs/querying.md)).
 
 The install checks the release archive against its `SHA256SUMS` and puts the binary in
-`~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
+`~/.local/bin`. A package manager works too, and none of these needs Go; they are
+available from the first release that publishes them, until then use the line above:
+
+```sh
+brew install inorbithr/tap/ahto          # Homebrew, macOS and Linux, amd64 and arm64
+# Debian and Ubuntu, amd64 and arm64
+sudo curl -fsSL https://lake.ahto.dev/apt/ahto.gpg -o /usr/share/keyrings/ahto.gpg
+echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] https://lake.ahto.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/ahto.list
+sudo apt update && sudo apt install ahto
+```
+
+<!-- private:start -->
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
+```
+<!-- private:end -->
+
+On Windows, download `get.ps1` from the newest release and run it with `.\get.ps1` in
+PowerShell. The package manager upgrades its own install (`brew upgrade ahto`, `apt upgrade`); `ahto upgrade` is for the
+one-line install. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
 
