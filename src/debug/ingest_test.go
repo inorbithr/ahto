@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 )
@@ -162,5 +163,44 @@ func TestIngestRefuses(t *testing.T) {
 		if res.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s /v1/traces: %d", m, res.StatusCode)
 		}
+	}
+}
+
+// TestIngestCounts: accepted exports and 401s are counted by route (a scan path is "other"),
+// and the 401 alert flips once the minute passes the limit and resets in the next minute.
+func TestIngestCounts(t *testing.T) {
+	st := openStore(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	stats := &IngestStats{limit: 3, now: func() time.Time { return now }}
+	hs := httptest.NewServer(st.ingestHandler("s3cret-token-0123456", stats))
+	t.Cleanup(hs.Close)
+	if got := stats.Snapshot(); got != nil {
+		t.Fatalf("no request yet, got %+v", got)
+	}
+	good := "Bearer s3cret-token-0123456"
+	if code := remotePost(t, hs.URL, "/v1/traces", good); code != http.StatusOK {
+		t.Fatalf("good trace: %d", code)
+	}
+	for range 3 {
+		remotePost(t, hs.URL, "/v1/traces", "Bearer nope")
+	}
+	remotePost(t, hs.URL, "/wp-login.php", "")
+	s := stats.Snapshot()
+	if tr := s.Routes["/v1/traces"]; tr.Accepted != 1 || tr.Unauthorized != 3 {
+		t.Errorf("traces: %+v", tr)
+	}
+	if o := s.Routes["other"]; o.Unauthorized != 1 {
+		t.Errorf("other: %+v", o)
+	}
+	if !s.Alerting || s.Unauthorized1m != 4 || s.AlertPerMinute != 3 {
+		t.Errorf("alert: %+v", s)
+	}
+	now = now.Add(2 * time.Minute)
+	if s := stats.Snapshot(); s.Alerting || s.Unauthorized1m != 0 {
+		t.Errorf("after the minute: %+v", s)
+	}
+	remotePost(t, hs.URL, "/v1/logs", "")
+	if s := stats.Snapshot(); s.Alerting || s.Unauthorized1m != 1 {
+		t.Errorf("new minute: %+v", s)
 	}
 }

@@ -16,6 +16,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://ahto.internal:4318 OTEL_EXPORTER_OTLP_HEADER
 
 It takes `POST /v1/traces`, `/v1/logs` and `/v1/sites` only, each with `Authorization: Bearer <token>`; a missing or wrong token is 401. It reads nothing back, opens no other rpc, and works with `protocol.allow_remote`, where the debug service stays closed (reading needs a loopback gateway). The token is plain HTTP on the wire: put TLS in front. The Helm chart exposes it with `debugIngest.enabled`; the Docker image only with the variables above. Not in public mode.
 
+The intake counts what it does. `ahto node stats` shows `ingest <route>` rows (`/v1/traces`, `/v1/logs`, `/v1/sites`, and `other` for any other path) with `accepted`, `unauthorized` (401) and `failed` counts since the gateway started, and the signed document carries them as the `ingest` object. When the 401s of one minute pass `debug.ingest.alert_401_per_minute` (30 by default) the gateway logs one warning, `debug ingest: 401 rate above the limit`, and node stats report `alerting: true` until that minute ends. A wrong or leaked token and a scan both show up there. `mise run ingest-gate:probe` is the other monitor: it checks the gate refuses and accepts what it should on the built binary.
+
 ## What is built
 
 `ahto serve` listens for OpenTelemetry over OTLP/HTTP on `127.0.0.1:4318`, the port exporters
@@ -110,6 +112,7 @@ path or host. The design is
 | `--otlp-listen` (`AHTO_OTLP_LISTEN`) | `127.0.0.1:4318` | where `ahto serve` takes OTLP; `off` turns it off |
 | `debug.path` | `debug/debug.duckdb` in ahto's data folder | the store; one process opens it, `ahto serve` |
 | `debug.ingest.listen` (`AHTO_DEBUG_INGEST_LISTEN`) | off | `host:port` of the [remote intake](#sending-telemetry-from-another-host-or-pod); needs a token below |
+| `debug.ingest.alert_401_per_minute` | 30 | 401s in one minute above which the intake logs a warning and node stats report `alerting` |
 | `debug.ingest.token_file`, `debug.ingest.token_env` | none | exactly one: a file holding the shared token, or the name of an environment variable that holds it. The token never goes in the config |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
