@@ -89,7 +89,7 @@ per package, in the module that holds it, with `-run` naming the tests, and one 
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
 change deleted is reported and skipped. `-j N` sets how many commands run at once (default the
-number of CPUs); `-n` prints them. It exits 1 when any command fails.
+number of CPUs); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`), but `check affected` does not run those: it lists each as a note with its command, to run by hand. It exits 1 when any command fails.
 
 Limits:
 

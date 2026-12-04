@@ -136,6 +136,8 @@ ahto history README.md            # the commits that changed a file, newest firs
 ```sh
 ahto serve                        # then open http://127.0.0.1:8080
 ahto serve --no-ui                # the gateway alone
+ahto serve -b                     # the same server in the background; prints the address and the PID
+ahto serve --stop                 # stop it
 mise run dev:all                  # for work on ui/app: the gateway, then the web app on http://127.0.0.1:8081
 ```
 
@@ -153,6 +155,14 @@ web app out. A binary built in the checkout embeds the web app when `ui/app/dist
 build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`). To work on
 the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
 stops both on Ctrl-C.
+
+`ahto serve -b` (`--background`) starts the same server detached from the terminal, waits until it
+answers `/healthz`, prints the address and the PID, and returns. Its log and pid file are in
+`$XDG_STATE_HOME/ahto` (else `~/.local/state/ahto`), as `serve-<port>.log` and `serve-<port>.pid`.
+A second `-b` on the same port, or on the same lake folder, is refused with the PID of the one
+running. `ahto serve --stop` (with the same `--listen`, if you set one) ends it and waits for it to
+exit. Both need a fixed port; `--listen host:0` is refused. If the server fails to start, `-b`
+prints the end of the log and exits non-zero.
 
 ## Connect a coding agent
 
