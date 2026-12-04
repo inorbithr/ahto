@@ -293,7 +293,6 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 // lake: the schema is the code's. table names one table, or several separated by commas,
 // so an agent reads every table a query joins in one call; empty lists every table.
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
-	out := &sourcev1.GetSchemaResponse{}
 	var names, derived []string
 	seen := map[string]bool{}
 	for _, n := range strings.Split(req.GetTable(), ",") {
@@ -305,56 +304,63 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		if strings.HasPrefix(n, lake.DerivedPrefix) {
 			derived = append(derived, n)
 		} else {
+			if _, ok := lake.Rows[n]; !ok {
+				return nil, status.Errorf(codes.InvalidArgument, "no table %q; the tables are %s", n, strings.Join(lake.Tables, ", "))
+			}
 			names = append(names, n)
 		}
 	}
 	all := len(names) == 0 && len(derived) == 0
-	if all {
-		names = []string{""}
-	}
-	for _, n := range names {
-		tables, err := lake.Schema(n)
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, err.Error())
-		}
-		for _, t := range tables {
-			st := &sourcev1.SchemaTable{Name: t.Name}
-			for _, c := range t.Columns {
-				st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
-			}
-			out.Tables = append(out.Tables, st)
-		}
-	}
-	if !all && len(derived) == 0 {
-		return out, nil
-	}
-	// The tables the lake's functions wrote (fn_<name>): their columns are what the
-	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
-	// schema left out an fn_ table of 203,153 rows).
-	// The lake's own tables need no open lake, so the whole listing answers without one.
-	st, release, err := s.acquire(ctx)
-	if err != nil {
-		if all {
-			return out, nil
-		}
-		return nil, err
-	}
-	defer release()
-	found := map[string]bool{}
+	var st *state
 	var docs map[string]map[string]string
-	if s.columnDocs != nil {
-		docs = s.columnDocs()
-	}
-	for _, t := range st.engine.Derived() {
-		if !all && !slices.Contains(derived, t) {
-			continue
+	if all || len(derived) > 0 {
+		// The lake's own tables need no open lake, so the whole listing answers without one.
+		// The tables the lake's functions wrote (fn_<name>) are what the function's manifest
+		// made them, so DuckDB says their columns (play retest, 2026-11-29: the schema left
+		// out an fn_ table of 203,153 rows).
+		var release func()
+		var err error
+		if st, release, err = s.acquire(ctx); err != nil {
+			if !all {
+				return nil, err
+			}
+			st = nil
+		} else {
+			defer release()
+			if s.columnDocs != nil {
+				docs = s.columnDocs()
+			}
 		}
-		found[t] = true
+	}
+	var list []string
+	switch {
+	case all && st == nil:
+		list = ListTables(nil)
+	case all:
+		list = ListTables(st.engine.Derived())
+	default:
+		list = names
+		if st != nil {
+			found := st.engine.Derived()
+			list = append(list, slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return !slices.Contains(found, n) })...)
+			if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return slices.Contains(found, n) }); len(missing) > 0 {
+				return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
+			}
+		}
+	}
+	tables, err := WalkTables(ctx, list, func(ctx context.Context, t string) (*sourcev1.SchemaTable, error) {
+		if _, ok := lake.Rows[t]; ok {
+			cols, err := lake.Columns(t)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			return schemaTable(t, cols), nil
+		}
 		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
 		if err != nil {
 			return nil, s.queryError(ctx, err)
 		}
-		table := &sourcev1.SchemaTable{Name: t}
+		fn := make([]lake.Column, 0, len(cols.Rows))
 		for _, r := range cols.Rows {
 			name, _ := r[0].(string)
 			typ, _ := r[1].(string)
@@ -362,14 +368,23 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 			if desc == "" {
 				desc = "written by a function of the lake"
 			}
-			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: desc})
+			fn = append(fn, lake.Column{Name: name, Type: typ, Doc: desc})
 		}
-		out.Tables = append(out.Tables, table)
+		return schemaTable(t, fn), nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return found[n] }); !all && len(missing) > 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
+	return &sourcev1.GetSchemaResponse{Tables: tables}, nil
+}
+
+// schemaTable is the response row of a table and its columns.
+func schemaTable(name string, cols []lake.Column) *sourcev1.SchemaTable {
+	st := &sourcev1.SchemaTable{Name: name}
+	for _, c := range cols {
+		st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
 	}
-	return out, nil
+	return st
 }
 
 // RunQuery runs one read-only SELECT over the views of the lake, or over the run views

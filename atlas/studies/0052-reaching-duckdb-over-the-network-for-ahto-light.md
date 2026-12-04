@@ -250,13 +250,40 @@ Added in the same PR (#837): `SqlInfo` already named the server and its read-onl
 it now also reports the server version (the CLI's version, passed in `Options.Version`). The
 primary, exported, imported and cross-reference key calls answer an empty set with their
 `schema_ref` schema, through the same `metaInfo` and `oneBatch`, because the lake declares
-no keys. XDBC type info answers an empty list with its schema, a valid answer that makes a
-tool use Arrow's own types; a real list needs a mapping from DuckDB types and is a
-follow-up.
+no keys. XDBC type info answered an empty list at first; a real list followed (#839, below).
 
 Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
 a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
 and `include_schema` for every table.
+
+## One table walk and a real XDBC type list (2026-12-04, #849, #839)
+
+Asked: the `include_schema` walk of `GetTables` (#838) and the workbench's `GetSchema`
+listed the lake's tables twice, so a change to one (filter, order, hidden table) could make
+the two answers disagree; and XDBC type info (#837) answered an empty set.
+
+Found: `queryservice.DoGetTables` sorted `lake.Tables` and `Derived()` together and read
+each Arrow schema with `engine.SelectArrow` in process, while #841 runs every statement of
+the service through `Workers.SelectArrow`, a capped worker process. `source.GetSchema` listed
+`lake.Tables` in code order and then the derived tables. `lake.Columns` gives only seven
+SQL types to the lake tables: VARCHAR, BLOB, BIGINT, INTEGER, SMALLINT, BOOLEAN, DOUBLE.
+
+Decided and built:
+
+- `src/source/tables.go`: `ListTables` (the lake's tables in `lake.Tables` order, then the
+  derived ones) and `WalkTables` (read each table in order, stop at the first error). Both
+  callers use them; each keeps its own reader, the workbench's columns as text, the service's
+  as an Arrow schema. The service's order is now the workbench's (lake order, not sorted).
+- The service reads each schema with `Workers.SelectArrow`, under the statement timeout and
+  one query slot, so the include_schema reads obey the same worker caps as a statement.
+  Errors go through `fail`, the public status path. The workbench's `GetSchema` still
+  reads derived columns in process with `DESCRIBE` (a worker runs a SELECT only); it is a
+  short metadata read and was not changed.
+- `GetXdbcTypeInfo` lists the seven lake types and TIMESTAMP (derived tables of functions)
+  with JDBC type codes, and filters by `data_type`. An unknown code answers an empty set.
+
+Proof: `TestGetTablesSchemaMatchesWorkbench` (same tables, order and column names as the
+workbench view for one lake) and `TestGetXdbcTypeInfo` (the types, the filter, an unknown code).
 
 ## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
 
