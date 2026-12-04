@@ -127,10 +127,16 @@ FROM m ORDER BY m.rank, length(m.path), m.path`
 // or TypeScript annotation or a Python decorator can sit between that comment and the name,
 // so "the line after the comment" can be the attribute's line. Rows of an older parse have
 // no name_line: for them it is the line after the last line of the doc comment, else
-// start_line. s must carry name_line.
-func DeclLineSQL(s string) string {
+// start_line. s must carry name_line. blobs, when given, is a SELECT of the blob_oids s
+// can be in: the comments are then read for those files only, where without it the
+// fallback groups the comments of every file in the lake.
+func DeclLineSQL(s string, blobs ...string) string {
+	in := ""
+	if len(blobs) > 0 && blobs[0] != "" {
+		in = ` AND dc.blob_oid IN (` + blobs[0] + `)`
+	}
 	return `coalesce(` + s + `.name_line, (SELECT max(dc.end_line) + 1 FROM comments dc WHERE dc.blob_oid = ` + s + `.blob_oid AND dc.symbol_idx = ` +
-		s + `.idx), ` + s + `.start_line)::BIGINT`
+		s + `.idx` + in + `), ` + s + `.start_line)::BIGINT`
 }
 
 // SymbolHit is a symbol Search found. StartLine is the line of its declaration, after any
