@@ -196,3 +196,4 @@ Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
   time are expired before each probe read or write and on the store's prune path. Tests (`src/debug`, `cli`, `src/protocol`,
   `sdk/go/probe`) and the live proof are in PRD 0005's status log; how the build differs from
   the spike's plan is in Study 0030, "What was built".
+- 2026-12-04: #763 fixed. A stack taken by a deferred recover (`runtime/debug.Stack`) starts with the handler, then `panic(`, then the frames that panicked; `crash.top()` took the first own frame, the handler. It now starts after the `panic(` frame when there is one. Test: `TestRecoveredPanicTopIsPanickingLine` (panics in a function, recovers in a defer, checks the file and line of the panic).

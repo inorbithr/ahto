@@ -9,8 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	runtimedebug "runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +110,47 @@ func TestParseCrash(t *testing.T) {
 	}
 	if top, ok := c.top(); !ok || top.Function != "runtime.gopark" {
 		t.Fatalf("top %+v", top)
+	}
+}
+
+// crashF panics in a map write; its caller recovers and takes the stack, as an HTTP
+// middleware does.
+func crashF() {
+	var m map[string]int
+	m["x"] = 1 // crashLine
+}
+
+func recoveredStack() string {
+	var stack string
+	func() {
+		defer func() {
+			if recover() != nil {
+				stack = string(runtimedebug.Stack())
+			}
+		}()
+		crashF()
+	}()
+	return stack
+}
+
+// TestRecoveredPanicTopIsPanickingLine: the stack a deferred recover records starts at the
+// handler; the crash opens at the line that panicked, not at the handler (#763).
+func TestRecoveredPanicTopIsPanickingLine(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for i, l := range strings.Split(string(b), "\n") {
+		if strings.Contains(l, `m["x"] = 1 // crashLine`) {
+			want = i + 1
+		}
+	}
+	c := parseCrash("panic: assignment to entry in nil map\n\n" + recoveredStack())
+	top, ok := c.top()
+	if !ok || !strings.HasSuffix(top.Function, ".crashF") || top.File != file || int(top.Line) != want {
+		t.Fatalf("top %+v, want crashF at %s:%d", top, file, want)
 	}
 }
 
