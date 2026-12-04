@@ -92,7 +92,7 @@ func TestSecurityRoutes(t *testing.T) {
 		p0.GetFeedsSynced() != nil || !strings.Contains(p0.GetGradeReason(), "never synced") {
 		t.Fatalf("posture before a sync = %v", &p0)
 	}
-	if !strings.Contains(p0.GetGradeReason(), "no known vulnerable version") {
+	if !strings.Contains(p0.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
 		t.Fatalf("the old grade reason was dropped: %q", p0.GetGradeReason())
 	}
 	var empty securityv1.SearchAdvisoriesResponse
@@ -233,7 +233,7 @@ func TestSecurityRoutes(t *testing.T) {
 	lakeSrc.settings.Security.FeedMaxAge = time.Nanosecond
 	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
 		pc.GetFeedsSynced() == nil || !strings.Contains(pc.GetGradeReason(), "feed_max_age") ||
-		!strings.Contains(pc.GetGradeReason(), "no known vulnerable version") {
+		!strings.Contains(pc.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
 		t.Fatalf("stale, no match = %v", pc)
 	}
 	if ps := posture(""); ps.GetGrade() != securityv1.Grade_GRADE_F || ps.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE {
