@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // File is a file written under a temporary name that appears under its name only at
@@ -175,16 +176,11 @@ var ErrSecretSize = errors.New("secret file has the wrong size")
 // winner's copy. A file of another size is not touched: the error wraps ErrSecretSize,
 // and a caller that may replace it removes the file and asks again.
 func Secret(root *os.Root, name string, size int) ([]byte, error) {
-	b, err := root.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		b = make([]byte, size)
-		if _, err = rand.Read(b); err != nil {
-			return nil, err
-		}
-		if err = WriteOnce(root, name, b); errors.Is(err, fs.ErrExist) {
-			b, err = root.ReadFile(name)
-		}
-	}
+	b, _, err := readOrMake(root, name, func() ([]byte, error) {
+		b := make([]byte, size)
+		_, err := rand.Read(b)
+		return b, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -192,4 +188,43 @@ func Secret(root *os.Root, name string, size int) ([]byte, error) {
 		return nil, fmt.Errorf("%s is %d bytes, want %d: %w", name, len(b), size, ErrSecretSize)
 	}
 	return b, nil
+}
+
+// SecretText is the text secret kept in name (blank space around it ignored), or the
+// one mint returns, written there once as the text and a newline (0600). made says this
+// call wrote it. A file that is empty counts as missing and is replaced. Two callers that
+// race on a new file end up with the same text.
+func SecretText(root *os.Root, name string, mint func() string) (text string, made bool, err error) {
+	b, made, err := readOrMake(root, name, func() ([]byte, error) { return []byte(mint() + "\n"), nil })
+	if err != nil {
+		return "", false, err
+	}
+	if t := strings.TrimSpace(string(b)); t != "" {
+		return t, made, nil
+	}
+	t := mint()
+	if err := WriteIn(root, name, []byte(t+"\n")); err != nil {
+		return "", false, err
+	}
+	return t, true, nil
+}
+
+// readOrMake reads name, or writes what mk returns there once; made is true when this
+// call's bytes are the file. The loser of a race on a new file reads the winner's copy.
+func readOrMake(root *os.Root, name string, mk func() ([]byte, error)) (b []byte, made bool, err error) {
+	b, err = root.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		if b, err = mk(); err != nil {
+			return nil, false, err
+		}
+		made = true
+		if err = WriteOnce(root, name, b); errors.Is(err, fs.ErrExist) {
+			made = false
+			b, err = root.ReadFile(name)
+		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return b, made, nil
 }
