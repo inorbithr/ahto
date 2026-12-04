@@ -82,7 +82,7 @@ change with its file (`co_change`) and the CVE or GHSA fix commits among the com
 changed its file (`security`); `impact` gives what a change reaches: a diff or `paths`
 from the commit, a symbol (`name`, such as `Server.Close`) or a file or folder (`path`).
 `relevant_tests` takes the same inputs and gives the tests to run, each with its
-`go test` command. `ahto check affected` runs them for the working tree's change
+command: `go test`, `pytest`, `cargo test` (run it in the crate folder) or `npx vitest run` or `npx jest` for a JS or TS test file (run it in the package folder). `ahto check affected` runs them for the working tree's change
 ([checks](checks.md#run-the-tests-a-change-reaches)). `explain_change` says why code is as it is: a symbol's definition, and
 for a symbol or a path the commits that changed it and who owns it; for a diff, the same
 for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty

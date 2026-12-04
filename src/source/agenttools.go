@@ -105,14 +105,14 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
 			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
-				"then the other test files in the changed directories. command is the go test or pytest line that runs it, empty for other languages.",
+				"then the other test files in the changed directories. command is the line that runs it: go test, pytest, cargo test (run it in the crate), or npx vitest run (when the repository has a vitest config) or npx jest on the test file; empty for other languages.",
 			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
 			Columns: []function.Col{pathCol,
 				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
 				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
 				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
-				{Name: "command", Type: function.Text, Description: "the go test or pytest line that runs it; empty for other languages"}},
+				{Name: "command", Type: function.Text, Description: "the go test, pytest, cargo test or npx vitest/jest line that runs it; empty for other languages"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
@@ -269,7 +269,7 @@ func rustOf(x, col string) string {
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
-	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
+	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|(^|/)tests/[^/]+\.rs|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
 }
 
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
@@ -997,12 +997,34 @@ func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.
 	return cut(call, ", NULL::VARCHAR AS matched"), nil, nil
 }
 
+// safePath and safeName are the only paths and test names a command is built from: a
+// name outside them gives no filter and a path outside them no command, so no fragment
+// of an unsafe string reaches a shell.
+const (
+	safePath = `^[A-Za-z0-9_./@+-]+$`
+	safeName = `^[A-Za-z_][A-Za-z0-9_]*$`
+)
+
+// jsRunner is the SQL of a one-row CTE naming the JavaScript runner of the repository:
+// vitest when the tree holds a vitest config file, else jest. The tree cannot say more
+// without reading package.json, so jest is the documented default.
+const jsRunner = `SELECT CASE WHEN EXISTS (SELECT 1 FROM f WHERE regexp_matches(path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
+  THEN 'vitest run' ELSE 'jest' END AS r`
+
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
-// in the test file path: go test for Go, pytest for Python, NULL for the rest.
+// in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
+// vitest or jest for JavaScript and TypeScript (the CTE jsrunner), NULL for the rest.
+// A JavaScript command runs the whole file: the parser names functions, not the it()
+// titles that -t would match. Rust and JavaScript commands are meant for the crate or
+// package that holds the file; the lake does not know where that is.
 func testCommand(path, test string) string {
 	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
   WHEN ends_with(` + path + `, '.py') THEN 'pytest ' || ` + path + ` || CASE WHEN coalesce(` + test + `, '') <> '' THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
+  WHEN ends_with(` + path + `, '.rs') AND regexp_matches(` + path + `, '` + safePath + `') THEN 'cargo test' ||
+    CASE WHEN regexp_matches(` + path + `, '(^|/)tests/[^/]+\.rs$') THEN ' --test ' || regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g') ELSE '' END ||
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeName + `') THEN ' ' || ` + test + ` ELSE '' END
+  WHEN regexp_matches(` + path + `, '\.(test|spec)\.[cm]?[jt]sx?$') AND regexp_matches(` + path + `, '` + safePath + `') THEN 'npx ' || (SELECT r FROM jsrunner) || ' ' || ` + path + `
   END`
 }
 
@@ -1015,6 +1037,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	nf, args := notFound(c, call, target)
 	p.sql("nf", nf, args...)
+	p.sql("jsrunner", jsRunner)
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
 FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
   UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)

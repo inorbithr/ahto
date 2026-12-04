@@ -1084,3 +1084,108 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 		}
 	}
 }
+
+// TestTestCommand is the command column of relevant_tests per language, as SQL over
+// (path, test) rows: Go, Python, Rust (a tests/ file gets --test), JavaScript and
+// TypeScript (vitest when the tree has a vitest config, else jest), nothing for the rest,
+// and no filter or no command when a name or a path is not safe to give a shell.
+func TestTestCommand(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	var s duckdb.Settings
+	s.SetDefaults()
+	db, err := duckdb.Open(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, runner := range []struct{ name, config, want string }{
+		{"jest", "web/jest.config.js", "jest"},
+		{"vitest", "web/vitest.config.ts", "vitest run"},
+	} {
+		for _, c := range []struct{ path, test, want string }{
+			{"pkg/a/a_test.go", "TestOpen", "go test ./pkg/a -run '^TestOpen$'"},
+			{"pkg/a/a_test.go", "Test'; rm -rf ~ #", "go test ./pkg/a"},
+			{"pkg/a/a_test.go", "", "go test ./pkg/a"},
+			{"t/test_x.py", "C.test_one", "pytest t/test_x.py::C::test_one"},
+			{"crates/x/tests/api.rs", "it_works", "cargo test --test api it_works"},
+			{"tests/api.rs", "", "cargo test --test api"},
+			{"src/util_test.rs", "adds", "cargo test adds"},
+			{"src/util_test.rs", "", "cargo test"},
+			{"src/util_test.rs", "a; rm -rf ~", "cargo test"},
+			{"tests/api.rs", "x$(id)", "cargo test --test api"},
+			{"tests/a b.rs", "x", ""},
+			{"web/a.test.ts", "renders", "npx " + runner.want + " web/a.test.ts"},
+			{"web/b.spec.jsx", "", "npx " + runner.want + " web/b.spec.jsx"},
+			{"web/c d.test.js", "", ""},
+			{"web/e;x.test.js", "", ""},
+			{"web/Foo.java", "", ""},
+			{"README.md", "", ""},
+		} {
+			sql := "WITH f AS (SELECT '" + runner.config + "' AS path), jsrunner AS (" + jsRunner + ") SELECT " +
+				testCommand("path", "test") + " AS c FROM (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test)"
+			var got *string
+			if err := db.QueryRowContext(t.Context(), sql, c.path, nullIf(c.test)).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if g := ptr(got); g != c.want {
+				t.Errorf("%s: testCommand(%q, %q) = %q, want %q", runner.name, c.path, c.test, g, c.want)
+			}
+		}
+	}
+}
+
+func nullIf(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func ptr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// TestRelevantTestsLanguages is relevant_tests on a Rust crate and a web package: the
+// integration test that calls add gets cargo test --test, a test file beside a changed
+// file gets the file's runner (jest here, no vitest config), and an unknown language none.
+func TestRelevantTestsLanguages(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n", "add")
+	gittest.Commit(t, w, "src/util_test.rs", "use crate::add;\n\n#[test]\nfn adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "unit test")
+	gittest.Commit(t, w, "tests/api.rs", "use m::add;\n\n#[test]\nfn it_adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "integration test")
+	gittest.Commit(t, w, "web/a.ts", "export function render() { return 1 }\n", "web")
+	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n", "web test")
+	gittest.Commit(t, w, "web/notes.md", "no tests\n", "notes")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/util_test.rs", "test": "adds", "command": "cargo test adds"}) {
+		t.Errorf("relevant_tests of add = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "tests/api.rs", "command": "cargo test --test api"}) {
+		t.Errorf("relevant_tests of tests = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "command": "npx jest web/a.test.ts"}) {
+		t.Errorf("relevant_tests of web = %v", rows)
+	}
+}
