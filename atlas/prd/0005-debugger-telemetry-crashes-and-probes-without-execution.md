@@ -83,7 +83,7 @@ Chunk 1 is done when all of these hold:
 | --- | --- |
 | OTLP/HTTP first, not gRPC | One listener and no new server stack. It takes protobuf and JSON. gRPC (4317) can come later on the same store. |
 | Ingest listens on loopback by default, like `--pprof-listen` | There is no sign-in. Anything a service logs could land here. |
-| The service is refused on a public gateway or one with `allow_remote` | The same policy as the agent service (`src/agent/service.go:56`): no sign-in means no remote reader of telemetry. |
+| The service is refused on a public gateway or one with `allow_remote` and no sign-in (2026-12-04: with sign-in, allow_remote opens reads to the signed-in roles, issue #780) | The same policy as the agent service (`src/agent/service.go:56`): no sign-in means no remote reader of telemetry. |
 | The debug store sits beside the lake, not in it, with 7 days of retention | Telemetry is not history. The 7 days is the proposal from study 0028; it was not measured. |
 | Tool names are `debug_*` | Tools come out of the catalog by service name. The `telemetry_*` names on the canvas fold into `debug_*`. |
 | Sign-in is chunk 2, before probes | A probe sets something inside another process. That needs a person who is known. |
@@ -586,3 +586,4 @@ Chunk 1 is done when all of these hold:
 
     **Not re-measured:** Authorize, SessionGet and SeenHas on a full instrumented gateway build; the microbenchmark is
     the bound to expect, and the first one to rerun when a build with sites is next timed.
+- 2026-12-04: debug reads under `allow_remote` open behind sign-in (issue #780); RFC 0021 has the detail.

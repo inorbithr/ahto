@@ -498,7 +498,7 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
 	addSymbols(p, "d", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE `+cond+`
-QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line) <= `+strconv.Itoa(max), args...)
+QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line, s.name, s.container, s.idx) <= `+strconv.Itoa(max), args...)
 }
 
 // callersSQL is the calls in the tree f of a definition of d: one row per call site,
@@ -603,7 +603,7 @@ func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
 	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s", "SELECT new_oid FROM h")+` AS line, s.end_line::BIGINT AS end_line
 FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
-QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, args...)
+QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
 	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
   v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
@@ -728,38 +728,38 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"definition": `
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
-    row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d`,
+    row_number() OVER (ORDER BY kind = 'field', path, start_line, name, container, idx) FROM d`,
 		"doc": `
   SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(` + query.HideEmailsSQL("doc") + `, 500),
-    row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL`,
+    row_number() OVER (ORDER BY path, start_line, name, container, idx) FROM d WHERE doc IS NOT NULL`,
 		"caller": `
   SELECT 3, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT ` + isTest("path"),
+    row_number() OVER (ORDER BY near, path, line, caller, how, d_path, d_line, d_name) FROM callers WHERE NOT ` + isTest("path"),
 		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
-    row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee)
+    row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee, d.path, c.resolution, c.import_path)
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx
   WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM d)
   GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path`,
 		"reference": `
   SELECT 5, 'reference', path, line, "user", kind || ' use'` + ofTarget + `,
-    row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT ` + isTest("path"),
+    row_number() OVER (ORDER BY path, line, "user", kind, d_path, d_line, d_name) FROM refs WHERE NOT ` + isTest("path"),
 		// A test row counts the calls and the references in the test; when it has
 		// references, the calls are said apart, so section=caller,test counts call sites.
 		"test": `
   SELECT 6, 'test', path, min(line), test,
     count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
-    row_number() OVER (ORDER BY min(near), path, min(line))
+    row_number() OVER (ORDER BY min(near), path, min(line), test)
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
-    row_number() OVER (ORDER BY pos, path) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
+    row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
 		"owner": `
   SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
+    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
 		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
@@ -768,7 +768,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"security": `
   SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
     coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
-    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
+    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid, advisory_id)
   FROM (` + fixesSQL("SELECT commit_oid FROM sc") + `)`,
 	}
 	u := `

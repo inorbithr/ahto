@@ -51,6 +51,24 @@ extraEnvFrom: []
 # - secretRef:
 #     name: ahto-secrets
 
+# Remote telemetry intake for the debugger (atlas/rfc/0021). Off by default. The gateway
+# runs with allow_remote, so the debug service is closed; this opens one extra port that
+# takes OTLP/HTTP writes only (/v1/traces, /v1/logs, /v1/sites) from pods and hosts that
+# send the shared token as `Authorization: Bearer <token>`. Nothing can be read back through
+# it, and no other rpc opens. The token is read from a Secret you made; it is never in the
+# chart values or the ConfigMap. Reading the data back needs a loopback gateway (an
+# `kubectl port-forward` is not one) and is a follow-up.
+debugIngest:
+  enabled: false
+  port: 4318
+  tokenSecret:
+    name: ""
+    key: token
+  # A Service for the port. Keep it ClusterIP and put TLS in front for traffic off the cluster.
+  service:
+    type: ClusterIP
+    annotations: {}
+
 # The data dir (/data): the lake, settings and keys. Turn it off only for a throwaway
 # install; the data is then an emptyDir and goes with the pod.
 persistence:

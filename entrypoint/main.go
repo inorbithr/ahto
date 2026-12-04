@@ -1,3 +1,5 @@
+//go:build !ahto_light
+
 // Command ahto is ahto, one binary: it hands the arguments to package cli. Before that it
 // answers `ahto files` from the lake's cache when the cache holds that listing for the
 // lake's current manifest, which skips opening DuckDB and the lake's views

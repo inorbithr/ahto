@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,8 +17,11 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -236,6 +240,82 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	}
 }
 
+// The remote ingest is off in public mode (a start error), refuses a short token at start
+// on a loopback gateway, and under allow_remote it takes writes while debug.* stays denied.
+func TestDebugIngestSettings(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	dir := t.TempDir()
+	tokFile := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokFile, []byte("ingest-token-0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	short := filepath.Join(dir, "short")
+	if err := os.WriteFile(short, []byte("tiny\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf := func(extra, tok string) string {
+		path := filepath.Join(t.TempDir(), "ahto.yaml")
+		body := "lake:\n  dir: " + filepath.Join(dir, "lake") + "\ntasks:\n  path: " + filepath.Join(dir, "tasks.duckdb") + "\n" + extra +
+			"debug:\n  path: " + filepath.Join(dir, "debug.duckdb") + "\n  ingest:\n    listen: 127.0.0.1:0\n    token_file: " + tok + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if _, _, err := run(t, "--config", conf("public: true\n", tokFile), "--log-level", "error", "serve", "--stdio"); err == nil || !strings.Contains(err.Error(), "debug.ingest") {
+		t.Errorf("public with ingest: %v", err)
+	}
+	if _, _, err := run(t, "--config", conf("", short), "--log-level", "error", "serve", "--stdio"); err == nil || !strings.Contains(err.Error(), "shorter than") || strings.Contains(err.Error(), "tiny\n") {
+		t.Errorf("short token on a loopback gateway: %v", err)
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	cfg := Settings{}
+	cfg.Protocol.AllowRemote = true
+	cfg.Debug = debug.Settings{Path: filepath.Join(dir, "remote.duckdb"), RetentionDays: 7,
+		Ingest: debug.Ingest{Listen: addr, TokenFile: tokFile}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	post := func(auth string) int {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/traces", strings.NewReader(`{"resourceSpans":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "ahto.example"
+		req.Header.Set("Content-Type", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if code := post("Bearer ingest-token-0123456789"); code != http.StatusOK {
+		t.Errorf("allow_remote ingest with the token: %d", code)
+	}
+	if code := post(""); code != http.StatusUnauthorized {
+		t.Errorf("allow_remote ingest without a token: %d", code)
+	}
+	if _, err := srv.FindTraces(ctx, &debugv1.FindTracesRequest{}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("debug read under allow_remote with ingest on: %v", err)
+	}
+}
+
 // Without a sign-in the node's stats are served to loopback only, and never when the
 // gateway is public or allows remote callers: it follows the p2p service's rules
 // (RFC 0037). GetInfo names the refusal in denied_rpcs.
@@ -324,5 +404,39 @@ func TestAwaitWarm(t *testing.T) {
 	cancel()
 	if awaitWarm(stopped, open, time.Minute) {
 		t.Fatal("stopped while waiting: should not listen")
+	}
+}
+
+// With sign-in on, allow_remote does not close the debugger: the store opens and reads are
+// left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
+func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		public, signIn bool
+		denied         bool
+	}{
+		{"remote without sign-in", false, false, true},
+		{"remote with sign-in", false, true, false},
+		{"public with sign-in", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Settings{Public: tc.public}
+			cfg.Protocol.AllowRemote = true
+			cfg.Debug = debug.Settings{Path: filepath.Join(t.TempDir(), "d.duckdb"), RetentionDays: 7}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, tc.signIn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			srv.AllowRemote(true)
+			srv.SetPublic(tc.public)
+			srv.RequireSignIn(tc.signIn)
+			_, err = srv.FindTraces(ctx, &debugv1.FindTracesRequest{})
+			if got := status.Code(err) == codes.PermissionDenied; got != tc.denied {
+				t.Errorf("FindTraces: %v, denied want %v", err, tc.denied)
+			}
+		})
 	}
 }
