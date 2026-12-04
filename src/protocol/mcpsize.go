@@ -106,26 +106,25 @@ var coreDescriptions = map[string]string{
 		`author_name, author_email, author_ts, committer_ts, message); repositories(repo_id, display_name ` +
 		`host/path); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
 		`path_changes: changes plus author_name, author_email, author_ts, subject, line_count, language, ` +
-		`is_test; commit_parents(commit_oid, idx, parent_oid); commits_of(repo id or name, 'head') is git log's ` +
-		`history: the commits columns plus repo_id; commits_of(repo, '<commit id, branch or tag>') is git log <rev>; commits_of(NULL, 'head') is every repository's, so group on repo_id ` +
+		`is_test; commit_parents(commit_oid, idx, parent_oid); commits_of(repo id or name, 'head' or a ` +
+		`commit id, branch or tag) is git log <rev>: the commits columns plus repo_id; commits_of(NULL, 'head') is every repository's, so group on repo_id ` +
 		`or INTERSECT. Paths start at the repository root. Times are Unix seconds: --since and ` +
-		`--until compare committer_ts, --no-merges is parent_count < 2. ` +
+		`--until compare committer_ts, --no-merges is parent_count < 2. Most changed files: hot_files. ` +
 		`author_email is a hash: group on it, show author_name.`,
 	"function_call": `Calls a built-in; args.limit caps ranked rows. ` +
-		`explain_symbol, explain_change, impact and relevant_tests are tools of their own. hot_files with args.last, ` +
-		`or since and until. exported_api with args.container and args.path: a type's methods and fields. ` +
+		`explain_symbol, explain_change, impact, relevant_tests and hot_files are tools of their own. exported_api with args.container and args.path: a type's methods and fields. ` +
 		`language_breakdown with args.path: files and lines under a directory. co_changes: files changed ` +
-		`with a path. introduced_by: commits that added or removed a text.`,
-	"source_list_authors": `Authors of commits that change a path, most commits first: who owns it.`,
+		`with a path. introduced_by: commits adding or removing a text.`,
+	"source_list_authors": `Authors of non-merge commits that change a path, most first: who owns it.`,
 	"source_get_blame":    `The last commit per line of a file. authors_only: who last changed most lines.`,
-	"source_get_file": `One file at a commit, with top authors. content=true adds its text: read part with ` +
-		`start_line and end_line.`,
+	"source_get_file": `One file at a commit, with top authors. content=true adds its text; ` +
+		`start_line and end_line read part.`,
 	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
 		`Page with page_token.`,
 	"source_search":           `Finds files, symbols, commits, people and code lines holding all words of text.`,
-	"source_get_file_summary": `Totals under a path at any depth: files, bytes, lines, folders, the same per language, the most-changed files.`,
+	"source_get_file_summary": `Totals under a path at any depth: files, bytes, lines, folders, per language, the most-changed files.`,
 	"source_get_commit":       `One commit: author, message, parents and the files it changes.`,
-	"source_find_files":       `Files whose path contains text, ignoring case; all if text is empty.`,
+	"source_find_files":       `Files whose path contains text, ignoring case; all for empty text.`,
 }
 
 // coreTool is the tool a core view lists: t with its core description, if it has one.
