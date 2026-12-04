@@ -14,7 +14,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -700,6 +702,58 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 		s.kept.add(key, ids)
 	}
 	return ids, err
+}
+
+// holdersOfName is the ids of the repositories whose default branch head defines the
+// symbol name, sorted: of container when it is set (a Type, or the pkg of pkg.Func, which
+// also names a plain function in a directory named pkg when inDir), any container when not.
+// It reads the lake-wide symbol search, so it is as fast as source_search, and it is kept
+// as holdersOfPath is, for the repositories' snapshots.
+func (s *Server) holdersOfName(ctx context.Context, st *state, name, container string, inDir bool) ([]string, error) {
+	key := "names\x00" + st.snaps + "\x00" + container + "\x00" + strconv.FormatBool(inDir) + "\x00" + name
+	if ids, ok := s.kept.get(key); ok {
+		return ids.([]string), nil
+	}
+	repos := st.reposOf()
+	tm := &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}
+	// The search matches container.name, so a container is searched with it: the plain
+	// name of a method (Close) has more definitions in a repository than the limit keeps.
+	// A pkg.Func also reads the plain name, for a function in a directory named pkg.
+	var words [][]string
+	if container != "" {
+		words = append(words, query.Words(container+"."+name))
+	}
+	if container == "" || inDir {
+		words = append(words, query.Words(name))
+	}
+	var ps []part
+	for _, w := range words {
+		got, err := s.searchParts(ctx, st, repos, w,
+			[]sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}, 50, grepBudget, tm)
+		if err != nil {
+			return nil, err
+		}
+		ps = append(ps, got...)
+	}
+	var ids []string
+	for _, p := range ps {
+		for _, f := range p.hits {
+			h := f.hit.GetSymbol()
+			if h == nil || h.GetName() != name {
+				continue
+			}
+			c := strings.TrimLeft(h.GetContainer(), "*")
+			dir := path.Dir(h.GetPath())
+			if container == "" || c == container ||
+				(inDir && c == "" && (dir == container || strings.HasSuffix(dir, "/"+container))) {
+				ids = append(ids, repos[p.repo].Row.RepoID)
+			}
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	s.kept.add(key, ids)
+	return ids, nil
 }
 
 // grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad

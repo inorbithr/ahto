@@ -676,7 +676,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		Blobs:             src.FunctionBlobs(),
 		SQL:               src.FunctionSQL(),
 		Resolve:           src.FunctionResolve(),
-		PathRepo:          src.FunctionPathRepo(),
+		RepoOf:            src.FunctionRepoOf(),
 		Builtins:          src.Builtins(),
 		Logger:            log.Logger,
 	})

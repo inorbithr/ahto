@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -339,6 +340,21 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w2, "docs", "conn.md"), []byte("# other\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(w2, "reconnect.go"), []byte("package other\n\nfunc Reconnect() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// More Close methods than the search keeps for one repository, and Pipe.Close after them.
+	var closers strings.Builder
+	closers.WriteString("package other\n")
+	for i := range 60 {
+		fmt.Fprintf(&closers, "\ntype A%02d struct{}\n\nfunc (A%02d) Close() {}\n", i, i)
+	}
+	if err := os.WriteFile(filepath.Join(w2, "closers.go"), []byte(closers.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w2, "zpipe.go"), []byte("package other\n\ntype Pipe struct{}\n\nfunc (Pipe) Close() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	gittest.Git(t, w2, "add", "-A")
 	gittest.Git(t, w2, "commit", "-q", "-m", "other: first")
 	gittest.Git(t, w2, "tag", "v1")
@@ -387,7 +403,7 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Path: "docs/conn.md"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
 		t.Fatalf("history of a path in two repositories: %v, want invalid_argument naming both", err)
 	}
-	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), PathRepo: f.srv.FunctionPathRepo(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), RepoOf: f.srv.FunctionRepoOf(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,6 +427,33 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	}
 	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", Args: map[string]string{"path": "net/missing.go"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "needs a repository") {
 		t.Fatalf("co_changes on a path in no repository: %v, want the repository asked for", err)
+	}
+	// A built-in with a symbol name and no path finds the one repository that defines it, as
+	// one with a path does: the history bench's explain_symbol calls named only the symbol.
+	for _, c := range []struct{ name, want string }{
+		{"OpenConn", ran["net/openConn.go"]}, {"Conn.Close", ran["net/openConn.go"]},
+		{"net.OpenConn", ran["net/openConn.go"]}, {"Other", ran["other.go"]},
+		{"Pipe.Close", ran["other.go"]},
+	} {
+		out, err := fns.Call(ctx, &functionv1.CallRequest{Name: "explain_symbol", Args: map[string]string{"name": c.name}})
+		if err != nil || out.GetRun().GetRepository() != c.want {
+			t.Fatalf("explain_symbol %s, no repository: %v, %v; want %s", c.name, out.GetRun().GetRepository(), err, c.want)
+		}
+	}
+	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "explain_symbol", Args: map[string]string{"name": "Reconnect"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "defined in 2 repositories") {
+		t.Fatalf("explain_symbol of a name in two repositories: %v, want invalid_argument naming both", err)
+	}
+	for _, name := range []string{"Missing", "net.Other"} {
+		if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "explain_symbol", Args: map[string]string{"name": name}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "needs a repository") {
+			t.Fatalf("explain_symbol of %s, defined nowhere: %v, want the repository asked for", name, err)
+		}
+	}
+	// The outline of a folder finds its repository as a file read does.
+	if out, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Path: "net"}); err != nil || out.GetFiles() == 0 {
+		t.Fatalf("summary of the folder net, no repository: %v, %v", out, err)
+	}
+	if _, err := f.srv.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Path: "docs"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("summary of a folder in two repositories: %v, want invalid_argument naming both", err)
 	}
 	// ResolveHeads answers every repository's head and tree as Head does one at a time, so
 	// Head after it runs no query (#644).

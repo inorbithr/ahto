@@ -15,12 +15,40 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
-// FunctionPathRepo is function.ServerOptions.PathRepo: repoOf for a call with a path and
-// no repository.
-func (s *Server) FunctionPathRepo() func(ctx context.Context, path, commit string) (string, error) {
-	return func(ctx context.Context, path, commit string) (string, error) {
-		return s.repoOf(ctx, "", commit, path)
+// FunctionRepoOf is function.ServerOptions.RepoOf, for a call with no repository: the
+// one that holds its path (repoOf), else the one that defines the symbol name (repoOfSymbol).
+func (s *Server) FunctionRepoOf() func(ctx context.Context, path, name, commit string) (string, error) {
+	return func(ctx context.Context, path, name, commit string) (string, error) {
+		if path != "" || name == "" {
+			return s.repoOf(ctx, "", commit, path)
+		}
+		return s.repoOfSymbol(ctx, commit, name)
 	}
+}
+
+// repoOfSymbol is the repository of a call with no repository that names a symbol
+// (Type.Method, Type::Method, pkg.Func or a name): at a commit other than HEAD the one
+// that has the commit; else the lake's only repository, or the one repository whose head
+// defines it. Several are refused with their names; none, or a name that does not parse,
+// keeps "", for the call's own refusal.
+func (s *Server) repoOfSymbol(ctx context.Context, commit, symbol string) (string, error) {
+	if commit != "" && commit != "HEAD" {
+		return s.repoOf(ctx, "", commit, "")
+	}
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return "", nil
+	}
+	defer release()
+	if _, err := st.repo(""); err == nil {
+		return "", nil // the lake's only repository
+	}
+	name, container, fromName, err := symbolName(function.BuiltinCall{Args: map[string]string{"name": symbol}})
+	if err != nil {
+		return "", nil
+	}
+	ids, err := s.holdersOfName(ctx, st, name, container, fromName)
+	return oneHolder(st, "", ids, err, symbol+" is defined in")
 }
 
 // FunctionResolve resolves a function call's repository, an id or a name, to its id, and
