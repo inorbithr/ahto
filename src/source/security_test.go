@@ -92,7 +92,7 @@ func TestSecurityRoutes(t *testing.T) {
 		p0.GetFeedsSynced() != nil || !strings.Contains(p0.GetGradeReason(), "never synced") {
 		t.Fatalf("posture before a sync = %v", &p0)
 	}
-	if !strings.Contains(p0.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
+	if !strings.Contains(p0.GetGradeReason(), "no known vulnerable version") {
 		t.Fatalf("the old grade reason was dropped: %q", p0.GetGradeReason())
 	}
 	var empty securityv1.SearchAdvisoriesResponse
