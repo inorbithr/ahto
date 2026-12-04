@@ -165,3 +165,19 @@ script instead, and molecule is a follow-up.
 **Proof (2026-12-04).** `mise run helm:check` passes on the Mac. `helm-kind` ran once on the dev server (docker, kind v0.33.0, kubectl v1.37.3, helm v4.3.2): install, /healthz through the Service, `helm test`, upgrade (revision 2), `helm test`, uninstall, claim kept; 2 m 24 s; the cluster, image and download were gone afterwards. It found a doc error: with release name `ahto` the Service and claim are named `ahto`, not `ahto-ahto`; the chart README was fixed.
 
 **Not proven live.** The workflow itself on a GitHub runner (first run is the PR's own). The check entry in the CI image (the image must have been rebuilt since #713 added helm).
+## Helm README install commands (issue 740, 2026-12-04)
+
+Asked: the README's install block failed as written (a dogfood run on main 003127c4, chart
+0.1.0).
+
+Found: with the release named `ahto`, `ahto.fullname` in `templates/_helpers.tpl` is `ahto`
+(the release name contains the chart name), so the Service is `svc/ahto`, not `svc/ahto-ahto`,
+and the claim is `ahto`. `.github/workflows/release.yml` tags the image `${TAG#v}`, so the tag
+has no `v`. No release had pushed an image, so the default tag (`appVersion` `latest`) cannot
+pull. `helm template ahto deploy/helm/ahto` confirms every object is named `ahto`.
+
+Decided: fix the commands, explain the naming rule in one paragraph, and add the local-build
+path (`docker build`, `k3d image import` or `kind load docker-image`, `image.repository`,
+`image.tag`, `image.pullPolicy=Never`). No template change.
+
+Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
