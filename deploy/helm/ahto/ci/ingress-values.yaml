@@ -1,0 +1,11 @@
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: ahto.example.test
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: ahto-tls
+      hosts: [ahto.example.test]

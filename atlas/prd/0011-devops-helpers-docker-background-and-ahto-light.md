@@ -74,3 +74,7 @@ Helm chart values: image, persistence volume for the data dir, service, optional
 - Making ahto-light the default, or any speed claim before a measurement.
 - Quack, MotherDuck or Postgres-wire fronts (see the study).
 - Secrets management beyond optional env files.
+
+## Status log
+
+- 2026-12-04, #699 Helm chart: `deploy/helm/ahto` built (Deployment with strategy Recreate and one replica, ConfigMap for `ahto.yaml`, PVC kept on uninstall, Service, optional Ingress, ServiceAccount, `helm test` pod, `values.schema.json`). Probes use the existing `/healthz` and `/readyz` (`src/protocol/http.go`), so no endpoint was added. Image, user (uid 10001), port, `/data` volume and entrypoint are read from the Docker issue's branch (`feat/docker-image`, `deploy/docker/Dockerfile`). Checked here with `mise run helm:check` (`helm lint` plus `helm template`, default and three `ci/*-values.yaml`); no cluster was started, so the install, upgrade and uninstall proof on kind or k3d and the CI job are follow-ups.
