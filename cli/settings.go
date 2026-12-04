@@ -676,7 +676,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		Blobs:             src.FunctionBlobs(),
 		SQL:               src.FunctionSQL(),
 		Resolve:           src.FunctionResolve(),
-		PathRepo:          src.FunctionPathRepo(),
+		RepoOf:            src.FunctionRepoOf(),
 		Builtins:          src.Builtins(),
 		Logger:            log.Logger,
 	})
@@ -740,11 +740,22 @@ func ServeCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
+			&ucli.BoolFlag{Name: "background", Aliases: []string{"b"}, Usage: "start the server detached from the terminal, return once it answers /healthz, and print the address and the PID; the log and the pid file are in $XDG_STATE_HOME/ahto (else ~/.local/state/ahto). Stop it with --stop"},
+			&ucli.BoolFlag{Name: "stop", Usage: "stop the background server on the --listen port (default " + protocol.DefaultListen + ") and wait for it to exit"},
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Bool("stop") {
+				return serveStop(ctx, cmd)
+			}
+			if cmd.Bool("background") {
+				if cmd.Bool("stdio") {
+					return errors.New("serve: --background and --stdio cannot go together")
+				}
+				return serveBackground(ctx, cmd)
+			}
 			if cmd.Bool("stdio") {
 				g, start, closeAll, err := gateway(ctx, cmd, nil, nil)
 				if err != nil {

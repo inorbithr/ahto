@@ -41,7 +41,7 @@ func goHit(file, test string) Hit {
 // notes what it cannot run.
 func TestPlanTests(t *testing.T) {
 	root := tree(t, "go.mod", "a/a_test.go", "a/b_test.go", "b/b_test.go", "c/c_test.go",
-		"tools/go.mod", "tools/x/x_test.go", "py/test_m.py", "py/test_n.py", "js/x.test.js")
+		"tools/go.mod", "tools/x/x_test.go", "py/test_m.py", "py/test_n.py", "js/x.test.js", "js/y.test.ts", "rs/tests/api.rs")
 	hits := []Hit{
 		{Why: notFound + "name: NoSuch"},
 		goHit("a/b_test.go", "TestB"),
@@ -57,6 +57,8 @@ func TestPlanTests(t *testing.T) {
 		{Path: "py/test_n.py", Command: "pytest py/test_n.py"}, // the whole file wins
 		{Path: "js/x.test.js", Why: "in the directory of the change"},
 		{Path: "js/x.test.js", Why: "calls it"},
+		{Path: "js/y.test.ts", Command: "npx jest js/y.test.ts"},
+		{Path: "rs/tests/api.rs", Test: "it_works", Command: "cargo test --test api it_works"},
 		{Path: "a/a_test.go", Command: "go test ./a", Why: "in the directory of the change"},
 	}
 	jobs, notes := PlanTests(root, hits, []string{"c/c.go", "c/c_test.go", "a/a.go"})
@@ -70,7 +72,8 @@ func TestPlanTests(t *testing.T) {
 	if !reflect.DeepEqual(jobs, want) {
 		t.Errorf("jobs:\n got %+v\nwant %+v", jobs, want)
 	}
-	wantNotes := []string{"name: NoSuch", "gone/g_test.go: gone from the working tree", "no runner for js/x.test.js"}
+	wantNotes := []string{"name: NoSuch", "gone/g_test.go: gone from the working tree", "no runner for js/x.test.js",
+		"no runner for js/y.test.ts (run: npx jest js/y.test.ts)", "no runner for rs/tests/api.rs (run: cargo test --test api it_works)"}
 	if !reflect.DeepEqual(notes, wantNotes) {
 		t.Errorf("notes = %q, want %q", notes, wantNotes)
 	}

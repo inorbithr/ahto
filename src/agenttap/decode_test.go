@@ -1,0 +1,590 @@
+package agenttap
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// toolView and turnView are a Turn in strings, so a test compares it whole.
+type toolView struct {
+	Index            int
+	ID, Name, Server string
+	ArgBytes         int64
+}
+
+type turnView struct {
+	Model, StopReason, Error       string
+	In, Out, CacheRead, CacheWrite int64
+	Tools                          []toolView
+	Content                        bool
+	Text, Thinking                 int64
+	Bytes, Events, Dropped         int64
+	Done                           bool
+}
+
+func view(t *Turn) turnView {
+	v := turnView{
+		Model: string(t.Model), StopReason: string(t.StopReason), Error: string(t.Error),
+		In: t.InputTokens, Out: t.OutputTokens, CacheRead: t.CacheReadTokens, CacheWrite: t.CacheWriteTokens,
+		Content: t.Content, Text: t.TextBytes, Thinking: t.ThinkingBytes,
+		Bytes: t.Bytes, Events: t.Events, Dropped: t.Dropped, Done: t.Done,
+	}
+	for _, tc := range t.Tools {
+		v.Tools = append(v.Tools, toolView{tc.Index, string(tc.ID), string(tc.Name), string(tc.Server), tc.ArgBytes})
+	}
+	return v
+}
+
+func feed(d *Decoder, p []byte) {
+	if n, err := d.Write(p); n != len(p) || err != nil {
+		panic(fmt.Sprintf("Write took %d of %d: %v", n, len(p), err))
+	}
+}
+
+// decode resets d for format f, writes the chunks and closes the stream.
+func decode(d *Decoder, f Format, chunks ...[]byte) turnView {
+	d.Reset(f)
+	for _, c := range chunks {
+		feed(d, c)
+	}
+	d.Close()
+	return view(&d.Turn)
+}
+
+// chunked cuts b into pieces of n bytes.
+func chunked(b []byte, n int) [][]byte {
+	var out [][]byte
+	for len(b) > n {
+		out = append(out, b[:n])
+		b = b[n:]
+	}
+	return append(out, b)
+}
+
+// endings are the three line endings a server-sent event stream may use.
+var endings = []struct {
+	name string
+	conv func([]byte) []byte
+}{
+	{"lf", func(b []byte) []byte { return b }},
+	{"crlf", func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n")) }},
+	{"cr", func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\n"), []byte("\r")) }},
+}
+
+var streams = []struct {
+	file   string
+	format Format
+	want   turnView
+}{
+	{"anthropic.sse", FormatAnthropic, turnView{
+		Model: "claude-sonnet-4-5", StopReason: "tool_use",
+		In: 12, Out: 89, CacheRead: 2000, CacheWrite: 100,
+		Tools:   []toolView{{2, "toolu_01", "mcp__ahto__source_search", "ahto", 20}},
+		Content: true, Text: 20, Thinking: 17, Events: 15, Done: true,
+	}},
+	{"responses.sse", FormatResponses, turnView{
+		Model: "gpt-5-codex", StopReason: "completed",
+		In: 5000, Out: 120, CacheRead: 4096,
+		Tools:   []toolView{{1, "call_A", "shell", "", 12}, {2, "mcp_1", "source_search", "ahto", 9}},
+		Content: true, Text: 5, Thinking: 8, Events: 12, Done: true,
+	}},
+	{"chat.sse", FormatChat, turnView{
+		Model: "grok-4", StopReason: "tool_calls",
+		In: 300, Out: 40, CacheRead: 128,
+		Tools:   []toolView{{0, "call_1", "read_file", "", 15}},
+		Content: true, Text: 7, Thinking: 5, Events: 8, Done: true,
+	}},
+}
+
+// TestStreams decodes each recorded stream in every line ending, whole, cut at every
+// byte and one byte at a time; every way must read the same turn.
+func TestStreams(t *testing.T) {
+	d := NewDecoder(0)
+	for _, s := range streams {
+		raw, err := os.ReadFile("testdata/" + s.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range endings {
+			b := e.conv(raw)
+			want := s.want
+			want.Bytes = int64(len(b))
+			if got := decode(d, s.format, b); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s %s whole:\n got %+v\nwant %+v", s.file, e.name, got, want)
+			}
+			for k := 0; k <= len(b); k++ {
+				if got := decode(d, s.format, b[:k], b[k:]); !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s %s cut at %d:\n got %+v\nwant %+v", s.file, e.name, k, got, want)
+				}
+			}
+			if got := decode(d, s.format, chunked(b, 1)...); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s %s bytewise:\n got %+v\nwant %+v", s.file, e.name, got, want)
+			}
+		}
+	}
+}
+
+func TestBody(t *testing.T) {
+	cases := []struct {
+		name   string
+		format Format
+		body   string
+		ok     bool
+		want   turnView
+	}{
+		{"anthropic message", FormatAnthropic,
+			`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-4-1","content":[` +
+				`{"type":"thinking","thinking":"abc","signature":"s"},{"type":"text","text":"Hello"},` +
+				`{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a"}},` +
+				`{"type":"mcp_tool_use","id":"mcptoolu_1","name":"search","server_name":"ahto","input":{}}],` +
+				`"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}`,
+			true, turnView{
+				Model: "claude-opus-4-1", StopReason: "tool_use", In: 10, Out: 20, CacheRead: 3, CacheWrite: 4,
+				Tools:   []toolView{{2, "toolu_1", "Read", "", 17}, {3, "mcptoolu_1", "search", "ahto", 2}},
+				Content: true, Text: 5, Thinking: 3, Done: true,
+			}},
+		{"responses incomplete", FormatResponses,
+			`{"id":"resp_1","object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},` +
+				`"model":"gpt-5","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"abc"}]},` +
+				`{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Hi"},{"type":"refusal","refusal":"Sorry"}]},` +
+				`{"type":"web_search_call","id":"ws_1","status":"completed"}],` +
+				`"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":10},"output_tokens":7}}`,
+			true, turnView{
+				Model: "gpt-5", StopReason: "max_output_tokens", In: 50, Out: 7, CacheRead: 10,
+				Tools:   []toolView{{2, "ws_1", "web_search_call", "", 0}},
+				Content: true, Text: 7, Thinking: 3, Done: true,
+			}},
+		{"chat completion", FormatChat,
+			`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[` +
+				`{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_9","type":"function","function":{"name":"mcp__fs__read","arguments":"{\"p\":1}"}}]},"finish_reason":"tool_calls"},` +
+				`{"index":1,"message":{"content":"ignored"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":3}}`,
+			true, turnView{
+				Model: "gpt-4o", StopReason: "tool_calls", In: 9, Out: 3,
+				Tools:   []toolView{{0, "call_9", "mcp__fs__read", "fs", 7}},
+				Content: true, Done: true,
+			}},
+		{"anthropic error", FormatAnthropic,
+			`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			true, turnView{Error: "Overloaded", Done: true}},
+		{"not json", FormatChat, `nope`, false, turnView{Dropped: 1}},
+		{"cut short", FormatAnthropic, `{"model":"x","content":[`, false, turnView{Model: "x", Dropped: 1}},
+	}
+	d := NewDecoder(0)
+	for _, c := range cases {
+		d.Reset(c.format)
+		ok := d.Body([]byte(c.body))
+		want := c.want
+		want.Bytes = int64(len(c.body))
+		if got := view(&d.Turn); ok != c.ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: ok %v, want %v\n got %+v\nwant %+v", c.name, ok, c.ok, got, want)
+		}
+	}
+}
+
+// TestStreamCases covers errors, odd fields and limits, each whole and bytewise.
+func TestStreamCases(t *testing.T) {
+	var msg strings.Builder
+	msg.WriteString("x")
+	for i := range 600 {
+		if i%2 == 0 {
+			msg.WriteString("é")
+		} else {
+			msg.WriteString(`\u00e9`)
+		}
+	}
+	var many strings.Builder
+	many.WriteString(`data: {"choices":[{"index":0,"delta":{"tool_calls":[`)
+	for i := range 300 {
+		if i > 0 {
+			many.WriteString(",")
+		}
+		fmt.Fprintf(&many, `{"index":%d,"id":"c%d","function":{"name":"f","arguments":"ab"}}`, i, i)
+	}
+	many.WriteString("]}}]}\n\n")
+	var kept []toolView
+	for i := range maxTools {
+		kept = append(kept, toolView{i, fmt.Sprintf("c%d", i), "f", "", 2})
+	}
+
+	cases := []struct {
+		name   string
+		format Format
+		stream string
+		want   turnView
+	}{
+		{"anthropic overloaded", FormatAnthropic,
+			"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+			turnView{Error: "Overloaded", Events: 1}},
+		{"responses error", FormatResponses,
+			"data: {\"type\":\"error\",\"code\":\"rate_limit\",\"message\":\"Slow down\",\"param\":null}\n\n",
+			turnView{Error: "Slow down", Events: 1}},
+		{"responses failed", FormatResponses,
+			"data: {\"type\":\"response.failed\",\"response\":{\"id\":\"r\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"Boom\"},\"model\":\"gpt-5\"}}\n\n",
+			turnView{Model: "gpt-5", StopReason: "failed", Error: "Boom", Events: 1, Done: true}},
+		{"chat error message", FormatChat, "data: {\"error\":{\"message\":\"Bad key\",\"type\":\"invalid_request_error\"}}\n\n",
+			turnView{Error: "Bad key", Events: 1}},
+		{"chat error code", FormatChat, "data: {\"error\":{\"code\":\"quota\"}}\n\n", turnView{Error: "quota", Events: 1}},
+		{"chat error string", FormatChat, "data: {\"error\":\"plain words\"}\n\n", turnView{Error: "plain words", Events: 1}},
+		{"chat error number", FormatChat, "data: {\"error\":{\"code\":429}}\n\n", turnView{Events: 1}},
+		{"bad json", FormatChat, "data: {nope\n\n", turnView{Events: 1, Dropped: 1}},
+		{"error cut", FormatChat, "data: {\"error\":{\"message\":\"" + msg.String() + "\"}}\n\n",
+			turnView{Error: "x" + strings.Repeat("é", 511), Events: 1}},
+		{"data joined", FormatChat, "data: {\"choices\":[{\"index\":0,\ndata: \"delta\":{\"content\":\"ab\"}}]}\n\n",
+			turnView{Content: true, Text: 2, Events: 1}},
+		{"ignored fields", FormatChat, "event: ping\nid: 3\nretry: 5\ndataX: 1\n: note\n\ndata\n\ndata:[DONE]\n\n",
+			turnView{Events: 2, Dropped: 1, Done: true}},
+		{"no blank line", FormatChat, `data: {"choices":[{"index":0,"delta":{"content":"abc"}}]}`,
+			turnView{Content: true, Text: 3, Events: 1}},
+		{"too many tools", FormatChat, many.String(),
+			turnView{Tools: kept, Content: true, Events: 1}},
+	}
+	d := NewDecoder(0)
+	for _, c := range cases {
+		want := c.want
+		want.Bytes = int64(len(c.stream))
+		b := []byte(c.stream)
+		if got := decode(d, c.format, b); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, want)
+		}
+		if got := decode(d, c.format, chunked(b, 1)...); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s bytewise:\n got %+v\nwant %+v", c.name, got, want)
+		}
+	}
+	if !utf8.Valid([]byte(cases[8].want.Error)) || len(cases[8].want.Error) != maxError-1 {
+		t.Fatal("the cut error is not 1023 bytes of UTF-8")
+	}
+}
+
+const good = "data: {\"model\":\"m\",\"choices\":[]}\n\n"
+
+func TestMaxEvent(t *testing.T) {
+	long := "data: " + strings.Repeat("a", MaxEvent+1) + "\n\n"
+	comment := ": " + strings.Repeat("a", MaxEvent+1) + "\ndata: {\"model\":\"m\"}\n\n"
+	half := "data: " + strings.Repeat("a", 3<<20) + "\n"
+	cases := []struct {
+		name   string
+		stream string
+		want   turnView
+	}{
+		{"long data line", long + good, turnView{Model: "m", Events: 1, Dropped: 1}},
+		{"long comment", comment, turnView{Model: "m", Events: 1}},
+		{"lines past MaxEvent", half + half + "\n" + good, turnView{Model: "m", Events: 1, Dropped: 1}},
+		{"long line at close", "data: " + strings.Repeat("a", MaxEvent+1), turnView{Dropped: 1}},
+	}
+	d := NewDecoder(0)
+	for _, c := range cases {
+		b := []byte(c.stream)
+		want := c.want
+		want.Bytes = int64(len(b))
+		whole := decode(d, FormatChat, b)
+		if !reflect.DeepEqual(whole, want) {
+			t.Errorf("%s whole:\n got %+v\nwant %+v", c.name, whole, want)
+		}
+		if got := decode(d, FormatChat, chunked(b, 64<<10)...); !reflect.DeepEqual(got, whole) {
+			t.Errorf("%s chunked:\n got %+v\nwant %+v", c.name, got, whole)
+		}
+		if got := decode(d, FormatChat, b[:7], b[7:]); !reflect.DeepEqual(got, whole) {
+			t.Errorf("%s cut in the field:\n got %+v\nwant %+v", c.name, got, whole)
+		}
+	}
+}
+
+func TestReset(t *testing.T) {
+	chat, err := os.ReadFile("testdata/chat.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.ReadFile("testdata/anthropic.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewDecoder(FormatAnthropic)
+	decode(d, FormatAnthropic, other)
+	if got, want := decode(d, FormatChat, chat), decode(NewDecoder(0), FormatChat, chat); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a reused decoder differs from a new one:\n got %+v\nwant %+v", got, want)
+	}
+
+	big := []byte("data: \"" + strings.Repeat("a", 300<<10) + "\"\n\n")
+	decode(d, FormatChat, chunked(big, 1<<10)...)
+	d.Reset(FormatChat)
+	if cap(d.part) != 0 || cap(d.data) != 0 {
+		t.Fatalf("Reset kept buffers past keepCap: part %d, data %d", cap(d.part), cap(d.data))
+	}
+}
+
+// TestCRThenEmptyWrite: an empty write between the '\r' and the '\n' of one line ending
+// must not turn the '\n' into a blank line.
+func TestCRThenEmptyWrite(t *testing.T) {
+	d := NewDecoder(FormatChat)
+	feed(d, []byte("data: [DONE]\r"))
+	feed(d, nil)
+	feed(d, []byte("\n"))
+	if d.Events != 0 {
+		t.Fatalf("the CRLF's '\\n' ended the event: %d events", d.Events)
+	}
+	feed(d, []byte("\n"))
+	if d.Events != 1 || !d.Done {
+		t.Fatalf("the blank line did not end the event: %+v", view(&d.Turn))
+	}
+}
+
+type defView struct {
+	Name, Server string
+	Bytes        int
+}
+
+type requestView struct {
+	Model                                          string
+	Stream                                         bool
+	Tools                                          []defView
+	ToolBytes, SystemBytes, MessageBytes, Messages int
+}
+
+func viewRequest(r *Request) requestView {
+	v := requestView{Model: string(r.Model), Stream: r.Stream, ToolBytes: r.ToolBytes,
+		SystemBytes: r.SystemBytes, MessageBytes: r.MessageBytes, Messages: r.Messages}
+	for _, d := range r.Tools {
+		v.Tools = append(v.Tools, defView{string(d.Name), string(d.Server), d.Bytes})
+	}
+	return v
+}
+
+func TestRequestRead(t *testing.T) {
+	type c struct {
+		name string
+		body string
+		ok   bool
+		want requestView
+	}
+	var cases []c
+
+	{
+		sys := `"You are."`
+		t1 := `{"name":"Read","description":"r","input_schema":{"type":"object"}}`
+		t2 := `{"name":"mcp__ahto__source_search","input_schema":{}}`
+		srv := `{"type":"url","url":"x","name":"gh"}`
+		m1 := `{"role":"user","content":"hi"}`
+		m2 := `{"role":"assistant","content":[{"type":"text","text":"yo"}]}`
+		cases = append(cases, c{"anthropic",
+			`{"model":"claude-sonnet-4-5","max_tokens":10,"stream":true,"system":` + sys + `,"tools":[` + t1 + `, ` + t2 +
+				`],"mcp_servers":[` + srv + `],"messages":[` + m1 + `, ` + m2 + `]}`,
+			true, requestView{
+				Model: "claude-sonnet-4-5", Stream: true,
+				Tools:     []defView{{"Read", "", len(t1)}, {"mcp__ahto__source_search", "ahto", len(t2)}, {"", "gh", len(srv)}},
+				ToolBytes: len(t1) + len(t2) + len(srv), SystemBytes: len(sys),
+				MessageBytes: len(m1) + len(m2), Messages: 2,
+			}})
+	}
+	{
+		instr := `"Be brief."`
+		t1 := `{"type":"function","name":"shell","parameters":{}}`
+		t2 := `{"type":"mcp","server_label":"ahto","server_url":"x"}`
+		t3 := `{"type":"web_search"}`
+		dev := `{"role":"developer","content":"rules"}`
+		u := `{"role":"user","content":"go"}`
+		out := `{"type":"function_call_output","call_id":"c","output":"ok"}`
+		cases = append(cases, c{"responses",
+			`{"model":"gpt-5-codex","instructions":` + instr + `,"tools":[` + t1 + `,` + t2 + `,` + t3 +
+				`],"input":[` + dev + `,` + u + `,` + out + `],"stream":false}`,
+			true, requestView{
+				Model:     "gpt-5-codex",
+				Tools:     []defView{{"shell", "", len(t1)}, {"", "ahto", len(t2)}, {"web_search", "", len(t3)}},
+				ToolBytes: len(t1) + len(t2) + len(t3), SystemBytes: len(instr) + len(dev),
+				MessageBytes: len(u) + len(out), Messages: 2,
+			}})
+	}
+	{
+		s := `{"role":"system","content":"sys"}`
+		u := `{"role":"user","content":"q"}`
+		t1 := `{"type":"function","function":{"name":"read_file","parameters":{}}}`
+		cases = append(cases, c{"chat",
+			`{"model":"grok-4","messages":[` + s + `,` + u + `],"tools":[` + t1 + `],"stream":true}`,
+			true, requestView{
+				Model: "grok-4", Stream: true, Tools: []defView{{"read_file", "", len(t1)}},
+				ToolBytes: len(t1), SystemBytes: len(s), MessageBytes: len(u), Messages: 1,
+			}})
+	}
+	{
+		var b strings.Builder
+		var want []defView
+		total := 0
+		b.WriteString(`{"model":"m","input":"hello","tools":[`)
+		for i := range 300 {
+			tool := fmt.Sprintf(`{"type":"function","name":"t%d"}`, i)
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(tool)
+			total += len(tool)
+			if i < maxTools {
+				want = append(want, defView{fmt.Sprintf("t%d", i), "", len(tool)})
+			}
+		}
+		b.WriteString("]}")
+		cases = append(cases, c{"string input and too many tools", b.String(), true, requestView{
+			Model: "m", Tools: want, ToolBytes: total, MessageBytes: len(`"hello"`), Messages: 1,
+		}})
+	}
+	cases = append(cases,
+		c{"array", `[]`, false, requestView{}},
+		c{"cut short", `{"model":"m","messages":[`, false, requestView{Model: "m"}},
+	)
+
+	var r Request
+	for _, c := range cases {
+		ok := r.Read([]byte(c.body))
+		if got := viewRequest(&r); ok != c.ok || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: ok %v, want %v\n got %+v\nwant %+v", c.name, ok, c.ok, got, c.want)
+		}
+		var fresh Request
+		fresh.Read([]byte(c.body))
+		if !reflect.DeepEqual(viewRequest(&r), viewRequest(&fresh)) {
+			t.Errorf("%s: a reused Request differs from a new one", c.name)
+		}
+	}
+}
+
+func TestSplitMCPName(t *testing.T) {
+	cases := []struct{ in, server, tool string }{
+		{"mcp__ahto__source_search", "ahto", "source_search"},
+		{"mcp__a__b__c", "a", "b__c"},
+		{"mcp____x", "", ""},
+		{"mcp__ahto__", "", ""},
+		{"mcp__ahto", "", ""},
+		{"read_file", "", ""},
+	}
+	for _, c := range cases {
+		s, tool, ok := SplitMCPName([]byte(c.in))
+		if string(s) != c.server || string(tool) != c.tool || ok != (c.server != "") {
+			t.Errorf("SplitMCPName(%q) = %q, %q, %v", c.in, s, tool, ok)
+		}
+	}
+}
+
+func TestNumber(t *testing.T) {
+	cases := []struct {
+		in string
+		n  int64
+		ok bool
+	}{
+		{"0", 0, true}, {"123", 123, true}, {"-5", -5, true}, {"1.9", 1, true}, {"1e3", 1, true},
+		{"999999999999999999", 999999999999999999, true}, {"1234567890123456789", 0, false},
+		{"", 0, false}, {"-", 0, false}, {"x", 0, false}, {`"5"`, 0, false}, {"null", 0, false},
+	}
+	for _, c := range cases {
+		if n, ok := number([]byte(c.in)); n != c.n || ok != c.ok {
+			t.Errorf("number(%q) = %d, %v; want %d, %v", c.in, n, ok, c.n, c.ok)
+		}
+	}
+}
+
+// TestStrings checks strLen and appendString against encoding/json.
+func TestStrings(t *testing.T) {
+	for _, v := range []string{
+		`""`, `"plain"`, `"a\nb"`, `"\u00e9"`, `"é raw"`, `"\ud83d\ude00"`, `"\ud83d"`, `"\ud83dx"`,
+		`"\ud83d\u0041"`, `"\"\\\/\b\f\r\t"`, `"\uDE00\ud83d"`, `"tab\u0009end"`,
+	} {
+		checkString(t, []byte(v))
+	}
+	cuts := []struct {
+		v    string
+		n    int
+		want string
+	}{
+		{`"ééé"`, 5, "éé"}, {`"a\u00e9"`, 2, "a"}, {`"ab\qc"`, 10, "ab"}, {`"abc"`, 0, ""}, {`5`, 10, ""},
+	}
+	for _, c := range cuts {
+		if got := appendString(nil, []byte(c.v), c.n); string(got) != c.want {
+			t.Errorf("appendString(%s, %d) = %q, want %q", c.v, c.n, got, c.want)
+		}
+	}
+}
+
+// checkString compares strLen and appendString with encoding/json for v, a JSON string
+// that encoding/json reads as written (valid UTF-8, nothing around the quotes).
+func checkString(t *testing.T, v []byte) {
+	t.Helper()
+	var s string
+	if err := json.Unmarshal(v, &s); err != nil {
+		t.Fatalf("%s: %v", v, err)
+	}
+	if n := strLen(v); n != int64(len(s)) {
+		t.Errorf("strLen(%s) = %d, want %d", v, n, len(s))
+	}
+	if got := appendString(nil, v, len(v)*3); string(got) != s {
+		t.Errorf("appendString(%s) = %q, want %q", v, got, s)
+	}
+}
+
+// TestZeroAlloc: a decoder or Request reused across replies does not allocate.
+func TestZeroAlloc(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector allocates")
+	}
+	for _, s := range streams {
+		b, err := os.ReadFile("testdata/" + s.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chunks := chunked(b, 64)
+		d := NewDecoder(s.format)
+		run := func() {
+			d.Reset(s.format)
+			for _, c := range chunks {
+				feed(d, c)
+			}
+			d.Close()
+		}
+		run()
+		if a := testing.AllocsPerRun(100, run); a != 0 {
+			t.Errorf("%s: %v allocs per stream", s.file, a)
+		}
+	}
+	body := []byte(`{"model":"gpt-4o","choices":[{"index":0,"message":{"content":"hi","tool_calls":[{"id":"c","function":{"name":"mcp__fs__read","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":9}}`)
+	d := NewDecoder(FormatChat)
+	body1 := func() {
+		d.Reset(FormatChat)
+		d.Body(body)
+	}
+	body1()
+	if a := testing.AllocsPerRun(100, body1); a != 0 {
+		t.Errorf("Body: %v allocs", a)
+	}
+	req := []byte(requestBody(50))
+	var r Request
+	read := func() { r.Read(req) }
+	read()
+	if a := testing.AllocsPerRun(100, read); a != 0 {
+		t.Errorf("Request.Read: %v allocs", a)
+	}
+}
+
+// requestBody is an Anthropic request offering n tools, about the size an agent sends.
+func requestBody(n int) string {
+	var b strings.Builder
+	b.WriteString(`{"model":"claude-sonnet-4-5","max_tokens":32000,"stream":true,"system":[{"type":"text","text":"` +
+		strings.Repeat("You are a coding agent. ", 200) + `"}],"tools":[`)
+	for i := range n {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"name":"mcp__ahto__tool_%d","description":"%s","input_schema":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},"required":["path"]}}`,
+			i, strings.Repeat("Reads a thing. ", 20))
+	}
+	b.WriteString(`],"messages":[`)
+	for i := range 40 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"role":"user","content":[{"type":"text","text":"%s"}]},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_%d","name":"Read","input":{"file_path":"a.go"}}]}`,
+			strings.Repeat("Please look at this. ", 10), i)
+	}
+	b.WriteString("]}")
+	return b.String()
+}

@@ -184,3 +184,78 @@ Next steps:
   git-oracle loop is serial per lake. Tests that build a small repository inline still pay for
   git processes. The four lake setups (`crawlInto`, `parsedLake`, `serveLake`,
   `isolateFixture`) repeat the same settings lines and were not folded.
+
+## A docs-only pull request waited for main's verdicts, 2026-12-04
+
+- **Asked** (owner, 2026-12-04): a pull request that only changes docs (README.md) should get a
+  green required `check` in a few minutes, not about 10.
+- **Found** (PR #688, README.md only, job 145058363742, 2026-12-04):
+  - Container init took 1m38s (pull of `ghcr.io/inorbithr/ahto/ci:main`, about 9.4 GB).
+  - `ahto check plan` said "20 of 23 checks would run; caches needed: go lint". Only `mod:verify`,
+    `apt:probe:test` and `release:test` came from cache. `ahto check run` took 7m50s.
+  - Cause: a pull request tests `refs/pull/N/merge`, which was main at 041288fd plus the README.
+    Main had just merged #678 (Go, proto and sdk changes) and its own run was still going, so
+    no verdict existed for those input hashes. The pull request redid main's work: every `@go`
+    check, proto, ui, docs:public, merge-markers and secrets.
+  - The required check is the context `check` (ruleset 28261707). A job skipped through its
+    `if:` still counts as success for it.
+  - `ui` really reads README.md and docs/: `ui/app/vite.config.ts` and `src/docs-data.ts` cut
+    them into the /docs pages at build time and the tests assert on them. So `ui` stays an
+    input-changed check for a README edit. `docs:public` is an awk script (no tools), `secrets`
+    needs gitleaks and `ui` needs node and pnpm, both in the CI image only.
+- **Decided:**
+  1. On a `pull_request` event, a check whose inputs are byte-identical between the base side
+     of the merge (`HEAD^1`, the base branch tip) and `HEAD` did not change in this pull
+     request, so main's own run owns it and the pull request skips it ("unchanged from base;
+     main's CI owns it"). Same pathspecs as the key (`git diff --name-only HEAD^1 HEAD -- specs`),
+     so there is one definition of a check's inputs.
+  2. Checks with `salt: commit` (`merge-markers`, `secrets`) always run, since they read the
+     history. Checks whose inputs changed run.
+  3. Fail safe: the skip is on only when HEAD has exactly two parents and both resolve
+     (`Repo.PullRequestBase`). A plain commit, a shallow fetch or an unreadable parent runs
+     every check as before, with a line on stderr. The checkout is `fetch-depth: 0` so both
+     parents are present.
+  3a. The skip is also off for the whole run when the pull request changes how checks run:
+     anything under `ci/`, `.github/workflows`, `src/check` or `entrypoint/check` differs
+     between `HEAD^1` and `HEAD` (`Repo.SkipBase`). The `go` group excludes `ci/` and
+     `.github`, so equal inputs alone would have skipped every Go check for an edit to
+     `ci/checks.json`, `ci/Dockerfile`, `ci/cache-delta.sh` or the workflow. A git error in that
+     comparison also turns the skip off, with a line on stderr saying why. Only the
+     `pull_request` event gets a base.
+  4. A push to main sets no base: every check runs and saves its verdict as before. Main stays
+     the gate. A skipped check stores nothing.
+  5. No workflow change. `GITHUB_EVENT_NAME` is already set in the job, and `need_go` is false
+     when every Go check is skipped, so the Go cache restore steps skip too.
+  6. The 9.4 GB pull is not skipped. A light plan job that gates `check` on ubuntu-latest could
+     skip the image only when no input of `ui`, `secrets` and `docs:public` changed, but a
+     README edit changes `ui` and `docs:public`, which is the case that matters. Written up as
+     a follow-up: a smaller image for the docs path.
+- **Built:** `Repo.Base`, `Repo.PullRequestBase`, `State.Skip` in `src/check/check.go`, the
+  "skipped" outcome in `src/check/run.go`, the event switch in `src/check/main.go`, tests in
+  `src/check/pullrequest_test.go` (unchanged inputs skipped, changed inputs run, a salted check
+  runs, a plain commit and a shallow merge run everything).
+- **Proof:** a local merge commit of main plus a README line, `ahto check plan` with
+  `GITHUB_EVENT_NAME=pull_request`: 4 of 23 would run (docs:public, merge-markers, ui, secrets),
+  caches needed: none; before, 23 of 23 with go and lint. Live timings are in the pull request.
+- **Duplicates seen:** `Repo.Change` (src/check/affected.go) also reads the changed files
+  against a merge base. It is for `ahto check affected` and reads the working tree, so it was not
+  folded in; the new skip asks git per check, with that check's own pathspecs.
+- **Note:** the `ahto-ci` skill is not tracked in this repository (it lives in local
+  skill folders), so it is not part of this change.
+- **Limits (review of the pull request, 2026-12-04):**
+  - The skip trusts main. It does not read a verdict: it says "the inputs did not change, so
+    main's run owns this check". Main's run can be cancelled (cancel-in-progress) or red, and
+    then nothing proved that check for the base. The required `check` on main stays the gate.
+    A verdict lookup would not add safety: a stored pass for an unchanged key is already an
+    ordinary cache hit and needs no skip, and a missing one is the case the skip exists for.
+  - `vuln` has `salt: daily` and is skipped on unchanged inputs. A new advisory surfaces on
+    main's daily run, not on a pull request that does not touch the dependencies.
+  - A Go test can read a file outside the `go` group, which excludes `ui`, `.claude`, docs and
+    dotfiles, so a pull request that edits only that file would skip the Go checks. Found by
+    review: `src/protocol/apicatalog_test.go` reads `ui/app/src/api-catalog.json`, and
+    `skills/skills_test.go` reads `.claude/skills` and `.agents/skills`. A git pathspec cannot
+    re-include a path an exclude removed, so the check `test:outside` runs those two tests with
+    those files as inputs. Every other test and `go:embed` was grepped: they read paths inside
+    the group (`scripts/`, `examples/`, `migrations/`, `sdk/`). Rule: a Go test that reads
+    outside the group needs its file listed in `test:outside` (a test in
+    `src/check/pullrequest_test.go` checks the file list).
