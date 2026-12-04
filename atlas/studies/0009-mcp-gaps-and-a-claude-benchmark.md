@@ -1536,3 +1536,57 @@ Follow-ups:
 - `definition`: symbol hits from `source_search` at the asked commit, or with the
   declaration line, so the model does not need to read the file again.
 
+### Public rerun on main 8cfdf05e (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `8cfdf05e`, which adds symbol answers
+that read only their own files, `commits_of` with a rev, the repository found from a path
+for the history tools and the folder summary per language (#667, the section above) to the
+`7b3757f4` rerun. `ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`.
+The runs were recorded over 3 min 46 s; model spend 3.01 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 6.31 (1.77) | 5.97 | 2.23 | 0.0227 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.08 (1.67) | 5.65 | 2.10 | 0.0242 | 1 |
+| ahto alone | 48 | 48/48 | 6.58 (1.33) | 6.42 | 2.21 | 0.0158 | 2 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.4, 2.0 | 7.5, 2.0 | 7.2, 2.0 |
+| definition | 6.9, 2.7 | 5.0, 2.0 | 4.9, 2.0 |
+| dir author | 7.2, 2.2 | 7.9, 2.2 | 6.2, 2.0 |
+| first added | 5.9, 2.0 | 5.3, 2.0 | 8.0, 2.5 |
+| methods | 6.9, 2.8 | 6.4, 2.0 | 6.9, 2.3 |
+| package size | 5.2, 2.0 | 4.9, 2.2 | 5.7, 2.2 |
+| recent hot | 5.8, 2.0 | 6.6, 2.5 | 6.7, 2.8 |
+| requires | 6.3, 2.0 | 5.0, 2.0 | 5.1, 2.0 |
+
+- Every arm answered all 48. ahto alone answered `lookup-go-02` on every seed; it missed one
+  seed at `7b3757f4`.
+- ahto alone is 30% cheaper a run than files and git (0.0158 against 0.0227 USD; it was
+  22%) and 0.27 s slower in the mean (it was 0.96 s). Its mean moved from 7.14 s to 6.58 s,
+  its sd from 2.46 s to 1.33 s and its turns from 2.60 to 2.21. Files and git, whose tools
+  did not change, went from 6.18 s to 6.31 s.
+- Files, git and ahto is the fastest arm in the mean (6.08 s) and the median (5.65 s).
+- Tool calls a run: 1.23 files and git, 1.10 files, git and ahto, 1.21 ahto alone (1.60 at
+  `7b3757f4`). ahto alone called `source_get_file` 14 times, `source_search` 13,
+  `source_run_query` 13, `explain_symbol` 6, `source_list_history` 6 and
+  `source_get_file_summary` 6.
+- `recent hot` went from 10.0 s and 3.2 turns to 5.8 s and 2.0, and `package size` from 3.0
+  turns to 2.0. ahto alone's slowest kinds are now `call sites` (8.4 s) and `definition` and
+  `methods` (6.9 s, 2.7 and 2.8 turns).
+- Refused calls went from 12 to 3, and each is a call with no repository whose target names
+  one:
+  - 2 `explain_symbol` with a name and no repository or commit (ahto alone, `lookup-go-01`
+    and `lookup-tokio-01`); a call with the commit and no repository was answered;
+  - 1 `source_get_file_summary` for a folder with no repository (files, git and ahto).
+- On `definition`, `source_search` with `kinds: ["symbol"]` gave the path and line at the
+  asked commit, and the model still read the lines with `source_get_file` before answering.
+  On `methods`, the model reads the whole file first, then searches.
+
+Follow-ups:
+
+- Find the repository for `explain_symbol` from the name when one repository has it, and
+  for `source_get_file_summary` from a folder path, as `source_get_file` does from a file
+  path; the 3 refused calls.
+- `methods`: make `exported_api` with `container` the first call the model makes.
