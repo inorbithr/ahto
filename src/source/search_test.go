@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
 )
@@ -70,10 +71,7 @@ func parsedLake(t *testing.T, w string) lake.Settings {
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	syncer.Refresh(t.Context(), l, syncer.RefreshOptions{}, zerolog.Nop())
 	if err := l.Close(); err != nil {
 		t.Fatal(err)

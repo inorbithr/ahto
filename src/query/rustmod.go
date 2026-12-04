@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -311,38 +310,30 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 // comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
 // is left to the lazy path. A repository whose derive fails does not stop the loop: the error is
 // kept, the next repository is warmed, and the errors come back joined (a context cancel still
-// stops the loop). WarmHeads, the chain warm-up and WarmAuthors share this shape; a common
-// helper is a follow-up.
+// stops the loop). WarmHeads and the chain warm-up share this loop (WarmEach).
 func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "rust.warm")()
-	var errs []error
-	for _, r := range repos {
-		if ctx.Err() != nil {
-			break
-		}
+	return WarmEach(ctx, repos, func(r *Repo) error {
 		var tree string
 		if hf := r.hf.Load(); hf != nil {
 			if !hf.hasExt(".rs") {
-				continue
+				return nil
 			}
 			tree = hf.tree
 		} else {
 			c, err := r.Head(ctx, "commit")
 			if err != nil {
-				continue // a read of the head says why
+				return nil //nolint:nilerr // a read of the head says why
 			}
 			if tree, err = r.commitTree(ctx, c); err != nil {
-				continue
+				return nil //nolint:nilerr // a read of the tree says why
 			}
 		}
-		if _, _, err := r.rustAll(ctx, tree); err != nil && ctx.Err() == nil {
-			errs = append(errs, fmt.Errorf("%s: %w", r.Row.DisplayName, err))
+		if _, _, err := r.rustAll(ctx, tree); err != nil {
+			return fmt.Errorf("%s: %w", r.Row.DisplayName, err)
 		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return errors.Join(errs...)
+		return nil
+	})
 }
 
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.

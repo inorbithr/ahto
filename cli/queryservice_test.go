@@ -241,11 +241,17 @@ func TestQueryServiceMetadata(t *testing.T) {
 		"exported keys": rows(cl.GetExportedKeys(ctx, ref)),
 		"imported keys": rows(cl.GetImportedKeys(ctx, ref)),
 		"cross keys":    rows(cl.GetCrossReference(ctx, ref, flightsql.TableRef{Table: "files"})),
-		"xdbc types":    rows(cl.GetXdbcTypeInfo(ctx, nil)),
 	} {
 		if len(got) != 0 {
 			t.Errorf("%s = %v, want none", name, got)
 		}
+	}
+	// The XDBC types are the DuckDB types of the lake; data_type 12 is VARCHAR (#839).
+	if got := rows(cl.GetXdbcTypeInfo(ctx, nil)); len(got) != 8 {
+		t.Errorf("xdbc types = %d rows, want 8", len(got))
+	}
+	if got := rows(cl.GetXdbcTypeInfo(ctx, new(int32(12)))); len(got) != 1 || got[0][0] != "VARCHAR" {
+		t.Errorf("xdbc type 12 = %v, want VARCHAR", got)
 	}
 
 	if got := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{IncludeSchema: true})); len(got) != len(all) {

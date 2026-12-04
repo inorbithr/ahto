@@ -264,8 +264,9 @@ table for each table of the lake and each derived table of the engine, the list
 `source_get_schema` shows. `GetTables` takes the catalog, schema and table name patterns (SQL
 `LIKE`, `%` and `_`) and the table types, and with `include_schema` gives the Arrow schema
 of each table. These calls hold no statement and no query slot, except `include_schema`,
-which plans `SELECT *` of each table and takes one slot while it does. `SqlInfo` reports the server name, version and read-only flag; the key calls and the
-XDBC type list answer an empty set, as the lake declares no keys.
+which plans `SELECT *` of each table in a query worker and takes one slot while it does. `SqlInfo` reports the server name, version and read-only flag; the key calls answer an empty
+set, as the lake declares no keys. The XDBC type list names the DuckDB types of the lake
+(VARCHAR, BLOB, BIGINT, INTEGER, SMALLINT, BOOLEAN, DOUBLE, TIMESTAMP) and filters by `data_type`.
 
 | Option | What it does |
 |---|---|

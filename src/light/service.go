@@ -3,11 +3,11 @@ package light
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,7 +15,6 @@ import (
 
 	pb "github.com/inorbithr/ahto/sdk/go"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
-	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -85,14 +84,6 @@ func fail(ctx context.Context, err error) error {
 	return status.Error(codes.Unavailable, err.Error())
 }
 
-func listValue(row []any) *structpb.ListValue {
-	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
-	for i, v := range row {
-		l.Values[i] = jsonval.Value(v)
-	}
-	return l
-}
-
 // RunQuery runs one read-only SELECT on the query service.
 func (s *Service) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*sourcev1.RunQueryResponse, error) {
 	rows, timeout, err := args(req.GetLimit(), req.GetTimeout())
@@ -107,7 +98,7 @@ func (s *Service) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (
 	}
 	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Types: res.Types, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
-		out.Rows = append(out.Rows, listValue(row))
+		out.Rows = append(out.Rows, jsonval.List(row))
 	}
 	return out, nil
 }
@@ -133,7 +124,7 @@ func (s *Service) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serv
 		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
-		msg.Rows = append(msg.Rows, listValue(row))
+		msg.Rows = append(msg.Rows, jsonval.List(row))
 		msg.Sent++
 		if len(msg.Rows) < chunk {
 			return nil
@@ -166,47 +157,13 @@ func serveArrow(a ArrowSelector, w http.ResponseWriter, r *http.Request) {
 		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
 		return
 	}
-	q := r.URL.Query()
-	sql := q.Get("sql")
-	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(r.Body, selectlimits.MaxQueryBytes+1))
+	protocol.ServeArrowQuery(w, r, func(ctx context.Context, sql string, rows int, timeout time.Duration) (array.RecordReader, func(), error) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		rr, err := a.SelectArrow(ctx, sql, rows)
 		if err != nil {
-			protocol.FromError(status.Error(codes.InvalidArgument, "reading the body failed")).Write(w)
-			return
+			cancel()
+			return nil, nil, fail(ctx, err)
 		}
-		if len(body) > selectlimits.MaxQueryBytes {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", selectlimits.MaxQueryBytes)).Write(w)
-			return
-		}
-		sql = string(body)
-	}
-	limit, err := selectlimits.IntParam(q, "limit")
-	if err != nil {
-		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
-		return
-	}
-	timeout, err := selectlimits.DurationParam(q, "timeout")
-	if err != nil {
-		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
-		return
-	}
-	rows, timeout, err := selectlimits.Check(limit, timeout)
-	if err != nil {
-		protocol.FromError(status.Error(codes.InvalidArgument, err.Error())).Write(w)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
-	rr, err := a.SelectArrow(ctx, sql, rows)
-	if err != nil {
-		protocol.FromError(fail(ctx, err)).Write(w)
-		return
-	}
-	defer rr.Release()
-	w.Header().Set("Content-Type", arrow.ContentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-store")
-	ew := protocol.Encode(w, protocol.Encoding(r))
-	defer func() { _ = ew.Close() }()
-	_, _ = arrow.WriteIPC(ew, rr) // the status is sent; a cut stream is the client's to see
+		return rr, cancel, nil
+	}, nil)
 }
