@@ -2,6 +2,7 @@ package toolexec
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,17 +45,27 @@ type receiver struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	hits []map[string]string
+	// files are the probed files; empty means the testdata app's work.go.
+	files []string
 }
 
-func newReceiver(t *testing.T, line int) *receiver {
-	r := &receiver{}
+func newReceiver(t *testing.T, line int, files ...string) *receiver {
+	r := &receiver{files: files}
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		switch q.URL.Path {
 		case "/v1/probes":
-			_ = json.NewEncoder(w).Encode(map[string]any{"probes": []map[string]any{{
-				"id": "p1", "file": "toolexec/testdata/app/work.go", "line": line, "kind": "snapshot",
-				"max_hits": 100, "expire_time": "2999-01-01T00:00:00Z",
-			}}})
+			files := r.files
+			if len(files) == 0 {
+				files = []string{"toolexec/testdata/app/work.go"}
+			}
+			var probes []map[string]any
+			for i, f := range files {
+				probes = append(probes, map[string]any{
+					"id": fmt.Sprintf("p%d", i), "file": f, "line": line, "kind": "snapshot",
+					"max_hits": 100, "expire_time": "2999-01-01T00:00:00Z",
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"probes": probes})
 		case "/v1/logs":
 			b, _ := io.ReadAll(q.Body)
 			var req logspb.LogsData
@@ -160,6 +171,27 @@ func TestBuildWithWrapper(t *testing.T) {
 	}
 }
 
+// TestBuildWithoutPackageList builds with no AHTO_PROBE_PACKAGES, the default the command
+// documents ("the whole main module"): the standard library is not rewritten, so the build
+// passes, and the module's own code still carries the probe sites (#762).
+func TestBuildWithoutPackageList(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds with the go tool")
+	}
+	root := moduleRoot(t)
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "probebuild")
+	gobuild(t, root, nil, "-o", wrapper, "./entrypoint/probebuild")
+	gobuild(t, root, []string{"AHTO_PROBE_PACKAGES="}, "-toolexec", wrapper, "-o", filepath.Join(dir, "app"), appPkg)
+	r := newReceiver(t, workLine(t))
+	if got := runApp(t, filepath.Join(dir, "app"), r); got != "6" {
+		t.Fatalf("Work(4) = %q", got)
+	}
+	if len(r.hits) != 4 {
+		t.Fatalf("%d hits, want 4: %v", len(r.hits), r.hits)
+	}
+}
+
 func TestSelected(t *testing.T) {
 	root := moduleRoot(t)
 	f := []string{filepath.Join(root, "src/debug/rewrite/toolexec/testdata/app/main.go")}
@@ -177,6 +209,20 @@ func TestSelected(t *testing.T) {
 	}
 	if got, _ := Selected(Config{}, []string{"/usr/local/go/src/fmt/print.go"}); got {
 		t.Error("the standard library is selected")
+	}
+	// A "module std" or "module cmd" go.mod above the package (the toolchain's own) is
+	// never selected.
+	for _, mod := range []string{"std", "cmd"} {
+		goroot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(goroot, "src/fmt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(goroot, "src/go.mod"), []byte("module "+mod+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := Selected(Config{}, []string{filepath.Join(goroot, "src/fmt/print.go")}); got {
+			t.Errorf("a module %s package is selected", mod)
+		}
 	}
 	if got := trimmed("/a/b=>mod@v1;/c=>x", "/a/b/f.go"); got != "mod@v1/f.go" {
 		t.Error(got)
@@ -223,5 +269,54 @@ func TestBuildSitesAndPublish(t *testing.T) {
 	}
 	if got.Service != "shop" || got.Version != "v1" || !got.Reset || total != len(sites) {
 		t.Fatalf("received %+v", got)
+	}
+}
+
+// TestBuildWithReplace builds an app whose go.mod pulls a second module in with a local
+// replace, with an empty package list. The app's own code is rewritten; the replaced module
+// is not, though go compiles it in its own directory where it looks like a main module (#784).
+func TestBuildWithReplace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds with the go tool")
+	}
+	root := moduleRoot(t)
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "probebuild")
+	gobuild(t, root, nil, "-o", wrapper, "./entrypoint/probebuild")
+
+	work, err := os.ReadFile("testdata/app/work.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainSrc, err := os.ReadFile("testdata/app/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(dir, "app")
+	writeFile(t, app, "go.mod", "module example.com/app\n\ngo 1.27\n\nrequire (\n\tgithub.com/inorbithr/ahto v0.0.0\n\texample.com/dep v0.0.0\n)\n\nreplace (\n\tgithub.com/inorbithr/ahto => "+root+"\n\texample.com/dep => ../dep\n)\n")
+	writeFile(t, app, "work.go", string(work))
+	mainSrc2 := strings.Replace(string(mainSrc), "fmt.Println(Work(4))", "fmt.Println(Work(4) + dep.Work(3))", 1)
+	mainSrc2 = strings.Replace(mainSrc2, `"github.com/inorbithr/ahto/sdk/go/probe"`, "\"example.com/dep\"\n\t\"github.com/inorbithr/ahto/sdk/go/probe\"", 1)
+	writeFile(t, app, "main.go", mainSrc2)
+	writeFile(t, dir, "dep/go.mod", "module example.com/dep\n\ngo 1.27\n")
+	writeFile(t, dir, "dep/dwork.go", strings.Replace(string(work), "package main", "package dep", 1))
+
+	tidy := exec.CommandContext(t.Context(), "go", "mod", "tidy")
+	tidy.Dir = app
+	if out, err := tidy.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy: %v\n%s", err, out)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags=duckdb_arrow", "-toolexec", wrapper, "-o", filepath.Join(dir, "bin"), ".")
+	cmd.Dir, cmd.Env = app, append(os.Environ(), "AHTO_PROBE_PACKAGES=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	r := newReceiver(t, workLine(t), "work.go", "dwork.go")
+	// Work(4) = 6 and dep.Work(3) = 3.
+	if got := runApp(t, filepath.Join(dir, "bin"), r); got != "9" {
+		t.Fatalf("result %q", got)
+	}
+	if len(r.hits) != 4 {
+		t.Fatalf("%d hits, want 4 from the app and none from the replaced module: %v", len(r.hits), r.hits)
 	}
 }

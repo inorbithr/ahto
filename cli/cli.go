@@ -52,7 +52,7 @@ func New(version string) *ucli.Command {
 		// commands of a group in this order: the first steps first, then by workflow.
 		Commands: []*ucli.Command{
 			// Start here
-			SetupCommand(), CrawlCommand(), ServeCommand(),
+			SetupCommand(), CrawlCommand(), ServeCommand(), QueryServiceCommand(),
 			// Ask the lake
 			FunctionCommand(), QueryCommand(), FilesCommand(), HistoryCommand(), InspectCommand(),
 			SecurityCommand(), DepsCommand(),

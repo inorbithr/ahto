@@ -397,3 +397,4 @@ release builds use cgo, since native code is part of the plan (DuckDB now, eBPF 
 - Cross-builds with a C cross-compiler in `CC` were not run.
 - A release to Homebrew, planned as one of the last steps before production, as was done for
   iohr. With cgo it needs one build per target.
+- A remote read path to the DuckDB lake: `ahto query-service` (#701, 2026-12-04) serves the lake over Arrow Flight SQL, read-only, from a mounted path; see atlas/studies/0052. It reads the lake files and adds no writer, so the storage rules here are unchanged.

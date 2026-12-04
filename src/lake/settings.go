@@ -50,6 +50,20 @@ type Settings struct {
 	SyncInterval time.Duration `yaml:"sync_interval"`
 	// Webhook lets a git host tell the server a repository changed, so it syncs at once.
 	Webhook Webhook `yaml:"webhook"`
+	// Security says how the security posture reads the advisory feeds.
+	Security Security `yaml:"security"`
+}
+
+// DefaultFeedMaxAge is how old the latest advisory sync may be before a posture with no
+// finding is graded unknown. The default feeds change daily; a week is a missed sync run.
+const DefaultFeedMaxAge = 7 * 24 * time.Hour
+
+// Security is lake.security.
+type Security struct {
+	// FeedMaxAge is how old the latest advisory sync may be. Older, the posture says
+	// feeds: stale and a repository with no finding has no grade (unknown), not grade A;
+	// findings still grade. 0 turns the check off. Default 168h (7 days).
+	FeedMaxAge time.Duration `yaml:"feed_max_age"`
 }
 
 // Webhook is lake.webhook: the GitHub webhook route of `ahto serve`, /hooks/v1/github.
@@ -276,6 +290,7 @@ func (s *Settings) SetDefaults() {
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
 	s.SyncInterval = DefaultSyncInterval
+	s.Security = Security{FeedMaxAge: DefaultFeedMaxAge}
 }
 
 // Validate reports every invalid setting at once.
@@ -332,6 +347,9 @@ func (s Settings) Validate() error {
 	}
 	if d := s.SyncInterval; d != 0 && (d < MinSyncInterval || d > MaxSyncInterval) {
 		errs = append(errs, fmt.Errorf("lake.sync_interval: %s is not 0 (off) or between %s and %s", d, MinSyncInterval, MaxSyncInterval))
+	}
+	if s.Security.FeedMaxAge < 0 {
+		errs = append(errs, fmt.Errorf("lake.security.feed_max_age: %s is negative", s.Security.FeedMaxAge))
 	}
 	return errors.Join(errs...)
 }
