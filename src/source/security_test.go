@@ -82,6 +82,15 @@ func TestSecurityRoutes(t *testing.T) {
 	if len(src.GetSources()) != 0 || len(src.GetKnown()) != 2 {
 		t.Fatalf("sources before a sync = %v", &src)
 	}
+	// No feed has synced: the posture is unknown, never grade A.
+	var repos0 sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos0)
+	var p0 securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repos0.GetRepositories()[0].GetId()}}, &p0)
+	if p0.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || p0.GetFeeds() != securityv1.FeedState_FEED_STATE_NEVER_SYNCED ||
+		p0.GetFeedsSynced() != nil || !strings.Contains(p0.GetGradeReason(), "never synced") {
+		t.Fatalf("posture before a sync = %v", &p0)
+	}
 	var empty securityv1.SearchAdvisoriesResponse
 	f.rest(t, "/v1/security/advisories", nil, &empty)
 	if empty.GetTotal() != 0 || len(empty.GetSeverities()) != 6 {
@@ -203,7 +212,8 @@ func TestSecurityRoutes(t *testing.T) {
 		len(p.GetBySeverity()) != 6 || p.GetBySeverity()[1].GetValue() != "high" || p.GetBySeverity()[1].GetCount() != 1 ||
 		p.GetDependencies().GetTotal() != 3 || p.GetDependencies().GetDirect() != 2 || len(p.GetManifests()) != 1 ||
 		p.GetOldestOpenPublished().AsTime().Format("2006-01-02") != "2026-10-30" || len(p.GetExposure()) != 1 ||
-		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" {
+		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" ||
+		p.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED || p.GetFeedsSynced() == nil {
 		t.Fatalf("posture = %v", &p)
 	}
 	var dl securityv1.ListDependenciesResponse

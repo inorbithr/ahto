@@ -6,6 +6,9 @@ what else in the code puts it at risk, and this page says how ahto keeps itself 
 
 ## The advisory feeds
 
+A new install has no feeds. Until the first sync, a posture answer says `feeds: never_synced` and a
+repository with no finding has no grade (unknown), not grade A. Run the sync below once.
+
 ```sh
 ahto security sync                 # the default feeds
 ahto security sync all             # every feed ahto knows

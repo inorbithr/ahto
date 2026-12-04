@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/deps"
@@ -344,6 +345,28 @@ func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream 
 var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": securityv1.Grade_GRADE_B,
 	"C": securityv1.Grade_GRADE_C, "D": securityv1.Grade_GRADE_D, "E": securityv1.Grade_GRADE_E, "F": securityv1.Grade_GRADE_F}
 
+// feedState says whether any advisory feed has synced (the advisory_sources rows GetSources
+// lists) and when the latest was checked.
+func (x *Security) feedState(ctx context.Context) (securityv1.FeedState, *timestamppb.Timestamp, error) {
+	st, release, err := x.s.acquire(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer release()
+	rows, err := st.engine.AdvisorySources(ctx)
+	if err != nil {
+		return 0, nil, grpcError(err)
+	}
+	if len(rows) == 0 {
+		return securityv1.FeedState_FEED_STATE_NEVER_SYNCED, nil, nil
+	}
+	var last int64
+	for _, r := range rows {
+		last = max(last, r.Fetched)
+	}
+	return securityv1.FeedState_FEED_STATE_SYNCED, micros(last), nil
+}
+
 // GetPosture is a repository's safety level at a commit.
 func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureRequest) (*securityv1.GetPostureResponse, error) {
 	a, seq, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
@@ -359,6 +382,14 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
+	out.Feeds, out.FeedsSynced, err = x.feedState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if out.Feeds == securityv1.FeedState_FEED_STATE_NEVER_SYNCED && g == "A" {
+		// Nothing was compared against: "no finding" is not "safe".
+		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds never synced, so nothing was checked; run `ahto security sync`"
+	}
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
 	}
