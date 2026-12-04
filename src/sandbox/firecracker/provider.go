@@ -20,6 +20,9 @@ const (
 	MaxMemMiB      = 8192
 	MaxVCPU        = 8
 	MaxWorkMiB     = 16384
+
+	DefaultUIDBase      = 900000
+	DefaultMaxSandboxes = 64
 )
 
 // Config says where the provider finds its programs and images, and where it keeps its
@@ -82,10 +85,10 @@ func (c Config) withDefaults() (Config, error) {
 		c.ParentCgroup = "ahto-sandbox"
 	}
 	if c.UIDBase == 0 {
-		c.UIDBase = 900000
+		c.UIDBase = DefaultUIDBase
 	}
 	if c.MaxSandboxes == 0 {
-		c.MaxSandboxes = 64
+		c.MaxSandboxes = DefaultMaxSandboxes
 	}
 	if c.BootTimeout == 0 {
 		c.BootTimeout = 30 * time.Second
@@ -145,8 +148,8 @@ func resolve(spec sandbox.Spec) (size, error) {
 		return s, fmt.Errorf("firecracker: %d MiB of memory is outside 128 to %d", s.machine.MemMiB, MaxMemMiB)
 	case s.workMiB < 16 || s.workMiB > MaxWorkMiB:
 		return s, fmt.Errorf("firecracker: a %d MiB work disk is outside 16 to %d", s.workMiB, MaxWorkMiB)
-	case spec.Egress != nil && len(spec.Egress.Hosts) == 0:
-		return s, errors.New("firecracker: egress lists no host; pass a nil Egress for no network")
+	case spec.Egress != nil && len(spec.Egress.Hosts) == 0 && spec.Egress.Route == nil:
+		return s, errors.New("firecracker: egress lists no host and no route; pass a nil Egress for no network")
 	}
 	return s, nil
 }

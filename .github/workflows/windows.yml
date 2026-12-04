@@ -25,6 +25,7 @@ on:
       - scripts/assets.txt
       - src/upgrade/**
       - src/lake/**
+      - cli/serve_background*
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -89,6 +90,10 @@ jobs:
           grep -qE "[1-9]" query.out
       - name: smoke, the lake lock (LockFileEx)
         run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade
+      # serve --background on Windows (issue #707): the detach flags, the process check and
+      # the kill, through the one test that starts a detached child, checks it, stops it.
+      - name: smoke, serve --background (detach, process check, kill)
+        run: mise exec -- go test -tags duckdb_arrow -count=1 -run '^(TestServeBackground|TestServeLiveRecycledPID|TestRotateServeLog|TestWithoutBackground)$' -v ./cli
       # get.ps1 in Windows PowerShell 5.1, the one every Windows has.
       - name: smoke, get.ps1 installs the zip
         shell: powershell

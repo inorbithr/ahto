@@ -1,7 +1,10 @@
 package check
 
 import (
+	"bytes"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +57,16 @@ func TestShareMachineInCI(t *testing.T) {
 	r.ShareMachine(3)
 	if r.Procs != 0 {
 		t.Errorf("Procs = %d in CI, want 0", r.Procs)
+	}
+}
+
+// `ahto check jobs` prints DefaultJobs, which mise.toml's check task passes to mise as -j.
+func TestJobsCommand(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := Main(t.Context(), []string{"jobs"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if got, want := strings.TrimSpace(out.String()), strconv.Itoa(DefaultJobs()); got != want {
+		t.Errorf("jobs printed %q, want %q", got, want)
 	}
 }

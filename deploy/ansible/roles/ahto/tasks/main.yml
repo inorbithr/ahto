@@ -2,6 +2,25 @@
 # The steps of scripts/demo-server.sh, in its order. Keep a comment with the script's step on
 # each block so a change in one is easy to find in the other.
 
+- name: Add the Caddy vendor APT repository (the distro package is too old for the Caddyfile)
+  ansible.builtin.deb822_repository:
+    name: caddy
+    types: deb
+    uris: "{{ ahto_caddy_repo_url }}"
+    suites: any-version
+    components: main
+    signed_by: "{{ ahto_caddy_repo_key_url }}"
+    install_python_debian: true
+    state: present
+  register: ahto_caddy_repo_result
+  when: ahto_manage_packages | bool and ahto_manage_caddy | bool and ahto_caddy_repo | bool
+
+# The package task below caches the index for an hour, so a new repository needs its own update.
+- name: Read the new repository's index
+  ansible.builtin.apt:
+    update_cache: true
+  when: ahto_caddy_repo_result is changed  # noqa: no-handler
+
 - name: Install packages (apt-get install caddy ufw git time python3 jq)
   ansible.builtin.apt:
     name: "{{ ahto_packages }}"

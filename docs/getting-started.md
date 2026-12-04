@@ -137,6 +137,7 @@ ahto history README.md            # the commits that changed a file, newest firs
 ahto serve                        # then open http://127.0.0.1:8080
 ahto serve --no-ui                # the gateway alone
 ahto serve -b                     # the same server in the background; prints the address and the PID
+ahto serve --status               # PID, address and uptime of it
 ahto serve --stop                 # stop it
 mise run dev:all                  # for work on ui/app: the gateway, then the web app on http://127.0.0.1:8081
 ```
@@ -161,8 +162,10 @@ answers `/healthz`, prints the address and the PID, and returns. Its log and pid
 `$XDG_STATE_HOME/ahto` (else `~/.local/state/ahto`), as `serve-<port>.log` and `serve-<port>.pid`.
 A second `-b` on the same port, or on the same lake folder, is refused with the PID of the one
 running. `ahto serve --stop` (with the same `--listen`, if you set one) ends it and waits for it to
-exit. Both need a fixed port; `--listen host:0` is refused. If the server fails to start, `-b`
-prints the end of the log and exits non-zero.
+exit. `ahto serve --status` prints the PID, address and uptime of the one on that port, or says there
+is none and exits non-zero. All three need a fixed port; `--listen host:0` is refused. If the server fails to start, `-b`
+prints the end of the log and exits non-zero. A start moves a log over 10 MiB to
+`serve-<port>.log.1` (one old file is kept) and begins a new one.
 
 <!-- private:start -->
 ## Docker
@@ -182,6 +185,10 @@ musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's 
 linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
 `mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`
 is its health check.
+
+A second image, `deploy/docker/Dockerfile.query-service` (`mise run docker:build-query-service`),
+runs `ahto query-service` on the same lake: SQL over Arrow Flight SQL with a token. See
+[querying](querying.md#the-query-service).
 <!-- private:end -->
 
 ## Connect a coding agent

@@ -164,6 +164,24 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 `mise run proto` and `mise run proto:sdk`. The SDKs are in `sdk/`, one folder per language
 (see [sdk/README.md](../sdk/README.md)).
 
+## Live Firecracker tests
+
+Three tests boot real microVMs and are skipped unless `AHTO_FIRECRACKER_LIVE=1`:
+`TestLive` and `TestLiveHost` in `src/sandbox/firecracker`, and `TestDispatchLive` in
+`src/agent` (another package, so a `-run` on the first one skips it). They need a Linux host
+with KVM, root and the image from `mise run sandbox:image`
+([host requirements](agents.md#host-requirements)). Run all three with:
+
+```sh
+AHTO_SANDBOX_NPM=scripts/sandbox-npm mise run sandbox:image
+mise run sandbox:live            # or: scripts/sandbox-live.sh <image-dir>
+```
+
+`sudo -E go test` does not work where Go comes from mise: `sudo` resets `PATH`, and a root
+build would leave root-owned files in your build cache. The task builds both test binaries
+as you and runs only them under `sudo`, each from its package folder. Without KVM, or off
+Linux, it stops with one line that says so.
+
 ## The web app
 
 The web app is in `ui/app` (React, Vite, pnpm). The gateway does not serve it; in

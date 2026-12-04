@@ -678,3 +678,28 @@ impl PointShape of Shape<Point> {
 }
 `, map[string]bool{"hidden_mod": false, "in_hidden": false, "open_mod": true, "in_open": true, "private": false, "area": true})
 }
+
+// TestTypeScriptExportTypeStar: TypeScript 5.0 `export type * from` is valid, but
+// tree-sitter-typescript v0.23.2 (the latest release, 2026-12-04) has no rule for it
+// (upstream issue 348), so it must not count as a parse error.
+func TestTypeScriptExportTypeStar(t *testing.T) {
+	good := "export type * from \"./models.js\";\nexport type * as M from \"./models.js\";\nexport function after(): number { return 1; }\n"
+	for _, lang := range []string{"TypeScript", "TSX"} {
+		r := Parse(lang, []byte(good), Options{Nodes: true, Tables: true})
+		if r.Status != lake.ParseOK || r.Errors != 0 {
+			t.Errorf("%s: status %s, %d errors: %s", lang, r.Status, r.Errors, r.Error)
+		}
+		found := false
+		for _, s := range r.Symbols {
+			found = found || s.Name == "after"
+		}
+		if !found {
+			t.Errorf("%s: after() not extracted", lang)
+		}
+		// a real error next to the form is still reported, on its own line
+		bad := Parse(lang, []byte(good+"export function ( {\n"), Options{Nodes: true, Tables: true})
+		if bad.Status != lake.ParseSyntaxError || !strings.Contains(bad.Error, "line 4") {
+			t.Errorf("%s: broken line: status %s, %q", lang, bad.Status, bad.Error)
+		}
+	}
+}

@@ -276,3 +276,62 @@ func TestToolNames(t *testing.T) {
 		t.Errorf("merge %v", got)
 	}
 }
+
+// TestChatStreamShapes pins how the chat path reads the stream: CRLF lines, comments, a
+// data field without a space, a padded [DONE], a server that keeps the connection open
+// after the reply, usage taken from the stream, and a stream cut by the connection.
+func TestChatStreamShapes(t *testing.T) {
+	ctx := context.Background()
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		for _, s := range []string{
+			": keepalive\r\n\r\n",
+			"data:{\"choices\":[{\"delta\":{\"content\":\"he\"}}]}\r\n\r\n",
+			"event: x\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"llo\"}}]}\r\n\r\n",
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":4}}}\r\n\r\n",
+			"data: [DONE]  \r\n\r\n",
+		} {
+			_, _ = io.WriteString(w, s)
+			fl.Flush()
+		}
+		select { // the connection stays open
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	ch, err := newChat(Grok, chatCfg(srv.URL+"/v1"), nil, true, nil, "").Run(ctx, Task{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(ctx, ch)
+	if err != nil || r.Text != "hello" {
+		t.Fatalf("run %q %v", r.Text, err)
+	}
+	if r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+		t.Errorf("usage %+v", r.Usage)
+	}
+	if got := kinds(r.Events); got != "delta,delta,usage,text,done" {
+		t.Errorf("kinds %s", got)
+	}
+
+	// A chunk that is not JSON fails the run.
+	f := &fakeChat{answer: func(int, map[string]any) []string { return []string{`{"choices":[`} }}
+	base := f.start(t)
+	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "grok: reading the stream") {
+		t.Errorf("bad chunk: %v", err)
+	}
+
+	// An event past the size the reader takes fails the run.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"content":"` + strings.Repeat("x", 5<<20) + `"}}]}`}
+	}}
+	base = f.start(t)
+	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "reading the stream") {
+		t.Errorf("big event: %v", err)
+	}
+}

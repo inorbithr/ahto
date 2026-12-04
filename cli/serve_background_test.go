@@ -46,7 +46,7 @@ func TestServeHelper(t *testing.T) {
 // refuses a second start on the same port and on the same lake while naming the PID, and
 // serve --stop ends it and removes its pid file.
 func TestServeBackground(t *testing.T) {
-	if testing.Short() || strings.Contains(strings.ToLower(os.Getenv("OS")), "windows") {
+	if testing.Short() {
 		t.Skip("starts a child process")
 	}
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
@@ -124,12 +124,18 @@ func TestServeBackground(t *testing.T) {
 		}
 	}
 
+	if out, err := serve(addr, "--status"); err != nil || !strings.Contains(out, "PID "+itoa(rec.PID)) || !strings.Contains(out, addr) || !strings.Contains(out, "up ") {
+		t.Errorf("serve --status: %q %v", out, err)
+	}
 	if out, err := serve(addr, "--stop"); err != nil || !strings.Contains(out, itoa(rec.PID)) {
 		t.Fatalf("serve --stop: %q %v", out, err)
 	}
 	testwait.Eventually(t, "the server process is gone", func() bool { return !processAlive(rec.PID) })
 	if _, err := os.Stat(pidPath); err == nil {
 		t.Error("the pid file is still there")
+	}
+	if _, err := serve(addr, "--status"); err == nil || !strings.Contains(err.Error(), "no background server") {
+		t.Errorf("status with nothing running: %v", err)
 	}
 	if _, err := serve(addr, "--stop"); err == nil || !strings.Contains(err.Error(), "no background server") {
 		t.Errorf("stop with nothing running: %v", err)
@@ -171,5 +177,29 @@ func TestServeLiveRecycledPID(t *testing.T) {
 	}
 	if lakeKey(dir) != lakeKey(filepath.Join(dir, ".")) {
 		t.Fatal("lakeKey should treat equal paths as equal")
+	}
+}
+
+// A log over the limit moves to .1 (replacing an older one); a small one stays.
+func TestRotateServeLog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "serve-1.log")
+	write := func(path, s string) {
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(p, "small")
+	rotateServeLog(p, 10)
+	if _, err := os.Stat(p + ".1"); err == nil {
+		t.Fatal("a small log was rotated")
+	}
+	write(p+".1", "older")
+	write(p, "this is longer than ten")
+	rotateServeLog(p, 10)
+	if b, _ := os.ReadFile(p + ".1"); string(b) != "this is longer than ten" {
+		t.Errorf(".1 holds %q", b)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Error("the big log is still in place")
 	}
 }
