@@ -129,3 +129,30 @@ func BenchmarkOf(b *testing.B) {
 		_ = Of(paths[i%len(paths)], "", false)
 	}
 }
+
+func TestKeyFixture(t *testing.T) {
+	for p, want := range map[string]string{
+		"web/fixtures/cert.crt":                 AsideTests,
+		"src/crypto/x509/testdata/a.pem":        AsideTests,
+		"tests/server.key":                      AsideTests,
+		"src/crypto/x509/platform_root_key.pem": "", // only a test in its folder gives it away
+		"certs/server.pem":                      "",
+		"app/id_rsa":                            "",
+		"fixtures/id_ed25519":                   AsideTests,
+		"internal/fixtures/db.go":               "", // not a key file
+	} {
+		if got := KeyFixture(p); got != want {
+			t.Errorf("KeyFixture(%q) = %q; want %q", p, got, want)
+		}
+	}
+}
+
+// BenchmarkKeyFile is the cost the scan adds per file to find key files (BenchmarkOf is
+// what it already pays per file).
+func BenchmarkKeyFile(b *testing.B) {
+	paths := []string{"src/crypto/hpke/testdata/hpke-pq.json", "src/_gen/go.mod", "examples/chat/server.py", "cmd/real.go", "src/crypto/x509/platform_root_key.pem"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = KeyFile(paths[i%len(paths)])
+	}
+}
