@@ -250,7 +250,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor
-          AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^TestWriteGateProbe$' ./src/protocol
+          got="$("$RUNNER_TEMP/bin/ahto" --version)"
+          case "$got" in
+            "ahto version $TAG" | "ahto version ${TAG#v}") ;;
+            *) echo "installed '$got', want the release $TAG" >&2; exit 1 ;;
+          esac
+          AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^TestWriteGateProbe' ./src/protocol
 
   # Writes the winget manifest of the release (scripts/winget.sh, from the release's SHA256SUMS)
   # and keeps it as the workflow artifact winget-manifest. It has no secret and submits nothing:

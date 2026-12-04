@@ -136,10 +136,10 @@ tests prove that; `mise run write-gate:probe` proves it on the built binary. It 
 environment with no `AHTO_*` variable), then sends a write with no token over REST (no
 `Ahto-Write` header), `/ws` (no `auth` frame) and `/mqtt` (no header), and fails when any is
 accepted. It also reads on each, so a gateway that is down or refuses everything does not pass.
-It never reads the token the gateway mints, so it has none to send. It runs as the
+It never reads the token the gateway mints, so it has none to send. It passes only against the gateway it started (it waits for that process to log that it listens, so a gateway already on the port cannot stand in), and with `CI` set a missing `AHTO_PROBE_BIN` fails instead of skipping. It runs as the
 `write-gate:probe` check on every push to main and pull request, and as the `write gate probe`
 job of the release, on the archive that was just published. By hand, against any binary:
-`AHTO_PROBE_BIN=/path/to/ahto AHTO_PROBE_PORT=18322 go test -run TestWriteGateProbe ./src/protocol`.
+`AHTO_PROBE_BIN=/path/to/ahto go test -run TestWriteGateProbe ./src/protocol`.
 
 ### Release highlights
 

@@ -3,11 +3,11 @@ package protocol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,12 +41,10 @@ const (
 //
 //	AHTO_PROBE_BIN=dist/ahto go test -run TestWriteGateProbe ./src/protocol
 //
-// AHTO_PROBE_PORT picks the loopback port (default: one the system offers).
+// The port is one the system offers. With CI set, a missing AHTO_PROBE_BIN fails instead of
+// skipping.
 func TestWriteGateProbe(t *testing.T) {
-	bin := os.Getenv(probeBinEnv)
-	if bin == "" {
-		t.Skip(probeBinEnv + " is not set: no binary to probe")
-	}
+	bin := probeBin(t)
 	url := startProbeGateway(t, bin)
 
 	t.Run("rest", func(t *testing.T) {
@@ -110,22 +108,51 @@ func TestWriteGateProbe(t *testing.T) {
 	})
 }
 
-// startProbeGateway runs bin as `serve` on a loopback port and returns its URL once it
-// answers. The gateway gets a data dir and a home of its own and an environment of three
-// variables, so no token, config or port of the machine reaches it; the process ends with
-// the test.
+// probeFreeAddr returns a loopback address nothing listens on right now.
+func probeFreeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+// probeBin returns the binary to probe. Unset it skips, so a plain `go test ./...` needs
+// no binary; with CI set it fails, so a broken variable in a workflow cannot pass silently.
+func probeBin(t *testing.T) string {
+	t.Helper()
+	bin := os.Getenv(probeBinEnv)
+	if bin == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal(probeBinEnv + " is not set in CI: the probe would not run")
+		}
+		t.Skip(probeBinEnv + " is not set: no binary to probe")
+	}
+	return bin
+}
+
+// startProbeGateway runs bin as `serve` on a free loopback port and returns its URL once
+// the child itself says it listens there and answers a read.
 func startProbeGateway(t *testing.T, bin string) string {
 	t.Helper()
-	port := os.Getenv("AHTO_PROBE_PORT")
-	if port == "" {
-		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port = strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-		_ = l.Close()
+	url, err := launchProbeGateway(t, bin, probeFreeAddr(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	addr := "127.0.0.1:" + port
+	return url
+}
+
+// launchProbeGateway runs bin as `serve` on addr. The gateway gets a data dir and a home of
+// its own and an environment of three variables, so no token, config or port of the machine
+// reaches it; the process ends with the test. It returns only when the child has logged
+// "gateway is listening" on addr and is still running and the address answers a read: a
+// gateway that already holds the address answers too, but the child then fails to bind and
+// never logs it, so the probe cannot pass against another gateway.
+func launchProbeGateway(t *testing.T, bin, addr string) (string, error) {
+	t.Helper()
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), bin, "serve", "--listen", addr, "--otlp-listen", "off") //nolint:gosec // the binary under test
 	cmd.Dir = dir
@@ -134,7 +161,7 @@ func startProbeGateway(t *testing.T, bin string) string {
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
@@ -143,23 +170,63 @@ func startProbeGateway(t *testing.T, bin string) string {
 			t.Logf("gateway log:\n%s", out.String())
 		}
 	})
-	url := "http://" + addr
-	testwait.Eventually(t, "the gateway answers a read on "+addr, func() bool {
+	alive := func() bool {
 		select {
 		case <-exited:
-			t.Fatalf("the gateway exited:\n%s", out.String())
+			return false
 		default:
+			return true
+		}
+	}
+	listening := "gateway is listening address=" + addr
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(out.String(), listening) {
+		if !alive() {
+			return "", errors.New("the gateway exited before it listened on " + addr + ":\n" + out.String())
+		}
+		if time.Now().After(deadline) {
+			return "", errors.New("the gateway did not log that it listens on " + addr + ":\n" + out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	url := "http://" + addr
+	deadline = time.Now().Add(30 * time.Second)
+	for {
+		if !alive() {
+			return "", errors.New("the gateway exited:\n" + out.String())
 		}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/base/ping", nil)
 		if err != nil {
-			t.Fatal(err)
+			return "", err
 		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return false
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return url, nil
+			}
 		}
-		_ = res.Body.Close()
-		return res.StatusCode == http.StatusOK
-	})
-	return url
+		if time.Now().After(deadline) {
+			return "", errors.New("the gateway does not answer a read on " + addr + ":\n" + out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestWriteGateProbeSquatter proves the probe cannot pass against another gateway: with a
+// server answering reads on the address, the child cannot bind, and the probe must fail.
+func TestWriteGateProbeSquatter(t *testing.T) {
+	bin := probeBin(t)
+	addr := probeFreeAddr(t)
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"message":""}`))
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	if _, err := launchProbeGateway(t, bin, addr); err == nil {
+		t.Fatal("the probe passed against a gateway it did not start")
+	}
 }

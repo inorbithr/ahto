@@ -280,11 +280,11 @@ run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-te
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is
 # accepted over REST, /ws or /mqtt, or when a read is not answered. Run by the write-gate:probe entry of
-# ci/checks.json, and by release.yml on the published binary. AHTO_PROBE_PORT picks the port.
+# ci/checks.json, and by release.yml on the published binary.
 [tasks."write-gate:probe"]
 description = "Probe the built gateway: a write without the write token is refused on REST, /ws and /mqtt, a read still works"
 depends = ["build"]
-run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestWriteGateProbe$' ./src/protocol"
+run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestWriteGateProbe' ./src/protocol"
 
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
