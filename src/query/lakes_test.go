@@ -8,6 +8,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // twoLakes crawls repository a into the first lake, b into the second, and shared into
@@ -46,10 +47,7 @@ func twoLakes(t *testing.T) (ls []*lake.Lake, a, b, shared string) {
 func crawlInto(t *testing.T, s lake.Settings, dir string, srcs ...string) {
 	t.Helper()
 	s.Dir, s.Locations = dir, nil
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	in, err := crawl.ResolveInputs(s, srcs)
 	if err != nil {
@@ -151,10 +149,7 @@ func TestOpenLakesRemovedInOneLake(t *testing.T) {
 	remove := func(i int) {
 		t.Helper()
 		s := ls[i].Settings()
-		l, err := lake.Open(t.Context(), s, lake.Write)
-		if err != nil {
-			t.Fatal(err)
-		}
+		l := laketest.OpenWrite(t, s)
 		defer func() { _ = l.Close() }()
 		if _, err := crawl.Remove(t.Context(), l, shared); err != nil {
 			t.Fatal(err)
