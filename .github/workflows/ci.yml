@@ -9,8 +9,8 @@
 #
 # Three jobs make the required context `check` (ruleset 28261707):
 #   plan        ubuntu-latest, no image. On a pull request it runs `ahto check plan`; when every
-#               check that would run is one of docs:public, merge-markers, ui and secrets (a
-#               README or docs edit), it runs them right here with node, pnpm and gitleaks from
+#               check that would run is marked "no_image" in ci/checks.json (docs:public, merge-markers,
+#               ui and secrets: a README or docs edit), it runs them right here with node, pnpm and gitleaks from
 #               mise, so the 9.4 GB image is never pulled (#691).
 #   check-full  the image job below, for a push to main and every other pull request.
 #   check       the aggregate: red when plan or check-full failed. A skipped job passes, so the
