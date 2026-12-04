@@ -59,3 +59,25 @@ Whether a repository on the demo's lake hits this path was not checked.
   gone and `commits_of(good, 'head')` answers its 2 commits. It fails on the old
   `heads.go` and passes on the new one.
 - ADR 0060 has a consequence describing this.
+
+## Follow-up: one loop for the warm-ups (#822, 2026-12-05)
+
+Asked: fold the warm-up loops (WarmHeads, the chain warm-up, WarmAuthors, WarmRust) into one
+helper after #817 and #827 made "a failing repository does not stop the others" the rule.
+
+Found (grep of `func Warm` in `src/`, 2026-12-05): no existing per-repository loop helper.
+Three loops had the same shape: `WarmHeads` (over repository ids), `WarmRust` (over
+repositories) and the chain warm-up in `source.warmHeads`. `WarmAuthors` is one repository's
+read; its loop in `source.indexHeads` runs the repositories in parallel on purpose (the
+warm-up wait measured 190 ms more when it ran serially, 2026-12-03), so it is not the same
+loop and was left alone.
+
+Decided: `query.WarmEach(ctx, items, fn)` in `src/query/warm.go`. It runs fn serially, keeps
+each error, goes on, stops at once on cancel and returns the context's error (an error from
+fn during a cancel is dropped), else the errors joined. Each caller keeps its own skips,
+error wrapping and log lines inside fn. `WarmHeads` still returns before clearing `headPrev`
+on cancel, as before.
+
+Built: `warm.go`, `warm_test.go` (`TestWarmEach`: a failing item does not stop the others;
+a cancel stops the loop and hides the item's error); the three callers use it. The tests of
+#817 and #827 pass unchanged.

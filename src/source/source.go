@@ -447,13 +447,13 @@ func (s *Server) warmHeads(st *state) {
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
-	for _, r := range repos {
-		if ctx.Err() != nil {
-			return
-		}
+	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
 		if err := r.WarmChain(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}
+		return nil
+	}) != nil {
+		return // ctx ended
 	}
 	// The head files are built once the rest of the warm-up is done, off the path the
 	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
