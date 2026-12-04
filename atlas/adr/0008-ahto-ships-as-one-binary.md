@@ -663,3 +663,20 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   so the Docker section sits in a private block (the public site does not show it).
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
+
+## Follow-up: actionlint runs in CI (#792, 2026-12-04)
+
+- **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
+  `replace()` to `release.yml`, GitHub Actions has no such function, and every check stayed green;
+  actionlint run by hand caught it. A grep of `.github/`, `mise.toml` and `scripts/` found no
+  actionlint step (and no earlier pin).
+- **Decided.** A pinned actionlint run over `.github/workflows/*.yml` as the mise task `actionlint`
+  (`scripts/actionlint.sh`), listed in `ci/checks.json` like `deploy:ansible`: the tool is pinned per
+  task (actionlint 1.7.12, latest release, 2026-03-30) and the entry sets `MISE_DISABLE_TOOLS=`. It
+  needs no `.github/` change, because CI runs every entry of `ci/checks.json`. Only the `$/`
+  reusable call of `windows.yml` (the finding in the note of 2026-12-03, #641) is suppressed, by a
+  message pattern that names that path; the comment in the script says why. Any other finding
+  fails. shellcheck and pyflakes are off so the verdict does not depend on the machine.
+- **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
+  step of `release.yml`: `undefined function "replace"`, exit 1.
+- **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
