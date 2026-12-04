@@ -1,0 +1,55 @@
+---
+- name: Create the ahto user (useradd --system --home-dir /var/lib/ahto)
+  ansible.builtin.user:
+    name: ahto
+    system: true
+    home: /var/lib/ahto
+    create_home: true
+    shell: /usr/sbin/nologin
+
+- name: Create the lake, config and speed directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - { path: /var/lib/ahto/lake, owner: ahto, group: ahto }
+    - { path: /etc/ahto }
+    - { path: /var/lib/ahto-speed, owner: ahto, group: ahto }
+    - { path: /srv/ahto-site/speed, owner: ahto, group: ahto }
+
+# ahto-bundle.service reads the lake as ahto-publish through the ahto group, read-only. The
+# signing key and bucket credentials (/etc/ahto/publish.env) are the owner's, never written here.
+- name: Create the ahto-publish user
+  ansible.builtin.user:
+    name: ahto-publish
+    system: true
+    home: /var/lib/ahto-publish
+    create_home: true
+    shell: /usr/sbin/nologin
+    groups: ahto
+    append: true
+
+- name: Keep the ahto-publish home private
+  ansible.builtin.file:
+    path: /var/lib/ahto-publish
+    state: directory
+    owner: ahto-publish
+    group: ahto-publish
+    mode: "0700"
+
+- name: Let the ahto group traverse /var/lib/ahto (chmod g+rx)
+  ansible.builtin.file:
+    path: /var/lib/ahto
+    state: directory
+    mode: g+rx
+
+# Lake files written before UMask=0027 may be owner-only: open the lake, and only the lake, to the group.
+- name: Open the lake to the group (chmod -R g+rX)
+  ansible.builtin.file:
+    path: /var/lib/ahto/lake
+    state: directory
+    mode: g+rX
+    recurse: true

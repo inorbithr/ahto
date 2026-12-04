@@ -685,3 +685,48 @@ On macOS (no KVM, no root): the CLI package builds and its tests pass; `GOOS=lin
 of the touched packages and `shellcheck`-style `bash -n` of the script are clean. The Linux
 unit test for the refusal (`TestCheckHostBinary`) runs in CI. Not proven live: the task
 itself and the host's refusal on a Linux host with KVM.
+
+## A preflight before the first run (2026-12-04, issue 728)
+
+### Asked
+
+`ahto doctor` checked Git, the lake and DuckDB and nothing the sandbox needs. On a host
+without usable KVM everything looked fine until the first dispatched run failed at boot,
+with a Firecracker log line that did not name the cause. `ahto sandbox host` started
+without checking KVM either. A search of the source for `/dev/kvm` found nothing.
+
+### Found
+
+The provider already enforces the file rules (`trustedPath`), the `nodev` rule
+(`devicesAllowed`), the uid range (`idsFree`) and the minimum version (`checkVersion`), but
+only when it starts or when the first microVM boots. No code checked KVM, the CPU flag or
+cgroup v2 before the jailer ran.
+
+### Decided and built
+
+One function, `firecracker.Preflight(Config)`, returns findings (`preflight.go`, with the
+Linux-only file, nodev and uid checks in `preflight_linux.go`). It reuses `trustedPath`,
+`devicesAllowed`, `idsFree`, `checkVersion` and the new `DefaultUIDBase` and
+`DefaultMaxSandboxes` constants, so no rule is written twice.
+
+- `sandbox kvm`: `/dev/kvm` exists, is a character device, opens read-write. The message
+  for a missing device names `kvm_intel` or `kvm_amd`, nested virtualization and the
+  container case. A non-root user who cannot open it is told root can (the host runs as root).
+- `sandbox cpu`: `vmx` or `svm` in `/proc/cpuinfo` on amd64.
+- `sandbox cgroup`: cgroup v2 with the `cpu`, `memory` and `pids` controllers.
+- With paths set: root-owned jailer, firecracker, kernel and rootfs; both binaries at
+  `MinVersion` or newer and from one release (run only after the trust check passes);
+  a base directory not on `nodev`; a free uid range.
+
+`ahto doctor` runs it inside the same `check` list (no second framework). A failed check is
+a warning on a peer that sets nothing under `agents.dispatch`, and an error on one that
+does, so a laptop never fails doctor. Off Linux the one line says "not available on
+<os>". `StartHost` runs it before it does anything else and refuses to start with the
+failed lines.
+
+### Proof
+
+On macOS (no KVM): the unit tests for each check, built on files the test makes, and
+`TestDoctor` pass; `Preflight` reports "not available on darwin" and no problem.
+`GOOS=linux go vet` of the package and its tests is clean. Not proven live: a run on a Linux
+host with and without KVM (the live Firecracker tests need one).

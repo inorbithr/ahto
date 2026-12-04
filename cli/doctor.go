@@ -10,10 +10,12 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/objstore"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 )
 
 // check is one line of `ahto doctor`.
@@ -29,12 +31,12 @@ type check struct {
 func DoctorCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "doctor",
-		Usage:    "check Git, the lake and the linked DuckDB",
+		Usage:    "check Git, the lake, the linked DuckDB and the Firecracker sandbox",
 		Category: "Look after ahto",
 		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			checks := doctor(ctx, cfg.Lake)
+			checks := doctor(ctx, cfg.Lake, cfg.Agents.Dispatch)
 			t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
 			failed := 0
 			for _, c := range checks {
@@ -55,12 +57,34 @@ func DoctorCommand() *ucli.Command {
 }
 
 // doctor runs every check.
-func doctor(ctx context.Context, s lake.Settings) []check {
+func doctor(ctx context.Context, s lake.Settings, d agent.Dispatch) []check {
 	checks := []check{checkGit(ctx, s.Git), checkLake(s.Dir), checkDuckDB(ctx)}
+	checks = append(checks, checkSandbox(d)...)
 	if c, ok := checkBucket(ctx, os.Getenv); ok {
 		checks = append(checks, c)
 	}
 	return checks
+}
+
+// checkSandbox runs the Firecracker preflight (firecracker.Preflight, which `ahto sandbox
+// host` runs too). A peer that does not use the sandbox, with nothing under
+// agents.dispatch set, gets a warning for a failed check instead of an error, so doctor
+// does not fail on a laptop; off Linux the one line says the sandbox is not available.
+func checkSandbox(d agent.Dispatch) []check {
+	fc := d.Firecracker
+	configured := d.Accept || fc.HostSocket != "" || fc.Jailer != "" || fc.Firecracker != "" || fc.Kernel != "" || fc.Rootfs != ""
+	var out []check
+	for _, f := range firecracker.Preflight(fc) {
+		c := check{Name: f.Name, Level: git.CheckOK, Message: f.Message}
+		if f.Problem {
+			c.Level = git.CheckWarn
+			if configured {
+				c.Level = git.CheckError
+			}
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // checkBucket reads the publish bucket's lifecycle through the Cloudflare API and warns when no

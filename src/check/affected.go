@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/inorbithr/ahto/src/filerole"
 )
 
 // TopLevel is the root of the repository the working directory is in.
@@ -176,11 +178,10 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		}
 	}
 	for _, p := range changed {
-		base := path.Base(p)
-		switch {
-		case strings.HasSuffix(base, "_test.go"):
+		switch filerole.TestRunner(p) {
+		case filerole.RunnerGo:
 			addPkg(path.Dir(p), "")
-		case strings.HasSuffix(base, ".py") && (strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")):
+		case filerole.RunnerPython:
 			addPy(p, "")
 		}
 	}

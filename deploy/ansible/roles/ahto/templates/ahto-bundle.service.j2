@@ -1,0 +1,25 @@
+[Unit]
+Description=ahto language bundles to S3-compatible storage
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/publish.env
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+User=ahto-publish
+Group=ahto-publish
+SupplementaryGroups=ahto
+EnvironmentFile=/etc/ahto/publish.env
+Environment=AHTO_ENV=production
+ExecStart=/opt/ahto/src/scripts/bundle-publish.sh
+TimeoutStartSec=12h
+MemoryMax={{ ahto_bundle_memory_max }}
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/ahto
+ReadWritePaths=/var/lib/ahto-publish
