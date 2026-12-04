@@ -188,3 +188,37 @@ func TestSetupWithoutAgents(t *testing.T) {
 		t.Errorf("wrote into home with no agent: %v", entries)
 	}
 }
+
+// A config that holds a token is written at 0600, and a write that cannot finish leaves
+// the old file whole.
+func TestWritePrivateKeepsOldFileOnFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only folder does not stop root")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "settings.json")
+	if err := writePrivate(path, []byte("old\n")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v (err %v), want 0600", fi.Mode().Perm(), err)
+	}
+	if err := writePrivate(path, []byte("new\n")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new\n" {
+		t.Fatalf("replace gave %q, want the new content", b)
+	}
+	// A folder that takes no new file: the temp file cannot be made, so nothing is
+	// written and the old content stays.
+	if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0o700) })
+	if err := writePrivate(path, []byte("lost\n")); err == nil {
+		t.Fatal("write into a folder that takes no new file succeeded")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new\n" {
+		t.Errorf("after the failed write the file holds %q, want it whole", b)
+	}
+}
