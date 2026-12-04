@@ -283,7 +283,7 @@ func TestDebugIngestSettings(t *testing.T) {
 		Ingest: debug.Ingest{Listen: addr, TokenFile: tokFile}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil)
+	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,5 +404,39 @@ func TestAwaitWarm(t *testing.T) {
 	cancel()
 	if awaitWarm(stopped, open, time.Minute) {
 		t.Fatal("stopped while waiting: should not listen")
+	}
+}
+
+// With sign-in on, allow_remote does not close the debugger: the store opens and reads are
+// left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
+func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		public, signIn bool
+		denied         bool
+	}{
+		{"remote without sign-in", false, false, true},
+		{"remote with sign-in", false, true, false},
+		{"public with sign-in", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Settings{Public: tc.public}
+			cfg.Protocol.AllowRemote = true
+			cfg.Debug = debug.Settings{Path: filepath.Join(t.TempDir(), "d.duckdb"), RetentionDays: 7}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, tc.signIn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			srv.AllowRemote(true)
+			srv.SetPublic(tc.public)
+			srv.RequireSignIn(tc.signIn)
+			_, err = srv.FindTraces(ctx, &debugv1.FindTracesRequest{})
+			if got := status.Code(err) == codes.PermissionDenied; got != tc.denied {
+				t.Errorf("FindTraces: %v, denied want %v", err, tc.denied)
+			}
+		})
 	}
 }
