@@ -122,7 +122,7 @@ func crashF() {
 	var m map[string]int
 	_, _, l, _ := runtime.Caller(0)
 	crashLine = l + 2
-	m["x"] = 1
+	m["x"] = 1 //nolint:staticcheck // SA5000: the nil map write is the panic under test
 }
 
 // recoveredStack runs f; a deferred recover takes the stack, as an HTTP middleware does.
