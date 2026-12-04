@@ -894,7 +894,7 @@ Decided: a key or certificate file (`.pem`, `.key`, `.crt`, `.cer`, `.der`, `.p1
 `id_rsa`-like names; `filerole.KeyFile`) is a test fixture, set aside as `tests`, when (a) its path
 is a test path the role knows (`filerole.KeyFixture`: `testdata/`, `fixtures/`, `spec/`, a test
 folder; only for key files, so `internal/fixtures/db.go` is still graded) or (b) a test file in the
-same folder (`filerole.TestFile`, the role's own test rule) names it and no other file in that folder
+same folder (`filerole.TestRole`, the role's own test rule) names it and no other file in that folder
 does: its base name appears in the test's text as a whole name (`my-key.pem` does not name
 `key.pem`). (b) is `fixtureKeys` in `src/query/codescan.go`, a pass between the file listing and the
 scan: only the files of a folder that holds an unresolved key file are read (each once, through the

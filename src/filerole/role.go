@@ -142,17 +142,17 @@ func KeyFile(p string) bool {
 	return i >= 0 && len(base)-i <= 4 && keyExt[strings.ToLower(base[i:])]
 }
 
-// TestFile says whether p is a test file or sits in a test folder (the role Test).
-func TestFile(p string) bool { return enry.IsTest(p) || testPath.MatchString(p) }
+// TestRole says whether p is a test file or sits in a test folder (the role Test).
+func TestRole(p string) bool { return enry.IsTest(p) || testPath.MatchString(p) }
 
 // KeyFixture says whether the key or certificate at p is a test fixture by its path alone:
 // it sits under testdata/, fixtures/ or another test path the role knows. A key the path does
 // not give away may still be one a test in the same folder reads: the scan checks that (see
-// query.ScanCode). It returns AsideTests or "". It asks TestFile, wider than the test rules
+// query.ScanCode). It returns AsideTests or "". It asks TestRole, wider than the test rules
 // of NonProduct, on purpose: a key file has no code to be shipped, so any test path makes it
 // a fixture, where a source file on the same path would stay graded.
 func KeyFixture(p string) string {
-	if KeyFile(p) && TestFile(p) {
+	if KeyFile(p) && TestRole(p) {
 		return AsideTests
 	}
 	return ""
