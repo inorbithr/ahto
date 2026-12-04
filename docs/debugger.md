@@ -113,8 +113,11 @@ path or host. The design is
 | `debug.ingest.token_file`, `debug.ingest.token_env` | none | exactly one: a file holding the shared token, or the name of an environment variable that holds it. The token never goes in the config |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
-The listener is on loopback only and is never started in public mode or with
-`protocol.allow_remote`.
+The `--otlp-listen` receiver is on loopback only and is never started in public mode or with
+`protocol.allow_remote`. The [remote intake](#sending-telemetry-from-another-host-or-pod) is the
+other listener: it is off by default, always needs a token of at least 16 bytes, takes writes
+only, and does start with `protocol.allow_remote` (the debug service stays closed there). It is
+never started in public mode.
 
 ## Not built yet
 

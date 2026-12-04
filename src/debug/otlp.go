@@ -62,7 +62,21 @@ func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("--otlp-listen: %w", err)
 	}
-	srv := &http.Server{Handler: st.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
+	return serve(ctx, ln, st.Handler()), nil
+}
+
+// serve runs handler on ln until ctx ends, then shuts it down. It is the one place the
+// receiver and the remote intake set their server limits (timeouts and header size), so
+// a slow or oversized client holds neither listener. It answers the address.
+func serve(ctx context.Context, ln net.Listener, h http.Handler) string {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
 	go func() { _ = srv.Serve(ln) }()
 	go func() {
 		<-ctx.Done()
@@ -70,7 +84,7 @@ func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	return ln.Addr().String(), nil
+	return ln.Addr().String()
 }
 
 // read checks a request and answers its body, uncompressed, and whether it is JSON.

@@ -482,6 +482,13 @@ func logLost(lost []runs.Run, err error) {
 // OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
 // protocol.allow_remote) and prunes the store to its retention every hour.
 func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
+	// A token that is missing or too short stops the start, not the first debug call that
+	// opens the store.
+	if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" && !cfg.Public {
+		if _, err := in.Token(); err != nil {
+			return nil, nil, err
+		}
+	}
 	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
 		// Closed: with public mode or allow_remote every call is refused, so the store is
 		// not even opened, and a receiver asked for by name is an error.

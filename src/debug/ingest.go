@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
 
 // Ingest is the remote write-only intake (atlas/rfc/0021, 2026-12-04). It is the same
@@ -19,8 +18,8 @@ import (
 // reading stays behind the debug service, which a gateway open to remote clients keeps
 // closed. It is off unless debug.ingest.listen is set.
 type Ingest struct {
-	// Listen is the host:port the intake binds, for example 0.0.0.0:4318. A non-loopback
-	// address needs a token. Empty turns the intake off.
+	// Listen is the host:port the intake binds, for example 0.0.0.0:4318. The intake always
+	// needs a token, on any address. Empty turns the intake off.
 	Listen string `yaml:"listen"`
 	// TokenFile is a file holding the shared token. The token is never written in the
 	// config, so it cannot reach a log, a settings page or a chart's ConfigMap.
@@ -49,7 +48,11 @@ func (i Ingest) validate() error {
 	return nil
 }
 
-// Token reads the shared token. It errors when the file or variable is missing or empty.
+// minToken is the shortest shared token taken, in bytes.
+const minToken = 16
+
+// Token reads the shared token. It errors when the file or variable is missing, empty or
+// shorter than minToken bytes; the error names the file or variable, never the value.
 func (i Ingest) Token() (string, error) {
 	var tok string
 	switch {
@@ -62,8 +65,12 @@ func (i Ingest) Token() (string, error) {
 	case i.TokenEnv != "":
 		tok = strings.TrimSpace(os.Getenv(i.TokenEnv))
 	}
-	if tok == "" {
-		return "", errors.New("the debug ingest token is empty: set the file or the environment variable debug.ingest names")
+	if len(tok) < minToken {
+		src := "the file " + i.TokenFile
+		if i.TokenEnv != "" {
+			src = "the environment variable " + i.TokenEnv
+		}
+		return "", fmt.Errorf("the debug ingest token in %s is empty or shorter than %d bytes", src, minToken)
 	}
 	return tok, nil
 }
@@ -91,7 +98,7 @@ func (st *Store) IngestHandler(token string) http.Handler {
 }
 
 // ListenIngest opens the remote intake on in.Listen until ctx ends and answers the address.
-// A non-loopback address is taken because the token guards it.
+// Any address is taken because the token guards it.
 func (st *Store) ListenIngest(ctx context.Context, in Ingest) (string, error) {
 	if err := in.validate(); err != nil {
 		return "", err
@@ -104,13 +111,5 @@ func (st *Store) ListenIngest(ctx context.Context, in Ingest) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("debug.ingest.listen: %w", err)
 	}
-	srv := &http.Server{Handler: st.IngestHandler(tok), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
-	go func() { _ = srv.Serve(ln) }()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
-	return ln.Addr().String(), nil
+	return serve(ctx, ln, st.IngestHandler(tok)), nil
 }

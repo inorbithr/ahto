@@ -218,7 +218,7 @@ would mean a second authentication path on that port. No second receiver was fou
   the loopback Host check is replaced by the token on this listener only.
 - The shared token comes from `debug.ingest.token_file` or from the environment variable
   named in `debug.ingest.token_env`, exactly one of them; the token is never in config text,
-  settings or logs. A listen address without a token is a config error.
+  settings or logs. A listen address without a token is a config error, on any address, loopback or not; the token must be at least 16 bytes.
 - Under `allow_remote` the debug service stays closed and `debug.*` stays denied, so no other
   rpc opens and nothing is readable remotely; the store is opened only to take writes.
 - The image sets nothing; the chart adds the port, a Service and the env from a Secret only
@@ -232,3 +232,13 @@ would mean a second authentication path on that port. No second receiver was fou
 case, the chart values, schema, Deployment env, `service-ingest.yaml` and
 `ci/debug-ingest-values.yaml`, Dockerfile comment, `docs/debugger.md`. Tests:
 `TestRemoteIngest` and `TestIngestSettings` in `src/debug/ingest_test.go`.
+
+**Review changes (2026-12-04, PR #781 hold).** The loopback receiver and the intake now share
+one `serve` helper in `src/debug/otlp.go` (listen, shutdown, and the server limits:
+ReadHeaderTimeout, ReadTimeout, WriteTimeout, IdleTimeout, MaxHeaderBytes). `Token()` refuses a
+token under 16 bytes, naming the file or variable, never the value. A missing or short token now
+stops `ahto serve` at start on a loopback gateway too, not at the lazy store open. Tests added:
+oversized and gzip bodies, GET and PUT refused, short token, public mode refusing the intake,
+and `debug.*` staying denied under `allow_remote` with the intake on (`TestIngestRefuses`,
+`TestIngestSettings`, `TestDebugIngestSettings`). Metrics for 401s on the intake do not exist
+yet; a follow-up issue files them.
