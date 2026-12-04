@@ -357,7 +357,7 @@ func strLen(v []byte) int64 {
 
 // appendCut appends s to dst without going past limit bytes; a cut steps back to the
 // start of the rune it would split.
-func appendCut(dst, s []byte, limit int) []byte {
+func appendCut[T string | []byte](dst []byte, s T, limit int) []byte {
 	room := limit - len(dst)
 	if room <= 0 {
 		return dst
