@@ -197,7 +197,6 @@ Not done in step one: the per-query worker process with operating-system caps
 (`source/isolate.go`) is not applied to the service; the engine runs in the service process
 with its own limits, the row cap, the timeout and the slot count.
 
-<<<<<<< HEAD
 ## Browsing the lake: the metadata calls (2026-12-04, #775)
 
 Question: a generic Flight SQL tool (a JDBC or ADBC client, a BI tool) lists catalogs,
@@ -231,8 +230,7 @@ follow-up.
 Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
 a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
 and `include_schema` for every table.
-||||||| eaff8a61
-=======
+
 ## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
 
 Asked: the gate review of #770 left four non-blocking items.
@@ -287,7 +285,6 @@ binary is a fraction of the full one and starts in about 10 ms against about 150
 full binary (sizes and the run are in the PR). Numbers of the default build against main
 (`mise run bench:mcp`) are in the PR: the default build changed only in the build tag of
 the entrypoint and in where the row limits live.
->>>>>>> origin/main
 
 ## Measured on nevio-server and in a cluster (2026-12-04, #773 and #774)
 
