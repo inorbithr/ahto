@@ -163,6 +163,8 @@ One record per thing that crossed the tap. Fields cover the design canvas's colu
 | `cache_read_tokens`, `cache_write_tokens` | int64 | The provider's cache usage where it reports it. |
 | `latency_ms`, `ttft_ms` | int64 | Request to last byte, and request to first content byte. |
 | `bytes` | int64 | Bytes on the wire for this packet. |
+| `tools_offered` | repeated (`name`, `mcp_server`, `bytes`) | On a `model_response`: the tools its request offered, each with the raw size of its definition. Shared, unchanged, by every turn that offered the same set (below). |
+| `tool_bytes`, `system_bytes`, `message_bytes` | int64 | On a `model_response`: raw bytes of its request's tool definitions, system prompt and instructions, and conversation. |
 | `status` | string | HTTP status, or `ok` and `error` for a tool or hook. |
 | `error` | string | The error, masked. |
 | `headers` | repeated `Attribute` | The request's and response's headers, names and values, with secret values masked (below). Always on; they carry no prompt content. |
@@ -170,6 +172,14 @@ One record per thing that crossed the tap. Fields cover the design canvas's colu
 | `trace_id`, `span_id` | string | Links into the Debugger's trace model. |
 | `body` | string | Only when bodies are on: masked (keys and values, below), then cut to 4 KiB. |
 | `body_cut` | bool | True when the body was cut. |
+
+The request's fields ride on the reply's packet, so one packet says what a turn cost and what
+it spent its context on. Agents resend the same tool list every turn, so the tap interns it: a
+set is keyed by a seeded hash of each tool's name, server and size, checked for equality on a
+hit, and shared by pointer; the table holds at most 256 sets and is cleared when full. The
+request is read by one reader per tap while the model thinks, so the reply never waits for the
+parse; when that reader's queue is full or it has stopped, the request is read when the reply
+ends.
 
 A turn's header (`AgentTurn`) adds the turn's provider, total latency, TTFT, tokens,
 cache reads, the tool-definition size, and the turn's packets. A turn's detail is returned as
@@ -279,6 +289,20 @@ The tap sits between an agent and its model, so it is measured, not assumed:
   time to first token on loopback (p99 under 1 ms added), and a decode rate well above any
   model's output rate.
 - Fuzz tests for the three decoders, since they read untrusted bytes.
+
+Measured 2026-12-04 (`BenchmarkTap` against `BenchmarkPassthrough`, the same streamed
+exchange to the same loopback upstream through the tap and through its bare route, 40,000
+exchanges, one core):
+
+| | Through the tap | Bare route |
+|---|---|---|
+| allocs per exchange | 117 | 117 |
+| request p99 | 338 µs | 327 µs |
+| last reply byte to return, p99 | 52 µs | 51 µs |
+
+The tap's only allocations are the ring's first fill (one set of buffers per slot). With the
+reader stopped, so every request is parsed after its reply, the last-byte-to-return p99 is
+about 84 µs: reading off the agent's path saves about 30 µs per turn.
 
 ## Not in scope
 
