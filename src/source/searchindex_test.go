@@ -21,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
@@ -257,7 +258,7 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 		return "", ""
 	}
 	before, _ := stamp()
-	l := openWrite(t, f.s)
+	l := laketest.OpenWrite(t, f.s)
 	if _, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 )
 
@@ -71,7 +72,7 @@ func TestGetSyntax(t *testing.T) {
 	}
 
 	// After ahto parse the server reads the stored nodes.
-	l := openWrite(t, f.s)
+	l := laketest.OpenWrite(t, f.s)
 	st, err := parse.Run(t.Context(), l, parse.RunOptions{})
 	_ = l.Close()
 	if err != nil || st.Parsed != 2 {
