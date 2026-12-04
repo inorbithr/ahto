@@ -239,6 +239,7 @@ func TestStreamCases(t *testing.T) {
 			turnView{Content: true, Text: 2, Events: 1}},
 		{"ignored fields", FormatChat, "event: ping\nid: 3\nretry: 5\ndataX: 1\n: note\n\ndata\n\ndata:[DONE]\n\n",
 			turnView{Events: 2, Dropped: 1, Done: true}},
+		{"padded done", FormatChat, "data: [DONE] \n\n", turnView{Events: 1, Done: true}},
 		{"no blank line", FormatChat, `data: {"choices":[{"index":0,"delta":{"content":"abc"}}]}`,
 			turnView{Content: true, Text: 3, Events: 1}},
 		{"too many tools", FormatChat, many.String(),
