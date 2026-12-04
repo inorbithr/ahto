@@ -66,6 +66,24 @@ type Body struct {
 	CPU           CPU    `json:"cpu"`
 	Memory        Memory `json:"memory"`
 	Disk          Disk   `json:"disk"`
+	// Ingest is the remote debug intake's counters; absent when it has taken no request.
+	Ingest *Ingest `json:"ingest,omitempty"`
+}
+
+// Ingest counts what the remote debug intake did, by route (issue #785). Unauthorized1m is
+// the 401s of the current minute; Alerting says it passed AlertPerMinute.
+type Ingest struct {
+	Routes         map[string]IngestRoute `json:"routes"`
+	Unauthorized1m int                    `json:"unauthorized_last_minute"`
+	AlertPerMinute int                    `json:"alert_per_minute"`
+	Alerting       bool                   `json:"alerting"`
+}
+
+// IngestRoute is the count of one intake route since the gateway started.
+type IngestRoute struct {
+	Accepted     uint64 `json:"accepted"`
+	Unauthorized uint64 `json:"unauthorized"`
+	Failed       uint64 `json:"failed"`
 }
 
 // Build is the binary that runs.
@@ -116,6 +134,8 @@ type Collector struct {
 	// Signer is the node key (ed25519). Fingerprint is the network's public value.
 	Signer      crypto.Signer
 	Fingerprint func() (string, error)
+	// Ingest, when set, reads the remote debug intake's counters into the body.
+	Ingest func() *Ingest
 	// Limit is the walk limit per store, WalkLimit when zero. Now and Wait are the clock
 	// and the wait; tests set them.
 	Limit time.Duration
@@ -200,6 +220,9 @@ func (c *Collector) measure(ctx context.Context, window int) (*Document, error) 
 	b.CPU.Load1m = load1m()
 	b.Memory = memory()
 	b.Disk = c.disk(ctx)
+	if c.Ingest != nil {
+		b.Ingest = c.Ingest()
+	}
 	return c.sign(&b)
 }
 

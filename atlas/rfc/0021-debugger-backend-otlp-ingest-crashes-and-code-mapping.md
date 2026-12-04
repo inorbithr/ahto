@@ -262,6 +262,18 @@ package's `post` helper. docs/debugger.md: `AHTO_PROBE_PACKAGES` is a comma list
 import-path prefixes (empty means the whole main module); the 5 s batch delay is the
 OpenTelemetry SDK default.
 
+**Intake counters and the 401 alert (2026-12-04, issue #785).** Found: no metrics registry
+exists (checked `src/` and `cli/` for Prometheus, expvar and OpenTelemetry metrics; only
+`src/perf` runtime/metrics and the signed node stats of RFC 0037). The smallest existing
+surface is node stats, so the counters go there instead of a new metrics stack: `IngestStats`
+in `src/debug/ingest.go` counts accepted, unauthorized and failed per route (any path outside
+the three write routes is `other`, so a scan cannot grow the map) and node stats carry it as
+`ingest` (`nodestats.Body.Ingest`, an optional field, so the schema stays v1). The alert is a
+fixed one-minute window: above `debug.ingest.alert_401_per_minute` (default 30) the gateway
+logs one warning per minute and node stats say `alerting`. Decided against a `/metrics` route on
+the intake because it must answer no read. Not proven: an alert delivered outside the gateway
+log; a Prometheus or OTel exporter is the follow-up if a scraper is wanted.
+
 **Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
 539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
 the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and

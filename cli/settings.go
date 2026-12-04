@@ -920,5 +920,6 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
+		Ingest: debug.IntakeStats().Snapshot,
 	}
 }
