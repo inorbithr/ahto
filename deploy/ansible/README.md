@@ -51,6 +51,7 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_binary_path` | empty | for `path`: a file on the machine running Ansible |
 | `ahto_apt_url` | `https://lake.ahto.dev/apt` | for `apt` |
 | `ahto_timers_enabled` | advisories, speed, bundle | which timers run |
+| `ahto_caddy_repo`, `ahto_caddy_repo_url`, `ahto_caddy_repo_key_url` | `false`, the vendor's repository | `true` adds the vendor's Caddy APT repository (signed key) before `caddy` is installed |
 | `ahto_manage_packages`, `_caddy`, `_firewall`, `_services` | `true` | turn a part off when something else owns it |
 
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
@@ -88,7 +89,9 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 - `scripts/deploy-check.sh ansible-docker`: converges the role in one throwaway Ubuntu 24.04
   container with systemd (a stub binary, no real ahto), checks `/api/healthz` through Caddy, a
   second run with `changed=0` and `--check` with no change, then removes the container. Needs
-  docker and network; not in CI.
+  docker and network. CI runs it in `.github/workflows/ansible-converge.yml` (path-filtered,
+  not a required check; ci.yml's image has no docker).
 
 Caddy: the Caddyfile uses `handle_errors`, so it needs a recent Caddy. Ubuntu 24.04's package
-(2.6.2) rejects it; use the vendor's APT repository (2.11 was used for the container check).
+(2.6.2) rejects it. Set `ahto_caddy_repo: true` and the role adds the vendor's APT repository
+before it installs `caddy` (the container check does this, so it covers the task).

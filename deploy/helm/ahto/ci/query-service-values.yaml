@@ -1,0 +1,6 @@
+queryService:
+  enabled: true
+  tokenSecret:
+    name: ahto-query-token
+  tlsSecretName: ahto-query-tls
+  rows: 5000

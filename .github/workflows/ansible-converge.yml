@@ -1,0 +1,38 @@
+# Converges deploy/ansible in one throwaway Ubuntu 24.04 systemd container through
+# `scripts/deploy-check.sh ansible-docker` (#721): healthz through the vendor Caddy, a second
+# run with changed=0 and check mode with no change. This is the script the role already had,
+# not a second harness (molecule would add a config, a driver and a dependency for the same
+# one converge). A workflow of its own, apart from ci.yml, because ci.yml runs in a container
+# with no docker. It runs only when the role or its script changes and it is not a required
+# check, so a skipped run never blocks a merge. Actions are pinned to commits (tags read
+# 2026-12-02, same pins as tla.yml).
+name: ansible-converge
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "deploy/ansible/**"
+      - "scripts/deploy-check.sh"
+      - "scripts/demo-server.sh"
+      - ".github/workflows/ansible-converge.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ansible-converge-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  converge:
+    name: converge
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/deploy-check.sh ansible-docker

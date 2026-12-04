@@ -165,3 +165,41 @@ priorityClassName: ""
 # Extra volumes and mounts, for a CA bundle or a private-repo credential file.
 extraVolumes: []
 extraVolumeMounts: []
+
+# An optional second Deployment: `ahto query-service`, the lake's SQL over Arrow Flight SQL
+# (a gRPC service on port 8815; atlas/prd/0011, item 4). It runs the same image with the
+# query-service command and reads the same lake (the data volume, read-only). It is off by
+# default and needs a token Secret. The pod writes nothing, so it may share the lake's
+# ReadWriteOnce claim, but only on the same node as the gateway pod; with persistence off or
+# a claim your cluster cannot share, serve a copy of the lake from your own claim
+# (queryService.existingClaim).
+queryService:
+  enabled: false
+  # The image is the gateway's unless set here (the same ahto binary either way).
+  image:
+    repository: ""
+    tag: ""
+    digest: ""
+  # The Secret key that holds the bearer token (sent as `authorization: Bearer <token>`).
+  # Required when enabled: the service listens on the pod network and refuses to start
+  # without a token.
+  tokenSecret:
+    name: ""
+    key: token
+  # A TLS Secret (tls.crt and tls.key, a kubernetes.io/tls Secret) makes the listener TLS.
+  # Empty: plain gRPC, to be reached inside the cluster or behind a TLS proxy.
+  tlsSecretName: ""
+  # The rows one query returns at most (0: 1000, the gateway's default; the most is 100000).
+  rows: 0
+  # A claim of its own for the lake; empty reads the gateway's data claim.
+  existingClaim: ""
+  service:
+    type: ClusterIP
+    port: 8815
+    annotations: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 4Gi

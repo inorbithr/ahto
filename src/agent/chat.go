@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/agenttap"
 )
 
 // chatAgent talks to an OpenAI-style /chat/completions API with streaming and tool calls.
@@ -81,7 +82,45 @@ func (a *chatAgent) Check(ctx context.Context) Status {
 	}) {
 		return Status{Reason: fmt.Sprintf("model %s is not on the server; pull it first", a.cfg.Model)}
 	}
+	if a.quirks.listsModel {
+		if r := a.noTools(ctx); r != "" {
+			return Status{Reason: r}
+		}
+	}
 	return Status{Ready: true, Version: a.cfg.BaseURL}
+}
+
+// noTools asks Ollama (/api/show, beside the /v1 API) what the model can do. It returns a
+// reason when the model lists capabilities without "tools": it would write a tool call as
+// text and the run would end with that text. An older server that lists none, or any
+// failure, gives "" (the model is not blamed on a guess).
+func (a *chatAgent) noTools(ctx context.Context) string {
+	b, err := json.Marshal(map[string]string{"model": a.cfg.Model})
+	if err != nil {
+		return ""
+	}
+	u := strings.TrimSuffix(strings.TrimSuffix(a.cfg.BaseURL, "/"), "/v1") + "/api/show"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(b))
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&show) != nil {
+		return ""
+	}
+	if len(show.Capabilities) == 0 || slices.Contains(show.Capabilities, "tools") {
+		return ""
+	}
+	return fmt.Sprintf("model %s has no tool calling (capabilities: %s), so MCP tools would never run; use a model with the tools capability, such as %s",
+		a.cfg.Model, strings.Join(show.Capabilities, ", "), OllamaDefault)
 }
 
 // do sends one request to the API. A status other than 200 is an error with the API's
@@ -191,13 +230,6 @@ type (
 				ToolCalls []chatToolCall `json:"tool_calls"`
 			} `json:"delta"`
 		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-			Details          *struct {
-				CachedTokens int64 `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
 		Error json.RawMessage `json:"error"`
 	}
 )
@@ -271,10 +303,15 @@ func (a *chatAgent) loop(ctx context.Context, t Task, em *emitter) (string, erro
 			}{true}
 		}
 		msg, err := a.turn(ctx, req, &usage, em)
+		usage.Turns = turn
 		if err != nil {
+			// A failed turn still reports the tokens it used.
+			if usage != (Usage{Turns: turn}) {
+				u := usage
+				em.send(Event{Kind: EventUsage, Usage: &u})
+			}
 			return "", err
 		}
-		usage.Turns = turn
 		u := usage
 		if !em.send(Event{Kind: EventUsage, Usage: &u}) {
 			return "", errStopped
@@ -322,48 +359,49 @@ func (a *chatAgent) turn(ctx context.Context, req chatRequest, usage *Usage, em 
 	defer func() { _ = resp.Body.Close() }()
 	msg := chatMessage{Role: "assistant"}
 	var text strings.Builder
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64<<10), maxLine)
-	for sc.Scan() {
-		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
-		if !ok {
-			continue
-		}
-		data = bytes.TrimSpace(data)
-		if string(data) == "[DONE]" {
-			break
-		}
+	var herr error
+	dec := agenttap.NewDecoder(agenttap.FormatChat)
+	dec.Each = func(data []byte) bool {
 		var ch chatChunk
 		if err := json.Unmarshal(data, &ch); err != nil {
-			return msg, fmt.Errorf("%s: reading the stream: %w", a.name, err)
+			herr = fmt.Errorf("%s: reading the stream: %w", a.name, err)
+			return false
 		}
 		if len(ch.Error) > 0 && string(ch.Error) != "null" {
-			return msg, fmt.Errorf("%s: %s", a.name, strings.TrimPrefix(apiMessage(data), ": "))
-		}
-		if u := ch.Usage; u != nil {
-			usage.InputTokens += u.PromptTokens
-			usage.OutputTokens += u.CompletionTokens
-			if u.Details != nil {
-				usage.CachedTokens += u.Details.CachedTokens
-			}
+			herr = fmt.Errorf("%s: %s", a.name, strings.TrimPrefix(apiMessage(data), ": "))
+			return false
 		}
 		for _, c := range ch.Choices {
 			if c.Delta.Content != "" {
 				text.WriteString(c.Delta.Content)
 				if !em.send(Event{Kind: EventDelta, Text: c.Delta.Content}) {
-					return msg, errStopped
+					herr = errStopped
+					return false
 				}
 			}
 			for _, tc := range c.Delta.ToolCalls {
 				msg.ToolCalls = mergeToolCall(msg.ToolCalls, tc)
 			}
 		}
+		return true
 	}
-	if err := sc.Err(); err != nil {
+	err = dec.Stream(resp.Body)
+	// Count what the provider reported even when the stream then fails: the tokens were
+	// spent, so a failed run must not be under-counted.
+	usage.InputTokens += dec.InputTokens
+	usage.OutputTokens += dec.OutputTokens
+	usage.CachedTokens += dec.CacheReadTokens
+	if herr != nil {
+		return msg, herr
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return msg, ctx.Err()
 		}
 		return msg, fmt.Errorf("%s: reading the stream: %w", a.name, err)
+	}
+	if dec.Dropped > 0 {
+		return msg, fmt.Errorf("%s: reading the stream: an event was too large or not JSON", a.name)
 	}
 	msg.Content = text.String()
 	for i := range msg.ToolCalls {
