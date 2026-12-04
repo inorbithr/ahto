@@ -130,7 +130,7 @@ differing pair).
 
 ## Amendment, 2026-12-04: the alias costs nothing on a call that has none (issue #860)
 
-Found (`mise run bench:mcp`, nevio-server, interleaved samples against main 19a92ddf): after
+Found (`mise run bench:mcp`, a shared build host, interleaved samples against main b5275967): after
 the alias, `aliasRepo` decoded the arguments of every call to a tool that takes a repository,
 and warm calls ran 3 to 5% slower with 9 more allocations, at the edge of noise.
 
