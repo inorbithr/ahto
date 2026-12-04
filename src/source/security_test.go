@@ -60,6 +60,7 @@ func TestSecurityRoutes(t *testing.T) {
 	t.Cleanup(func() { advisory.Feeds = saved })
 
 	w0 := fixture(t)
+	clean := strings.TrimSpace(gittest.Git(t, w0, "rev-parse", "HEAD")) // before any dependency
 	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/folder v1.0.0\n"+
 		"\texample.com/safe v0.2.0 // indirect\n)\n\nreplace example.com/folder => ../folder\n", "deps")
 	var s lake.Settings
@@ -218,6 +219,29 @@ func TestSecurityRoutes(t *testing.T) {
 		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" ||
 		p.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED || p.GetFeedsSynced() == nil {
 		t.Fatalf("posture = %v", &p)
+	}
+	// Synced and no match is grade A (the commit before go.mod has no dependency); a sync
+	// older than lake.security.feed_max_age is stale: no finding is unknown, findings grade.
+	posture := func(commit string) *securityv1.GetPostureResponse {
+		var r securityv1.GetPostureResponse
+		f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}, "commit": {commit}}, &r)
+		return &r
+	}
+	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+		t.Fatalf("synced, no match = %v", pc)
+	}
+	lakeSrc.settings.Security.FeedMaxAge = time.Nanosecond
+	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
+		pc.GetFeedsSynced() == nil || !strings.Contains(pc.GetGradeReason(), "feed_max_age") ||
+		!strings.Contains(pc.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
+		t.Fatalf("stale, no match = %v", pc)
+	}
+	if ps := posture(""); ps.GetGrade() != securityv1.Grade_GRADE_F || ps.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE {
+		t.Fatalf("stale with a finding = %v", ps)
+	}
+	lakeSrc.settings.Security.FeedMaxAge = 0 // off
+	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+		t.Fatalf("check off = %v", pc)
 	}
 	var dl securityv1.ListDependenciesResponse
 	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "vulnerable_only": {"true"}}, &dl)

@@ -929,4 +929,24 @@ check time). While never synced, a would-be grade A becomes `GRADE_UNSPECIFIED` 
 "advisory feeds never synced ... run `ahto security sync`", followed by the usual grade reason (so dangerous-call and VEX text is kept; review 2026-12-04). Real findings (secrets, code)
 keep their grade. REST and `security_get_posture` carry the same fields.
 Built: proto fields, `Security.feedState`, `TestSecurityRoutes` (posture before and after a sync).
-Not done: a staleness threshold (#776, PR #790), a feed banner, a first sync from `serve` and a quick start line (#777).
+Not done: a feed banner, a first sync from `serve` and a quick start line (#777).
+
+## Update 2026-12-04: a stale sync is unknown too (issue 776)
+
+Asked: follow-up of 756. A sync from months ago also says "no match" against old data, so an
+old sync should not grade A either. Found: the grade set is A to F plus unspecified; there is
+no amber grade, and the UI already shows unspecified as "Not graded" with the reason, so the
+fitting answer is unknown, the same as never synced. Reviewer notes on the 756 change:
+`feedState` took the store a second time after `analyse` released it (two snapshots could
+differ across a refresh), and "synced, no match gives A" had no test.
+Decided: one setting, `lake.security.feed_max_age` (duration, default 168h because the default
+feeds change daily and a week is a missed sync run; 0 turns the check off; negative is
+rejected), documented in docs/configuration.md and docs/security.md. Past it, `feeds` is the
+new `FEED_STATE_STALE` (3), `feeds_synced` still gives the last check, and only a would-be
+grade A becomes unknown with a reason naming the date; findings still grade since they are
+real. No second reader: `feedState` is the one from 756, now taking the held lake state.
+Built: `lake.Security`, `FEED_STATE_STALE` in the proto (regenerated), `analyseFeeds` so
+`GetPosture` takes the lake once and reads grade and feeds from one snapshot, and
+`TestSecurityRoutes` cases for synced with no match (grade A, using the commit before go.mod),
+stale with no match (unknown), stale with a finding (F) and the check off.
+Not done: the UI wording for `stale` (issue 777, another area).
