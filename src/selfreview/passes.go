@@ -171,7 +171,7 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 		if kind != "function" && kind != "method" {
 			continue
 		}
-		if path == "" || name == "" || filerole.TestFile(path) {
+		if path == "" || name == "" || filerole.IsTest(path, false) {
 			continue
 		}
 		if probed >= cap {
