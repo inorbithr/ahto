@@ -51,6 +51,8 @@ lake:
   locations: []            # other lakes for some repositories; the rest go to dir
   lock_timeout: 0s         # wait this long for another writer; 0 fails at once
   sync_interval: 5m        # the server syncs a repository with no interval of its own this often; 0 is off
+  security:
+    feed_max_age: 168h     # a posture with no finding is unknown when the latest advisory sync is older; 0 turns it off
   webhook:
     secret_file: ""        # turns on POST /hooks/v1/github; every delivery must be signed with this secret
   git:

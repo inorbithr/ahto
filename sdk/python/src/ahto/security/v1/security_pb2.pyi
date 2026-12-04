@@ -40,6 +40,13 @@ class Grade(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     GRADE_E: _ClassVar[Grade]
     GRADE_F: _ClassVar[Grade]
 
+class FeedState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    FEED_STATE_UNSPECIFIED: _ClassVar[FeedState]
+    FEED_STATE_NEVER_SYNCED: _ClassVar[FeedState]
+    FEED_STATE_SYNCED: _ClassVar[FeedState]
+    FEED_STATE_STALE: _ClassVar[FeedState]
+
 class FindingOrder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     FINDING_ORDER_UNSPECIFIED: _ClassVar[FindingOrder]
@@ -65,6 +72,10 @@ GRADE_C: Grade
 GRADE_D: Grade
 GRADE_E: Grade
 GRADE_F: Grade
+FEED_STATE_UNSPECIFIED: FeedState
+FEED_STATE_NEVER_SYNCED: FeedState
+FEED_STATE_SYNCED: FeedState
+FEED_STATE_STALE: FeedState
 FINDING_ORDER_UNSPECIFIED: FindingOrder
 FINDING_ORDER_EPSS: FindingOrder
 FINDING_ORDER_PUBLISHED: FindingOrder
@@ -381,7 +392,7 @@ class DependencyCounts(_message.Message):
     def __init__(self, total: _Optional[int] = ..., direct: _Optional[int] = ..., by_ecosystem: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class GetPostureResponse(_message.Message):
-    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside")
+    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     GRADE_FIELD_NUMBER: _ClassVar[int]
@@ -401,6 +412,8 @@ class GetPostureResponse(_message.Message):
     CODE_FIELD_NUMBER: _ClassVar[int]
     VEX_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    FEEDS_FIELD_NUMBER: _ClassVar[int]
+    FEEDS_SYNCED_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     grade: Grade
@@ -420,7 +433,9 @@ class GetPostureResponse(_message.Message):
     code: CodeScan
     vex: VexSummary
     aside: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ...) -> None: ...
+    feeds: FeedState
+    feeds_synced: _timestamp_pb2.Timestamp
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class CodeScan(_message.Message):
     __slots__ = ("files", "skipped", "bytes", "truncated", "counted")

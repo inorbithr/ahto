@@ -236,3 +236,55 @@ them), and the command prints each value by its type as a local read does: a BIG
 1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier
 release sends no types; then a whole number below 1e15 prints as an integer, and a larger
 one as a float.
+
+## The query service
+
+`ahto query-service` serves the same SQL over [Arrow Flight SQL](https://arrow.apache.org/docs/format/FlightSql.html),
+so a Flight SQL client (the ADBC drivers, JDBC, the Arrow clients of Go, Python and Rust)
+reads the lake over the network. It is the DuckDB service of the lighter build planned in
+atlas/prd/0011 (item 4); the full `ahto` binary has it today.
+
+```sh
+export AHTO_QUERY_SERVICE_TOKEN=$(openssl rand -hex 32)
+ahto query-service                      # 127.0.0.1:8815, the lake of lake.dir
+```
+
+A client sends `authorization: Bearer <token>` and runs one `SELECT` or `WITH`
+statement. It is the engine of `ahto query` and of the gateway's `RunQuery`: the statement
+must be read-only, the engine is locked down, email addresses are hidden, and the answer is
+cut at `--rows` (1000 by default, 100000 at most) and ends after 10 seconds. It is one SQL
+path, not a second one. At most `lake.limits.query_running` statements run at once; the
+next one is refused with `RESOURCE_EXHAUSTED`. The service reads the lake and never
+writes it, so it can run beside a crawl or a gateway on the same lake; a new manifest is
+picked up within a second, as the gateway does.
+
+| Option | What it does |
+|---|---|
+| `--listen` (`AHTO_QUERY_SERVICE_LISTEN`) | address to bind, `127.0.0.1:8815` by default |
+| `--token-file`, `AHTO_QUERY_SERVICE_TOKEN` | the bearer token. Any address that is not loopback is refused without one |
+| `--tls-cert`, `--tls-key` | PEM files; the listener is then TLS. Without them it is plain gRPC: reach it inside a private network or put a TLS proxy in front |
+| `--rows` | rows one query returns at most |
+| `--check` | ask a running service on `--listen` whether it is up (the container health check) |
+
+The gRPC health service answers without the token. Errors use the gateway's gRPC codes
+(a refused statement is `INVALID_ARGUMENT`, a missing table `NOT_FOUND`, a wrong token
+`UNAUTHENTICATED`).
+
+This first step runs the engine inside the service process, with the engine's own limits.
+The gateway also runs each client query in a worker with an operating-system cap on time
+and memory; the service does not yet, so give the container a memory limit and a token.
+
+### The image
+
+`deploy/docker/Dockerfile.query-service` builds the image on top of the ahto image, with the
+same binary and the same non-root user, for amd64 and arm64 wherever the base is:
+
+```sh
+mise run docker:build-query-service
+docker run --rm -p 127.0.0.1:8815:8815 -v ahto-data:/data:ro \
+  -e AHTO_QUERY_SERVICE_TOKEN=... ahto-query-service:dev
+```
+
+It listens on every address of the container, so it needs the token. The Helm chart has an
+optional second Deployment for it (`queryService.enabled`, with a token Secret); see
+`deploy/helm/ahto/README.md`.

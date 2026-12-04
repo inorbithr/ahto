@@ -172,6 +172,28 @@ machine today (sigstore TUF fetch failed); CI runs the mise task. The converge f
 now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
 run was arm64; the vendor repository serves amd64 too).
 
+### 2026-12-04: #721 converge in CI
+
+Asked: a molecule or CI converge for the Ansible role, preferring the existing
+`scripts/deploy-check.sh ansible-docker` if cheaper. Decided: run that script, not molecule.
+Molecule would add a config, a driver and a pinned dependency to reach the same one converge the
+script already does (container, stub binary, healthz, idempotence, check mode). `ci.yml` runs
+inside the CI image, which has no docker, so the converge is a workflow of its own,
+`.github/workflows/ansible-converge.yml`, modelled on `tla.yml`: path-filtered (role, script,
+demo script), not a required check, same pinned action commits. Lint and the drift check stay in
+`ci/checks.json` (`deploy:ansible`). Built: the workflow, and the "not in CI" wording in the
+script header and the role README is corrected. Proof: the script ran green locally (see #723);
+the workflow's first run is on the PR. Not proven: a run on the hosted runner before the PR ran.
+
+### 2026-12-04: #722 held for a decision
+
+Asked: make `scripts/demo-server.sh` call the role. Found: the issue does not settle whether the
+demo host gets ansible-core, which Caddy source the demo uses, whether the script stays as a
+wrapper, or whether ufw belongs in the role. Decided: stop and report, change nothing; the
+questions are on the issue (comment of 2026-12-04). Cheapest path once decided: a wrapper that
+runs `ansible-playbook -c local` with the demo's variables, then delete the heredocs and the drift
+check, proven by the container converge and a diff of rendered files.
+
 Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
 network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
 Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
@@ -217,6 +239,8 @@ path (`docker build`, `k3d image import` or `kind load docker-image`, `image.rep
 `image.tag`, `image.pullPolicy=Never`). No template change.
 
 Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
+
+- 2026-12-04, #701 `ahto query-service` (item 4, step one of ahto-light): built `src/queryservice` (an Arrow Flight SQL server over the lake) and `cli/queryservice.go`. It reuses `query.OpenLakes`, `engine.LockDown` and `engine.SelectArrow` (the read-only check, the shadow, email hiding and the row limit are the gateway's, not a copy), the manifest poll of `source.refresh` (`source.PollInterval`, the same lake id and sequence test), `source.StatusOf` (the gateway's error to gRPC code map, now exported) and `loopback.Addr`. Auth is a bearer token compared in constant time, required on any non-loopback address; TLS by `--tls-cert` and `--tls-key` or a proxy. The image is `deploy/docker/Dockerfile.query-service` on top of the #709 image (same binary, same non-root user, same architectures); the Helm chart has an optional `queryService` Deployment and Service with its own pod labels. Proof: `cli/queryservice_test.go` starts it on a free port and a Go Flight SQL client gets the rows `ahto query sql -o csv` prints for a fixed set of statements; writes, multi statements, a missing table, a missing and a wrong token are refused; a new crawl shows within the poll; TLS and the health check in `src/queryservice`. Not built here: the worker process of `source/isolate.go` (operating-system time and memory caps per query) is not applied, so step one runs the engine in the service process with the engine's own limits (follow-up); publishing the image needs a `.github/` change (follow-up); the `ahto_light` client is #702. Numbers of the spike are in the PR.
 
 ## Helm chart install proof on kind, with a crawl, 2026-12-04 (#712)
 

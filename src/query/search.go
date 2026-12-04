@@ -146,12 +146,14 @@ func DeclLineFromSQL(s, docEnd string) string {
 }
 
 // DocEndSQL is a SELECT of (blob_oid, symbol_idx, l): l is the line after the last line of
-// each symbol's doc comment, in the files blobs (a SELECT of blob_oids) holds. Joined to a
-// set of symbols on blob_oid and idx it reads each file's comments once, where DeclLineSQL's
-// correlated form reads them once a symbol, and the IN filter is pushed into the scan.
-func DocEndSQL(blobs string) string {
-	return `SELECT dc.blob_oid, dc.symbol_idx, max(dc.end_line) + 1 AS l FROM comments dc
-WHERE dc.blob_oid IN (` + blobs + `) AND dc.symbol_idx IS NOT NULL GROUP BY 1, 2`
+// the doc comment of each symbol syms (a SELECT of blob_oid, idx) holds. Joined back to
+// those symbols it reads the comments once, where DeclLineSQL's correlated form reads them
+// once a symbol. DeclLineFromSQL needs l only for a row without name_line (an older
+// parse), so syms should hold only those: when every symbol has name_line the join is
+// empty and the comments are not read at all.
+func DocEndSQL(syms string) string {
+	return `SELECT dc.blob_oid, dc.symbol_idx, max(dc.end_line) + 1 AS l
+FROM (` + syms + `) q JOIN comments dc ON dc.blob_oid = q.blob_oid AND dc.symbol_idx = q.idx GROUP BY 1, 2`
 }
 
 // SymbolHit is a symbol Search found. StartLine is the line of its declaration, after any
