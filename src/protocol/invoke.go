@@ -64,7 +64,7 @@ func (g *Gateway) allowWrite(c *Caller) error {
 
 // errWriteToken is the refusal of a write that lacks the gateway's write token, on every
 // surface.
-var errWriteToken = status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
+var errWriteToken = status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
 
 // writeTokenOK reports whether tok is the gateway's write token, in constant time.
 func (g *Gateway) writeTokenOK(tok string) bool {
