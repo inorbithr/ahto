@@ -351,7 +351,7 @@ func isTestFile(col string, poly bool) string {
 	if !poly {
 		return isTest(col)
 	}
-	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '(^|/)tests/[^/]+\.rs$'))`
+	return `(` + isTest(col) + ` OR regexp_matches(` + col + `, '` + filerole.RustIntegrationTest + `'))`
 }
 
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
@@ -1112,13 +1112,13 @@ const (
 )
 
 // jsTestFile is the pattern of a JavaScript or TypeScript test file name.
-const jsTestFile = `\.(test|spec)\.[cm]?[jt]sx?$`
+var jsTestFile = filerole.RunnerPattern(filerole.RunnerJS)
 
 // manifests is the SQL of a CTE of the Cargo.toml and package.json files that can matter:
 // one row (oid, dir with a trailing slash and empty at the root, kind cargo or npm) for
 // each manifest that sits above a Rust or JavaScript test row of the CTE rt. The query is
 // empty when rt has no such row (a Go-only change), so the commands cost nothing there.
-const manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' ELSE 'npm' END AS kind FROM (
+var manifests = `SELECT oid, dir, CASE WHEN name = 'Cargo.toml' THEN 'cargo' ELSE 'npm' END AS kind FROM (
   SELECT oid, regexp_replace(path, '[^/]*$', '') AS dir, regexp_replace(path, '^.*/', '') AS name FROM f
   WHERE ends_with(path, 'Cargo.toml') OR ends_with(path, 'package.json')) m
 WHERE name IN ('Cargo.toml', 'package.json')
@@ -1137,7 +1137,7 @@ WHERE name IN ('Cargo.toml', 'package.json')
 // The folders above a path join manifests on equality: a correlated starts_with subquery
 // costs a join of its own on every row, and a Go-only change paid +20% cold for it on the
 // bench. The CTE is read once, so DuckDB does not materialize it.
-const nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir, max(dir) FILTER (WHERE kind = 'npm') AS pdir,
+var nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir, max(dir) FILTER (WHERE kind = 'npm') AS pdir,
   max(CASE WHEN v AND NOT j THEN 'vitest run' WHEN j AND NOT v THEN 'jest' END) FILTER (WHERE kind = 'npm') AS runner FROM (
   SELECT path, kind, dir,
     kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
@@ -1236,7 +1236,7 @@ func testCommand(path, test string, poly bool) string {
   WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
   WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js
 	}
-	return `CASE WHEN ends_with(` + path + `, '_test.go') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
+	return `CASE WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerGo) + `') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
   WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END` + more + `
