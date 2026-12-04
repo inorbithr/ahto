@@ -60,7 +60,7 @@ Acceptance criteria are in each issue; this table is the summary.
 | 4 | #700 `serve --background` (another worker builds it) | detach, pid and log file, already-running, failed-start tests |
 | 5 | #699 Helm chart `deploy/helm/ahto` | `helm lint`, `helm template` and schema check in CI; kind or k3d install smoke |
 | 6 | #701 `ahto query-service` and its image | Go Flight SQL client returns the same rows as `ahto query`; spike numbers on the build server |
-| 7 | #702 ahto-light build | no duckdb-go in `go list -deps`; same answers as full build on a real crawl; benchmark and MCP smoke against main. Done 2026-12-04 for `query` and `serve` (see the log); the rest of the commands are follow-ups |
+| 7 | #702 ahto-light build | no duckdb-go in `go list -deps`; same answers as full build on a real crawl; benchmark and MCP smoke against main. Done 2026-12-04 for `query` and `serve` (see the log); the rest of the commands are follow-ups. CI guard (`mise run build:light`, in `ci`) and light archives (`AHTO_LIGHT=1 scripts/build.sh`) done 2026-12-04; release upload and image wait for a workflow change |
 
 Order: 3 and 4 first (others build them now), then 2 and 1, 5 after 3, 6 then 7. Items 6 and 7 touch query and the MCP, so the stability rule applies: speed benchmark against main and an MCP smoke run before merge.
 
@@ -81,6 +81,8 @@ Helm chart values: image, persistence volume for the data dir, service, optional
 - 2026-12-04, #699 Helm chart: `deploy/helm/ahto` built (Deployment with strategy Recreate and one replica, ConfigMap for `ahto.yaml`, PVC kept on uninstall, Service, optional Ingress, ServiceAccount, `helm test` pod, `values.schema.json`). Probes use the existing `/healthz` and `/readyz` (`src/protocol/http.go`), so no endpoint was added. Image, user (uid 10001), port, `/data` volume and entrypoint are read from the Docker issue's branch (`feat/docker-image`, `deploy/docker/Dockerfile`). Checked here with `mise run helm:check` (`helm lint` plus `helm template`, default and three `ci/*-values.yaml`); no cluster was started, so the install, upgrade and uninstall proof on kind or k3d and the CI job are follow-ups.
 
 - 2026-12-04, #845 ahto-light folds and checks (study 0052, last section): one `intParam`, `DurationParam` and `maxQueryBytes` in `selectlimits`; one text formatter `records.Cell` for both builds; `--limit` checked; a plain-text token warning; `ahto health` in the light build; env names pinned.
+
+- 2026-12-04, #829 and #831 (item 4): `mise run build:light` builds the light binary with CGO_ENABLED=0 and fails on a duckdb module in `go list -deps` or the binary, and `ci` depends on it; `AHTO_LIGHT=1 scripts/build.sh` builds light archives (linux, darwin, windows; static, no CC) and `SHA256SUMS-light`. Light darwin/arm64: 27 MB (9.4 MB archive), `version` in 8.3 ms, against 153 MB and 52.9 ms for the full build. Release job and image: follow-up (needs `.github/`). Study 0052, "CI guard, release archives, size and start-up".
 
 ### 2026-12-04: #696 Terraform module built
 

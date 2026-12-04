@@ -52,6 +52,24 @@ GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 description = "Build dist/ahto for this machine, one binary (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
 
+[tasks."build:light"]
+description = "The light build (tag ahto_light) builds with CGO_ENABLED=0 and has no DuckDB module in its dependencies (a guard against a stray import, atlas/studies/0052)"
+run = """
+set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+CGO_ENABLED=0 go build -tags ahto_light -o "$out/ahto-light" ./entrypoint
+if CGO_ENABLED=0 go list -deps -tags ahto_light ./entrypoint | grep -i duckdb; then
+	echo "the ahto_light build depends on DuckDB (see above)" >&2
+	exit 1
+fi
+if go version -m "$out/ahto-light" | grep -i duckdb; then
+	echo "the ahto_light binary embeds a DuckDB module (see above)" >&2
+	exit 1
+fi
+echo "ahto_light: static build ok, no duckdb module"
+"""
+
 [tasks."install:global"]
 description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
 run = "scripts/install.sh"
@@ -430,8 +448,8 @@ description = "The tasks of `check`, started at once with mise's jobs setting (u
 depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
 
 [tasks.ci]
-description = "What a CI job runs: the check gate, then the build"
-depends = ["check"]
+description = "What a CI job runs: the check gate, the light build guard, then the build"
+depends = ["check", "build:light"]
 run = "scripts/build.sh"
 
 [tasks."check:cached"]
