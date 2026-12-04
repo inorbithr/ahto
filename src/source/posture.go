@@ -388,7 +388,8 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	}
 	if out.Feeds == securityv1.FeedState_FEED_STATE_NEVER_SYNCED && g == "A" {
 		// Nothing was compared against: "no finding" is not "safe".
-		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, "advisory feeds never synced, so nothing was checked; run `ahto security sync`"
+		out.Grade = securityv1.Grade_GRADE_UNSPECIFIED
+		out.GradeReason = "advisory feeds never synced, so nothing was checked; run `ahto security sync`; " + reason // keep the dangerous-call and VEX text
 	}
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}

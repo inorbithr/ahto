@@ -926,7 +926,7 @@ so the fix is on the API side only.
 Decided: reuse the existing feed table, no new feed concept. `GetPostureResponse` gains
 `feeds` (`FEED_STATE_NEVER_SYNCED` or `FEED_STATE_SYNCED`) and `feeds_synced` (latest feed
 check time). While never synced, a would-be grade A becomes `GRADE_UNSPECIFIED` with the reason
-"advisory feeds never synced ... run `ahto security sync`". Real findings (secrets, code)
+"advisory feeds never synced ... run `ahto security sync`", followed by the usual grade reason (so dangerous-call and VEX text is kept; review 2026-12-04). Real findings (secrets, code)
 keep their grade. REST and `security_get_posture` carry the same fields.
 Built: proto fields, `Security.feedState`, `TestSecurityRoutes` (posture before and after a sync).
-Not done: a staleness threshold, a first sync from `serve`, a quick start line (follow-ups).
+Not done: a staleness threshold (#776, PR #790), a feed banner, a first sync from `serve` and a quick start line (#777).
