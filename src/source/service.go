@@ -193,7 +193,7 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 func oneHolder(st *state, name string, ids []string, err error, what string) (string, error) {
 	switch {
 	case err != nil || len(ids) == 0:
-		return name, nil
+		return name, nil //nolint:nilerr // a failed lookup keeps the name; the call then answers for it
 	case len(ids) == 1:
 		return ids[0], nil
 	}
