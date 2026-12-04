@@ -138,6 +138,9 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	if over.Description != "" {
 		tool.Description = over.Description
 	}
+	if rpc.FullMethod() == functionCall {
+		callHints(tool.Annotations)
+	}
 	if over.ReadOnly != nil {
 		tool.Annotations.ReadOnlyHint = *over.ReadOnly
 	}
@@ -321,6 +324,18 @@ func Secret(rpc *transcode.Rpc) bool {
 		return true
 	}
 	return strings.HasPrefix(rpc.Tool, "identity_")
+}
+
+// callHints sets the hints of function_call to what it can reach. A built-in only reads the
+// lake, and a wasm function runs in a sandbox with no file system, network or real clock whose
+// only host imports are read_blob, a read-only query and log (src/function/host.go,
+// FunctionSQL), so every function a Call reaches reads. The hints say so, so a client that
+// respects them does not ask before each call. This is the hint only: ReadOnly(rpc) stays as
+// it was, and the write gate still refuses a wasm Call without a write grant (ChangesNothing).
+// A config override of the tool still wins.
+func callHints(a *mcp.ToolAnnotations) {
+	a.ReadOnlyHint = true
+	a.DestructiveHint = new(false)
 }
 
 // mayDestroy is the destructive hint of a write: its (ahto.base.v1.tool) destructive

@@ -770,6 +770,10 @@ type published struct {
 	Head, Fingerprint string
 }
 
+// errReloadLog is the way to apply a log change on the node that runs the gateway reading
+// the log file: it cannot publish to itself.
+const errReloadLog = "send SIGHUP to the running gateway to apply the change (`kill -HUP <pid>`, `docker kill -s HUP <container>`); until then a revoked peer stays connected"
+
 // publishLog is the one implementation of `publish` and the gateway's PublishLog: it starts
 // a client node with this machine's node key for the network and trades the log with each
 // target (default: the network's bootstrap). A target lets the publisher in when the
@@ -788,18 +792,26 @@ func publishLog(ctx context.Context, s p2p.Settings, n p2p.Network, to []string)
 		to = n.Bootstrap
 	}
 	if len(to) == 0 {
-		return published{}, errors.New("p2p publish: no peer to send the log to (none is connected and the network has no bootstrap peers); publish again once a member is connected, or give --to <multiaddress>")
+		return published{}, errors.New("p2p publish: no peer to send the log to (none is connected and the network has no bootstrap peers); publish again once a member is connected, or give --to <multiaddress>. If this node is the bootstrap and runs the gateway that reads this log, " + errReloadLog)
 	}
-	targets := make([]peer.AddrInfo, len(to))
-	for i, a := range to {
+	// This node's own ID, when its key exists: a target that is this node cannot be dialled.
+	_, self, _ := p2p.LoadKey(s.KeyPath(n), false)
+	targets, kept := make([]peer.AddrInfo, 0, len(to)), make([]string, 0, len(to))
+	for _, a := range to {
 		ai, err := peer.AddrInfoFromString(a)
 		if err != nil {
 			return published{}, fmt.Errorf("p2p publish: %q: %w", a, err)
 		}
-		targets[i] = *ai
+		if self != "" && ai.ID == self {
+			continue
+		}
+		targets, kept = append(targets, *ai), append(kept, a)
+	}
+	if len(targets) == 0 {
+		return published{}, p2p.Coded(codes.FailedPrecondition, errors.New("p2p publish: the only target is this node itself, which holds this log: "+errReloadLog))
 	}
 	// The targets are bootstrap peers of this short-lived node, so its gater lets them in.
-	n.Bootstrap = to
+	n.Bootstrap = kept
 	s.Mode, s.Listen, s.Announce = p2p.ModeClient, nil, nil
 	s.NAT = p2p.NAT{PortMap: new(false), AutoNAT: new(false), HolePunching: new(false)}
 	nd, err := p2p.New(s, n)

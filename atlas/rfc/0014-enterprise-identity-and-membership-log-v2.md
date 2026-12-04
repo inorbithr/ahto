@@ -3921,6 +3921,27 @@ Decided: add `Payload []byte` (`json:"payload"`) to `requestRow`. The text table
 Built: the field, and a check in `TestP2PGuardianCommands` that the JSON payload of an open
 change parses back (`p2p.ParseQuorum`) to the request id. It failed before the field existed.
 
+## publish on a CA node that is also the bootstrap (issue 739, 2026-12-04)
+
+Asked: on a node that holds the CA key and is the running bootstrap, `p2p publish` fails
+(`dial to self attempted`, or "no bootstrap" without `--to`), and the revoke stays unapplied
+until the gateway gets SIGHUP, which neither the docs nor the error mention.
+
+Found (origin/main 003127c4, read 2026-12-04): `publishLog` in `cli/p2p_members.go` dials
+each target with a short-lived client node and never compares a target with this node's own
+peer ID. SIGHUP does reload the log (docs/networking.md, "Add and remove members later").
+`publishLog` is also what the gateway's PublishLog calls, so one fix serves the CLI and the
+API.
+
+Decided: no new reload channel. `publishLog` loads this node's key (without creating one),
+drops targets with its own peer ID, and when none is left, or no target was given at all, fails
+with `FailedPrecondition` and names SIGHUP (`errReloadLog`). With another target as well, it
+publishes to that one. docs/networking.md says the same.
+
+Built: `errReloadLog` and the self check in `publishLog`; `TestP2PMembersCommands` (the admit,
+revoke and publish test in `cli/p2p_members_test.go`) now covers publish to its own address
+(fails naming SIGHUP) and own plus another target (the other takes the log).
+
 ## The container image and P2PService status (issue 737, 2026-12-04)
 
 Asked: `ahto p2p status` fails inside the container image with "the gateway has no method
