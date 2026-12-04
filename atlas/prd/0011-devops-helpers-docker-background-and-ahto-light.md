@@ -146,6 +146,16 @@ and unit as expected. Not proven: the `apt` and `release` binary sources against
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
 
+Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
+network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
+Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
+stays ClusterIP; `p2p.enabled` opens TCP and UDP `p2p.port`; listen and announce stay in
+`config.p2p` (one place for config, no second copy in values); joining is `ahto p2p join` in the
+pod plus a restart, documented in the chart README. Built: values, schema, templates,
+`ci/p2p-values.yaml` (picked up by `mise run helm:check`). Proof: helm lint and template with
+the default values and the new values file. Not proven: a cluster, a LoadBalancer with both
+protocols, a real join from an invite in a pod.
+
 ## Helm lint, template and a kind smoke in CI, 2026-12-04 (#711)
 
 **Asked.** A CI job for deploy/helm/ahto: `mise run helm:check`, then a kind install with the #698 image, wait ready, query /healthz, `helm test`, upgrade, uninstall.

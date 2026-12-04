@@ -120,8 +120,18 @@ func TestBenchRun(t *testing.T) {
 	if len(plain.Tasks) != 5 || len(ahto.Tasks) != 5 {
 		t.Fatalf("runs: files+git %d, ahto alone %d, want 5 each", len(plain.Tasks), len(ahto.Tasks))
 	}
-	if len(servers) != 1 || !strings.HasPrefix(servers[0], "http://127.0.0.1:") {
-		t.Errorf("ahto's MCP: %v", servers)
+	// A question pinned to the repository gets the gateway's URL scoped to it (?repo=).
+	scoped := 0
+	for _, u := range servers {
+		if !strings.HasPrefix(u, "http://127.0.0.1:") || !strings.Contains(u, "tools=core") {
+			t.Errorf("ahto's MCP: %v", servers)
+		}
+		if strings.Contains(u, "repo=") {
+			scoped++
+		}
+	}
+	if len(servers) == 0 || scoped == 0 {
+		t.Errorf("ahto's MCP: %v, want at least one URL scoped with repo=", servers)
 	}
 	for _, w := range []string{"ownership", "security_fix", "hot_spot", "all", "files+git", "ahto alone", "4/5", "5/5", "ahto alone vs files+git: 4.0× cheaper"} {
 		if !strings.Contains(stdout, w) {

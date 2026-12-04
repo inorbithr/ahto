@@ -51,6 +51,14 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if .Values.p2p.enabled }}
+            - name: p2p-tcp
+              containerPort: {{ .Values.p2p.port }}
+              protocol: TCP
+            - name: p2p-quic
+              containerPort: {{ .Values.p2p.port }}
+              protocol: UDP
+            {{- end }}
           env:
             # So `kubectl exec ... ahto crawl` reads the same ahto.yaml (and so the same lake.dir)
             # as the gateway; without it the CLI uses its default data dir, not the served lake.
