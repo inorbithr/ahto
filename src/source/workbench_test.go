@@ -214,6 +214,27 @@ func TestWorkbenchMatchGit(t *testing.T) {
 							t.Errorf("GetFileSummary %q top %d: %v, want %v", dir, i, sum.GetTop()[i], files[i])
 						}
 					}
+					// languages is the same files and lines per language, the most files first.
+					byLang := map[string][2]int64{}
+					for _, s := range got.GetFiles() {
+						n := byLang[s.GetLanguage()]
+						byLang[s.GetLanguage()] = [2]int64{n[0] + 1, n[1] + s.GetLines()}
+					}
+					var langs []string
+					for l, n := range byLang {
+						langs = append(langs, fmt.Sprintf("%s|%d|%d", l, n[0], n[1]))
+					}
+					slices.SortFunc(langs, func(a, b string) int {
+						na, nb := byLang[strings.Split(a, "|")[0]][0], byLang[strings.Split(b, "|")[0]][0]
+						return cmp.Or(cmp.Compare(nb, na), cmp.Compare(a, b))
+					})
+					var gotLangs []string
+					for _, l := range sum.GetLanguages() {
+						gotLangs = append(gotLangs, fmt.Sprintf("%s|%d|%d", l.GetLanguage(), l.GetFiles(), l.GetLines()))
+					}
+					if !slices.Equal(gotLangs, langs) {
+						t.Errorf("GetFileSummary %s %q languages %q, want %q", c[:7], dir, gotLangs, langs)
+					}
 				}
 				for _, p := range []string{"", "src", "src/main.go", "README.md", "nothing"} {
 					want := gitAuthors(t, w, c, p)

@@ -107,7 +107,7 @@ var coreDescriptions = map[string]string{
 		`host/path); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
 		`path_changes: changes plus author_name, author_email, author_ts, subject, line_count, language, ` +
 		`is_test; commit_parents(commit_oid, idx, parent_oid); commits_of(repo id or name, 'head') is git log's ` +
-		`history, with repo_id; commits_of(repo, '<commit id, branch or tag>') is git log <rev>; commits_of(NULL, 'head') is every repository's, so group on repo_id ` +
+		`history: the commits columns plus repo_id; commits_of(repo, '<commit id, branch or tag>') is git log <rev>; commits_of(NULL, 'head') is every repository's, so group on repo_id ` +
 		`or INTERSECT. Paths start at the repository root. Times are Unix seconds: --since and ` +
 		`--until compare committer_ts, --no-merges is parent_count < 2. ` +
 		`author_email is a hash: group on it, show author_name.`,
@@ -123,7 +123,7 @@ var coreDescriptions = map[string]string{
 	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
 		`Page with page_token.`,
 	"source_search":           `Finds files, symbols, commits, people and code lines holding all words of text.`,
-	"source_get_file_summary": `Totals under a path: files, bytes, lines, folders and the most-changed files.`,
+	"source_get_file_summary": `Totals under a path at any depth: files, bytes, lines, folders, the same per language, the most-changed files.`,
 	"source_get_commit":       `One commit: author, message, parents and the files it changes.`,
 	"source_find_files":       `Files whose path contains text, ignoring case; all if text is empty.`,
 }
