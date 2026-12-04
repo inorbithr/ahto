@@ -225,6 +225,38 @@ jobs:
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
+  # The monitor of the loopback write gate (#669), on the binary that was just published: it is
+  # installed with get.sh (so the archive and its sum are the ones a user gets), started as a
+  # throwaway gateway on loopback with its own data dir, and sent a write with no write token over
+  # REST, /ws and /mqtt (src/protocol/writeprobe_test.go). The job fails if one is accepted or a
+  # read is not answered. It has no secret and never reads the token the gateway mints.
+  write-gate:
+    name: write gate probe
+    needs: publish
+    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go
+          cache: false
+      - env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor
+          got="$("$RUNNER_TEMP/bin/ahto" --version)"
+          case "$got" in
+            "ahto version $TAG" | "ahto version ${TAG#v}") ;;
+            *) echo "installed '$got', want the release $TAG" >&2; exit 1 ;;
+          esac
+          AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^TestWriteGateProbe' ./src/protocol
+
   # Writes the winget manifest of the release (scripts/winget.sh, from the release's SHA256SUMS)
   # and keeps it as the workflow artifact winget-manifest. It has no secret and submits nothing:
   # a pull request to microsoft/winget-pkgs needs a fork and a token the owner has not provided

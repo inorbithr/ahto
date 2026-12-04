@@ -34,9 +34,10 @@ import (
 //
 // Clients may subscribe to anything and publish only to "rpc/<name>"; a request is not
 // handed to subscribers. Every client sees every answer that goes to a topic it
-// subscribed to, so MQTT carries no session: its calls reach Options.Authorize with no
-// Caller, as a remote caller without one. With identity off that lets every call
-// through; with it on only what needs no session passes, and the rest is refused.
+// subscribed to, so MQTT carries no session of its own: a call carries the Caller of the
+// upgrade request, kept for the life of the connection, so Options.Authorize and the write
+// token (the Ahto-Write header of the upgrade) apply as on REST. A publish on a connection
+// with no such Caller is dropped.
 
 const (
 	// MQTTTopic is the prefix of the topic of a request.

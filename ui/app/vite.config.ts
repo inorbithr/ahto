@@ -18,9 +18,14 @@ const port = Number(process.env.AHTO_UI_PORT ?? 8081);
 // DNS-rebinding page.
 const writeToken = process.env.AHTO_WRITE_TOKEN ?? "";
 const ownOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
-const addWriteToken = (out: { setHeader(name: string, value: string): void }, req: { headers: Record<string, string | string[] | undefined> }) => {
+// A WebSocket upgrade is only taken from the gateway's own origin (src/protocol/config.go, OwnOrigin), so for a call
+// from its own page the dev server also sends the gateway's origin as the Origin. A call from another origin goes on
+// as it came and the gateway refuses it.
+const forward = (out: { setHeader(name: string, value: string): void }, req: { headers: Record<string, string | string[] | undefined> }) => {
   const origin = req.headers.origin;
-  if (writeToken && typeof origin === "string" && ownOrigins.has(origin)) out.setHeader("Ahto-Write", writeToken);
+  if (typeof origin !== "string" || !ownOrigins.has(origin)) return;
+  out.setHeader("Origin", new URL(api).origin);
+  if (writeToken) out.setHeader("Ahto-Write", writeToken);
 };
 // The About page shows the UI's own version and when it was built (src/env.d.ts declares them).
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string };
@@ -116,8 +121,8 @@ export default defineConfig({
     proxy: {
       "/api": { target: api, changeOrigin: true, ws: true, rewrite: (path) => path.replace(/^\/api(?=\/|$)/, "") || "/",
         configure: (proxy) => {
-          proxy.on("proxyReq", addWriteToken);
-          proxy.on("proxyReqWs", addWriteToken);
+          proxy.on("proxyReq", forward);
+          proxy.on("proxyReqWs", forward);
         },
       },
     },

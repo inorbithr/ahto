@@ -122,6 +122,9 @@ func TestWebAppWriteToken(t *testing.T) {
 	if !strings.Contains(idx.body, "Ahto-Write") || !strings.Contains(idx.body, `window.fetch`) {
 		t.Errorf("served index.html has no write-token shim:\n%.400s", idx.body)
 	}
+	if !strings.Contains(idx.body, "window.ahtoWriteToken=t") {
+		t.Errorf("served index.html does not keep the token for the page's WebSocket:\n%.400s", idx.body)
+	}
 	if strings.Contains(idx.body, token) || strings.Contains(idx.body, "</script><x>") {
 		t.Errorf("the token is not HTML-escaped in the page:\n%.400s", idx.body)
 	}

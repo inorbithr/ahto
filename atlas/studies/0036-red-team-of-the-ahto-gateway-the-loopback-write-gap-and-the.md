@@ -486,3 +486,20 @@ binary, `//nolint:gosec`, correctly *listed, not graded*); and
 "No real credential is ever involved"). The last is a false positive `placeholderMark`
 does not catch, and the canonical VEX case: recorded as a concrete example on issue 572.
 No code change: the fixture and the nolint'd calls are correct as written.
+
+## Follow-up (2026-12-04): the write token over `/ws`
+
+Asked: does a write over `/ws` reach the write gate with no Caller, and can the app write over `/ws` at all?
+
+Found, in code and by a test on the code as it stood:
+
+- `/ws` runs behind the same guard as every other route, so each call already carried the upgrade request's Caller, with an empty `WriteToken`. A write over `/ws` with the gate live was refused (permission denied), not let through. The test `no auth frame` passed on the old code.
+- The cost was the other way round: a browser cannot set `Ahto-Write` on an upgrade, so the app served by the gateway could not write over `/ws` when the gate was live. Only the dev server worked, because its proxy adds the header to upgrades.
+- The handler itself did not guarantee a Caller: reached without the guard, a write ran with a nil Caller, which `allowWrite` lets through. Test `TestWebSocketHandlerWithoutGuard` failed on the old code (`frame = {"type":"data",...echo: x}`, want permission_denied).
+- Origin, before: the guard (`http.go`, `guard`) accepted a request whose socket, Host and Origin are loopback (`LoopbackOrigin`), any port, and `/ws` and `/mqtt` accepted with `InsecureSkipVerify` because that check was already done. The gateway sends no CORS headers, so over HTTP a page on another loopback port cannot read an answer, but over a WebSocket (which has no CORS) it could open `/ws` or `/mqtt` and read every read rpc. The write token kept it from writing only. With `allow_remote` the check is off by design.
+
+Decided and built: `/ws` keeps one Caller per connection (`upgradeCaller`, or an empty Caller when there is none). The first frame may be `{"type":"auth","token":...}`; a correct token (same constant-time comparison as `allowWrite`, now `writeTokenOK`, with one shared `errWriteToken`) is attached to the connection's Caller, a wrong one gets the same refusal as HTTP, and a later auth frame is refused. A client may still set the header on the upgrade. The page the gateway serves keeps its injected token as `window.ahtoWriteToken` and `StreamSocket` sends it as the auth frame on open; the dev server needs none.
+
+Origin, now enforced: a WebSocket upgrade (`Upgrade: websocket`, so `/ws` and `/mqtt`) is taken by the guard only with no Origin (a program) or an Origin whose host and port equal the request's Host (`OwnOrigin`, next to `LoopbackOrigin`); an Origin on another loopback port or name gets 403, like any other site. Clients: the built UI is served by the gateway, so its origin is the gateway's; the dev server (`vite.config.ts`) now sends the gateway's origin on a proxied call that came from its own page and leaves any other Origin as it came, so the gateway refuses it; SDKs, the generated snippets and other programs send no Origin. Tests: `TestWebSocketOrigin` (fails before on the other-port cases for both surfaces).
+
+Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.

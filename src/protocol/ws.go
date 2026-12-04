@@ -21,6 +21,7 @@ const MaxSocketCalls = 64
 
 // Frame types of the WebSocket surface.
 const (
+	FrameAuth   = "auth"   // client: the write token, as the first frame
 	FrameCall   = "call"   // client: start a call
 	FrameCancel = "cancel" // client: stop a call
 	FrameData   = "data"   // server: one answer
@@ -38,11 +39,19 @@ const (
 // answer then also has binary frames, [u16 big-endian length of id][id][bytes]; what the
 // bytes and the data frames hold is the Binary's to say. A format the rpc lacks is
 // refused.
+//
+// A browser cannot set a header on the upgrade, so a client that has the gateway's write
+// token (see WriteHeader) sends it as Token in an "auth" frame, the first frame of the
+// connection. Every call on the connection then carries it, as the header does over HTTP;
+// a write without it is refused. A client that sets the header on the upgrade needs no
+// auth frame. Reads never need the token.
 type Frame struct {
 	Type   string `json:"type"`
 	ID     string `json:"id,omitempty"`
 	Rpc    string `json:"rpc,omitempty"`
 	Format string `json:"format,omitempty"`
+	// Token is the write token of an "auth" frame.
+	Token string `json:"token,omitempty"`
 	// IdempotencyKey is the Idempotency-Key of a call (see the HTTP header): the same key
 	// and the same request again within the store's ttl get the first answer, with no
 	// second effect. It is kept per client and signed-in person, as over HTTP.
@@ -64,8 +73,16 @@ func (g *Gateway) wsHandler() http.Handler {
 		defer func() { _ = c.CloseNow() }()
 		c.SetReadLimit(MaxBodyBytes)
 
+		// Every call on the connection carries the upgrade request's Caller, with the write
+		// token the "auth" frame brings. A handler reached without the guard still gets a
+		// Caller of its own, one with no token, never none.
+		caller := upgradeCaller(r.Context())
+		if caller == nil {
+			caller = &Caller{}
+		}
+
 		// The server does not close a taken-over connection when it stops; the gateway does.
-		ctx, cancel := context.WithCancel(r.Context())
+		ctx, cancel := context.WithCancel(WithCaller(r.Context(), caller))
 		stop := context.AfterFunc(g.ctx, cancel)
 		var (
 			mu    sync.Mutex
@@ -94,7 +111,7 @@ func (g *Gateway) wsHandler() http.Handler {
 			send(Frame{Type: FrameError, ID: id, Error: &p})
 		}
 
-		for {
+		for first := true; ; first = false {
 			kind, data, err := c.Read(ctx)
 			if err != nil {
 				return
@@ -105,6 +122,17 @@ func (g *Gateway) wsHandler() http.Handler {
 				continue
 			}
 			switch f.Type {
+			case FrameAuth:
+				// Only before any call, so no running call reads the Caller as it changes.
+				switch {
+				case !first:
+					refuse("", codes.InvalidArgument, "the auth frame is the first frame of a connection")
+				case g.writeTokenOK(f.Token):
+					caller.WriteToken = f.Token
+				default:
+					p := FromError(errWriteToken)
+					send(Frame{Type: FrameError, Error: &p})
+				}
 			case FrameCancel:
 				mu.Lock()
 				if stopCall := calls[f.ID]; stopCall != nil {
@@ -184,7 +212,7 @@ func (g *Gateway) wsHandler() http.Handler {
 					send(Frame{Type: FrameEnd, ID: f.ID})
 				}()
 			default:
-				refuse(f.ID, codes.InvalidArgument, `the type of a frame is "call" or "cancel"`)
+				refuse(f.ID, codes.InvalidArgument, `the type of a frame is "auth", "call" or "cancel"`)
 			}
 		}
 	})

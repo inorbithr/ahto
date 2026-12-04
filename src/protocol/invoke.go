@@ -56,10 +56,19 @@ func (g *Gateway) allowWrite(c *Caller) error {
 	if g.opts.Authorize != nil || g.writeToken == "" || c == nil {
 		return nil
 	}
-	if subtle.ConstantTimeCompare([]byte(c.WriteToken), []byte(g.writeToken)) == 1 {
+	if g.writeTokenOK(c.WriteToken) {
 		return nil
 	}
-	return status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
+	return errWriteToken
+}
+
+// errWriteToken is the refusal of a write that lacks the gateway's write token, on every
+// surface.
+var errWriteToken = status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header (on /ws, in an auth frame sent first): identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http ahto <url> --header \"Ahto-Write: $(ahto write-token)\"")
+
+// writeTokenOK reports whether tok is the gateway's write token, in constant time.
+func (g *Gateway) writeTokenOK(tok string) bool {
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.writeToken)) == 1
 }
 
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
