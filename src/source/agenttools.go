@@ -323,6 +323,19 @@ func rustOf(x, col string) string {
     AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
 }
 
+// useOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d outside a method's own rule, by the rules callers and references share:
+// in the same file (the parser resolved it), through an import of d's directory, by
+// a bare name in d's own directory and language (one package), or through a Rust
+// module path (rustOf).
+func useOf(x, col string) string {
+	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
+  OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
+  OR (d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL AND ` + dirOf(col) + ` = d.dir
+    AND ` + extOf(col) + ` = ` + extOf("d.path") + `)
+  OR ` + rustOf(x, col) + `)`
+}
+
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
 	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
@@ -331,7 +344,7 @@ func isTest(col string) string {
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
-var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
+var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
@@ -495,20 +508,15 @@ var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.contai
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
-    WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
+    WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field' AND (
-  (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
-  OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
-  OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
-    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
-  OR ` + rustOf("c", "cf.path") + `
+WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
-    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
+    AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
 
 // goParam matches one "name Type" of a Go signature, the name in group 1 and the type's
 // name (a pointer's star and a package qualifier kept, type arguments left out) in group
@@ -526,12 +534,7 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 var refSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field' AND (
-  (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
-  OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
-  OR ` + rustOf("x", "rf.path") + `
-  OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
-    AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
+WHERE d.container IS NULL AND d.kind <> 'field' AND ` + useOf("x", "rf.path")
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
 // only when asked, and rx, the Rust modules that name them, which both read.
