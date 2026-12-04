@@ -380,6 +380,7 @@ func (t *trainer) loadChecks(ctx context.Context) error {
 	}
 	t.file, t.checks, t.rep.Checks = f, cs, name
 	t.repo = &check.Repo{Dir: t.dir, Store: store, Now: t.o.Now, Env: t.env}
+	t.repo.ShareMachine(max(t.o.Jobs, 1))
 	t.keys = map[string]string{}
 	for _, c := range cs {
 		st, err := t.repo.State(ctx, f, c)

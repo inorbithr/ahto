@@ -302,3 +302,24 @@ Next steps:
   follow-up so the full path and the plan tool stay untouched here.
 - **Not done:** `mise-action` `cache: true` for node and pnpm; the `ahto-ci` skill is not
   tracked in this repository, so its timings are not here.
+
+## `ahto check run` overloaded a developer Mac, 2026-12-04
+
+**Asked.** The owner reported that an ahto task "runs go and kills my machine" and asked for a fix.
+
+**Found (2026-12-04, on a 14-CPU, 48 GB Mac).**
+- The one-minute load average reached about 327 while several agent sessions worked in ahto checkouts. The busy processes were `go` builds, vets, lints and tests started by `ahto check run`.
+- `-j` defaulted to `runtime.NumCPU()`, so 14 checks ran at once. Each check is a Go command that uses every CPU on its own (GOMAXPROCS and the build's `-p` both default to the CPU count). One run therefore asked for about 14 x 14 threads of work, and two or three sessions running checks at the same time multiplied that.
+- `ahto check affected` and `ahto deps apply` had the same default.
+- `mise run check` adds its own parallelism on top, because it starts its dependency tasks in parallel. That is not changed here.
+
+**Decided.** CI keeps every CPU, since the runner exists for the checks. Off CI (the `CI` variable empty), a run shares the machine:
+- `-j` defaults to a quarter of the CPUs, at least one.
+- Each check gets `GOMAXPROCS` equal to the CPUs divided by `-j`, at least two, unless the environment already sets it.
+- On macOS the process drops to nice 10, and the checks inherit that. On Linux, Go's `setpriority` applies to one thread, so nothing changes there.
+
+An explicit `-j` still wins for the job count.
+
+**Built.** `src/check/load.go` adds `DefaultJobs` and `Repo.ShareMachine`. The priority code is in `priority_darwin.go` and `priority_other.go`. `Repo.environ` appends `GOMAXPROCS` when `Repo.Procs` is set. All three commands use them. Tests are in `src/check/load_test.go`.
+
+**Not proven live.** Nobody has yet measured the load average of a full local `ahto check run` before and after the change on the same tree.
