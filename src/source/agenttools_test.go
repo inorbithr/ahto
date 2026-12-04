@@ -1450,3 +1450,37 @@ func TestRelevantTestsRustOnly(t *testing.T) {
 		t.Errorf("rows = %v, command = %q", rows, got)
 	}
 }
+
+// TestExplainSymbolScansTheNameOnce checks that explain_symbol reads the symbols of the
+// name once (nsym) and that the rule, definition and version parts read nsym, not the
+// symbols table, which is sorted by blob and not by name.
+func TestExplainSymbolScansTheNameOnce(t *testing.T) {
+	t.Parallel()
+	srv, id := benchServer(t, agentFixture(t))
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := agentQuery(explainSymbol)(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Open"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Release()
+	if got := strings.Count(n.SQL, "FROM symbols WHERE name = ?"); got != 1 {
+		t.Errorf("symbols scanned by name %d times, want 1", got)
+	}
+	for _, join := range []string{"JOIN symbols s ON s.blob_oid = f.oid", "JOIN symbols s ON s.blob_oid = h.new_oid"} {
+		if strings.Contains(n.SQL, join) {
+			t.Errorf("a name part still reads symbols: %q", join)
+		}
+	}
+}

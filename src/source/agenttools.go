@@ -360,10 +360,14 @@ func isTestFile(col string, poly bool) string {
 var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
+// nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols,
+// DeclLineSQL and the versions of addHistory read.
+const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc`
+
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
-// clause over f and symbols s) with line: the line after the last line of the
-// definition's doc comment, else start_line. The line comes from query.DeclLineSQL, the
-// same expression every other declaration view uses.
+// clause over f and symbols s, or nsym s for a name) with line: the line after the last
+// line of the definition's doc comment, else start_line. The line comes from
+// query.DeclLineSQL, the same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
 	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
@@ -409,8 +413,14 @@ func inPath(col string, call function.BuiltinCall) (string, []any) {
 // Type of Type.Method), directory (pkg.Func where no container pkg holds Func: the plain
 // function Func in a directory named pkg), or none (pkg is neither). The tree at the
 // commit decides, also for the history, which reads older versions of it.
+//
+// It adds nsym first: the symbols of the bare name in every blob of the lake. The parts
+// of a name (rule, the definitions d or t, the versions v) read nsym, not symbols, so the
+// table, sorted by blob and not by name, is scanned for the name once per query instead
+// of once per part.
 func addRule(p *parts, call function.BuiltinCall) {
 	name, container, fromName, _ := symbolName(call)
+	p.sql("nsym", `SELECT `+nsymCols+` FROM symbols WHERE name = ?`, name)
 	if !fromName {
 		how := "name"
 		if container != "" {
@@ -420,7 +430,7 @@ func addRule(p *parts, call function.BuiltinCall) {
 		return
 	}
 	scope, scopeArgs := inPath("f.path", call)
-	const from = `SELECT 1 FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.name = ? AND `
+	const from = `SELECT 1 FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.name = ? AND `
 	args := append([]any{name, container}, scopeArgs...)
 	args = append(args, name, container, container)
 	p.sql("rule", `SELECT CASE WHEN EXISTS (`+from+`ltrim(coalesce(s.container, ''), '*') = ? AND `+scope+`) THEN 'container'
@@ -483,10 +493,11 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 }
 
 // addDefinitions adds d, the definitions of the name, container and path params at the
-// tree f: at most max, code before tests and declarations before fields.
+// tree f, read from nsym (addRule): at most max, code before tests and declarations
+// before fields.
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
-	addSymbols(p, "d", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
+	addSymbols(p, "d", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE `+cond+`
 QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line, s.name, s.container, s.idx) <= `+strconv.Itoa(max), args...)
 }
 
@@ -590,7 +601,7 @@ func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
 		narrow = ` AND h.path IN (SELECT path FROM d)`
 	}
 	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s", "SELECT new_oid FROM h")+` AS line, s.end_line::BIGINT AS end_line
-FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
@@ -795,7 +806,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	addRule(p, call)
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
-	addSymbols(p, "t", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
+	addSymbols(p, "t", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM t)`)
