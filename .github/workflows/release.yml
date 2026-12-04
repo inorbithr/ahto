@@ -222,6 +222,10 @@ jobs:
           # and the generated notes after it. No file means generated notes only.
           notes=()
           if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
+          # Start the generated notes at the last published release, not the previous tag: a tag
+          # whose build failed publishes no release, so its PRs would drop out of the next notes.
+          prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$prev" ]; then notes+=(--notes-start-tag "$prev"); fi
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
@@ -321,8 +325,9 @@ jobs:
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
-        run: scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-          AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
+        run: |
+          scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
@@ -429,8 +434,9 @@ jobs:
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
-        run: scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-          AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
+        run: |
+          scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
