@@ -49,8 +49,8 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_timers_enabled` | advisories, speed, bundle | which timers run |
 | `ahto_manage_packages`, `_caddy`, `_firewall`, `_services` | `true` | turn a part off when something else owns it |
 
-Secrets are never in the role. Optional environment files such as `/etc/ahto/publish.env` are
-yours to create on the host; the units read them if they exist.
+Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
+`/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.
 
 ## Keep the role and the script in step
 
