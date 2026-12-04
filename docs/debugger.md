@@ -59,7 +59,8 @@ An agent goes through it when its base URL points at the tap:
 For example `ANTHROPIC_BASE_URL=http://127.0.0.1:4319/tap/anthropic claude`. The agent's own
 key passes through; the tap keeps the headers with every secret masked, the model, the
 tools the agent offered, the status, the sizes, the time to the first token and the tokens. It keeps no prompt or output text unless
-`--tap-bodies` is on. The last 4096 calls are kept in memory only.
+`--tap-bodies` is on. The last 4096 calls are kept in memory only. Only a loopback caller
+reads them, and with sign-in on only an admin, as with the [agent runs](agents.md#runs).
 
 | Call | What it returns |
 |---|---|
