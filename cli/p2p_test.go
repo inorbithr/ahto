@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,6 +93,9 @@ func TestP2PKeyCommands(t *testing.T) {
 // disables c in beta and the process gets SIGHUP, c is cut off and b stays in acme: the
 // reload reaches every network, each with its own list.
 func TestP2PServeReloadsPeers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the reload is a SIGHUP to this process, which Windows cannot send")
+	}
 	p2pEnv(t)
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys")

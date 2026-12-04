@@ -356,7 +356,7 @@ Decided and built:
 - Usage: a stream that sends usage twice was summed by the old loop; the `Turn` keeps the
   last. That is right for a provider that sends usage once, or as running totals; it would be
   wrong only for one that sends per-chunk deltas, and none is known. Usage is no longer added
-  when the stream fails after a usage chunk (the run fails anyway). The `Turn` also reads
+  when the stream fails after a usage chunk (the run fails anyway). *Superseded 2026-12-04 (issue #800).* The `Turn` also reads
   `input_tokens`, `output_tokens` and `cache_read_input_tokens`, so a chat-compatible server
   that sends those counts them too. Each event is parsed twice (the `Turn`, then the hook),
   which is fine at chat volume.
@@ -371,3 +371,10 @@ Proof: `TestChatStreamShapes` (CRLF, comments, `data:` without a space, padded `
 open connection after the reply, bad JSON, oversize event) passes on the old loop except the
 oversize case, which is the intended bound change, and passes on the new one. Race tests of
 `src/agent` and `src/agenttap` ran on the build server.
+
+- 2026-12-04 (issue #800): found, a chat stream that failed after a usage chunk dropped that
+  usage, so a failed run was under-counted. Decided, the tokens were spent, so count them: no
+  new API, the existing `Turn` fields are read right after `Stream` on every path. Built,
+  `chatAgent.turn` adds input, output and cache-read tokens before it checks for a stream
+  error, and `loop` sends one usage event for a failed turn. Test: `TestChatStreamShapes`
+  (usage chunk, then a cut chunk).

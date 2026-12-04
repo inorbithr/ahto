@@ -4482,3 +4482,22 @@ commit when there is no branch. Built: `TestDetachedHeadResolvesAfterRecrawl` (r
 after). Note: a lake whose snapshot already holds a NULL target keeps it until HEAD moves, because
 the snapshot id is unchanged. The `head_tree` macro still joins refs on `head_target`, so it
 returns nothing for a detached HEAD (follow-up).
+
+### head_tree and old detached snapshots (2026-12-04, issues 757 and 758)
+
+Asked: `head_tree` returned nothing for a detached HEAD (757), and a lake crawled before 731 kept a
+NULL target for it (758).
+Found: the macro joined `refs` on `head_target`, which for a detached snapshot is a commit, so the
+join matched no ref. The batched head resolution in `browse.go` (`resolveHeads`) held a second copy
+of the `DefaultBranch` query and cached the commit as the branch name; that copy now ignores a
+detached snapshot as `DefaultBranch` does. For 758, the snapshot id hashes the HEAD state, not the
+column, so the old row has the same id and is never rewritten; the detached commit is not stored
+elsewhere in the lake, so a read cannot repair it.
+Decided: the macro takes the commit from `head_target` when `head_state` is `detached`, else the ref
+as before. The repair runs on the next crawl, not in a migration: the lake has no migration
+pattern for row values, it has `ManifestChange.Replace` (as `RepairIdents` uses), and the crawl is
+the only place that knows the detached commit. `writeSnapshot` fills a NULL target of the same
+snapshot and replaces the (small) snapshots table in that publish. An unchanged crawl does this
+too and `SkipUnchanged` does not skip it; once repaired, an unchanged crawl writes nothing again.
+Limit: a snapshot whose repository never gets crawled again stays NULL, and `head_tree` is NULL for it.
+Built: `TestHeadTreeOfDetachedHead` (src/source), `TestDetachedTargetRepairedOnRecrawl` (src/crawl).

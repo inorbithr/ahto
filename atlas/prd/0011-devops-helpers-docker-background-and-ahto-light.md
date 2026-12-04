@@ -60,7 +60,7 @@ Acceptance criteria are in each issue; this table is the summary.
 | 4 | #700 `serve --background` (another worker builds it) | detach, pid and log file, already-running, failed-start tests |
 | 5 | #699 Helm chart `deploy/helm/ahto` | `helm lint`, `helm template` and schema check in CI; kind or k3d install smoke |
 | 6 | #701 `ahto query-service` and its image | Go Flight SQL client returns the same rows as `ahto query`; spike numbers on the build server |
-| 7 | #702 ahto-light build | no duckdb-go in `go list -deps`; same answers as full build on a real crawl; benchmark and MCP smoke against main |
+| 7 | #702 ahto-light build | no duckdb-go in `go list -deps`; same answers as full build on a real crawl; benchmark and MCP smoke against main. Done 2026-12-04 for `query` and `serve` (see the log); the rest of the commands are follow-ups |
 
 Order: 3 and 4 first (others build them now), then 2 and 1, 5 after 3, 6 then 7. Items 6 and 7 touch query and the MCP, so the stability rule applies: speed benchmark against main and an MCP smoke run before merge.
 
@@ -172,6 +172,28 @@ machine today (sigstore TUF fetch failed); CI runs the mise task. The converge f
 now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
 run was arm64; the vendor repository serves amd64 too).
 
+### 2026-12-04: #721 converge in CI
+
+Asked: a molecule or CI converge for the Ansible role, preferring the existing
+`scripts/deploy-check.sh ansible-docker` if cheaper. Decided: run that script, not molecule.
+Molecule would add a config, a driver and a pinned dependency to reach the same one converge the
+script already does (container, stub binary, healthz, idempotence, check mode). `ci.yml` runs
+inside the CI image, which has no docker, so the converge is a workflow of its own,
+`.github/workflows/ansible-converge.yml`, modelled on `tla.yml`: path-filtered (role, script,
+demo script), not a required check, same pinned action commits. Lint and the drift check stay in
+`ci/checks.json` (`deploy:ansible`). Built: the workflow, and the "not in CI" wording in the
+script header and the role README is corrected. Proof: the script ran green locally (see #723);
+the workflow's first run is on the PR. Not proven: a run on the hosted runner before the PR ran.
+
+### 2026-12-04: #722 held for a decision
+
+Asked: make `scripts/demo-server.sh` call the role. Found: the issue does not settle whether the
+demo host gets ansible-core, which Caddy source the demo uses, whether the script stays as a
+wrapper, or whether ufw belongs in the role. Decided: stop and report, change nothing; the
+questions are on the issue (comment of 2026-12-04). Cheapest path once decided: a wrapper that
+runs `ansible-playbook -c local` with the demo's variables, then delete the heredocs and the drift
+check, proven by the container converge and a diff of rendered files.
+
 Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
 network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
 Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
@@ -217,6 +239,10 @@ path (`docker build`, `k3d image import` or `kind load docker-image`, `image.rep
 `image.tag`, `image.pullPolicy=Never`). No template change.
 
 Built: `deploy/helm/ahto/README.md`. `helm lint` and `helm template` pass. Not run: a cluster.
+
+- 2026-12-04, #701 `ahto query-service` (item 4, step one of ahto-light): built `src/queryservice` (an Arrow Flight SQL server over the lake) and `cli/queryservice.go`. It reuses `query.OpenLakes`, `engine.LockDown` and `engine.SelectArrow` (the read-only check, the shadow, email hiding and the row limit are the gateway's, not a copy), the manifest poll of `source.refresh` (`source.PollInterval`, the same lake id and sequence test), `source.StatusOf` (the gateway's error to gRPC code map, now exported) and `loopback.Addr`. Auth is a bearer token compared in constant time, required on any non-loopback address; TLS by `--tls-cert` and `--tls-key` or a proxy. The image is `deploy/docker/Dockerfile.query-service` on top of the #709 image (same binary, same non-root user, same architectures); the Helm chart has an optional `queryService` Deployment and Service with its own pod labels. Proof: `cli/queryservice_test.go` starts it on a free port and a Go Flight SQL client gets the rows `ahto query sql -o csv` prints for a fixed set of statements; writes, multi statements, a missing table, a missing and a wrong token are refused; a new crawl shows within the poll; TLS and the health check in `src/queryservice`. Not built here: the worker process of `source/isolate.go` (operating-system time and memory caps per query) is not applied, so step one runs the engine in the service process with the engine's own limits (follow-up); publishing the image needs a `.github/` change (follow-up); the `ahto_light` client is #702. Numbers of the spike are in the PR.
+
+- 2026-12-04, #702 ahto-light (item 4, step two): a build with the tag `ahto_light` has no cgo and no duckdb-go and reaches DuckDB through `ahto query-service`. Found first: the engine's API leaks driver types (`*sql.Rows`, the duckdb connector), so a stub of the adapter was not possible; the light build is its own small package, `src/light`, and an entrypoint `entrypoint/main_light.go`, and the default build is unchanged except for the build tag on `entrypoint/main.go` and its test. What the wire API allows is read-only SELECT, so the light build has `query sql`, `query file`, `serve` and `version`; every other command needs the lake in process and stays in the full build (follow-ups name the typed actions a later service version would need). `src/light` holds the narrow interfaces (`Selector`, `ArrowSelector`; `*query.Engine` satisfies both, checked by a test), the Flight SQL client (`light.Client`, the arrow-go `flightsql` client, bearer token, optional TLS and CA), the SourceService with `RunQuery` and `StreamQuery` over a `Selector` (so `source_run_query` and the Arrow route `/arrow/v1/<repo>/query` answer as in the full build, and the gateway of a light build allows only those rpcs plus the base service), and the command line. Reused, not copied: `protocol.New` and `ServeListener`, `records.Write`, the arrow-go client, `arrow.WriteIPC` and `arrow.ContentType`. Unified: the select row limits and timeouts (`query.SelectArgs` and its constants) moved to the pure package `src/internal/selectlimits`, which both the engine and the light service call; the bearer token reader of the query service moved to `light.Token`, which `cli/queryservice.go` now calls. Proof (nevio-server, 2026-12-04): `go list -deps -tags ahto_light ./entrypoint` and `go version -m` show no duckdb module; `CGO_ENABLED=0` builds for linux amd64 and arm64, darwin amd64 and arm64 and windows amd64; sizes and start-up are in the PR; a light binary answers `query sql` and an MCP `tools/call source_run_query` against a running `ahto query-service` on a test lake, with the same rows as the full binary; a DROP and a missing token are refused with the service's codes. `cli/light_test.go` proves the same in the default build. Not built here: the typed actions for holders, heads and the stores, a CI job for the light build (needs `.github/`, follow-up), release archives and an image of the light build, per-query worker caps on the service (#701 follow-up). Study 0052 has the design note.
 
 ## Helm chart install proof on kind, with a crawl, 2026-12-04 (#712)
 
