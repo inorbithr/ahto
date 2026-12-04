@@ -89,6 +89,12 @@ ahto_manage_packages: true
 ahto_manage_caddy: true
 ahto_manage_firewall: true
 ahto_manage_services: true  # false: write every file, start nothing (a container without systemd)
+# The Caddyfile uses handle_errors, which Ubuntu 24.04's caddy (2.6.2) rejects. true adds the
+# vendor's APT repository (signed key, deb822) before the packages are installed, so apt
+# installs the vendor's caddy. Off by default: the demo host already has a recent caddy.
+ahto_caddy_repo: false
+ahto_caddy_repo_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+ahto_caddy_repo_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
 ahto_packages:
   - caddy
   - ufw

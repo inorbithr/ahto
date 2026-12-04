@@ -147,6 +147,31 @@ and unit as expected. Not proven: the `apt` and `release` binary sources against
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
 script instead, and molecule is a follow-up.
 
+### 2026-12-04: #723 Caddy repository variable in the role
+
+Asked (issue #723): the role installed the distro Caddy, which fails `caddy validate` on the
+script's Caddyfile (`handle_errors`, Ubuntu 24.04 ships 2.6.2).
+
+Built: `ahto_caddy_repo` (default `false`), `ahto_caddy_repo_url` and `ahto_caddy_repo_key_url`.
+When true, a `deb822_repository` task (signed key, `install_python_debian`) adds the vendor's APT
+repository before the packages are installed. Default is off so the demo host's behaviour is
+unchanged. The container check no longer installs Caddy by hand: it passes
+`-e ahto_caddy_repo=true`, so the converge now covers the task (the hand-written repository lines
+in `scripts/deploy-check.sh` were a second implementation of the same thing and are gone). The
+container's `ansible-core` is pinned to 2.21.7: 2.22.1 is the latest release but pip finds no 2.22
+for the Python 3.12 of Ubuntu 24.04 (checked 2026-12-04), so 2.21.7 is the latest that installs.
+
+Finding while proving it (2026-12-04): the first container run failed. The role's package task
+keeps the apt index for an hour (`cache_valid_time`), so a repository added in the same run was
+never read and apt installed Ubuntu's 2.6.2. The role now runs `apt update_cache` right after the
+repository changes. Proof: in one Ubuntu 24.04 container the converge installs Caddy 2.11.9,
+`/api/healthz` answers through it, the second run and `--check` report `changed=0`; yamllint,
+ansible-lint (production profile), the syntax check and the drift check pass. The checks ran with
+the pinned versions from pip because `mise run deploy:ansible` could not install `uv` on this
+machine today (sigstore TUF fetch failed); CI runs the mise task. The converge failure output is
+now printed (it was hidden). Not proven: the task on a real server, a non-arm64 container (this
+run was arm64; the vendor repository serves amd64 too).
+
 Helm P2P port (issue 738, 2026-12-04). Asked: the chart could not expose the P2P port or join a
 network. Found: the Deployment had only the `http` port and the one Service was the gateway's.
 Decided: a separate `<fullname>-p2p` Service (own type and annotations) so the gateway Service
