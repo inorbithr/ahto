@@ -105,3 +105,7 @@ The owner asked to watch P50, P95 and P99.
 ## Status
 
 Awaiting the owner's design approval. No UI pull request until then.
+
+## Packets table fit (2026-12-04)
+
+Cause of the right-hand clip: the shared `TABLE` const hard-codes `min-w-[820px]` (and the packets view added a wider override), so with the inspector open the table (about 752 px card at 1440, 592 px at 1280) was wider than its card and scrolled, cutting the Model column. Fix: the card is a container (`@container`), the table takes `min-w-0!`, and columns drop by card width (Session, In, Out, Bytes below 56rem; Agent below 48rem; Dir below 42rem; the agent name moves into the summary line). Model truncates with an ellipsis and a title tooltip. The phone layout (below md) is unchanged. Checked at 1440, 1280 and 390 px, light and dark.

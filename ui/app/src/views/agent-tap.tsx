@@ -27,6 +27,10 @@ const kindMatch = (p: TapPacket, k: string) => !k || (k === "model" ? p.kind ===
 const lat = (ms: number | undefined) => (ms === undefined ? "-" : latencyText(ms));
 const trio = (q: Quantiles) => (q ? [lat(q.p50), lat(q.p95), lat(q.p99)] : ["-", "-", "-"]);
 const PHONE = "max-md:hidden";
+/** Columns that go when the card is narrower than 56rem (the inspector takes a third of the page), the agent below 48rem and the direction below 42rem. */
+const MID = "@max-4xl:hidden";
+const MID2 = "@max-3xl:hidden";
+const MID3 = "@max-2xl:hidden";
 
 /** Headers as a name and value table: the same `Facts` the inspector uses for its rows; no key column, so long header names are not cut. Values arrive masked and are shown as given. */
 function Headers({ rows, empty }: { rows: readonly { name: string; value: string }[] | undefined; empty: string }) {
@@ -101,20 +105,20 @@ function Packets({ params, set }: Q) {
         <Seg label="Stream" value={follow} options={[["follow", "Follow"], ["pause", "Pause"]]} onChange={setFollow} />
       </div>
       <StatStrip rows={rows} />
-      <section className={cn(CARD, "relative overflow-x-auto")}>
-        <table className={cn(TABLE, "max-md:min-w-0 md:min-w-[980px]")}>
+      <section className={cn(CARD, "@container relative overflow-x-auto")}>
+        <table className={cn(TABLE, "min-w-0!")}>
           <thead className={HEAD}>
             <tr>
               <th className={cn(TH, PHONE)}>Time</th>
-              <th className={cn(TH, PHONE)}>Agent</th>
-              <th className={cn(TH, PHONE)}>Session</th>
-              <th className={cn(TH, PHONE)}>Dir</th>
+              <th className={cn(TH, PHONE, MID2)}>Agent</th>
+              <th className={cn(TH, PHONE, MID)}>Session</th>
+              <th className={cn(TH, PHONE, MID3)}>Dir</th>
               <th className={TH}>Kind</th>
               <th className={cn(TH, PHONE)}>Model</th>
-              <th className={cn(TH, PHONE, "text-right")}>In</th>
-              <th className={cn(TH, PHONE, "text-right")}>Out</th>
+              <th className={cn(TH, PHONE, MID, "text-right")}>In</th>
+              <th className={cn(TH, PHONE, MID, "text-right")}>Out</th>
               <th className={cn(TH, "text-right")}>Latency</th>
-              <th className={cn(TH, PHONE, "text-right")}>Bytes</th>
+              <th className={cn(TH, PHONE, MID, "text-right")}>Bytes</th>
               <th className={TH}>Status</th>
             </tr>
           </thead>
@@ -122,21 +126,21 @@ function Packets({ params, set }: Q) {
             {rows.map((p) => (
               <tr key={p.n} className={ROW} aria-selected={p.n === pick} onClick={() => set({ packet: p.n === pick ? null : String(p.n) })}>
                 <td className={cn(PHONE, "text-muted-foreground font-mono whitespace-nowrap")}>{p.time}</td>
-                <td className={cn(PHONE, "whitespace-nowrap")}>{p.agent}</td>
-                <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.session}</td>
-                <td className={cn(PHONE, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
-                <td className="max-md:max-w-[150px] md:min-w-[160px]">
+                <td className={cn(PHONE, MID2, "whitespace-nowrap")}>{p.agent}</td>
+                <td className={cn(PHONE, MID, "font-mono whitespace-nowrap")}>{p.session}</td>
+                <td className={cn(PHONE, MID3, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
+                <td className="max-md:max-w-[150px] md:min-w-[120px]">
                   <div className="whitespace-nowrap">{KIND_TEXT[p.kind]}</div>
-                  <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[290px]">
-                    <span className="md:hidden">{p.agent} · </span>
+                  <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[200px]">
+                    <span className="@3xl:hidden">{p.agent} · </span>
                     {p.summary}
                   </div>
                 </td>
-                <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.model || "-"}</td>
-                <td className={cn(PHONE, NUM)}>{dash(p.tokIn)}</td>
-                <td className={cn(PHONE, NUM)}>{dash(p.tokOut)}</td>
+                <td className={cn(PHONE, "max-w-[110px] truncate font-mono")} title={p.model || undefined}>{p.model || "-"}</td>
+                <td className={cn(PHONE, MID, NUM)}>{dash(p.tokIn)}</td>
+                <td className={cn(PHONE, MID, NUM)}>{dash(p.tokOut)}</td>
                 <td className={NUM}>{p.ms ? lat(p.ms) : "-"}</td>
-                <td className={cn(PHONE, NUM)}>{bytesText(p.bytes)}</td>
+                <td className={cn(PHONE, MID, NUM)}>{bytesText(p.bytes)}</td>
                 <td>
                   <Pill square tone={p.status === "error" || Number(p.status) >= 400 ? "bad" : "live"}>
                     {p.status}
