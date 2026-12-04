@@ -1378,6 +1378,22 @@ ready pull request, then deploy.
   deploy's own `ahto version` line, not from the live endpoint. Each deploy now has a short
   window of 502s on `/api/*`; how long it lasts on the demo's lake was not measured.
 
+## Demo at 48b4f58a: key and certificate files only tests use are set aside (2026-12-04)
+
+- **Shipped.** main 48b4f58a (deploy built `v0.1.8-11-g48b4f58a`) after main CI passed on that
+  commit. It includes #692: a key or certificate file under a `testdata/` or `fixtures/` folder,
+  or one that only a test in its folder names, is set aside instead of graded.
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 15:29:21 UTC,
+  done 15:29:51 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart (the port opens once the heads load),
+  then 200.
+- **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
+  documentation address or placeholder path.
+- **golang/go after the deploy.** `GET /api/v1/security/posture` at 146327d7: grade A, no known
+  vulnerable version among 42 packages, 112 findings listed and not graded (dangerous calls),
+  79 set aside, no KEV and no fixable advisory.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built

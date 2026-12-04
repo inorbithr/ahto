@@ -1709,3 +1709,74 @@ Decided: the `methods` follow-up is dropped.
 - Counting a Rust type's methods through its trait impls would over-count (`Notify` would
   answer 8 against 7).
 - The gain is about 0.8 s on one task out of 16.
+
+### hot_files as a core tool (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+In the `f31e78d7` rerun, ahto alone answered `recent hot` questions with long SQL in
+`source_run_query` (13 calls) and called `function_call` twice. `function_call` can run
+any function, so its annotations say it may write, and the model avoids it for reads. This
+change lists `hot_files` in the core view as a tool of its own: read only, idempotent, not
+destructive, forwarding to the `hot_files` function with `last`, `since`, `until`, `path`
+and `limit`. The write gate lets it through as a builtin. The `source_run_query` note says
+non-merge is `parent_count < 2` and points the most changed files to `hot_files`. The
+`source_list_authors` note says it lists the authors of non-merge commits that change a
+path, most first. The core descriptions stay within their byte budget (2345).
+
+Same questions, seeds and command as the section above, on a gateway built from this
+branch. The runs were recorded over 3 min 33 s; model spend 2.93 USD. The `f31e78d7`
+numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Refused |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 47/48 | 5.96 (1.46) [6.59] | 5.66 [6.10] | 2.15 [2.10] | 0.0214 [0.0214] | 325 [326] | 0 |
+| files, git and ahto | 48 | 48/48 | 5.65 (1.36) [6.76] | 5.69 [6.36] | 2.19 [2.12] | 0.0234 [0.0237] | 320 [358] | 0 |
+| ahto alone | 48 | 48/48 | 6.26 (1.90) [6.94] | 5.84 [6.34] | 2.10 [2.25] | 0.0163 [0.0151] | 373 [418] | 0 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 9.9, 2.0 | 7.1, 2.0 | 7.3, 2.0 |
+| definition | 5.2, 2.2 | 4.6, 2.0 | 5.4, 2.0 |
+| dir author | 4.9, 2.0 | 7.0, 2.8 | 6.4, 2.0 |
+| first added | 6.1, 2.0 | 5.3, 2.0 | 7.3, 2.5 |
+| methods | 7.2, 2.7 | 6.3, 2.3 | 5.8, 2.2 |
+| package size | 5.4, 2.0 | 4.8, 2.0 | 5.4, 2.2 |
+| recent hot | 5.7, 2.0 | 5.5, 2.3 | 5.8, 2.3 |
+| requires | 5.6, 2.0 | 4.7, 2.0 | 4.4, 2.0 |
+
+- The model service was faster on the day: files and git, which this change does not
+  touch, went from 6.59 s to 5.96 s. Compare the gaps, not the seconds. ahto alone is
+  0.30 s behind files and git in the mean (0.35 s before) and 0.18 s in the median (0.24 s
+  before). files, git and ahto is now the fastest arm, 0.31 s ahead of files and git.
+- ahto alone made no `function_call` (2 before) and 2 `source_run_query` calls (13
+  before). It called `hot_files` 5 times, `source_list_authors` 6, `source_get_file` 13,
+  `source_search` 10, `source_list_history` 6, `source_get_file_summary` 6 and
+  `explain_symbol` 5; 1.10 calls a run (1.25 before).
+- The steered questions got faster and cheaper for ahto alone:
+  - `lookup-go-02` (recent hot): 6.71 s to 5.90 s, 367 to 311 output tokens, 0.0076 to
+    0.0070 USD.
+  - `lookup-tokio-02` (recent hot): 6.76 s to 5.49 s, 313 to 239 output tokens, 0.0070 to
+    0.0063 USD; `hot_files` alone.
+  - `lookup-go-03` (dir author): 6.59 s to 5.18 s, 425 to 237 output tokens, 0.0076 to
+    0.0057 USD; `source_list_authors` alone.
+  - `lookup-tokio-03` (dir author): 6.52 s to 4.63 s, 0.0074 to 0.0060 USD.
+  - files, git and ahto on `lookup-go-02`: 9.21 s to 5.38 s.
+- `lookup-tokio-04` (methods) went from 13.55 s to 7.79 s in the mean but cost more
+  (0.0414 to 0.0568 USD); it is the same task as in the section above, and these questions
+  did not change for it.
+- ahto alone cost 0.0163 USD a run against 0.0151. The rise is in the `source_search`
+  answers and their cache writes, not in the steered tasks: `lookup-go-07` (call sites)
+  went from 8.21 s to 10.66 s, 0.0165 to 0.0245 USD and 662 to 782 output tokens. ahto
+  alone is still 24% cheaper a run than files and git.
+
+Decided:
+
+- `hot_files` stays a core tool, read only, beside `explain_symbol`, `explain_change`,
+  `impact` and `relevant_tests`. A ready-made read the model needs often belongs in the core
+  view as its own tool, not behind `function_call`.
+
+Not done:
+
+- `call sites` is now the slowest kind for ahto alone (9.9 s). Its answers come from
+  `source_search`; the next change looks at what those answers carry, to cut their
+  output and cache cost.
+- One run of 3 seeds; the model service's speed on the day moves every arm.

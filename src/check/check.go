@@ -163,6 +163,9 @@ type Repo struct {
 	// the base branch tip). When set, a check whose inputs are the same at Base and at HEAD
 	// is skipped: main's own run owns it. See PullRequestBase.
 	Base string
+	// Procs, when above 0, is the GOMAXPROCS each check gets unless its environment sets
+	// one. ShareMachine sets it off CI.
+	Procs int
 }
 
 // PullRequestBase is "HEAD^1" when HEAD is a merge commit with two parents, which is what
@@ -228,9 +231,9 @@ func (r *Repo) skipUnchanged(ctx context.Context, f *File, c Check) string {
 // environ is the environment of a check, and of the git commands that read the work tree.
 func (r *Repo) environ() []string {
 	if r.Env != nil {
-		return r.Env
+		return withProcs(r.Env, r.Procs)
 	}
-	return childenv.Tools(os.Environ(), r.Pass...)
+	return withProcs(childenv.Tools(os.Environ(), r.Pass...), r.Procs)
 }
 
 func (r *Repo) now() time.Time {

@@ -36,7 +36,7 @@ func (f *fnStub) last(t *testing.T) *functionv1.CallRequest {
 	return f.calls[len(f.calls)-1]
 }
 
-// The bare /mcp lists explain_symbol, explain_change, impact and relevant_tests as read-only
+// The bare /mcp lists explain_symbol, explain_change, impact, relevant_tests and hot_files as read-only
 // tools; calling one on a loopback gateway with a write token and no Ahto-Write header
 // works, as a Call of a built-in only reads; the same Call of a function that is not a
 // built-in is still refused.
@@ -52,7 +52,7 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	for _, tool := range listTools(t, bare) {
 		listed[tool.Name] = tool
 	}
-	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests"} {
+	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests", "hot_files"} {
 		tool := listed[name]
 		if tool == nil {
 			t.Errorf("bare /mcp lacks %s", name)
@@ -64,7 +64,14 @@ func TestMCPDirectBuiltins(t *testing.T) {
 		}
 		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 		want := []string{"repository", "commit", "name", "path", "limit"}
-		if name != "explain_symbol" {
+		switch name {
+		case "hot_files":
+			want = []string{"repository", "commit", "last", "since", "until", "path", "limit"}
+			if last, _ := props["last"].(map[string]any); last["type"] != "integer" {
+				t.Errorf("hot_files last: %v", last)
+			}
+		case "explain_symbol":
+		default:
 			want = append(want, "paths", "diff")
 		}
 		for _, p := range want {

@@ -478,7 +478,7 @@ func TestCoreNotes(t *testing.T) {
 	}
 	// The core view answers the first test's questions (Study 0009) in one call each, as the
 	// full instructions do: it names the built-in and its argument.
-	for _, hint := range []string{"explain_symbol, explain_change, impact and relevant_tests", "hot_files", "exported_api with args.container",
+	for _, hint := range []string{"explain_symbol, explain_change, impact, relevant_tests and hot_files", "exported_api with args.container",
 		"language_breakdown with args.path"} {
 		if !strings.Contains(coreDescriptions["function_call"], hint) {
 			t.Errorf("function_call's core note lacks %q", hint)
