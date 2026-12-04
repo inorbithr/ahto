@@ -77,12 +77,12 @@ test("list screen: with no network it is an empty state with the two actions; a 
   assert.equal(empty.match(/Join with an invite/g)?.length, 1);
   assert.doesNotMatch(empty, /ahto p2p ca init/);
   const old = text(html(createElement(ui.NetworkListScreen, { nets: null, error: "no route matches the path", store: noStore })));
-  assert.match(old, /This gateway does not serve networks; update ahto to use them\./);
+  assert.match(old, /This gateway is an older build and does not have networks; update ahto to use them\./);
   assert.doesNotMatch(old, /no route matches/);
   assert.doesNotMatch(old, /Create a network|Join with an invite/);
   const boom = text(html(createElement(ui.NetworkListScreen, { nets: null, error: "boom", store: noStore })));
   assert.match(boom, /did not load/);
-  assert.doesNotMatch(boom, /does not serve networks/);
+  assert.doesNotMatch(boom, /older build/);
 });
 
 test("list screen: Finish joining shows only on the row of a join that waits for a grant", () => {
@@ -187,4 +187,20 @@ test("admit and finish screens: the admin admits with the grant key and publishe
   const done = text(html(createElement(ui.FinishedShown, { done: { network: "acme", psk_file: "/x/acme.psk", restart_required: true }, onDone: () => {} })));
   assert.match(done, /Finished joining acme/);
   assert.match(done, /\/x\/acme\.psk/);
+});
+
+test("off screen: a gateway that refuses networks gets the explainer, the two lines to run it and no actions", () => {
+  const pub = text(html(createElement(ui.NetworksOffScreen, { off: "public" })));
+  assert.match(pub, /Run it on your machine/);
+  assert.match(pub, /Off on this public gateway/);
+  assert.match(pub, /no sign-in/);
+  assert.match(pub, /curl -fsSL https:\/\/ahto\.dev\/install\.sh \| sh/);
+  assert.match(pub, /ahto serve/);
+  assert.match(pub, /Your networks, as cards/);
+  assert.match(pub, /Invite a machine/);
+  assert.match(pub, /Who is connected/);
+  assert.doesNotMatch(pub, /Create a network|Join with an invite|Make invite|older build/);
+  assert.doesNotMatch(pub, /peerd|@/);
+  assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "remote" }))), /takes clients from other machines/);
+  assert.match(text(html(createElement(ui.NetworksOffScreen, { off: "refused" }))), /refuses the networks service/);
 });
