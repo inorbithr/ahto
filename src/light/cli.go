@@ -182,7 +182,7 @@ func runHealth(ctx context.Context, args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := Health(ctx, cf.addr, cf.tls || cf.ca != ""); err != nil {
+	if err := Health(ctx, Options{Addr: cf.addr, TLS: cf.tls || cf.ca != "", CAFile: cf.ca}); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(stdout, "ok: %s serves\n", cf.addr)

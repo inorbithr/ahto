@@ -16,6 +16,7 @@ import (
 	pb "github.com/inorbithr/ahto/sdk/go"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -87,11 +88,7 @@ func fail(ctx context.Context, err error) error {
 func listValue(row []any) *structpb.ListValue {
 	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
 	for i, v := range row {
-		sv, err := structpb.NewValue(v)
-		if err != nil {
-			sv = structpb.NewStringValue(strings.TrimSpace(err.Error()))
-		}
-		l.Values[i] = sv
+		l.Values[i] = jsonval.Value(v)
 	}
 	return l
 }

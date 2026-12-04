@@ -133,7 +133,7 @@ func TestQueryServiceFlightSQL(t *testing.T) {
 	if _, err := cl.Execute(wrong, "SELECT 1"); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("wrong token: %v, want Unauthenticated", err)
 	}
-	if err := light.Health(t.Context(), addr, false); err != nil {
+	if err := light.Health(t.Context(), light.Options{Addr: addr}); err != nil {
 		t.Errorf("health: %v", err)
 	}
 }

@@ -41,7 +41,7 @@ func QueryServiceCommand() *ucli.Command {
 				return err
 			}
 			if cmd.Bool("check") {
-				return light.Health(ctx, listen, tlsConf != nil)
+				return light.Health(ctx, light.Options{Addr: listen, TLS: tlsConf != nil, SkipVerify: true})
 			}
 			token, err := queryServiceToken(cmd.String("token-file"))
 			if err != nil {

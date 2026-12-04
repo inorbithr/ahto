@@ -224,3 +224,33 @@ func TestLightCommandLine(t *testing.T) {
 		}
 	}
 }
+
+// A timestamp, a blob and a NULL come back from the light source_run_query as the full
+// build answers them (jsonval.Value): the time in RFC 3339 UTC, the bytes in base64, null.
+func TestLightRunQueryValues(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	cl, err := light.Dial(light.Options{Addr: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	rq, err := light.NewService(cl).RunQuery(t.Context(), &sourcev1.RunQueryRequest{
+		Sql: "SELECT NULL AS n, TIMESTAMP '2026-01-02 03:04:05' AS t, 'ab'::BLOB AS b, 7 AS i"})
+	if err != nil || len(rq.GetRows()) != 1 {
+		t.Fatalf("RunQuery: %v", err)
+	}
+	vs := rq.GetRows()[0].GetValues()
+	if vs[0].GetNullValue() != 0 || vs[0].GetKind() == nil {
+		t.Errorf("NULL: %v", vs[0])
+	}
+	if got := vs[1].GetStringValue(); got != "2026-01-02T03:04:05Z" {
+		t.Errorf("timestamp: %v", vs[1])
+	}
+	if got := vs[2].GetStringValue(); got != "YWI=" {
+		t.Errorf("blob: %v", vs[2])
+	}
+	if vs[3].GetNumberValue() != 7 {
+		t.Errorf("int: %v", vs[3])
+	}
+}

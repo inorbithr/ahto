@@ -60,6 +60,31 @@ type Options struct {
 	// system roots.
 	TLS    bool
 	CAFile string
+	// SkipVerify skips the certificate check. Only the container health check of a service
+	// on this host uses it (`ahto query-service --check`); it is never set from a flag.
+	SkipVerify bool
+}
+
+// creds are the transport credentials of o: plain, or TLS with the CA (or the system roots).
+func (o Options) creds() (grpc.DialOption, error) {
+	if !o.TLS {
+		return grpc.WithTransportCredentials(insecure.NewCredentials()), nil
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.SkipVerify {
+		cfg.InsecureSkipVerify = true //nolint:gosec // a health check of the service on this host
+	} else if o.CAFile != "" {
+		pem, err := os.ReadFile(o.CAFile) //nolint:gosec // the operator names it
+		if err != nil {
+			return nil, fmt.Errorf("query service: CA file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("query service: the CA file holds no certificate")
+		}
+		cfg.RootCAs = pool
+	}
+	return grpc.WithTransportCredentials(credentials.NewTLS(cfg)), nil
 }
 
 // Client is a Flight SQL client of the query service. It is a Selector and an
@@ -80,21 +105,9 @@ func Dial(o Options) (*Client, error) {
 	if o.Addr == "" {
 		o.Addr = DefaultAddr
 	}
-	creds := grpc.WithTransportCredentials(insecure.NewCredentials())
-	if o.TLS {
-		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if o.CAFile != "" {
-			pem, err := os.ReadFile(o.CAFile) //nolint:gosec // the operator names it
-			if err != nil {
-				return nil, fmt.Errorf("query service: CA file: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, errors.New("query service: the CA file holds no certificate")
-			}
-			cfg.RootCAs = pool
-		}
-		creds = grpc.WithTransportCredentials(credentials.NewTLS(cfg))
+	creds, err := o.creds()
+	if err != nil {
+		return nil, err
 	}
 	fc, err := flightsql.NewClient(o.Addr, nil, nil, creds)
 	if err != nil {

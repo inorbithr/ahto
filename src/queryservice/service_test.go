@@ -54,8 +54,16 @@ func TestServeTLS(t *testing.T) {
 			t.Errorf("serve: %v", err)
 		}
 	}()
-	if err := light.Health(t.Context(), lis.Addr().String(), true); err != nil {
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true, SkipVerify: true}); err != nil {
 		t.Errorf("health: %v", err)
+	}
+	// Health checks the certificate like a query: the CA passes, the system roots do not.
+	caFile := ca.WriteCert(t, t.TempDir(), "ca.pem")
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true, CAFile: caFile}); err != nil {
+		t.Errorf("health with the CA: %v", err)
+	}
+	if err := light.Health(t.Context(), light.Options{Addr: lis.Addr().String(), TLS: true}); err == nil {
+		t.Error("health passed against a certificate the system roots do not trust")
 	}
 	cl, err := flightsql.NewClient(lis.Addr().String(), nil, nil, grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(ca.Pool(), "")))
 	if err != nil {
