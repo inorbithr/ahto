@@ -1040,3 +1040,60 @@ Cleanup: both gateways were killed and waited for, `ahto sandbox stop` ended the
 `/run/ahto-sandbox` was gone, no `ahto`, `firecracker` or `jailer` process remained, the scratch
 folder on the peer (image, Go cache, certificates) and the Mac's scratch files were deleted,
 and the Mac's Go build cache was cleaned.
+
+## A dispatched run on a model of the peer, and the host a run reached (2026-12-04, issues 767 and 768)
+
+Asked: a peer with a local model (Ollama, loopback only) could not use it for a dispatched
+run (#767); and a run whose `agents.claude.base_url` pointed elsewhere still reported
+`api.anthropic.com` as reached and a Claude-priced cost (#768).
+
+Found (main at 91c3aca9, 2026-12-04): the model route (`egress.NewHandler`) and
+`httpsURL` in `src/agent/settings.go` both refused a non-https upstream; the gate and the
+firecracker provider both refused an empty host list; `sandboxed.go` listed and reported the
+constant `ModelAPIHost` whatever the route's upstream was; `claude.go` kept the CLI's
+`total_cost_usd`. A test-only build in #767 had already shown that the data path (guest, vsock,
+gate, route, local model) works.
+
+Decided and why:
+
+- One rule for a route's upstream, `egress.UpstreamURL`: https, or http to a loopback host
+  (`loopback.Host`). `httpsURL` in settings calls it, so the config check and the route agree.
+  The route runs on the host, so the loopback address is the peer's own.
+- No new route and no new agent. The `claude` agent with a `base_url` is the way to run a local
+  model in a sandbox; the `ollama` agent stays refused, with a message that says how.
+- The gate lists the model host from `base_url` (`claudeAgent.modelHost`), not the constant.
+  For a loopback model it lists nothing: the guest reaches the model through the route only.
+  `Gate` and the firecracker provider accept an empty host list when a Route is set (a route
+  alone, every tunnel refused); with neither they still refuse.
+- The patch names `modelHost` when the route sent. The cost is dropped (zero) when the
+  base URL is not the Anthropic API (`claudeParser.noCost`); the CLI's number is a guess there.
+
+What the guest can reach, before and after (default `https://api.anthropic.com`: unchanged):
+
+| `base_url` | Before | After |
+|---|---|---|
+| Anthropic API (default) | route to api.anthropic.com; tunnel to api.anthropic.com plus the run's egress hosts | same |
+| https host X | route to X; tunnel to api.anthropic.com (unneeded) | route to X; tunnel to X plus the run's egress hosts; no tunnel to api.anthropic.com |
+| http loopback | refused at start | route to the peer's loopback model; no model tunnel; only the run's egress hosts |
+
+Loopback is reached from the host side of the route only. A guest CONNECT to 127.0.0.1 or to
+any of the host's addresses is refused by the gate (`addrRefusal`); the guest's own 127.0.0.1
+is the guest. The route still accepts only the per-run token and the `/v1/` prefix.
+
+Built: `src/egress/egress.go`, `gate.go`, `src/sandbox/firecracker/provider.go`,
+`src/agent/{claude,sandboxed,settings,dispatch}.go`, `docs/agents.md`.
+
+Tests, run on nevio-server 2026-12-04: `go test -tags=duckdb_arrow ./src/egress ./src/agent
+./src/sandbox/...` ok, including `TestRouteLoopbackHTTP`, `TestGateWithOnlyARoute`,
+`TestSandboxedRunLocalModel`, `TestClaudeCostOnlyForAnthropic`.
+
+Proven live (KVM, real Firecracker, Ollama 0.40 with qwen3:1.7b on 127.0.0.1:11434): `go test
+-run TestDispatchLive/local` with AHTO_FIRECRACKER_LIVE=1 and AHTO_LIVE_LOCAL_MODEL. Events
+`text,usage,patch,done`, answer `pong`, state finished, patch hosts `[127.0.0.1]`, refused `[]`,
+run done in 12 s. The first live try failed with "egress lists no host" in the provider, which
+is why the provider check changed.
+
+Not done: the caller's own `--egress-host` of `api.anthropic.com` is still allowed by
+`Dispatch.egressAllowed` whatever the base URL (harmless, the guest holds no key). The same
+"https, or http to loopback" rule is written in `src/upgrade/upgrade.go` and
+`src/decide/settings.go` too; `UpstreamURL` could fold them in a later change.
