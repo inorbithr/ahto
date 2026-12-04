@@ -604,3 +604,7 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   its names set, which must give `run=true`), run by `mise run release:test`. Before the fix the
   new test fails on the bundle job; after it passes.
 - **Not proven.** The real apt and bundle publish, which only runs on a tag.
+- **Also (same PR).** v0.1.6 was tagged but its build failed, so v0.1.7's generated notes started
+  at v0.1.6 and listed only #671. `gh release create` now gets `--notes-start-tag` set to the
+  current latest published release (`gh release view`), when there is one, so a failed tag drops
+  no pull requests. Proven by the next tag run only.
