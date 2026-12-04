@@ -1590,3 +1590,69 @@ Follow-ups:
   for `source_get_file_summary` from a folder path, as `source_get_file` does from a file
   path; the 3 refused calls.
 - `methods`: make `exported_api` with `container` the first call the model makes.
+
+### A symbol name or a folder with no repository (2026-12-04)
+
+Asked: the 3 refused calls of the `8cfdf05e` rerun, each a call with no repository whose
+target names one: `explain_symbol` with only a name, and `source_get_file_summary` with a
+folder path.
+
+Found:
+
+- The function calls found the repository from a path only (`FunctionPathRepo`), so a
+  call with `args.name` and no repository answered "explain_symbol needs a repository".
+- `GetFileSummary` did not call `repoOf` at all, so a folder path with no repository was
+  refused in a lake of several repositories even when one repository held it.
+- A first cut searched the symbol's plain name (`Close`) with the symbol kind. The search
+  keeps 50 hits per repository, so in a repository with many `Close` methods the asked
+  `Conn.Close` fell outside the 50 and the call was refused as not found.
+
+Decided and built:
+
+- `FunctionRepoOf` (was `FunctionPathRepo`) takes the path, the name and the commit. With
+  a path, or with no name, it is `repoOf` as before. With a name, `repoOfSymbol`: a commit
+  other than `HEAD` takes the repository that has the commit; a lake of one repository
+  reads it; else the repositories whose head defines the name (`holdersOfName`).
+- `holdersOfName` searches the qualified `container.name` when the name has a container
+  (`Conn.Close`, `Conn::close`), and the plain name only when it has none, or when
+  `pkg.Func` may be a directory and a function. The qualified words match only the asked
+  type's methods, so the per-repository limit no longer drops them.
+- `oneHolder` is the one rule for both lookups: one holder answers, several are refused
+  with their names ("Close is defined in N repositories (...); name one with repo"), none
+  keeps the call's own answer.
+- `GetFileSummary` resolves its repository with `repoOf`, so a folder or a file path with
+  no repository reads the one repository that holds it.
+
+Proof:
+
+- A regression test in `TestGetFileRangeRepoFromCommit` adds 60 `Close` methods and a
+  `Pipe.Close` after them to one of two repositories: `explain_symbol` with `Pipe.Close`
+  and no repository was refused before the qualified search and answers after it.
+- `go test -tags=duckdb_arrow ./src/source ./src/function ./cli`: ok (127 s, 7 s, 108 s);
+  `gofmt` and `go vet` are clean.
+- On a local lake of several repositories, with no repository: `Conn.Close` answered in
+  1.39 s (it was refused before the qualified search), `File.Close` 1.63 s, `Reader.Read`
+  1.3 s, `interval_at` 0.91 s; a plain `Close` is refused in 0.06 s with the 5 repositories
+  that define it.
+
+Bench, the same 16 history questions x 3 seeds x 3 arms on a gateway built from this
+branch before the qualified search (144 runs, 2.87 USD), against the `8cfdf05e` rerun:
+
+| Arm | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|
+| files and git | 48/48 | 6.76 (2.14) | 6.56 | 2.17 | 0.0215 | 0 |
+| files, git and ahto | 48/48 | 6.89 (2.12) | 6.42 | 2.17 | 0.0238 | 0 |
+| ahto alone | 48/48 | 6.59 (1.16) | 6.79 | 2.15 | 0.0145 | 0 |
+
+- Refused calls went from 3 to 0; every arm answered all 48.
+- ahto alone is 33% cheaper a run than files and git (0.0145 against 0.0215 USD; it was
+  30%), at 2.15 turns (was 2.21). Its mean time is level (6.58 s to 6.59 s) while files and
+  git, whose tools did not change, went from 6.31 s to 6.76 s: the model service was slower
+  on the day, so the times compare only within a run.
+- ahto alone called `source_get_file` 15 times, `source_search` 13, `source_run_query` 12,
+  `source_list_history` 6, `source_get_file_summary` 6 and `explain_symbol` 3; about 1.15
+  calls a run.
+
+Not done:
+
+- `methods`: make `exported_api` with `container` the first call the model makes.

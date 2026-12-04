@@ -185,9 +185,15 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 		return name, nil // the lake's only repository
 	}
 	ids, err := s.holdersOfPath(ctx, st, path)
+	return oneHolder(st, name, ids, err, path+" is in")
+}
+
+// oneHolder is the one repository of ids, the holders of what (a path, a symbol), else
+// name: none, or an error finding them, keeps name; several are refused with their names.
+func oneHolder(st *state, name string, ids []string, err error, what string) (string, error) {
 	switch {
 	case err != nil || len(ids) == 0:
-		return name, nil
+		return name, nil //nolint:nilerr // a failed lookup keeps the name; the call then answers for it
 	case len(ids) == 1:
 		return ids[0], nil
 	}
@@ -195,8 +201,8 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 	for i, id := range ids {
 		names[i] = st.repos[id].Row.DisplayName
 	}
-	return "", status.Errorf(codes.InvalidArgument, "%s is in %d repositories (%s); name one with repo",
-		path, len(ids), strings.Join(names, ", "))
+	return "", status.Errorf(codes.InvalidArgument, "%s %d repositories (%s); name one with repo",
+		what, len(ids), strings.Join(names, ", "))
 }
 
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies

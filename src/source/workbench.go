@@ -66,7 +66,11 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 	case top < 0 || top > maxTop:
 		return nil, status.Errorf(codes.InvalidArgument, "top %d is outside 0 to %d", top, maxTop)
 	}
-	return cached(ctx, s, "GetFileSummary", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+	repo, err := s.repoOf(ctx, req.GetRepo(), req.GetCommit(), req.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	return cached(ctx, s, "GetFileSummary", repo, req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
