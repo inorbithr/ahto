@@ -52,7 +52,7 @@ func QueryServiceCommand() *ucli.Command {
 				return err
 			}
 			cfg, _ := config.FromContext[Settings](ctx)
-			svc, err := queryservice.New(ctx, queryservice.Options{Lake: cfg.Lake, Token: token, TLS: tlsConf, Rows: cmd.Int("rows")})
+			svc, err := queryservice.New(ctx, queryservice.Options{Lake: cfg.Lake, Token: token, TLS: tlsConf, Rows: cmd.Int("rows"), Version: cmd.Root().Version})
 			if err != nil {
 				return err
 			}

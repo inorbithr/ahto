@@ -176,3 +176,48 @@ func likeMatches(pattern *string, name string) bool {
 	ok, err := regexp.MatchString(re.String(), name)
 	return err == nil && ok
 }
+
+// The lake declares no keys, so the key calls answer an empty set with the reference
+// schemas; a tool that asks for them gets "none" instead of Unimplemented.
+func (s *Service) GetFlightInfoPrimaryKeys(_ context.Context, _ flightsql.TableRef, desc *flight.FlightDescriptor) (*flight.FlightInfo, error) {
+	return metaInfo(desc, schema_ref.PrimaryKeys), nil
+}
+
+func (s *Service) DoGetPrimaryKeys(context.Context, flightsql.TableRef) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	return oneBatch(schema_ref.PrimaryKeys, func(*array.RecordBuilder) {})
+}
+
+func (s *Service) GetFlightInfoExportedKeys(_ context.Context, _ flightsql.TableRef, desc *flight.FlightDescriptor) (*flight.FlightInfo, error) {
+	return metaInfo(desc, schema_ref.ExportedKeys), nil
+}
+
+func (s *Service) DoGetExportedKeys(context.Context, flightsql.TableRef) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	return oneBatch(schema_ref.ExportedKeys, func(*array.RecordBuilder) {})
+}
+
+func (s *Service) GetFlightInfoImportedKeys(_ context.Context, _ flightsql.TableRef, desc *flight.FlightDescriptor) (*flight.FlightInfo, error) {
+	return metaInfo(desc, schema_ref.ImportedKeys), nil
+}
+
+func (s *Service) DoGetImportedKeys(context.Context, flightsql.TableRef) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	return oneBatch(schema_ref.ImportedKeys, func(*array.RecordBuilder) {})
+}
+
+func (s *Service) GetFlightInfoCrossReference(_ context.Context, _ flightsql.CrossTableRef, desc *flight.FlightDescriptor) (*flight.FlightInfo, error) {
+	return metaInfo(desc, schema_ref.CrossReference), nil
+}
+
+func (s *Service) DoGetCrossReference(context.Context, flightsql.CrossTableRef) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	return oneBatch(schema_ref.CrossReference, func(*array.RecordBuilder) {})
+}
+
+// XDBC type info: the lake's tables hold strings, integers, floats, booleans and
+// timestamps; a tool uses this for its type picker, and an empty list is a valid answer
+// that makes it fall back to Arrow's own types, so it is left empty (follow-up).
+func (s *Service) GetFlightInfoXdbcTypeInfo(_ context.Context, _ flightsql.GetXdbcTypeInfo, desc *flight.FlightDescriptor) (*flight.FlightInfo, error) {
+	return metaInfo(desc, schema_ref.XdbcTypeInfo), nil
+}
+
+func (s *Service) DoGetXdbcTypeInfo(context.Context, flightsql.GetXdbcTypeInfo) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	return oneBatch(schema_ref.XdbcTypeInfo, func(*array.RecordBuilder) {})
+}

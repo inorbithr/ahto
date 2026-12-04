@@ -217,11 +217,18 @@ ticket of the answer is the command, and `DoGet` builds the rows again, so nothi
 in the pending map and no slot is held. The one exception is `include_schema`, which plans
 `SELECT * FROM <table>` through `Engine.SelectArrow`, reads the Arrow schema of the plan
 and takes one query slot, so it is bound like a statement. Filter patterns follow SQL
-`LIKE`. Not done: primary and foreign keys, `SqlInfo` and XDBC type info (the base server
-answers `Unimplemented`; a tool that needs them falls back to its defaults).
+`LIKE`.
+
+Added in the same PR (#837): `SqlInfo` already named the server and its read-only flag;
+it now also reports the server version (the CLI's version, passed in `Options.Version`). The
+primary, exported, imported and cross-reference key calls answer an empty set with their
+`schema_ref` schema, through the same `metaInfo` and `oneBatch`, because the lake declares
+no keys. XDBC type info answers an empty list with its schema, a valid answer that makes a
+tool use Arrow's own types; a real list needs a mapping from DuckDB types and is a
+follow-up.
 
 Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
-a crawled lake: the four calls, the catalog filter, a `LIKE` pattern, the table type filter
+a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
 and `include_schema` for every table.
 
 ## Sources

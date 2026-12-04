@@ -216,6 +216,25 @@ func TestQueryServiceMetadata(t *testing.T) {
 		t.Errorf("VIEW tables = %v", got)
 	}
 
+	// SqlInfo names the server and its version; the key calls and the XDBC types answer
+	// an empty set instead of Unimplemented.
+	si := rows(cl.GetSqlInfo(ctx, []flightsql.SqlInfo{flightsql.SqlInfoFlightSqlServerName, flightsql.SqlInfoFlightSqlServerVersion}))
+	if len(si) != 2 || !strings.Contains(si[0][1], "ahto") || si[1][1] == "" {
+		t.Errorf("sql info = %v", si)
+	}
+	ref := flightsql.TableRef{Table: "commits"}
+	for name, got := range map[string][][]string{
+		"primary keys":  rows(cl.GetPrimaryKeys(ctx, ref)),
+		"exported keys": rows(cl.GetExportedKeys(ctx, ref)),
+		"imported keys": rows(cl.GetImportedKeys(ctx, ref)),
+		"cross keys":    rows(cl.GetCrossReference(ctx, ref, flightsql.TableRef{Table: "files"})),
+		"xdbc types":    rows(cl.GetXdbcTypeInfo(ctx, nil)),
+	} {
+		if len(got) != 0 {
+			t.Errorf("%s = %v, want none", name, got)
+		}
+	}
+
 	if got := rows(cl.GetTables(ctx, &flightsql.GetTablesOpts{IncludeSchema: true})); len(got) != len(all) {
 		t.Errorf("include_schema listed %d tables, want %d", len(got), len(all))
 	}
