@@ -321,6 +321,14 @@ description = "Probe the built gateway: a write without the write token is refus
 depends = ["build"]
 run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestWriteGateProbe' ./src/protocol"
 
+# The monitor of the remote debug intake (issue #785): starts the built binary with debug.ingest
+# on and fails when a trace with no or a wrong token is accepted, when the right token is not
+# taken, or when the intake answers a read. Run by the ingest-gate:probe entry of ci/checks.json.
+[tasks."ingest-gate:probe"]
+description = "Probe the built gateway: the remote debug intake refuses a missing or wrong token, takes the right one, answers no read"
+depends = ["build"]
+run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestIngestGateProbe' ./src/protocol"
+
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
 [tasks."rekey:live"]

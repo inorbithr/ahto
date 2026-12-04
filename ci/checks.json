@@ -36,6 +36,7 @@
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
     {"name": "write-gate:probe", "run": "mise run write-gate:probe", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "ingest-gate:probe", "run": "mise run ingest-gate:probe", "inputs": ["@go"], "needs": ["go"]},
     {"name": "docs:public", "run": "mise run docs:public", "inputs": ["README.md", "docs", "scripts/docs-public.sh", "mise.toml"], "no_image": true},
     {"name": "deploy:ansible", "run": "MISE_DISABLE_TOOLS= mise run deploy:ansible", "inputs": ["deploy/ansible", "scripts/deploy-check.sh", "scripts/demo-server.sh", "mise.toml"]},
     {"name": "deploy:terraform", "run": "MISE_DISABLE_TOOLS= mise run deploy:terraform", "inputs": ["deploy/terraform", "scripts/deploy-check.sh", "mise.toml"]},

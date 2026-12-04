@@ -48,8 +48,6 @@ curl -s -X POST http://127.0.0.1:4318/v1/traces -H 'Content-Type: application/js
 curl -s http://127.0.0.1:8080/v1/debug/traces
 ```
 
-With sign-in on, the second call needs a session (401 without one).
-
 ```text
 {}
 {"traces":[{"trace_id":"5b8efff798038103d269b633813fc60c","service":"demo","root":"GET /hello","start":"2023-11-14T22:13:20Z","duration_us":"50000","spans":1,"error":false,"error_message":"","version":""}],"next_page_token":""}
@@ -125,8 +123,9 @@ never started in public mode.
 
 - Metrics are not kept: `POST /v1/metrics` answers 404. Most OpenTelemetry SDKs export
   metrics by default and then log an error every interval, so set `OTEL_METRICS_EXPORTER=none`.
-- The SDKs batch: the default delay for traces is 5 seconds, which is most of the time
-  between emit and seeing it.
+- The OpenTelemetry SDKs batch spans: their default delay for traces is 5 seconds (an SDK
+  setting, `OTEL_BSP_SCHEDULE_DELAY`, not an ahto one), which is most of the time between
+  emit and seeing it.
 - A crash is captured when a span event or log record carries `exception.stacktrace` that
   holds a Go stack, or when you `POST /v1/debug/crashes`. A process that dies cannot send its
   own panic: something outside it (a supervisor, a sidecar) must send the text.
@@ -136,9 +135,10 @@ never started in public mode.
 A probe captures what a running Go program holds at one line, without pausing it. Build,
 run and set one:
 
-1. Build with the wrapper: `AHTO_PROBE_PACKAGES=./... go build -toolexec probebuild ./...`.
-   `AHTO_PROBE_PACKAGES` is a comma list of import paths to put probe sites in; leave out
-   packages you do not need.
+1. Build with the wrapper: `AHTO_PROBE_PACKAGES=example.com/shop/internal go build -toolexec probebuild ./...`.
+   `AHTO_PROBE_PACKAGES` is a comma list of import-path prefixes to put probe sites in (for
+   example `example.com/shop/internal,example.com/shop/cmd`); empty means the whole main
+   module.
 2. Call `probe.Start(ctx, probe.Config{Service: ..., Version: ...})` from
    `github.com/inorbithr/ahto/sdk/go/probe` in `main`. It polls the loopback receiver for
    probes of this build.

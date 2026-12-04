@@ -240,5 +240,20 @@ token under 16 bytes, naming the file or variable, never the value. A missing or
 stops `ahto serve` at start on a loopback gateway too, not at the lazy store open. Tests added:
 oversized and gzip bodies, GET and PUT refused, short token, public mode refusing the intake,
 and `debug.*` staying denied under `allow_remote` with the intake on (`TestIngestRefuses`,
-`TestIngestSettings`, `TestDebugIngestSettings`). Metrics for 401s on the intake do not exist
-yet; a follow-up issue files them.
+`TestIngestSettings`, `TestDebugIngestSettings`). 
+
+**Second review (2026-12-04, PR #781 hold 2).** ahto has no metrics surface (no Prometheus,
+expvar or OpenTelemetry metric; `src/perf` reads runtime/metrics for node stats only), and
+ADR 0027 (#669) sets the monitor convention to a probe test on the built binary. So the intake
+has a monitor, not counters: `TestIngestGateProbe` (src/protocol/writeprobe_test.go, mise task
+`ingest-gate:probe`, check `ingest-gate:probe` in ci/checks.json) starts the built binary with
+`debug.ingest` on, sends a trace with no, a wrong and a wrong-scheme token (each must be 401),
+then the right one (200), and checks a GET on the intake is not served. It runs on every push
+and pull request through ci/checks.json; the release job (`.github/workflows/release.yml`, as
+`write gate probe` is) is a follow-up that needs a `.github` change. Counters for 401s stay
+future work under issue #785, which waits for a metrics surface. Cleanups: one `startStore`
+helper in `cli/settings.go` (prune and intake) serves both the loopback and the allow_remote
+branch; the token is read once and passed to `ListenIngest`; the ingest tests reuse the
+package's `post` helper. docs/debugger.md: `AHTO_PROBE_PACKAGES` is a comma list of
+import-path prefixes (empty means the whole main module); the 5 s batch delay is the
+OpenTelemetry SDK default.

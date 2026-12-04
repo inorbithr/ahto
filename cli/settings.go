@@ -484,8 +484,10 @@ func logLost(lost []runs.Run, err error) {
 func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
 	// A token that is missing or too short stops the start, not the first debug call that
 	// opens the store.
+	var tok string
 	if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" && !cfg.Public {
-		if _, err := in.Token(); err != nil {
+		var err error
+		if tok, err = in.Token(); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -504,7 +506,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 			}
 			// allow_remote: the debug service stays closed (every read refused), but the
 			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
-			stop, err := remoteIngest(ctx, cfg)
+			stop, err := remoteIngest(ctx, cfg.Debug, tok)
 			return srv, stop, err
 		}
 		return srv, func() {}, nil
@@ -536,14 +538,9 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		ictx, cancel := context.WithCancel(ctx)
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
-		go st.PruneEvery(ictx, time.Hour)
-		if cfg.Debug.Ingest.On() {
-			// On a loopback gateway the intake runs beside the loopback receiver.
-			ia, err := st.ListenIngest(ictx, cfg.Debug.Ingest)
-			if err != nil {
-				return "", err
-			}
-			log.Info().Str("addr", ia).Msg("debug ingest listening (token required, write only)")
+		// On a loopback gateway the intake runs beside the loopback receiver.
+		if err := startStore(ictx, st, cfg.Debug.Ingest, tok); err != nil {
+			return "", err
 		}
 		addr, err := otlpListen(ictx, cmd, st)
 		if addr != "" {
@@ -580,23 +577,35 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 	return srv, stop, nil
 }
 
+// startStore runs what an open debug store needs until ctx ends: the hourly prune and,
+// when debug.ingest is on, the token-guarded write-only intake.
+func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string) error {
+	go st.PruneEvery(ctx, time.Hour)
+	if !in.On() {
+		return nil
+	}
+	addr, err := st.ListenIngest(ctx, in, token)
+	if err != nil {
+		return err
+	}
+	log.Info().Str("addr", addr).Msg("debug ingest listening (token required, write only)")
+	return nil
+}
+
 // remoteIngest opens the debug store for a gateway that allows remote callers and serves the
-// token-guarded write-only intake from it, with the hourly prune. The debug service itself
-// stays closed, so nothing can be read back through the gateway. The returned stop closes both.
-func remoteIngest(ctx context.Context, cfg Settings) (func(), error) {
-	st, err := debug.Open(ctx, cfg.Debug)
+// token-guarded write-only intake from it (startStore). The debug service itself stays
+// closed, so nothing can be read back through the gateway. The returned stop closes both.
+func remoteIngest(ctx context.Context, set debug.Settings, token string) (func(), error) {
+	st, err := debug.Open(ctx, set)
 	if err != nil {
 		return nil, err
 	}
 	ictx, cancel := context.WithCancel(ctx)
-	go st.PruneEvery(ictx, time.Hour)
-	addr, err := st.ListenIngest(ictx, cfg.Debug.Ingest)
-	if err != nil {
+	if err := startStore(ictx, st, set.Ingest, token); err != nil {
 		cancel()
 		_ = st.Close()
 		return nil, err
 	}
-	log.Info().Str("addr", addr).Msg("debug ingest listening (token required, write only); the debug service stays closed")
 	return func() { cancel(); _ = st.Close() }, nil
 }
 

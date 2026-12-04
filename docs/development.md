@@ -141,6 +141,12 @@ It never reads the token the gateway mints, so it has none to send. It passes on
 job of the release, on the archive that was just published. By hand, against any binary:
 `AHTO_PROBE_BIN=/path/to/ahto go test -run TestWriteGateProbe ./src/protocol`.
 
+The remote debug intake (`debug.ingest`, [RFC 0021](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md))
+has the same kind of monitor, `mise run ingest-gate:probe` (`TestIngestGateProbe`): it starts
+`dist/ahto` with the intake on a port and token of its own and fails when a trace with no or a
+wrong token is accepted, when the right token is refused, or when the intake answers a read.
+It runs as the `ingest-gate:probe` check on every push to main and pull request.
+
 ### Release highlights
 
 The notes of a release start with the highlights you write by hand and go on with the notes

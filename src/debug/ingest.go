@@ -98,18 +98,15 @@ func (st *Store) IngestHandler(token string) http.Handler {
 }
 
 // ListenIngest opens the remote intake on in.Listen until ctx ends and answers the address.
-// Any address is taken because the token guards it.
-func (st *Store) ListenIngest(ctx context.Context, in Ingest) (string, error) {
+// Any address is taken because the token guards it. The caller reads the token once
+// (Ingest.Token) and passes it in.
+func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string) (string, error) {
 	if err := in.validate(); err != nil {
-		return "", err
-	}
-	tok, err := in.Token()
-	if err != nil {
 		return "", err
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", in.Listen)
 	if err != nil {
 		return "", fmt.Errorf("debug.ingest.listen: %w", err)
 	}
-	return serve(ctx, ln, st.IngestHandler(tok)), nil
+	return serve(ctx, ln, st.IngestHandler(token)), nil
 }

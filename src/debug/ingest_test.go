@@ -2,7 +2,6 @@ package debug
 
 import (
 	"bytes"
-	"compress/gzip"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,21 +16,12 @@ import (
 // not empty, an Authorization header.
 func remotePost(t *testing.T, base, path, auth string) int {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+path, strings.NewReader(traceJSON))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Host = "ahto.example:4318"
-	req.Header.Set("Content-Type", "application/json")
+	h := []string{"Host", "ahto.example:4318"}
 	if auth != "" {
-		req.Header.Set("Authorization", auth)
+		h = append(h, "Authorization", auth)
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = res.Body.Close()
-	return res.StatusCode
+	code, _ := post(t, base+path, "application/json", []byte(traceJSON), false, h...)
+	return code
 }
 
 // TestRemoteIngest: a remote sender is refused by default (the loopback receiver), accepted
@@ -122,12 +112,8 @@ func TestIngestSettings(t *testing.T) {
 	if _, err := (Ingest{Listen: "127.0.0.1:0", TokenFile: file + "-short"}).Token(); err == nil || strings.Contains(err.Error(), "tiny") {
 		t.Errorf("short token file: %v", err)
 	}
-	st0 := openStore(t)
-	if _, err := st0.ListenIngest(t.Context(), Ingest{Listen: "127.0.0.1:0", TokenFile: file + "-short"}); err == nil {
-		t.Error("the intake started with a short token")
-	}
 	st := openStore(t)
-	addr, err := st.ListenIngest(t.Context(), Ingest{Listen: "127.0.0.1:0", TokenFile: file})
+	addr, err := st.ListenIngest(t.Context(), Ingest{Listen: "127.0.0.1:0", TokenFile: file}, "filetoken-0123456789")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,46 +129,38 @@ func TestIngestRefuses(t *testing.T) {
 	const tok = "s3cret-token-0123456"
 	hs := httptest.NewServer(st.IngestHandler(tok))
 	t.Cleanup(hs.Close)
-	do := func(method, path, enc string, body []byte) int {
+	auth := []string{"Authorization", "Bearer " + tok}
+	big := bytes.Repeat([]byte(" "), maxBody+1)
+	send := func(body []byte, gz bool, h ...string) int {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, hs.URL+path, bytes.NewReader(body))
+		code, _ := post(t, hs.URL+"/v1/traces", "application/json", body, gz, append(auth, h...)...)
+		return code
+	}
+	if code := send(big, false); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: %d", code)
+	}
+	if code := send([]byte(traceJSON), true); code != http.StatusOK {
+		t.Errorf("gzip body: %d", code)
+	}
+	if code := send(big, true); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("gzip body over the limit when unpacked: %d", code)
+	}
+	if code := send([]byte("not gzip"), false, "Content-Encoding", "gzip"); code != http.StatusBadRequest {
+		t.Errorf("bad gzip: %d", code)
+	}
+	for _, m := range []string{http.MethodGet, http.MethodPut} {
+		req, err := http.NewRequestWithContext(t.Context(), m, hs.URL+"/v1/traces", strings.NewReader(traceJSON))
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+tok)
-		if enc != "" {
-			req.Header.Set("Content-Encoding", enc)
-		}
+		req.Header.Set(auth[0], auth[1])
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = res.Body.Close()
-		return res.StatusCode
-	}
-	gz := func(b []byte) []byte {
-		var buf bytes.Buffer
-		w := gzip.NewWriter(&buf)
-		_, _ = w.Write(b)
-		_ = w.Close()
-		return buf.Bytes()
-	}
-	if code := do(http.MethodPost, "/v1/traces", "", bytes.Repeat([]byte(" "), maxBody+1)); code != http.StatusRequestEntityTooLarge {
-		t.Errorf("oversized body: %d", code)
-	}
-	if code := do(http.MethodPost, "/v1/traces", "gzip", gz([]byte(traceJSON))); code != http.StatusOK {
-		t.Errorf("gzip body: %d", code)
-	}
-	if code := do(http.MethodPost, "/v1/traces", "gzip", gz(bytes.Repeat([]byte(" "), maxBody+1))); code != http.StatusRequestEntityTooLarge {
-		t.Errorf("gzip body over the limit when unpacked: %d", code)
-	}
-	if code := do(http.MethodPost, "/v1/traces", "gzip", []byte("not gzip")); code != http.StatusBadRequest {
-		t.Errorf("bad gzip: %d", code)
-	}
-	for _, m := range []string{http.MethodGet, http.MethodPut} {
-		if code := do(m, "/v1/traces", "", []byte(traceJSON)); code != http.StatusMethodNotAllowed {
-			t.Errorf("%s /v1/traces: %d", m, code)
+		if res.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s /v1/traces: %d", m, res.StatusCode)
 		}
 	}
 }
