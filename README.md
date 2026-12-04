@@ -196,3 +196,5 @@ says how a change gets merged, and [SECURITY.md](SECURITY.md) how to report a vu
 privately. Vendored third-party grammars keep their own licences ([NOTICE](NOTICE)); the
 GPL-3.0 Noir grammar is compiled only with `-tags noir` ([parsing](docs/parsing.md),
 [ADR 0006](atlas/adr/0006-ahto-is-apache-2-0-noir-only-behind-a-build-tag.md)).
+
+CI proof line, to be closed.
