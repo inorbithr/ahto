@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +26,7 @@ func checkAffectedCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			repoFlag(),
 			&ucli.StringFlag{Name: "base", Usage: "the branch the change is against; default origin/HEAD, else main, else master"},
-			&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Value: runtime.NumCPU(), Usage: "the most test commands at a time (below 1 runs as 1)"},
+			&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Value: checkrun.DefaultJobs(), Usage: "the most test commands at a time (below 1 runs as 1); default the number of CPUs in CI, a quarter of them elsewhere"},
 			&ucli.BoolFlag{Name: "dry-run", Aliases: []string{"n"}, Usage: "print the commands, run nothing"},
 		},
 		Action: checkAffected,
@@ -41,6 +40,7 @@ func checkAffected(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	r := &checkrun.Repo{Dir: root}
+	r.ShareMachine(max(cmd.Int("jobs"), 1))
 	base := cmd.String("base")
 	if base == "" {
 		if base, err = r.DefaultBase(ctx); err != nil {

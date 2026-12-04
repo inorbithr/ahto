@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -29,7 +28,8 @@ const Usage = `ahto check: run a repository's checks and skip the ones whose inp
 Flags (before the names):
   -f FILE     the checks file (default ci/checks.json in the repository root)
   -cache DIR  the verdict store (default .cache/ahto-check in the repository root)
-  -j N        checks run at once (default the number of CPUs)
+  -j N        checks run at once (default the number of CPUs in CI, a quarter of
+              them elsewhere, where each check also gets its share of the CPUs)
 `
 
 // Main is `ahto check` with args after "check". It returns the exit code.
@@ -50,7 +50,7 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 	fs.SetOutput(stderr)
 	file := fs.String("f", "", "the checks file")
 	cacheDir := fs.String("cache", "", "the verdict store")
-	jobs := fs.Int("j", runtime.NumCPU(), "checks run at once")
+	jobs := fs.Int("j", DefaultJobs(), "checks run at once")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -85,6 +85,7 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 		return err
 	}
 	r.Pass = f.Env
+	r.ShareMachine(*jobs)
 	// A pull request's checks that read nothing the pull request changed belong to main's
 	// own run, which saves their verdicts; a push to main runs them all as before.
 	var why string
