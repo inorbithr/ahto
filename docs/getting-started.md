@@ -154,6 +154,24 @@ build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`).
 the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
 stops both on Ctrl-C.
 
+## Docker
+
+The image runs `ahto serve` with the web app, and the lake lives on one volume, `/data`. Crawling
+works inside it (the image has Git). Publish the port on 127.0.0.1 only: inside the container the
+gateway listens on all addresses (`protocol.allow_remote`), and it has no sign-in.
+
+```sh
+docker run --detach --name ahto -p 127.0.0.1:8080:8080 -v ahto-data:/data ghcr.io/inorbithr/ahto:latest
+docker exec ahto ahto crawl https://github.com/golang/example   # then open http://127.0.0.1:8080
+docker run --rm ghcr.io/inorbithr/ahto:latest version
+```
+
+`docker compose -f deploy/docker/compose.yaml up --detach` does the same. The image is a static
+musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's build script, for
+linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
+`mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`
+is its health check.
+
 ## Connect a coding agent
 
 ```sh

@@ -220,6 +220,12 @@ description = "Adapter tests against the Postgres and ClickHouse of compose.yaml
 depends = ["compose:up"]
 run = "set -a && . ./.env && set +a && AHTO_TEST_ADAPTERS=1 go test -race -count=1 -v -run 'TestAgainstAServer' ./src/adapters/postgres ./src/adapters/clickhouse"
 
+# ---- the ahto image (deploy/docker/Dockerfile) ----
+
+[tasks."docker:build"]
+description = "Build the ahto image for this machine's architecture as ahto:dev (the release's build in a container; deploy/docker/Dockerfile). Needs Docker or colima"
+run = "docker build -f deploy/docker/Dockerfile --build-arg AHTO_VERSION=$(scripts/version.sh) -t ahto:dev ."
+
 # ---- local servers (compose.yaml) ----
 
 [tasks."compose:up"]

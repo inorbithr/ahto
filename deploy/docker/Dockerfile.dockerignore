@@ -1,0 +1,21 @@
+# The ignore file of deploy/docker/Dockerfile (BuildKit reads <Dockerfile>.dockerignore before
+# the root .dockerignore, which is the CI image's and keeps .git). Here the build needs no
+# history: the version comes from the AHTO_VERSION build argument.
+.git
+.github
+.env
+.env.*
+!.env.example
+local.yaml
+coverage.out
+**/.DS_Store
+/ahto
+dist/*
+!dist/ahto-linux-*.tar.gz
+ui/app/dist/*
+!dist/ahto-linux-*.tar.gz
+**/node_modules/
+**/*.tsbuildinfo
+.idea/
+.claude/
+.inorbit/
