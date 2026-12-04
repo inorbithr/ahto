@@ -272,7 +272,12 @@ func TestLog(t *testing.T) {
 // genesis the same CA key signed, whether it is merged or loaded from a file. This is the
 // FingerprintPinned invariant of atlas/specs/InviteJoin.tla (issue #363).
 func TestLogPinsTheGenesis(t *testing.T) {
+<<<<<<< Updated upstream
 	key, ca, real := testMeshCA(t)
+||||||| Stash base
+=======
+	key, ca, real := testCA(t)
+>>>>>>> Stashed changes
 	pub, err := ParseCA(ca)
 	if err != nil {
 		t.Fatal(err)

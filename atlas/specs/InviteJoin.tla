@@ -13,12 +13,19 @@
 (*                      join, issue #362); saveNetwork (settings file,     *)
 (*                      with the fingerprint), Log.Save (the one-entry     *)
 (*                      log) and LoadKey (the node key), in turn;          *)
+<<<<<<< Updated upstream
 (*   cli/p2p_grant.go   makeGrant, openGrant, checkGrantLog, JoinGrant:    *)
 (*                      on a psk network the CA seals the psk to one       *)
 (*                      node's X25519 key, bound to its admit entry and a  *)
 (*                      deadline (issue #374); the node opens it only if   *)
 (*                      it is the node, unexpired, and its own log shows   *)
 (*                      no revoke;                                         *)
+||||||| Stash base
+(*                      p2pJoin: refuses a network the node is in, then    *)
+(*                      saveNetwork (settings file), Log.Save (the one-    *)
+(*                      entry log) and LoadKey (the node key), in turn;    *)
+=======
+>>>>>>> Stashed changes
 (*   src/p2p/members.go Log.Merge and check: a log is accepted when its    *)
 (*                      genesis names the CA the node's config names, is   *)
 (*                      the one its saved fingerprint names (issue #363)   *)
@@ -347,6 +354,7 @@ HalfJoinRecoverable ==
 FingerprintPinned ==
     \A n \in Nodes : jlog[n] # <<>> => jlog[n][1].g = Fp
 
+<<<<<<< Updated upstream
 \* One invite admits one node (issue #361): no two admits of different nodes in the log
 \* name the same invite. A join alone writes nothing the admin sees, so the invite is
 \* spent where the admin signs, in the log. It does not stop a second holder from joining
@@ -356,5 +364,48 @@ InviteUsedOnce ==
         (realLog[i].act = "admit" /\ realLog[j].act = "admit"
          /\ realLog[i].inv # NoInv /\ realLog[i].inv = realLog[j].inv)
             => realLog[i].subj = realLog[j].subj
+||||||| Stash base
+-----------------------------------------------------------------------------
+(* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
+
+\* One invite joins one node. Not so: an invite is a bearer token, valid for any node
+\* until it expires, and nothing records that it was used. A join still grants nothing
+\* until the admin admits the peer id the node prints.
+InviteUsedOnce ==
+    \A n1, n2 \in Nodes :
+        (settings[n1] /\ settings[n2] /\ via[n1].inv = via[n2].inv) => n1 = n2
+
+\* A psk network can be joined by an invite (issue #282). Not so: p2pInvite refuses it, so
+\* its nodes copy the psk file and the config by hand.
+PskNetworkJoinable == time \in Nat /\ (\A ttl \in 1..MaxTTL : Psk => IssueAllowed(ttl))
+
+\* A join that stopped after the settings file can be run again. Not so: p2pJoin refuses a
+\* network the settings file names, so the node is left with the network and no log file
+\* (it still fills its log from the bootstrap peers once the admin admits it) until its
+\* settings are edited by hand.
+HalfJoinRecoverable ==
+    \A n \in Nodes :
+        (stage[n] = "none" /\ settings[n] /\ jlog[n] = <<>>) => RerunAllowed(n)
+
+\* The genesis a node keeps is the one the fingerprint names. Not so for a node left with
+\* no log file: it accepts any genesis of the CA key its config holds, the fingerprint is
+\* not saved. Only the CA can sign such a genesis (ReInit says it did).
+FingerprintPinned ==
+    \A n \in Nodes : jlog[n] # <<>> => jlog[n][1].g = Fp
+=======
+-----------------------------------------------------------------------------
+(* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
+
+\* One invite joins one node. Not so: an invite is a bearer token, valid for any node
+\* until it expires, and nothing records that it was used. A join still grants nothing
+\* until the admin admits the peer id the node prints.
+InviteUsedOnce ==
+    \A n1, n2 \in Nodes :
+        (settings[n1] /\ settings[n2] /\ via[n1].inv = via[n2].inv) => n1 = n2
+
+\* A psk network can be joined by an invite (issue #282). Not so: p2pInvite refuses it, so
+\* its nodes copy the psk file and the config by hand.
+PskNetworkJoinable == time \in Nat /\ (\A ttl \in 1..MaxTTL : Psk => IssueAllowed(ttl))
+>>>>>>> Stashed changes
 
 =============================================================================

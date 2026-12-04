@@ -26,28 +26,43 @@ for bad in " A" 'A\' "A-B" ""; do
   [ ! -s "$t/out" ] || { echo "FAIL: run= written for bad name '$bad'" >&2; exit 1; }
 done
 
-# The real calls: take every gate.sh step out of release.yml as YAML, run the run: text with
-# every named variable set, and require run=true (a folded line used to break the names).
+# The real calls: take every gate.sh step out of release.yml the way YAML reads it (a plain
+# scalar folds its lines with spaces, a | block keeps them), run the run: text with every named
+# variable set, and require run=true. A folded "\\" line used to break the names. No PyYAML:
+# CI has only the standard library.
 command -v python3 >/dev/null || { echo "gate-test.sh: python3 missing" >&2; exit 1; }
-python3 - "$here/../.github/workflows/release.yml" "$t" <<'PY'
-import os, re, subprocess, sys, yaml
-wf, t = sys.argv[1], sys.argv[2]
-doc = yaml.safe_load(open(wf))
+python3 - "$here/.." "$t" <<'PY'
+import os, re, subprocess, sys
+root, t = sys.argv[1], sys.argv[2]
+lines = open(f"{root}/.github/workflows/release.yml").read().split("\n")
+runs = []
+for i, line in enumerate(lines):
+    m = re.match(r"^(\s*)(?:- )?run:\s*(.*)$", line)
+    if not m:
+        continue
+    ind = len(m.group(1)) + (2 if line.lstrip().startswith("- ") else 0)
+    body = []
+    for nxt in lines[i + 1:]:
+        if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= ind:
+            break
+        body.append(nxt)
+    if m.group(2).startswith("|"):
+        pad = min((len(x) - len(x.lstrip()) for x in body if x.strip()), default=0)
+        runs.append("\n".join(x[pad:] for x in body))
+    else:
+        runs.append(" ".join([m.group(2)] + [x.strip() for x in body]))
 n = 0
-for jname, job in doc["jobs"].items():
-    for step in job.get("steps", []):
-        run = step.get("run", "")
-        if "scripts/gate.sh" not in run:
-            continue
-        n += 1
-        names = set(re.findall(r"\b[A-Z][A-Z0-9_]{3,}\b", run.split("gate.sh", 1)[1]))
-        env = dict(os.environ, GITHUB_OUTPUT=f"{t}/wf-out", GITHUB_STEP_SUMMARY=f"{t}/wf-sum")
-        env.update({v: "x" for v in names})
-        open(f"{t}/wf-out", "w").close()
-        r = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True,
-                           cwd=os.path.dirname(os.path.dirname(os.path.abspath(wf))) + "/..")
-        if r.returncode != 0 or "run=true" not in open(f"{t}/wf-out").read():
-            sys.exit(f"FAIL: gate step in job {jname} did not pass with all names set: {r.stderr.strip()}")
+for run in runs:
+    if "scripts/gate.sh" not in run:
+        continue
+    n += 1
+    names = set(re.findall(r"\b[A-Z][A-Z0-9_]{3,}\b", run.split("gate.sh", 1)[1]))
+    env = dict(os.environ, GITHUB_OUTPUT=f"{t}/wf-out", GITHUB_STEP_SUMMARY=f"{t}/wf-sum")
+    env.update({v: "x" for v in names})
+    open(f"{t}/wf-out", "w").close()
+    r = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True, cwd=root)
+    if r.returncode != 0 or "run=true" not in open(f"{t}/wf-out").read():
+        sys.exit(f"FAIL: a gate step of release.yml did not pass with all names set: {r.stderr.strip()}")
 if n < 2:
     sys.exit(f"FAIL: expected the bundle and apt gate steps in release.yml, found {n}")
 PY

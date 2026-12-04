@@ -208,6 +208,7 @@ func createInvite(ctx context.Context, p inviteParams) (inviteResult, error) {
 func p2pJoinCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "join",
+<<<<<<< Updated upstream
 		Usage: "join a network from an invite, or finish a psk join with a grant",
 		Description: "Checks the invite's signature and expiry and the network's fingerprint, adds the network and the " +
 			"fingerprint to the saved settings file, writes the membership log's first entry and makes this node's key for it. " +
@@ -215,6 +216,18 @@ func p2pJoinCommand() *ucli.Command {
 			"It prints the peer ID for the admin to admit. For a network with a pre-shared key it also prints a grant key; " +
 			"the admin's `admit --grant <key>` prints a grant, and `join --grant <grant>` writes the key. " +
 			"Restart `ahto serve` to start the network.",
+||||||| Stash base
+		Usage: "join a network from an invite",
+		Description: "Checks the invite's signature and expiry and the network's fingerprint, adds the network to " +
+			"the saved settings file, writes the membership log's first entry and makes this node's key for it. " +
+			"It prints the peer ID for the admin to admit. Restart `ahto serve` to start the network.",
+=======
+		Usage: "join a network from an invite",
+		Description: "Checks the invite's signature and expiry and the network's fingerprint, adds the network and the " +
+			"fingerprint to the saved settings file, writes the membership log's first entry and makes this node's key for it. " +
+			"Run it again with the same invite (or a new one) after a crash to finish a half join. " +
+			"It prints the peer ID for the admin to admit. Restart `ahto serve` to start the network.",
+>>>>>>> Stashed changes
 		ArgsUsage: "<invite>",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "fingerprint", Usage: "the network's fingerprint, from the admin, sent apart from the invite (needed with an invite)"},
@@ -240,12 +253,137 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
+<<<<<<< Updated upstream
 	grantKey, grantHint, grantNext := "", "", ""
 	next := "Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.\n"
 	if res.GrantKey != "" {
 		grantKey, grantHint, grantNext = "grant key: "+res.GrantKey+"\n", " and the grant key", " --grant "+res.GrantKey
 		next = "This network has a pre-shared key. The admin's admit prints a grant; give it here: ahto p2p join --grant <grant>\n" +
 			"Then restart ahto serve. Until the key is written and the admin admits this node, the network refuses it.\n"
+||||||| Stash base
+	cfg, _ := config.FromContext[Settings](ctx)
+	if slices.ContainsFunc(cfg.P2P.Networks, func(n p2p.Network) bool { return n.ID == inv.Network }) {
+		return fmt.Errorf("p2p: this node is in network %s already", inv.Network)
+	}
+	var psk []byte
+	if len(inv.PSK) > 0 {
+		code, err := joinCode(cmd)
+		if err != nil {
+			return err
+		}
+		if psk, err = openPSK(inv.Network, code, inv.PSK); err != nil {
+			return err
+		}
+	}
+	entry := map[string]any{"id": inv.Network, "ca": inv.Genesis.Key, "bootstrap": inv.Bootstrap}
+	if psk != nil {
+		entry["psk_file"] = inv.Network + ".psk"
+	}
+	if ls := cmd.StringSlice("p2p-listen"); len(ls) > 0 {
+		entry["listen"] = ls
+	}
+	// The paths serve will use for the new network: the same settings plus it, defaulted.
+	s := cfg.P2P
+	pn := p2p.Network{ID: inv.Network, CA: inv.Genesis.Key}
+	if psk != nil {
+		pn.PSKFile = inv.Network + ".psk"
+	}
+	s.Networks = append(slices.Clone(s.Networks), pn)
+	s.SetDefaults()
+	n := s.Networks[len(s.Networks)-1]
+	if psk != nil {
+		if err := writePSKFile(s.PSKPath(n), psk); err != nil {
+			return err
+		}
+	}
+	saved, err := saveNetwork(ctx, entry, !cfg.P2P.Enabled)
+	if err != nil {
+		if psk != nil {
+			_ = os.Remove(s.PSKPath(n))
+		}
+		return err
+	}
+	if err := l.Save(s.LogPath(n)); err != nil {
+		return err
+	}
+	_, id, err := p2p.LoadKey(s.KeyPath(n), true)
+	if err != nil {
+		return err
+=======
+	cfg, _ := config.FromContext[Settings](ctx)
+	// The paths serve will use for the network: the same settings plus it, defaulted.
+	s := cfg.P2P
+	s.Networks = slices.Clone(s.Networks)
+	have := slices.IndexFunc(s.Networks, func(n p2p.Network) bool { return n.ID == inv.Network })
+	resume := have >= 0
+	if !resume {
+		pn := p2p.Network{ID: inv.Network, CA: inv.Genesis.Key, Fingerprint: l.Fingerprint()}
+		if len(inv.PSK) > 0 {
+			pn.PSKFile = inv.Network + ".psk"
+		}
+		s.Networks = append(s.Networks, pn)
+	}
+	s.SetDefaults()
+	if have < 0 {
+		have = len(s.Networks) - 1
+		resume = false
+	}
+	n := s.Networks[have]
+	// A network the settings name with a log and a key is joined. One with none is a join
+	// that stopped after the settings write (issue #362): finish it, under the same CA.
+	if resume {
+		if err := checkHalfJoin(s, n, inv, l); err != nil {
+			return err
+		}
+	}
+	var psk []byte
+	if len(inv.PSK) > 0 && (!resume || !pskPresent(s, n)) {
+		code, err := joinCode(cmd)
+		if err != nil {
+			return err
+		}
+		if psk, err = openPSK(inv.Network, code, inv.PSK); err != nil {
+			return err
+		}
+	}
+	saved := "unchanged (the network was in it already; this finished the join)"
+	if !resume {
+		entry := map[string]any{"id": inv.Network, "ca": inv.Genesis.Key, "fingerprint": l.Fingerprint(), "bootstrap": inv.Bootstrap}
+		if psk != nil {
+			entry["psk_file"] = inv.Network + ".psk"
+		}
+		if ls := cmd.StringSlice("p2p-listen"); len(ls) > 0 {
+			entry["listen"] = ls
+		}
+		if psk != nil {
+			if err := writePSKFile(s.PSKPath(n), psk); err != nil {
+				return err
+			}
+		}
+		var err error
+		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled); err != nil {
+			if psk != nil {
+				_ = os.Remove(s.PSKPath(n))
+			}
+			return err
+		}
+	} else if psk != nil {
+		if err := writePSKFile(s.PSKPath(n), psk); err != nil {
+			return err
+		}
+	}
+	// A log file with entries is kept: only a missing or empty one gets the genesis.
+	if held, err := p2p.ReadEntries(s.LogPath(n)); err != nil {
+		return err
+	} else if len(held) == 0 {
+		if err := l.Save(s.LogPath(n)); err != nil {
+			return err
+		}
+	}
+	_, id, err := p2p.LoadKey(s.KeyPath(n), true)
+	if err != nil {
+		return err
+>>>>>>> Stashed changes
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
 fingerprint: %s
@@ -257,6 +395,7 @@ Send the peer ID%s%s to the network's admin: ahto p2p admit %s --network %s%s%s 
 	return err
 }
 
+<<<<<<< Updated upstream
 // joinParams is what a join is made from: the arguments of `ahto p2p join`, or the fields
 // of P2PService.JoinNetwork. A network with a pre-shared key needs nothing more here: the key
 // arrives later, as a grant (finishJoin).
@@ -264,6 +403,44 @@ type joinParams struct {
 	Invite, Fingerprint string
 	Listen              []string
 }
+||||||| Stash base
+// joinCode reads the invite code from --code-file (a path, or - for stdin), else from
+// --code or the environment.
+// maxCodeRead caps what --code-file reads: the code is 22 characters.
+const maxCodeRead = 4096
+=======
+// checkHalfJoin says whether network n, which the settings already name, is a join that
+// stopped before its log and key were written, and the invite finishes it: the invite's CA
+// and genesis must be the ones the settings hold, and the node must lack the log or the
+// key. A network with both is joined (issue #362).
+func checkHalfJoin(s p2p.Settings, n p2p.Network, inv nodeInvite, l *p2p.Log) error {
+	if n.CA != inv.Genesis.Key {
+		return fmt.Errorf("p2p: network %s is in the settings with CA %s, but the invite names %s", inv.Network, n.CA, inv.Genesis.Key)
+	}
+	if n.Fingerprint != "" && n.Fingerprint != l.Fingerprint() {
+		return fmt.Errorf("p2p: network %s is in the settings with fingerprint %s, but the invite's is %s", inv.Network, n.Fingerprint, l.Fingerprint())
+	}
+	held, err := p2p.ReadEntries(s.LogPath(n))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(s.KeyPath(n)); len(held) > 0 && err == nil {
+		return fmt.Errorf("p2p: this node is in network %s already", inv.Network)
+	}
+	return nil
+}
+
+// pskPresent reports whether the network's psk file is on disk.
+func pskPresent(s p2p.Settings, n p2p.Network) bool {
+	_, err := os.Stat(s.PSKPath(n))
+	return err == nil
+}
+
+// joinCode reads the invite code from --code-file (a path, or - for stdin), else from
+// --code or the environment.
+// maxCodeRead caps what --code-file reads: the code is 22 characters.
+const maxCodeRead = 4096
+>>>>>>> Stashed changes
 
 // joinResult is a finished join.
 type joinResult struct {
