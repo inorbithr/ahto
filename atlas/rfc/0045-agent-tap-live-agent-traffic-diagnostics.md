@@ -96,17 +96,28 @@ What the wire carries, decoded incrementally:
 
 ### Capture: the gateway
 
-- `ahto serve` mounts the tap gateway at `/tap/<provider>/...` on its own port, loopback only:
-  `anthropic`, `openai`, `codex` (path-preserving, for a ChatGPT sign-in), `xai` and
-  `local/<name>`, where a local upstream is named in config. The upstream set is fixed by
-  config: the gateway is not an open proxy.
-- It extends `egress.Handler` rather than adding a second proxy: a `Tap` option gives the
-  handler a `ModifyResponse` that wraps the body in a decoding tee, and a request hook that
-  reads the request's model, `tools` and sizes. With no tap set, the handler is unchanged.
-- **Credentials pass through and are never recorded.** For an agent ahto did not start, the
-  agent's own `Authorization`, `x-api-key` and `anthropic-beta` headers are forwarded as they
-  are and dropped before anything is recorded. For ahto's own runs, the existing per-run token
-  and credential injection stay as they are.
+- `ahto serve` starts the tap on its own loopback listener, like the OTLP receiver
+  (`src/debug/otlp.go:60`), never on the gateway's mux: the UI server forwards `/api/*` to
+  the gateway (`src/protocol/ui.go:46`), so a route there would be reachable from a public
+  front. When the gateway is public or remote callers are allowed, the listener is not
+  started, nothing is mounted and no ring is allocated, so an unused tap costs nothing.
+- Routes on that listener: `/tap/anthropic/...`, `/tap/openai/...`, `/tap/codex/...`
+  (path-preserving, for a ChatGPT sign-in), `/tap/xai/...` and `/tap/local/<name>/...`, where
+  a local upstream is named in config. The upstream set is fixed by config: it is not an open
+  proxy.
+- **A new `egress.Passthrough` handler, sharing the tee with `egress.Handler`.**
+  `egress.Handler` checks a per-run client token and injects ahto's credential
+  (`egress.go:35, 97, 124`), the opposite of what an outside agent needs. Both handlers use one
+  `ReverseProxy` setup and one decoding tee (a `ModifyResponse` that wraps the body, and a
+  request reader for the model, `tools` and sizes), so there is one proxy core, not two.
+  `egress.Handler` gains the tee for ahto's own runs; its token check and credential injection
+  stay as they are.
+- **The agent's own credentials pass through.** `Passthrough` forwards the agent's
+  `Authorization` and `x-api-key` to the route's fixed upstream only. They are shown masked
+  (below), never stored in clear.
+- **Bounds:** the request body the tap reads is capped (the gateway's body cap,
+  `src/protocol/http.go:203`), gzip and other encoded bodies are decoded on the tap's side
+  only, within the same cap, and the listener has the gateway's rate limit.
 - **How an agent is pointed at it:**
   - Runs ahto starts are tapped by default when the tap is on: the drivers already set the base
     URL.
@@ -154,9 +165,10 @@ One record per thing that crossed the tap. Fields cover the design canvas's colu
 | `bytes` | int64 | Bytes on the wire for this packet. |
 | `status` | string | HTTP status, or `ok` and `error` for a tool or hook. |
 | `error` | string | The error, masked. |
+| `headers` | repeated `Attribute` | The request's and response's headers, names and values, with secret values masked (below). Always on; they carry no prompt content. |
 | `source` | enum | `gateway`, `otel`, `hooks` or `transcript`. |
 | `trace_id`, `span_id` | string | Links into the Debugger's trace model. |
-| `body` | string | Only when bodies are on: masked with the call log's `maskJSON` and cut to 4 KiB. |
+| `body` | string | Only when bodies are on: masked (keys and values, below), then cut to 4 KiB. |
 | `body_cut` | bool | True when the body was cut. |
 
 A turn's header (`AgentTurn`) adds the turn's provider, total latency, TTFT, tokens,
@@ -180,6 +192,13 @@ Per tool, MCP tool and skill, over a window:
 | wasted: errored | calls that failed |
 | wasted: result ignored | a heuristic, labelled as one: the next turn's answer shares no 16-byte shingle with the result. Not in the first chunks. |
 | tool-definition size per turn | bytes of the request's `tools` array, measured; a token figure only where the provider reports one, otherwise labelled an estimate |
+| latency P50, P95, P99 | of `latency_ms` and of `ttft_ms`, per model, tool, MCP server, skill and session, nearest-rank over the packets in the window |
+
+Percentiles are exact, not sketched: the ring holds at most 4,096 packets, so a sort of a
+copied window costs microseconds and runs only when asked. `ListAgentTraffic` and every
+`WatchAgentTraffic` summary frame carry the same three percentiles for the current filter. A
+mergeable sketch (t-digest) is needed only once packets are persisted past the ring, and comes
+with that chunk.
 
 These say whether an agent uses what ahto offers. They are the numbers ahto's own routes are
 tuned against: a tool that is offered on every turn and never called costs input tokens every
@@ -187,9 +206,11 @@ turn.
 
 ### API
 
-On `DebugService` (where `ListAgentSessions` already is), refused to MCP callers like the call
-log, off when the gateway is public or remote callers are allowed, admin-only when identity is
-on:
+On `DebugService` (where `ListAgentSessions` already is), behind `agentAllowed`
+(`src/protocol/agent.go:22`) like the call log, off when the gateway is public or remote callers
+are allowed, admin-only when identity is on. MCP refusal is a kept list
+(`cli/settings.go:203`): all five RPCs go on it, with a test that fails if a `DebugService`
+RPC is missing from it.
 
 | RPC | REST | What |
 |---|---|---|
@@ -226,11 +247,19 @@ on:
 - **Captured traffic is customer data.** It stays on the machine: in memory, on loopback, in
   no log, trace attribute, metric label or URL. It is never sent to a peer, the network view or
   any outside service.
-- **Credentials are never recorded.** `Authorization`, `x-api-key`, `cookie` and
-  `anthropic-beta` are removed before a packet exists. The gateway forwards them only to the
-  fixed upstream of the route.
-- **Bodies are off by default.** With `--tap-bodies` they are masked with `maskJSON`, cut to 4 KiB
-  and held only in the ring.
+- **Headers are shown; secrets in them are not.** Every header is shown by name. The values of
+  `Authorization`, `Proxy-Authorization`, `x-api-key`, `Cookie`, `Set-Cookie` and any header
+  whose name contains `token`, `key`, `secret` or `session` are masked before a packet exists:
+  the scheme stays (`Bearer`) and the secret becomes a fixed mask, so a viewer sees that a key
+  was sent and which kind, never the key. Other headers (`anthropic-beta`, `anthropic-version`,
+  the User-Agent, the agent's session id) are shown as sent. The gateway forwards the clear
+  values only to the fixed upstream of the route.
+- **Bodies are off by default.** With `--tap-bodies` they are masked and then cut to 4 KiB, and
+  held only in the ring. Masking is by key, as the call log's `maskJSON` does
+  (`calllog.go:297`), and by value: a scrubber masks strings shaped like keys and tokens
+  (provider key prefixes, JWTs, long high-entropy strings) under any key. The scrubber is
+  written once and the call log uses it too. Masking runs before the cut, so a cut never leaves
+  half a secret.
 - **Access:** loopback only, like the OTLP receiver; refused to MCP callers; admin-only with
   identity on; off on a public or remote-allowed gateway.
 - **Not an open proxy:** the upstream set is fixed per route by config.
@@ -259,20 +288,31 @@ The tap sits between an agent and its model, so it is measured, not assumed:
   later control is its own RFC.
 - Sending tap data off the machine, to a peer or to InOrbit.
 
-## Open questions for the owner
+## Decided (owner and review, 2026-12-04)
 
-1. The UI design (the design canvas) is reviewed first; this RFC changes to match it.
-2. Whether `ahto setup --agent ... --tap` may write the agent's user config, or the per-process
-   `ahto agent tap -- <command>` is the only way in at first. Recommended: the per-process way
-   first; setup in chunk 3.
-3. The ring sizes and whether to persist at all.
+1. The per-process `ahto agent tap -- <command>` is the first way in; `ahto setup ... --tap`
+   writes an agent's config later (chunk 3), reversibly.
+2. The Debugger already exists and is not duplicated: the UI is an "Agent tap" tab in the
+   Debugger, a turn is drawn by its waterfall and inspector from `Span` and `SpanEvent`, and the
+   tap reuses the call log's masking, `broadcast.go:9` for wake-ups, the OTLP receiver's
+   listener and its mapping code (`otlp.go:190`). No second trace model, proxy core or masker.
+3. Headers are shown, with secret values masked.
+4. Building starts now. The UI lane builds on sample data shaped like `AgentPacket` and wires
+   to the backend as each chunk merges.
+5. Review changes taken in: a loopback listener, not the gateway mux; `Passthrough` beside
+   `egress.Handler` with a shared tee; the MCP refusal list with a test; masking by value
+   before the cut; gzip, rate limit and body cap.
+
+## Open questions
+
+1. The ring sizes, and whether to persist at all (chunk 4).
 
 ## Chunk plan
 
 | Chunk | What | Proof |
 |---|---|---|
 | 1 | The three SSE decoders and the request reader, as a package with no I/O | table tests from recorded streams with secrets removed, fuzz, `0 allocs/op` benchmarks |
-| 2 | The `Tap` option on `egress.Handler`, the `/tap/...` routes, the ring, `ListAgentTraffic` and `WatchAgentTraffic`, `ahto agent tap` and `ahto agent tap -- <command>` | integration tests through a real gateway to a local fake upstream, the time-to-first-token benchmark, pprof |
+| 2 | `egress.Passthrough` and the shared tee, the loopback listener and its `/tap/...` routes, header and value masking, the ring with percentiles, `ListAgentTraffic` and `WatchAgentTraffic`, `ahto agent tap` and `ahto agent tap -- <command>` | integration tests through a real gateway to a local fake upstream, the time-to-first-token benchmark, pprof |
 | 3 | OTel mapping, hooks, `GetAgentTurn` spans, `GetAgentEfficiency`, `ahto setup --tap` and Grok in setup | tests per provider's event shapes, the efficiency table on a recorded session |
 | 4 | The UI, after the owner approves the design; transcript backfill; opt-in persistence (migration 00014) | the UI lane's checks; migration up and down |
 
@@ -280,3 +320,6 @@ The tap sits between an agent and its model, so it is measured, not assumed:
 
 - 2026-12-04: drafted from the research above. The UI lane's design canvas is with the owner.
   Nothing is built.
+- 2026-12-04: review agreed with changes (taken in above); the owner approved the per-process
+  wrapper first, asked for headers to be shown with secrets masked, for the Debugger to be
+  reused rather than duplicated, and for latency P50, P95 and P99; building started (chunk 1).
