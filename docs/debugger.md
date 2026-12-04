@@ -148,7 +148,7 @@ run and set one:
    example `example.com/shop/internal,example.com/shop/cmd`); empty means the whole main
    module.
 2. Call `probe.Start(ctx, probe.Config{Service: ..., Version: ...})` from
-   `github.com/inorbithr/ahto/sdk/go/probe` in `main`. It polls the loopback receiver for
+   the SDK's `sdk/go/probe` package in `main`. It polls the loopback receiver for
    probes of this build.
 3. Send the build's site table, so a probe on a line with no site is refused:
    `probebuild publish -receiver 127.0.0.1:4318 -service shop -version v1.2.0`.
