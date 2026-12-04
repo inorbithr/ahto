@@ -65,3 +65,18 @@ before.
   subquery.
 - The order of rows that tie on every sort key is still not fixed; an answer that needs a
   stable order must sort by a key that does not tie.
+
+## Amendment, 2026-12-04: callers and references share one use rule
+
+`callSitesSQL` and `refSitesSQL` each spelled out the same four ways a row names a
+definition: in the same file, through an import of the definition's directory, by a bare
+name in the definition's own directory and language, and through a Rust module path. They
+now share one helper, `useOf(x, col)` in `src/source/agenttools.go`, and the definition's
+directory is computed once in `symbolCols` (`d.dir`) instead of in every comparison. Callers
+keep their one extra rule (a method called through a qualifier in the same language).
+
+- The SQL each answer runs is the same rule as before; the answers do not change.
+- `BenchmarkAgentChange/ahto` before and after, run in turn eight times on a laptop with a
+  load average of 7 to 9: 50.5 ms and 50.2 ms (-0.5%, p=0.38, no significant change).
+- A new way for a row to name a definition is added once, in `useOf`, and reaches callers
+  and references both.
