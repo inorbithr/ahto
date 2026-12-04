@@ -106,6 +106,12 @@ type Server struct {
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
+	// warmed closes once the heads of the first manifest are loaded (warmHeads), or at once
+	// when Start finds no lake: `ahto serve` opens its port after it, so the first calls
+	// find every default branch head ready (Warmed).
+	warmed     chan struct{}
+	warmedOnce sync.Once
+	started    time.Time
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -178,7 +184,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept),
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		workers: make(chan struct{}, workerSlots(s.Limits))}
 	if n := s.Limits.SearchBytes(); n > 0 {
@@ -222,8 +228,12 @@ func (s *Server) Surfaces() []protocol.Surface {
 // A lake that is missing or fails to open is logged; the calls answer Unavailable until
 // a crawl makes it.
 func (s *Server) Start() {
+	s.started = time.Now()
 	s.warming.Store(true)
 	_ = s.refresh(s.ctx)
+	if cur := s.peek(); cur == nil || cur.engine == nil {
+		s.warmDone(nil) // no lake yet: nothing to warm, nothing to wait for
+	}
 	s.sync.Start()
 	s.poll.Add(1)
 	go func() {
@@ -232,11 +242,30 @@ func (s *Server) Start() {
 	}()
 }
 
+// Warmed closes once the heads of the first manifest Start found are loaded (warmHeads:
+// each repository's head, its default branch chain, head_reach and the Rust rows), when
+// Start found no lake, or on Close. The rest of the warm-up (stats, security, code and
+// search indexes) and every later manifest warm beside the calls.
+func (s *Server) Warmed() <-chan struct{} { return s.warmed }
+
+// warmDone closes warmed the first time; st is the state that finished warming, nil when
+// there was none.
+func (s *Server) warmDone(st *state) {
+	s.warmedOnce.Do(func() {
+		if st != nil {
+			s.logger.Info().Int64("manifest_seq", st.seq).Int("repositories", len(st.live)).
+				Dur("took", time.Since(s.started)).Msg("source: heads ready")
+		}
+		close(s.warmed)
+	})
+}
+
 // Close stops the polling, waits for the calls in flight and closes the engine and the
 // held streams.
 func (s *Server) Close() error {
 	s.sync.Close()
 	s.cancel()
+	s.warmDone(nil)
 	s.poll.Wait()
 	s.mu.Lock()
 	old := s.cur
@@ -404,6 +433,11 @@ func (s *Server) swap(st *state) {
 // stops when the state is replaced.
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
+	defer func() {
+		if s.warming.Load() { // under Start: the first heads loaded open `ahto serve`'s port
+			s.warmDone(st)
+		}
+	}()
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	// The heads, the files of each head, commit graphs and default branch chains first: a

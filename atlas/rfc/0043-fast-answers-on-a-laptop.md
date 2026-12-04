@@ -276,3 +276,41 @@ tens of thousands of them.
   - 2026-12-03 (issue 447): the file, symbol, commit and person kinds read an in-memory
     index too, in the same LRU and warm path. A search over every kind went from about
     12.4 ms to about 38 µs on the benchmark repository (ADR 0045 update).
+- 2026-12-04: `ahto serve` opens its port once the heads are loaded (branch
+  feat/serve-waits-for-warm-up).
+  - Found: the gateway listened as soon as the manifest loaded, while the warm-up was still
+    resolving heads, scanning security and building the code and search indexes of every
+    repository. Calls that arrived then shared the machine with all of it.
+  - Built: `source.Server.Warmed()` closes when `warmHeads` of the first manifest ends: each
+    repository's head, its default branch chain, head_reach and the Rust rows (or at once
+    when there is no lake, or on Close). The log says `source: heads ready` with the time it
+    took. `ahto serve` on a port waits for it before it listens, capped by `--warm-wait`
+    (`AHTO_WARM_WAIT`, default 2m; 0 listens at once). `--stdio` does not wait. Security
+    scans and the code and search indexes keep warming after the port opens.
+  - Considered: waiting for the whole warm-up. Measured first (one run): the port stayed
+    closed 23.4 s, then the five calls below took 3,195 / 433 / 344 / 729 / 3,010 ms, so the
+    last answer came 31 s after start.
+  - Measured on a laptop, a lake of 10 repositories, the ahto repository, first call of each
+    tool after a restart, two runs, OS cache warm:
+
+    | | No gate | Whole warm-up gate | Heads gate (run 1 / run 2) |
+    |---|---|---|---|
+    | Port opens after start | at once | 23.4 s | 2.6 s / 2.5 s |
+    | explain_symbol | 9,415 ms | 3,195 ms | 6,328 / 6,466 ms |
+    | impact | 552 ms | 433 ms | 1,028 / 1,144 ms |
+    | relevant_tests | 471 ms | 344 ms | 574 / 1,093 ms |
+    | explain_change | 1,434 ms | 729 ms | 1,954 / 1,710 ms |
+    | function_call (explain_symbol) | 11,517 ms | 3,010 ms | 13,032 / 6,532 ms |
+    | Last answer after start | | 31.1 s | 25.5 s / 19.5 s |
+
+    A repeat of each call answered in 1 to 5 ms in every setup.
+  - Decided: the heads gate. Every default branch head is ready when the port opens and
+    the answers arrive 6 to 12 s sooner than with the whole warm-up gate. Each first call is
+    slower than after the whole warm-up because it shares the machine with the security
+    scans and the search indexes still being built. Recorded as ADR 0060
+    (`atlas/adr/0060-serve-on-a-port-listens-once-the-heads-are-loaded.md`).
+  - Trade-off: a client that connects in the first seconds is refused instead of waiting, so
+    a service health check needs retries.
+  - Follow-up: run the rest of the warm-up at a lower share of the machine while calls are
+    running, and have the warm-up build what explain_symbol's first call reads (D5).
+

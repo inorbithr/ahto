@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -299,5 +300,29 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 func TestDebugDenyListCoversStreams(t *testing.T) {
 	if s := debugv1.DebugService_ServiceDesc.Streams; len(s) != 0 {
 		t.Fatalf("DebugService has streaming methods the deny list does not name: %v", s)
+	}
+}
+
+// TestAwaitWarm: `ahto serve` opens its port when the heads are loaded, when --warm-wait
+// runs out, at once with --warm-wait 0, and never when it is stopped while it waits.
+func TestAwaitWarm(t *testing.T) {
+	done := make(chan struct{})
+	close(done)
+	open := make(chan struct{})
+	ctx := t.Context()
+	if !awaitWarm(ctx, done, time.Minute) {
+		t.Fatal("warm-up done: should listen")
+	}
+	if !awaitWarm(ctx, open, 0) {
+		t.Fatal("--warm-wait 0: should listen at once")
+	}
+	began := time.Now()
+	if !awaitWarm(ctx, open, 50*time.Millisecond) || time.Since(began) < 50*time.Millisecond {
+		t.Fatal("cap reached: should listen after the cap")
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if awaitWarm(stopped, open, time.Minute) {
+		t.Fatal("stopped while waiting: should not listen")
 	}
 }
