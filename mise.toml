@@ -179,6 +179,10 @@ if [ "$before" != "$(sum)" ]; then echo "sdk/ was stale; it is regenerated now, 
 description = "All tests with the race detector. Results are cached by Go, so a package whose code and test files did not change is not run again (`ahto check mtime` keeps that true on a fresh clone). One test: mise run test -- -run TestName"
 run = "go test -race ./..."
 
+[tasks."test:slowest"]
+description = "The slowest tests of one package, top-level and subtests ranked by Elapsed from `go test -json`, with the package wall time and the load average. mise run test:slowest -- ./src/source (N=10 for the top 10, OUT=file keeps the JSON, RANK_ONLY=file ranks a saved run)"
+run = "scripts/test-slowest.sh"
+
 [tasks."test:fresh"]
 description = "All tests, race detector, random order, nothing taken from the test cache"
 run = "go test -race -count=1 -shuffle=on ./..."

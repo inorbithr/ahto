@@ -34,6 +34,11 @@ import (
 // --no-ff: its commits are not on the first-parent chain.
 func activityFixture(t *testing.T) string {
 	t.Helper()
+	return sharedRepo(t, "activity", buildActivityFixture)
+}
+
+func buildActivityFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
 	day := time.Date(2025, 11, 20, 12, 0, 0, 0, time.UTC)
 	paths := []string{"src/main.go", "src/lib/x.go", "docs/guide.md", "README.md", "src/Main_test.go"}
@@ -171,6 +176,7 @@ func arrowRows(t *testing.T, body []byte) []string {
 // The Arrow surface streams the same rows as the JSON answers, with the cache headers of
 // /raw.
 func TestFindActivityMatchGit(t *testing.T) {
+	t.Parallel()
 	w := activityFixture(t)
 	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
 	commits := []string{chain[0], chain[len(chain)/2], chain[len(chain)-1]}
@@ -190,6 +196,7 @@ func TestFindActivityMatchGit(t *testing.T) {
 	for _, derive := range []bool{false, true} {
 		f := serveLake(t, w, derive)
 		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
+			t.Parallel()
 			var repos sourcev1.ListRepositoriesResponse
 			f.rest(t, "/v1/source/repositories", nil, &repos)
 			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
@@ -415,6 +422,7 @@ func checkArrowEncodings(t *testing.T, f *fixtureServer, route string, want []st
 // commit across a day, and a commit on the hour is in that hour, one a second before in
 // the one before.
 func TestCommitHeatmapZones(t *testing.T) {
+	t.Parallel()
 	duckdbtest.NeedArrow(t)
 	w := gittest.Init(t)
 	for i, date := range []string{

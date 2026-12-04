@@ -37,6 +37,7 @@ func (f *fakeRegistry) Releases(_ context.Context, q depwatch.Query) ([]depwatch
 // the updates ahto would propose with and without the pending ones, and checks the
 // refusals.
 func TestDepsRoutes(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	ago := func(days int) time.Time { return now.AddDate(0, 0, -days) }
 	readers := []depwatch.Reader{
@@ -146,6 +147,7 @@ func TestDepsRoutes(t *testing.T) {
 // included (the project still requires it); a package-lock's direct packages from its
 // package.json; none on other files.
 func TestGetFileManifestCounts(t *testing.T) {
+	t.Parallel()
 	w := fixture(t)
 	gittest.Commit(t, w, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.1.0\n"+
 		"\texample.com/local v0.0.0\n\texample.com/c v0.1.0 // indirect\n)\n\nreplace example.com/local => ../local\n", "go")

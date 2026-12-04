@@ -54,6 +54,11 @@ var fixturePaths = []string{
 // merged with --no-ff, a deleted file and the same file added again.
 func fixture(t *testing.T) string {
 	t.Helper()
+	return sharedRepo(t, "fixture", buildFixture)
+}
+
+func buildFixture(t *testing.T) string {
+	t.Helper()
 	w := gittest.Init(t)
 	n := 0
 	commit := func(p string) {
@@ -286,6 +291,7 @@ func lsDir(t *testing.T, w, commit, dir string) []string {
 // every directory and path of the fixture, at commits before, at and after the merge,
 // read from the base tables and from the read models.
 func TestTreeHistoryMatchGit(t *testing.T) {
+	t.Parallel()
 	w := fixture(t)
 	base, derived := serveLake(t, w, false), serveLake(t, w, true)
 	t.Run("base", func(t *testing.T) { treeHistoryMatchGit(t, base) })
@@ -525,6 +531,7 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 // /raw serves the bytes git has, with Range, ETag and the immutable headers, and never
 // a type a browser runs; REST answers of the immutable rpcs carry the same headers.
 func TestRawAndCacheHeaders(t *testing.T) {
+	t.Parallel()
 	f := serve(t, fixture(t))
 	head := gittest.Git(t, f.w, "rev-parse", "main")
 	var repos sourcev1.ListRepositoriesResponse
@@ -773,6 +780,7 @@ func TestWarmHoldsState(t *testing.T) {
 // Without a lake the calls answer Unavailable, and the server picks the lake up once a
 // crawl makes it.
 func TestNoLake(t *testing.T) {
+	t.Parallel()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -810,6 +818,7 @@ func TestNoLake(t *testing.T) {
 }
 
 func TestContentTypeETagLRU(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		path string
 		data string
@@ -859,6 +868,7 @@ func TestContentTypeETagLRU(t *testing.T) {
 // TestFeedsOf: a security analysis is kept across manifests by commit and feeds, so the
 // feeds key moves with the advisory, KEV and EPSS files and with nothing else.
 func TestFeedsOf(t *testing.T) {
+	t.Parallel()
 	m := lake.Manifest{Tables: map[string][]lake.File{
 		"advisories": {{Path: "a1"}}, "kev": {{Path: "k1"}}, "epss": {{Path: "e1"}}, "commits": {{Path: "c1"}},
 	}}
@@ -880,6 +890,7 @@ func TestFeedsOf(t *testing.T) {
 // TestWarmedAfterWarmUp: under Start, Warmed closes once the heads of the first manifest
 // are loaded.
 func TestWarmedAfterWarmUp(t *testing.T) {
+	t.Parallel()
 	f := serve(t, fixture(t))
 	select {
 	case <-f.srv.Warmed():

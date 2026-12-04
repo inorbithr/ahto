@@ -852,8 +852,10 @@ Decided: a finding in a file that is not what the project ships is set aside. It
 `Finding.aside` (`tests`, `examples`, `tooling`, `vendored`), left out of the list, the counts,
 the facets and the grade, and listed on request (`ListFindings.aside`, the UI filter "In tests and
 examples"); `ListFindingsResponse.aside` and `GetPostureResponse.aside` say how many. The rule is
-one function, `filerole.NonProduct`, over the roles ahto already has (vendor and test from
-`filerole`, plus `examples/`, `samples/`, `demos/` and `_`-prefixed generator folders). A
+one function, `filerole.NonProduct`: vendored copies (`filerole.VendorDir`), tests (a `tests/`,
+`testdata/`, `__tests__/` or `e2e/` folder, or a test file name), examples (a plural `examples/`
+or `samples/` folder anywhere, or a top-level `example/`, `sample/` or `demo/`) and generator
+folders (Go's `_asm/` and `_gen/` anywhere, any `_`-prefixed folder at the repository root). A
 dependency finding is set aside only when every manifest that pins it is non-product. A real
 key in a test is no longer graded: a leaked key in a fixture is far rarer than a fake one, and the
 set-aside list keeps it one click away. Dangerous calls in tests stay on the `counted` mechanism:
@@ -865,7 +867,21 @@ and `setAside` in `src/query/analysis.go`, the tag in `ScanCode`, the filter and
 `TestNonProduct`, `TestSetAside`, `TestAsideIsNotAnIssue` (they do not compile on main) and
 `TestCodeFindings` (a test secret is set aside, listed with `aside=true`).
 
-Not done: the UI's `ASIDE` regex in `ui/app/src/security-data.ts` duplicates the filerole rules;
-the `generic-secret` rule still reads key names and prose as secrets; `pem-file` flags public
-certificates; `ScanCode` calls `filerole.Of` with `generated=false`, so generated files are not
-set aside.
+Review, same day: the first cut held back real code. `examples?/` and `demos?/` at any depth set
+aside `pkg/example/client.go`, `cmd/demo/main.go` and `src/Demo/main.rs`; a `_`-folder at any depth
+set aside pip's `_internal/`, `_pytest/` and Next's `_next/`; and `NonProduct` reused the role's
+test rule, whose `spec/` and `fixtures/` folders caught `app/spec/openapi.go` and
+`internal/fixtures/db.go`. The rules above are the narrower ones: those eight paths are
+negative cases in `TestNonProduct`, and `testdata/`, `_test.go` and the `_asm`/`_gen` modules of
+golang/go stay set aside. `spec/` and `fixtures/` count only with a test file name or under a
+test folder. `NonProduct` no longer calls `Of` (2.3 us a path against 12.3 before). The
+Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: it reads the
+file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
+`filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
+
+Not done: the `generic-secret` rule still reads key names and prose as secrets; `pem-file`
+flags public certificates; `ScanCode` calls `filerole.Of` with `generated=false` because the
+generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
+not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
+skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
+before matching rather than setting their findings aside.

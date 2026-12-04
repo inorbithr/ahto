@@ -16,6 +16,7 @@ import (
 // not its message (a sign-off line), not blame, the authors, the upkeep or a file's
 // owners. Outside public mode GetCommit still has them, so the check can fail.
 func TestPublicHidesEmails(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	if err := os.WriteFile(filepath.Join(w, "net", "openConn.go"), []byte("package net\n"), 0o600); err != nil {
 		t.Fatal(err)

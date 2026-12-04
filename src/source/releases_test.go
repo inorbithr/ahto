@@ -14,6 +14,7 @@ import (
 // TestReleases checks the releases built-in against git: version tags only, newest version
 // first by number, an annotated tag peeled to its commit, and the prefix and limit params.
 func TestReleases(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.txt", "a\n", "a")
 	gittest.Git(t, w, "tag", "v0.9.9")

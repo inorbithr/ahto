@@ -12,6 +12,7 @@ import (
 // The forge profile comes from noreply addresses, the login GitHub linked the email to
 // (author_logins) and bot names, never from a name; the noreply login comes first.
 func TestProfileOf(t *testing.T) {
+	t.Parallel()
 	gh := func(login, url string, bot bool) *sourcev1.Profile {
 		return &sourcev1.Profile{Forge: "github", Login: login, Url: url, Bot: bot}
 	}

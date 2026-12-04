@@ -92,6 +92,19 @@ func TestNonProduct(t *testing.T) {
 		"internal/sampler/sampler.go":                          "",
 		"demos.go":                                             "",
 		"src/crypto/x509/testdata/policy_intermediate_any.pem": AsideTests,
+		"spec/models/user_spec.rb":                             AsideTests,
+		"tests/spec/openapi.go":                                AsideTests,
+		"_tools/gen.go":                                        AsideTooling,
+		"samples/app.py":                                       AsideExamples,
+		// Shipped code a wide rule once set aside.
+		"src/pip/_internal/cli/main.py": "",
+		"src/_pytest/a.py":              "",
+		"web/_next/static/a.js":         "",
+		"pkg/example/client.go":         "",
+		"cmd/demo/main.go":              "",
+		"src/Demo/main.rs":              "",
+		"app/spec/openapi.go":           "",
+		"internal/fixtures/db.go":       "",
 	} {
 		if got := NonProduct(p); got != want {
 			t.Errorf("NonProduct(%q) = %q; want %q", p, got, want)

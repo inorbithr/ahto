@@ -39,14 +39,14 @@ import { upkeepState } from "../src/workbench-data.ts";
 
 test("ecosystems: manifests by ecosystem, the project's own first, fixtures and vendored copies counted aside", () => {
   const got = ecosystems([
-    { path: "src/cmd/go/testdata/mod/go.mod", lines: 3 },
+    { path: "src/cmd/go/testdata/mod/go.mod", lines: 3, role: "test" },
     { path: "README.md", lines: 10 },
     { path: "tools/go.mod", lines: 8 },
     { path: "go.mod", lines: 20 },
     { path: "go.sum", lines: 90 },
     { path: "web/package.json", lines: 30 },
-    { path: "web/node_modules/x/package.json", lines: 5 },
-    { path: "web/node_modules/y/package.json", lines: 5 },
+    { path: "web/node_modules/x/package.json", lines: 5, role: "vendor" },
+    { path: "web/node_modules/y/package.json", lines: 5, role: "vendor" },
   ]);
   assert.deepEqual(got.map((e) => [e.name, e.files.length, e.aside]), [["Go modules", 4, 1], ["npm", 3, 2]]);
   assert.deepEqual(got[0].files.map((f) => f.path), ["go.mod", "go.sum", "tools/go.mod", "src/cmd/go/testdata/mod/go.mod"]);
@@ -113,7 +113,7 @@ test("osvEcosystems: the OSV names of the project's own manifest ecosystems, fix
   const got = osvEcosystems(
     ecosystems([
       { path: "go.mod", lines: 20 },
-      { path: "web/node_modules/x/package.json", lines: 5 },
+      { path: "web/node_modules/x/package.json", lines: 5, role: "vendor" },
       { path: "Cargo.toml", lines: 9 },
       { path: "Package.swift", lines: 9 },
     ]),

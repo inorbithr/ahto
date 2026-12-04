@@ -13,8 +13,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -28,6 +30,7 @@ import (
 // SQL (SearchFiles, SearchSymbols, SearchCommits, SearchPeople), as
 // TestCodeIndexGrepMatchesGitGrep holds the code index to git grep.
 func TestSearchIndexMatchesSQL(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	// Names and paths with upper case, non-ASCII letters and a shared word, and a second
 	// symbol of one name in two files.
@@ -105,6 +108,7 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 // lake's files and the state, not this repository's rows, so its search index stays ready (no
 // rebuild), and the cache holds one search index per repository (#482).
 func TestSearchIndexKeptAcrossOtherRepositoryWrites(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serveParsed(t, w)
 	f.srv.warming.Store(false)
@@ -228,6 +232,7 @@ func searchIndexEntries(s *Server) int {
 // TestSearchIndexStampMovesWhenSymbolsLand: symbols arrive after a head is first searched,
 // with no new snapshot, and the repository's own key must change then (#482).
 func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serve(t, w) // crawled and derived, not parsed
 	ctx := t.Context()
@@ -270,6 +275,7 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 // search_memory, the cache drops one, and the next search that needs it logs one line naming
 // the bound (#482). A rebuild of an index replaced by a new commit logs nothing.
 func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
+	t.Parallel()
 	buf := &testwait.Buffer{}
 	// No Start: Start warms the indexes from its own goroutine, which reads the logger and
 	// the cache while this test sets them (#504). refresh opens the lake without warming.
@@ -317,6 +323,7 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 // repository holding the commit, as the entry already did (repoAt); one that names neither
 // reads the one repository whose head has the path (repoOf).
 func TestGetFileRangeRepoFromCommit(t *testing.T) {
+	t.Parallel()
 	w := searchFixture(t)
 	f := serveParsed(t, w)
 	f.srv.warming.Store(false)
@@ -370,6 +377,40 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	}
 	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/missing.go", StartLine: 1}); status.Code(err) != codes.NotFound {
 		t.Fatalf("a path in no repository: %v, want not_found", err)
+	}
+	// The history of a path and a built-in with a path arg find their repository as the file
+	// read does: 8 of the history bench's 12 refused calls named a path and no repository.
+	hist, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Path: "net/openConn.go"})
+	if err != nil || len(hist.GetCommits()) != 1 {
+		t.Fatalf("history of net/openConn.go, no repository: %v, %v", hist, err)
+	}
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Path: "docs/conn.md"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("history of a path in two repositories: %v, want invalid_argument naming both", err)
+	}
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), PathRepo: f.srv.FunctionPathRepo(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(ctx) })
+	ran := map[string]string{}
+	for _, c := range []struct{ path, commit string }{{"net/openConn.go", ""}, {"net/openConn.go", head}, {"other.go", ""}} {
+		out, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", CommitOid: c.commit, Args: map[string]string{"path": c.path}})
+		if err != nil || out.GetRun().GetRepository() == "" {
+			t.Fatalf("co_changes on %s at %q, no repository: %v, %v", c.path, c.commit, out, err)
+		}
+		if r, ok := ran[c.path]; ok && r != out.GetRun().GetRepository() {
+			t.Fatalf("co_changes on %s read %s, then %s", c.path, r, out.GetRun().GetRepository())
+		}
+		ran[c.path] = out.GetRun().GetRepository()
+	}
+	if ran["net/openConn.go"] == ran["other.go"] {
+		t.Fatalf("net/openConn.go and other.go both read %s", ran["other.go"])
+	}
+	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", Args: map[string]string{"path": "docs/conn.md"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "2 repositories") {
+		t.Fatalf("co_changes on a path in two repositories: %v, want invalid_argument naming both", err)
+	}
+	if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: "co_changes", Args: map[string]string{"path": "net/missing.go"}}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "needs a repository") {
+		t.Fatalf("co_changes on a path in no repository: %v, want the repository asked for", err)
 	}
 	// ResolveHeads answers every repository's head and tree as Head does one at a time, so
 	// Head after it runs no query (#644).
@@ -503,6 +544,7 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 // a_hidden.rs sits behind a private mod x; and sorts first by path, so ranking by the parser
 // flag alone puts it first. The SQL and the in-memory index must both put z_api.rs first.
 func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
+	t.Parallel()
 	if !duckdb.ArrowBuilt {
 		t.Skip("run with -tags=duckdb_arrow")
 	}
@@ -547,6 +589,7 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 // first exported condition on the head derives nothing, as the lazy path would on a repository
 // that was not warmed; both answer the same condition.
 func TestWarmRustFillsTheHeadTree(t *testing.T) {
+	t.Parallel()
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
 		"c/src/lib.rs":    "mod hidden;\npub mod api;\n",
@@ -610,6 +653,7 @@ func TestWarmRustFillsTheHeadTree(t *testing.T) {
 }
 
 func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
+	t.Parallel()
 	if !duckdb.ArrowBuilt {
 		t.Skip("run with -tags=duckdb_arrow")
 	}

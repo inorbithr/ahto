@@ -55,6 +55,7 @@ func codeIndexFixture(t *testing.T) (*git.Runner, string, git.OID) {
 // TestCodeIndexGrepMatchesGitGrep: the index answers each search with the lines, order,
 // numbers and texts git grep answers, and says when it cannot.
 func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
+	t.Parallel()
 	r, dir, head := codeIndexFixture(t)
 	x, err := buildCodeIndex(t.Context(), r, dir, head, 0)
 	if err != nil {
@@ -106,6 +107,7 @@ func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
 
 // TestCodeIndexTooBig: a head whose text passes the limit is marked, not kept in part.
 func TestCodeIndexTooBig(t *testing.T) {
+	t.Parallel()
 	r, dir, head := codeIndexFixture(t)
 	x, err := buildCodeIndex(t.Context(), r, dir, head, 100)
 	if err != nil {
@@ -144,6 +146,7 @@ func waitCodeIndex(b testing.TB, srv *Server, id string) *codeIndex {
 // large repository's index was refused as it was built, so every search built it again
 // and ran git grep, cut at its budget.
 func TestCodeIndexCacheKeepsALargeIndex(t *testing.T) {
+	t.Parallel()
 	const bound = 1 << 20
 	x := &codeIndex{text: make([]byte, bound/2), files: []indexedFile{{path: "a.go", size: bound / 2}}}
 	small := newLRU(codeIndexEntries, bound)

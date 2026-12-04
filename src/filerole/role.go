@@ -81,21 +81,31 @@ const (
 )
 
 var (
-	examplePath = regexp.MustCompile(`(?i)(^|/)(examples?|samples?|demos?)/`)
-	// toolingDir is a folder whose name starts with an underscore and a letter: the Go
-	// tool skips it, and projects keep generators and assembly generators there.
-	toolingDir = regexp.MustCompile(`(^|/)_[A-Za-z][^/]*/`)
+	// nonProductTest is the narrow notion of a test file NonProduct needs: a test folder
+	// or a test file name. Unlike the role's testPath it leaves out spec/ and fixtures/
+	// folders on their own (app/spec/openapi.go and internal/fixtures/db.go ship); those
+	// count only with a test file name or under a test folder.
+	nonProductTest = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|e2e)/|` +
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
+	// examplePath: plural examples/ and samples/ folders anywhere, and a top-level
+	// example, sample or demo folder. pkg/example/ and cmd/demo/ are real packages.
+	examplePath = regexp.MustCompile(`(?i)((^|/)(examples|samples)/|^(example|sample|demos?)/)`)
+	// toolingDir is a folder at the repository root whose name starts with an underscore
+	// and a letter (the Go tool skips it), or Go's _asm and _gen generator modules at any
+	// depth. src/_pytest/, pip's _internal/ and web/_next/ are shipped code.
+	toolingDir = regexp.MustCompile(`(^|/)_(asm|gen)/|^_[A-Za-z][^/]*/`)
 )
 
 // NonProduct says why the file at p is not the project's product, or "" when it is: a
 // test, a fixture, an example, a code generator's folder or a vendored copy. A finding
 // there is real in the file but not a fault of what the project ships, so it is set aside
-// rather than counted (RFC 0009).
+// rather than counted (RFC 0009). The rules are narrower than Of's: a path that could be
+// shipped code stays graded.
 func NonProduct(p string) string {
 	switch {
 	case VendorDir(p):
 		return AsideVendored
-	case Of(p, "", false) == Test:
+	case nonProductTest.MatchString(p):
 		return AsideTests
 	case examplePath.MatchString(p):
 		return AsideExamples

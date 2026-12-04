@@ -222,6 +222,10 @@ jobs:
           # and the generated notes after it. No file means generated notes only.
           notes=()
           if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
+          # Start the generated notes at the last published release, not the previous tag: a tag
+          # whose build failed publishes no release, so its PRs would drop out of the next notes.
+          prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$prev" ]; then notes+=(--notes-start-tag "$prev"); fi
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
@@ -249,7 +253,21 @@ jobs:
       - env:
           TAG: ${{ github.ref_name }}
         run: |
-          sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor
+          # The release assets can be missing for a moment after publish (a 404, which curl's
+          # --retry does not retry), so try the install up to 5 times, 20 seconds apart.
+          installed=
+          for attempt in 1 2 3 4 5; do
+            if sh scripts/get.sh --version "$TAG" --bin-dir "$RUNNER_TEMP/bin" --no-doctor; then
+              installed=1
+              break
+            fi
+            echo "install of $TAG failed (attempt $attempt of 5)" >&2
+            if [ "$attempt" -lt 5 ]; then sleep 20; fi
+          done
+          if [ -z "$installed" ]; then
+            echo "could not install $TAG with get.sh after 5 attempts; the release assets may not be published" >&2
+            exit 1
+          fi
           got="$("$RUNNER_TEMP/bin/ahto" --version)"
           case "$got" in
             "ahto version $TAG" | "ahto version ${TAG#v}") ;;
@@ -321,8 +339,9 @@ jobs:
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
-        run: scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-          AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
+        run: |
+          scripts/gate.sh "bundle publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
@@ -429,8 +448,9 @@ jobs:
           AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
           AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
-        run: scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
-          AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
+        run: |
+          scripts/gate.sh "apt publish" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY
       - if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

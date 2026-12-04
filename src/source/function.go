@@ -15,6 +15,14 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
+// FunctionPathRepo is function.ServerOptions.PathRepo: repoOf for a call with a path and
+// no repository.
+func (s *Server) FunctionPathRepo() func(ctx context.Context, path, commit string) (string, error) {
+	return func(ctx context.Context, path, commit string) (string, error) {
+		return s.repoOf(ctx, "", commit, path)
+	}
+}
+
 // FunctionResolve resolves a function call's repository, an id or a name, to its id, and
 // answers NotFound for one the lake does not have or has removed. A commit the call names
 // is resolved as Resolve takes a rev (query.Repo.At) to the full id of a commit of that

@@ -135,10 +135,19 @@ func fileStatRow(row []any) FileStat {
 	}
 }
 
-// FileSummary is the totals of the rows of StatsQuery and the top of them by commits.
+// FileSummary is the totals of the rows of StatsQuery, the same totals per language and
+// the top of them by commits.
 type FileSummary struct {
 	Files, Bytes, Lines, Folders int64
+	Languages                    []LanguageCount
 	Top                          []FileStat
+}
+
+// LanguageCount is how many files of a language there are under a path, at any depth, and
+// their lines. Language is empty for the files the lake gives no language.
+type LanguageCount struct {
+	Language     string
+	Files, Lines int64
 }
 
 // FileSummary sums up the rows of StatsQuery for commit and path in one query: how many
@@ -164,21 +173,49 @@ t AS (SELECT count(*) AS files, CAST(coalesce(sum(size), 0) AS BIGINT) AS bytes,
   CAST(coalesce(sum(lines), 0) AS BIGINT) AS lines FROM s),
 d AS (SELECT count(DISTINCT array_to_string(parts[1:k], '/')) AS folders
   FROM (SELECT parts, unnest(range(? + 1, len(parts))) AS k FROM (SELECT string_split(path, '/') AS parts FROM s))),
+lg AS (SELECT list(language ORDER BY files DESC, language) AS ls, list(files ORDER BY files DESC, language) AS lf,
+  list(lines ORDER BY files DESC, language) AS ll
+  FROM (SELECT coalesce(language, '') AS language, count(*) AS files, CAST(coalesce(sum(lines), 0) AS BIGINT) AS lines FROM s GROUP BY 1)),
 tp AS (SELECT * FROM s ORDER BY commits DESC, path LIMIT ?)
-SELECT tp.*, t.files, t.bytes, t.lines, d.folders FROM t CROSS JOIN d LEFT JOIN tp ON true
+SELECT tp.*, t.files, t.bytes, t.lines, d.folders, lg.ls, lg.lf, lg.ll FROM t CROSS JOIN d CROSS JOIN lg LEFT JOIN tp ON true
 ORDER BY tp.commits DESC, tp.path`
 	res, err := r.e.SQL(ctx, q, append(n.Args, depth, top)...)
 	if err != nil {
 		return FileSummary{}, err
 	}
 	var out FileSummary
-	for _, row := range res.Rows {
+	for i, row := range res.Rows {
 		out.Files, out.Bytes, out.Lines, out.Folders = row[10].(int64), row[11].(int64), row[12].(int64), row[13].(int64)
+		if i == 0 {
+			out.Languages = languageCounts(row[14], row[15], row[16])
+		}
 		if row[0] != nil {
 			out.Top = append(out.Top, fileStatRow(row))
 		}
 	}
 	return out, nil
+}
+
+// languageCounts zips the three lists of FileSummary's lg into LanguageCounts.
+func languageCounts(names, files, lines any) []LanguageCount {
+	ns, _ := names.([]any)
+	fs, _ := files.([]any)
+	ls, _ := lines.([]any)
+	out := make([]LanguageCount, 0, len(ns))
+	for i := range ns {
+		if i >= len(fs) || i >= len(ls) {
+			break
+		}
+		c := LanguageCount{Language: str(ns[i])}
+		if n := integer(fs[i]); n != nil {
+			c.Files = *n
+		}
+		if n := integer(ls[i]); n != nil {
+			c.Lines = *n
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // Authors is every author of the commits reachable from commit that change path (a file
