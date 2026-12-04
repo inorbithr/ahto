@@ -435,7 +435,7 @@ func makeSnapshot(a git.Advertisement, f git.Format, sel Selected, fetched map[s
 	}
 	return snapshot{id: id, refs: refs, row: lake.SnapshotRow{
 		SnapshotID: id, ObjectFormat: f.String(), HeadState: a.Head.String(),
-		HeadTarget: lake.OptString(a.DefaultBranch()), RefCount: lake.Int32(int64(len(a.Refs))),
+		HeadTarget: lake.OptString(a.HeadValue()), RefCount: lake.Int32(int64(len(a.Refs))),
 	}}
 }
 

@@ -75,6 +75,10 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
+	if v.repo != "" {
+		// Added after the call log, so it runs first and the log has the filled repository.
+		s.AddReceivingMiddleware(g.scopeRepo(v.repo))
+	}
 	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
@@ -87,17 +91,26 @@ func (g *Gateway) hiddenCall(v view, name string) mcp.ToolHandler {
 	if name == DescribeTools || v.has(name) {
 		return nil
 	}
+	e, ok := g.entry(name)
+	if !ok {
+		return nil
+	}
+	if v.brief && !v.schema {
+		return e.call
+	}
+	return e.fullCall
+}
+
+// entry is the tool the gateway serves by that name, listed on a view or not.
+func (g *Gateway) entry(name string) (toolEntry, bool) {
 	g.viewsMu.Lock()
 	defer g.viewsMu.Unlock()
 	for _, e := range g.entries {
 		if e.full.Name == name {
-			if v.brief && !v.schema {
-				return e.call
-			}
-			return e.fullCall
+			return e, true
 		}
 	}
-	return nil
+	return toolEntry{}, false
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
@@ -137,6 +150,9 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	}
 	if over.Description != "" {
 		tool.Description = over.Description
+	}
+	if rpc.FullMethod() == functionCall {
+		callHints(tool.Annotations)
 	}
 	if over.ReadOnly != nil {
 		tool.Annotations.ReadOnlyHint = *over.ReadOnly
@@ -321,6 +337,18 @@ func Secret(rpc *transcode.Rpc) bool {
 		return true
 	}
 	return strings.HasPrefix(rpc.Tool, "identity_")
+}
+
+// callHints sets the hints of function_call to what it can reach. A built-in only reads the
+// lake, and a wasm function runs in a sandbox with no file system, network or real clock whose
+// only host imports are read_blob, a read-only query and log (src/function/host.go,
+// FunctionSQL), so every function a Call reaches reads. The hints say so, so a client that
+// respects them does not ask before each call. This is the hint only: ReadOnly(rpc) stays as
+// it was, and the write gate still refuses a wasm Call without a write grant (ChangesNothing).
+// A config override of the tool still wins.
+func callHints(a *mcp.ToolAnnotations) {
+	a.ReadOnlyHint = true
+	a.DestructiveHint = new(false)
 }
 
 // mayDestroy is the destructive hint of a write: its (ahto.base.v1.tool) destructive

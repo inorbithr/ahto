@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/agenttap"
 )
 
 // chatAgent talks to an OpenAI-style /chat/completions API with streaming and tool calls.
@@ -191,13 +192,6 @@ type (
 				ToolCalls []chatToolCall `json:"tool_calls"`
 			} `json:"delta"`
 		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-			Details          *struct {
-				CachedTokens int64 `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
 		Error json.RawMessage `json:"error"`
 	}
 )
@@ -322,49 +316,48 @@ func (a *chatAgent) turn(ctx context.Context, req chatRequest, usage *Usage, em 
 	defer func() { _ = resp.Body.Close() }()
 	msg := chatMessage{Role: "assistant"}
 	var text strings.Builder
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64<<10), maxLine)
-	for sc.Scan() {
-		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
-		if !ok {
-			continue
-		}
-		data = bytes.TrimSpace(data)
-		if string(data) == "[DONE]" {
-			break
-		}
+	var herr error
+	dec := agenttap.NewDecoder(agenttap.FormatChat)
+	dec.Each = func(data []byte) bool {
 		var ch chatChunk
 		if err := json.Unmarshal(data, &ch); err != nil {
-			return msg, fmt.Errorf("%s: reading the stream: %w", a.name, err)
+			herr = fmt.Errorf("%s: reading the stream: %w", a.name, err)
+			return false
 		}
 		if len(ch.Error) > 0 && string(ch.Error) != "null" {
-			return msg, fmt.Errorf("%s: %s", a.name, strings.TrimPrefix(apiMessage(data), ": "))
-		}
-		if u := ch.Usage; u != nil {
-			usage.InputTokens += u.PromptTokens
-			usage.OutputTokens += u.CompletionTokens
-			if u.Details != nil {
-				usage.CachedTokens += u.Details.CachedTokens
-			}
+			herr = fmt.Errorf("%s: %s", a.name, strings.TrimPrefix(apiMessage(data), ": "))
+			return false
 		}
 		for _, c := range ch.Choices {
 			if c.Delta.Content != "" {
 				text.WriteString(c.Delta.Content)
 				if !em.send(Event{Kind: EventDelta, Text: c.Delta.Content}) {
-					return msg, errStopped
+					herr = errStopped
+					return false
 				}
 			}
 			for _, tc := range c.Delta.ToolCalls {
 				msg.ToolCalls = mergeToolCall(msg.ToolCalls, tc)
 			}
 		}
+		return true
 	}
-	if err := sc.Err(); err != nil {
+	err = dec.Stream(resp.Body)
+	if herr != nil {
+		return msg, herr
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return msg, ctx.Err()
 		}
 		return msg, fmt.Errorf("%s: reading the stream: %w", a.name, err)
 	}
+	if dec.Dropped > 0 {
+		return msg, fmt.Errorf("%s: reading the stream: an event was too large or not JSON", a.name)
+	}
+	usage.InputTokens += dec.InputTokens
+	usage.OutputTokens += dec.OutputTokens
+	usage.CachedTokens += dec.CacheReadTokens
 	msg.Content = text.String()
 	for i := range msg.ToolCalls {
 		c := &msg.ToolCalls[i]

@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -23,6 +25,7 @@ type view struct {
 	core   bool   // keeps only coreTools, with the short coreInstructions and coreDescriptions
 	schema bool   // a brief list that also has each tool's outputSchema and sends structuredContent (?tools=schema)
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
+	repo   string // ?repo=: the repository a call that names none reads (scopeRepo)
 }
 
 // coreTools are the tools an agent answering questions about code and history calls:
@@ -82,10 +85,26 @@ func (v view) has(name string) bool {
 // (protocol.mcp.default_tools); one that names anything lists every tool of its groups
 // unless it says core, and is brief unless it says full or protocol.mcp.brief is false.
 // A group no tool has keeps nothing.
+//
+// ?repo= names one repository, by id or name, that a call naming none reads (scopeRepo).
 func requestView(r *http.Request, def view) (view, error) {
 	if r == nil {
 		return def, nil
 	}
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if strings.Contains(repo, ",") || len(repo) > maxRepoArg {
+		return def, fmt.Errorf("repo: %q is not one repository id or name", repo)
+	}
+	v, err := toolsView(r, def)
+	v.repo = repo
+	return v, err
+}
+
+// maxRepoArg bounds ?repo=, which is a view key: a repository id or an owner/name.
+const maxRepoArg = 200
+
+// toolsView is the view of a request's ?tools=, as requestView says.
+func toolsView(r *http.Request, def view) (view, error) {
 	words := strings.Split(r.URL.Query().Get("tools"), ",")
 	if !slices.ContainsFunc(words, func(w string) bool { return strings.TrimSpace(w) != "" }) {
 		return def, nil
@@ -200,4 +219,60 @@ func (g *Gateway) requestServer(r *http.Request) *mcp.Server {
 		return nil
 	}
 	return g.server(v)
+}
+
+// scopeRepo fills the repository of a tool call that names none with the view's ?repo=.
+// An agent working on one repository then reads only it: a call with no repository
+// otherwise answers from every repository in the lake (source_search), or is refused
+// when several hold the path or the name. A call that names a repository keeps it.
+func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+				if key := g.repoArg(call.Params.Name); key != "" {
+					call.Params.Arguments = withDefaultArg(call.Params.Arguments, key, repo)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// repoArg is the argument that names a tool's repository, repo or repository; "" when
+// the tool takes none or is unknown.
+func (g *Gateway) repoArg(tool string) string {
+	e, ok := g.entry(tool)
+	if !ok {
+		return ""
+	}
+	in, _ := e.full.InputSchema.(map[string]any)
+	props, _ := in["properties"].(map[string]any)
+	for _, k := range []string{"repo", "repository"} {
+		if _, ok := props[k]; ok {
+			return k
+		}
+	}
+	return ""
+}
+
+// withDefaultArg is args with key set to value when args has no key, or an empty one.
+// Arguments that are not a JSON object are kept as they are, for the tool to refuse.
+func withDefaultArg(args json.RawMessage, key, value string) json.RawMessage {
+	m := map[string]json.RawMessage{}
+	if len(args) > 0 && json.Unmarshal(args, &m) != nil {
+		return args
+	}
+	if m == nil { // the arguments were null
+		m = map[string]json.RawMessage{}
+	}
+	var have string
+	if raw, ok := m[key]; ok && (json.Unmarshal(raw, &have) != nil || strings.TrimSpace(have) != "") {
+		return args
+	}
+	m[key], _ = json.Marshal(value)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return args
+	}
+	return out
 }

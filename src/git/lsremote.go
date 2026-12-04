@@ -67,6 +67,15 @@ func (a Advertisement) DefaultBranch() string {
 	return ""
 }
 
+// HeadValue is what a snapshot's head_target holds: the branch HEAD points at, or the
+// commit of a detached HEAD, or "".
+func (a Advertisement) HeadValue() string {
+	if a.Head == HeadDetached {
+		return string(a.HeadOID)
+	}
+	return a.DefaultBranch()
+}
+
 // Ref returns the advertised ref with that name.
 func (a Advertisement) Ref(name string) (AdvertisedRef, bool) {
 	i, ok := slices.BinarySearchFunc(a.Refs, name, func(r AdvertisedRef, n string) int { return strings.Compare(r.Name, n) })

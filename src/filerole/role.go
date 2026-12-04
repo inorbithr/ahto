@@ -65,15 +65,91 @@ var (
 	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
 )
 
-// TestFilePattern is the conventions that name a test file by its own name (not its folder):
-// _test.go, test_x.py, x.test.ts, FooTests.java, _test.rs. The lake's isTest SQL and the
-// self-review's test filter use it, so there is one list. Of's Test role is wider (folders).
-const TestFilePattern = `(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$`
+// Test runners: the language family a test file name belongs to, which is what picks the
+// command that runs it (relevant_tests, `ahto check affected`).
+const (
+	RunnerGo     = "go"
+	RunnerPython = "python"
+	RunnerRust   = "rust"
+	RunnerJS     = "js" // JavaScript and TypeScript
+	RunnerJava   = "java"
+	RunnerKotlin = "kotlin"
+	RunnerCSharp = "csharp"
+	RunnerC      = "c"
+	RunnerCPP    = "cpp"
+)
 
-var testFile = regexp.MustCompile(TestFilePattern)
+// testNames is the one table of test file names: per runner, the conventions that name a
+// test file by its own name (not its folder), as a regexp without its trailing $.
+var testNames = []struct {
+	runner, pattern string
+	re              *regexp.Regexp
+}{
+	{runner: RunnerGo, pattern: `_test\.go`},
+	{runner: RunnerPython, pattern: `_test\.py|(^|/)test_[^/]*\.py`},
+	{runner: RunnerJS, pattern: `\.(test|spec)\.[cm]?[jt]sx?`},
+	{runner: RunnerJava, pattern: `Tests?\.java`},
+	{runner: RunnerKotlin, pattern: `Tests?\.kt`},
+	{runner: RunnerCSharp, pattern: `Tests?\.cs`},
+	{runner: RunnerRust, pattern: `_test\.rs`},
+	{runner: RunnerC, pattern: `_test\.c`},
+	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
+}
 
-// TestFile says whether p is a test file by its name, as TestFilePattern.
-func TestFile(p string) bool { return testFile.MatchString(p) }
+// RustIntegrationTest is the name of a Rust integration test, tests/<file>.rs. It is a test by
+// its folder, so TestFilePattern leaves it out; relevant_tests adds it for Rust trees.
+const RustIntegrationTest = `(^|/)tests/[^/]+\.rs$`
+
+// TestFilePattern is every runner's file-name convention in one regexp (_test.go, test_x.py,
+// x.test.ts, FooTests.java, _test.rs). The lake's isTest SQL and the self-review use it, so
+// there is one list. IsTest(p, true) is wider (folders).
+var TestFilePattern string
+
+var testFile *regexp.Regexp
+
+func init() {
+	var all []string
+	for i := range testNames {
+		t := &testNames[i]
+		t.re = regexp.MustCompile(`(` + t.pattern + `)$`)
+		all = append(all, t.pattern)
+	}
+	TestFilePattern = `(` + strings.Join(all, "|") + `)$`
+	testFile = regexp.MustCompile(TestFilePattern)
+}
+
+// RunnerPattern is the file-name regexp of one runner's test files, for SQL; "" for an
+// unknown runner.
+func RunnerPattern(runner string) string {
+	for _, t := range testNames {
+		if t.runner == runner {
+			return t.re.String()
+		}
+	}
+	return ""
+}
+
+// TestRunner says which runner the test file p belongs to, by its name, or "" when p is not
+// a test file by its name.
+func TestRunner(p string) string {
+	for _, t := range testNames {
+		if t.re.MatchString(p) {
+			return t.runner
+		}
+	}
+	return ""
+}
+
+// IsTest is the one answer to whether p is a test file. By name only (folders false) it is
+// the file-name conventions of TestFilePattern; with folders it also takes go-enry's rules
+// and the test folders (tests/, testdata/, fixtures/, e2e/ and the like), which is the role
+// Test of Of.
+func IsTest(p string, folders bool) bool {
+	if testFile.MatchString(p) {
+		return true
+	}
+	return folders && (enry.IsTest(p) || testPath.MatchString(p))
+}
 
 // VendorDir says whether p is inside a folder that holds someone else's copy of code:
 // vendor, third_party, node_modules, Pods and the like. It is the narrow directory rule
@@ -142,17 +218,14 @@ func KeyFile(p string) bool {
 	return i >= 0 && len(base)-i <= 4 && keyExt[strings.ToLower(base[i:])]
 }
 
-// TestRole says whether p is a test file or sits in a test folder (the role Test).
-func TestRole(p string) bool { return enry.IsTest(p) || testPath.MatchString(p) }
-
 // KeyFixture says whether the key or certificate at p is a test fixture by its path alone:
 // it sits under testdata/, fixtures/ or another test path the role knows. A key the path does
 // not give away may still be one a test in the same folder reads: the scan checks that (see
-// query.ScanCode). It returns AsideTests or "". It asks TestRole, wider than the test rules
+// query.ScanCode). It returns AsideTests or "". It asks IsTest with folders, wider than the test rules
 // of NonProduct, on purpose: a key file has no code to be shipped, so any test path makes it
 // a fixture, where a source file on the same path would stay graded.
 func KeyFixture(p string) string {
-	if KeyFile(p) && TestRole(p) {
+	if KeyFile(p) && IsTest(p, true) {
 		return AsideTests
 	}
 	return ""
@@ -172,7 +245,7 @@ func Of(p, language string, generated bool) string {
 		return Generated
 	case ciPath.MatchString(p):
 		return CI
-	case enry.IsTest(p) || testPath.MatchString(p):
+	case IsTest(p, true):
 		return Test
 	case enry.IsVendor(p) && !enry.IsDotFile(p) && !strings.HasPrefix(p, ".github/"):
 		// go-enry's vendor rules also match .github/, testdata/ and dotfiles; those
