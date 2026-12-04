@@ -289,6 +289,49 @@ lake's size.
 Sources: gateway 9090 profile, 2026-12-04, main f31e78d7; copies sorted and timed in scratch
 with a throwaway Go bench, not committed.
 
+### The doc-comment scan and the imports of non-methods
+
+Date: 2026-12-04. Asked: with the sort rejected, what can come off the first call without a
+new index. Status: built on `perf/explain-doc-end`.
+
+DuckDB's profile of the whole statement (`EXPLAIN ANALYZE` through `query.Engine.Explain`,
+read-only on the lake) showed two scans that do no work for most answers:
+
+- `<name>_dc` (`query.DocEndSQL`) read the doc comments of every blob that holds a matching
+  symbol. Its only reader, `DeclLineFromSQL`, uses that line only for a row with no
+  `name_line`, which only an older parse writes. `DocEndSQL` now takes the symbols to look up
+  and `addSymbols` passes only the rows of `_s` with `name_line IS NULL`, so on a lake parsed
+  by the current parser the join is empty and DuckDB never reads `comments`. For a row of an
+  older parse the answer is unchanged (`TestDeclLineDocEnd`, `src/query/declline_test.go`,
+  checks the join form against the correlated `DeclLineSQL`).
+- `callSitesSQL`'s `di` read the imports of every definition's directory, but `near0` is 0
+  unless the definition has a container, so it now reads the directories of methods only.
+
+Answers were compared row for row on golang/go (Println, NewReader, Reader.Read, HandleFunc,
+ReadAll) and tokio (spawn, JoinHandle, Runtime.block_on): identical, apart from ties the base
+already orders differently from run to run (which of two same-named definitions a caller's
+detail names, and one history row). Making tie order deterministic is a follow-up.
+
+Timing, old and new SQL alternated in one process, 10 runs each, median ms (the machine was
+under load, so separate runs were not comparable):
+
+| Name | before | after | change |
+|---|---|---|---|
+| Println | 1590 | 1051 | -34% |
+| NewReader | 985 | 773 | -22% |
+| Reader.Read | 1156 | 932 | -19% |
+| HandleFunc | 873 | 777 | -11% |
+| ReadAll | 887 | 767 | -14% |
+| spawn (tokio) | 881 | 603 | -32% |
+| JoinHandle (tokio) | 739 | 481 | -35% |
+| Runtime.block_on (tokio) | 912 | 638 | -30% |
+
+What is left is the calls scan by callee, the symbol_refs scan by name and the symbols scan
+by name; those need the head index recommended above.
+
+Sources: `explain_symbol` SQL profiled and timed on a laptop against the real lake, read
+only, 2026-12-04, branch from main 9f3825a7; throwaway Go bench, not committed.
+
 ## What formal methods add
 
 Each recommendation adds compaction rewrites, which change the lake's file set while readers and crawls run. ahto already has the tools for checking this:
