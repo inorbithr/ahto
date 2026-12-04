@@ -269,3 +269,13 @@ fixed one-minute window: above `debug.ingest.alert_401_per_minute` (default 30) 
 logs one warning per minute and node stats say `alerting`. Decided against a `/metrics` route on
 the intake because it must answer no read. Not proven: an alert delivered outside the gateway
 log; a Prometheus or OTel exporter is the follow-up if a scraper is wanted.
+||||||| de18e3ab
+=======
+**Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
+539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
+the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and
+failed counts and the 401 alert are in PR #804 (issue #785), which merges in the same batch.
+The "second call needs a session (401)" sentence is not in docs/debugger.md any more, so no
+test is owed for it. No second token read or duplicate wiring is left: `startStore` is the
+one prune-and-intake path, and the ingest tests call the package's `post` helper.
+>>>>>>> origin/feat/debug-remote-ingest-764
