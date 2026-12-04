@@ -13,7 +13,6 @@ coverage.out
 dist/*
 !dist/ahto-linux-*.tar.gz
 ui/app/dist/*
-!dist/ahto-linux-*.tar.gz
 **/node_modules/
 **/*.tsbuildinfo
 .idea/
