@@ -6,7 +6,8 @@
 # deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
 # scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
 # throwaway systemd container and checks /healthz through Caddy and a second run that changes
-# nothing (needs docker and network; not in CI). `scripts/deploy-check.sh helm` lints the
+# nothing (needs docker and network; run by
+# .github/workflows/ansible-converge.yml). `scripts/deploy-check.sh helm` lints the
 # chart in deploy/helm/ahto and renders it with its defaults and every ci/*-values.yaml (no
 # cluster). `scripts/deploy-check.sh helm-kind` installs the chart in a throwaway kind cluster
 # with the image built from the latest release, queries /healthz, runs `helm test`, upgrades and
