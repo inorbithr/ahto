@@ -229,7 +229,8 @@ Next steps:
   6. The 9.4 GB pull is not skipped. A light plan job that gates `check` on ubuntu-latest could
      skip the image only when no input of `ui`, `secrets` and `docs:public` changed, but a
      README edit changes `ui` and `docs:public`, which is the case that matters. Written up as
-     a follow-up: a smaller image for the docs path.
+     a follow-up: a smaller image for the docs path. Done differently in #691 (last section): the
+     four checks run on the runner with mise.
 - **Built:** `Repo.Base`, `Repo.PullRequestBase`, `State.Skip` in `src/check/check.go`, the
   "skipped" outcome in `src/check/run.go`, the event switch in `src/check/main.go`, tests in
   `src/check/pullrequest_test.go` (unchanged inputs skipped, changed inputs run, a salted check
@@ -259,3 +260,45 @@ Next steps:
     the group (`scripts/`, `examples/`, `migrations/`, `sdk/`). Rule: a Go test that reads
     outside the group needs its file listed in `test:outside` (a test in
     `src/check/pullrequest_test.go` checks the file list).
+
+## A docs-only pull request still pulled the 9.4 GB image, 2026-12-04 (issue #691)
+
+- **Asked** (issue #691): a README edit should finish `check` in under 2 minutes. The image pull
+  was 83 s of a 2m47s job (job 145067441563). Option 1 was a small second image, option 2 was
+  running `ui` and `secrets` on the runner with setup actions.
+- **Found:**
+  - Option 2 needs no second image to build, host or keep warm. `jdx/mise-action` (already
+    pinned in release.yml, sandbox.yml and windows.yml) installs `go node pnpm gitleaks` from
+    mise.toml and mise.lock, so the versions are the image's.
+  - Measured on a throwaway README-only pull request (run 47353251854, 2026-12-04): job `plan`
+    1m35s in all (checkout 2 s, mise install 6 s, build of `ahto-check` 5 s, `ahto check run` 75 s,
+    of which gitleaks 4 s and the UI install, build and tests the rest), then the `check`
+    aggregate 4 s. About 1m41s from start to a green `check`, against 2m47s before. The small
+    image was not built: its pull would add to the same 75 s, and the runner path already meets
+    the target.
+  - A required status that is skipped counts as passed, so a docs job with another name would
+    not gate the pull request. The job that ran has to be, or feed, the context `check`.
+  - This pull request's own run takes the image path: it edits `.github/workflows`, which turns
+    the base skip off (decision 3a), so more than the four docs checks miss. The timing run was
+    a second pull request whose base is this branch, with a one-line README change, closed
+    unmerged.
+- **Decided:**
+  1. New job `plan` on ubuntu-latest, no image, on `pull_request` only. It builds `ahto-check`
+     (the same tool and ci/checks.json) and runs `plan`. When every missed check is one of
+     `docs:public`, `merge-markers`, `ui`, `secrets`, it runs them there with `ahto-check run`
+     and saves the verdicts like the image job.
+  2. The image job is renamed `check-full`, with `needs: plan` and
+     `if: needs.plan.outputs.docs_only != 'true'`. Its steps are unchanged. A push to main
+     skips the plan steps (empty output), so main runs the full path as before.
+  3. A new job `check` (the required context) aggregates: it fails when `plan` or `check-full`
+     failed or was cancelled. `prune-cache` now needs `check-full`, the job that saves caches.
+  4. mise auto-install is off (`MISE_TASK_RUN_AUTO_INSTALL`, `MISE_EXEC_AUTO_INSTALL`), so the
+     docs path downloads only the four named tools.
+  5. Fail safe: if `plan` errors, `check` is red. A code pull request waits for `plan` (a few
+     seconds of checkout and build) before the image job starts; measured in the pull request.
+- **Built:** `.github/workflows/ci.yml` (jobs `plan`, `check-full`, `check`). No Go change.
+- **Duplicates seen:** the four check names are listed in the workflow as the docs allowlist and
+  in ci/checks.json. A `docs` flag on a check in checks.json would hold it once; left as a
+  follow-up so the full path and the plan tool stay untouched here.
+- **Not done:** `mise-action` `cache: true` for node and pnpm; the `ahto-ci` skill is not
+  tracked in this repository, so its timings are not here.
