@@ -16,5 +16,12 @@ const clipped = "..."
 // and cut to at most n bytes, ending in "..." when it was cut. s is cut to twice n
 // before the scan, so a long text costs no more than that.
 func Text(s string, n int) string {
-	return words.Clip(git.Redact(secscan.Redact(words.Printable(words.Clip(s, 2*n)))), n-len(clipped))
+	t, _ := TextCut(s, n)
+	return t
+}
+
+// TextCut is Text, and whether it cut s.
+func TextCut(s string, n int) (string, bool) {
+	c := git.Redact(secscan.Redact(words.Printable(words.Clip(s, 2*n))))
+	return words.Clip(c, n-len(clipped)), len(s) > 2*n || len(c) > n-len(clipped)
 }
