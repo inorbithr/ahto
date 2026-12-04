@@ -332,6 +332,52 @@ by name; those need the head index recommended above.
 Sources: `explain_symbol` SQL profiled and timed on a laptop against the real lake, read
 only, 2026-12-04, branch from main 9f3825a7; throwaway Go bench, not committed.
 
+### One scan of the symbols of a name
+
+Date: 2026-12-04. Asked: what else comes off the first call without a new index. Status:
+built on `perf/explain-name-once`.
+
+The same profile showed `symbols` read by name four times in one `explain_symbol` statement:
+the rule's `EXISTS`, the definitions (`addDefinitions`), the function bodies of
+`similarCode` and the versions of `addHistory`. `symbols` is sorted by blob, not by name,
+so each read scans the whole table. `addRule` now adds one CTE, `nsym`, with the columns
+those parts read (`nsymCols`), and the four parts join it instead of `symbols`. `parts.with`
+already materializes a CTE that more than one part names, so DuckDB scans `symbols` once.
+`similarCode`'s other side (every function of the same kind and language) and `impact`
+still read `symbols`, since they do not filter by the name.
+
+`TestExplainSymbolScansTheNameOnce` (`src/source/agenttools_test.go`) checks the built SQL
+has one `FROM symbols WHERE name = ?` and no name part joining `symbols`.
+
+Answers were compared row for row, old SQL against new, on golang/go (Sprintf, Mutex.Lock,
+Reader.Read, Println, Error, NewReader) and tokio (spawn, JoinHandle, Runtime.block_on):
+identical or reordered, apart from Error and Println, which differ only in which line a
+history row names when two rows tie; the base orders those ties differently from run to run
+(the tie-order follow-up above).
+
+Timing, old and new SQL alternated in one process, 10 runs each, median ms (laptop, load
+average 6 to 18 during the run):
+
+| Name | before | after | change |
+|---|---|---|---|
+| Println | 820 | 764 | -7% |
+| NewReader | 945 | 801 | -15% |
+| Reader.Read | 910 | 701 | -23% |
+| Mutex.Lock | 866 | 690 | -20% |
+| Error | 1175 | 1104 | -6% |
+| Sprintf | 812 | 709 | -13% |
+| spawn (tokio) | 622 | 667 | +7% (min 537 to 490) |
+| JoinHandle (tokio) | 543 | 489 | -10% |
+| Runtime.block_on (tokio) | 574 | 394 | -31% |
+
+spawn's median rose while its minimum fell; with the load rising during the run, that one
+is within noise. The calls scan by callee and the symbol_refs scan by name are still left
+for the head index.
+
+Sources: `explain_symbol` SQL timed on a laptop against the real lake, read only,
+2026-12-04, on `perf/explain-doc-end` (ae844e02) with the `nsym` form substituted into the
+built SQL; throwaway Go bench, not committed.
+
 ## What formal methods add
 
 Each recommendation adds compaction rewrites, which change the lake's file set while readers and crawls run. ahto already has the tools for checking this:
