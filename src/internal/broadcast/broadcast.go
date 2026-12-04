@@ -4,7 +4,7 @@ package broadcast
 
 import "sync"
 
-// Signal is a channel that is closed, and replaced, on each Notify. The zero value is
+// Signal is a channel that is closed on each Notify, and made anew by the next C. The zero value is
 // ready to use. A watcher that takes C before it reads never misses a change: a change
 // after the read closes the channel it holds.
 type Signal struct {
@@ -28,6 +28,6 @@ func (s *Signal) Notify() {
 	defer s.mu.Unlock()
 	if s.ch != nil {
 		close(s.ch)
+		s.ch = nil // the next C makes a new one, so a Notify nobody waits for costs nothing
 	}
-	s.ch = make(chan struct{})
 }
