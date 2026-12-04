@@ -52,7 +52,7 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 	}
 	ring := t.Ring()
 	last := ring.Last()
-	resp := &debugv1.ListAgentTrafficResponse{NextSeq: last + 1, Routes: t.Routes(), Enabled: true}
+	resp := &debugv1.ListAgentTrafficResponse{NextSeq: last + 1, Routes: t.Routes(), Enabled: true, Addr: t.Addr()}
 	hi := last
 	if b := req.GetBeforeSeq(); b > 0 {
 		hi = min(hi, b-1)

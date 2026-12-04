@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 
@@ -54,8 +55,8 @@ func TestTapRoutes(t *testing.T) {
 	}
 }
 
-// TestTapListen: off answers no tap; on a free loopback port the tap passes a call
-// through to the agent's local model and records it; a public address asked for by name
+// TestTapListen: off answers no tap; on a free loopback port the tap answers its address
+// and passes a call through to the agent's local model, recording it; a public address asked for by name
 // is an error.
 func TestTapListen(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -104,9 +105,10 @@ func TestTapListen(t *testing.T) {
 		t.Fatalf("tap %v, err %v", tap != nil, err)
 	}
 	defer stop()
-	srv := httptest.NewServer(tap)
-	defer srv.Close()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/tap/local/ollama/v1/chat/completions", http.NoBody)
+	if tap.Addr() == "" {
+		t.Fatal("no address")
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+tap.Addr()+"/tap/local/ollama/v1/chat/completions", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,5 +119,10 @@ func TestTapListen(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+	for deadline := time.Now().Add(5 * time.Second); tap.Ring().Last() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the call was not recorded")
+		}
 	}
 }

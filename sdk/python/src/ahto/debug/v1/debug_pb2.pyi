@@ -713,7 +713,7 @@ class ListAgentTrafficRequest(_message.Message):
     def __init__(self, filter: _Optional[_Union[AgentTrafficFilter, _Mapping]] = ..., page_size: _Optional[int] = ..., before_seq: _Optional[int] = ...) -> None: ...
 
 class ListAgentTrafficResponse(_message.Message):
-    __slots__ = ("packets", "tool_sets", "summary", "next_seq", "older_seq", "routes", "enabled")
+    __slots__ = ("packets", "tool_sets", "summary", "next_seq", "older_seq", "routes", "enabled", "addr")
     PACKETS_FIELD_NUMBER: _ClassVar[int]
     TOOL_SETS_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -721,6 +721,7 @@ class ListAgentTrafficResponse(_message.Message):
     OLDER_SEQ_FIELD_NUMBER: _ClassVar[int]
     ROUTES_FIELD_NUMBER: _ClassVar[int]
     ENABLED_FIELD_NUMBER: _ClassVar[int]
+    ADDR_FIELD_NUMBER: _ClassVar[int]
     packets: _containers.RepeatedCompositeFieldContainer[AgentPacket]
     tool_sets: _containers.RepeatedCompositeFieldContainer[AgentToolSet]
     summary: AgentTrafficSummary
@@ -728,7 +729,8 @@ class ListAgentTrafficResponse(_message.Message):
     older_seq: int
     routes: _containers.RepeatedScalarFieldContainer[str]
     enabled: bool
-    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ...) -> None: ...
+    addr: str
+    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ...) -> None: ...
 
 class WatchAgentTrafficRequest(_message.Message):
     __slots__ = ("filter", "from_seq")

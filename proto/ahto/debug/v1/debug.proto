@@ -895,6 +895,9 @@ message ListAgentTrafficResponse {
   repeated string routes = 6;
   // False when this gateway runs no agent tap.
   bool enabled = 7;
+  // The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
+  // (http://<addr>/tap/<route>); empty when it has no listener of its own.
+  string addr = 8;
 }
 
 // WatchAgentTrafficRequest is the input of WatchAgentTraffic.

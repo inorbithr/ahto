@@ -63,7 +63,7 @@ tools the agent offered, the status, the sizes, the time to the first token and 
 
 | Call | What it returns |
 |---|---|
-| `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99 |
+| `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99, the routes and the address the tap listens on |
 | `GET /v1/debug/agent/traffic/watch` | each call as it ends; `from_seq` continues a list without a gap |
 
 ## Node stats

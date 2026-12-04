@@ -4189,7 +4189,10 @@ type ListAgentTrafficResponse struct {
 	// The routes the tap serves, such as claude, codex and grok.
 	Routes []string `protobuf:"bytes,6,rep,name=routes,proto3" json:"routes,omitempty"`
 	// False when this gateway runs no agent tap.
-	Enabled       bool `protobuf:"varint,7,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Enabled bool `protobuf:"varint,7,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
+	// (http://<addr>/tap/<route>); empty when it has no listener of its own.
+	Addr          string `protobuf:"bytes,8,opt,name=addr,proto3" json:"addr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4271,6 +4274,13 @@ func (x *ListAgentTrafficResponse) GetEnabled() bool {
 		return x.Enabled
 	}
 	return false
+}
+
+func (x *ListAgentTrafficResponse) GetAddr() string {
+	if x != nil {
+		return x.Addr
+	}
+	return ""
 }
 
 // WatchAgentTrafficRequest is the input of WatchAgentTraffic.
@@ -4779,7 +4789,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x06filter\x18\x01 \x01(\v2!.ahto.debug.v1.AgentTrafficFilterR\x06filter\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"before_seq\x18\x03 \x01(\x04R\tbeforeSeq\"\xb2\x02\n" +
+	"before_seq\x18\x03 \x01(\x04R\tbeforeSeq\"\xc6\x02\n" +
 	"\x18ListAgentTrafficResponse\x124\n" +
 	"\apackets\x18\x01 \x03(\v2\x1a.ahto.debug.v1.AgentPacketR\apackets\x128\n" +
 	"\ttool_sets\x18\x02 \x03(\v2\x1b.ahto.debug.v1.AgentToolSetR\btoolSets\x12<\n" +
@@ -4787,7 +4797,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bnext_seq\x18\x04 \x01(\x04R\anextSeq\x12\x1b\n" +
 	"\tolder_seq\x18\x05 \x01(\x04R\bolderSeq\x12\x16\n" +
 	"\x06routes\x18\x06 \x03(\tR\x06routes\x12\x18\n" +
-	"\aenabled\x18\a \x01(\bR\aenabled\"p\n" +
+	"\aenabled\x18\a \x01(\bR\aenabled\x12\x12\n" +
+	"\x04addr\x18\b \x01(\tR\x04addr\"p\n" +
 	"\x18WatchAgentTrafficRequest\x129\n" +
 	"\x06filter\x18\x01 \x01(\v2!.ahto.debug.v1.AgentTrafficFilterR\x06filter\x12\x19\n" +
 	"\bfrom_seq\x18\x02 \x01(\x04R\afromSeq\"\xee\x01\n" +

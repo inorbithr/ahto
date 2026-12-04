@@ -966,6 +966,10 @@ pub struct ListAgentTrafficResponse {
     /// False when this gateway runs no agent tap.
     #[prost(bool, tag="7")]
     pub enabled: bool,
+    /// The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
+    /// (<http://<addr>/tap/<route>>); empty when it has no listener of its own.
+    #[prost(string, tag="8")]
+    pub addr: ::prost::alloc::string::String,
 }
 /// WatchAgentTrafficRequest is the input of WatchAgentTraffic.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

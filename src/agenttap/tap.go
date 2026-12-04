@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/egress"
@@ -70,6 +71,8 @@ type Tap struct {
 
 	mu    sync.Mutex
 	turns map[string]*uint64 // the last turn number per session
+
+	addr atomic.Pointer[string] // where Listen listens
 }
 
 // NewTap builds the routes. Close it when no request is left.
@@ -98,7 +101,19 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 // answers the address it listens on. The tap forwards the agents' own credentials, so
 // it has no sign-in and never leaves this machine.
 func (t *Tap) Listen(ctx context.Context, addr string) (string, error) {
-	return loopback.Serve(ctx, "tap-listen", addr, t)
+	bound, err := loopback.Serve(ctx, "tap-listen", addr, t)
+	if err == nil {
+		t.addr.Store(&bound)
+	}
+	return bound, err
+}
+
+// Addr is the host:port Listen listens on; "" before Listen.
+func (t *Tap) Addr() string {
+	if a := t.addr.Load(); a != nil {
+		return *a
+	}
+	return ""
 }
 
 // Close drops the routes' idle upstream connections and stops the reader; a request

@@ -149,6 +149,24 @@ func TestAgentTrafficOffAndGated(t *testing.T) {
 	if err := s.WatchAgentTraffic(&debugv1.WatchAgentTrafficRequest{Filter: bad}, stream); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("bad kind: watch = %v, want InvalidArgument", err)
 	}
+
+	// The list says where the tap listens once it does.
+	tap, err := agenttap.NewTap(ctx, agenttap.NewRing(8), nil, agenttap.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tap.Close()
+	s.SetTap(tap)
+	if resp, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); err != nil || resp.GetAddr() != "" {
+		t.Errorf("before Listen: addr %q, %v; want none", resp.GetAddr(), err)
+	}
+	addr, err := tap.Listen(ctx, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); err != nil || resp.GetAddr() != addr {
+		t.Errorf("after Listen: addr %q, %v; want %q", resp.GetAddr(), err, addr)
+	}
 }
 
 func TestListAgentTrafficPages(t *testing.T) {
