@@ -159,6 +159,42 @@ type Repo struct {
 	// Pass are the extra variable names a check gets from the process's environment
 	// (the checks file's env list).
 	Pass []string
+	// Base is the commit a pull request's merge commit started from (its first parent,
+	// the base branch tip). When set, a check whose inputs are the same at Base and at HEAD
+	// is skipped: main's own run owns it. See PullRequestBase.
+	Base string
+}
+
+// PullRequestBase is "HEAD^1" when HEAD is a merge commit with two parents, which is what
+// GitHub checks out for a pull_request event (refs/pull/N/merge: the base tip, then the
+// head), and "" when it is not, or when the parents cannot be read (a shallow fetch, a
+// plain commit). The empty answer runs every check, as before.
+func (r *Repo) PullRequestBase(ctx context.Context) string {
+	out, err := r.git(ctx, "rev-list", "--parents", "-n", "1", "HEAD")
+	if err != nil || len(strings.Fields(string(out))) != 3 {
+		return ""
+	}
+	// A shallow fetch can name a parent it does not hold; the parent must be readable.
+	for _, p := range []string{"HEAD^1^{commit}", "HEAD^2^{commit}"} {
+		if _, err := r.git(ctx, "rev-parse", "--verify", "--quiet", p); err != nil {
+			return ""
+		}
+	}
+	return "HEAD^1"
+}
+
+// skipUnchanged is the reason a check does not run on a pull request: its inputs are the
+// same at the base as at HEAD. A check with a commit salt reads the history, so it always
+// runs. An error means "cannot tell", never "skip".
+func (r *Repo) skipUnchanged(ctx context.Context, f *File, c Check) string {
+	if r.Base == "" || c.Salt == "commit" {
+		return ""
+	}
+	out, err := r.git(ctx, append([]string{"diff", "--name-only", "-z", r.Base, "HEAD", "--"}, f.pathspecs(c)...)...)
+	if err != nil || len(out) != 0 {
+		return ""
+	}
+	return "unchanged from base; main's CI owns it"
 }
 
 // environ is the environment of a check, and of the git commands that read the work tree.
@@ -197,6 +233,9 @@ type State struct {
 	Clean bool
 	// Hit is the stored pass for Key, if any.
 	Hit *Verdict
+	// Skip is why the check does not run on this pull request, when its inputs are the
+	// same as the base's; empty otherwise. A skipped check stores nothing.
+	Skip string
 }
 
 // State works out a check's key and looks up its verdict.
@@ -229,6 +268,11 @@ func (r *Repo) State(ctx context.Context, f *File, c Check) (State, error) {
 		return State{}, err
 	}
 	st := State{Check: c, Key: digest.Hex(digest.Full, head, []byte{0}, listed), Clean: len(status) == 0}
+	if st.Clean {
+		if st.Skip = r.skipUnchanged(ctx, f, c); st.Skip != "" {
+			return st, nil
+		}
+	}
 	if r.Store == nil || !st.Clean {
 		return st, nil
 	}

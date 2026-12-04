@@ -85,6 +85,14 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 		return err
 	}
 	r.Pass = f.Env
+	// A pull request's checks that read nothing the pull request changed belong to main's
+	// own run, which saves their verdicts; a push to main runs them all as before.
+	if os.Getenv("GITHUB_EVENT_NAME") == "pull_request" {
+		r.Base = r.PullRequestBase(ctx)
+		if r.Base == "" {
+			_, _ = fmt.Fprintln(stderr, "ahto check: pull request without readable merge parents: running every check")
+		}
+	}
 	r.Store, err = cas.Open(*cacheDir, cas.Options{MaxBytes: 64 << 20})
 	if err != nil {
 		return err
@@ -135,11 +143,11 @@ func runCmd(ctx context.Context, r *Repo, f *File, checks []Check, jobs int, std
 		}
 		fmt.Fprintf(&b, "| %s | %s | %.1f |\n", res.Name, res.Outcome, res.Took.Seconds())
 	}
-	_, _ = fmt.Fprintf(stdout, "ahto check: %d cached, %d passed, %d failed in %s\n",
-		count["cached"], count["pass"], count["fail"], time.Since(start).Round(time.Millisecond))
+	_, _ = fmt.Fprintf(stdout, "ahto check: %d cached, %d skipped, %d passed, %d failed in %s\n",
+		count["cached"], count["skipped"], count["pass"], count["fail"], time.Since(start).Round(time.Millisecond))
 	if p := os.Getenv("GITHUB_STEP_SUMMARY"); p != "" {
-		_ = appendFile(p, fmt.Sprintf("### ahto check\n\n%d cached, %d passed, %d failed\n\n%s\n",
-			count["cached"], count["pass"], count["fail"], b.String()))
+		_ = appendFile(p, fmt.Sprintf("### ahto check\n\n%d cached, %d skipped, %d passed, %d failed\n\n%s\n",
+			count["cached"], count["skipped"], count["pass"], count["fail"], b.String()))
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("failed: %s", strings.Join(failed, ", "))
@@ -149,6 +157,8 @@ func runCmd(ctx context.Context, r *Repo, f *File, checks []Check, jobs int, std
 
 func describe(st State) string {
 	switch {
+	case st.Skip != "":
+		return "skipped (" + st.Skip + ")"
 	case st.Hit != nil:
 		return fmt.Sprintf("cached (passed at %s in %s)", st.Hit.Ran.Format(time.RFC3339), short(st.Hit.Commit))
 	case !st.Clean:
