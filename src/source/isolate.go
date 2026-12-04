@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,16 @@ import (
 // reads the answer from its standard output. The worker opens the lake itself,
 // read-only, and checks the SQL itself (readOnly, the shadow, LockDown), exactly as the
 // engine of the gateway does. A worker ends when its parent does.
+//
+// A worker is warm (issue 840): once it has answered it waits for the next statement with
+// the lake it opened still open, and the pool keeps it for the next statement that reads
+// the same snapshot (Engine.Snapshot, which changes when a crawl publishes), so a statement
+// pays neither the process start nor the opening of the lake. The caps stay the
+// statement's: the wall time is the parent's kill, the CPU time is the worker's check of
+// the time since the statement began, and the resident memory is the worker's check of its
+// high-water mark. A worker that passed a cap, crashed, ran out of time or was released
+// before its answer ended is gone and the next statement takes another; one that has
+// answered many statements, or used half of what the kernel lets it, retires (Retire).
 //
 // What is not a worker: the built-in tools over the run table (internal SQL an admin
 // reaches only through a fixed query of the gateway, never the client's text), and a
@@ -104,6 +115,22 @@ type workerRequest struct {
 	Timeout  time.Duration
 	Parent   int // the process id of the parent: the worker ends when it is not that any more
 	Caps     caps
+	// Snapshot is the position of the data the parent's engine reads (query.Engine.Snapshot).
+	// A worker keeps its lake open for the statements that name the same one and opens it
+	// again for another, so it never reads older data than its parent does. Empty: the
+	// lake is opened for this statement alone.
+	Snapshot string
+	// Idle is how long the worker waits for its next statement before it ends.
+	Idle time.Duration
+}
+
+// key names the engine this request needs, so a warm worker knows whether the one it
+// holds is the right one; "" means it cannot be kept.
+func (r workerRequest) key() string {
+	if r.RunsOnly {
+		return "runs"
+	}
+	return r.Snapshot
 }
 
 func init() {
@@ -124,6 +151,10 @@ type caps struct {
 	// RSS is the resident memory the worker may use, in bytes, checked by the worker on
 	// every unix (the only memory cap that applies on macOS); 0 sets none.
 	RSS uint64
+	// Life is the CPU time a worker may use over all its statements (RLIMIT_CPU, the
+	// kernel's backstop; CPU is then the cap of one statement). 0 sets none: the worker
+	// answers one statement, and CPU is the kernel's limit.
+	Life time.Duration
 }
 
 // What a worker says when it passes a cap by its own check.
@@ -144,7 +175,20 @@ type workerFrame struct {
 	Arrow []byte
 	Done  bool
 	Err   []byte
+	// End closes the answer to one statement (it is on the last frame: the Msg that is Done,
+	// the Arrow Done, or the Err); the worker then waits for the next statement. Retire
+	// says it will not: the pool must not keep it.
+	End    bool
+	Retire bool
 }
+
+// warmStatements is how many statements one worker answers before it retires, so what a
+// long-lived process holds (allocator arenas, DuckDB caches) never grows without end.
+const warmStatements = 256
+
+// warmIdle is how long a worker that has answered waits for a statement before it ends,
+// so an idle gateway keeps no lake open.
+var warmIdle = 5 * time.Minute
 
 // memoryHeadroom is the address space a worker needs beyond the memory DuckDB may take:
 // the Go runtime, thread stacks and the allocator's per-thread arenas, which are mapped
@@ -163,7 +207,10 @@ func workerSlots(l lake.Limits) int { return max(cmp.Or(l.QueryRunning, lake.Def
 var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
 	// DuckDB runs a query on every core, so its CPU time is about its wall time times the
 	// cores; the cap is a backstop beyond the wall kill.
-	c := caps{CPU: (timeout+time.Second-1)/time.Second*time.Second*time.Duration(cpus) + 5*time.Second}
+	c := caps{CPU: cpuCap(timeout, cpus)}
+	// The worker answers many statements: the kernel stops it at four times the most one
+	// statement may use, and it retires at half of that.
+	c.Life = 4 * cpuCap(max(timeout, query.MaxSelectTime), cpus)
 	n, err := lake.MemoryBytes(l.QueryMemory, sysmem.Total())
 	if l.QueryMemory == "" || err != nil || n <= 0 {
 		return l.QueryMemory, c
@@ -172,6 +219,11 @@ var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, c
 	c.Memory = uint64(n)*3/2 + memoryHeadroom
 	c.RSS = uint64(n)*3/2 + rssHeadroom
 	return fmt.Sprintf("%dKiB", max(n/1024, 1)), c
+}
+
+// cpuCap is the CPU time a statement that may run for timeout may use.
+func cpuCap(timeout time.Duration, cpus int) time.Duration {
+	return (timeout+time.Second-1)/time.Second*time.Second*time.Duration(cpus) + 5*time.Second
 }
 
 // workerOK is whether this program can start a worker: it called RunQueryWorker and the
@@ -266,7 +318,7 @@ func (s *Server) runIsolated(ctx context.Context, engine *query.Engine, sql stri
 // ctx is the admitted context of the call: when it ends, the worker is killed. The
 // error it returns is final (a gRPC status), except the one send gives.
 func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql string, rows, chunk int, reads bool, send func(*sourcev1.StreamQueryResponse) error) error {
-	req := workerRequest{Mode: modeRows, SQL: sql, Rows: rows, Chunk: chunk, RunsOnly: !engine.HasLake()}
+	req := workerRequest{Mode: modeRows, SQL: sql, Rows: rows, Chunk: chunk, RunsOnly: !engine.HasLake(), Snapshot: engine.Snapshot()}
 	if reads {
 		var err error
 		if req.Runs, err = s.runViewRows(ctx, sql); err != nil {
@@ -351,7 +403,7 @@ func (s *Workers) Close() { s.closeSpare() }
 // arrowIsolated runs sql in a worker and answers its rows as Arrow. Releasing the reader
 // kills the worker if it still runs and gives its slot back. An error is a gRPC status.
 func (s *Workers) arrowIsolated(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
-	p, err := s.startWorker(ctx, workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake()})
+	p, err := s.startWorker(ctx, workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake(), Snapshot: engine.Snapshot()})
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +439,14 @@ func (s *Workers) selectArrow(ctx context.Context, engine *query.Engine, sql str
 // workerReader is the Arrow answer of a worker: its end is the worker's.
 type workerReader struct {
 	array.RecordReader
-	p *workerProc
+	p   *workerProc
+	eof bool // the consumer read the stream to its end
+}
+
+func (r *workerReader) Next() bool {
+	ok := r.RecordReader.Next()
+	r.eof = !ok
+	return ok
 }
 
 func (r *workerReader) Err() error {
@@ -401,6 +460,9 @@ func (r *workerReader) Err() error {
 }
 
 func (r *workerReader) Release() {
+	if r.eof && r.RecordReader.Err() == nil {
+		r.p.settle() // the IPC reader stops at the end marker: read the frame that ends the answer
+	}
 	r.RecordReader.Release()
 	r.p.close()
 }
@@ -443,6 +505,13 @@ type workerProc struct {
 	once   sync.Once
 	waited error
 	final  error // the status the worker ended its query with
+	// w is the worker, stop ends the kill that ctx would give it; ended and retire are the
+	// End frame it sent (next), and key is what it holds open.
+	w      *spareWorker
+	stop   func() bool
+	key    string
+	ended  bool
+	retire bool
 }
 
 // startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
@@ -476,13 +545,9 @@ func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerPr
 	set := s.settings
 	memory, c := workerCaps(set.Limits, timeout, runtimeCPUs())
 	set.Limits.QueryMemory = memory
-	req.Settings, req.Salt, req.Public, req.Timeout, req.Parent, req.Caps = set, query.EmailSalt(), s.public.Load(), timeout, os.Getpid(), c
-	var in bytes.Buffer
-	if err := gob.NewEncoder(&in).Encode(req); err != nil {
-		return fail("the query could not be handed to its process: %v", err)
-	}
-	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot}
-	w, fresh := s.takeSpare(ctx), false
+	req.Settings, req.Salt, req.Public, req.Timeout, req.Parent, req.Caps, req.Idle = set, query.EmailSalt(), s.public.Load(), timeout, os.Getpid(), c, warmIdle
+	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot, key: req.key()}
+	w, fresh := s.takeSpare(ctx, p.key), false
 	for {
 		if w == nil {
 			// No spare could be had: start one for this query.
@@ -497,13 +562,10 @@ func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerPr
 		}
 		// The worker dies with ctx.
 		stop := context.AfterFunc(ctx, w.kill)
-		_, err := w.in.Write(in.Bytes())
+		err := w.enc.Encode(req)
 		if err == nil {
-			err = w.in.Close()
-		}
-		if err == nil {
-			p.cmd, p.out, p.tail = w.cmd, w.out, w.tail
-			p.dec = gob.NewDecoder(bufio.NewReaderSize(p.out, 64<<10))
+			p.w, p.stop = w, stop
+			p.cmd, p.out, p.tail, p.dec = w.cmd, w.out, w.tail, w.dec
 			return p, nil
 		}
 		stop()
@@ -534,6 +596,15 @@ type spareWorker struct {
 	out  io.ReadCloser
 	tail *tailBuffer
 	kill context.CancelFunc
+	// enc and dec are the request and the answer streams, kept over every statement of the
+	// worker (a gob stream sends each type once).
+	enc *gob.Encoder
+	dec *gob.Decoder
+	// warm says it has answered a statement; key is the engine it holds open (workerRequest.key)
+	// and idleAt when it was given back.
+	warm   bool
+	key    string
+	idleAt time.Time
 }
 
 // newSpare starts a worker that waits for its request on standard input: a spare, or the
@@ -555,6 +626,8 @@ func newSpare() (*spareWorker, error) {
 		kill()
 		return nil, err
 	}
+	w.enc = gob.NewEncoder(w.in)
+	w.dec = gob.NewDecoder(bufio.NewReaderSize(w.out, 64<<10))
 	return w, nil
 }
 
@@ -569,19 +642,33 @@ func (w *spareWorker) discard() {
 // for the parallel calls of one agent turn; each costs an idle process (about 65 MB).
 const spares = 2
 
-// takeSpare is a spare worker, or nil when none could be had, and starts the next ones in
-// the background. When none waits but one is starting, it waits for it (until ctx ends):
-// that one started earlier than a fresh one would.
-func (s *Workers) takeSpare(ctx context.Context) *spareWorker {
+// takeSpare is a worker for a statement that needs the engine key (workerRequest.key), or
+// nil when none could be had, and starts the next spares in the background. It prefers a
+// warm worker that holds that engine, then one that has not answered, then any. When none
+// waits but one is starting, it waits for it (until ctx ends): that one started earlier
+// than a fresh one would.
+func (s *Workers) takeSpare(ctx context.Context, key string) *spareWorker {
 	for {
 		s.spareMu.Lock()
+		s.dropIdle()
 		var w *spareWorker
-		if n := len(s.spare); n > 0 {
-			w = s.spare[n-1]
-			s.spare = s.spare[:n-1]
+		pick := -1
+		for i, c := range s.spare {
+			switch {
+			case c.warm && c.key == key:
+				pick = i
+			case pick < 0 || (!c.warm && !(s.spare[pick].warm && s.spare[pick].key == key)):
+				pick = i
+			}
+		}
+		if pick >= 0 {
+			w = s.spare[pick]
+			s.spare = slices.Delete(s.spare, pick, pick+1)
 		}
 		filling, wake := s.spareFilling, s.spareWake
-		if !s.spareOff && !filling {
+		// A warm worker that was taken leaves the others as they were; only a pool that a
+		// fresh spare or nothing was taken from needs more.
+		if need := w == nil || !w.warm || len(s.spare) == 0; need && !s.spareOff && !filling {
 			s.spareFilling, s.spareFailed, filling = true, false, true
 			s.spareWake = make(chan struct{})
 			wake = s.spareWake
@@ -602,6 +689,43 @@ func (s *Workers) takeSpare(ctx context.Context) *spareWorker {
 		if failed {
 			return nil
 		}
+	}
+}
+
+// dropIdle ends the warm workers that have waited almost as long as they wait for
+// themselves (they end then), so a statement never meets one that is ending. The caller
+// holds spareMu.
+func (s *Workers) dropIdle() {
+	s.spare = slices.DeleteFunc(s.spare, func(w *spareWorker) bool {
+		if w.warm && time.Since(w.idleAt) > warmIdle-10*time.Second {
+			go w.discard()
+			return true
+		}
+		return false
+	})
+}
+
+// release gives back a worker that answered its statement in full and is not retiring, to
+// wait warm for the next one holding key. Beyond spares the oldest that has not answered
+// goes first, else the oldest.
+func (s *Workers) release(w *spareWorker, key string) {
+	w.warm, w.key, w.idleAt = true, key, time.Now()
+	s.spareMu.Lock()
+	if s.spareOff {
+		s.spareMu.Unlock()
+		w.discard()
+		return
+	}
+	s.spare = append(s.spare, w)
+	var out *spareWorker
+	if len(s.spare) > spares {
+		i := max(slices.IndexFunc(s.spare, func(c *spareWorker) bool { return !c.warm }), 0)
+		out = s.spare[i]
+		s.spare = slices.Delete(s.spare, i, i+1)
+	}
+	s.spareMu.Unlock()
+	if out != nil {
+		go out.discard()
 	}
 }
 
@@ -658,6 +782,7 @@ func (p *workerProc) next() (workerFrame, error) {
 	if err := p.dec.Decode(&f); err != nil {
 		return f, err
 	}
+	p.ended, p.retire = f.End, f.Retire
 	if f.Err != nil {
 		var st status.Status
 		if err := proto.Unmarshal(f.Err, &st); err != nil {
@@ -673,11 +798,29 @@ func (p *workerProc) next() (workerFrame, error) {
 // be called again.
 func (p *workerProc) close() {
 	p.once.Do(func() {
+		// A worker that sent the end of its answer, and is not retiring, waits for the next
+		// statement: it is given back unless the wall kill already fired.
+		if p.ended && !p.retire && p.w != nil && p.stop() {
+			p.cancel()
+			p.s.release(p.w, p.key)
+			p.slot()
+			return
+		}
 		p.cancel()
 		_, _ = io.Copy(io.Discard, p.out)
 		p.waited = p.cmd.Wait()
 		p.slot()
 	})
+}
+
+// settle reads frames up to the one that ends the answer, for a consumer that read the
+// answer to its end but not the frame after it.
+func (p *workerProc) settle() {
+	for !p.ended {
+		if _, err := p.next(); err != nil {
+			return
+		}
+	}
 }
 
 // noAnswer is the error of a worker that ended with no answer: the kernel or a crash
@@ -723,15 +866,44 @@ func (r staticRuns) Rows(_ context.Context, view string) (iter.Seq2[[]any, error
 // frameOut writes the frames of a worker's answer, one at a time: the query and the
 // watch of its CPU time both answer.
 type frameOut struct {
-	mu  sync.Mutex
-	w   *bufio.Writer
-	enc *gob.Encoder
-	err error // the first failure to write: the parent is gone
+	mu    sync.Mutex
+	w     *bufio.Writer
+	enc   *gob.Encoder
+	err   error // the first failure to write: the parent is gone
+	watch *capWatch
+	// count is the statements begun; ended and retire say the last frame of the statement
+	// went out and whether it told the parent to retire.
+	count         int
+	ended, retire bool
+	mustRetire    atomic.Bool // a cap or an error that makes the worker unfit for another statement
+}
+
+// begin starts the next statement's answer.
+func (o *frameOut) begin() {
+	o.mu.Lock()
+	o.count++
+	o.ended = false
+	o.mu.Unlock()
+}
+
+// answered is whether the statement's answer ended with its End frame, and the worker is
+// to wait for the next statement.
+func (o *frameOut) answered() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.ended && !o.retire && o.err == nil
 }
 
 func (o *frameOut) send(f workerFrame) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if f.Done || f.Err != nil {
+		f.End = true
+	}
+	if f.End {
+		f.Retire = o.mustRetire.Load() || o.watch == nil || o.watch.end(o.count)
+		o.ended, o.retire = true, f.Retire
+	}
 	if o.err == nil {
 		if o.err = o.enc.Encode(f); o.err == nil {
 			o.err = o.w.Flush()
@@ -757,51 +929,104 @@ func (o *frameOut) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// runWorker is the query worker: it reads one workerRequest from in, runs its SQL as the
-// gateway runs it in process, and writes the answer to out.
+// runWorker is the query worker: it reads workerRequests from in, one statement each, runs
+// the SQL as the gateway runs it in process, and writes each answer to out. It ends when
+// in does, when it retires, or when a cap stops it.
 func runWorker(in io.Reader, out io.Writer) error {
-	var req workerRequest
-	if err := gob.NewDecoder(in).Decode(&req); err != nil {
-		return err
-	}
-	if err := applyCaps(req.Caps); err != nil {
-		return err
-	}
-	query.SetEmailSalt(req.Salt)
-	ctx, cancel := context.WithTimeout(context.Background(), req.Timeout)
-	defer cancel()
+	dec := gob.NewDecoder(in)
 	fo := &frameOut{w: bufio.NewWriter(out)}
 	fo.enc = gob.NewEncoder(fo.w)
-	watchWorker(req.Caps, req.Parent, func(reason string) {
-		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
-		os.Exit(1)
-	})
-	var engine *query.Engine
+	var held heldEngine
+	defer held.close()
+	for {
+		var req workerRequest
+		if err := dec.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil // the parent closed the worker
+			}
+			return err
+		}
+		if fo.watch == nil {
+			if err := applyCaps(req.Caps); err != nil {
+				return err
+			}
+			query.SetEmailSalt(req.Salt)
+			fo.watch = newCapWatch(req.Parent, func(reason string) {
+				fo.mustRetire.Store(true)
+				_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
+				os.Exit(1)
+			})
+		}
+		fo.watch.begin(req.Caps, req.Idle)
+		fo.begin()
+		answerStatement(req, &held, fo)
+		if !fo.answered() {
+			return nil
+		}
+	}
+}
+
+// heldEngine is the engine a warm worker keeps open between statements, and the key of the
+// snapshot it reads.
+type heldEngine struct {
+	key    string
+	ls     []*lake.Lake
+	engine *query.Engine
+}
+
+func (h *heldEngine) close() {
+	if h.engine != nil {
+		_ = h.engine.Close()
+	}
+	for _, l := range h.ls {
+		_ = l.Close()
+	}
+	*h = heldEngine{}
+}
+
+// open is the engine for req: the held one when it reads the same snapshot, else a new one
+// (and the held one is closed first). An error is a gRPC status.
+func (h *heldEngine) open(ctx context.Context, req workerRequest) (*query.Engine, error) {
+	key := req.key()
+	if h.engine != nil && key != "" && h.key == key {
+		return h.engine, nil
+	}
+	h.close()
 	var err error
 	if req.RunsOnly {
-		engine, err = query.OpenRuns(ctx, req.Settings)
+		h.engine, err = query.OpenRuns(ctx, req.Settings)
 	} else {
-		var ls []*lake.Lake
-		if ls, err = lake.OpenAll(ctx, req.Settings); err != nil {
-			return fo.fail(grpcstatus.Errorf(codes.Unavailable, "the lake is not readable: %v", err))
+		if h.ls, err = lake.OpenAll(ctx, req.Settings); err != nil {
+			h.close()
+			return nil, grpcstatus.Errorf(codes.Unavailable, "the lake is not readable: %v", err)
 		}
-		defer func() {
-			for _, l := range ls {
-				_ = l.Close()
-			}
-		}()
-		engine, err = query.OpenLakes(ctx, ls)
+		h.engine, err = query.OpenLakes(ctx, h.ls)
 	}
 	if err == nil {
-		err = engine.LockDown(ctx)
+		err = h.engine.LockDown(ctx)
 	}
 	if err != nil {
-		if engine != nil {
-			_ = engine.Close()
-		}
-		return fo.fail(grpcstatus.Errorf(codes.Unavailable, "the query engine did not open: %v", err))
+		h.close()
+		return nil, grpcstatus.Errorf(codes.Unavailable, "the query engine did not open: %v", err)
 	}
-	defer func() { _ = engine.Close() }()
+	h.key = key
+	return h.engine, nil
+}
+
+// answerStatement runs one statement and writes its answer, ending with the End frame (a
+// statement that did not end its answer ends the worker).
+func answerStatement(req workerRequest, held *heldEngine, fo *frameOut) {
+	ctx, cancel := context.WithTimeout(context.Background(), req.Timeout)
+	defer cancel()
+	engine, err := held.open(ctx, req)
+	if err != nil {
+		fo.mustRetire.Store(true)
+		_ = fo.fail(err)
+		return
+	}
+	if req.key() == "" {
+		defer held.close() // nothing says what it reads: it is not kept
+	}
 	if req.Runs != nil {
 		ctx = query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return staticRuns(req.Runs), nil })
 	}
@@ -814,19 +1039,22 @@ func runWorker(in io.Reader, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			return fo.send(workerFrame{Msg: b})
+			return fo.send(workerFrame{Msg: b, End: m.Done})
 		}, ctx.Err)
 	}
 	var sent sendError
 	switch {
 	case err == nil:
-		return nil
 	case errors.As(err, &sent):
-		return sent.err
 	case outOfMemory(err):
-		return fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
+		fo.mustRetire.Store(true)
+		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
+	default:
+		if ctx.Err() != nil {
+			fo.mustRetire.Store(true)
+		}
+		_ = fo.fail(queryStatus(ctx, req.Public, err))
 	}
-	return fo.fail(queryStatus(ctx, req.Public, err))
 }
 
 // answerArrow runs the SQL of req as SelectArrow does and writes its rows as an Arrow IPC
