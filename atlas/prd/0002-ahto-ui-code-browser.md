@@ -4907,7 +4907,6 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 `lake-data.test.ts` case for the line (fails before with "since Jan 1, 1970").
 
 **Proof:** see the pull request.
-||||||| 7bc882e4
 
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
