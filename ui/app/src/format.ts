@@ -38,6 +38,19 @@ export function msText(ms: number): string {
   return r ? `${m} min ${r} s` : `${m} min`;
 }
 
+/**
+ * The p-th percentile of values by the nearest-rank method: sort ascending and take the value at rank ceil(p/100 * n), so the
+ * result is always one of the values, never an interpolation. NaN for no values.
+ */
+export function percentile(values: readonly number[], p: number): number {
+  if (!values.length) return NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length, Math.max(1, Math.ceil((p / 100) * sorted.length))) - 1];
+}
+
+/** A latency: "410 ms" under a second, then msText: "1.9 s". */
+export const latencyText = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : msText(ms));
+
 /** A date as the design writes it: Jul 28, 2023. */
 export const dayText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

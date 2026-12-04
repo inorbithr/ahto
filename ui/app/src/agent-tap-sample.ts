@@ -1,5 +1,6 @@
 // Sample data for the Agent tap views: made-up sessions, packets and turns, no real prompts, paths or hosts.
 import type { Span } from "./debug.ts";
+import { percentile } from "./format.ts";
 
 export type TapKind = "req" | "res" | "tool" | "mcp" | "skill";
 export type TapPacket = {
@@ -16,6 +17,12 @@ export type TapPacket = {
   bytes: number;
   status: string;
   summary: string;
+  /** Time to first token, on a response that streamed. */
+  ttftMs?: number;
+  /** The tool, MCP method or skill a tool, MCP or skill packet is about. */
+  tool?: string;
+  /** The MCP server an MCP packet went to. */
+  server?: string;
 };
 
 export const KIND_TEXT: Record<TapKind, string> = { req: "Model request", res: "Model response", tool: "Tool call", mcp: "MCP call", skill: "Skill load" };
@@ -25,7 +32,7 @@ export const AGENT_FILTER: [string, string][] = [["", "Every agent"], ["claude",
 const P = (n: number, time: string, agent: TapPacket["agent"], session: string, dir: "out" | "in", kind: TapKind, model: string, tokIn: number, tokOut: number, ms: number, bytes: number, status: string, summary: string): TapPacket => ({ n, time, agent, session, dir, kind, model, tokIn, tokOut, ms, bytes, status, summary });
 const CS = "claude-sonnet-5-5";
 
-export const PACKETS: TapPacket[] = [
+const HAND: TapPacket[] = [
   P(1, "14:02:10.500", "claude", "cc-7f3a", "out", "req", CS, 18420, 0, 0, 61230, "200", "messages.create, 14 messages, 12 tools offered"),
   P(2, "14:02:12.640", "claude", "cc-7f3a", "in", "res", CS, 0, 412, 2140, 3980, "200", "stop_reason: tool_use, 2 tool_use blocks"),
   P(3, "14:02:12.660", "claude", "cc-7f3a", "out", "tool", CS, 0, 0, 150, 640, "ok", "tool_use: source_get_file"),
@@ -53,6 +60,83 @@ export const PACKETS: TapPacket[] = [
   P(25, "14:02:23.884", "codex", "cx-2b9e", "in", "res", "gpt-5-codex", 0, 502, 1494, 3340, "200", "message, 2 output items"),
   P(26, "14:02:24.250", "claude", "cc-7f3a", "out", "mcp", "", 0, 0, 54, 1480, "ok", "security_list_findings, 3 findings"),
 ];
+
+/** The tool, MCP method or skill a hand-written packet names in its summary. */
+const toolOf = (p: TapPacket) => (p.kind === "tool" ? p.summary.replace(/^[a-z_]+: /, "") : p.kind === "mcp" ? p.summary.split(",")[0] : p.kind === "skill" ? p.summary.replace("skill loaded: ", "") : undefined);
+/** A first-token time for a streamed response: a fraction of its latency. */
+const ttftOf = (p: TapPacket) => (p.kind === "res" && p.ms ? Math.round(p.ms * (p.tokOut > 800 ? 0.19 : 0.38)) : undefined);
+
+// A deterministic long tail: each group draws from a log-normal around its median, so most calls are quick and a few are slow,
+// the shape real latency has. The seed is fixed, so the numbers are the same on every load.
+function rng(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+type Group = { agent: TapPacket["agent"]; session: string; model: string; median: number; sigma: number; tools: [string, number][]; servers: [string, string, number][] };
+const GROUPS: Group[] = [
+  { agent: "claude", session: "cc-7f3a", model: CS, median: 3300, sigma: 0.62, tools: [["source_get_file", 150], ["relevant_tests", 90], ["explain_symbol", 1500], ["impact", 120]], servers: [["ahto", "source_get_file", 40], ["ahto", "relevant_tests", 60], ["ahto", "impact", 95], ["github", "pr_view", 420]] },
+  { agent: "claude", session: "cc-e5a0", model: "claude-haiku-5-5", median: 700, sigma: 0.5, tools: [["source_list_repositories", 60], ["explain_symbol", 900]], servers: [["ahto", "source_list_repositories", 35], ["docs", "search", 260]] },
+  { agent: "codex", session: "cx-2b9e", model: "gpt-5-codex", median: 1500, sigma: 0.7, tools: [["shell.exec", 280], ["fs.read_file", 60], ["fs.write_file", 45]], servers: [["ahto", "explain_symbol", 1100], ["browser", "page_text", 700]] },
+  { agent: "codex", session: "cx-c4d7", model: "qwen2.5-coder-14b", median: 3300, sigma: 0.5, tools: [["shell.exec", 330], ["fs.read_file", 80]], servers: [["docs", "search", 300]] },
+  { agent: "local/ollama", session: "ol-5d10", model: "llama3.1:8b", median: 2600, sigma: 0.75, tools: [["shell.exec", 400], ["fs.read_file", 90]], servers: [["docs", "search", 340]] },
+  { agent: "local/llama.cpp", session: "lc-3a88", model: "gemma-3-12b-q4", median: 4100, sigma: 0.55, tools: [["fs.read_file", 110], ["git.diff", 160]], servers: [["ahto", "explain_symbol", 1300]] },
+  { agent: "grok", session: "gk-91c4", model: "grok-4-code", median: 1200, sigma: 0.6, tools: [["web.fetch", 210], ["git.diff", 110], ["shell.exec", 300]], servers: [["ahto", "security_list_findings", 55]] },
+];
+const SKILLS: [string, number][] = [["ahto-mcp", 12], ["pdf", 40], ["release-notes", 9]];
+
+function generated(first: number): TapPacket[] {
+  const r = rng(20261204);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+  const draw = (median: number, sigma: number) => Math.max(1, Math.round(median * Math.exp(sigma * gauss())));
+  const pickOf = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
+  const out: TapPacket[] = [];
+  let at = Date.parse("2026-12-04T14:02:26.000Z");
+  const stamp = () => new Date((at += 40 + Math.floor(r() * 900))).toISOString().slice(11, 23);
+  const add = (g: Group, dir: "out" | "in", kind: TapKind, model: string, tokIn: number, tokOut: number, ms: number, bytes: number, status: string, summary: string, extra: Partial<TapPacket> = {}) =>
+    out.push({ n: first + out.length, time: stamp(), agent: g.agent, session: g.session, dir, kind, model, tokIn, tokOut, ms, bytes, status, summary, ...extra });
+  for (let i = 0; i < 520; i++) {
+    const g = pickOf(GROUPS);
+    const x = r();
+    if (x < 0.3) {
+      const tokIn = 3000 + Math.floor(r() * 24000);
+      add(g, "out", "req", g.model, tokIn, 0, 0, tokIn * 3, r() < 0.02 ? "429" : "200", "messages.create, streamed");
+    } else if (x < 0.55) {
+      const ms = draw(g.median, g.sigma);
+      const tokOut = Math.max(40, Math.round(ms * 0.35));
+      add(g, "in", "res", g.model, 0, tokOut, ms, tokOut * 6, r() < 0.015 ? "529" : "200", "stop_reason: tool_use", { ttftMs: Math.max(60, Math.round(ms * (0.12 + r() * 0.3))) });
+    } else if (x < 0.75) {
+      const [tool, med] = pickOf(g.tools);
+      const bad = r() < 0.06;
+      add(g, "out", "tool", g.model, 0, 0, draw(med, 0.9), 300 + Math.floor(r() * 900), bad ? "error" : "ok", `tool_use: ${tool}`, { tool });
+    } else if (x < 0.95) {
+      const [server, tool, med] = pickOf(g.servers);
+      const bad = r() < 0.05;
+      add(g, "out", "mcp", "", 0, 0, draw(med, 0.9), 400 + Math.floor(r() * 9000), bad ? "error" : "ok", `${tool}, ${server} server`, { tool, server });
+    } else {
+      const [skill, med] = pickOf(SKILLS);
+      add(g, "out", "skill", "", 0, 0, draw(med, 0.8), 1500 + Math.floor(r() * 4500), "ok", `skill loaded: ${skill}`, { tool: skill });
+    }
+  }
+  return out;
+}
+
+export const PACKETS: TapPacket[] = (() => {
+  const hand = HAND.map((p) => ({ ...p, ...(toolOf(p) ? { tool: toolOf(p), ...(p.kind === "mcp" ? { server: "ahto" } : {}) } : {}), ...(ttftOf(p) ? { ttftMs: ttftOf(p) } : {}) }));
+  return [...hand, ...generated(hand.length + 1)];
+})();
+
+/** Latency and time to first token of a set of packets: the count, then the p50, p95 and p99 of each (nearest rank), from the packets alone. */
+export type Quantiles = { p50: number; p95: number; p99: number } | null;
+export type TapStats = { n: number; latency: Quantiles; ttft: Quantiles; calls: number };
+export function tapStats(packets: readonly TapPacket[]): TapStats {
+  const q = (xs: number[]): Quantiles => (xs.length ? { p50: percentile(xs, 50), p95: percentile(xs, 95), p99: percentile(xs, 99) } : null);
+  const lat = packets.map((p) => p.ms).filter((ms) => ms > 0);
+  return { n: packets.length, calls: lat.length, latency: q(lat), ttft: q(packets.flatMap((p) => (p.ttftMs ? [p.ttftMs] : []))) };
+}
 
 export const TURN_ID = "cc-7f3a-14";
 export const TURN = {

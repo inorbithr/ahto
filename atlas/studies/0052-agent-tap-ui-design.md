@@ -58,10 +58,9 @@ Screens shown for review: packets (light, dark, row selected); turn timeline; to
 - Sample data only, not live capture.
 - Every turn id shows the same sample turn.
 - Follow/Pause and the time window are cosmetic.
-- The footer says the lake is empty, because the mock API has no repositories.
+- The footer and every non-tap page now come from a real scratch gateway, not the mock.
 - `SpanDetail` and `Legend` keep Debugger wording.
-- Efficiency tiles lay out 3 + 2.
-- On phone the table scrolls inside its card.
+- On phone the Sessions and Efficiency tables still scroll sideways inside their card; the Packets table no longer does.
 
 ## Duplicates found (follow-ups, not fixed here)
 
@@ -72,6 +71,28 @@ Checked with grep in `ui/app/src` on 2026-12-04:
 - `SORT_TEXT` is defined once, at `views/debugger.tsx:3823`, so no duplicate of it was found in this clone. It maps `SpanSort` (`debug.ts:1373`) to wording and is used at `debugger.tsx:3847` and `3876`; related wording sits in `debugger.tsx:302`. The tap tab should read it from there if it needs span-sort text.
 - `TraceHead` (`views/debugger.tsx:3793`, used at `3757`) is not exported, so a turn header cannot reuse it; export it.
 - The name `Frame` means three things: the imported `type Frame` (stack frame) at `views/debugger.tsx:111`, the local layout component `function Frame` at `views/debugger.tsx:219`, and an exported `Frame` at `views/lenses.tsx:164`. Rename the local layout component.
+
+## Latency percentiles (decision, 2026-12-04)
+
+The owner asked to watch P50, P95 and P99.
+
+- **Metrics:** `latency_ms` (every packet that took time) and `ttft_ms` (time to first token, streamed model responses only). Calls with no time are left out, not counted as zero.
+- **Method:** nearest rank. Sort ascending, take the value at rank `ceil(p/100 * n)`. The answer is always a value that was measured, nothing is interpolated, and a small group of two or three calls still gives a number a person can find in the table. A tail percentile over very few calls equals the maximum; the Calls column shows `n` so that is visible.
+- **One helper:** `percentile` and `latencyText` in `ui/app/src/format.ts` (no percentile helper existed in the UI). `tapStats` in `ui/app/src/agent-tap-sample.ts` builds every number from the packets. The Go CLI `cmd/tapproto` reads the same packets as JSON and has its own nearest-rank function, the one unavoidable duplicate across languages.
+- **Views:**
+  - Packets: a stat strip above the table (count, latency p50/p95/p99, first token p50/p95/p99) that follows the filter.
+  - Efficiency: a table per model, tool, MCP server and skill, with sortable p50/p95/p99 and first-token columns.
+  - Sessions: per-session p50/p95/p99 latency.
+  - Turn header: tool-call latency over the session's tool packets (a turn has two tool calls, too few for a percentile).
+  - CLI: a summary line after the table.
+- **Sample:** 546 packets, 520 generated from a seeded log-normal draw so there is a long tail and P99 differs from P95. Tests in `ui/app/test/agent-tap.test.ts` assert p50 < p95 < p99.
+- **Layout fixes:** the five Efficiency tiles are one even row (two columns with a full-width last tile on narrow cards); the Packets table hides Time, Agent, Session, Dir, Model, In, Out and Bytes below `md`, so it no longer scrolls inside its card on a phone.
+
+## What runs on localhost (2026-12-04)
+
+- A real gateway built from this clone: `ahto serve` on `127.0.0.1:8296`, OTLP listener off, a scratch lake of two local repositories and a scratch home folder.
+- The Vite dev server on `127.0.0.1:8295` with `vite.tap.config.ts`: only the Agent Tap paths are answered by the mock (the capture backend, RFC 0045, is not built); every other call goes to the gateway on 8296.
+- Open `http://127.0.0.1:8295/#/debugger?tab=tap`.
 
 ## Status
 
