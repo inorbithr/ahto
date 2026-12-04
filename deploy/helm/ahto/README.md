@@ -9,7 +9,7 @@ volume. The image is the one `deploy/docker/Dockerfile` builds
 ```sh
 helm install ahto ./deploy/helm/ahto --namespace ahto --create-namespace \
   --set image.tag=v0.1.8
-kubectl -n ahto port-forward svc/ahto-ahto 8080:8080   # then open http://127.0.0.1:8080
+kubectl -n ahto port-forward svc/ahto 8080:8080   # then open http://127.0.0.1:8080
 helm test ahto -n ahto                                 # asks /readyz through the Service
 ```
 
@@ -28,7 +28,7 @@ allows one writer per file, so two pods must never run on the same volume. For t
 reason `replicaCount` is capped at 1 in `values.schema.json`.
 
 The chart keeps the data claim on `helm uninstall` (`helm.sh/resource-policy: keep`). Delete it
-yourself when you are done: `kubectl -n ahto delete pvc ahto-ahto`.
+yourself when you are done: `kubectl -n ahto delete pvc ahto`.
 
 ## Values
 
@@ -60,7 +60,12 @@ mise run helm:check
 ```
 
 It runs `helm lint` (which also checks `values.schema.json`) and `helm template` with the
-defaults and with every `ci/*-values.yaml`.
+defaults and with every `ci/*-values.yaml`. It is also the `helm:check` entry of `ci/checks.json`.
+
+`mise run helm:kind` (scripts/deploy-check.sh `helm-kind`) installs the chart in a throwaway kind
+cluster with the image built from the latest release, asks `/healthz` through the Service, runs
+`helm test`, upgrades and uninstalls. It needs docker, so CI runs it
+(`.github/workflows/helm-kind.yml`, when this chart changes), not a developer Mac.
 
 ## Add a value
 

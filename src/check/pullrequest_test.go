@@ -44,7 +44,7 @@ func TestPullRequestSkipsUnchangedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.GitHubOutput(f) != "misses=docs marks\nneeds=\nneed_go=false\n" {
+	if p.GitHubOutput(f) != "misses=docs marks\nneeds=\ndocs_only=false\nneed_go=false\n" {
 		t.Fatalf("plan: %q", p.GitHubOutput(f))
 	}
 	// The pull request changed only docs/x.md: the code check reads nothing it changed.

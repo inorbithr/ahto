@@ -6,10 +6,15 @@
 # deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
 # scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
 # throwaway systemd container and checks /healthz through Caddy and a second run that changes
-# nothing (needs docker and network; CI runs it in
-# .github/workflows/ansible-converge.yml). `mise run deploy:terraform` and
-# `mise run deploy:ansible` run the first two with the tools pinned in mise.toml. To add a helper, add its case below and a task in
-# mise.toml (deploy/README.md).
+# nothing (needs docker and network; run by
+# .github/workflows/ansible-converge.yml). `scripts/deploy-check.sh helm` lints the
+# chart in deploy/helm/ahto and renders it with its defaults and every ci/*-values.yaml (no
+# cluster). `scripts/deploy-check.sh helm-kind` installs the chart in a throwaway kind cluster
+# with the image built from the latest release, queries /healthz, runs `helm test`, upgrades and
+# uninstalls (needs docker and network; run by .github/workflows/helm-kind.yml, never on a
+# developer Mac). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
+# case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -139,9 +144,75 @@ ansible_docker() {
   echo "check mode reports no change"
 }
 
+helm_check() {
+  command -v helm >/dev/null || { echo "helm is not installed (mise run helm:check installs it)" >&2; exit 1; }
+  local chart=deploy/helm/ahto f
+  helm lint "$chart"
+  helm template ahto "$chart" >/dev/null
+  for f in "$chart"/ci/*-values.yaml; do
+    helm lint "$chart" -f "$f"
+    helm template ahto "$chart" -f "$f" >/dev/null
+  done
+}
+
+# Installs the chart in a kind cluster. The image is deploy/docker/Dockerfile's release target
+# over the linux archive of a published release (AHTO_RELEASE, default the latest), checked
+# against that release's SHA256SUMS, so no registry is needed. Everything it makes (the cluster,
+# the image, the download) is removed at the end.
+helm_kind() {
+  local t
+  for t in docker kind kubectl helm curl; do
+    command -v "$t" >/dev/null || { echo "$t is not installed (mise run helm:kind installs kind, kubectl and helm)" >&2; exit 1; }
+  done
+  local cluster=ahto-helm-smoke ns=ahto-smoke rel=ahto img=ahto-helm-smoke:local tmp arch tag
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "kind delete cluster --name $cluster >/dev/null 2>&1 || true; docker rmi -f $img >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no release archive for $(uname -m)" >&2; exit 1 ;; esac
+  tag=${AHTO_RELEASE:-$(curl -fsSL https://api.github.com/repos/inorbithr/ahto/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}
+  [ -n "$tag" ] || { echo "no release tag" >&2; exit 1; }
+  echo "== image from release $tag ($arch)"
+  mkdir -p "$tmp/ctx/dist"
+  local base=https://github.com/inorbithr/ahto/releases/download/$tag
+  curl -fsSL -o "$tmp/ctx/dist/ahto-linux-$arch.tar.gz" "$base/ahto-linux-$arch.tar.gz"
+  curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+  (cd "$tmp/ctx/dist" && grep " ahto-linux-$arch.tar.gz\$" "$tmp/SHA256SUMS" | sha256sum -c -)
+  cp deploy/docker/Dockerfile "$tmp/ctx/Dockerfile"
+  docker build --target release --build-arg "TARGETARCH=$arch" --build-arg "AHTO_VERSION=$tag" -t "$img" "$tmp/ctx" >/dev/null
+  echo "== kind cluster"
+  kind create cluster --name "$cluster" --wait 180s
+  kind load docker-image "$img" --name "$cluster"
+  local set=(--namespace "$ns" --create-namespace --set "image.repository=${img%%:*}" --set "image.tag=${img##*:}"
+    --set image.pullPolicy=Never --set resources.requests.cpu=100m --set resources.requests.memory=256Mi
+    --set persistence.size=1Gi)
+  fail() { kubectl -n "$ns" get all,pvc -o wide || true; kubectl -n "$ns" describe pods || true; kubectl -n "$ns" logs -l app.kubernetes.io/instance=$rel --tail=100 || true; exit 1; }
+  echo "== install"
+  helm install "$rel" deploy/helm/ahto "${set[@]}" --wait --timeout 5m || fail
+  local svc
+  svc=$(kubectl -n "$ns" get svc -l app.kubernetes.io/instance=$rel -o jsonpath='{.items[0].metadata.name}')
+  healthz() {
+    # Through the API server's service proxy, so no port-forward process is left behind.
+    kubectl get --raw "/api/v1/namespaces/$ns/services/$svc:8080/proxy/healthz" >/dev/null || fail
+    echo "/healthz answers through the Service"
+  }
+  healthz
+  helm test "$rel" -n "$ns" --timeout 2m || fail
+  echo "== upgrade"
+  helm upgrade "$rel" deploy/helm/ahto "${set[@]}" --set podAnnotations.smoke=upgraded --wait --timeout 5m || fail
+  healthz
+  helm test "$rel" -n "$ns" --timeout 2m || fail
+  echo "== uninstall"
+  helm uninstall "$rel" -n "$ns" --wait
+  [ -z "$(kubectl -n "$ns" get deploy,svc -o name)" ] || { echo "uninstall left objects" >&2; fail; }
+  kubectl -n "$ns" get pvc -o name | grep -q . || { echo "the data claim must outlive helm uninstall (resource-policy keep)" >&2; exit 1; }
+  echo "data claim kept, as documented"
+}
+
 case ${1:-} in
   terraform) terraform_check ;;
   ansible) ansible_check ;;
   ansible-docker) ansible_docker ;;
-  *) echo "usage: $0 terraform|ansible|ansible-docker" >&2; exit 2 ;;
+  helm) helm_check ;;
+  helm-kind) helm_kind ;;
+  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind" >&2; exit 2 ;;
 esac
