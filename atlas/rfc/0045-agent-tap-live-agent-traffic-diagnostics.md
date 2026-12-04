@@ -353,3 +353,22 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   same stream, and request reading 2.3× `encoding/json`. Six fuzz targets ran with no
   crashers. Found while building: the chat agent's SSE loop and four per-agent usage structs
   repeat what the package reads; both are follow-ups. Next is chunk 2, the gateway.
+- 2026-12-04: chunk 2 built (the gateway, CLI and API; one pull request after PR 694).
+  `ahto serve` runs the tap on `127.0.0.1:4319` (`--tap-listen off` turns it off,
+  `--tap-bodies` keeps masked bodies) through the one loopback server the OTLP and pprof
+  listeners now share. Its routes are the provider API roots (`/tap/anthropic`, `/tap/openai`,
+  `/tap/codex`) and `local/<name>` for models on this machine, each a passthrough that keeps
+  the agent's own credential. `ListAgentTraffic` and `WatchAgentTraffic` read the ring with
+  P50, P95 and P99 and say where the tap listens; both are on the public deny list and, with
+  sign-in on, admin only, as the agent service's runs are (a member was not refused before
+  this chunk; a test row now fails without it). `ahto agent tap` lists the newest calls, oldest
+  first, with the summary; `--follow` prints each call as it ends (opt-in, not the terminal
+  default the CLI section above planned); `-o jsonl` and `csv` serve scripts; `ahto agent tap
+  -- <command>` sets `ANTHROPIC_BASE_URL` and, for codex, `openai_base_url` by its sign-in, and
+  returns the agent's exit code. Measured on one core: a watched packet goes from ring to wire
+  in about 0.56 µs with 0 allocations; the default list page from a full ring takes about
+  58 µs and 14 allocations; through the tap a streamed exchange allocates exactly what the bare
+  route does (table above). Race tests passed 5 runs. Found while building: `ListAgentSessions`
+  and `GetAgentSession` (the OTLP sessions, which can carry prompts) are not admin only, and
+  three test buffers and a loopback check repeat shared helpers; all are follow-ups. Next is
+  chunk 3: `GetAgentTurn`, the efficiency table, `ahto setup --tap` and Grok in wrap mode.
