@@ -4834,7 +4834,7 @@ tests in `test/networks.test.ts` and `test/networks-screens.test.ts`.
 Join, waiting row, Finish) and on a stub that answers 404 (unsupported), in light and dark and at 390 px. The
 Join answer with a grant key was not run live: it needs a second node's invite on a pre-shared-key network.
 
-### Chunk 98: Home never says "since Jan 1, 1970" (2026-12-04)
+### Chunk 99: Home never says "since Jan 1, 1970" (2026-12-04)
 
 **Asked:** the Home line of the public demo read "7 repositories · 321,654 changes by 47,153 people since Jan 1,
 1970 · last change Dec 4, 2026"; the page must never show 1970.
