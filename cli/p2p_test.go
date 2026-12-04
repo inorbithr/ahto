@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -281,7 +280,7 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			}
 
 			writeConfig(t, cfgPath, config(false))
-			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			if err := sendReload(); err != nil {
 				return err
 			}
 			testwait.Eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
