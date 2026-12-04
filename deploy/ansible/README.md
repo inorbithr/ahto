@@ -29,6 +29,10 @@ ansible-playbook -i inventory.ini playbooks/ahto.yml -e ahto_domain=demo.example
 `deploy/terraform` can write the inventory (`terraform output -raw ansible_inventory`).
 Add `--check --diff` to see what would change.
 
+The default `ahto_binary_source` is `existing`: the role expects the binary that
+`scripts/deploy.sh` leaves on the server. On a fresh server, such as one `deploy/terraform`
+just made, set it to `apt`, `release` or `path`, for example `-e ahto_binary_source=apt`.
+
 ## Variables
 
 All are in `roles/ahto/defaults/main.yml`.
