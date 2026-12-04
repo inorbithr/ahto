@@ -1,0 +1,21 @@
+---
+# Runs the role's template tasks into out_dir on this machine, with the role's defaults (and any -e),
+# so scripts/deploy-check.sh can compare the files with scripts/demo-server.sh.
+# ansible-playbook -i localhost, -c local deploy/ansible/tests/render.yml -e out_dir=/tmp/x
+- name: Render the ahto role templates
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Make the directories the files go in
+      ansible.builtin.file:
+        path: "{{ out_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [etc/ahto, etc/systemd/system, etc/caddy]
+    - name: Run the role's render tasks
+      ansible.builtin.include_role:
+        name: ahto
+        tasks_from: render
+      vars:
+        ahto_root: "{{ out_dir }}"
+        ahto_manage_services: false

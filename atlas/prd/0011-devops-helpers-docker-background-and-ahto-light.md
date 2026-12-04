@@ -103,3 +103,37 @@ and `validate` pass on all three directories; `terraform plan -refresh=false` wi
 64-character token shows 3 to add (server, firewall with ports 22, 80, 443, key); both bootstrap
 modes render valid cloud-init. Not proven: tflint (its install failed in this session on a
 signature check; CI runs it), a real apply and destroy.
+
+### 2026-12-04: #697 Ansible role built
+
+What was built: `deploy/ansible/` with the role `ahto` (user, `/etc/ahto/ahto.yaml`, units and
+timers, Caddy, ufw), `playbooks/ahto.yml`, a README (variables, how to keep the role and the
+script in step, how to add a variable, a role or a playbook), `scripts/deploy-check.sh ansible`
+(yamllint, ansible-lint production profile, syntax check, drift check) and
+`scripts/deploy-check.sh ansible-docker` (container converge). `mise run deploy:ansible` and a
+`ci/checks.json` entry run the first. `scripts/demo-server.sh` got a header comment only; its
+behaviour is unchanged.
+
+Decisions and why:
+- The script stays the source of truth. The templates were extracted verbatim from its heredocs
+  and parameterised only for memory, cpu weight and the Caddy domain. The drift check compares
+  units and Caddyfile byte for byte and `ahto.yaml` as parsed YAML.
+- `tasks/render.yml` holds the three template tasks and uses an `ahto_root` prefix (empty on a
+  server), so the drift check renders the real tasks into a scratch directory.
+- `ahto.yaml` is layered: base, then the read-only `rpcs.deny`, then `ahto_config_overrides`.
+- Binary source is one variable: `existing` (what `scripts/deploy.sh` leaves), `apt`
+  (`deb822_repository`, the older `apt_repository` is deprecated), `release` (SHA256SUMS checked)
+  or `path`.
+- Pinned on 2026-12-04: ansible-core 2.22.1, ansible-lint 26.11.1, yamllint 1.38.0,
+  community.general 14.1.0.
+- Finding: the script's Caddyfile needs a newer Caddy than Ubuntu 24.04's package (2.6.2 fails
+  `caddy validate` on `handle_errors`). The container check uses the vendor repository (2.11.9).
+
+Proof (2026-12-04, no cloud touched): the drift check passes, and fails by file name when a
+timer template or a config key is changed. In one Ubuntu 24.04 container with systemd and a stub
+binary: first converge ok, second run `changed=0`, `--check --diff` `changed=0`, `/healthz` 200
+directly and through Caddy at `/api/healthz`, services and timers active, ufw with OpenSSH, 80
+and 443, ownership and modes as the script sets them; a run with other values changed the config
+and unit as expected. Not proven: the `apt` and `release` binary sources against real servers, a
+real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
+script instead, and molecule is a follow-up.
