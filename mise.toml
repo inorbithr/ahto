@@ -250,14 +250,12 @@ run = "docker compose logs --follow --tail 100"
 
 [tasks."helm:check"]
 description = "Lint the Helm chart (values.schema.json included) and render it with the default values and every deploy/helm/ahto/ci/*-values.yaml; needs no cluster"
-run = """
-helm lint deploy/helm/ahto
-helm template ahto deploy/helm/ahto > /dev/null
-for f in deploy/helm/ahto/ci/*-values.yaml; do
-  helm lint deploy/helm/ahto -f "$f"
-  helm template ahto deploy/helm/ahto -f "$f" > /dev/null
-done
-"""
+run = "scripts/deploy-check.sh helm"
+
+[tasks."helm:kind"]
+description = "Install deploy/helm/ahto in a throwaway kind cluster with the latest release's image: /healthz, helm test, upgrade, uninstall. Needs docker; CI runs it (helm-kind.yml), not a Mac"
+tools = { kind = "0.33.0", kubectl = "1.37.3" }
+run = "scripts/deploy-check.sh helm-kind"
 
 [tasks.bench]
 description = "Benchmarks with allocation counts"

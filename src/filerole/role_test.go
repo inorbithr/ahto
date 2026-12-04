@@ -156,3 +156,36 @@ func BenchmarkKeyFile(b *testing.B) {
 		_ = KeyFile(paths[i%len(paths)])
 	}
 }
+
+func TestIsTestAndRunner(t *testing.T) {
+	cases := []struct {
+		p       string
+		name    bool // test by name
+		folders bool // test with folders
+		runner  string
+	}{
+		{"a/b_test.go", true, true, RunnerGo},
+		{"a/test_x.py", true, true, RunnerPython},
+		{"web/a.spec.tsx", true, true, RunnerJS},
+		{"src/FooTests.java", true, true, RunnerJava},
+		{"src/Foo.kt", false, false, ""},
+		{"a/x_test.cc", true, true, RunnerCPP},
+		{"a/tests/helper.go", false, true, ""},
+		{"a/fixtures/data.json", false, true, ""},
+		{"a/main.go", false, false, ""},
+	}
+	for _, c := range cases {
+		if got := IsTest(c.p, false); got != c.name {
+			t.Errorf("IsTest(%q, false) = %v, want %v", c.p, got, c.name)
+		}
+		if got := IsTest(c.p, true); got != c.folders {
+			t.Errorf("IsTest(%q, true) = %v, want %v", c.p, got, c.folders)
+		}
+		if got := TestRunner(c.p); got != c.runner {
+			t.Errorf("TestRunner(%q) = %q, want %q", c.p, got, c.runner)
+		}
+	}
+	if RunnerPattern(RunnerGo) != `(_test\.go)$` || RunnerPattern("nope") != "" {
+		t.Errorf("RunnerPattern = %q", RunnerPattern(RunnerGo))
+	}
+}

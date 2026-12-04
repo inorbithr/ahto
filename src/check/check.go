@@ -57,6 +57,9 @@ type Check struct {
 	After []string `json:"after,omitempty"`
 	// Needs names the caches a run of this check uses, for `plan` ("go", "lint").
 	Needs []string `json:"needs,omitempty"`
+	// NoImage marks a check that runs without the CI image (it needs node, pnpm, gitleaks or
+	// nothing). `plan` writes docs_only=true when every missed check has it.
+	NoImage bool `json:"no_image,omitempty"`
 }
 
 // Verdict is what a pass stores.

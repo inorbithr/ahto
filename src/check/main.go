@@ -19,7 +19,7 @@ const Usage = `ahto check: run a repository's checks and skip the ones whose inp
 
   ahto check run [flags] [NAME...]    run the checks with no stored pass (all when no NAME)
   ahto check plan [flags] [NAME...]   say which checks would run; with GITHUB_OUTPUT set,
-                                      also write misses=, needs= and need_<cache>= there
+                                      also write misses=, needs=, docs_only= and need_<cache>= there
   ahto check key [flags] NAME...      print each check's key and whether it is stored
   ahto check mtime                    set each tracked file's time to its last commit
   ahto check jobs                     print the -j default (mise.toml caps mise's jobs with it)
