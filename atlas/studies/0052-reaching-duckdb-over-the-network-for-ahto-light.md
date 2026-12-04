@@ -231,6 +231,61 @@ Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql clien
 a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
 and `include_schema` for every table.
 
+## Measured on nevio-server and in a cluster (2026-12-04, #773 and #774)
+
+Asked: record the spike's small and large round trips on nevio-server (#773), and install the
+Helm chart with `queryService.enabled` in a throwaway cluster and run a Flight SQL query against
+the Service (#774). Both follow #701 (PR #770).
+
+### The round trip (#773)
+
+`AHTO_SPIKE=1 go test -tags=duckdb_arrow -run QueryServiceSpike ./cli`, as a compiled test
+binary, run six times in a row on nevio-server (48 cores, Linux, Go 1.27.4, a private build
+cache, deleted after), main at a7f36378. The script waited up to 10 minutes for a 1-minute load
+under 4 and did not get it: the machine was never quiet, so every number below was taken under
+load. Small is `SELECT count(*) FROM commits` (1 row); large is 100000 rows of three columns.
+In process is `engine.SelectArrow`; flight is the same statement through the service on
+loopback with a Go Flight SQL client (plan, then DoGet, all batches read).
+
+| Run | Load 1/5/15 min before | small in-process ms | small flight ms | large in-process ms | large flight ms |
+|---|---|---|---|---|---|
+| 1 | 30.9 / 21.2 / 18.4 | 15.13 | 16.96 | 71.14 | 85.26 |
+| 2 | 32.4 / 21.6 / 18.6 | 14.43 | 17.19 | 79.78 | 99.51 |
+| 3 | 30.0 / 21.3 / 18.5 | 15.64 | 18.18 | 71.80 | 91.00 |
+| 4 | 27.9 / 21.1 / 18.5 | 16.38 | 16.14 | 76.17 | 79.43 |
+| 5 | 26.3 / 20.9 / 18.4 | 16.07 | 16.69 | 73.60 | 86.54 |
+| 6 | 26.3 / 21.0 / 18.4 | 14.24 | 15.33 | 70.77 | 81.23 |
+| median | 27 to 32 (1 min), 21 (5 min), 18 (15 min) | 15.4 | 16.8 | 72.7 | 85.9 |
+
+The load after each run was within 3 of the load before it (24.5 to 32.4 at 1 minute).
+Reading: the service adds about 1.4 ms to a small query (9 percent) and about 13 ms to a
+100000-row Arrow result (18 percent) on loopback, with the spread between runs (10 to 20 ms
+on large) as large as that gap. DuckDB's own time dominates both. This is loopback: it prices
+the Flight SQL framing and the gRPC copy, not a network. A cross-host or cross-cluster number is
+still open (the chatty `source_*` paths, below), and a quiet machine would tighten the spread
+but is not expected to change the order.
+
+### The Helm install (#774)
+
+`scripts/deploy-check.sh helm-kind` (the existing kind smoke, `mise run helm:kind`) gained two
+switches: `AHTO_IMAGE` runs it with an image built from the tree (the latest release, v0.1.8,
+has no `query-service`), and `AHTO_QUERY_SMOKE=1` adds a step after the crawl. The step makes
+the token Secret, upgrades the release with `queryService.enabled=true`, waits for the second
+Deployment, port-forwards the Service, and runs `TestQueryServiceRemote` (cli/queryservice_test.go,
+skipped without `AHTO_QUERY_ADDR`; it reuses `flightRows` of the unit tests): count the commits
+of the lake the gateway crawled, and a call without the token is `Unauthenticated`.
+
+Run on nevio-server (kind v0.33.0, kubectl v1.37.3, helm v4.3.2, all already installed there; the
+image built there with the repository's Dockerfile `source` target, 5.5 minutes under load
+about 25): the release installed, `helm test` passed, an in-pod crawl of a public repository
+wrote 36 commits to `/data/lake`, the query service answered a Flight SQL
+`count(*)` through the Service with 36, the unauthenticated call was refused, the upgrade
+and the second `helm test` passed, uninstall left the data claim, and the cluster was deleted by
+the script. The chart needed no fix: the pod's read-only data mount, the token Secret, the
+exec health check and the selector labels (the gateway Service never reaches the query pods)
+all worked as written. Not covered: TLS (`tlsSecretName`), a second node (the claim is
+ReadWriteOnce), and a Service of another type.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).

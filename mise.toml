@@ -307,6 +307,14 @@ description = "Check deploy/ansible: yamllint, ansible-lint, syntax check, and n
 tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
+# Type-checks .github/workflows (#792): expressions, workflow syntax, reusable calls. Pinned per task like
+# the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). One known finding is
+# suppressed in the script (#641); anything else fails.
+[tasks.actionlint]
+description = "Run the pinned actionlint over .github/workflows; only the known release.yml $/ reusable-call finding (#641) is suppressed"
+tools = { actionlint = "1.7.12" }
+run = "scripts/actionlint.sh"
+
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
