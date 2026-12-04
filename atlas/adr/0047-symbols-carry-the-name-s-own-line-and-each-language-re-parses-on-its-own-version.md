@@ -56,3 +56,21 @@ Before this change, Go and the tree-sitter languages shared one number, `parse.V
 - The proto comment on `SymbolHit.start_line` and the MCP instructions still say "after
   the doc comment". That is true for Go and for any code without attributes, and they are
   left for a change that regenerates the SDKs anyway.
+
+## Update 2026-12-04: TypeScript has its own version (issue 730)
+
+- Asked: a file with only valid TypeScript 5.0 `export type * from "m"` was listed by
+  `parse_errors` ("line 1: syntax error").
+- Found: tree-sitter-typescript v0.23.2 is the latest release (Go proxy, 2026-12-04). Its
+  `export_statement` has no `export type *` rule (upstream issue 348 is open). The tree is an
+  `export_statement` with an `ERROR` node that holds only the `type` keyword, then `*` or a
+  `namespace_export`, then the from clause. Every other symbol parses.
+- Decided: no patched grammar. That needs the tree-sitter CLI to regenerate a parser.c of
+  several MB for one rule. Instead the error count skips an `ERROR` node that is exactly
+  that shape (`isExportTypeStar` in src/parse/treesitter.go). Any other error in the file,
+  even on the next line, still counts. TypeScript and TSX get `TypeScriptVersion`
+  (`TreeSitterVersion` + 1), as Rust has `RustVersion`, so only their blobs parse again and
+  Python, Java and the rest do not.
+- Built: the check, the version, `TestTypeScriptExportTypeStar` (both forms, both
+  languages, a real error on a later line still reported). Drop the skip when the grammar
+  adds the rule.
