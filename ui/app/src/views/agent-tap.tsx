@@ -8,8 +8,8 @@ import { Kpi } from "../charts.tsx";
 import { Snippet } from "../off.tsx";
 import { Facts, InspectorHead, Note, Pill, Seg, TabNav, useHashQuery } from "../parts.tsx";
 import {
-  BYTES_PER_TOKEN, CAP_COLS, CAPS, CONNECT, KIND_FILTER, KIND_TEXT, OFFERS, PACKETS, RAW, SESSIONS, SOURCES, SSE_SPANS, TOOL_CALLS, TURN, TURN_ID, TURN_SPANS,
-  tapStats, type Offer, type Quantiles, type TapPacket,
+  BYTES_PER_TOKEN, CAP_COLS, CAPS, CONNECT, KIND_FILTER, KIND_TEXT, OFFERS, PACKETS, RAW, SESSIONS, SUMMARY, SOURCES, SSE_SPANS, TOOL_CALLS, TURN, TURN_ID, TURN_SPANS,
+  providerOf, tapStats, type Offer, type Quantiles, type TapPacket,
 } from "../agent-tap-sample.ts";
 import { Back, HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
 import { CARD, plural } from "./lake.tsx";
@@ -28,9 +28,14 @@ const lat = (ms: number | undefined) => (ms === undefined ? "-" : latencyText(ms
 const trio = (q: Quantiles) => (q ? [lat(q.p50), lat(q.p95), lat(q.p99)] : ["-", "-", "-"]);
 const PHONE = "max-md:hidden";
 
+/** Headers as a name and value table: the same `Facts` the inspector uses for its rows; no key column, so long header names are not cut. Values arrive masked and are shown as given. */
+function Headers({ rows, empty }: { rows: readonly { name: string; value: string }[] | undefined; empty: string }) {
+  return rows?.length ? <Facts wrap rows={rows.map((h): [string, string] => [h.name, h.value])} /> : <p className="text-muted-foreground text-[12px] leading-[1.5]">{empty}</p>;
+}
+
 /** The count and the latency and first-token percentiles of the packets in view, as the packets give them. */
 function StatStrip({ rows }: { rows: readonly TapPacket[] }) {
-  const s = tapStats(rows);
+  const s = tapStats(rows, rows.length === PACKETS.length ? SUMMARY : undefined);
   const cells: [string, string][] = [
     ["Packets", num(s.n)],
     ...(["p50", "p95", "p99"] as const).map((k, i): [string, string] => [`Latency ${k}`, trio(s.latency)[i]]),
@@ -158,7 +163,7 @@ function Packets({ params, set }: Q) {
 
 function PacketDetail({ p }: { p: TapPacket }) {
   const model = p.kind === "req" || p.kind === "res";
-  const provider = p.agent === "claude" ? "anthropic" : p.agent === "codex" ? (p.model.startsWith("gpt") ? "openai-codex" : "local") : p.agent === "grok" ? "xai" : "local";
+  const provider = providerOf(p);
   return (
     <>
       <Sec sentence title="Packet">
@@ -188,6 +193,9 @@ function PacketDetail({ p }: { p: TapPacket }) {
           ]}
         />
       </Sec>
+      <Sec sentence title={p.dir === "out" ? "Request headers" : "Response headers"} aside={<span className="text-muted-foreground font-mono text-[11px]">secrets masked</span>}>
+        <Headers rows={p.headers} empty="None. A local tool or skill call has no HTTP headers." />
+      </Sec>
       <Sec sentence title="Trace">
         <Kv rows={[["Source", "gateway"], ["Trace id", hex(p.n, 32).slice(0, 16) + "…"], ["Span id", hex(p.n + 90, 16)]]} />
       </Sec>
@@ -203,7 +211,6 @@ function PacketDetail({ p }: { p: TapPacket }) {
   );
 }
 
-const when = (s: string) => s;
 function Sessions() {
   return (
     <>
@@ -235,7 +242,7 @@ function Sessions() {
                 <td>{s.agent}</td>
                 <td>{s.provider}</td>
                 <td className="font-mono">{s.model}</td>
-                <td className="text-muted-foreground font-mono">{when(s.started)}</td>
+                <td className="text-muted-foreground font-mono">{s.started}</td>
                 <td className={NUM}>{s.turns}</td>
                 <td className={NUM}>{s.tokIn === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokIn)}`}</td>
                 <td className={NUM}>{s.tokOut === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokOut)}`}</td>
@@ -573,15 +580,19 @@ function ToolCalls() {
   );
 }
 
+/** The first packet of the sample turn's session in one direction: the request or the response the Raw view shows headers of. */
+const turnPacket = (dir: "out" | "in") => PACKETS.find((p) => p.session === TURN.session && p.kind === (dir === "out" ? "req" : "res"));
 function Raw({ masked }: { masked: boolean }) {
-  const blocks = masked ? RAW : RAW.slice(0, 2);
   return (
     <>
-      {blocks.map((b) => (
+      {[RAW[0], ...(["out", "in"] as const).map((d) => ({ head: d === "out" ? "Request headers" : "Response headers", headers: turnPacket(d)?.headers })), ...(masked ? RAW.slice(1) : [])].map((b) => (
         <section key={b.head} className={cn(CARD, "overflow-hidden")}>
-          <div className="border-b px-4 py-2.5 font-mono text-[12px] font-semibold">{b.head}</div>
+          <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+            <span className="font-mono text-[12px] font-semibold">{b.head}</span>
+            {"headers" in b ? <span className="text-muted-foreground font-mono text-[11px]">secrets masked</span> : null}
+          </div>
           <div className="px-4 py-3">
-            <Facts keys rows={b.lines.map(([k, v]) => [k, <span key={k} className="font-mono text-[12px]">{v}</span>])} />
+            {"headers" in b ? <Headers rows={b.headers} empty="No headers were kept for this turn." /> : <Facts keys rows={b.lines.map(([k, v]) => [k, <span key={k} className="font-mono text-[12px]">{v}</span>])} />}
           </div>
         </section>
       ))}

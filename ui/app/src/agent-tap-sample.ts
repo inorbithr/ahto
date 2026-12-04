@@ -23,7 +23,11 @@ export type TapPacket = {
   tool?: string;
   /** The MCP server an MCP packet went to. */
   server?: string;
+  /** The HTTP headers of this request or response as the tap recorded them: secret values are already masked in the data. */
+  headers?: Attr[];
 };
+/** One header: the backend's Attribute {name, value}. */
+export type Attr = { name: string; value: string };
 
 export const KIND_TEXT: Record<TapKind, string> = { req: "Model request", res: "Model response", tool: "Tool call", mcp: "MCP call", skill: "Skill load" };
 export const KIND_FILTER: [string, string][] = [["", "All"], ["model", "Model"], ["tool", "Tool"], ["mcp", "MCP"], ["skill", "Skill"]];
@@ -124,19 +128,71 @@ function generated(first: number): TapPacket[] {
   return out;
 }
 
+const MASK = "<masked>";
+/** The provider a packet went to. */
+export const providerOf = (p: TapPacket) => (p.agent === "claude" ? "anthropic" : p.agent === "codex" ? (p.model.startsWith("gpt") ? "openai-codex" : "local") : p.agent === "grok" ? "xai" : "local");
+const reqId = (p: TapPacket, pre: string) => `${pre}${(p.n * 2654435761 >>> 0).toString(16).padStart(8, "0")}${(p.n * 40503 >>> 0).toString(16).padStart(6, "0")}`;
+
+/** The headers a packet carries, per provider. Secrets (authorization, api keys, cookies, account ids) are masked here, the way the backend
+ * masks them before they leave the tap; the UI only ever shows what it is given. The beta flags, versions, User-Agent and session id are shown as sent. */
+function headersOf(p: TapPacket): Attr[] {
+  const h = (...pairs: [string, string][]): Attr[] => pairs.map(([name, value]) => ({ name, value }));
+  const out = p.dir === "out";
+  if (p.kind === "mcp") {
+    return out
+      ? h(["accept", "application/json, text/event-stream"], ["authorization", `Bearer ${MASK}`], ["content-type", "application/json"], ["mcp-protocol-version", "2025-06-18"], ["mcp-session-id", `mcp-${p.session}`], ["user-agent", "ahto-agent-tap/0.1"])
+      : h(["content-type", "text/event-stream"], ["mcp-session-id", `mcp-${p.session}`], ["cache-control", "no-cache"]);
+  }
+  if (p.kind !== "req" && p.kind !== "res") return [];
+  const sse = p.kind === "res" ? "text/event-stream; charset=utf-8" : "application/json";
+  switch (providerOf(p)) {
+    case "anthropic":
+      return out
+        ? h(["accept", "text/event-stream"], ["anthropic-beta", "interleaved-thinking-2025-05-14,prompt-caching-scope-2026-01-05"], ["anthropic-version", "2023-06-01"], ["content-type", "application/json"], ["user-agent", "claude-cli/2.1.0 (external, cli)"], ["x-api-key", MASK], ["x-claude-code-session-id", p.session])
+        : h(["cache-control", "no-cache"], ["content-type", sse], ["request-id", reqId(p, "req_")], ["anthropic-ratelimit-requests-remaining", "3991"], ["set-cookie", `_cfuvid=${MASK}; Path=/; HttpOnly; Secure`], ["x-envoy-upstream-service-time", String(Math.max(1, p.ttftMs ?? 200))]);
+    case "openai-codex":
+      return out
+        ? h(["accept", "text/event-stream"], ["authorization", `Bearer ${MASK}`], ["chatgpt-account-id", MASK], ["content-type", "application/json"], ["openai-beta", "responses=experimental"], ["originator", "codex_cli_rs"], ["session_id", p.session], ["user-agent", "codex_cli_rs/0.46.0"])
+        : h(["content-type", sse], ["openai-processing-ms", String(Math.max(1, p.ttftMs ?? 300))], ["x-request-id", reqId(p, "")], ["x-ratelimit-remaining-requests", p.status === "429" ? "0" : "4998"], ...(p.status === "429" ? ([["retry-after", "2"]] as [string, string][]) : []), ["set-cookie", `__cf_bm=${MASK}; Path=/; HttpOnly; Secure`]);
+    case "xai":
+      return out
+        ? h(["accept", "text/event-stream"], ["authorization", `Bearer ${MASK}`], ["content-type", "application/json"], ["user-agent", "grok-cli/0.3.1"], ["x-session-id", p.session])
+        : h(["content-type", sse], ["x-request-id", reqId(p, "")], ["x-ratelimit-remaining-requests", "1799"]);
+    default:
+      return out
+        ? h(["accept", "application/json"], ["content-type", "application/json"], ["user-agent", p.agent === "local/ollama" ? "codex_cli_rs/0.46.0" : "grok-cli/0.3.1"], ["x-session-id", p.session])
+        : h(["content-type", p.agent === "local/ollama" ? "application/x-ndjson" : sse], ["server", p.agent === "local/ollama" ? "ollama" : "llama.cpp"]);
+  }
+}
+
 export const PACKETS: TapPacket[] = (() => {
   const hand = HAND.map((p) => ({ ...p, ...(toolOf(p) ? { tool: toolOf(p), ...(p.kind === "mcp" ? { server: "ahto" } : {}) } : {}), ...(ttftOf(p) ? { ttftMs: ttftOf(p) } : {}) }));
-  return [...hand, ...generated(hand.length + 1)];
+  return [...hand, ...generated(hand.length + 1)].map((p) => ({ ...p, headers: headersOf(p) }));
 })();
 
 /** Latency and time to first token of a set of packets: the count, then the p50, p95 and p99 of each (nearest rank), from the packets alone. */
 export type Quantiles = { p50: number; p95: number; p99: number } | null;
+/** The backend's summary of a traffic window (RFC 0045): exact nearest-rank percentiles over a 4,096-packet ring, in GetAgentEfficiency rows,
+ * ListAgentTraffic and every WatchAgentTraffic summary frame. */
+export type AgentSummary = { latency_ms: Quantiles; ttft_ms: Quantiles };
 export type TapStats = { n: number; latency: Quantiles; ttft: Quantiles; calls: number };
-export function tapStats(packets: readonly TapPacket[]): TapStats {
-  const q = (xs: number[]): Quantiles => (xs.length ? { p50: percentile(xs, 50), p95: percentile(xs, 95), p99: percentile(xs, 99) } : null);
+const quantiles = (xs: number[]): Quantiles => (xs.length ? { p50: percentile(xs, 50), p95: percentile(xs, 95), p99: percentile(xs, 99) } : null);
+/** The count and percentiles of a set of packets. When the backend sent a summary for exactly this set, its percentiles are read as sent;
+ * otherwise they are worked out from the packets with the shared `percentile` helper. */
+export function tapStats(packets: readonly TapPacket[], summary?: AgentSummary): TapStats {
   const lat = packets.map((p) => p.ms).filter((ms) => ms > 0);
-  return { n: packets.length, calls: lat.length, latency: q(lat), ttft: q(packets.flatMap((p) => (p.ttftMs ? [p.ttftMs] : []))) };
+  return {
+    n: packets.length,
+    calls: lat.length,
+    latency: summary ? summary.latency_ms : quantiles(lat),
+    ttft: summary ? summary.ttft_ms : quantiles(packets.flatMap((p) => (p.ttftMs ? [p.ttftMs] : []))),
+  };
 }
+/** What the mock backend sends with the whole window: the summary frame, here worked out once from the sample. */
+export const SUMMARY: AgentSummary = (() => {
+  const s = tapStats(PACKETS);
+  return { latency_ms: s.latency, ttft_ms: s.ttft };
+})();
 
 export const TURN_ID = "cc-7f3a-14";
 export const TURN = {
@@ -228,10 +284,6 @@ export const TOOL_CALLS = [
 
 export const RAW: { head: string; lines: [string, string][] }[] = [
   { head: "POST /anthropic/v1/messages", lines: [["upstream", "provider, TLS"]] },
-  {
-    head: "Request headers",
-    lines: [["authorization", "[never stored]"], ["x-api-key", "[never stored]"], ["anthropic-version", '"2023-06-01"'], ["content-type", '"application/json"']],
-  },
   {
     head: "Request body",
     lines: [

@@ -88,6 +88,14 @@ The owner asked to watch P50, P95 and P99.
 - **Sample:** 546 packets, 520 generated from a seeded log-normal draw so there is a long tail and P99 differs from P95. Tests in `ui/app/test/agent-tap.test.ts` assert p50 < p95 < p99.
 - **Layout fixes:** the five Efficiency tiles are one even row (two columns with a full-width last tile on narrow cards); the Packets table hides Time, Agent, Session, Dir, Model, In, Out and Bytes below `md`, so it no longer scrolls inside its card on a phone.
 
+## Headers and the backend summary (2026-12-04)
+
+- **Shape:** RFC 0045 adds `AgentPacket.headers`, a repeated Attribute `{name, value}`. The sample gives every packet realistic headers per provider (Anthropic Messages, OpenAI Responses and Chat, xAI, local Ollama and llama.cpp), built by `headersOf` in `ui/app/src/agent-tap-sample.ts`.
+- **Masking is in the data, never in the UI:** authorization, x-api-key, cookies and token-like values arrive as `Bearer <masked>`, `<masked>` or `_cfuvid=<masked>; ...`. The UI has no unmask path and no reveal control. `anthropic-beta`, `anthropic-version`, `user-agent` and the session id header are shown as sent. A test asserts no secret-looking value reaches the sample.
+- **Where shown:** the Packet inspector (a "Request headers" section for outbound packets, "Response headers" for inbound, labelled "secrets masked") and the turn's Raw view (request and response cards). Both use the existing `Facts` piece from `parts.tsx` in its `wrap` mode, so long names such as `anthropic-ratelimit-requests-remaining` are not cut; the `keys` mode has a fixed 8rem column that truncated them. No parallel table was added. The Raw view lost its hard-coded "Request headers" entry.
+- **Summary mirror:** the backend computes exact nearest-rank p50/p95/p99 over a 4,096-packet ring, in GetAgentEfficiency rows, ListAgentTraffic and every WatchAgentTraffic summary frame. The sample now has `SUMMARY` (`AgentSummary`, p50/p95/p99 for `latency_ms` and `ttft_ms`). `tapStats(packets, summary?)` reads the summary when present and falls back to the shared `percentile` helper otherwise; the stat strip uses the summary for the unfiltered set and the helper once a filter is on. Tests cover both paths.
+- **Duplicates checked:** the no-op `when` was dropped. The provider mapping was folded into one `providerOf`. `pct` (agent-tap.tsx vs city.tsx) and `dash` (agent-tap.tsx vs lenses.tsx) differ in behaviour, so they were not folded. Still standing: the Go percentile in `cmd/tapproto`, `Seg` in `parts.tsx` and `city.tsx`, the unexported `TraceHead` in `debugger.tsx`, `TABLE`'s hard-coded min width, and `attrRows` in `debug.ts`.
+
 ## What runs on localhost (2026-12-04)
 
 - A real gateway built from this clone: `ahto serve` on `127.0.0.1:8296`, OTLP listener off, a scratch lake of two local repositories and a scratch home folder.
