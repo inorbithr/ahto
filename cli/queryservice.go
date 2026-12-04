@@ -13,6 +13,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/queryservice"
 )
 
@@ -61,6 +62,9 @@ func QueryServiceCommand() *ucli.Command {
 				svc.Close()
 				return err
 			}
+			if queryservice.ClearToken(lis.Addr().String(), token, tlsConf != nil) {
+				log.Warn().Str("addr", lis.Addr().String()).Msg("query-service: the bearer token travels in clear text: the listener is not loopback and TLS is off; set --tls-cert and --tls-key, or put a TLS proxy in front")
+			}
 			scheme := "grpc"
 			if tlsConf != nil {
 				scheme = "grpc+tls"
@@ -91,11 +95,12 @@ func queryServiceToken(file string) (string, error) {
 }
 
 func queryServiceTLS(certFile, keyFile string) (*tls.Config, error) {
-	if certFile == "" && keyFile == "" {
-		return nil, nil
+	t := protocol.TLS{CertFile: certFile, KeyFile: keyFile}
+	if err := t.Validate(); err != nil {
+		return nil, fmt.Errorf("query-service: --tls-cert and --tls-key: %w", err)
 	}
-	if certFile == "" || keyFile == "" {
-		return nil, errors.New("query-service: --tls-cert and --tls-key go together")
+	if !t.On() {
+		return nil, nil
 	}
 	c, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {

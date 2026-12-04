@@ -13,7 +13,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -325,30 +324,27 @@ func (s *Server) refresh(ctx context.Context) error {
 // open returns the state of the lake's current manifest, or nil when it is the one the
 // server holds.
 func (s *Server) open(ctx context.Context) (*state, error) {
-	ls, err := lake.OpenAll(ctx, s.settings)
-	if err != nil {
+	held := ""
+	if cur := s.peek(); cur != nil && cur.engine != nil {
+		held = cur.at
+	}
+	ls, ms, at, err := lake.OpenChanged(ctx, s.settings, held)
+	if err != nil || ls == nil {
 		return nil, err
 	}
 	var seq int64
-	var ids, at []string
-	ms := make([]lake.Manifest, len(ls))
-	for i, l := range ls {
-		ms[i] = l.Current()
-		seq += ms[i].Seq
-		ids = append(ids, ms[i].LakeID)
-		at = append(at, fmt.Sprint(ms[i].LakeID, ":", ms[i].Seq))
+	var ids []string
+	for _, m := range ms {
+		seq += m.Seq
+		ids = append(ids, m.LakeID)
 	}
 	closeLakes := func() {
 		for _, l := range ls {
 			_ = l.Close()
 		}
 	}
-	if cur := s.peek(); cur != nil && cur.engine != nil && cur.at == strings.Join(at, " ") {
-		closeLakes()
-		return nil, nil
-	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -756,9 +752,11 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	return ids, nil
 }
 
-// grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad
-// argument InvalidArgument, anything else Internal.
-func grpcError(err error) error {
+// StatusOf is err as a gRPC status: what is not in the lake is NotFound, a bad
+// argument InvalidArgument, anything else Internal with the error's text. It is the one
+// status every call of the gateway answers with; src/queryservice answers with the same
+// codes (PublicStatusOf).
+func StatusOf(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -800,12 +798,19 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 	}
 	o, err := r.At(ctx, commit, "commit")
 	if err != nil {
-		return "", grpcError(err)
+		return "", StatusOf(err)
 	}
 	return o, nil
 }
 
-// StatusOf is the gRPC status of an error of the query engine or of a lake read, the one
-// every call of this service answers with; another program that serves the engine's SQL
-// (src/queryservice) answers with the same codes.
-func StatusOf(err error) error { return grpcError(err) }
+// PublicStatusOf is StatusOf for a service that answers to clients it does not trust with
+// the engine's text: a status that is Internal, which is every unexpected engine or lake
+// error and can name a lake path, gets a fixed message. The other codes keep their text,
+// which is the engine's own account of a refused query. The caller logs the cause.
+func PublicStatusOf(err error) error {
+	st := StatusOf(err)
+	if status.Code(st) == codes.Internal {
+		return status.Error(codes.Internal, "the query failed inside the service")
+	}
+	return st
+}

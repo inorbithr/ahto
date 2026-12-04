@@ -65,3 +65,21 @@ func TestServeTLS(t *testing.T) {
 		t.Errorf("no token over TLS: %v", err)
 	}
 }
+
+func TestClearToken(t *testing.T) {
+	for _, c := range []struct {
+		addr, tok string
+		tls, want bool
+	}{
+		{"0.0.0.0:1", "t", false, true},
+		{"10.0.0.5:1", "t", false, true},
+		{"0.0.0.0:1", "t", true, false},
+		{"127.0.0.1:1", "t", false, false},
+		{"[::1]:1", "t", false, false},
+		{"0.0.0.0:1", "", false, false},
+	} {
+		if got := ClearToken(c.addr, c.tok, c.tls); got != c.want {
+			t.Errorf("ClearToken(%q, %q, %v) = %v", c.addr, c.tok, c.tls, got)
+		}
+	}
+}

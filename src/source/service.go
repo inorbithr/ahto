@@ -41,7 +41,7 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 	}
 	o, err := r.Resolve(ctx, req.GetRev(), req.GetPath())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	return &sourcev1.ResolveResponse{Repo: r.Row.RepoID, Commit: string(o.Commit), Object: o.OID, Kind: o.Kind, Mode: o.Mode, Path: o.Path, Snapshot: r.Snapshot}, nil
 }
@@ -531,7 +531,7 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	tr.repo, tr.seq = r.Row.RepoID, st.seq
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
-		return zero, grpcError(err)
+		return zero, StatusOf(err)
 	}
 	// Public mode is in the key: its answers hide what the others show.
 	k := method + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
@@ -541,7 +541,7 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	}
 	out, err := fn(st, r)
 	if err != nil {
-		return zero, grpcError(err)
+		return zero, StatusOf(err)
 	}
 	st.cache.add(k, out)
 	return out, nil

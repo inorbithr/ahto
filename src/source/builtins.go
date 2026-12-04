@@ -435,11 +435,11 @@ func (s *Server) lake(b function.Builtin, q lakeQuery) function.Builtin {
 		}
 		c, err := r.At(ctx, call.Commit, "commit")
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		n, err := q(ctx, r, c, call)
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		rr, err := r.Arrow(ctx, n)
 		if err != nil {

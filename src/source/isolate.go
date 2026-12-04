@@ -210,7 +210,7 @@ var viewNames = func() map[string]*regexp.Regexp {
 func (s *Server) runViewRows(ctx context.Context, sql string) (map[string][][]any, error) {
 	src, err := s.admitRuns(ctx)
 	if err != nil {
-		return nil, grpcError(query.Refusal(err))
+		return nil, StatusOf(query.Refusal(err))
 	}
 	var named []string
 	for _, v := range runs.Views {
