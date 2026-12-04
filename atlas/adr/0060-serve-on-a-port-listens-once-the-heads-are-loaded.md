@@ -47,3 +47,11 @@ Repeat calls answered in 1 to 5 ms in every setup.
   index builds; the answers still arrive 6 to 12 s sooner.
 - Running the rest of the warm-up at a lower share of the machine while calls run is left
   open (RFC 0043 follow-up).
+- A repository whose head does not resolve (its default branch points at a commit the lake
+  does not have and it has more than one crawled tip) does not stop the warm-up (added
+  2026-12-04). `Engine.WarmHeads` used to return at the first such repository, so every
+  repository sorted after it, and the Rust rows, were left to the first calls, and the
+  rows inherited from the previous lake version stayed in memory. It now walks every
+  repository, returns their errors together and drops the inherited rows; `warmHeads` logs
+  the error as a warning and goes on to the Rust rows.
+  `TestWarmHeadsFailingRepoDoesNotStopOthers` fails on the old code and passes on the new.

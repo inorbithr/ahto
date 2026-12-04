@@ -99,6 +99,9 @@ defaults and with every `ci/*-values.yaml`. It is also the `helm:check` entry of
 cluster with the image built from the latest release, asks `/healthz` through the Service, runs
 `helm test`, upgrades and uninstalls. It needs docker, so CI runs it
 (`.github/workflows/helm-kind.yml`, when this chart changes), not a developer Mac.
+`AHTO_IMAGE=<image> AHTO_QUERY_SMOKE=1 mise run helm:kind` runs it with an image built from the
+tree and also enables `queryService`, then counts the crawled commits with a Flight SQL client
+through the Service (needs go; the latest release has no `query-service` yet).
 
 ## Add a value
 
