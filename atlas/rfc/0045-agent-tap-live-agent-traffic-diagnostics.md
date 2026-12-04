@@ -329,3 +329,40 @@ The tap sits between an agent and its model, so it is measured, not assumed:
   same stream, and request reading 2.3× `encoding/json`. Six fuzz targets ran with no
   crashers. Found while building: the chat agent's SSE loop and four per-agent usage structs
   repeat what the package reads; both are follow-ups. Next is chunk 2, the gateway.
+
+## One SSE reader (issue 704, 2026-12-04)
+
+Asked: the HTTP chat agent (`src/agent/chat.go`) had its own SSE loop (a `bufio.Scanner` with
+`maxLine`, a `data:` cut, a `[DONE]` check) and its own usage struct. The review of chunk 1
+also found two low notes: `[DONE]` was compared untrimmed, and a body with no `data:` lines
+decodes to an empty turn.
+
+Found: `agenttap.Decoder` only counts; it keeps no text and no tool arguments, which the chat
+agent needs. So the chat loop cannot become a pure reader of the `Turn`. The overlap is the
+framing (lines, comments, joined `data:` lines, `\r\n`, the end of the stream) and the usage.
+
+Decided and built:
+
+- `Decoder.Each` is an optional hook called with each event's data after the `Turn` has read
+  it, except the event that ends the reply (`[DONE]`). `Decoder.Stream(r)` reads a body to its
+  end, or until `Each` returns false or the reply ends, so a server that keeps the connection
+  open after `[DONE]` does not hold the caller. The chat agent now reads its stream through
+  these, and takes `InputTokens`, `OutputTokens` and `CacheReadTokens` from the `Turn`
+  instead of its own `usage` struct. `chat.go` has no SSE code left.
+- One line bound: the chat path used `maxLine` (8 MiB), the decoder uses `MaxEvent` (4 MiB).
+  `MaxEvent` wins; an event over it now fails the chat run ("reading the stream") as the
+  oversize line did before, only at the lower bound. `maxLine` stays for the CLI JSONL in
+  `process.go`.
+- Usage: a stream that sends usage twice was summed by the old loop; the `Turn` keeps the
+  last. Providers send it once, in the last chunk.
+- `[DONE]` is trimmed before the compare (a test pins a trailing space and a tab).
+- `Turn.NotSSE()` is `Events == 0 && Bytes > 0`. The gateway (chunk 2) reads such a body again
+  with `Body`. The chat agent keeps its old behaviour for this case.
+- `claude.go` and `codex.go` read the CLI's JSONL results; their usage fields (Claude's
+  `cache_creation`, Codex's `cached_input_tokens`) do not line up with a `Turn`, so they are
+  left alone.
+
+Proof: `TestChatStreamShapes` (CRLF, comments, `data:` without a space, padded `[DONE]`, an
+open connection after the reply, bad JSON, oversize event) passes on the old loop except the
+oversize case, which is the intended bound change, and passes on the new one. Race tests of
+`src/agent` and `src/agenttap` ran on the build server.
