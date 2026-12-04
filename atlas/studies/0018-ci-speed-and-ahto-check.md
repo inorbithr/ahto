@@ -323,3 +323,15 @@ An explicit `-j` still wins for the job count.
 **Built.** `src/check/load.go` adds `DefaultJobs` and `Repo.ShareMachine`. The priority code is in `priority_darwin.go` and `priority_other.go`. `Repo.environ` appends `GOMAXPROCS` when `Repo.Procs` is set. All three commands use them. Tests are in `src/check/load_test.go`.
 
 **Not proven live.** Nobody has yet measured the load average of a full local `ahto check run` before and after the change on the same tree.
+
+## The docs-only list lives in ci/checks.json, 2026-12-04 (#717)
+
+**Asked.** The plan job of ci.yml listed the checks that run without the CI image (docs:public, merge-markers, ui, secrets) in a shell `case`, a second copy of what ci/checks.json already names.
+
+**Found.** `ahto check plan` already wrote `misses=` to the step outputs; the workflow then looped over them. No other code held the list.
+
+**Decided.** A `no_image` flag on a check in ci/checks.json. `Plan.DocsOnly` is true when every missed check has it, and `ahto check plan` writes `docs_only=` next to `misses=`. The workflow reads that output and the `docs` step is gone. A run with nothing missed is docs-only, as before.
+
+**Built.** `Check.NoImage` and `Plan.DocsOnly` in src/check, the flag on the four checks, a unit test (`TestPlanDocsOnly`), docs/checks.md, and the ci.yml plan job (the `docs` step removed, outputs read from `plan`).
+
+**Not proven live.** The workflow change runs for the first time on the PR's own CI.

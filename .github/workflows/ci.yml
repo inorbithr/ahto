@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      docs_only: ${{ steps.docs.outputs.docs_only }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
     env:
       # mise installs only what the docs path names (install_args) and downloads no other tool.
       MISE_TASK_RUN_AUTO_INSTALL: "false"
@@ -58,30 +58,17 @@ jobs:
           install_args: go node pnpm gitleaks
           cache: false
       # `ahto check plan` (the same tool and ci/checks.json as the image job) writes misses=
-      # to the step outputs. The names below are the checks the docs path can run without the
-      # image: they need node, pnpm, gitleaks or nothing. Any other miss means the image job.
+      # and docs_only= to the step outputs. docs_only is true when every missed check is
+      # marked "no_image" in ci/checks.json: it needs node, pnpm, gitleaks or nothing.
       - id: plan
         if: github.event_name == 'pull_request'
         run: |
           CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto-check ./entrypoint/check
           .cache/bin/ahto-check plan
-      - id: docs
-        if: github.event_name == 'pull_request'
-        env:
-          MISSES: ${{ steps.plan.outputs.misses }}
-        run: |
-          docs_only=true
-          for m in $MISSES; do
-            case " docs:public merge-markers ui secrets " in
-              *" $m "*) ;;
-              *) docs_only=false ;;
-            esac
-          done
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-      - if: steps.docs.outputs.docs_only == 'true'
+      - if: steps.plan.outputs.docs_only == 'true'
         run: .cache/bin/ahto-check run
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.docs.outputs.docs_only == 'true'
+        if: always() && steps.plan.outputs.docs_only == 'true'
         with:
           path: .cache/ahto-check
           key: ahto-check-${{ github.sha }}

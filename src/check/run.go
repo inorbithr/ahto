@@ -106,11 +106,13 @@ type Plan struct {
 	States []State
 	Misses []string
 	Needs  []string
+	// DocsOnly is true when no missed check needs the CI image (Check.NoImage on each).
+	DocsOnly bool
 }
 
 // Plan looks up every check without running any.
 func (r *Repo) Plan(ctx context.Context, f *File, checks []Check) (Plan, error) {
-	var p Plan
+	p := Plan{DocsOnly: true}
 	needs := map[string]bool{}
 	for _, c := range checks {
 		st, err := r.State(ctx, f, c)
@@ -120,6 +122,9 @@ func (r *Repo) Plan(ctx context.Context, f *File, checks []Check) (Plan, error) 
 		p.States = append(p.States, st)
 		if st.Hit == nil && st.Skip == "" {
 			p.Misses = append(p.Misses, c.Name)
+			if !c.NoImage {
+				p.DocsOnly = false
+			}
 			for _, n := range c.Needs {
 				needs[n] = true
 			}
@@ -138,6 +143,7 @@ func (p Plan) GitHubOutput(f *File) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "misses=%s\n", strings.Join(p.Misses, " "))
 	fmt.Fprintf(&b, "needs=%s\n", strings.Join(p.Needs, " "))
+	fmt.Fprintf(&b, "docs_only=%t\n", p.DocsOnly)
 	var all []string
 	for _, c := range f.Checks {
 		for _, n := range c.Needs {
