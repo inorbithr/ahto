@@ -461,6 +461,10 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          # apt-ftparchive is in apt-utils, which the ubuntu-latest image does not ship (v0.1.8).
+          # dpkg-deb, gpg, gzip, tar and find are on the image already.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends apt-utils
           command -v apt-ftparchive >/dev/null || { echo "apt-ftparchive is missing on this runner" >&2; exit 1; }
           . scripts/assets.txt
           for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/$asset_prefix-linux-$a$archive_ext" dist; done
