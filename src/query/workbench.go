@@ -60,13 +60,13 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	// holds twice counts once.
 	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
   count(DISTINCT ` + ckey + `) AS authors,
-  arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
+  arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) FILTER (WHERE ` + PlausibleSQL("c.author_ts") + `) AS last_time
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	if r.e.derived {
 		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
   count(DISTINCT ` + xkey + `) AS authors,
-  arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
+  arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) FILTER (WHERE ` + PlausibleSQL("x.author_ts") + `) AS last_time
 FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	}

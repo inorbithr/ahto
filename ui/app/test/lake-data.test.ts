@@ -1,7 +1,8 @@
 // The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiest, cardMonths, hostOf, hotSpotsOf, latestOf, mergePeople, monthlyLine, monthPoints, nameKey, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
+import { plausibleMs } from "../src/format.ts";
+import { busiest, cardMonths, hostOf, hotSpotsOf, lakeLine, latestOf, mergePeople, monthlyLine, monthPoints, nameKey, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -183,4 +184,22 @@ test("monthPoints dates each month from the first, across a year end", () => {
     { start: Date.UTC(2024, 0, 1), value: 3 },
   ]);
   assert.deepEqual(monthPoints("", [1]), []);
+});
+
+// A commit authored at the epoch (torvalds/linux has one at 1970-01-01T00:00:01Z) is not the day the lake began.
+test("Home's line leaves out a since that is the epoch, a zero or a missing time", () => {
+  const people = (first?: number) => [{ name: "Ursula", email: "u@x.org", commits: 58, first, last: at("2008-12-25T12:39:47Z") }];
+  const months = [{ start: at("2024-01-01T00:00:00Z"), commits: 3, authors: 1 }];
+  const lake = (first?: number, kept = months) =>
+    totalsOf([repo("github.com/a/linux", { months: kept, people: people(first), latest: [{ commit: "a".repeat(40), time: at("2024-01-20T00:00:00Z"), author: "Ann", subject: "s" } as never] })]);
+  for (const first of [1000, 0, undefined, at("1970-01-01T00:00:01Z"), -5, NaN]) {
+    const line = lakeLine(lake(first, []));
+    assert.ok(!line.includes("1970") && !line.includes("since"), `${first}: ${line}`);
+    // With its months known, the lake began in its first month with a commit.
+    assert.match(lakeLine(lake(first)), /since Jan 1, 2024/);
+  }
+  // The earliest plausible time wins over the epoch one, and a real day is still written.
+  const mixed = totalsOf([repo("github.com/a/linux", { months, people: [...people(1000), ...people(at("1996-05-15T22:44:44Z"))] })]);
+  assert.match(lakeLine(mixed), /since May 15, 1996/);
+  assert.equal(plausibleMs(at("1972-07-19T00:05:45Z")), at("1972-07-19T00:05:45Z"));
 });

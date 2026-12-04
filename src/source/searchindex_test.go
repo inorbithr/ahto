@@ -49,6 +49,8 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 	}
 	gittest.Git(t, w, "add", "-A")
 	gittest.Git(t, w, "commit", "-q", "-m", "pkg: Conn pool, öpen the CONN", "--author", "Zoë Ünder <zoe@users.noreply.github.com>")
+	// A clock that was never set: it counts as a change but is no author's last time, in the index as in SQL.
+	gittest.Git(t, w, "commit", "-q", "--allow-empty", "-m", "pkg: unset clock", "--author", "Eve Never <eve@users.noreply.github.com>", "--date", "@1 +0000")
 	f := serveParsed(t, w)
 	st, release, err := f.srv.acquire(t.Context())
 	if err != nil {
@@ -70,7 +72,7 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	words := [][]string{{"conn"}, {"open"}, {"openconn"}, {"conn", "open"}, {"ana"}, {"zoë"}, {"ünder"}, {"net"}, {"go"}, {"c"},
+	words := [][]string{{"conn"}, {"open"}, {"openconn"}, {"conn", "open"}, {"ana"}, {"zoë"}, {"ünder"}, {"eve"}, {"net"}, {"go"}, {"c"},
 		{"close"}, {"conn.conn"}, {"absent"}, {"conn", "absent"}, {string(head)[:6]}, {"a"}, {"in"}, {"pkg/"}}
 	for _, ws := range words {
 		for _, limit := range []int{1, 3, 8, 100} {
