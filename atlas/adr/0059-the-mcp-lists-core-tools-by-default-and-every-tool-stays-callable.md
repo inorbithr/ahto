@@ -109,3 +109,21 @@ Decided: every function `function_call` reaches only reads, so `tool()` lists it
 listed hint changes. `ReadOnly(rpc)` and `ChangesNothing` are unchanged, so a wasm Call still
 needs a write grant; a config override still wins. Any future function kind that can write
 must drop this rule. Test: `TestMCPDirectBuiltins` checks the `tools/list` hints.
+
+## Amendment, 2026-12-04: repo and repository are one argument (issue #853)
+
+Found (local dogfood, ahto v0.1.8): the four direct built-ins took `repository` and refused
+`repo` ("takes no argument"), while every `source_*` and `security_*` tool took `repo` and
+refused `repository` ("unknown field"). The `ahto-mcp` skill said "Every other tool takes
+`repo`", so an agent that followed it failed its first `explain_symbol` call.
+
+Decided: every tool that reads one repository takes both names for the same value. The
+advertised schema keeps one canonical name per tool, so no caller breaks; the other name is an
+alias. One receiving middleware, `aliasRepo` (`src/protocol/mcpviews.go`), reads the tool's
+advertised name from its schema (`repoArg`, also used by `scopeRepo`) and rewrites the alias
+to it before the call is logged, scoped or decoded. Both names with different values is a
+tool error that says so; equal values pass. A tool that advertises both names is left alone.
+This is one place for the generated tools and the direct built-ins, not a check per tool or in
+the transcoder, so REST, gRPC and the other surfaces are unchanged. The skill text now names
+both. Tests: `TestAliasRepo`, `TestMCPDirectBuiltins` (each built-in with `repo`, and the
+differing pair).

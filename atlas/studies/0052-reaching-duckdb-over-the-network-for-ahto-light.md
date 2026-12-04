@@ -403,6 +403,43 @@ Decided and built:
 - The client env names are pinned by a test against `EnvPrefix`; `--token-file` of the
   full build now reads the constant of `light`.
 
+## CI guard, release archives, size and start-up (2026-12-04, #829 and #831)
+
+Asked: a CI guard for the light build (#829), light archives in `scripts/build.sh` (#831), and
+the size and start-up numbers #702 asks for.
+
+Found: #702 is met for `query sql`, `query file`, `serve`, the no-duckdb dependency proof and
+the docs section (`docs/gateway.md`, "ahto-light"). Not met, and not buildable without a
+workflow change: the release job shipping the light archive and the service image (`.github/`),
+and the benchmark against main of the typed `source_*` paths (the light build has none; only
+`source_run_query` exists, so there is nothing to compare yet). #702 stays open for those.
+
+Decided: no new CI job. CI runs `mise run ci`, so the guard is a mise task, `build:light`, in
+`ci`'s `depends` (`check` stays the developer gate). It builds with `CGO_ENABLED=0 go build -tags
+ahto_light ./entrypoint`, fails when `go list -deps` or `go version -m` of the result names a
+duckdb module, and removes its output. `scripts/build.sh` takes `AHTO_LIGHT=1`: the same
+target arguments, archives `ahto-light-<os>-<arch>.tar.gz` (`.zip` and `ahto-light-windows-amd64.exe`
+inside for Windows), no raw binary (that exists for the full build's transition only), and
+`dist/SHA256SUMS-light` so a light run never overwrites the full run's sums. It needs no `CC`:
+`CGO_ENABLED=0` makes every target static and buildable on any host. `scripts/assets.txt` is
+unchanged (get.sh keeps a verbatim copy of it); the light prefix is `asset_prefix` plus `-light`.
+
+Measured (2026-12-04, Apple M-series Mac, darwin/arm64, Go 1.27.4, version stamped, `-s -w`):
+
+| Build | Raw binary | Archive | `ahto version`, median of 30 |
+|---|---|---|---|
+| light darwin/arm64 | 27 MB | 9.4 MB | 8.3 ms |
+| full darwin/arm64 (the installed 2026-12-04 build, cgo, duckdb) | 153 MB | not packed | 52.9 ms |
+
+Other light targets (raw / archive): darwin/amd64 29 / 10 MB, linux/amd64 28 / 10 MB, linux/arm64 26 / 9.0 MB,
+windows/amd64 29 / 10 MB. `file` shows linux/amd64 as statically linked. The light build is about 5.6 times
+smaller and starts about 6 times faster; both are the cost of not linking DuckDB, not a query speed claim: every
+statement of the light build is still a network round trip to the service.
+
+Not built here (needs `.github/` and a workflow audit): the release job calling `AHTO_LIGHT=1
+scripts/build.sh` and uploading the archives and `SHA256SUMS-light`, and the service image. Follow-up
+issue, `Refs #831`.
+
 ## One Arrow route handler and one row converter (2026-12-04, #856)
 
 Asked: the Arrow query route existed twice (`arrowQuery` in `src/source/arrow.go`,
