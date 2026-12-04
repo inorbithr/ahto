@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1247,5 +1248,74 @@ func TestDispatchFollowsReload(t *testing.T) {
 	shares.Set([]p2p.Network{{ID: testNetwork}})
 	if got := try(); got != codes.PermissionDenied {
 		t.Fatalf("after a reload that revokes: %v, want PermissionDenied", got)
+	}
+}
+
+// TestSandboxedRunLocalModel: with agents.claude.base_url on this machine the gate lists
+// no model host (the model is reached through the route only), the patch names the host
+// the route sent to, and the CLI's Claude price is dropped. With an https base_url on
+// another host, that host is listed instead of api.anthropic.com.
+func TestSandboxedRunLocalModel(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer model.Close()
+	mu := model.Listener.Addr().String()
+	host, _, _ := net.SplitHostPort(mu)
+	for _, c := range []struct {
+		name, base string
+		wantListed string
+		wantHost   string
+	}{
+		{"local", model.URL, "", host},
+		{"other https host", "https://models.example/", "models.example", "models.example"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := peerSettings()
+			s.Claude.BaseURL = c.base
+			srv := NewServer(NewRegistry(s, Options{Version: "test"}))
+			a, _ := srv.reg.Get(Claude)
+			ca := a.(*claudeAgent)
+			cred, _ := ca.credential()
+			var box *fakeBox
+			box = &fakeBox{agent: func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+				if c.name == "local" {
+					box.mu.Lock()
+					env := box.execs[len(box.execs)-1].Env
+					route := box.spec.Egress.Route
+					box.mu.Unlock()
+					for _, kv := range env {
+						_, v, _ := strings.Cut(kv, "=")
+						req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/messages", nil)
+						req.Header.Set("x-api-key", v)
+						req.Header.Set("Authorization", "Bearer "+v)
+						rec := httptest.NewRecorder()
+						route.ServeHTTP(rec, req)
+					}
+				}
+				emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"result","subtype":"success","result":"pong","is_error":false,"num_turns":1,"total_cost_usd":0.5,"usage":{"input_tokens":1,"output_tokens":1}}` + "\n")})
+				return 0, nil
+			}}
+			res, err := Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+				prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(box.spec.Egress.Hosts, ","); got != c.wantListed {
+				t.Errorf("gate hosts %q, want %q", got, c.wantListed)
+			}
+			if res.Usage.CostUSD != 0 {
+				t.Errorf("cost %v, want it dropped for a base_url that is not the Anthropic API", res.Usage.CostUSD)
+			}
+			for _, e := range res.Events {
+				if e.Kind != EventPatch {
+					continue
+				}
+				if c.name == "local" && !slices.Contains(e.Patch.Hosts, c.wantHost) {
+					t.Errorf("hosts %v, want %s (the host the route sent to)", e.Patch.Hosts, c.wantHost)
+				}
+			}
+		})
 	}
 }

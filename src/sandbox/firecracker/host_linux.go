@@ -111,6 +111,18 @@ func StartHost(o HostOptions) (h *Host, err error) {
 	if o.UID <= 0 || o.GID < 0 {
 		return nil, fmt.Errorf("firecracker: the sandbox host serves an ordinary user, not uid %d", o.UID)
 	}
+	pre := o.Provider
+	for _, b := range []struct {
+		dst *string
+		src Binary
+	}{{&pre.Jailer, o.Jailer}, {&pre.Firecracker, o.Firecracker}} {
+		if b.src.SHA256 == "" { // a checked copy is trusted by its hash, not its owner
+			*b.dst = b.src.Path
+		}
+	}
+	if err := PreflightError(Preflight(pre)); err != nil {
+		return nil, fmt.Errorf("firecracker: the sandbox host cannot run microVMs here:\n%w", err)
+	}
 	if o.Socket == "" {
 		o.Socket = DefaultHostSocket
 	}

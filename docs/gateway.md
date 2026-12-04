@@ -227,6 +227,15 @@ core list. `protocol.mcp.brief: false` makes every list full unless it says `bri
 list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
 tools of the `source` group.
 
+`/mcp?repo=<repository>` scopes a client to one repository: on `tools/call`, a tool whose
+input has a `repo` or `repository` argument gets the scope when the call leaves that
+argument out or empty. The scope is a repository id or a name as `source_list_repositories`
+gives it (`owner/name`); an argument the call gives wins over it. It names one repository,
+so a comma is refused with 400, as is a value longer than 200 bytes. It combines with
+`tools`, `/mcp?tools=core&repo=golang/go`, and each scope is its own list in the 64 the
+gateway keeps. A repository the lake does not have answers `not_found` on the call, as the
+same argument would.
+
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or
