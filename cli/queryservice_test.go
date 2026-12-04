@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"context"
+	"encoding/csv"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/queryservice"
+)
+
+// startQueryService serves the lake in lakeDir on a free loopback port and returns the address.
+func startQueryService(t *testing.T, lakeDir, token string, rows ...int) string {
+	t.Helper()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = lakeDir
+	opts := queryservice.Options{Lake: s, Token: token}
+	if len(rows) > 0 {
+		opts.Rows = rows[0]
+	}
+	svc, err := queryservice.New(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Serve(ctx, lis) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	})
+	return lis.Addr().String()
+}
+
+// flightRows runs sql through a Flight SQL client and returns the header and rows as
+// strings, the way `ahto query sql -o csv` prints them.
+func flightRows(ctx context.Context, c *flightsql.Client, sql string) ([][]string, error) {
+	info, err := c.Execute(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	rdr, err := c.DoGet(ctx, info.Endpoint[0].Ticket)
+	if err != nil {
+		return nil, err
+	}
+	defer rdr.Release()
+	var out [][]string
+	var head []string
+	for _, f := range rdr.Schema().Fields() {
+		head = append(head, f.Name)
+	}
+	out = append(out, head)
+	for rdr.Next() {
+		rec := rdr.RecordBatch()
+		for i := 0; i < int(rec.NumRows()); i++ {
+			row := make([]string, rec.NumCols())
+			for j, col := range rec.Columns() {
+				row[j] = col.ValueStr(i)
+			}
+			out = append(out, row)
+		}
+	}
+	return out, rdr.Err()
+}
+
+// A Flight SQL client gets the rows `ahto query` prints for a fixed set of statements, a
+// write and a call without the token are refused, and the health check answers.
+func TestQueryServiceFlightSQL(t *testing.T) {
+	ahto, lakeDir, _ := lakeCLI(t)
+	const token = "s3cret"
+	addr := startQueryService(t, lakeDir, token)
+
+	cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	authed := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
+
+	for _, q := range []string{
+		"SELECT count(*) AS n FROM commits",
+		"SELECT commit_oid, parent_count FROM commits ORDER BY commit_oid",
+		"SELECT count(*) AS n, min(parent_count) AS lo FROM commits WHERE parent_count > 0",
+		"SELECT 1 AS one, 'x' AS s",
+	} {
+		want, err := csv.NewReader(strings.NewReader(ahto("query", "sql", "-o", "csv", q))).ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := flightRows(authed, cl, q)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if len(want) < 2 || len(got) != len(want) {
+			t.Fatalf("%s: got %d lines, want %d", q, len(got), len(want))
+		}
+		for i := range want {
+			if strings.Join(got[i], ",") != strings.Join(want[i], ",") {
+				t.Errorf("%s line %d: got %v, want %v", q, i, got[i], want[i])
+			}
+		}
+	}
+
+	for _, bad := range []string{"DROP TABLE commits", "SELECT 1; SELECT 2", "SELECT * FROM nope_table"} {
+		if _, err := cl.Execute(authed, bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if _, err := cl.Execute(t.Context(), "SELECT 1"); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("no token: %v, want Unauthenticated", err)
+	}
+	wrong := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer nope")
+	if _, err := cl.Execute(wrong, "SELECT 1"); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("wrong token: %v, want Unauthenticated", err)
+	}
+	if err := queryservice.Health(t.Context(), addr, false); err != nil {
+		t.Errorf("health: %v", err)
+	}
+}
+
+// A new manifest is picked up while the service runs.
+func TestQueryServicePicksUpManifest(t *testing.T) {
+	ahto, lakeDir, work := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	cl, err := flightsql.NewClient(addr, nil, nil, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	count := func() string {
+		rows, err := flightRows(t.Context(), cl, "SELECT count(*) AS n FROM crawl_runs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows[1][0]
+	}
+	before := count()
+	ahto("crawl", "--all-branches", "--tag", "*", work)
+	deadline := time.Now().Add(15 * time.Second)
+	for count() == before {
+		if time.Now().After(deadline) {
+			t.Fatalf("crawl_runs stayed at %s after a new crawl", before)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// The command refuses a non-loopback address with no token, before it opens anything.
+func TestQueryServiceRefusesOpenListen(t *testing.T) {
+	t.Setenv(EnvPrefix+"QUERY_SERVICE_TOKEN", "")
+	_, err := runCLI(t, "", "--lake", t.TempDir(), "query-service", "--listen", "0.0.0.0:0")
+	if err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("err = %v", err)
+	}
+	_, err = runCLI(t, "", "query-service", "--tls-cert", "x")
+	if err == nil || !strings.Contains(err.Error(), "go together") {
+		t.Fatalf("err = %v", err)
+	}
+}

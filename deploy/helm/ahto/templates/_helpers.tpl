@@ -51,3 +51,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "ahto.claimName" -}}
 {{- default (include "ahto.fullname" .) .Values.persistence.existingClaim }}
 {{- end }}
+
+{{/* The query service's image: its own repository, tag or digest where set, else the gateway's. */}}
+{{- define "ahto.queryServiceImage" -}}
+{{- $i := .Values.queryService.image -}}
+{{- $repo := default .Values.image.repository $i.repository -}}
+{{- if $i.digest -}}
+{{- printf "%s@%s" $repo $i.digest -}}
+{{- else if $i.tag -}}
+{{- printf "%s:%s" $repo $i.tag -}}
+{{- else if $i.repository -}}
+{{- printf "%s:%s" $repo .Chart.AppVersion -}}
+{{- else -}}
+{{- include "ahto.image" . -}}
+{{- end -}}
+{{- end }}
+
+{{/* The query service's pod labels. Its name differs from the gateway's on purpose: the gateway's Service selects by ahto.selectorLabels and must never reach these pods. */}}
+{{- define "ahto.queryServiceSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "ahto.name" . }}-query-service
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

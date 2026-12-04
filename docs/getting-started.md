@@ -185,6 +185,10 @@ musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's 
 linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
 `mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`
 is its health check.
+
+A second image, `deploy/docker/Dockerfile.query-service` (`mise run docker:build-query-service`),
+runs `ahto query-service` on the same lake: SQL over Arrow Flight SQL with a token. See
+[querying](querying.md#the-query-service).
 <!-- private:end -->
 
 ## Connect a coding agent
