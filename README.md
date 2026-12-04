@@ -108,9 +108,16 @@ echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] https://lake.ahto.dev/apt sta
 sudo apt update && sudo apt install ahto
 ```
 
-On Windows, run
-`irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex` in PowerShell. The package manager
-upgrades its own install (`brew upgrade ahto`, `apt upgrade`); `ahto upgrade` is for the
+<!-- private:start -->
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
+```
+<!-- private:end -->
+
+On Windows, download `get.ps1` from the newest release and run it with `.\get.ps1` in
+PowerShell. The package manager upgrades its own install (`brew upgrade ahto`, `apt upgrade`); `ahto upgrade` is for the
 one-line install. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
