@@ -491,6 +491,15 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		srv := debug.NewServer(nil, nil, nil)
 		srv.SetPublic(cfg.Public)
 		srv.AllowRemote(cfg.Protocol.AllowRemote)
+		if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" {
+			if cfg.Public {
+				return nil, nil, errors.New("debug.ingest.listen is off in public mode")
+			}
+			// allow_remote: the debug service stays closed (every read refused), but the
+			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
+			stop, err := remoteIngest(ctx, cfg)
+			return srv, stop, err
+		}
 		return srv, func() {}, nil
 	}
 	var (
@@ -521,6 +530,14 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
 		go st.PruneEvery(ictx, time.Hour)
+		if cfg.Debug.Ingest.On() {
+			// On a loopback gateway the intake runs beside the loopback receiver.
+			ia, err := st.ListenIngest(ictx, cfg.Debug.Ingest)
+			if err != nil {
+				return "", err
+			}
+			log.Info().Str("addr", ia).Msg("debug ingest listening (token required, write only)")
+		}
 		addr, err := otlpListen(ictx, cmd, st)
 		if addr != "" {
 			srv.SetIngest(addr)
@@ -554,6 +571,26 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		return nil, nil, err
 	}
 	return srv, stop, nil
+}
+
+// remoteIngest opens the debug store for a gateway that allows remote callers and serves the
+// token-guarded write-only intake from it, with the hourly prune. The debug service itself
+// stays closed, so nothing can be read back through the gateway. The returned stop closes both.
+func remoteIngest(ctx context.Context, cfg Settings) (func(), error) {
+	st, err := debug.Open(ctx, cfg.Debug)
+	if err != nil {
+		return nil, err
+	}
+	ictx, cancel := context.WithCancel(ctx)
+	go st.PruneEvery(ictx, time.Hour)
+	addr, err := st.ListenIngest(ictx, cfg.Debug.Ingest)
+	if err != nil {
+		cancel()
+		_ = st.Close()
+		return nil, err
+	}
+	log.Info().Str("addr", addr).Msg("debug ingest listening (token required, write only); the debug service stays closed")
+	return func() { cancel(); _ = st.Close() }, nil
 }
 
 // otlpListen starts the OTLP/HTTP receiver --otlp-listen asks for and answers its

@@ -51,9 +51,27 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
-          {{- with .Values.extraEnv }}
+            {{- if .Values.debugIngest.enabled }}
+            - name: otlp-ingest
+              containerPort: {{ .Values.debugIngest.port }}
+              protocol: TCP
+            {{- end }}
+          {{- if or .Values.extraEnv .Values.debugIngest.enabled }}
           env:
+            {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.debugIngest.enabled }}
+            - name: AHTO_DEBUG_INGEST_LISTEN
+              value: {{ printf "0.0.0.0:%d" (int .Values.debugIngest.port) | quote }}
+            - name: AHTO_DEBUG_INGEST_TOKEN_ENV
+              value: AHTO_DEBUG_INGEST_TOKEN
+            - name: AHTO_DEBUG_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "debugIngest.tokenSecret.name is required when debugIngest.enabled" .Values.debugIngest.tokenSecret.name }}
+                  key: {{ .Values.debugIngest.tokenSecret.key }}
+            {{- end }}
           {{- end }}
           {{- with .Values.extraEnvFrom }}
           envFrom:

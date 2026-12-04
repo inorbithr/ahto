@@ -5,6 +5,17 @@ The debugger takes traces, logs and crash reports from your own programs and tie
 It is the first part of a larger plan: what is built is the receiving end and the lookup. Probes
 that reach into a running program are not built.
 
+## Sending telemetry from another host or pod
+
+The loopback receiver takes this machine only. A container, a pod or another host sends to the remote intake, which is off until you set `debug.ingest.listen` and a token:
+
+```sh
+AHTO_DEBUG_INGEST_LISTEN=0.0.0.0:4318 AHTO_DEBUG_INGEST_TOKEN_FILE=/run/secrets/ahto-ingest ahto serve ...
+OTEL_EXPORTER_OTLP_ENDPOINT=https://ahto.internal:4318 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $TOKEN" ./your-program
+```
+
+It takes `POST /v1/traces`, `/v1/logs` and `/v1/sites` only, each with `Authorization: Bearer <token>`; a missing or wrong token is 401. It reads nothing back, opens no other rpc, and works with `protocol.allow_remote`, where the debug service stays closed (reading needs a loopback gateway). The token is plain HTTP on the wire: put TLS in front. The Helm chart exposes it with `debugIngest.enabled`; the Docker image only with the variables above. Not in public mode.
+
 ## What is built
 
 `ahto serve` listens for OpenTelemetry over OTLP/HTTP on `127.0.0.1:4318`, the port exporters
@@ -98,6 +109,8 @@ path or host. The design is
 |---|---|---|
 | `--otlp-listen` (`AHTO_OTLP_LISTEN`) | `127.0.0.1:4318` | where `ahto serve` takes OTLP; `off` turns it off |
 | `debug.path` | `debug/debug.duckdb` in ahto's data folder | the store; one process opens it, `ahto serve` |
+| `debug.ingest.listen` (`AHTO_DEBUG_INGEST_LISTEN`) | off | `host:port` of the [remote intake](#sending-telemetry-from-another-host-or-pod); needs a token below |
+| `debug.ingest.token_file`, `debug.ingest.token_env` | none | exactly one: a file holding the shared token, or the name of an environment variable that holds it. The token never goes in the config |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
 The listener is on loopback only and is never started in public mode or with

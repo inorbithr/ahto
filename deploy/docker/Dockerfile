@@ -62,6 +62,10 @@ RUN apk add --no-cache git ca-certificates \
 # listens on all addresses of the container; the network it is published to decides who
 # reaches it, so publish it on 127.0.0.1 (docs/getting-started.md). protocol.allow_remote
 # is what lets a non-loopback address and a forwarded Host in. It has no sign-in.
+# The debugger is closed with it. To take telemetry from other hosts, set both
+# AHTO_DEBUG_INGEST_LISTEN=0.0.0.0:4318 and one of AHTO_DEBUG_INGEST_TOKEN_FILE or
+# AHTO_DEBUG_INGEST_TOKEN_ENV (the name of a variable that holds the token) at run time
+# and publish 4318. Nothing is set here, so the image is closed unless the operator asks.
 ENV HOME=/data \
 	XDG_DATA_HOME=/data/share \
 	XDG_CONFIG_HOME=/data/config \

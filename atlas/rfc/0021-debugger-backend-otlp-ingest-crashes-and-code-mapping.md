@@ -196,3 +196,39 @@ Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
   time are expired before each probe read or write and on the store's prune path. Tests (`src/debug`, `cli`, `src/protocol`,
   `sdk/go/probe`) and the live proof are in PRD 0005's status log; how the build differs from
   the spike's plan is in Study 0030, "What was built".
+
+## Remote ingest for containers and pods (2026-12-04, issue #764)
+
+**Asked.** A service in another pod, container or host cannot send telemetry: the image and
+the Helm chart set `protocol.allow_remote`, which closes the debug service and starts no
+receiver, and `--otlp-listen` refuses a non-loopback address because the receiver has no
+sign-in.
+
+**Found (2026-12-04).** One ingest path exists: `Store.Handler()` in `src/debug/otlp.go`
+(`/v1/traces`, `/v1/logs`, `/v1/sites`, and a `GET /v1/probes` read), started by
+`otlpListen` in `cli/settings.go` and gated by a loopback Host check in `read`. The policy
+deny of `debug.*` under `public` or `allow_remote` is in `cli/settings.go` `gateway()`.
+Identity (RFC 0014) exists but the OTLP port is outside the gateway's authorizer, so using it
+would mean a second authentication path on that port. No second receiver was found.
+
+**Decided.**
+- The same handler code serves a second, optional listener (`debug.ingest.listen`). It is off
+  by default, never on in public mode, and registers the write routes only: no probe read,
+  nothing else. Every request needs `Authorization: Bearer <token>` (constant-time compare);
+  the loopback Host check is replaced by the token on this listener only.
+- The shared token comes from `debug.ingest.token_file` or from the environment variable
+  named in `debug.ingest.token_env`, exactly one of them; the token is never in config text,
+  settings or logs. A listen address without a token is a config error.
+- Under `allow_remote` the debug service stays closed and `debug.*` stays denied, so no other
+  rpc opens and nothing is readable remotely; the store is opened only to take writes.
+- The image sets nothing; the chart adds the port, a Service and the env from a Secret only
+  when `debugIngest.enabled` is set with a `tokenSecret.name`.
+- Key-based identity for senders (a per-workload key admitted with `AdmitWorkload`) is not
+  built: it needs a signed-request scheme on this port. It is a follow-up. A shared token is
+  one secret for all senders and plain HTTP on the wire, so TLS must sit in front.
+
+**Built.** `src/debug/ingest.go` (settings, token, `IngestHandler`, `ListenIngest`),
+`debug.Settings.Ingest`, wiring in `debugService` for both the loopback and the `allow_remote`
+case, the chart values, schema, Deployment env, `service-ingest.yaml` and
+`ci/debug-ingest-values.yaml`, Dockerfile comment, `docs/debugger.md`. Tests:
+`TestRemoteIngest` and `TestIngestSettings` in `src/debug/ingest_test.go`.
