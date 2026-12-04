@@ -2,8 +2,8 @@
 
 The debugger takes traces, logs and crash reports from your own programs and ties each one to the commit and file it came from.
 
-It is the first part of a larger plan: what is built is the receiving end and the lookup. Probes
-that reach into a running program are not built.
+It takes telemetry, keeps it, maps it to your code, and lets you set short-lived
+[probes](#probes) in a running Go program.
 
 ## Sending telemetry from another host or pod
 
@@ -47,6 +47,8 @@ With `ahto serve` running, send one span by hand and read it back:
 curl -s -X POST http://127.0.0.1:4318/v1/traces -H 'Content-Type: application/json' -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"demo"}}]},"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"GET /hello","kind":2,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000050000000"}]}]}]}'
 curl -s http://127.0.0.1:8080/v1/debug/traces
 ```
+
+With sign-in on, the second call needs a session (401 without one).
 
 ```text
 {}
@@ -119,7 +121,36 @@ other listener: it is off by default, always needs a token of at least 16 bytes,
 only, and does start with `protocol.allow_remote` (the debug service stays closed there). It is
 never started in public mode.
 
-## Not built yet
+## Sending from your program
 
-Probes (breakpoints and snapshots in a running program) are planned. The design is
-[RFC 0021](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md).
+- Metrics are not kept: `POST /v1/metrics` answers 404. Most OpenTelemetry SDKs export
+  metrics by default and then log an error every interval, so set `OTEL_METRICS_EXPORTER=none`.
+- The SDKs batch: the default delay for traces is 5 seconds, which is most of the time
+  between emit and seeing it.
+- A crash is captured when a span event or log record carries `exception.stacktrace` that
+  holds a Go stack, or when you `POST /v1/debug/crashes`. A process that dies cannot send its
+  own panic: something outside it (a supervisor, a sidecar) must send the text.
+
+## Probes
+
+A probe captures what a running Go program holds at one line, without pausing it. Build,
+run and set one:
+
+1. Build with the wrapper: `AHTO_PROBE_PACKAGES=./... go build -toolexec probebuild ./...`.
+   `AHTO_PROBE_PACKAGES` is a comma list of import paths to put probe sites in; leave out
+   packages you do not need.
+2. Call `probe.Start(ctx, probe.Config{Service: ..., Version: ...})` from
+   `github.com/inorbithr/ahto/sdk/go/probe` in `main`. It polls the loopback receiver for
+   probes of this build.
+3. Send the build's site table, so a probe on a line with no site is refused:
+   `probebuild publish -receiver 127.0.0.1:4318 -service shop -version v1.2.0`.
+4. Create a probe with `POST /v1/debug/probes` (service, version, file, line and kind:
+   snapshot, logpoint or record).
+5. A signed-in person approves it in the browser, Debugger, Probes tab. An agent can ask for
+   a probe but never approve one.
+
+A probe waits 30 minutes for approval, then is live for 30 minutes and takes 5 hits (a
+record probe takes 64 steps). A build may have 2 probes pending or live. Values with names
+like password, secret or token are redacted. The design is
+[RFC 0021](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md) and
+[PRD 0005](../atlas/prd/0005-debugger-telemetry-crashes-and-probes-without-execution.md).
