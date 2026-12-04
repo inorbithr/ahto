@@ -186,7 +186,10 @@ func ownFrame(f frame) bool {
 // top is the first frame of the crashing goroutine in the service's own code, else its
 // first frame outside the runtime, else its first frame. A stack taken by a deferred
 // recover (runtime/debug.Stack) starts with the handler; the frames that panicked come
-// after its "panic(" frame, so the search starts there (#763).
+// after its "panic(" frame, so the search starts after the nearest one, the first. When a
+// deferred function panics during a panic the stack reads handler, panic(second), deferred
+// function, panic(first), original frames: the deferred function is the real crasher and
+// follows the first "panic(" (#763).
 func (c crash) top() (frame, bool) {
 	if len(c.Goroutines) == 0 || len(c.Goroutines[0].Frames) == 0 {
 		return frame{}, false

@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -113,14 +113,20 @@ func TestParseCrash(t *testing.T) {
 	}
 }
 
-// crashF panics in a map write; its caller recovers and takes the stack, as an HTTP
-// middleware does.
+// Lines the helpers below panic at, recorded where they run so the test needs no source
+// file (a -trimpath build has none to read).
+var crashLine, nestedLine int
+
+// crashF panics in a map write.
 func crashF() {
 	var m map[string]int
-	m["x"] = 1 // crashLine
+	_, _, l, _ := runtime.Caller(0)
+	crashLine = l + 2
+	m["x"] = 1
 }
 
-func recoveredStack() string {
+// recoveredStack runs f; a deferred recover takes the stack, as an HTTP middleware does.
+func recoveredStack(f func()) string {
 	var stack string
 	func() {
 		defer func() {
@@ -128,29 +134,59 @@ func recoveredStack() string {
 				stack = string(runtimedebug.Stack())
 			}
 		}()
-		crashF()
+		f()
 	}()
 	return stack
 }
 
-// TestRecoveredPanicTopIsPanickingLine: the stack a deferred recover records starts at the
-// handler; the crash opens at the line that panicked, not at the handler (#763).
-func TestRecoveredPanicTopIsPanickingLine(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	b, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
+// nestedCrash: a deferred function panics again while crashF's panic is running.
+func nestedCrash() {
+	defer func() {
+		_, _, l, _ := runtime.Caller(0)
+		nestedLine = l + 2
+		panic("second")
+	}()
+	crashF()
+}
+
+// TestCrashTop: the stack a deferred recover records starts at the handler, so top() starts
+// after the nearest "panic(" frame (#763). That is the first one: when a deferred function
+// panics during a panic, the stack reads handler, panic(second), deferred function,
+// panic(first), original frames, and the deferred function is the real crasher.
+func TestCrashTop(t *testing.T) {
+	const head = "panic: boom\n\ngoroutine 1 [running]:\n"
+	frame := func(fn, file string, line int) string {
+		return fmt.Sprintf("%s(0x1)\n\t%s:%d +0x1d\n", fn, file, line)
 	}
-	want := 0
-	for i, l := range strings.Split(string(b), "\n") {
-		if strings.Contains(l, `m["x"] = 1 // crashLine`) {
-			want = i + 1
-		}
-	}
-	c := parseCrash("panic: assignment to entry in nil map\n\n" + recoveredStack())
-	top, ok := c.top()
-	if !ok || !strings.HasSuffix(top.Function, ".crashF") || top.File != file || int(top.Line) != want {
-		t.Fatalf("top %+v, want crashF at %s:%d", top, file, want)
+	pnc := frame("panic", "/usr/local/go/src/runtime/panic.go", 800)
+	for _, tc := range []struct {
+		name  string
+		stack string
+		fn    string // suffix of the top function
+		file  string // base name of the top file
+		line  int    // 0: any
+	}{
+		{"no panic frame", head + frame("main.run", "/b/app/run.go", 7) + frame("main.main", "/b/app/main.go", 3), "main.run", "run.go", 7},
+		{"panic is the last frame", head + frame("main.handler", "/b/app/h.go", 9) + pnc, "main.handler", "h.go", 9},
+		{"only runtime frames after panic", head + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("runtime.goPanicIndex", "/usr/local/go/src/runtime/panic.go", 115) + frame("runtime.main", "/usr/local/go/src/runtime/proc.go", 283), "runtime.goPanicIndex", "panic.go", 115},
+		{"handler then panicking frame", head + frame("runtime/debug.Stack", "/usr/local/go/src/runtime/debug/stack.go", 26) + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("main.crash", "/b/app/c.go", 21) + frame("main.main", "/b/app/main.go", 3), "main.crash", "c.go", 21},
+		{"nested panic, synthetic", head + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("main.deferred", "/b/app/d.go", 30) + pnc + frame("main.crash", "/b/app/c.go", 21), "main.deferred", "d.go", 30},
+		{"recovered panic", "panic: boom\n\n" + recoveredStack(crashF), ".crashF", "debug_test.go", -1},
+		{"recovered nested panic", "panic: boom\n\n" + recoveredStack(nestedCrash), ".nestedCrash.func1", "debug_test.go", -2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			top, ok := parseCrash(tc.stack).top()
+			line := tc.line
+			switch line {
+			case -1:
+				line = crashLine
+			case -2:
+				line = nestedLine
+			}
+			if !ok || !strings.HasSuffix(top.Function, tc.fn) || filepath.Base(top.File) != tc.file || int(top.Line) != line {
+				t.Fatalf("top %+v, want %s at %s:%d", top, tc.fn, tc.file, line)
+			}
+		})
 	}
 }
 
