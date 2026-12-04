@@ -54,7 +54,7 @@ code (a folder such as `pkg/example/`, `app/spec/` or `src/_pytest/` is shipped 
 is one of those (the `_asm` and `_gen` modules of a Go repository). Those are not listed, not
 counted and not graded; `posture` and the list say how many (`aside`), and `findings --aside`
 (`aside=true` on the API, "In tests and examples" in the web app) lists them. One rule decides:
-`filerole.NonProduct`. Dangerous calls and audit rules in tests are counted, not listed.
+`filerole.NonProduct`, and a key or certificate file (`.pem`, `.key`, `.crt`, `.p12`, `id_rsa`) is set aside too when it is under a `testdata/` or `fixtures/` folder or a test file in the same folder names it; a key that only shipped code reads stays graded. Dangerous calls and audit rules in tests are counted, not listed.
 
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.

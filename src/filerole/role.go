@@ -115,6 +115,37 @@ func NonProduct(p string) string {
 	return ""
 }
 
+// keyExt and keyName name key and certificate files: PEM, DER, PKCS#12 and Java stores by
+// extension, OpenSSH private keys by name. No regexp: the scan asks this of every file.
+var (
+	keyExt  = map[string]bool{".pem": true, ".key": true, ".crt": true, ".cer": true, ".der": true, ".p12": true, ".pfx": true, ".jks": true}
+	keyName = map[string]bool{"id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true}
+)
+
+// KeyFile says whether p is a key or certificate file.
+func KeyFile(p string) bool {
+	base := path.Base(p)
+	if keyName[strings.ToLower(base)] {
+		return true
+	}
+	i := strings.LastIndexByte(base, '.')
+	return i >= 0 && len(base)-i <= 4 && keyExt[strings.ToLower(base[i:])]
+}
+
+// TestFile says whether p is a test file or sits in a test folder (the role Test).
+func TestFile(p string) bool { return enry.IsTest(p) || testPath.MatchString(p) }
+
+// KeyFixture says whether the key or certificate at p is a test fixture by its path alone:
+// it sits under testdata/, fixtures/ or another test path the role knows. A key the path does
+// not give away may still be one a test in the same folder reads: the scan checks that (see
+// query.ScanCode). It returns AsideTests or "".
+func KeyFixture(p string) string {
+	if KeyFile(p) && TestFile(p) {
+		return AsideTests
+	}
+	return ""
+}
+
 // Of is the role of the file at p (a path from the repository root, slash separated)
 // whose go-enry language is language ("" when none) and whose content go-enry called
 // generated. The first rule that holds wins, in the order of Roles.

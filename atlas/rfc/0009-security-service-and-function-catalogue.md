@@ -885,3 +885,25 @@ generated flag is a crawl column (`file_versions.is_generated`) that the scan's 
 not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
 skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
 before matching rather than setting their findings aside.
+
+Follow-up, 2026-12-04: key files that only tests read. After the set-aside change golang/go still
+graded E on one critical `secret:private-key:src/crypto/x509/platform_root_key.pem:1`, a fixture
+that `crypto/x509`'s platform test loads from the same folder; no path rule tells it from a real key.
+
+Decided: a key or certificate file (`.pem`, `.key`, `.crt`, `.cer`, `.der`, `.p12`, `.pfx`, `.jks`,
+`id_rsa`-like names; `filerole.KeyFile`) is a test fixture, set aside as `tests`, when (a) its path
+is a test path the role knows (`filerole.KeyFixture`: `testdata/`, `fixtures/`, `spec/`, a test
+folder; only for key files, so `internal/fixtures/db.go` is still graded) or (b) a test file in the
+same folder (`filerole.TestFile`, the role's own test rule) names it: its base name appears in the
+test's text as a whole name (`my-key.pem` does not name `key.pem`). (b) is `fixtureKeys` in
+`src/query/codescan.go`, a pass between the file listing and the scan: only the test files of a
+folder that holds an unresolved key file are read, so a repository without keys pays a path
+check per file (`BenchmarkKeyFile` 31 ns, a regexp version was 707 ns; `BenchmarkFixtureKeys` 7.6 ms
+for 100,000 files with 100 key files and 2,000 tests, against `BenchmarkOf` 11 us a file). A key in
+production code that tests also read stays graded: only a test's mention counts, a mention in
+`main.go` does not. Both the `private-key` secret and the `pem-file` sensitive-file finding of the
+fixture are set aside. Tests: `TestKeyFixture`, `TestKeyFixtures` (fails on main).
+
+Not done: a test in another folder that reads the key by a relative path (`../keys/a.pem`) is
+not seen unless the key is under a test path; non-key fixtures (a token in a non-test-named file
+that tests read) are not covered.

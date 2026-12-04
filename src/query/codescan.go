@@ -1,6 +1,7 @@
 package query
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"path"
@@ -52,6 +53,81 @@ type CodeCount struct {
 // counted says whether a hit in a file of role is counted rather than listed.
 func counted(h secscan.Hit, role string) bool {
 	return h.Audit || h.Kind == secscan.KindDangerous && (h.InTest || role == filerole.Test)
+}
+
+// fixtureKeys finds the key and certificate files that only tests use: the paths of a key
+// file (filerole.KeyFile) that filerole.KeyFixture gives away, or that a test file in the same
+// folder names. file(i) gives the path, blob, size and binary flag of the i-th file. Only the
+// test files of a folder that holds such a key are read, so a repository without keys, or
+// with keys away from tests, pays nothing. A key that production code reads stays graded:
+// only a test's mention counts.
+func fixtureKeys(n int, file func(int) (string, git.OID, int64, bool), read func(git.OID) ([]byte, error)) map[string]bool {
+	keys := map[string][]string{} // folder -> its key files not already known as fixtures
+	var out map[string]bool
+	for i := 0; i < n; i++ {
+		p, _, _, _ := file(i)
+		if !filerole.KeyFile(p) || filerole.VendorDir(p) {
+			continue
+		}
+		if filerole.KeyFixture(p) != "" {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[p] = true
+			continue
+		}
+		keys[path.Dir(p)] = append(keys[path.Dir(p)], p)
+	}
+	if len(keys) == 0 {
+		return out
+	}
+	for i := 0; i < n; i++ {
+		p, oid, size, binary := file(i)
+		names := keys[path.Dir(p)]
+		if len(names) == 0 || binary || size > MaxCodeFileBytes || !maybeTest(p) || !filerole.TestFile(p) || filerole.KeyFile(p) {
+			continue
+		}
+		data, err := read(oid)
+		if err != nil || len(data) > MaxCodeFileBytes {
+			continue
+		}
+		for _, k := range names {
+			if mentions(data, path.Base(k)) {
+				if out == nil {
+					out = map[string]bool{}
+				}
+				out[k] = true
+			}
+		}
+	}
+	return out
+}
+
+// maybeTest is a cheap filter before filerole.TestFile's regexps: every test file name or
+// folder the role knows has "test" or "spec" in it.
+func maybeTest(p string) bool {
+	p = strings.ToLower(p)
+	return strings.Contains(p, "test") || strings.Contains(p, "spec")
+}
+
+// mentions says whether data holds name as a whole file name: not the tail of a longer one
+// ("my-key.pem" does not name "key.pem").
+func mentions(data []byte, name string) bool {
+	for off := 0; ; {
+		i := bytes.Index(data[off:], []byte(name))
+		if i < 0 {
+			return false
+		}
+		i += off
+		if i == 0 || !isNameByte(data[i-1]) {
+			return true
+		}
+		off = i + 1
+	}
+}
+
+func isNameByte(b byte) bool {
+	return b == '_' || b == '-' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // WantsCode says whether kinds (empty for all) asks for a kind the code scan finds.
@@ -108,6 +184,10 @@ ORDER BY f.path`, args, func(row []any) error {
 		return nil, err
 	}
 
+	fixtures := fixtureKeys(len(files), func(i int) (string, git.OID, int64, bool) {
+		return files[i].path, files[i].oid, files[i].size, files[i].binary
+	}, read)
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cs := &CodeScan{}
@@ -139,6 +219,9 @@ ORDER BY f.path`, args, func(row []any) error {
 		}
 		if h.Kind == secscan.KindSecret || h.Kind == secscan.KindSensitive {
 			x.Aside = filerole.NonProduct(f.path) // a key in a fixture is not a leak of the product
+			if x.Aside == "" && fixtures[f.path] {
+				x.Aside = filerole.AsideTests // a key only a test in its folder reads
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
