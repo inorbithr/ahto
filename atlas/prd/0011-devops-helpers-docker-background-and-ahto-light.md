@@ -59,7 +59,7 @@ Acceptance criteria are in each issue; this table is the summary.
 | 3 | #698 Docker image (another worker builds it) | `docker run` answers `/healthz`; non-root; read-only rootfs; amd64 and arm64 |
 | 4 | #700 `serve --background` (another worker builds it) | detach, pid and log file, already-running, failed-start tests |
 | 5 | #699 Helm chart `deploy/helm/ahto` | `helm lint`, `helm template` and schema check in CI; kind or k3d install smoke |
-| 6 | #701 `ahto query-service` and its image | Go Flight SQL client returns the same rows as `ahto query`; spike numbers on nevio-server |
+| 6 | #701 `ahto query-service` and its image | Go Flight SQL client returns the same rows as `ahto query`; spike numbers on the build server |
 | 7 | #702 ahto-light build | no duckdb-go in `go list -deps`; same answers as full build on a real crawl; benchmark and MCP smoke against main |
 
 Order: 3 and 4 first (others build them now), then 2 and 1, 5 after 3, 6 then 7. Items 6 and 7 touch query and the MCP, so the stability rule applies: speed benchmark against main and an MCP smoke run before merge.
