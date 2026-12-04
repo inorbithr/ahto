@@ -2,7 +2,7 @@
 # Download a release's SHA256SUMS and check the Linux files the release jobs run or install
 # against it, by exact name (scripts/verify-sums.sh --exact), before any of them runs with
 # secrets: the raw amd64 binary (`ahto bundle publish`, `ahto bundle upload-apt`) and the
-# amd64 and arm64 archives (the .deb files are built from them). Used by the bundle and apt
+# amd64 and arm64 archives (the .deb files are built from them). Used by the bundle, apt and image
 # jobs of .github/workflows/release.yml.
 #   scripts/verify-release.sh <tag> <dist dir>
 # Needs gh, with GH_TOKEN set, and GITHUB_REPOSITORY. The sums are saved as

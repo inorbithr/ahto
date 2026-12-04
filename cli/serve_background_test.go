@@ -46,7 +46,7 @@ func TestServeHelper(t *testing.T) {
 // refuses a second start on the same port and on the same lake while naming the PID, and
 // serve --stop ends it and removes its pid file.
 func TestServeBackground(t *testing.T) {
-	if testing.Short() || strings.Contains(strings.ToLower(os.Getenv("OS")), "windows") {
+	if testing.Short() {
 		t.Skip("starts a child process")
 	}
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {

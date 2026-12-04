@@ -75,6 +75,10 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
+	if v.repo != "" {
+		// Added after the call log, so it runs first and the log has the filled repository.
+		s.AddReceivingMiddleware(g.scopeRepo(v.repo))
+	}
 	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
@@ -87,17 +91,26 @@ func (g *Gateway) hiddenCall(v view, name string) mcp.ToolHandler {
 	if name == DescribeTools || v.has(name) {
 		return nil
 	}
+	e, ok := g.entry(name)
+	if !ok {
+		return nil
+	}
+	if v.brief && !v.schema {
+		return e.call
+	}
+	return e.fullCall
+}
+
+// entry is the tool the gateway serves by that name, listed on a view or not.
+func (g *Gateway) entry(name string) (toolEntry, bool) {
 	g.viewsMu.Lock()
 	defer g.viewsMu.Unlock()
 	for _, e := range g.entries {
 		if e.full.Name == name {
-			if v.brief && !v.schema {
-				return e.call
-			}
-			return e.fullCall
+			return e, true
 		}
 	}
-	return nil
+	return toolEntry{}, false
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the

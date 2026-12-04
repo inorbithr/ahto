@@ -76,6 +76,7 @@ top-level key fails `helm lint`.
 | `extraEnv`, `extraEnvFrom` | empty | Extra environment (`AHTO_*` overrides config). |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes` | on, `20Gi`, cluster default, none, `ReadWriteOnce` | The `/data` volume. Off means an emptyDir. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |
+| `p2p.enabled`, `p2p.port`, `p2p.service.type`, `p2p.service.annotations` | `false`, `4100`, `ClusterIP`, empty | The P2P port: TCP and UDP (QUIC) container ports and a second Service `<fullname>-p2p`. See "P2P". |
 | `ingress.enabled`, `.className`, `.hosts`, `.tls`, `.annotations` | off | Optional ingress. |
 | `resources` | 500m / 2Gi request, 8Gi limit | Tune from your crawl size. |
 | `probes.startup`, `.liveness`, `.readiness` | `/healthz`, `/healthz`, `/readyz` | Timing only; paths are in the template. |
@@ -121,3 +122,23 @@ no second pod on the same `/data`.
 - The DuckDB query service of ahto-light (PRD 0011, issue #701), which will be a second
   Deployment in this chart.
 - Probes assume the image's `/healthz` and `/readyz` (`src/protocol/http.go`).
+
+## P2P
+
+Set `p2p.enabled=true` to open the P2P port on the pod and get the `<fullname>-p2p` Service
+(TCP and UDP on `p2p.port`). The gateway Service stays as it was. For peers outside the
+cluster use `p2p.service.type=LoadBalancer` (both protocols on one LoadBalancer needs
+Kubernetes 1.26 or newer and a provider that allows it) or `NodePort`, and give the address
+peers can reach in `config.p2p.announce` (see `ci/p2p-values.yaml` and docs/p2p.md).
+
+To join a network from an invite, run `ahto p2p join` in the pod:
+
+```sh
+kubectl exec -it deploy/ahto -- ahto p2p join --invite <invite> --fingerprint <fp>
+kubectl rollout restart deploy/ahto
+```
+
+It writes `settings.yaml`, the node key and the log into the data volume (`/data`), so the
+volume must be a PVC (`persistence.enabled`). `p2p join` is refused when `config.p2p.networks`
+is set in the chart config, so leave that out and let the joined network come from the saved
+settings. A running gateway only holds the networks it started with, so restart after the join.

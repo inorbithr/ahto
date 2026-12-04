@@ -1780,3 +1780,64 @@ Not done:
   `source_search`; the next change looks at what those answers carry, to cut their
   output and cache cost.
 - One run of 3 seeds; the model service's speed on the day moves every arm.
+
+### A repository scope on the MCP URL (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+In the `hot_files` run above, 54 of the 75 ahto calls named no repository: `explain_symbol`
+with a name alone, `source_search` with text and a limit, `source_list_authors` with a
+path (both ahto arms together). With no repository these read every repository in the
+lake, so the answers are larger and can include the lake's own ahto repository, whose docs
+and fixtures name this bench's answers.
+
+Two steps were tried.
+
+- Steering through the descriptions (run of 12, `lookup-go-07` and `lookup-tokio-07`):
+  the core notes asked for `repo` on every call. The model still left it out, the
+  descriptions grew past their byte budget, and the ahto arms got slower (ahto alone
+  12.99 s, 0.0312 USD a run). Dropped.
+- A scope on the URL, kept: `/mcp?repo=<id or name>` (with `tools=` as before). On
+  `tools/call`, a middleware fills a missing or empty `repo` or `repository` argument with
+  the scope, whichever the tool's input schema has. An argument the model gives wins. The
+  middleware runs before the call log, so the log shows the filled repository. Each scope
+  is its own cached view (`src/protocol/mcpviews.go`). The history bench gives the ahto
+  arms a scoped URL for every question pinned to one repository; questions across
+  repositories keep the unscoped URL.
+
+Same questions, seeds and command as the sections above, on a gateway built from this
+branch. Recorded over 5 min 56 s; model spend 2.84 USD. The `hot_files` run's numbers are
+in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [47] | 10.54 (4.73) [5.96] | 9.46 [5.66] | 2.27 [2.15] | 0.0221 [0.0214] | 353 [325] | 4,109 [4,048] |
+| files, git and ahto | 48 | 47/48 [48] | 9.54 (3.27) [5.65] | 8.96 [5.69] | 2.06 [2.19] | 0.0227 [0.0234] | 314 [320] | 4,264 [4,364] |
+| ahto alone | 48 | 48/48 [48] | 9.76 (3.90) [6.26] | 8.33 [5.84] | 2.08 [2.10] | 0.0143 [0.0163] | 365 [373] | 2,276 [2,770] |
+
+- The model service was much slower on the day: files and git, which this change does not
+  touch, went from 5.96 s to 10.54 s. Compare the gaps. ahto alone is now 0.78 s ahead of
+  files and git in the mean (0.30 s behind before) and 1.13 s ahead in the median (0.18 s
+  behind before). It is ahead on 10 of 16 questions (7 before).
+- ahto alone costs 0.0143 USD a run, 12% less than before and 35% less than files and git.
+  Its uncached input fell 18% (2,770 to 2,276 tokens a run): the scoped answers are
+  smaller.
+- 35 of ahto alone's 52 calls named no repository; the scope filled them.
+- The miss: files, git and ahto on `lookup-tokio-07`, seed 2, counted 15 where the
+  expected answer differs; the other two seeds were right.
+- The slowest ahto runs were `explain_symbol` calls: `lookup-go-01` took 24.3 s and
+  `lookup-tokio-01` 19.8 s, in 2 turns each. The gateway log shows those calls at 12.6 and
+  15.9 s on the server, while four agents ran at once. It is the first-call scan of the
+  calls table by name (study 0042, "explain_symbol's first call"), about 1 s alone and far
+  more when several run together. Without those two questions ahto alone is further ahead.
+
+Decided:
+
+- The MCP URL takes `repo=`; an agent set up for one repository gets one-repository
+  answers without naming it on every call. An explicit argument still wins.
+- Steering the model to name the repository through the descriptions is dropped: it did
+  not change what the model sent, and it cost bytes in every tool list.
+
+Not done:
+
+- The first `explain_symbol` of a name scans the whole calls table (study 0042). An
+  in-memory index of the heads' calls (callee, blob) is the next change.
+- One run of 3 seeds, on a slow day for the model service.

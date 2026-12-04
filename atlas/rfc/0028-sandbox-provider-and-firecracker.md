@@ -643,6 +643,49 @@ row with `-race`, `./src/sandbox/...` and `./src/vsock/` pass, and as root `Test
 Firecracker. `TestHostRefusesAnotherUser` sometimes saw a broken pipe instead of EOF when the
 host closed the connection before the request was written; `unanswered` now counts that too.
 
+## Host requirements, a live-test task and the host's own binary (2026-12-04, issues 729, 733, 734)
+
+### Asked
+
+- 729: the docs did not say what a peer machine needs (KVM, nested virtualization,
+  containers, cgroup v2, the install step), so a reader could not tell up front whether a box
+  can be a peer.
+- 733: the live tests (`TestLive`, `TestLiveHost`, `TestDispatchLive`) had no task. The only
+  hint, `sudo -E go test`, fails where Go comes from mise: `sudo` resets `PATH` to
+  `secure_path`, and `sudo -E env PATH=$PATH` makes root write into the user's Go caches.
+  `TestDispatchLive` is in another package, so a `-run` on the first one skips it.
+- 734: `sudo ahto sandbox host` fails with the default `~/.local/bin` install, and
+  `sudo ~/.local/bin/ahto` runs, as root for its whole life, a file its user can rewrite. The
+  host checked its jailer, firecracker, kernel and rootfs but not itself.
+
+### Found
+
+The issue reports (2026-12-04) were checked against the code: `trustedPath` is applied to the
+four files and not to `os.Executable()`; `scripts/sandbox-image.sh` writes to `dist/sandbox`
+and says "install them as root" without a command. A working recipe from issue 733 (build the
+test binaries as the user, run them under `sudo` from the package folders) passed three
+runs of three on Firecracker 1.18.0.
+
+### Decided and built
+
+- `docs/agents.md`: a "Host requirements" list and the `install` lines (ahto, firecracker,
+  jailer, kernel, rootfs), and the host command runs `/usr/local/bin/ahto`.
+- `scripts/sandbox-live.sh` and the `sandbox:live` mise task: build both test binaries as the
+  user, run only them under `sudo`, from their package folders, with
+  `AHTO_FIRECRACKER_LIVE=1` and the image directory. It stops with one line off Linux or
+  without `/dev/kvm`. The comment on `TestLiveHost` and a "Live Firecracker tests" section of
+  `docs/development.md` point at it.
+- `ahto sandbox host` checks its own executable with the rule it applies to the jailer
+  (`firecracker.TrustedPath`, an export of `trustedPath`) right after the root check, and
+  refuses with the `sudo install` line. No second rule was written.
+
+### Proof
+
+On macOS (no KVM, no root): the CLI package builds and its tests pass; `GOOS=linux go vet`
+of the touched packages and `shellcheck`-style `bash -n` of the script are clean. The Linux
+unit test for the refusal (`TestCheckHostBinary`) runs in CI. Not proven live: the task
+itself and the host's refusal on a Linux host with KVM.
+
 ## A preflight before the first run (2026-12-04, issue 728)
 
 ### Asked
