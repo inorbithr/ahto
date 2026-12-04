@@ -49,8 +49,8 @@ type receiver struct {
 	files []string
 }
 
-func newReceiver(t *testing.T, line int) *receiver {
-	r := &receiver{}
+func newReceiver(t *testing.T, line int, files ...string) *receiver {
+	r := &receiver{files: files}
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		switch q.URL.Path {
 		case "/v1/probes":
@@ -311,8 +311,7 @@ func TestBuildWithReplace(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	r := newReceiver(t, workLine(t))
-	r.files = []string{"work.go", "dwork.go"}
+	r := newReceiver(t, workLine(t), "work.go", "dwork.go")
 	// Work(4) = 6 and dep.Work(3) = 3.
 	if got := runApp(t, filepath.Join(dir, "bin"), r); got != "9" {
 		t.Fatalf("result %q", got)

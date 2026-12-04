@@ -89,7 +89,7 @@ func parentDir(pid int) string {
 func psComm(pid int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-o", "comm=", "-p", fmt.Sprint(pid)).Output()
+	out, err := exec.CommandContext(ctx, "ps", "-o", "comm=", "-p", fmt.Sprint(pid)).Output() //nolint:gosec // G204: fixed program, the argument is our parent pid
 	if err != nil {
 		return ""
 	}
@@ -99,7 +99,7 @@ func psComm(pid int) string {
 func lsofDir(pid int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fn", "-p", fmt.Sprint(pid)).Output()
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fn", "-p", fmt.Sprint(pid)).Output() //nolint:gosec // G204: fixed program, the argument is our parent pid
 	if err != nil {
 		return ""
 	}
