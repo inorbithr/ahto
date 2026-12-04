@@ -300,3 +300,11 @@ intake counters (#785) for each credential kind. Still to decide by the owner: t
 workload needs (a new `debug.write` role versus admit alone), and how the intake listener
 reaches the membership snapshot (it is a separate listener from the gateway). Nothing was
 built for #779.
+
+**Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
+539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
+the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and
+failed counts and the 401 alert are in PR #804 (issue #785), which merges in the same batch.
+The "second call needs a session (401)" sentence is not in docs/debugger.md any more, so no
+test is owed for it. No second token read or duplicate wiring is left: `startStore` is the
+one prune-and-intake path, and the ingest tests call the package's `post` helper.
