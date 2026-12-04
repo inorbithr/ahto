@@ -208,11 +208,49 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
 
-On the peer (Linux), start the sandbox host once with sudo. It is the only process that runs
-as root, because the jailer needs root, and it serves only the user named by `--user`:
+### Host requirements
+
+Check these on the peer before you build anything. `ahto doctor` checks the first three
+(KVM, the CPU flag, cgroup v2) and `ahto sandbox host` refuses to start without them.
+
+- Linux on x86_64 with hardware virtualization: `grep -cwE 'vmx|svm' /proc/cpuinfo` is not
+  zero and `/dev/kvm` exists (`kvm_intel` or `kvm_amd` is loaded). On Ubuntu, `kvm-ok` from
+  `cpu-checker` says so.
+- In a virtual machine, nested virtualization must be on at the hypervisor, and many cloud
+  instance types do not offer it. Bare metal always works. The quick test is that `/dev/kvm`
+  exists inside the VM.
+- In a container or Kubernetes pod, `/dev/kvm` must be passed in (a device plugin, or a
+  privileged pod), and the sandbox host still needs root. Without the device the provider
+  cannot boot a microVM.
+- cgroup v2 (the jailer runs with `--cgroup-version 2`) and `mkfs.ext4`.
+- Firecracker and jailer 1.17.0 or newer, from one release. `sandbox:image` downloads 1.18.0
+  and pins it by SHA-256.
+- The guest has no network device, only vsock. No tap device, bridge or `/dev/net/tun` is
+  needed, so skip the tap networking steps of generic Firecracker guides.
+- To build the image (`mise run sandbox:image`): Linux, no root, and `curl`, `sha256sum`,
+  `unsquashfs`, `fakeroot`, `dpkg-deb`, `xz`, `tar`, `mkfs.ext4`, plus Go for the guest agent
+  (or `AHTO_GUEST`). Run it as `AHTO_SANDBOX_NPM=scripts/sandbox-npm mise run sandbox:image`
+  to put Claude Code in the rootfs, which a dispatched `claude` run needs.
+
+The script writes to `dist/sandbox`, but the host wants root-owned files (or the `--*-sha256`
+flags), and a root-owned `ahto` on root's `PATH`: `sudo` resets `PATH`, so an `ahto` in
+`~/.local/bin` (the default install) is not found, and `ahto sandbox host` refuses to run
+from a file its user can change. Install all of it once:
 
 ```sh
-sudo ahto sandbox host --user "$USER" \
+sudo install -m 0755 -o root -g root "$(command -v ahto)" /usr/local/bin/ahto
+sudo install -m 0755 -o root -g root dist/sandbox/{firecracker,jailer} /usr/local/bin/
+sudo install -D -m 0644 -o root -g root dist/sandbox/{vmlinux,rootfs.ext4} -t /var/lib/ahto/
+```
+
+### Start the host
+
+On the peer (Linux), start the sandbox host once with sudo, from that root-owned `ahto`. It
+is the only process that runs as root, because the jailer needs root, and it serves only the
+user named by `--user`:
+
+```sh
+sudo /usr/local/bin/ahto sandbox host --user "$USER" \
   --jailer /usr/local/bin/jailer --jailer-sha256 <sha256> \
   --firecracker /usr/local/bin/firecracker --firecracker-sha256 <sha256> \
   --kernel /var/lib/ahto/vmlinux --rootfs /var/lib/ahto/rootfs.ext4

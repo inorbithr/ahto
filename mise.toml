@@ -279,6 +279,10 @@ run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3
 description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
 run = "scripts/sandbox-image.sh"
 
+[tasks."sandbox:live"]
+description = "Run the live Firecracker tests (TestLive, TestLiveHost, TestDispatchLive) as root on a Linux host with KVM, after sandbox:image; the test binaries are built as you, so sudo needs no Go"
+run = "scripts/sandbox-live.sh"
+
 # ---- formal specs (RFC 0036) ----
 
 # Opt-in: no gate runs it. It needs Java 11 or newer and caches one pinned tla2tools.jar.
