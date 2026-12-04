@@ -74,6 +74,9 @@ func TestSecurityRoutes(t *testing.T) {
 	if !strings.Contains(p0.GetGradeReason(), "no known vulnerable version") {
 		t.Fatalf("the old grade reason was dropped: %q", p0.GetGradeReason())
 	}
+	if n := lakeSrc.Security().FeedNotice(t.Context()); !strings.Contains(n, "no advisory feed has ever synced") || !strings.Contains(n, "ahto security sync") {
+		t.Fatalf("startup notice before a sync = %q", n)
+	}
 	var empty securityv1.SearchAdvisoriesResponse
 	f.rest(t, "/v1/security/advisories", nil, &empty)
 	if empty.GetTotal() != 0 || len(empty.GetSeverities()) != 6 {
@@ -209,7 +212,13 @@ func TestSecurityRoutes(t *testing.T) {
 	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
 		t.Fatalf("synced, no match = %v", pc)
 	}
+	if n := lakeSrc.Security().FeedNotice(t.Context()); n != "" {
+		t.Fatalf("startup notice after a sync = %q", n)
+	}
 	lakeSrc.settings.Security.FeedMaxAge = time.Nanosecond
+	if n := lakeSrc.Security().FeedNotice(t.Context()); !strings.Contains(n, "feed_max_age") || !strings.Contains(n, "ahto security sync") {
+		t.Fatalf("startup notice for a stale sync = %q", n)
+	}
 	if pc := posture(clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
 		pc.GetFeedsSynced() == nil || !strings.Contains(pc.GetGradeReason(), "feed_max_age") ||
 		!strings.Contains(pc.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept

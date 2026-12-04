@@ -406,3 +406,31 @@ func TestAwaitWarm(t *testing.T) {
 		t.Fatal("stopped while waiting: should not listen")
 	}
 }
+
+// TestServeLogsFeedNotice: `ahto serve` on a lake that never synced a feed logs one line
+// that names `ahto security sync`, and does not sync by itself.
+func TestServeLogsFeedNotice(t *testing.T) {
+	var buf bytes.Buffer
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	o := Options{EnvPrefix: EnvPrefix}
+	cmd := &ucli.Command{
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
+		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			_, start, closeAll, err := gateway(ctx, cmd, nil, nil)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
+			log.Logger = zerolog.New(&buf) // after the gateway set its own logger up
+			start()
+			return nil
+		},
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--lake", t.TempDir(), "--listen", "127.0.0.1:0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); strings.Count(got, "ahto security sync") != 1 || !strings.Contains(got, "no advisory feed has ever synced") {
+		t.Fatalf("startup log = %q", got)
+	}
+}

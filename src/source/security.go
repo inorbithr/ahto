@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -39,6 +40,32 @@ func (x *Security) Local() (protocol.Local, error) {
 		return protocol.Local{}, err
 	}
 	return protocol.Local{Name: SecurityName, Desc: &securityv1.SecurityService_ServiceDesc, Impl: x, Files: files}, nil
+}
+
+// FeedNotice is one line for the startup log when no advisory feed has ever synced or the
+// latest sync is stale, naming the fix; empty when the feeds are current or cannot be read.
+// It reuses feedState, the same state GetPosture answers, and never syncs.
+func (x *Security) FeedNotice(ctx context.Context) string {
+	var fi feedInfo
+	if cur := x.s.peek(); cur == nil || cur.engine == nil {
+		fi.state = securityv1.FeedState_FEED_STATE_NEVER_SYNCED // no lake yet (a lake that fails to open is logged by Start), so no feed either
+	} else {
+		st, release, err := x.s.acquire(ctx)
+		if err != nil {
+			return ""
+		}
+		defer release()
+		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+			return ""
+		}
+	}
+	switch fi.state {
+	case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
+		return "security: no advisory feed has ever synced, so a repository with no finding is graded unknown, not A; run `ahto security sync`"
+	case securityv1.FeedState_FEED_STATE_STALE:
+		return "security: advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so postures with no finding are unknown; run `ahto security sync`"
+	}
+	return ""
 }
 
 func (x *Security) GetSources(ctx context.Context, _ *securityv1.GetSourcesRequest) (*securityv1.GetSourcesResponse, error) {

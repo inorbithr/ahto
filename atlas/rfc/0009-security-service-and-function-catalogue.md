@@ -950,3 +950,23 @@ Built: `lake.Security`, `FEED_STATE_STALE` in the proto (regenerated), `analyseF
 `TestSecurityRoutes` cases for synced with no match (grade A, using the commit before go.mod),
 stale with no match (unknown), stale with a finding (F) and the check off.
 Not done: the UI wording for `stale` (issue 777, another area).
+
+## Update 2026-12-04: a startup line and the docs name the first sync (issue 777, non-UI part)
+
+Asked: issue 777, follow-up of 756: show a feeds banner, let `serve` run a first sync, add a
+quick start line. This change is the part outside `ui/`; the banner stays with the UI session.
+Found: `docs/security.md` already said a new install has no feeds (776), but the README quick
+start, the Docker section and the `serve` section of docs/getting-started.md did not name
+`ahto security sync`. `serve` logged nothing about feeds.
+Decided: `serve` logs one warning at startup, naming `ahto security sync`, when `feedState`
+(the one from 756, not a second computation) says never synced or stale, through
+`Security.FeedNotice`. A lake that does not exist yet counts as never synced; a lake that
+fails to open is logged by `Start` and gives no feed line. `serve --stdio` stays silent (its
+stderr belongs to the agent client). `serve` does not sync by itself: that is a network call at
+startup and a product decision, left as an open question (sync in the background, opt in by a
+setting, or only the banner).
+Built: `FeedNotice` in src/source/security.go, `logFeedNotice` in the `serve` start path
+(cli/settings.go), tests `TestServeLogsFeedNotice` and notice checks in `TestSecurityRoutes`
+(before sync, synced, stale), and one sync line each in the README quick start, the Docker
+section and the serve section of docs/getting-started.md, and docs/security.md.
+Not done: the banner (UI, issue 777 stays open); an automatic first sync.
