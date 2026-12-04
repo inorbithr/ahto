@@ -3,7 +3,7 @@
 // Written for ahto on 2026-12-03 (issue 281).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addrsOf, clearWaiting, createProblem, gatewayLacksNetworks, markWaiting, needsGrant, peersText, stateOf, waitingForGrant, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
+import { networksOff, addrsOf, clearWaiting, createProblem, gatewayLacksNetworks, markWaiting, needsGrant, peersText, stateOf, waitingForGrant, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
 
 test("a network admitted by log is an organization's, the rest are personal", () => {
   assert.equal(kindOf({ admission: "members" }), "organization");
@@ -87,4 +87,13 @@ test("a card's state and peers read in a few words", () => {
   assert.equal(peersText({ admission: "list", connected: 2, members: 0 }), "2 connected");
   assert.equal(peersText({ admission: "members", connected: 1, members: 1 }), "1 connected of 1 member");
   assert.equal(peersText({ admission: "members", connected: 0, members: 3 }), "0 connected of 3 members");
+});
+
+test("networks are off when GetInfo denies the service, and the reason says which kind of gateway", () => {
+  const rpc = "ahto.p2p.v1.P2PService.ListNetworks";
+  assert.equal(networksOff({ public: false, allow_remote: false, denied_rpcs: [] }), null);
+  assert.equal(networksOff({ public: true, allow_remote: false, denied_rpcs: [] }), null, "public alone is not the signal: the denied list is");
+  assert.equal(networksOff({ public: true, allow_remote: false, denied_rpcs: [rpc] }), "public");
+  assert.equal(networksOff({ public: false, allow_remote: true, denied_rpcs: [rpc] }), "remote");
+  assert.equal(networksOff({ public: false, allow_remote: false, denied_rpcs: [rpc] }), "refused");
 });
