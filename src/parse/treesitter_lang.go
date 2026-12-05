@@ -234,6 +234,9 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		}
 		t.call(n, callee, qual, argCount(n.f("arguments")), c)
 		return c, true
+	case "macro_definition":
+		t.rustMacroTests(n, c)
+		return c, false
 	case "macro_invocation":
 		m := n.f("macro")
 		if m != nil && m.kind == "scoped_identifier" {
@@ -1314,6 +1317,59 @@ func (t *tsx) rustTestAttr(n *tsn) bool {
 		}
 	}
 	return false
+}
+
+// rustMacroTests reads the macro_rules definition n for tests it writes: a rule whose body
+// has #[test] (or #[tokio::test], #[rstest], #[test_case]) before a fn is a test macro (byteorder
+// writes its quickcheck tests so). Each such fn gets an import row of kind test_macro, named as
+// written ($name for a metavariable), and the body is read like any macro's tokens so its
+// calls are call rows. A macro with no test attribute is left alone, as before. relevant_tests
+// then counts every call in that file as a test call (issue 919).
+func (t *tsx) rustMacroTests(n *tsn, c tctx) {
+	for _, r := range n.kids {
+		if r.kind != "macro_rule" {
+			continue
+		}
+		for _, tt := range r.kids {
+			if tt.kind == "token_tree" && t.macroTestFns(tt) {
+				t.rustTokens(tt, c)
+			}
+		}
+	}
+}
+
+// macroTestFns adds a test_macro row for each fn after a test attribute in the token tree tt
+// (and the token trees inside it), and says whether it found one.
+func (t *tsx) macroTestFns(tt *tsn) bool {
+	found := false
+	ks := tt.kids
+	for i, k := range ks {
+		switch {
+		case k.kind == "token_tree":
+			if t.macroTestFns(k) {
+				found = true
+			}
+		case k.kind == "#" && i+1 < len(ks) && ks[i+1].kind == "token_tree" && rustTestAttrRe.MatchString("#"+t.text(ks[i+1])):
+			j := i + 2
+			for j < len(ks) && ks[j].kind == "#" && j+1 < len(ks) && ks[j+1].kind == "token_tree" { // more attributes
+				j += 2
+			}
+			if j >= len(ks) || ks[j].kind != "fn" {
+				continue
+			}
+			name := ""
+			for e := j + 1; e < len(ks) && e <= j+2 && ks[e].kind != "token_tree"; e++ {
+				name += t.text(ks[e])
+				if rustWord(ks[e]) {
+					break
+				}
+			}
+			t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+				StartByte: k.start, EndByte: ks[j].end, StartLine: t.x.line(k.start), Kind: t.x.strp("test_macro")})
+			found = true
+		}
+	}
+	return found
 }
 
 var rustPathAttrRe = regexp.MustCompile(`^#\[\s*path\s*=\s*"([^"]*)"\s*\]$`)

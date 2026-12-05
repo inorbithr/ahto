@@ -746,3 +746,32 @@ func TestTestTitlesAndRustTestMarks(t *testing.T) {
 		t.Errorf("test_fn rows = %v, want adds, later and cased", marks)
 	}
 }
+
+// TestRustMacroTests (issue 919): a #[test] function written inside a macro_rules body is
+// marked by a test_macro import row, its calls are call rows, and a macro without a test
+// attribute is left alone.
+func TestRustMacroTests(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n    };\n}\nmacro_rules! plain {\n    ($x:expr) => { fn helper() { add($x); } };\n}\n"
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	var marks []string
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "test_macro" {
+			marks = append(marks, i.Name)
+		}
+	}
+	if len(marks) != 1 || marks[0] != "$name" {
+		t.Errorf("test_macro rows = %v, want [$name]", marks)
+	}
+	calls := 0
+	for _, c := range r.Calls {
+		if c.Callee == "add" {
+			calls++
+		}
+	}
+	if calls != 1 {
+		t.Errorf("add calls = %d, want 1 (the test macro's; the plain macro is left alone)", calls)
+	}
+}
