@@ -1488,6 +1488,15 @@ of one per unit (the advisories and speed services had the same gap).
 - **Not there.** `/srv/ahto-site/release/` does not exist on the server, so the site has no
   `release/latest.json` to show the newest release from. `deploy/release.sh` in ahto-site
   writes it; it has not run there since the folder was lost or was never run.
+- **Release folder restored (09:31 UTC).** The timer was installed and active, but every run
+  of `ahto-release.service` failed at step NAMESPACE (status 226): the unit names
+  `/srv/ahto-site/release` in `ReadWritePaths`, and systemd cannot set up the sandbox for a
+  path that does not exist, so the script never started and could not recreate it. Made the
+  folder (`install -d -o ahto -g ahto -m 755`, the unit's `User` and `Group`) and started the
+  service once: `release/latest.json` holds `v0.1.8` (commit 84ab5320), and the front page shows
+  it, 200. So `release/` was lost the same way as the deploy rule above says, and a site deploy
+  that deletes it breaks the timer for good, not for one run. The deploy skill now says to
+  recreate it.
 - **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
   documentation address or placeholder path.
 
