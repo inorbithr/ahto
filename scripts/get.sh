@@ -42,6 +42,9 @@ archive_entry=ahto
 windows_archive_ext=.zip
 windows_archive_entry=ahto.exe
 windows_msi_ext=.msi
+light_prefix=ahto-light
+sums_name=SHA256SUMS
+light_sums_name=SHA256SUMS-light
 # --- end of assets.txt ---
 
 main() {

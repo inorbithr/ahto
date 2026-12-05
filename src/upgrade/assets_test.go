@@ -68,6 +68,14 @@ func TestAssetLayoutMatchesAssetsFile(t *testing.T) {
 	} else if !strings.Contains(string(ps), "'"+wname+kv["windows_archive_ext"]+"'") || !strings.Contains(string(ps), wname+`\`+kv["windows_archive_entry"]) {
 		t.Errorf("scripts/get.ps1 does not name the Windows asset layout of assets.txt")
 	}
+	// The light archives and the two sums files: the light prefix is the full one plus -light,
+	// and every name build.sh, verify-release.sh and release-sums.sh use comes from these lines (#883).
+	if kv["light_prefix"] != kv["asset_prefix"]+"-light" {
+		t.Errorf("light_prefix = %q, want %q", kv["light_prefix"], kv["asset_prefix"]+"-light")
+	}
+	if kv["sums_name"] == "" || kv["light_sums_name"] == "" || kv["sums_name"] == kv["light_sums_name"] {
+		t.Errorf("sums_name and light_sums_name must be set and differ: %v", kv)
+	}
 	if ArchiveExt != kv["archive_ext"] || ArchiveEntry != kv["archive_entry"] || assetPrefix != kv["asset_prefix"] {
 		t.Errorf("constants differ from assets.txt: %v", kv)
 	}
