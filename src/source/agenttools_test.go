@@ -1409,6 +1409,61 @@ func TestRelevantTestsTypesAndMacros(t *testing.T) {
 	}
 }
 
+// TestRelevantTestsMacroPerMacroAndNoPackage (issues 927, 928): a macro that writes its tests
+// in a $(...),* repetition gives each invocation's names, a macro of the same file that no
+// invocation names keeps the whole-file fallback of its own (a named macro beside it does not
+// take it away), and a Kotlin file with no package line links to the tests of its folder.
+func TestRelevantTestsMacroPerMacroAndNoPackage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/m.rs", "pub fn add(a: i32) -> i32 { a }\npub fn sub(a: i32) -> i32 { a }\n"+
+		"macro_rules! rep {\n    ($($name:ident: $x:expr),*) => {\n        $( #[test] fn $name() { assert_eq!(add($x), $x); } )*\n    };\n}\n"+
+		"macro_rules! lonely {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\n"+
+		"rep!(a: 1, b: 2);\n", "a repetition macro called here, another used elsewhere")
+	gittest.Commit(t, w, "app/src/main/kotlin/Plain.kt", "class Plain {\n    fun go() = 1\n}\n", "kotlin class, no package")
+	gittest.Commit(t, w, "app/src/test/kotlin/PlainTest.kt", "class PlainTest {\n    fun t() { Plain().go() }\n}\n", "its test, no package, the mirrored folder")
+	gittest.Commit(t, w, "elsewhere/OtherPlainTest.kt", "class OtherPlainTest {\n    fun t() { Plain() }\n}\n", "same class name, another folder")
+	gittest.Commit(t, w, "app/src/test/kotlin/PackagedPlainTest.kt", "package acme\n\nclass PackagedPlainTest {\n    fun t() { Plain() }\n}\n", "a package line: another scope")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(args map[string]string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := run(map[string]string{"name": "add"})
+	for _, name := range []string{"a", "b"} {
+		if !has(rows, map[string]string{"path": "src/m.rs", "test": name, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the repetition test %s: %v", name, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/m.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the named macro: %v", rows)
+		}
+	}
+	rows = run(map[string]string{"name": "sub"})
+	if !has(rows, map[string]string{"path": "src/m.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of sub lacks the whole-file cargo test for the macro no invocation names: %v", rows)
+	}
+	rows = run(map[string]string{"path": "app/src/main/kotlin/Plain.kt"})
+	if !has(rows, map[string]string{"path": "app/src/test/kotlin/PlainTest.kt"}) {
+		t.Errorf("relevant_tests of the package-less Plain.kt lacks the test of its folder: %v", rows)
+	}
+	for _, r := range rows {
+		if r["path"] == "elsewhere/OtherPlainTest.kt" || r["path"] == "app/src/test/kotlin/PackagedPlainTest.kt" {
+			t.Errorf("relevant_tests of Plain.kt lists %s: %v", r["path"], rows)
+		}
+	}
+}
+
 // TestTestCommandContract (issue 921): the command each runner's relevant_tests row gets is a
 // command testcmd.Runner names back as the same runner, so check.testGroups reads what
 // relevant_tests writes. It runs the commands the fixtures above produce.

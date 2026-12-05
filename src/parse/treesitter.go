@@ -252,6 +252,8 @@ type tsx struct {
 	hiddenPub []hiddenItem
 	// testMacros are the macro_rules macros of the file that write tests, by name (issue 924).
 	testMacros map[string]*testMacro
+	// macroTpl are the name templates of the test fns the rule being read writes, in order.
+	macroTpl []nameTpl
 }
 
 func treeSitter(lang string, src []byte, o Options) *Result {

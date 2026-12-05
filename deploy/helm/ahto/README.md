@@ -85,6 +85,10 @@ top-level key fails `helm lint`.
 | `extraVolumes`, `extraVolumeMounts` | empty | A CA bundle, a credential file. |
 | `serviceAccount.*`, `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity`, `priorityClassName`, `imagePullSecrets`, `nameOverride`, `fullnameOverride` | empty | The usual. |
 
+The first start of a new volume syncs the advisory feeds in the background; until one has synced a
+posture answer says unknown, not grade A. Run it once by hand with `kubectl exec <pod> -- ahto security sync`,
+or keep it off with `AHTO_LAKE_SECURITY_FIRST_SYNC=false` (an air-gapped cluster).
+
 Writable paths with a read-only root: `/data` (the volume) and `/tmp` (an emptyDir).
 
 ## Check it (no cluster needed)

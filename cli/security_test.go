@@ -138,3 +138,23 @@ func TestSecurityCommand(t *testing.T) {
 		t.Fatal("an unknown feed synced")
 	}
 }
+
+// TestSecurityPostureNeverSynced: with no advisory feed in the lake the posture is unknown and
+// names `ahto security sync`, not grade A (#777, #756).
+func TestSecurityPostureNeverSynced(t *testing.T) {
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n", "deps")
+	ahto("crawl", work)
+	var posture struct {
+		Grade  string
+		Reason string `json:"grade_reason"`
+	}
+	out := ahto("security", "posture", "-o", "json")
+	if err := json.Unmarshal([]byte(out), &posture); err != nil || posture.Grade != "unknown" || !strings.Contains(posture.Reason, "ahto security sync") {
+		t.Fatalf("posture json (%v): %s", err, out)
+	}
+	if out := ahto("security", "posture"); strings.Contains(out, "grade      A") || !strings.Contains(out, "ahto security sync") {
+		t.Fatalf("posture: %s", out)
+	}
+}
