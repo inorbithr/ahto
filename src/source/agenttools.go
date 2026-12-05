@@ -349,7 +349,7 @@ func relImportOf(x, col string) string {
 	ip := `regexp_replace(` + x + `.import_path, '#.*$', '')`
 	dir := `(CASE WHEN ` + dirOf(col) + ` = '' THEN []::VARCHAR[] ELSE string_split(` + dirOf(col) + `, '/') END)`
 	ups := `((length(` + ip + `) - length(replace(` + ip + `, '../', ''))) // 3)`
-	rest := `regexp_replace(regexp_replace(` + ip + `, '^(\./|\.\./)+', ''), '\.(m|c)?[jt]sx?$', '')`
+	rest := `regexp_replace(regexp_replace(` + ip + `, '^(\./|\.\./)+', ''), '` + filerole.JSExtRegexp + `$', '')`
 	target := `array_to_string(list_concat(list_slice(` + dir + `, 1, greatest(0, len(` + dir + `) - ` + ups + `)), [` + rest + `]), '/')`
 	return `(d.container IS NULL AND ` + x + `.resolution = 'import' AND starts_with(` + ip + `, '.')
     AND ` + extOf("d.path") + ` IN (` + filerole.JSExtsSQL + `) AND ` + extOf(col) + ` IN (` + filerole.JSExtsSQL + `)
@@ -559,7 +559,7 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // parameter of the method's type ranks first (method of a parameter of its type), and one
 // on a parameter of another type (t.Run with t *testing.T) is not a caller.
 var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
-  CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
+  CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near, start_byte
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
     CASE WHEN fit THEN 0 ELSE near0 END AS near
   FROM (SELECT cc.*, coalesce(us.container || '.', '') || coalesce(us.name, '') AS caller, us.kind AS ckind,
@@ -1375,8 +1375,8 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	defer f.Release()
 	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
-  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(ends_with(path, '.cs')), false),
-  coalesce(bool_or(ends_with(path, '.java') OR ends_with(path, '.kt')), false) FROM (` + f.SQL + `)`, Args: f.Args})
+  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false) FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
 		return langs{}, err
 	}
@@ -1394,7 +1394,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 }
 
 // rustMacros says whether a Rust file at c has a test written by a macro (a test_macro row). Only
-// then does relevant_tests add the macro stages (rm, mt). Kept per commit, like commitLangs.
+// then does relevant_tests add the macro stages (rmu, mt). Kept per commit, like commitLangs.
 func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
 	l, err := keptLangs(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
@@ -1452,7 +1452,7 @@ func testCommand(path, test, title string, poly bool) string {
       CASE WHEN ` + title + ` AND regexp_matches(coalesce(` + test + `, ''), '` + safeTitle + `') THEN '` + testcmd.NpxTitle + `''' || ` + test + ` || '''' ELSE '' END`
 	// The class of a Java, Kotlin or C# test is its file name (the convention the test file
 	// pattern names), and its method the test name when that is a plain name.
-	class := `regexp_replace(` + path + `, '^.*/|\.(java|kt|cs)$', '', 'g')`
+	class := `regexp_replace(` + path + `, '^.*/|` + filerole.ExtRegexp(append(slices.Clone(filerole.JVMExts), filerole.CSharpExts...)) + `$', '', 'g')`
 	cstem := `regexp_replace(` + path + `, '^.*/|\.(c|cc|cpp)$', '', 'g')`
 	// Gradle's filter matches the qualified name: '*.<Class>' needs a package, so a class in
 	// the default package (a file straight under src/<set>/java or kotlin) is named without it.
@@ -1490,11 +1490,14 @@ func testCommand(path, test, title string, poly bool) string {
 type typeScope struct {
 	ext, tests, decl, scope, noun string
 	sees                          func(sc, ty string) string
+	// byFolder links a file that declares no scope (a Java or Kotlin file with no package
+	// line, the default package) to the test files of its folder, src/main and src/test alike.
+	byFolder bool
 }
 
 var (
 	csScope = typeScope{
-		ext: `\.cs$`, tests: filerole.RunnerPattern(filerole.RunnerCSharp), noun: "namespace",
+		ext: filerole.ExtRegexp(filerole.CSharpExts) + `$`, tests: filerole.RunnerPattern(filerole.RunnerCSharp), noun: "namespace",
 		decl:  `\b(?:record\s+(?:class|struct)|class|struct|interface|enum|record)\s+([A-Z][A-Za-z0-9_]*)`,
 		scope: `(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)`,
 		// A test names the namespace by `using <ns>;` or is in <ns> or one below it (a child
@@ -1506,7 +1509,7 @@ var (
 	// A Java or Kotlin test is in the package of the class (src/test/java mirrors src/main/java)
 	// or imports it, by name or by `<package>.*`; a package below does not see its parents'.
 	jvmScope = typeScope{
-		ext: `\.(java|kt)$`, tests: filerole.RunnerPatterns(filerole.RunnerJava, filerole.RunnerKotlin), noun: "package",
+		byFolder: true, ext: filerole.ExtRegexp(filerole.JVMExts) + `$`, tests: filerole.RunnerPatterns(filerole.RunnerJava, filerole.RunnerKotlin), noun: "package",
 		decl:  `\b(?:class|interface|enum|object|record)\s+([A-Z][A-Za-z0-9_]*)`,
 		scope: `(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)`,
 		sees: func(sc, ty string) string {
@@ -1551,14 +1554,25 @@ func (x typeScope) query(name string) string {
     WHERE NOT EXISTS (SELECT 1 FROM d) AND regexp_matches(f.path, '` + x.ext + `') AND NOT regexp_matches(f.path, '` + x.tests + `')
       AND regexp_matches(bc.text, '` + x.decl[:len(x.decl)-len(`([A-Z][A-Za-z0-9_]*)`)] + name + `\b')`
 	}
-	return `SELECT t.path, 'names ' || c.ty || ' of ` + x.noun + ` ' || c.sc AS why
+	// A scope-less file is in the scope of its folder: the tests of that folder name it.
+	noScope, where, join := "", `' of `+x.noun+` ' || c.sc`, x.sees("c.sc", "c.ty")
+	if x.byFolder {
+		folder := func(p string) string {
+			return `regexp_replace(` + dirOf(p) + `, '(^|/)src/(main|test)/', '\1src/_/')`
+		}
+		noScope = ` OR sc = ''`
+		where = `' of ' || CASE WHEN c.sc = '' THEN 'folder ' || ` + dirOf("c.path") + ` ELSE '` + x.noun + ` ' || c.sc END`
+		join = `(c.sc <> '' AND ` + join + `) OR (c.sc = '' AND ` + folder("t.path") + ` = ` + folder("c.path") + `
+    AND NOT regexp_matches(t.text, '` + x.scope + `'))`
+	}
+	return `SELECT t.path, 'names ' || c.ty || ` + where + ` AS why
 FROM (SELECT * FROM (SELECT ch.path, regexp_extract(bc.text, '` + x.scope + `', 1) AS sc,
       unnest(list_distinct(list_append(regexp_extract_all(bc.text, '` + x.decl + `', 1), regexp_replace(ch.path, '^.*/|` + x.ext + `', '', 'g')))) AS ty
     FROM (` + changed + `) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
     WHERE regexp_matches(ch.path, '` + x.ext + `') AND NOT regexp_matches(ch.path, '` + x.tests + `'))
-  WHERE sc <> '' AND regexp_matches(ty, '` + safeName + `')` + only + `) c
+  WHERE (sc <> ''` + noScope + `) AND regexp_matches(ty, '` + safeName + `')` + only + `) c
 JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid WHERE regexp_matches(f.path, '` + x.tests + `')) t
-  ON regexp_matches(t.text, '\b' || c.ty || '\b') AND ` + x.sees("c.sc", "c.ty")
+  ON regexp_matches(t.text, '\b' || c.ty || '\b') AND (` + join + `)`
 }
 
 // macroTests is mt: the Rust tests a macro writes, one row per test a call reaches (issue 924).
@@ -1575,12 +1589,20 @@ SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_nam
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte`
 
-// rustMacroFiles is rm: per Rust file that has a test macro or an invocation of one, whether it
-// has a test written by a macro (has), an invocation of a known test name (named) and one of an
-// unknown name (unnamed). One pass over the macro rows instead of a probe per candidate row.
-const rustMacroFiles = `SELECT tf.path, bool_or(ti.kind = 'test_macro') AS has, bool_or(ti.kind = 'test_macro_call' AND ti.name <> '') AS named,
-  bool_or(ti.kind = 'test_macro_call' AND ti.name = '') AS unnamed
-FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_call') WHERE ends_with(tf.path, '.rs') GROUP BY tf.path`
+// rustMacroRanges is rmu: the byte ranges of Rust files in which a call is a test because a
+// test macro is not told by name (issue 927), one macro at a time. A macro that writes tests
+// leaves its own definition (its body's calls) when no invocation of it is in the file or one
+// of its invocations gives no name, and each invocation that gives no name leaves its own
+// bytes (the calls in its arguments). A macro whose every invocation is named is not here:
+// macroTests links its calls to those tests only. So a file with a named macro and another
+// macro used only elsewhere keeps the fallback for the second.
+const rustMacroRanges = `SELECT tf.path, md.start_byte AS s, md.end_byte AS e
+FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ends_with(tf.path, '.rs')
+  AND (NOT EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name)
+    OR EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name = ''))
+UNION ALL
+SELECT tf.path, mc.start_byte, mc.end_byte
+FROM f tf JOIN imports mc ON mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.name = '' WHERE ends_with(tf.path, '.rs')`
 
 // relevantTests is relevant_tests: the tests that call or use what a change reaches,
 // nearest first, then the other test files in the changed directories.
@@ -1617,9 +1639,9 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	need := l.manifest
 	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
 	// is a test when its caller is one (an import row of kind test_fn names it). A macro that
-	// writes tests makes the whole file's calls tests, unless its invocations give the names of
-	// the tests (macroTests): then only a file with an invocation of no known name, or with no
-	// invocation at all (the macro is used elsewhere), keeps the whole-file rule.
+	// writes tests makes the calls inside its own body tests, unless its invocations give the names
+	// of the tests (macroTests): then only a macro with an invocation of no known name, or with
+	// no invocation at all (the macro is used elsewhere), keeps that rule, per macro (rmu).
 	inFile, mt := "", ""
 	macros := false
 	if need && l.rs {
@@ -1632,22 +1654,22 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {
-			p.sql("rm", rustMacroFiles)
-			inFile += ` OR u.path IN (SELECT path FROM rm WHERE has AND (NOT named OR unnamed))`
+			p.sql("rmu", rustMacroRanges)
+			inFile += ` OR EXISTS (SELECT 1 FROM rmu WHERE rmu.path = u.path AND u.start_byte BETWEEN rmu.s AND rmu.e)`
 			p.sql("mt", macroTests)
 			mt = `
-  UNION ALL SELECT path, line, test, tk, why, near, forced FROM mt`
+  UNION ALL SELECT path, line, test, tk, why, near, forced, NULL::BIGINT FROM mt`
 		}
 	}
 	cs := ""
 	if names != "" {
 		cs = `
-  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false FROM csn`
+  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false, NULL::BIGINT FROM csn`
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
   bool_or(tk = 'test') AS title
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced FROM callers
-  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false FROM refs`+cs+mt+`) u
+FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced, start_byte::BIGINT AS start_byte FROM callers
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false, NULL::BIGINT FROM refs`+cs+mt+`) u
 WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
   UNION ALL
