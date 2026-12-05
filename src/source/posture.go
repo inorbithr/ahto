@@ -363,6 +363,8 @@ var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": sec
 type feedInfo struct {
 	state securityv1.FeedState
 	at    *timestamppb.Timestamp
+	g     query.FeedState // the same state for query.FeedGrade
+	t     time.Time
 }
 
 // feedState reads the advisory_sources rows GetSources lists from the held state st and says
@@ -373,18 +375,14 @@ func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (fee
 	if err != nil {
 		return feedInfo{}, StatusOf(err)
 	}
-	if len(rows) == 0 {
-		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED}, nil
+	state, at := query.FeedStateOf(rows, x.s.settings.Security.FeedMaxAge, now)
+	switch state {
+	case query.FeedNeverSynced:
+		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED, g: state, t: at}, nil
+	case query.FeedStale:
+		return feedInfo{state: securityv1.FeedState_FEED_STATE_STALE, at: timestamppb.New(at), g: state, t: at}, nil
 	}
-	var last int64
-	for _, r := range rows {
-		last = max(last, r.Fetched)
-	}
-	fi := feedInfo{state: securityv1.FeedState_FEED_STATE_SYNCED, at: micros(last)}
-	if age := x.s.settings.Security.FeedMaxAge; age > 0 && now.Sub(fi.at.AsTime()) > age {
-		fi.state = securityv1.FeedState_FEED_STATE_STALE
-	}
-	return fi, nil
+	return feedInfo{state: securityv1.FeedState_FEED_STATE_SYNCED, at: timestamppb.New(at), g: state, t: at}, nil
 }
 
 // GetPosture is a repository's safety level at a commit.
@@ -403,16 +401,8 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
 	out.Feeds, out.FeedsSynced = fi.state, fi.at
-	if g == "A" {
-		// Nothing, or nothing recent, was compared against: "no finding" is not "safe".
-		switch fi.state {
-		case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
-			out.Grade = securityv1.Grade_GRADE_UNSPECIFIED
-			out.GradeReason = "advisory feeds never synced, so nothing was checked; run `ahto security sync`; " + reason
-		case securityv1.FeedState_FEED_STATE_STALE:
-			out.Grade = securityv1.Grade_GRADE_UNSPECIFIED
-			out.GradeReason = "advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so \"no finding\" is not current; run `ahto security sync`; " + reason
-		}
+	if g, reason = query.FeedGrade(g, reason, fi.g, fi.t); g == "unknown" {
+		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, reason
 	}
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}

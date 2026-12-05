@@ -19,7 +19,8 @@ with no feed in the lake a repository with no finding is `unknown` and the reaso
 An old sync is treated the same way. When the latest check is older than `lake.security.feed_max_age`
 (default `168h`, 7 days; `0` turns the check off), a posture answer says `feeds: stale` with the time of
 that check, and a repository with no finding is unknown, not grade A. A repository with findings still
-grades, since those findings are real. `ahto security sync` clears it.
+grades, since those findings are real. `ahto security sync` clears it. `ahto security posture` applies
+the same rule as the gateway.
 
 ```sh
 ahto security sync                 # the default feeds
