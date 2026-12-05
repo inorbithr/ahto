@@ -1464,6 +1464,63 @@ func TestRelevantTestsMacroPerMacroAndNoPackage(t *testing.T) {
 	}
 }
 
+// TestRelevantTestsMacroAcrossFiles (issue 932): a macro defined in one file and invoked from
+// another gives the test names of the invoking file; a macro name defined in two files is not
+// guessed at and keeps the whole-file fallback; a macro with its own definition in the file
+// keeps the same-file rule.
+func TestRelevantTestsMacroAcrossFiles(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/a.rs", "pub fn add(a: i32) -> i32 { a }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n        #[test]\n        fn [<again_ $name>]() { assert_eq!(add($x), $x); }\n    };\n}\n", "a macro, defined here and invoked elsewhere")
+	gittest.Commit(t, w, "src/b.rs", "add_tests!(from_b, 1);\nadd_tests!(second_b, 2);\n", "invocations in another file")
+	gittest.Commit(t, w, "src/d1.rs", "pub fn mul(a: i32) -> i32 { a }\n\nmacro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(mul(1), 1); }\n    };\n}\n", "a macro name defined twice")
+	gittest.Commit(t, w, "src/d2.rs", "macro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { }\n    };\n}\n", "the same name in a second file")
+	gittest.Commit(t, w, "src/c.rs", "dup_tests!(zed);\n", "an invocation of the ambiguous name")
+	gittest.Commit(t, w, "src/e.rs", "pub fn sub(a: i32) -> i32 { a }\n\nmacro_rules! sub_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\nsub_tests!(own_one);\n", "defined and invoked in one file")
+	gittest.Commit(t, w, "src/g.rs", "sub_tests!(other_file);\n", "invoked in another file")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(name string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := run("add")
+	for _, name := range []string{"from_b", "second_b", "again_from_b", "again_second_b"} {
+		if !has(rows, map[string]string{"path": "src/b.rs", "test": name, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the test %s of the invoking file: %v", name, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/a.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the macro every invocation names: %v", rows)
+		}
+	}
+	rows = run("mul")
+	if !has(rows, map[string]string{"path": "src/d1.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of mul lacks the whole-file fallback for the ambiguous macro name: %v", rows)
+	}
+	for _, r := range rows {
+		if r["test"] == "zed" {
+			t.Errorf("relevant_tests of mul names zed for a macro name defined twice: %v", rows)
+		}
+	}
+	rows = run("sub")
+	if !has(rows, map[string]string{"path": "src/e.rs", "test": "own_one", "command": "cargo test own_one"}) {
+		t.Errorf("relevant_tests of sub lacks the same-file test: %v", rows)
+	}
+	if !has(rows, map[string]string{"path": "src/g.rs", "test": "other_file", "command": "cargo test other_file"}) {
+		t.Errorf("relevant_tests of sub lacks the test of the other file: %v", rows)
+	}
+}
+
 // TestTestCommandContract (issue 921): the command each runner's relevant_tests row gets is a
 // command testcmd.Runner names back as the same runner, so check.testGroups reads what
 // relevant_tests writes. It runs the commands the fixtures above produce.

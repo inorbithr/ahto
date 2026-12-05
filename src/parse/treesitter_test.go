@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -939,5 +940,39 @@ func TestRustTestMacroRepetitionStrayChunks(t *testing.T) {
 		if !got[w] {
 			t.Errorf("missing call row %s; got %v", w, got)
 		}
+	}
+}
+
+// TestRustMacroTplAndUse (issue 932): a macro that writes tests gives a test_macro_tpl row per
+// test fn (the name with {k} for the k-th argument, empty when it cannot be read in another
+// file), and an item-level invocation of a macro defined elsewhere is a test_macro_use row
+// with its top-level arguments. An invocation inside a function body is not kept.
+func TestRustMacroTplAndUse(t *testing.T) {
+	def := "macro_rules! mk {\n    ($n:ident, $x:expr) => {\n        #[test]\n        fn $n() { f($x); }\n        #[test]\n        fn [<rep_ $n>]() { f($x); }\n    };\n}\n" +
+		"macro_rules! many {\n    ($($n:ident),*) => { $( #[test] fn $n() { f(1); } )* };\n}\n"
+	r := Parse("Rust", []byte(def), Options{Tables: true})
+	var tpls []string
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_tpl" {
+			a := ""
+			if im.Alias != nil {
+				a = *im.Alias
+			}
+			tpls = append(tpls, im.Path+"|"+im.Name+"|"+a)
+		}
+	}
+	if want := []string{"mk|{0}|2", "mk|rep_{0}|2", "many||0"}; !slices.Equal(tpls, want) {
+		t.Errorf("test_macro_tpl rows = %q, want %q", tpls, want)
+	}
+	use := "mk!(from_b, f(1, 2));\nmod tests {\n    mk!(inner, 3);\n}\nfn body() { mk!(inside, 4); }\n"
+	r = Parse("Rust", []byte(use), Options{Tables: true})
+	var uses []string
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_use" {
+			uses = append(uses, im.Path+"|"+im.Name)
+		}
+	}
+	if want := []string{"mk|from_b\x1ff(1, 2)", "mk|inner\x1f3"}; !slices.Equal(uses, want) {
+		t.Errorf("test_macro_use rows = %q, want %q", uses, want)
 	}
 }
