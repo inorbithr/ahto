@@ -1446,6 +1446,24 @@ of one per unit (the advisories and speed services had the same gap).
   `/etc/ahto/alert.env` with the webhook (or leave it, and read the journal), then
   `systemctl start ahto-failed@ahto-bundle.service` once to see the alert arrive.
 
+## Site deploys keep bench/ and release/ (2026-12-05)
+
+- Asked: the owner saw the benchmark results gone from ahto.dev.
+- Found (2026-12-05, 08:0x UTC): `/`, `/benchmarks/` and the Speed section answer 200 with
+  numbers, but the front page's Proof section and `/proof/` say "No results yet". Both read
+  `/srv/ahto-site/bench/latest.json` on each request (ahto-site ADR 0001). That file was in
+  place after the 2026-12-04 14:53 UTC site deploy (bench from ahto main f31e78d7) and is gone
+  now.
+- Why it can go: the site deploy step sends the rest of `dist/` with
+  `rsync --delete --exclude /assets --exclude /speed` (the 2026-11-30 section above and the
+  deploy skill). `bench/` and `release/` are written on the server, not built into `dist/`, so
+  any later site deploy with that command deletes both.
+- Decided: the second rsync excludes every folder that lives only on the server:
+  `--delete --exclude /assets --exclude /speed --exclude /bench --exclude /release`. The
+  ownership fix-up prunes the same folders. The deploy skill says the same.
+- Restoring the file and finding the exact deploy that removed it is with the ahto session,
+  which holds the server.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
