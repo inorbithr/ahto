@@ -1026,3 +1026,31 @@ src/query/feeds.go, its use in cli/security.go and `feedState`/`GetPosture`; `Te
 on a stale feed; env `AHTO_LAKE_SECURITY_FEED_MAX_AGE`); the gateway cases of `TestSecurityRoutes`
 still cover never synced and stale through the shared code. Needs the bench vs main and MCP smoke
 gate (source change).
+
+## Update 2026-12-05: Rust unsafe and transmute are counted, not listed (issue 955)
+
+Asked: a live crawl of a tokio-shaped repository gave `security_list_findings` total 0 for
+`dangerous_call`, with and without `aside=true`. Where are the `rust-unsafe-block` and
+`rust-transmute` findings?
+
+Found (code read at main fda3d22a, 2026-12-05): no bug.
+- The scan runs on `.rs` during a crawl: `langOf` and the rules use `filerole.RustExts`
+  (`src/secscan/code.go:29`, `src/secscan/secscan.go:279`).
+- Both rules are on by default and have no setting. They are audit rules (`audit: true`,
+  `src/secscan/secscan.go:319-322`), so `counted` in `src/query/codescan.go:54` sends them to
+  `CodeScan.Counted`, never to `Findings`.
+- They are not written as findings and filtered on read: they are not findings at all. The
+  read path is `security_get_posture` (`GetPostureResponse.code.counted`, from `codeMsg` in
+  `src/source/posture.go`), with the count, how many carry a SAFETY comment and how many are
+  in tests. `aside` lists only findings set aside (tests, examples), so it stays empty here.
+  This is the 2026-12-03 decision above ("counted, not listed"), unchanged.
+
+Decided: keep it. A project like tokio has thousands of unsafe blocks; listing them would bury
+the secrets. Ask `security_get_posture` for them.
+
+Built: `TestRustAuditCounted` (`src/source/codescan_test.go`) crawls a Rust repository with two
+unsafe blocks and one transmute and reads it through REST like the MCP tools: findings total 0
+for `dangerous_call` with aside false and true, and `code.counted` holds
+`rust-unsafe-block=2` and `rust-transmute=1`. It passes on main, as it must: nothing was
+broken. `rust-transmute` had no read-path test before. No parse, index, query or MCP source
+changed, so no bench or smoke applies.
