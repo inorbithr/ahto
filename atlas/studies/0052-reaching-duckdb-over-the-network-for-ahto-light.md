@@ -708,6 +708,14 @@ The names of the light archives, the full sums file and the light sums file are 
 
 For ghcr.io (GitHub docs on container registry visibility, read 2026-12-05): a package made by a push is private, the workflow token cannot change visibility, and the link to the repository comes from the `org.opencontainers.image.source` label. The label is set in `deploy/docker/Dockerfile`, so only visibility needs a person, once per package. The `image-probe` job pulls both images anonymously by digest and checks the label after every release. See atlas/prd/0011, log 2026-12-05.
 
+### Query service benchmarks for benchstat (2026-12-05, #905)
+
+Asked: the round trips of the query service were `TestQueryServiceSpike` and `TestLightRoundTrips`, gated on `AHTO_SPIKE=1`, logging ms/op with two decimals. benchstat could not compare them, and the typed calls (about 0.11 ms) were below the print resolution.
+
+Decided: one `BenchmarkQueryService` in `cli/queryservice_bench_test.go` with sub-benchmarks `Arrow/{small,large}/{in-process,flight}`, `Light/SelectEach/*`, `Light/Call/*` and `Light/Slots/p{1,4}` (a statement refused for want of a slot is retried and counted as `rejected/op`; the service refuses at once, it has no queue), all with `b.ReportAllocs`. The two Test funcs are removed (the benchmarks hold the same measurements, so two versions would drift). The setup (crawl of the history fixture, service on a free port) is `benchQueryService`, which uses `lakeCLI` and `startQueryService`; those helpers now take `testing.TB` so a benchmark can call them. The `AHTO_SPIKE` gate is gone: the crawl is the small fixture and benchmarks run only under `-bench`.
+
+Run on the build host: `taskset -c 8-11 go test -tags=duckdb_arrow -run '^$' -bench QueryService -count=10 ./cli | benchstat -`. `Slots` measures what main does today: SQL statements compete for `lake.limits.query_running` slots. When typed actions take a query slot (#906), the typed path joins that queue; add a typed sub-benchmark there to compare.
+
 ### One lake engine, one rpc list, slots for typed actions (2026-12-05, #901, #902, #903)
 
 Asked: after #891 the query service ran two lake engines (the SQL one behind `RunQuery`, and the one `source.New` builds for the typed actions, each with its own `StartReader` poll), three lists of source rpcs (`light.Rpcs`, `light.Typed`, the proto `SourceService_ServiceDesc.Methods`), and typed actions that skipped the query slots and the per-peer cap.

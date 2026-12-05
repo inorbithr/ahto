@@ -27,14 +27,14 @@ import (
 )
 
 // startQueryService serves the lake in lakeDir on a free loopback port and returns the address.
-func startQueryService(t *testing.T, lakeDir, token string, rows ...int) string {
+func startQueryService(t testing.TB, lakeDir, token string, rows ...int) string {
 	t.Helper()
 	return startQueryServiceWith(t, lakeDir, token, nil, queryservice.Options{}, rows...)
 }
 
 // startQueryServiceWith is startQueryService with a change to the lake settings and the
 // options (timeout, version) of the service.
-func startQueryServiceWith(t *testing.T, lakeDir, token string, set func(*lake.Settings), opts queryservice.Options, rows ...int) string {
+func startQueryServiceWith(t testing.TB, lakeDir, token string, set func(*lake.Settings), opts queryservice.Options, rows ...int) string {
 	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
