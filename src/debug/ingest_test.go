@@ -35,7 +35,7 @@ func TestRemoteIngest(t *testing.T) {
 	if code := remotePost(t, loop.URL, "/v1/traces", "Bearer s3cret-token-0123456"); code != http.StatusForbidden {
 		t.Fatalf("default receiver, remote Host: %d", code)
 	}
-	hs := httptest.NewServer(st.IngestHandler("s3cret-token-0123456"))
+	hs := httptest.NewServer(st.IngestHandler("s3cret-token-0123456", nil))
 	t.Cleanup(hs.Close)
 	for name, auth := range map[string]string{"none": "", "wrong": "Bearer nope", "scheme": "Basic s3cret-token-0123456"} {
 		if code := remotePost(t, hs.URL, "/v1/traces", auth); code != http.StatusUnauthorized {
@@ -114,7 +114,7 @@ func TestIngestSettings(t *testing.T) {
 		t.Errorf("short token file: %v", err)
 	}
 	st := openStore(t)
-	addr, err := st.ListenIngest(t.Context(), Ingest{Listen: "127.0.0.1:0", TokenFile: file}, "filetoken-0123456789")
+	addr, err := st.ListenIngest(t.Context(), Ingest{Listen: "127.0.0.1:0", TokenFile: file}, "filetoken-0123456789", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestIngestSettings(t *testing.T) {
 func TestIngestRefuses(t *testing.T) {
 	st := openStore(t)
 	const tok = "s3cret-token-0123456"
-	hs := httptest.NewServer(st.IngestHandler(tok))
+	hs := httptest.NewServer(st.IngestHandler(tok, nil))
 	t.Cleanup(hs.Close)
 	auth := []string{"Authorization", "Bearer " + tok}
 	big := bytes.Repeat([]byte(" "), maxBody+1)
@@ -172,7 +172,7 @@ func TestIngestCounts(t *testing.T) {
 	st := openStore(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	stats := &IngestStats{limit: 3, now: func() time.Time { return now }}
-	hs := httptest.NewServer(st.ingestHandler("s3cret-token-0123456", stats))
+	hs := httptest.NewServer(st.ingestHandler("s3cret-token-0123456", stats, nil))
 	t.Cleanup(hs.Close)
 	if got := stats.Snapshot(); got != nil {
 		t.Fatalf("no request yet, got %+v", got)

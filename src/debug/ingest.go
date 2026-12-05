@@ -200,13 +200,13 @@ type statusWriter struct {
 func (w *statusWriter) WriteHeader(c int) { w.status = c; w.ResponseWriter.WriteHeader(c) }
 
 // IngestHandler is the remote intake: POST /v1/traces, /v1/logs and /v1/sites, each needing
-// the token as `Authorization: Bearer <token>`. No other route exists on it, so the probe
+// the shared token, or a sender token when sender says yes, as `Authorization: Bearer <token>`. No other route exists on it, so the probe
 // list and every read stay out of reach. Every request is counted in IntakeStats.
-func (st *Store) IngestHandler(token string) http.Handler {
-	return st.ingestHandler(token, intakeStats)
+func (st *Store) IngestHandler(token string, sender func(string) bool) http.Handler {
+	return st.ingestHandler(token, intakeStats, sender)
 }
 
-func (st *Store) ingestHandler(token string, stats *IngestStats) http.Handler {
+func (st *Store) ingestHandler(token string, stats *IngestStats, sender func(string) bool) http.Handler {
 	o := otlp{st: st, remote: true}
 	want := sha256.Sum256([]byte(token))
 	mux := http.NewServeMux()
@@ -216,7 +216,8 @@ func (st *Store) ingestHandler(token string, stats *IngestStats) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		sum := sha256.Sum256([]byte(got))
-		if !ok || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+		shared := subtle.ConstantTimeCompare(sum[:], want[:]) == 1
+		if !ok || (!shared && (sender == nil || !strings.HasPrefix(got, TokenPrefix) || !sender(got))) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ahto-ingest"`)
 			http.Error(w, "the ingest token is missing or wrong", http.StatusUnauthorized)
 			stats.count(r.URL.Path, http.StatusUnauthorized)
@@ -230,8 +231,9 @@ func (st *Store) ingestHandler(token string, stats *IngestStats) http.Handler {
 
 // ListenIngest opens the remote intake on in.Listen until ctx ends and answers the address.
 // Any address is taken because the token guards it. The caller reads the token once
-// (Ingest.Token) and passes it in.
-func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string) (string, error) {
+// (Ingest.Token) and passes it in. sender, when not nil, also accepts a per-sender token
+// (VerifyToken) next to the shared one.
+func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string, sender func(string) bool) (string, error) {
 	if err := in.validate(); err != nil {
 		return "", err
 	}
@@ -242,5 +244,5 @@ func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string) (str
 	intakeStats.mu.Lock()
 	intakeStats.limit = in.Alert401PerMinute
 	intakeStats.mu.Unlock()
-	return serve(ctx, ln, st.IngestHandler(token)), nil
+	return serve(ctx, ln, st.IngestHandler(token, sender)), nil
 }

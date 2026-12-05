@@ -305,6 +305,37 @@ workload needs (a new `debug.write` role versus admit alone), and how the intake
 reaches the membership snapshot (it is a separate listener from the gateway). Nothing was
 built for #779.
 
+**Per-sender intake credential, built (2026-12-05, issue #779): option B.** Decided, least
+new surface, both open choices:
+
+- Grant: admit alone, no new role. The intake is write-only and the token's key must be a
+  live workload in the log (`AdmitsAt`) whose grant names the peer itself as its person
+  (`Grant.Person == peer id`, which only a workload has). That keeps a person's device key
+  from writing telemetry without a `debug.write` role, which would add a role, a table entry
+  and a migration for no check the admit does not already make. If a later need splits
+  "may send telemetry" from "is a workload", a role can be added then without changing the
+  token.
+- Snapshot: the intake listener takes the gateway's own snapshot reader. `debugService` gets
+  `m.log.Snapshot` (the method value the authorizer already uses), so there is one log, one
+  snapshot, no second copy; each request reads the current one without a lock. Without
+  identity (no member, or allow_remote without sign-in) there is no snapshot and only the
+  shared token opens the intake.
+- Token: `ahto1.<base64url body>.<base64url sig>`; body `{k: tagged ed25519 key, e: expiry}`;
+  signed with `p2p.SignDomain` under its own domain, so no other signature of the node key
+  can pass for it. The verifier derives the peer id from the key, refuses an expiry in the
+  past or further than `MaxTokenTTL` (1 hour) from now whatever the sender signed, and
+  asks the snapshot. The shared token is checked first and stays during migration.
+- Sender side: `ahto debug-token [--ttl]` prints a token signed with the node key
+  (`nodeKey`), for `OTEL_EXPORTER_OTLP_HEADERS`.
+- Not built: the per-credential-kind counter in the #785 intake counters (it needs a proto
+  field); filed as a follow-up. Replay inside the lifetime is possible (a bearer token), as
+  with the shared token; the lifetime is the bound.
+- Tests (`src/debug/intaketoken_test.go`): valid token accepted, expired refused, unadmitted
+  key refused, revoked workload refused, a person's device refused, tampered and
+  over-long tokens refused, shared token still accepted, all also over HTTP.
+- Duplicates found: none for the token. `nodestats` and `identity` each sign with
+  `p2p.SignDomain` (reused); `Ingest.Token`'s shared-token path is untouched.
+
 **Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
 539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
 the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and
