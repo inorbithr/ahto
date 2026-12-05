@@ -123,6 +123,24 @@ type workerRequest struct {
 	Snapshot string
 	// Idle is how long the worker waits for its next statement before it ends.
 	Idle time.Duration
+
+	// fresh makes startWorker use a new process, not a waiting one: the retry of a
+	// statement whose warm worker died. Not sent to the worker.
+	fresh bool
+}
+
+// snapshot is the position a worker's lake must be at for a statement of engine: the lake's
+// current manifest, read now (lake.CurrentPosition), so a statement right after a crawl
+// never reads the snapshot the gateway still serves. When the lake cannot be probed it is
+// the position of the engine.
+func (s *Workers) snapshot(engine *query.Engine) string {
+	if !engine.HasLake() {
+		return engine.Snapshot()
+	}
+	if pos, ok := lake.CurrentPosition(s.settings); ok {
+		return pos
+	}
+	return engine.Snapshot()
 }
 
 // key names the engine this request needs, so a warm worker knows whether the one it
@@ -319,7 +337,7 @@ func (s *Server) runIsolated(ctx context.Context, engine *query.Engine, sql stri
 // ctx is the admitted context of the call: when it ends, the worker is killed. The
 // error it returns is final (a gRPC status), except the one send gives.
 func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql string, rows, chunk int, reads bool, send func(*sourcev1.StreamQueryResponse) error) error {
-	req := workerRequest{Mode: modeRows, SQL: sql, Rows: rows, Chunk: chunk, RunsOnly: !engine.HasLake(), Snapshot: engine.Snapshot()}
+	req := workerRequest{Mode: modeRows, SQL: sql, Rows: rows, Chunk: chunk, RunsOnly: !engine.HasLake(), Snapshot: s.workers.snapshot(engine)}
 	if reads {
 		var err error
 		if req.Runs, err = s.runViewRows(ctx, sql); err != nil {
@@ -330,6 +348,22 @@ func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql s
 	if err != nil {
 		return err
 	}
+	if retry, err := s.drain(ctx, p, send); !retry {
+		return err
+	}
+	// A warm worker died before its first frame and the statement is read-only: run it
+	// again on a new process, once.
+	req.fresh = true
+	if p, err = s.workers.startWorker(ctx, req); err != nil {
+		return err
+	}
+	_, err = s.drain(ctx, p, send)
+	return err
+}
+
+// drain sends the messages of p's answer and ends p. retry says p was a warm worker that
+// died before its first frame while ctx is live: the caller may run the statement again.
+func (s *Server) drain(ctx context.Context, p *workerProc, send func(*sourcev1.StreamQueryResponse) error) (retry bool, _ error) {
 	defer p.close()
 	var sendErr error
 	var done bool
@@ -352,15 +386,15 @@ func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql s
 	p.close()
 	switch {
 	case sendErr != nil:
-		return sendErr
+		return false, sendErr
 	case ctx.Err() != nil:
-		return s.queryError(ctx, ctx.Err())
+		return false, s.queryError(ctx, ctx.Err())
 	case p.final != nil:
-		return p.final
+		return false, p.final
 	case done:
-		return nil
+		return false, nil
 	}
-	return p.noAnswer()
+	return p.diedWarm(), p.noAnswer()
 }
 
 // Workers is the pool of query workers of one program: the slots (lake.limits.query_running)
@@ -422,11 +456,21 @@ func (s *Workers) Close() { s.closeSpare() }
 // arrowIsolated runs sql in a worker and answers its rows as Arrow. Releasing the reader
 // kills the worker if it still runs and gives its slot back. An error is a gRPC status.
 func (s *Workers) arrowIsolated(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
-	p, err := s.startWorker(ctx, workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake(), Snapshot: engine.Snapshot()})
+	req := workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake(), Snapshot: s.snapshot(engine)}
+	p, err := s.startWorker(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	rr, err := arrow.ReadIPC(&frameReader{p: p})
+	if err != nil && ctx.Err() == nil && p.final == nil && p.diedWarm() {
+		// A warm worker died before its first frame: run the statement again on a new process, once.
+		p.close()
+		req.fresh = true
+		if p, err = s.startWorker(ctx, req); err != nil {
+			return nil, err
+		}
+		rr, err = arrow.ReadIPC(&frameReader{p: p})
+	}
 	if err != nil {
 		p.close()
 		switch {
@@ -531,7 +575,16 @@ type workerProc struct {
 	key    string
 	ended  bool
 	retire bool
+	// reused is that the worker had answered a statement before (it was warm); got that
+	// it has sent a frame for this one.
+	reused, got bool
 }
+
+// diedWarm is whether the worker was a warm one that ended before it sent any frame of
+// this statement: the statement did not start, so it may run again on a new process. A
+// worker that sent a frame, or a new one, never qualifies: the second try is the last, and
+// a cap that a new process hits is the answer.
+func (p *workerProc) diedWarm() bool { return p.reused && !p.got }
 
 // startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
 // and starts a worker for req under the caps of its timeout: the deadline of ctx, or
@@ -566,7 +619,11 @@ func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerPr
 	set.Limits.QueryMemory = memory
 	req.Settings, req.Salt, req.Public, req.Timeout, req.Parent, req.Caps, req.Idle = set, query.EmailSalt(), s.public.Load(), timeout, os.Getpid(), c, warmIdle
 	p := &workerProc{s: s, cancel: cancel, caps: c, slot: slot, key: req.key()}
-	w, fresh := s.takeSpare(ctx, p.key), false
+	var w *spareWorker
+	fresh := req.fresh
+	if !fresh {
+		w = s.takeSpare(ctx, p.key)
+	}
 	for {
 		if w == nil {
 			// No spare could be had: start one for this query.
@@ -583,7 +640,7 @@ func (s *Workers) startWorker(ctx context.Context, req workerRequest) (*workerPr
 		stop := context.AfterFunc(ctx, w.kill)
 		err := w.enc.Encode(req)
 		if err == nil {
-			p.w, p.stop = w, stop
+			p.w, p.stop, p.reused = w, stop, w.warm
 			p.cmd, p.out, p.tail, p.dec = w.cmd, w.out, w.tail, w.dec
 			return p, nil
 		}
@@ -801,6 +858,7 @@ func (p *workerProc) next() (workerFrame, error) {
 	if err := p.dec.Decode(&f); err != nil {
 		return f, err
 	}
+	p.got = true
 	p.ended, p.retire = f.End, f.Retire
 	if f.Err != nil {
 		var st status.Status

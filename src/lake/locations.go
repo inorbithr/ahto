@@ -2,8 +2,11 @@ package lake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -59,21 +62,12 @@ func (s Settings) DirFor(identityKey string) Placement {
 // locations in their order, each once. A lake not created yet is skipped; with none at
 // all it is ErrNoLake. A query reads them as one (query.OpenLakes).
 func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
-	dirs := []string{s.Dir}
-	for _, l := range s.Locations {
-		dirs = append(dirs, l.Dir)
+	dirs, err := lakeDirs(s)
+	if err != nil {
+		return nil, err
 	}
 	var out []*Lake
-	seen := map[string]bool{}
-	for _, d := range dirs {
-		abs, err := filepath.Abs(d)
-		if err != nil {
-			return closeAll(out, fmt.Errorf("lake: %w", err))
-		}
-		if seen[abs] {
-			continue
-		}
-		seen[abs] = true
+	for _, abs := range dirs {
 		one := s
 		one.Dir = abs
 		l, err := Open(ctx, one, Read)
@@ -89,6 +83,74 @@ func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
 		return nil, ErrNoLake
 	}
 	return out, nil
+}
+
+// lakeDirs are the absolute directories OpenAll opens, in its order, each once.
+func lakeDirs(s Settings) ([]string, error) {
+	dirs := []string{s.Dir}
+	for _, l := range s.Locations {
+		dirs = append(dirs, l.Dir)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, fmt.Errorf("lake: %w", err)
+		}
+		if !seen[abs] {
+			seen[abs] = true
+			out = append(out, abs)
+		}
+	}
+	return out, nil
+}
+
+// CurrentPosition is the Position that OpenAll would give now, read from the LAKE marker
+// and manifest/current of each lake alone: two small files each, no manifest is parsed and
+// no lake is locked or kept open. A reader that keeps a snapshot open (a warm query worker)
+// asks it before each statement, so the statement never reads older data than the lake
+// holds. ok is false when it cannot tell (an unreadable file, another layout): the caller
+// then uses the position it already has.
+func CurrentPosition(s Settings) (pos string, ok bool) {
+	dirs, err := lakeDirs(s)
+	if err != nil {
+		return "", false
+	}
+	var parts []string
+	for _, d := range dirs {
+		b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(markerFile)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a lake not made yet: OpenAll skips it
+		}
+		if err != nil {
+			return "", false
+		}
+		var m marker
+		if json.Unmarshal(b, &m) != nil || m.LakeID == "" {
+			return "", false
+		}
+		var seq int64
+		switch b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(currentFile))); {
+		case errors.Is(err, fs.ErrNotExist):
+			// loadCurrent: no pointer and no manifest is sequence 0; anything else is unclear.
+			if entries, derr := os.ReadDir(filepath.Join(d, manifestDir)); derr == nil && len(entries) > 0 {
+				return "", false
+			}
+		case err != nil:
+			return "", false
+		default:
+			var valid bool
+			if seq, valid = parseManifestName(strings.TrimSpace(string(b))); !valid {
+				return "", false
+			}
+		}
+		parts = append(parts, fmt.Sprint(m.LakeID, ":", seq))
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, " "), true
 }
 
 // OpenChanged is OpenAll for a reader that polls for a new manifest (the gateway and the

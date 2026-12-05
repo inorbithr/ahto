@@ -562,6 +562,44 @@ the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of th
 entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
 with identical lists.
 
+## Warm worker follow-ups: fresh lake and one retry (2026-12-05, #880, #881)
+
+Asked: two follow-ups the gate of #873 found. (#880) right after a crawl one `source_run_query`
+statement could still read the previous snapshot, until the gateway refreshed its lake position
+(about 0.4 s, 1 of 8 smoke runs); the one-shot worker always opened the newest lake. (#881) a
+reused warm worker that died before its first frame (a life cap, a crash) gave the caller a "no
+answer" error with the context still live.
+
+Found: the worker key was `Engine.Snapshot()`, the position of the gateway's engine, which
+the poll (`source.PollInterval`, 1 s) refreshes. A warm worker keyed on it reopens the lake only
+after that refresh. Reading the lake's own position needs no manifest parse: the position is
+`<lake id>:<manifest sequence>` per lake, and the id is in the `LAKE` marker and the sequence
+in the name `manifest/current` holds.
+
+Decided and built:
+
+- #880, code fix, not docs. `lake.CurrentPosition(settings)` reads those two small files for
+  each lake (the same dirs and order as `OpenAll`, now one `lakeDirs` helper) and gives the
+  string `lake.Position` would give; when it cannot tell it says so and the engine's position
+  is used. `Workers.snapshot` is the key of both the rows path (`streamIsolated`) and the
+  Arrow path (`arrowIsolated`, which `Schema` and `SelectArrow` use). The statement can now read
+  a newer manifest than the gateway's own tools; that is the freshness the one-shot worker had.
+- #881. `workerProc` records that its worker was reused (warm) and whether any frame came.
+  When a reused worker ends with no frame and the context is live, the statement is started
+  again once with `workerRequest.fresh`, which skips the pool and uses a new process. Never
+  retried: a worker that sent a frame (so a result is never run twice or mixed), a worker that
+  was new, a worker that sent its own cap or error status (that is a frame), a cancelled
+  context. A cap the new process hits is the answer. A kernel kill of a warm worker by its
+  lifetime CPU limit sends no frame, so a runaway statement that ends this way runs once more
+  on a new process and is stopped there by the statement cap; that doubles one runaway at most.
+  The Arrow path retries the same way before it returns the reader.
+
+Tests (`isolate_warm_test.go`, `src/lake/locations_test.go`): a query after a crawl and with no
+`refresh` sees the new commit; a warm worker that is stopped, handed a statement and killed
+answers it from the retry; a warm worker killed after its first frame returns the error and the
+statement ran once; `CurrentPosition` equals `Position(OpenAll)` before a first publish, after
+each publish and over two lakes.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).

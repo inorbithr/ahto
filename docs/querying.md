@@ -289,7 +289,10 @@ next statement is answered. The workers share `lake.limits.query_wait` for a fre
 the gateway's. A worker stays warm between statements with the lake open (a one-row
 statement takes a few milliseconds), reopens the lake when a new crawl publishes, and is
 replaced when it hits a cap, crashes, has answered 256 statements or waits five minutes (see
-study 0052).
+study 0052). Each statement checks the lake's current manifest (two small files per lake),
+not the gateway's cached position, so a statement right after a crawl reads the new rows.
+A warm worker that dies before it sends its first frame is replaced and the statement runs
+once more on a new process; one that dies after its first frame returns the error.
 Still give the container a memory limit and a token.
 
 A statement planned and never fetched is kept for a minute and holds one query slot. One
