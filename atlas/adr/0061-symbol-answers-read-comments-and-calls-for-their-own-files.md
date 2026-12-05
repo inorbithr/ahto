@@ -80,3 +80,34 @@ keep their one extra rule (a method called through a qualifier in the same langu
   load average of 7 to 9: 50.5 ms and 50.2 ms (-0.5%, p=0.38, no significant change).
 - A new way for a row to name a definition is added once, in `useOf`, and reaches callers
   and references both.
+
+## Amendment, 2026-12-05: callers and references filter by the explained name
+
+Callers (`cc`) joined `calls` to the definitions on `c.callee = d.name`, and references
+(`rc`) joined `symbol_refs` on `x.name = d.name`. Neither join filter reaches the parquet
+scan (see Context), so every caller, test, `relevant_tests` and `impact` answer for a name
+read every call and every reference of the lake into the join. On a common name such as
+`Notify`, `Close` or `spawn` that took 6 to 31 s, and tokio's `Notify` with
+`section: "test"` sometimes ran past the 30 s deadline.
+
+- When `d` holds the definitions of one name (`explain_symbol`, and `impact`,
+  `relevant_tests` and `explain_change` with `args.name`), `callSitesSQL` and
+  `refSitesSQL` also say `c.callee = '<name>'` and `x.name = '<name>'` as a constant
+  (`nameIs` in `src/source/agenttools.go`, quoted with `duckdb.QuoteText`). DuckDB filters
+  the scan by a constant.
+- A diff or path target has many names in `d` and keeps the join alone.
+- The rows are the same: 42 cases (`explain_symbol` with `all`, `caller`, `reference` and
+  `test`, `relevant_tests` and `impact`, for four golang/go and three tokio names) answer
+  the same as a second run of main, one cold call each on a fresh laptop gateway.
+
+| Cases | main mean (ms) | main median (ms) | main max (ms) | branch mean (ms) | branch median (ms) | branch max (ms) |
+|---|---|---|---|---|---|---|
+| all 42 | 6,844 | 1,600 | 30,884 | 800 | 807 | 1,672 |
+| `explain_symbol` caller, reference, test (21) | 6,952 | 3,116 | 30,884 | 639 | 555 | 1,315 |
+| `relevant_tests` (7) | 9,496 | 14,600 | 19,087 | 990 | 1,061 | 1,310 |
+| `impact` (7) | 9,430 | 11,680 | 23,804 | 770 | 788 | 1,010 |
+| `explain_symbol` all (7) | 1,284 | 1,345 | 1,709 | 1,122 | 1,006 | 1,672 |
+
+The second run of main was 5,650 ms mean (max 18,850). The 18 cases slower than 3 s on
+both main runs answer in at most 1,315 ms on the branch.
+

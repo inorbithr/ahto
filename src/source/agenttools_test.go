@@ -1800,9 +1800,16 @@ func TestCommitLangsCache(t *testing.T) {
 
 // TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
 // queries only for a tree that has files of that language, so a Go tree reads the SQL it
-// read before them.
+// read before them. A name is a constant filter of every branch, quoted.
 func TestSitesGatedByLanguage(t *testing.T) {
-	for name, q := range map[string]func(langs) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+		q := func(l langs) string { return site(l, "") }
+		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
+			t.Errorf("%s: the name filters %d of the 3 branches", name, n)
+		}
+		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
+			t.Errorf("%s: no name must add no filter", name)
+		}
 		if none := q(langs{}); strings.Contains(none, "rx") || strings.Contains(none, "starts_with") || strings.Contains(none, "UNION") {
 			t.Errorf("%s: a Go-only tree reads a Rust or JS rule:\n%s", name, none)
 		}
