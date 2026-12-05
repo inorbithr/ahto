@@ -81,9 +81,13 @@ type Ingest struct {
 
 // IngestRoute is the count of one intake route since the gateway started.
 type IngestRoute struct {
-	Accepted     uint64 `json:"accepted"`
-	Unauthorized uint64 `json:"unauthorized"`
-	Failed       uint64 `json:"failed"`
+	Accepted uint64 `json:"accepted"`
+	// AcceptedShared and AcceptedSender split Accepted by the credential that opened the
+	// request: the shared token or a per-sender token (issues #779, #912).
+	AcceptedShared uint64 `json:"accepted_shared"`
+	AcceptedSender uint64 `json:"accepted_sender"`
+	Unauthorized   uint64 `json:"unauthorized"`
+	Failed         uint64 `json:"failed"`
 }
 
 // Build is the binary that runs.

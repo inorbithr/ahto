@@ -172,7 +172,7 @@ func TestIngestCounts(t *testing.T) {
 	st := openStore(t)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	stats := &IngestStats{limit: 3, now: func() time.Time { return now }}
-	hs := httptest.NewServer(st.ingestHandler("s3cret-token-0123456", stats, nil))
+	hs := httptest.NewServer(st.ingestHandler("s3cret-token-0123456", stats, func(tok string) bool { return tok == TokenPrefix+"ok" }))
 	t.Cleanup(hs.Close)
 	if got := stats.Snapshot(); got != nil {
 		t.Fatalf("no request yet, got %+v", got)
@@ -181,12 +181,17 @@ func TestIngestCounts(t *testing.T) {
 	if code := remotePost(t, hs.URL, "/v1/traces", good); code != http.StatusOK {
 		t.Fatalf("good trace: %d", code)
 	}
+	for range 2 {
+		if code := remotePost(t, hs.URL, "/v1/traces", "Bearer "+TokenPrefix+"ok"); code != http.StatusOK {
+			t.Fatalf("sender trace: %d", code)
+		}
+	}
 	for range 3 {
 		remotePost(t, hs.URL, "/v1/traces", "Bearer nope")
 	}
 	remotePost(t, hs.URL, "/wp-login.php", "")
 	s := stats.Snapshot()
-	if tr := s.Routes["/v1/traces"]; tr.Accepted != 1 || tr.Unauthorized != 3 {
+	if tr := s.Routes["/v1/traces"]; tr.Accepted != 3 || tr.AcceptedShared != 1 || tr.AcceptedSender != 2 || tr.Unauthorized != 3 {
 		t.Errorf("traces: %+v", tr)
 	}
 	if o := s.Routes["other"]; o.Unauthorized != 1 {

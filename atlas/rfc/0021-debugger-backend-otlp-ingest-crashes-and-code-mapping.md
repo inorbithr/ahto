@@ -336,6 +336,8 @@ new surface, both open choices:
 - Duplicates found: none for the token. `nodestats` and `identity` each sign with
   `p2p.SignDomain` (reused); `Ingest.Token`'s shared-token path is untouched.
 
+**Credential kind counted, non-ed25519 refused (2026-12-05, issue #912, review of PR #913).** The #785 counter path (`IngestStats.count`, one call per request) now takes the credential that opened the request, and each `nodestats.IngestRoute` carries `accepted_shared` and `accepted_sender` next to `accepted` (their sum). No second counter was added and no proto mirrors `nodestats.Ingest` (the signed node-stats document is JSON), so nothing was regenerated. `ahto node stats` prints the split per route. This is the monitor for sender-token adoption: a sender count that stays zero after rollout means workloads still use the shared token. `MintToken`, and so `ahto debug-token`, refuses a node key that is not ed25519 (`p2p.KeyEd25519`, the only kind `VerifyToken` accepts) with a clear error, where before only the gateway refused such a token. The token has no clock-skew leeway: expiry and the one-hour cap are checked against the gateway's clock, so a sender with a wrong clock fails closed (also in `docs/debugger.md`).
+
 **Third review (2026-12-04, PR #781 hold 3).** The hold was written against 52e252e5; head
 539d6881 already holds the fixes, and this pass re-checked each against the code. Monitors:
 the intake has the `ingest-gate:probe` monitor in this PR; the per-route accepted, 401 and

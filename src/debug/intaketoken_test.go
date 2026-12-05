@@ -1,11 +1,14 @@
 package debug
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,5 +120,17 @@ func TestSenderToken(t *testing.T) {
 	}
 	if code := remotePost(t, hs.URL, "/v1/traces", "Bearer s3cret-token-0123456"); code != http.StatusOK {
 		t.Fatalf("shared token after the revoke: %d", code)
+	}
+}
+
+// A node key that is not ed25519 cannot sign a sender token the intake would accept, so
+// minting refuses it with a clear error instead of leaving the 401 to the gateway.
+func TestMintTokenRefusesNonEd25519(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := MintToken(k, time.Minute, time.Now()); err == nil || tok != "" || !strings.Contains(err.Error(), "not ed25519") {
+		t.Fatalf("p256 key: token %q, err %v", tok, err)
 	}
 }
