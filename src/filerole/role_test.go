@@ -306,3 +306,23 @@ func TestJSConfigExts(t *testing.T) {
 		}
 	}
 }
+
+// TestRustExtHelpers (issue 943): one extension gives the plain ends_with the hand-written
+// checks were, several give an OR, and the regexps built from RustExts match what the literal
+// ones did.
+func TestRustExtHelpers(t *testing.T) {
+	if got, want := EndsWith("path", RustExts), "ends_with(path, '.rs')"; got != want {
+		t.Errorf("EndsWith(RustExts) = %q, want %q", got, want)
+	}
+	if got, want := EndsWith("p", JVMExts), "(ends_with(p, '.java') OR ends_with(p, '.kt'))"; got != want {
+		t.Errorf("EndsWith(JVMExts) = %q, want %q", got, want)
+	}
+	if got, want := RustIntegrationTest, `(^|/)tests/[^/]+\.(rs)$`; got != want {
+		t.Errorf("RustIntegrationTest = %q, want %q", got, want)
+	}
+	for p, want := range map[string]string{"src/a_test.rs": RunnerRust, "src/a.rs": "", "src/a_test.rss": ""} {
+		if got := TestRunner(p); got != want {
+			t.Errorf("TestRunner(%q) = %q, want %q", p, got, want)
+		}
+	}
+}

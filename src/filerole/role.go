@@ -95,14 +95,14 @@ var testNames = []struct {
 	{runner: RunnerJava, pattern: `Tests?` + ExtRegexp(JavaExts)},
 	{runner: RunnerKotlin, pattern: `Tests?` + ExtRegexp(KotlinExts)},
 	{runner: RunnerCSharp, pattern: `Tests?` + ExtRegexp(CSharpExts)},
-	{runner: RunnerRust, pattern: `_test\.rs`},
+	{runner: RunnerRust, pattern: `_test` + ExtRegexp(RustExts)},
 	{runner: RunnerC, pattern: `_test\.c`},
 	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
 }
 
 // RustIntegrationTest is the name of a Rust integration test, tests/<file>.rs. It is a test by
 // its folder, so TestFilePattern leaves it out; relevant_tests adds it for Rust trees.
-const RustIntegrationTest = `(^|/)tests/[^/]+\.rs$`
+var RustIntegrationTest = `(^|/)tests/[^/]+` + ExtRegexp(RustExts) + `$`
 
 // TestFilePattern is every runner's file-name convention in one regexp (_test.go, test_x.py,
 // x.test.ts, FooTests.java, _test.rs). The lake's isTest SQL and the self-review use it, so
@@ -306,6 +306,19 @@ var (
 
 // ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...
 func ExtsSQL(exts []string) string { return "'" + strings.Join(exts, "', '") + "'" }
+
+// EndsWith is the SQL test that a path column ends in one of a language's extensions
+// (RustExts and the others). For one extension it is a plain ends_with.
+func EndsWith(col string, exts []string) string {
+	a := make([]string, len(exts))
+	for i, e := range exts {
+		a[i] = "ends_with(" + col + ", '" + e + "')"
+	}
+	if len(a) == 1 {
+		return a[0]
+	}
+	return "(" + strings.Join(a, " OR ") + ")"
+}
 
 // ExtRegexp is a language's extensions as a regexp alternation with no anchor: \.(js|jsx|...).
 // Every hand-written pattern that names a language by extension is built from it.
