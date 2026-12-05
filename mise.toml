@@ -435,7 +435,7 @@ run = "buf generate"
 
 # ---- gates ----
 
-# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, the
+# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, at most 8 like mise, the
 # same cap as `ahto check run`) instead of mise's 8: mise has no per-task or conditional jobs
 # setting, so a wrapper passes -j. In CI nothing changes: mise's own jobs setting applies.
 # MISE_JOBS or `mise run check:all -j N` still picks a number.

@@ -372,6 +372,28 @@ The wall times were 409 to 455 s in every arm (runs 1 to 7: 445, 453, 455, 418, 
 
 **Not proven live.** The real cap on a 14-CPU Mac; the host load average (shared, so not comparable); CI (unchanged by the cap).
 
+### Follow-up, 2026-12-05: the cap never exceeds mise's default of 8 (issue #886)
+
+**Asked.** Off CI, `mise run check` must never allow more tasks than mise's own default of 8. Keep one source for the number.
+
+**Found.** Study #748 (measured the same day) showed `DefaultJobs()` returning cpus/4, which is 12 on 48 CPUs: above mise's 8, so the cap was a no-op there. The cap only helps hosts with fewer than 32 CPUs.
+
+**Decided.** One constant, `maxLocalJobs = 8`, inside `defaultJobs` in `src/check/load.go`. Off CI the answer is `min(8, max(1, cpus/4))`. In CI it is still the CPU count. `ahto check jobs`, the `check` wrapper in `mise.toml` and `ahto check run` all read `DefaultJobs()`, so no second function exists. The `mise.toml` comment says "at most 8 like mise".
+
+**Built.** `maxLocalJobs` in `src/check/load.go`; table cases for 32, 48 and 128 CPUs (all 8) and CI on 48 CPUs (48) in `TestDefaultJobs`; the `mise.toml` comment.
+
+**Measured (a shared build host, 48 CPUs, always loaded, same method as #748).** One `setsid` tree under `/usr/bin/time -v` with a 1 s `ps` sampler, empty GOCACHE per run, same commit in two trees. Order: new, old, new, jobs 3.
+
+| arm | jobs | CPU s | mean running | peak running | peak procs | peak tree RSS |
+|---|---|---|---|---|---|---|
+| new `check` (this fix) | 8 | 8589, 8581 | 10.0, 10.4 | 131, 133 | 422, 428 | 14.9 to 15.2 GB |
+| old `check` (check:all) | 8 | 8807 | 11.1 | 156 | 475 | 17.3 GB |
+| `-j 3` (14-CPU Mac cap) | 3 | 7076 | 3.8 | 53 | 182 | 11.1 GB |
+
+The new `check` prints 8 on this host, the same as mise's default, and sits at or just below the old arm (mean running 10.0 to 10.4 against 11.1; the #748 old arm ranged 10.5 to 12.4, so this is inside the noise). The cap is no longer above mise's default. It cannot go lower on a big host, because 8 is the default. The first acceptance idea, a mean running count at or below the Mac-sized run's, is not reachable with 8 tasks: 3 jobs run about 4. The jobs 3 run exited 1 on one test, `TestDirectMatchesBufconn/deadline_expires` (the error text differs under load; issue #892), unrelated to the cap.
+
+**Not proven live.** A real 14-CPU Mac run (the jobs 3 arm stands in). One old run and one jobs 3 run only; the host load average beside each run (20 to 37) is context, not a result.
+
 ## The docs-only list lives in ci/checks.json, 2026-12-04 (#717)
 
 **Asked.** The plan job of ci.yml listed the checks that run without the CI image (docs:public, merge-markers, ui, secrets) in a shell `case`, a second copy of what ci/checks.json already names.
