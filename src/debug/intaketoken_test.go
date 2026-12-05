@@ -87,7 +87,15 @@ func TestSenderToken(t *testing.T) {
 		t.Error("token of a person's device accepted")
 	}
 	tok, _ := MintToken(wk, time.Minute, now)
-	if VerifyToken(tok[:len(tok)-2]+"AA", snap, now) == nil || VerifyToken("ahto1.x.y", snap, now) == nil || VerifyToken("plain", snap, now) == nil {
+	// Flip one signature character to a different one. A constant tail ("AA") is a no-op when
+	// the token already ends in it (#950), and the last base64 chars hold padding bits that
+	// decode the same, so tamper a character inside the signature instead.
+	at, repl := len(tok)-10, byte('A')
+	if tok[at] == repl {
+		repl = 'B'
+	}
+	tampered := tok[:at] + string(repl) + tok[at+1:]
+	if VerifyToken(tampered, snap, now) == nil || VerifyToken("ahto1.x.y", snap, now) == nil || VerifyToken("plain", snap, now) == nil {
 		t.Error("a tampered or malformed token accepted")
 	}
 	if VerifyToken(tok, nil, now) == nil {
