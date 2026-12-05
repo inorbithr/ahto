@@ -902,3 +902,42 @@ func TestRustTestMacroRepetitionAndPaste(t *testing.T) {
 		t.Errorf("test_macro rows = %d (want 3), add calls = %d (want the repetition body's and the others')", tests, adds)
 	}
 }
+
+// TestRustTestMacroRepetitionStrayChunks (issue 927): a separator inside a closure's
+// parameters or a generic list cuts a chunk the matcher does not describe; it names no test.
+func TestRustTestMacroRepetitionStrayChunks(t *testing.T) {
+	src := "macro_rules! cl {\n" + // 1
+		"    ($($name:ident => $f:expr),*) => {\n" + // 2
+		"        $( #[test] fn $name() { let _ = $f; } )*\n" + // 3
+		"    };\n" + // 4
+		"}\n" + // 5
+		"macro_rules! gen {\n" + // 6
+		"    ($($name:ident: $v:expr),*) => {\n" + // 7
+		"        $( #[test] fn $name() { let _ = $v; } )*\n" + // 8
+		"    };\n" + // 9
+		"}\n" + // 10
+		"cl!(first => |a, b| a + b, second => |a, b| a * b);\n" + // 11
+		"gen!(x: Foo::<1, 2>::new(), y: 3);\n" + // 12
+		"gen!(u: 1, v: -1);\n" + // 13
+		"gen!(p: |a, b: i32| a, q: 3);\n" + // 14
+		"gen!(m: 1 | 2, n: 3);\n" // 15: a bit-or cannot be told from a closure: no name
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_call" {
+			got[fmt.Sprintf("%s:%s@%d", im.Path, im.Name, im.StartLine)] = true
+		}
+	}
+	want := []string{"cl:first@11", "cl:second@11", "gen:x@12", "gen:y@12", "gen:u@13", "gen:v@13", "gen:p@14", "gen:q@14", "gen:@15"}
+	if len(got) != len(want) {
+		t.Errorf("call rows = %v, want exactly %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing call row %s; got %v", w, got)
+		}
+	}
+}

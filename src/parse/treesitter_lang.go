@@ -1372,6 +1372,7 @@ type testMacro struct {
 	nargs int                // the lead fragments
 	rep   bool               // the matcher has a repetition after the lead
 	sep   string             // the repetition's separator, empty when it has none
+	shape []string           // the tokens a chunk starts with: "$ident", "$literal", "$tt" or the literal token
 }
 
 // macroAt is where a metavariable is in the matcher: a lead fragment, or a token of the
@@ -1469,6 +1470,7 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 				pos = -1
 			} else if pos >= 0 {
 				pos++
+				m.shape = append(m.shape, "$"+strings.TrimSpace(spec))
 			}
 			continue
 		}
@@ -1477,6 +1479,7 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 				pos = -1 // a group of tokens: the places after it are not counted
 			} else {
 				pos++
+				m.shape = append(m.shape, t.text(c))
 			}
 		}
 	}
@@ -1486,37 +1489,6 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 			m.sep = last.kind
 		}
 	}
-}
-
-// fragments is the source text of the top-level comma-separated parts of the token tree tt,
-// without its brackets; an empty tree has none.
-func (t *tsx) fragments(tt *tsn) []string {
-	var out []string
-	if tt == nil {
-		return nil
-	}
-	var first, last *tsn
-	flush := func() {
-		if first != nil {
-			out = append(out, t.str[first.start:last.end])
-		}
-		first, last = nil, nil
-	}
-	for i, k := range tt.kids {
-		if i == 0 || i == len(tt.kids)-1 { // the brackets
-			continue
-		}
-		if k.kind == "," {
-			flush()
-			continue
-		}
-		if first == nil {
-			first = k
-		}
-		last = k
-	}
-	flush()
-	return out
 }
 
 // callArgs reads the arguments tt of an invocation by the matcher of m: the lead fragments
@@ -1549,8 +1521,16 @@ func (t *tsx) callArgs(tt *tsn, m *testMacro) (lead []string, chunks [][]*tsn, o
 		return lead, nil, false // with no separator the chunks are not told apart
 	}
 	var cur []*tsn
+	inPipe := false // inside a closure's parameter list |a, b|: its commas do not split
 	for _, k := range ks[i:] {
-		if k.kind == m.sep {
+		if k.kind == "|" {
+			if inPipe {
+				inPipe = false
+			} else if len(cur) == 0 || !rustOperand(cur[len(cur)-1]) {
+				inPipe = true // a | after a value is a bit-or, not a closure
+			}
+		}
+		if k.kind == m.sep && !inPipe {
 			chunks, cur = append(chunks, cur), nil
 			continue
 		}
@@ -1564,6 +1544,58 @@ func (t *tsx) callArgs(tt *tsn, m *testMacro) (lead []string, chunks [][]*tsn, o
 		}
 	}
 	return lead, kept, true
+}
+
+// chunkFits says whether the chunk of tokens starts the way the matcher's repetition does:
+// each counted place is the token its fragment (or literal) says. A separator inside a closure
+// (|a, b|) or a generic list (Foo::<1, 2>) cuts a chunk that does not, and it names no test.
+func (t *tsx) chunkFits(m *testMacro, chunk []*tsn) bool {
+	if len(chunk) < len(m.shape) {
+		return false
+	}
+	for i, want := range m.shape {
+		k := chunk[i]
+		switch want {
+		case "$ident":
+			if !rustWord(k) {
+				return false
+			}
+		case "$literal":
+			if k.kind == "-" || !strings.HasSuffix(k.kind, "_literal") && k.kind != "true" && k.kind != "false" {
+				return false
+			}
+		case "$tt", "$lifetime":
+		default:
+			if t.text(k) != want {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// rustOperand says whether the token ends a value (a name, a literal, a bracketed group), so a
+// | after it is a bit-or and a | after anything else opens a closure.
+func rustOperand(k *tsn) bool {
+	return rustWord(k) || k.kind == "token_tree" || strings.HasSuffix(k.kind, "_literal")
+}
+
+// openPipe says whether a chunk holds an odd number of | tokens: a separator fell inside a
+// closure's parameter list that never closed, or the | is a bit-or the split took for a closure. Either way the cut is not
+// known to be right, so the invocation names no test. (|| is one token, an empty closure.)
+func openPipe(chunks [][]*tsn) bool {
+	for _, c := range chunks {
+		n := 0
+		for _, k := range c {
+			if k.kind == "|" {
+				n++
+			}
+		}
+		if n%2 == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // rustTestMacroCall adds the test_macro_call rows of the invocation n of a macro that writes
@@ -1597,10 +1629,19 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 			add(t.compose(tpl, m, lead, nil))
 			continue
 		}
-		if len(chunks) == 0 {
-			add("")
-		}
+		var fit [][]*tsn
 		for _, c := range chunks {
+			if t.chunkFits(m, c) {
+				fit = append(fit, c)
+			}
+		}
+		if openPipe(chunks) {
+			fit = nil // a | cut apart (a closure's parameters, or a bit-or): no chunk can be trusted
+		}
+		if len(fit) == 0 {
+			add("") // nothing reads: the whole-target fallback
+		}
+		for _, c := range fit {
 			add(t.compose(tpl, m, lead, c))
 		}
 	}
@@ -1681,8 +1722,8 @@ func (t *tsx) fnTpl(ks []*tsn) nameTpl {
 	if len(ks) == 0 {
 		return nil
 	}
-	switch k := ks[0]; {
-	case k.kind == "token_tree":
+	switch k := ks[0]; k.kind {
+	case "token_tree":
 		inner := k.kids
 		if len(inner) < 4 || inner[1].kind != "<" || inner[len(inner)-2].kind != ">" {
 			return nil
