@@ -1488,18 +1488,20 @@ func TestCommitLangsCache(t *testing.T) {
 	}
 }
 
-// TestUseOfGatedByLanguage: the Rust and relative-import clauses are in the SQL only for a
-// tree that has files of that language, so a Go tree costs what it did before them.
-func TestUseOfGatedByLanguage(t *testing.T) {
-	none := useOf("c", "cf.path", langs{})
-	if strings.Contains(none, "rx") || strings.Contains(none, "crates") || strings.Contains(none, "starts_with") {
-		t.Errorf("a Go-only use rule reads a Rust or JS clause:\n%s", none)
-	}
-	if rs := useOf("c", "cf.path", langs{rs: true}); !strings.Contains(rs, "rx") || strings.Contains(rs, "'.mjs'") {
-		t.Error("the Rust-only use rule must hold rustOf and not relImportOf")
-	}
-	if js := useOf("c", "cf.path", langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
-		t.Error("the JS-only use rule must hold relImportOf and not rustOf")
+// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
+// queries only for a tree that has files of that language, so a Go tree reads the SQL it
+// read before them.
+func TestSitesGatedByLanguage(t *testing.T) {
+	for name, q := range map[string]func(langs) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+		if none := q(langs{}); strings.Contains(none, "rx") || strings.Contains(none, "starts_with") || strings.Contains(none, "UNION") {
+			t.Errorf("%s: a Go-only tree reads a Rust or JS rule:\n%s", name, none)
+		}
+		if rs := q(langs{rs: true}); !strings.Contains(rs, "rx") || strings.Contains(rs, "'.mjs'") {
+			t.Errorf("%s: the Rust-only tree must hold rustOf and not relImportOf", name)
+		}
+		if js := q(langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
+			t.Errorf("%s: the JS-only tree must hold relImportOf and not rustOf", name)
+		}
 	}
 }
 

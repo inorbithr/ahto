@@ -355,26 +355,14 @@ func relImportOf(x, col string) string {
 
 // useOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d outside a method's own rule, by the rules callers and references share:
-// in the same file (the parser resolved it), through an import of d's directory, by
-// a bare name in d's own directory and language (one package), or through a relative
-// JS or TS import (relImportOf), or through a Rust module path (rustOf).
-//
-// The two language clauses are added only for a tree that has files of that language (l), so
-// a tree without Rust or JS reads the SQL it read before they existed.
-func useOf(x, col string, l langs) string {
-	s := `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
+// in the same file (the parser resolved it), through an import of d's directory, or by
+// a bare name in d's own directory and language (one package). The JS and Rust rules
+// (relImportOf, rustOf) are added as branches of the site queries (langBranches).
+func useOf(x, col string) string {
+	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
   OR (d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL AND ` + dirOf(col) + ` = d.dir
-    AND ` + extOf(col) + ` = ` + extOf("d.path") + `)`
-	if l.js {
-		s += `
-  OR ` + relImportOf(x, col)
-	}
-	if l.rs {
-		s += `
-  OR ` + rustOf(x, col)
-	}
-	return s + `)`
+    AND ` + extOf(col) + ` = ` + extOf("d.path") + `))`
 }
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
@@ -583,7 +571,8 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only.
 func callSitesSQL(l langs) string {
-	return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+	sel := func(where string) string {
+		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
@@ -595,9 +584,29 @@ func callSitesSQL(l langs) string {
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path", l) + `
+WHERE d.kind <> 'field' AND ` + where
+	}
+	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
+	return sel(base) + langBranches(sel, "c", "cf.path", base, l)
+}
+
+// langBranches is the extra rows the language rules add to the base rule of a site query:
+// one branch per language of the tree (l), each read only over the files of that language,
+// so the module-path joins never run over the pairs of other files, and each leaving out a
+// row the base rule already has. A tree without Rust or JS adds nothing, so it reads the
+// SQL it read before they existed. sel is the query of the site with its rule as the
+// argument.
+func langBranches(sel func(string) string, x, col, base string, l langs) string {
+	var s string
+	if l.js {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+relImportOf(x, col))
+	}
+	if l.rs {
+		s += "\nUNION ALL\n" + sel(`coalesce(`+base+`, false) = false AND `+rustOf(x, col))
+	}
+	return s
 }
 
 // goParam matches one "name Type" of a Go signature, the name in group 1 and the type's
@@ -614,10 +623,14 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in.
 func refSitesSQL(l langs) string {
-	return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
+	sel := func(where string) string {
+		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field' AND ` + useOf("x", "rf.path", l)
+WHERE d.container IS NULL AND d.kind <> 'field' AND ` + where
+	}
+	base := useOf("x", "rf.path")
+	return sel(base) + langBranches(sel, "x", "rf.path", base, l)
 }
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
