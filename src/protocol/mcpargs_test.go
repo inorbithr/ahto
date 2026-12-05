@@ -41,6 +41,8 @@ func TestArgSetKinds(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{``, `{"repo":"d"}`},
 		{`null`, `{"repo":"d"}`},
+		// Whitespace-only arguments are empty: they get the default (they were left alone before #866).
+		{" \n\t ", `{"repo":"d"}`},
 		{`{"repo":""}`, `{"repo":"d"}`},
 		{`{"repo":"x"}`, `{"repo":"x"}`},
 		{`[1]`, `[1]`},

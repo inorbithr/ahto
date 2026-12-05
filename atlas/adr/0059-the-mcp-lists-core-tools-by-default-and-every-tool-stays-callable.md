@@ -170,7 +170,18 @@ a direct built-in reads `max_bytes` and `skip` from it with no decode.
 Built: the tests `TestArgSetSharedAcrossSteps`, `TestArgSetKinds`,
 `TestDirectCallArgsFeedSizeOptions`; the existing `TestAliasRepo`, `TestScopeRepo`,
 `TestMCPDirectBuiltins` and `TestSizeOptions` pass unchanged in what they assert. Bench (BenchmarkMCPCall warm, default view, 6 alternating pairs of 3 runs on a shared
-48-core host at load 16 to 32): median ns/op explain_symbol 1.96 ms vs 1.97 ms, impact 1.98 ms vs
-2.14 ms, get_file 1.12 ms vs 1.17 ms (main vs branch), within the noise of that load; allocs
-per op +2 to +3. The default view decodes once on both sides, so level is the expected result.
-The scoped and direct built-in paths gain a decode but no benchmark covers them (follow-up).
+48-core host at load 16 to 32): median ns/op explain_symbol 1.96 ms vs 1.97 ms, impact 1.98 ms
+vs 2.14 ms, get_file 1.12 ms vs 1.17 ms (main vs branch); allocs per op +2 to +3. The default
+view decodes once on both sides, so no measurable change in time is the expected result.
+
+The scoped and direct built-in paths got their own cases (#894): `scoped_get_file`,
+`scoped_alias_get_file` and `direct_explain_symbol`. 4 alternating pairs of 3 runs, load 12 to
+21, median main vs branch: scoped_get_file 974 us vs 1059 us, allocs 2357 vs 2351 (-6);
+scoped_alias_get_file 981 us vs 1014 us, allocs 2369 vs 2355 (-14); direct_explain_symbol
+1.71 ms vs 1.79 ms, allocs 6003 vs 6002 (-1). There is no measurable change in time: a call is
+about 1 ms and a decode of a small object is microseconds. The alloc counts are the evidence.
+
+One behaviour change: arguments that are only whitespace (spaces, tabs, newlines) are now
+empty, like a missing or null value, because `object()` trims with `bytes.TrimSpace`. The
+scope default (`withDefaultArg`) fills them in; before, it left them alone, as they did not
+decode. `TestArgSetKinds` pins this.
