@@ -109,9 +109,14 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	}
 	defer release()
 	tr.seq = st.seq
+	// HEAD is the head, as no commit is: with no repo it searches every repository.
+	rev := req.GetCommit()
+	if rev == "HEAD" {
+		rev = ""
+	}
 	var repos []*query.Repo
-	if req.GetRepo() != "" || req.GetCommit() != "" {
-		r, err := st.repoAt(ctx, req.GetRepo(), req.GetCommit())
+	if req.GetRepo() != "" || rev != "" {
+		r, err := st.repoAt(ctx, req.GetRepo(), rev)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +142,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		return v.(*sourcev1.SearchResponse), nil
 	}
 	tr.search.Repos = len(repos)
-	parts, err := s.searchParts(ctx, st, repos, req.GetCommit(), words, kinds, limit, budget, tr.search)
+	parts, err := s.searchParts(ctx, st, repos, rev, words, kinds, limit, budget, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +298,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 			return err
 		}
 		p.total = total
-		lines := s.declLines(ctx, st, r, hits)
+		lines := s.declLines(ctx, st, r, head, atHead, hits)
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Symbol{Symbol: &sourcev1.SymbolHit{
 				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: lake.Int32(int(h.StartLine)),
@@ -370,10 +375,11 @@ func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.Searc
 	return hits, total, nil
 }
 
-// grep finds the lines of r's head that hold every word: from the code index when it is
-// built (codeindex.go), else by git grep on r's mirror within budget, starting the index
-// for the next call when indexed (head is the default branch head). more says there are more lines than it returned; short says that is
-// because the budget ran out.
+// grep finds the lines of r at commit head that hold every word: when indexed (head is the
+// default branch head) from the code index once it is built (codeindex.go), else by git
+// grep on r's mirror within budget, starting the index for the next call when indexed.
+// more says there are more lines than it returned; short says that is because the budget
+// ran out.
 func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, indexed bool, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
 	var x *codeIndex
 	if indexed {
@@ -534,22 +540,41 @@ func mergeRanges(ranges [][2]int) [][2]int {
 // maxDeclLine bounds the declaration line a symbol hit carries, in bytes.
 const maxDeclLine = 200
 
-// declLines is the line each hit is declared on, as written, read from its blob once per
-// blob: with it the model need not read the file to see the declaration (the History
-// bench, 2026-12-05). A blob that cannot be read leaves its hits' lines empty.
-func (s *Server) declLines(ctx context.Context, st *state, r *query.Repo, hits []query.SymbolHit) []string {
+// declLines is the line each hit is declared on, as written: with it the model need not
+// read the file to see the declaration (the History bench, 2026-12-05). At the head it is
+// read from the code index once that is built, with no call to git; else from each
+// distinct blob once. A blob that cannot be read leaves its hits' lines empty.
+func (s *Server) declLines(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, hits []query.SymbolHit) []string {
 	out := make([]string, len(hits))
-	dir, err := st.engine.MirrorDir(r.Row.RepoID)
-	if err != nil || len(hits) == 0 {
-		return out
+	var x *codeIndex
+	if atHead && len(hits) > 0 {
+		x, _ = s.codeIndex(ctx, st, r, head, false)
 	}
-	texts := map[string][]byte{}
+	var (
+		dir   string
+		texts map[string][]byte // read from git, only for the hits the index does not hold
+	)
 	for i, h := range hits {
-		if h.Blob == "" || h.StartLine < 1 {
+		if h.StartLine < 1 {
 			continue
+		}
+		if b, ok := x.textOf(h.Path); ok {
+			out[i] = lineOf(b, int(h.StartLine))
+			continue
+		}
+		if h.Blob == "" {
+			continue
+		}
+		if texts == nil {
+			d, err := st.engine.MirrorDir(r.Row.RepoID)
+			if err != nil {
+				return out
+			}
+			dir, texts = d, map[string][]byte{}
 		}
 		b, ok := texts[h.Blob]
 		if !ok {
+			var err error
 			if b, err = s.blobs.read(ctx, s, r.Row.RepoID, dir, git.OID(h.Blob)); err != nil {
 				s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: search could not read a symbol's blob")
 			}

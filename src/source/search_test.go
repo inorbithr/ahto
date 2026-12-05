@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -321,10 +322,28 @@ func TestSearch(t *testing.T) {
 			repo = id // the fixture's one repository
 		}
 		release()
-		waitCodeIndex(t, f.srv, repo)
+		x := waitCodeIndex(t, f.srv, repo)
 		r := search(url.Values{"text": {"conn"}, "timeout": {"0.000000001s"}})
 		if code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE); code.GetPartial() || code.GetTotal() == 0 {
 			t.Errorf("code from the index: %v", code)
+		}
+		// A symbol's declaration line is read from the index's text, with no call to git.
+		if b, ok := x.textOf("net/reconnect.go"); !ok || !bytes.HasPrefix(b, []byte("package net\n")) {
+			t.Errorf("textOf(net/reconnect.go) = %q, %v", b, ok)
+		}
+		if _, ok := x.textOf("net/none.go"); ok {
+			t.Error("textOf(net/none.go) found a file")
+		}
+		if _, ok := (*codeIndex)(nil).textOf("net/reconnect.go"); ok {
+			t.Error("a nil index found a file")
+		}
+		r = search(url.Values{"text": {"reconnect"}, "kinds": {"SEARCH_KIND_SYMBOL"}})
+		if h := group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL).GetHits(); len(h) == 0 || h[0].GetSymbol().GetLine() != "func Reconnect(c *Conn) *Conn { _ = c.Close(); return OpenConn() }" {
+			t.Errorf("Reconnect from the index: %v", h)
+		}
+		// HEAD with no repo is the head of every repository, as no commit is.
+		if r := search(url.Values{"text": {"conn"}, "commit": {"HEAD"}}); group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL).GetTotal() != 5 {
+			t.Errorf("commit HEAD with no repo: %v", r)
 		}
 	})
 
