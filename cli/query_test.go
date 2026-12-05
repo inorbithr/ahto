@@ -32,7 +32,7 @@ import (
 
 // lakeCLI crawls the history fixture into a new lake and returns a function that runs
 // ahto on it and fails the test on an error.
-func lakeCLI(t *testing.T) (ahto func(args ...string) string, lakeDir, work string) {
+func lakeCLI(t testing.TB) (ahto func(args ...string) string, lakeDir, work string) {
 	t.Helper()
 	work = historyFixture(t)
 	lakeDir = filepath.Join(t.TempDir(), "lake")
@@ -42,7 +42,7 @@ func lakeCLI(t *testing.T) (ahto func(args ...string) string, lakeDir, work stri
 }
 
 // ahtoOn returns a function that runs ahto on the lake in lakeDir and fails t on an error.
-func ahtoOn(t *testing.T, lakeDir string) func(args ...string) string {
+func ahtoOn(t testing.TB, lakeDir string) func(args ...string) string {
 	return func(args ...string) string {
 		t.Helper()
 		out, err := runCLI(t, "", append([]string{"--lake", lakeDir}, args...)...)
