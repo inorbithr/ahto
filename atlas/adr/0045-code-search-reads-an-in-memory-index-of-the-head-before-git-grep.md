@@ -127,3 +127,9 @@ per head.
   head. A search at another commit skips both and answers from the lake rows of that commit
   and `git grep` at it, the paths this ADR keeps for an index that is not built. A head
   search is unchanged.
+- **A symbol hit carries its line.** Each symbol hit has `line`, the text of `start_line`
+  as written, trimmed and cut at 200 bytes. The symbols query and the search index carry
+  each symbol's blob id (one string per blob in the index). The answer reads each distinct
+  blob once, at the head or at the commit asked for. A blob that cannot be read leaves
+  `line` empty. Before this, the model searched, then read the file only to see the
+  declaration.
