@@ -716,6 +716,14 @@ Decided: one `BenchmarkQueryService` in `cli/queryservice_bench_test.go` with su
 
 Run on the build host: `taskset -c 8-11 go test -tags=duckdb_arrow -run '^$' -bench QueryService -count=10 ./cli | benchstat -`. `Slots` measures what main does today: SQL statements compete for `lake.limits.query_running` slots. When typed actions take a query slot (#906), the typed path joins that queue; add a typed sub-benchmark there to compare.
 
+### One reader for the lake marker and the current manifest (2026-12-05, #898)
+
+The gate for #889 found two readers of the same two lake files: `filelist.CurrentStamp` had its own parse of `LAKE`, and `lake.CurrentPosition` had its own `ReadDir(manifest/)` for the empty-lake check, a copy of `manifestSeqs`. Found by grep on main e0530365; the other readers are `Open` (`readMarker`, which also writes the marker and checks `format`) and `loadCurrent` (which parses the manifest).
+
+Decided: `lake.ReadHead(dir)` returns the lake id, the current sequence and the file name for one lake dir. `CurrentPosition` and `CurrentStamp` both call it. `parseMarker` is the one parse of the `LAKE` bytes, also used by `Open`. `manifestSeqs` now takes an `fs.FS` and is the one empty-lake check (`loadCurrent` and `ReadHead`). Behaviour is the same: a missing marker wraps `fs.ErrNotExist` and `CurrentPosition` skips the lake; a missing `current` is sequence 0 only with no manifest files; an unreadable or unnamed `current` is an error (ok=false, or a stamp error). One small tightening: the empty check counts regular manifest files only, as `loadCurrent` already did.
+
+Bench (nevio-server, 8 alternating runs, 20000 iterations): `CurrentPosition` 18.36us vs 18.41us (no change), `CurrentStamp` 17.31us vs 17.65us (+2%, microseconds). Tests: `TestReadHead`, the existing `TestCurrentPosition` and `filelist` stamp tests, and the lake, filelist and source packages.
+
 ### One lake engine, one rpc list, slots for typed actions (2026-12-05, #901, #902, #903)
 
 Asked: after #891 the query service ran two lake engines (the SQL one behind `RunQuery`, and the one `source.New` builds for the typed actions, each with its own `StartReader` poll), three lists of source rpcs (`light.Rpcs`, `light.Typed`, the proto `SourceService_ServiceDesc.Methods`), and typed actions that skipped the query slots and the per-peer cap.

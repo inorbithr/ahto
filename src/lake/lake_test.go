@@ -20,7 +20,7 @@ type row struct {
 	Size int64  `parquet:"size"`
 }
 
-func settings(t *testing.T) Settings {
+func settings(t testing.TB) Settings {
 	t.Helper()
 	var s Settings
 	s.SetDefaults()
@@ -28,7 +28,7 @@ func settings(t *testing.T) Settings {
 	return s
 }
 
-func OpenWrite(t *testing.T, s Settings) *Lake {
+func OpenWrite(t testing.TB, s Settings) *Lake {
 	t.Helper()
 	l, err := Open(t.Context(), s, Write)
 	if err != nil {
@@ -38,7 +38,7 @@ func OpenWrite(t *testing.T, s Settings) *Lake {
 }
 
 // publishRows runs one crawl that writes n rows to the table "commits".
-func publishRows(t *testing.T, l *Lake, n int) error {
+func publishRows(t testing.TB, l *Lake, n int) error {
 	t.Helper()
 	r, err := l.Begin(t.Context())
 	if err != nil {
