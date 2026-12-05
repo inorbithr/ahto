@@ -1361,7 +1361,6 @@ func defLangs(ctx context.Context, r *query.Repo, c git.OID, call function.Built
 	return l, err
 }
 
-
 // langProbe keeps the answers of commitLangs per commit.
 var langProbe = struct {
 	sync.Mutex
