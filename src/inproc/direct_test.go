@@ -133,6 +133,10 @@ func TestDirectMatchesBufconn(t *testing.T) {
 		req  *testpb.SimpleRequest
 		opts []grpc.CallOption
 		want codes.Code
+		// codeOnly skips the message comparison. A deadline that expires while the call is
+		// in flight is raced by the transport: bufconn reports either "context deadline
+		// exceeded" or "stream terminated by RST_STREAM ...", the code is the same.
+		codeOnly bool
 	}
 	bg := func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }
 	cases := []tc{
@@ -148,7 +152,7 @@ func TestDirectMatchesBufconn(t *testing.T) {
 		{name: "header and trailer", ctx: bg, req: &testpb.SimpleRequest{Payload: body("header")}},
 		{name: "deadline expires", ctx: func() (context.Context, context.CancelFunc) {
 			return context.WithTimeout(context.Background(), 30*time.Millisecond)
-		}, req: &testpb.SimpleRequest{Payload: body("wait")}, want: codes.DeadlineExceeded},
+		}, req: &testpb.SimpleRequest{Payload: body("wait")}, want: codes.DeadlineExceeded, codeOnly: true},
 		{name: "deadline already passed", ctx: func() (context.Context, context.CancelFunc) {
 			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		}, req: &testpb.SimpleRequest{Payload: body("hello")}, want: codes.DeadlineExceeded},
@@ -182,7 +186,7 @@ func TestDirectMatchesBufconn(t *testing.T) {
 			if viaConn.code != c.want {
 				t.Fatalf("over bufconn: %v %q, want %v", viaConn.code, viaConn.msg, c.want)
 			}
-			if viaDirect.code != viaConn.code || viaDirect.msg != viaConn.msg {
+			if viaDirect.code != viaConn.code || (!c.codeOnly && viaDirect.msg != viaConn.msg) {
 				t.Errorf("status: direct %v %q, bufconn %v %q", viaDirect.code, viaDirect.msg, viaConn.code, viaConn.msg)
 			}
 			if !proto.Equal(viaDirect.reply, viaConn.reply) {
