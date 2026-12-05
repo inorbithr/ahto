@@ -18,7 +18,7 @@ ahto query explain "select ..."              # the plan of a query, with rows an
 ahto query export --format parquet --out authors.parquet "select ..."   # json, csv, parquet or arrow
 ```
 
-`ahto query schema` with no table prints every table and column with its description.
+`ahto query schema` with no table prints every table and column with its description, the lake's tables first and then the derived `fn_` tables, in the order `query tables`, the workbench schema and Flight SQL `GetTables` use.
 
 ## Macros
 

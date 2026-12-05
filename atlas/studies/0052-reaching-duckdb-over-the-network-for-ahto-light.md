@@ -584,6 +584,36 @@ Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publis
 as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
 closed.
 
+## One table list for four callers (#870, 2026-12-05)
+
+Asked: `query.Tables` (stats) and `ahto query schema` still built their own table lists after
+#865, and `ahto query schema` (`lake.Schema`) left out the derived fn_ tables the workbench
+and the query service show.
+
+Found (main c252ad02): `source` imports `query`, so `query.Tables` could not call
+`source.ListTables`. `query.Engine.Derived` and `query.Tables` each did the same union, sort
+and compact of the derived tables of the lakes. `lake.Schema` was used only by the CLI.
+`go list -deps ./src/source` is the same before and after (diff in the PR).
+
+Decided and built: the list moves down to `lake` and every caller uses it.
+
+- `lake.TableNames(derived)`: the one order, the lake's tables in `lake.Tables` order, then
+  the derived tables sorted. Used by the workbench `GetSchema`, the query service
+  `DoGetTables`, `query.Tables` and `ahto query schema`. `source.ListTables` is gone.
+- `lake.DerivedOf(manifests...)`: the one union of derived tables (sorted, once each);
+  `Engine.Derived` and `query.Tables` call it.
+- `Engine.DerivedColumns`: the one `DESCRIBE` of a derived table, used by the workbench and
+  the CLI. The CLI has no function manifests, so a derived column there carries the generic
+  description.
+- `ahto query schema` walks the list with `source.WalkTables`, so it now lists derived
+  tables, and a table name that is not in the list is an error that names the list.
+  `lake.Schema` (the fourth walk) is removed. `ahto query schema` now opens the lakes, as
+  `query tables` does.
+
+Proof: `TestTableNamesOrder`, `TestTablesOrderAndDerived`, `TestQuerySchemaListsDerivedTables`
+(schema and tables list the same names in the same order), and the existing workbench and
+Flight SQL order tests.
+
 ### Release upload and image (2026-12-05, #861)
 
 The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.

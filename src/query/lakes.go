@@ -234,12 +234,32 @@ func (e *Engine) MirrorDir(repoID string) (string, error) {
 
 // Derived are the derived fn_ tables the engine reads, from every lake, sorted.
 func (e *Engine) Derived() []string {
-	names := e.m.Derived()
+	ms := []lake.Manifest{e.m}
 	for _, p := range e.others {
-		names = append(names, p.m.Derived()...)
+		ms = append(ms, p.m)
 	}
-	slices.Sort(names)
-	return slices.Compact(names)
+	return lake.DerivedOf(ms...)
+}
+
+// DerivedColumns is the columns of the derived table name as DuckDB describes them. docs
+// maps a column to what it means (the function's manifest); a column it does not name
+// gets a generic description.
+func (e *Engine) DerivedColumns(ctx context.Context, name string, docs map[string]string) ([]lake.Column, error) {
+	cols, err := e.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(name))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]lake.Column, 0, len(cols.Rows))
+	for _, r := range cols.Rows {
+		col, _ := r[0].(string)
+		typ, _ := r[1].(string)
+		desc := docs[col]
+		if desc == "" {
+			desc = "written by a function of the lake"
+		}
+		out = append(out, lake.Column{Name: col, Type: typ, Doc: desc})
+	}
+	return out, nil
 }
 
 // dirs are the directories of the engine's lakes, absolute. An engine with no lake
