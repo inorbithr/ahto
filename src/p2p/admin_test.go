@@ -89,7 +89,7 @@ func TestAdminGatewayWriteToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	post := func(g *protocol.Gateway, token string) int {
-		req := httptest.NewRequest(http.MethodPost, "/v1/p2p/networks", strings.NewReader(`{"network":"acme"}`))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/p2p/networks", strings.NewReader(`{"network":"acme"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "127.0.0.1:4000"
 		req.Host = "127.0.0.1:8081"
@@ -115,7 +115,7 @@ func TestAdminGatewayWriteToken(t *testing.T) {
 		t.Errorf("write with the token was refused: %d", c)
 	}
 	rec := httptest.NewRecorder()
-	get := httptest.NewRequest(http.MethodGet, "/v1/p2p/networks", nil)
+	get := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/p2p/networks", nil)
 	get.RemoteAddr = "127.0.0.1:4000"
 	get.Host = "127.0.0.1:8081"
 	g.Router().ServeHTTP(rec, get)
