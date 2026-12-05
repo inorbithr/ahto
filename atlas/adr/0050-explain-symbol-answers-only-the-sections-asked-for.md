@@ -53,3 +53,15 @@ and references, so a call count could not be read from it.
 - Tested in `TestAgentTools`: a section list returns exactly the rows the full answer has
   for those sections, an empty list equals the full answer, an unknown name is refused,
   and not_found stays.
+
+## Amendment, 2026-12-05: the member section
+
+- `section` also takes `member` (or `members`, `method`, `methods`, any case): one row per
+  method and field of the type the name resolves to, with the declaration line as written.
+  A Rust method exported only through a trait impl says ` (in a trait impl)`.
+- The member section is answered only when asked for. An empty `section` answers every
+  other section as before, so the default answer does not grow by a type's members.
+- The rows come from `mb` (`addMembers`): the symbols whose container is a type the name
+  defines, through `addSymbols`, and `mbt`, their files' lines. Both are built only when the
+  member section is asked for. Tested in `TestAgentTools` and `TestExportedAPIRustModuleForms`; the
+  bench run is in Study 0009, "A type's members in `explain_symbol`".
