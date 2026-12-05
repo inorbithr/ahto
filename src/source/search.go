@@ -1,10 +1,10 @@
 package source
 
 import (
-	"path"
 	"cmp"
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
