@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -27,7 +28,9 @@ func SrcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/
 
 // ModKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
 // and main.rs the crate root.
-func ModKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
+func ModKey(col string) string {
+	return `regexp_replace(` + col + `, '(/(mod|lib|main))?` + filerole.ExtRegexp(filerole.RustExts) + `$', '')`
+}
 
 // PathHead and PathRest are the SQL of the first segment of a path::like::this and the
 // rest after it (without its ::).
@@ -101,7 +104,7 @@ var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
 ri AS MATERIALIZED (
   SELECT t.tree_oid, t.path AS fpath, t.oid, i.name, i.kind, i.path, i.start_byte
   FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN imports i ON i.blob_oid = t.oid
-  WHERE ` + ExtOf("t.path") + ` = '.rs' AND (i.kind IN ('mod', 'pub_mod', 'pub_use', 'mod_item', 'impl_path')
+  WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND (i.kind IN ('mod', 'pub_mod', 'pub_use', 'mod_item', 'impl_path')
     OR (i.kind IS NULL AND i.path LIKE '%%::%%'))
 ), pathkeys AS MATERIALIZED (
   SELECT DISTINCT tree_oid, ` + ModKey(pathFile("m", "m.fpath")) + ` AS k
@@ -126,7 +129,7 @@ ri AS MATERIALIZED (
   WHERE u.hidden
 ), hf AS (
   SELECT t.tree_oid, t.path FROM tree_files t JOIN hid h ON h.tree_oid = t.tree_oid AND h.mk = ` + ModKey("t.path") + `
-  WHERE ` + ExtOf("t.path") + ` = '.rs'
+  WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + `
 ), mitok AS MATERIALIZED (
   SELECT DISTINCT mi.tree_oid, mi.fpath AS path, s.start_byte
   FROM ri mi JOIN symbols s ON s.blob_oid = mi.oid AND ltrim(coalesce(s.container, s.name), '*') = mi.name
@@ -140,12 +143,12 @@ ri AS MATERIALIZED (
       OR EXISTS (SELECT 1 FROM rex WHERE rex.tree_oid = t.tree_oid AND rex.mk = ` + ModKey("t.path") + ` AND (rex.item = '*' OR rex.item = s.name))))
       OR (t.tree_oid, t.path, s.start_byte) IN (SELECT tree_oid, path, start_byte FROM mitok)) AS ex
   FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
-  WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
+  WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
   GROUP BY ALL
 ), cand AS MATERIALIZED (
   SELECT DISTINCT t.tree_oid, t.path, t.oid, ` + SrcRoot("t.path") + ` AS root, ` + ModKey("t.path") + ` AS mk, ltrim(s.container, '*') AS name
   FROM tree_files t JOIN roots r ON r.tree_oid = t.tree_oid JOIN symbols s ON s.blob_oid = t.oid
-  WHERE ` + ExtOf("t.path") + ` = '.rs' AND s.container IS NOT NULL
+  WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + ` AND s.container IS NOT NULL
 ), near AS MATERIALIZED (
   SELECT c.tree_oid, c.path, c.name, r.ex FROM cand c JOIN rty r
     ON r.tree_oid = c.tree_oid AND r.root = c.root AND r.name = c.name AND r.mk = c.mk
@@ -184,8 +187,8 @@ SELECT tree_oid, '', '' FROM roots
 // A tree with no .rs file has no rows; ready is false while the tree has no tree_files rows or a
 // .rs file is not parsed yet (a snapshot can show the crawl before the derive and the parse), and then nothing is kept for the tree.
 func (r *Repo) rustHiddenFor(ctx context.Context, tree string) (rows [][2]string, ready bool, err error) {
-	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs'),
-  count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs' AND oid NOT IN (SELECT blob_oid FROM parse_status))
+	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+filerole.EndsWith("path", filerole.RustExts)+`),
+  count(*) FILTER (WHERE `+filerole.EndsWith("path", filerole.RustExts)+` AND oid NOT IN (SELECT blob_oid FROM parse_status))
 FROM tree_files WHERE tree_oid = $1`, tree)
 	if err != nil || len(res.Rows) == 0 {
 		return nil, false, err
@@ -316,7 +319,7 @@ func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
 	return WarmEach(ctx, repos, func(r *Repo) error {
 		var tree string
 		if hf := r.hf.Load(); hf != nil {
-			if !hf.hasExt(".rs") {
+			if !hf.hasExt(filerole.RustExts) {
 				return nil
 			}
 			tree = hf.tree

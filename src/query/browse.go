@@ -115,11 +115,13 @@ type headFiles struct {
 	dirs  map[string]struct{}
 }
 
-// hasExt reports whether the tree holds a file whose name ends in ext.
-func (h *headFiles) hasExt(ext string) bool {
+// hasExt reports whether the tree holds a file whose name ends in one of exts.
+func (h *headFiles) hasExt(exts []string) bool {
 	for p := range h.files {
-		if strings.HasSuffix(p, ext) {
-			return true
+		for _, ext := range exts {
+			if strings.HasSuffix(p, ext) {
+				return true
+			}
 		}
 	}
 	return false

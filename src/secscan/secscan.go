@@ -276,7 +276,7 @@ type callRule struct {
 var (
 	goExt     = []string{".go"}
 	cExt      = []string{".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
-	rustExt   = []string{".rs"}
+	rustExt   = filerole.RustExts
 	pythonExt = []string{".py", ".pyw"}
 	jsExt     = filerole.JSExts
 )
