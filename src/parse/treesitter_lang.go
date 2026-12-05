@@ -1372,6 +1372,7 @@ type testMacro struct {
 	nargs int                // the lead fragments
 	rep   bool               // the matcher has a repetition after the lead
 	sep   string             // the repetition's separator, empty when it has none
+	shape []string           // the tokens a chunk starts with: "$ident", "$literal", "$tt" or the literal token
 }
 
 // macroAt is where a metavariable is in the matcher: a lead fragment, or a token of the
@@ -1469,6 +1470,7 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 				pos = -1
 			} else if pos >= 0 {
 				pos++
+				m.shape = append(m.shape, "$"+strings.TrimSpace(spec))
 			}
 			continue
 		}
@@ -1477,6 +1479,7 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 				pos = -1 // a group of tokens: the places after it are not counted
 			} else {
 				pos++
+				m.shape = append(m.shape, t.text(c))
 			}
 		}
 	}
@@ -1535,6 +1538,34 @@ func (t *tsx) callArgs(tt *tsn, m *testMacro) (lead []string, chunks [][]*tsn, o
 	return lead, kept, true
 }
 
+// chunkFits says whether the chunk of tokens starts the way the matcher's repetition does:
+// each counted place is the token its fragment (or literal) says. A separator inside a closure
+// (|a, b|) or a generic list (Foo::<1, 2>) cuts a chunk that does not, and it names no test.
+func (t *tsx) chunkFits(m *testMacro, chunk []*tsn) bool {
+	if len(chunk) < len(m.shape) {
+		return false
+	}
+	for i, want := range m.shape {
+		k := chunk[i]
+		switch want {
+		case "$ident":
+			if !rustWord(k) {
+				return false
+			}
+		case "$literal":
+			if k.kind == "-" || !strings.HasSuffix(k.kind, "_literal") && k.kind != "true" && k.kind != "false" {
+				return false
+			}
+		case "$tt", "$lifetime":
+		default:
+			if t.text(k) != want {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // rustTestMacroCall adds the test_macro_call rows of the invocation n of a macro that writes
 // tests, if it is one defined above in this file: one per test function (and per repetition
 // chunk the function's name comes from), named by the argument (the macro's name in path,
@@ -1566,10 +1597,16 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 			add(t.compose(tpl, m, lead, nil))
 			continue
 		}
-		if len(chunks) == 0 {
-			add("")
-		}
+		var fit [][]*tsn
 		for _, c := range chunks {
+			if t.chunkFits(m, c) {
+				fit = append(fit, c)
+			}
+		}
+		if len(fit) == 0 {
+			add("") // nothing reads: the whole-target fallback
+		}
+		for _, c := range fit {
 			add(t.compose(tpl, m, lead, c))
 		}
 	}

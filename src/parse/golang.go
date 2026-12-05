@@ -41,8 +41,9 @@ const TreeSitterVersion = 6
 // test_macro rows and reads the calls of a macro_rules body that writes a #[test] (issue 919).
 // 12 adds test_macro_def and test_macro_call rows, the macros that write tests and each of
 // their invocations with the test name it gives (issue 924). 13 reads the names of tests a macro writes in a $(...),* repetition or by
-// paste ([<test_ $name>]) and the calls inside a repetition (issue 927).
-const RustVersion = TreeSitterVersion + 7
+// paste ([<test_ $name>]) and the calls inside a repetition (issue 927). 14 names no test for a chunk a separator cut inside a closure or a
+// generic list.
+const RustVersion = TreeSitterVersion + 8
 
 // TypeScriptVersion is TreeSitterVersion plus 1 for TypeScript and TSX: 7 reads `export type *
 // from` as valid (issue 730), 8 adds the it() and test() titles as symbols of kind test (issue
