@@ -2092,3 +2092,46 @@ Not done:
   instead of reading the file is not measured.
 - A cheaper path for questions answered by one large file (an outline, or a read of the
   lines of one type) is the next cost target.
+
+## Callers and tests of a common name (2026-12-05)
+
+Asked: make the cold symbol answers faster.
+
+Found:
+
+- With the answer cache empty (the first call after a gateway start, or new arguments),
+  `explain_symbol` on a name with many calls in the lake took far longer for one section
+  than for all of them: on a laptop gateway, golang/go's `Notify` with `section: "test"`
+  took 26.0 s, tokio's `Notify` with `section: "test"` 30.9 s and ran past the deadline,
+  `relevant_tests` on tokio's `spawn` 19.1 s. `section: "all"` took 1.1 to 1.7 s.
+- The caller and reference sites join `calls` and `symbol_refs` to the definitions on the
+  name. The lake tables are parquet views, and a join filter does not reach the scan
+  (ADR 0061), so each of these answers read every call and reference of the lake.
+- A constant `c.callee = 'Serve'` in the same query took 450 to 510 ms against 3.5 to
+  4.4 s for the join alone, on the same lake.
+
+Decided and built: when the definitions all have one name (a symbol target), the call and
+reference sites filter on that name as a constant (ADR 0061, amendment of 2026-12-05). A
+diff or path target is unchanged.
+
+Proof: `TestSitesGatedByLanguage` (the constant is in every language branch when a name is
+given, and absent without one); `go test ./src/source/...` passes. 42 cases, one cold call
+each on a fresh laptop gateway (load average 8 to 12 on 14 cores), main, then the branch,
+then main again; the branch's rows equal the second main run's on all 42, and the first
+main run's on 41 (the 42nd ran past the deadline on main).
+
+| Cases | main mean (ms) | main max (ms) | main again mean (ms) | branch mean (ms) | branch max (ms) |
+|---|---|---|---|---|---|
+| all 42 | 6,844 | 30,884 | 5,650 | 800 | 1,672 |
+| `explain_symbol` one section (21) | 6,952 | 30,884 | 5,294 | 639 | 1,315 |
+| `relevant_tests` (7) | 9,496 | 19,087 | 8,565 | 990 | 1,310 |
+| `impact` (7) | 9,430 | 23,804 | 8,103 | 770 | 1,010 |
+| `explain_symbol` all (7) | 1,284 | 1,709 | 1,348 | 1,122 | 1,672 |
+
+Not done:
+
+- `section: "all"` is still about 1 s cold; its time goes to the definition and history
+  parts, not the uses.
+- A diff or path target still joins on many names; a list of the names as constants is the
+  next step if those answers prove slow.
+

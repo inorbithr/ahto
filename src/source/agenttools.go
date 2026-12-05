@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
@@ -573,8 +574,9 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // callSitesSQL is cc, the call sites callersSQL reads before it names the function each is
 // in: the symbols are looked up only in the files of these calls (us), not joined whole.
 // di, the files that import a definition's directory, only matters to a method (near0 is
-// 0 for anything else), so it reads the imports of methods' directories only.
-func callSitesSQL(l langs) string {
+// 0 for anything else), so it reads the imports of methods' directories only. A name
+// (nameIs) is the one name every row of d has, written into the query as a constant.
+func callSitesSQL(l langs, name string) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
@@ -588,7 +590,7 @@ func callSitesSQL(l langs) string {
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field' AND ` + where
+WHERE d.kind <> 'field'` + nameIs("c.callee", name) + ` AND ` + where
 	}
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -625,21 +627,34 @@ var refsSQL = `SELECT d_path, d_line, d_name, rc.path, rc.line,
   coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, rc.kind, us.kind AS ukind
 FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
-// refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in.
-func refSitesSQL(l langs) string {
+// refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in; name
+// as in callSitesSQL.
+func refSitesSQL(l langs, name string) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field' AND ` + where
+WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
 	return sel(base) + langBranches(sel, "x", "rf.path", base, l)
 }
 
+// nameIs is " AND col = 'name'", or nothing for no name. Where d holds the definitions of
+// one name, the constant lets DuckDB filter calls and symbol_refs by the name while it
+// scans them; joined only on d.name, it reads every call of the lake into the join.
+func nameIs(col, name string) string {
+	if name == "" {
+		return ""
+	}
+	return " AND " + col + " = " + duckdb.QuoteText(name)
+}
+
 // addUses adds callers and refs, the calls of and references to the definitions d, each
-// only when asked, and, for a tree with Rust, rx, the Rust modules that name them.
-func addUses(p *parts, l langs, callers, refs bool) {
+// only when asked, and, for a tree with Rust, rx, the Rust modules that name them. name is
+// the one name of every row of d (the name param of explain_symbol), or "" when d holds
+// several (the symbols a diff changes).
+func addUses(p *parts, l langs, callers, refs bool, name string) {
 	if !callers && !refs {
 		return
 	}
@@ -651,11 +666,11 @@ func addUses(p *parts, l langs, callers, refs bool) {
 	}
 	var files []string
 	if callers {
-		p.sql("cc", callSitesSQL(l))
+		p.sql("cc", callSitesSQL(l, name))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
 	if refs {
-		p.sql("rc", refSitesSQL(l))
+		p.sql("rc", refSitesSQL(l, name))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
 	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
@@ -801,7 +816,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
 		return "", nil, err
 	}
-	addUses(p, l, want("caller", "test"), want("reference", "test"))
+	name, _, _, _ := symbolName(call)
+	addUses(p, l, want("caller", "test"), want("reference", "test"), name)
 	all := "h"
 	if hist {
 		// sc is the commits that changed the symbol; its co-changes are counted over the
@@ -1144,7 +1160,11 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
 		return 0, err
 	}
-	addUses(p, l, true, true)
+	name := ""
+	if target == targetSymbol {
+		name, _, _, _ = symbolName(call)
+	}
+	addUses(p, l, true, true, name)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }
