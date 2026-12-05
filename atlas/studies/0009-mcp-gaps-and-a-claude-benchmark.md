@@ -1980,5 +1980,63 @@ Not done:
 
 - One run of 3 seeds; the gap in the mean is inside the run-to-run spread of the model
   service (the `2a94668d` run had ahto alone 0.36 s ahead).
-- Why the model takes five calls on `lookup-tokio-04` in two seeds of three, and which
-  answer would let it stop after one, is not studied yet.
+- Why the model takes five calls on `lookup-tokio-04` in two seeds of three: see
+  "A type's members in `explain_symbol`" below; with five seeds on main, ahto alone made
+  one or two calls a run, so those runs were the model's spread, not a fixed path.
+
+## A type's members in `explain_symbol` (2026-12-05)
+
+Asked: make ahto alone faster and cheaper on `lookup-tokio-04` (how many `pub fn`, not
+`pub(crate)`, `Notify` declares in its inherent impls in the `.rs` files directly in
+`tokio/src/sync`; truth 7), the question that pulled ahto alone's mean in the run above.
+
+Found:
+
+- In that run's seed 3 the model asked `explain_symbol` for `section: "methods"`; main had
+  no such section and answered an error, and the model went on to `source_run_query`.
+- `explain_symbol` had no way to list a type's methods and fields. The member rows
+  (`mb`) already existed for `container` lookups; only the section was missing.
+
+Decided and built:
+
+- `explain_symbol` takes `section: "member"` (also `members`, `method`, `methods`, any
+  case). It answers one row per method and field of the type: `Type.name`, the path and
+  line, and the declaration line as written. A Rust method that is exported only because
+  its impl is a trait impl (`impl Default for Notify`) says `(in a trait impl)`, so a count
+  of `pub fn` does not include it. The default sections do not include it.
+- For `Notify` at tokio's head it answers 13 rows in one call (264 ms on a laptop
+  gateway): the fields `state` and `waiters`, the 7 `pub fn`, 2 private functions,
+  `pub(crate) fn lock_waiter_list` and `default` in a trait impl.
+
+Proof: `TestAgentTools` (`member`, `methods` and `Members` answer the `T.Run` row) and
+`TestExportedAPIRustModuleForms` (an inherent `pub fn` has no marker; `clone` in
+`impl Clone for Outer` says `(in a trait impl)`).
+
+History bench, `lookup-tokio-04` only, 5 seeds x 3 arms, sonnet, laptop gateway, main
+`d68bd941` against this branch:
+
+| Build | Arm | Right | Mean s | Median s | Max s | USD a run | Calls a run |
+|---|---|---|---|---|---|---|---|
+| main | files and git | 5 of 5 | 7.93 | 7.74 | 9.2 | 0.0281 | 1.4 |
+| main | files, git and ahto | 5 of 5 | 6.94 | 6.22 | 9.8 | 0.0267 | 1.2 |
+| main | ahto alone | 5 of 5 | 7.76 | 7.64 | 10.5 | 0.0374 | 1.2 |
+| this branch | files and git | 5 of 5 | 7.95 | 7.52 | 10.4 | 0.0282 | 1.4 |
+| this branch | files, git and ahto | 5 of 5 | 7.88 | 7.62 | 10.6 | 0.0273 | 1.4 |
+| this branch | ahto alone | 5 of 5 | 8.14 | 8.20 | 9.9 | 0.0400 | 1.4 |
+
+- No gain on this question: in all ten ahto-alone runs the model read
+  `tokio/src/sync/notify.rs` whole with `source_get_file` (50 KB, 1,413 lines), in three
+  of them after a `source_search`, and never called `explain_symbol`. The 0.38 s gap
+  between the builds is inside the spread (max 10.5 s and 9.9 s).
+- On main, with five seeds, ahto alone answered in one or two calls and 7.76 s on average;
+  the 18.4 s and 14.9 s runs above were the model's spread.
+- ahto alone costs more than files and git on this question (0.037 to 0.040 USD a run
+  against 0.028) because the whole-file read is about 17,000 to 21,000 input tokens.
+
+Not done:
+
+- `explain_symbol` sections are named only in `function_call`'s answer, not in a tool the
+  model sees first; whether naming `section: "member"` there makes the model use it
+  instead of reading the file is not measured.
+- A cheaper path for questions answered by one large file (an outline, or a read of the
+  lines of one type) is the next cost target.
