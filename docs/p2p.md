@@ -164,6 +164,14 @@ status). Then turn on sign-in ([identity](identity.md)) or read membership from 
 proxy or a sidecar in the container that forwards to `127.0.0.1:8081`: that would make it
 reachable.
 
+For a pod that runs sidecars you do not fully trust, set `protocol.write_token` (or
+`AHTO_PROTOCOL_WRITE_TOKEN`, from a Secret in the chart's `extraEnvFrom`). The admin listener then
+asks for it in the `Ahto-Write` header on every write (create network, invite, admit, join); reads
+such as `p2p status` need none. `ahto p2p status` in the container sends it from the same setting;
+any other client that writes through the admin listener must send it too.
+Nothing is minted: with `allow_remote` an unset token keeps the loopback boundary alone, as before.
+It is the one write token of the gateway (see [gateway](gateway.md)), not a second mechanism.
+
 ## Invite and join
 
 Joining used to mean copying the network id, the CA key and the bootstrap addresses into the

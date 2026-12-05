@@ -22,8 +22,10 @@ const DefaultAdminListen = "127.0.0.1:8081"
 // network namespace of the node reaches 127.0.0.1, which is the trust of the local admin
 // who can run `docker exec`. It refuses a non-loopback listen address, never allows
 // remote callers, has no web app, and its catalog holds the rpcs of locals only. Serve it
-// with Serve; the image and the chart never publish its port.
-func NewAdmin(ctx context.Context, listen, version string, log zerolog.Logger, locals ...Local) (*Gateway, error) {
+// with Serve. A non-empty writeToken is the gateway's write token (protocol.write_token):
+// every write needs it in the Ahto-Write header, for a pod that runs a sidecar. Empty
+// keeps the loopback boundary alone. The image and the chart never publish its port.
+func NewAdmin(ctx context.Context, listen, version, writeToken string, log zerolog.Logger, locals ...Local) (*Gateway, error) {
 	if len(locals) == 0 {
 		return nil, errors.New("protocol: the admin gateway needs a service to serve")
 	}
@@ -38,5 +40,5 @@ func NewAdmin(ctx context.Context, listen, version string, log zerolog.Logger, l
 	for i, l := range locals {
 		allow[i] = l.Name + ".*"
 	}
-	return New(ctx, Settings{Listen: listen, Rpcs: Policy{Allow: allow}}, Options{Version: version, Logger: log, Local: locals})
+	return New(ctx, Settings{Listen: listen, Rpcs: Policy{Allow: allow}, WriteToken: writeToken}, Options{Version: version, Logger: log, Local: locals})
 }

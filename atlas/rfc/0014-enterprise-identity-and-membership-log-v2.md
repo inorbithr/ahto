@@ -4012,3 +4012,36 @@ Built: `src/protocol/admin.go` (`NewAdmin`), `protocol.Settings.AdminListen` and
 docs/p2p.md, docs/gateway.md and the chart README. Tests: `src/p2p/admin_test.go` (serves P2PService,
 refuses base and every other service, refuses a remote peer and non-loopback addresses) and
 `TestP2PStatusUsesAdminListener` in `cli/p2p_test.go`.
+
+### Write token on the admin listener; sign-in default for shared clusters (issues 937 and 938, 2026-12-05)
+
+Asked: (937) an optional write token for write calls on the admin listener above, for clusters that
+run sidecars in the pod; (938) sign-in on by default in the Helm chart for shared clusters, so
+`P2PService` is served on the main port to an admin (option 3 of the 2026-12-04 comment on 737).
+
+Found (branch fix/737-container-p2p-admin-listener at cebe3bc3, read 2026-12-05): the gateway already
+has one write token: `protocol.Settings.WriteToken`, checked in `Gateway.allowWrite` on every surface
+in constant time, resolved by `resolveWriteToken` (config, then `AHTO_WRITE_TOKEN`, then a minted
+file; empty when `allow_remote` is set unless the config names one), printed by `ahto write-token`
+and sent by `callGateway`. `NewAdmin` simply did not pass it on. For 938: sign-in is not a switch.
+It needs a members network (a CA), this node in the authority group and the network enabled in
+`settings.yaml` on the data volume (docs/identity.md); `ahto p2p create` and `join` write those
+files into the volume. A fresh install has none of it, and `deploy/helm/ahto/values.yaml` has no
+identity value, so there is nothing to make default.
+
+Decided: 937 is built on the existing token. `NewAdmin` takes the write token; `serveAdmin` passes
+`resolveWriteToken(cfg, false)`, which under `allow_remote` is only an explicit
+`protocol.write_token` or `AHTO_PROTOCOL_WRITE_TOKEN`, so it is off by default and #936's behaviour
+holds. `withP2PGateway` sends the same token to the admin listener. Reads need none. 938 is not
+changed in the chart: a default of sign-in would break every existing install (they have no
+network) and founding a network is an owner decision (who is the first admin, who keeps the CA key
+and the guardians). Proposal for the owner: (a) keep the documented path, `ahto p2p create` then
+`ahto p2p join` in the pod, already in the chart README; (b) a chart value `identity.network` that,
+when set, runs a pre-install Job founding the network on the data volume and prints the owner code,
+off by default for existing installs; (c) flip it on by default only in a new chart major version,
+with an upgrade note. Pick (a), (b) or (c) in the issue; 938 stays open.
+
+Built: `NewAdmin` write token argument, `adminWriteToken` and the token header in
+`cli/p2p_admin.go`, `TestAdminGatewayWriteToken` in `src/p2p/admin_test.go` (write without or with a
+wrong token 403, with it passes, read passes, no token set changes nothing), docs/p2p.md and the chart
+README.
