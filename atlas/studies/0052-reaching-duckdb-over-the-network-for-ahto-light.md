@@ -256,6 +256,17 @@ read to the end, 15 calls after the first:
 Load average was 10.6 to 12.3 before and 8.4 to 13.9 after. These timings are at the pool (no network in between); the Flight SQL figures of #771 above
 were taken over loopback with a different harness and are not comparable digit for digit.
 
+Found in CI on PR #873 (run 47446558313, 2026-12-04): `TestQueryServiceMetadata` failed with
+DeadlineExceeded in the Flight SQL `GetTables` with include_schema. That call reads the schema
+of every table, one statement each, under one 10 s timeout. It released each reader unread, and
+a reader released before its end kills its worker, so every table paid a process start and a
+kill: the warm worker was never reused there. On an idle build host the test took 4.7 s on main
+and on the branch (6 of 6 runs passed on each, `-count=1`); under CI load it passed 10 s. Fix:
+`Workers.Schema` reads the one row to the end before it releases, so the worker stays warm;
+`DoGetTables` uses it. The same test then takes 1.5 s (6 of 6). New test
+`TestQueryWorkerSchemaKeepsWorkerWarm` fails before (no warm worker waits) and passes after.
+Rule: a consumer that only wants the schema still reads the answer to its end.
+
 Known gap: a warm worker that dies after the pool handed it out and after its request was
 written (not before) surfaces as the error of a worker that ended with no answer; the next
 statement works. A worker killed while it waits is found when the request is written and

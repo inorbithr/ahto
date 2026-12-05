@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -99,5 +100,29 @@ func TestQueryWorkerWarmSnapshot(t *testing.T) {
 	after := scalar(t, f, "SELECT count(*) AS n FROM commits")
 	if after == before {
 		t.Errorf("commits %s before and after a new crawl: a warm worker answered from the old snapshot", after)
+	}
+}
+
+// A schema read (the Flight SQL schema listing runs one per table) leaves the worker warm:
+// the same process answers the next table, instead of one process start each.
+func TestQueryWorkerSchemaKeepsWorkerWarm(t *testing.T) {
+	f := isolateFixture(t)
+	st := f.srv.peek()
+	read := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		sch, err := f.srv.workers.Schema(ctx, st.engine, "SELECT * FROM commits")
+		if err != nil || len(sch.Fields()) == 0 {
+			t.Fatalf("Schema = %v, %v", sch, err)
+		}
+	}
+	read()
+	pid := warmPID(t, f)
+	for range 5 {
+		read()
+		if got := warmPID(t, f); got != pid {
+			t.Fatalf("warm worker %d after a schema read, want the same process %d", got, pid)
+		}
 	}
 }

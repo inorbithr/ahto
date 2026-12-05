@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	arrowgo "github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/rs/zerolog"
@@ -395,6 +396,24 @@ func NewWorkers(set lake.Settings, public *atomic.Bool, logger zerolog.Logger) *
 // selectArrow), for the query service. Releasing the reader ends the worker.
 func (s *Workers) SelectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
 	return s.selectArrow(ctx, engine, sql, rows)
+}
+
+// Schema is the Arrow schema of sql (engine.SelectArrow of one row), run in a worker like
+// SelectArrow. It reads the answer to its end before it releases it, so the worker goes back
+// to the pool warm; a reader released unread would kill it (the schema listing of the query
+// service asks it once per table).
+func (s *Workers) Schema(ctx context.Context, engine *query.Engine, sql string) (*arrowgo.Schema, error) {
+	rr, err := s.selectArrow(ctx, engine, sql, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Release()
+	for rr.Next() {
+	}
+	if err := rr.Err(); err != nil {
+		return nil, err
+	}
+	return rr.Schema(), nil
 }
 
 // Close ends the spare workers for good.
