@@ -19,13 +19,8 @@ import (
 // of SELECTs. The action type is ActionPrefix plus the rpc's name, the body is the
 // request message as the proto wire form, and the one result is the response message.
 // The service answers them with the engine of the full build (source.Server), so the
-// answers are the full build's. Typed lists the rpcs; the service refuses any other.
+// answers are the full build's. Typed (rpcs.go) lists the rpcs; the service refuses any other.
 const ActionPrefix = "ahto.source.v1."
-
-// Typed are the read-only unary rpcs of SourceService the service answers as typed calls
-// and the light gateway offers on top of RunQuery and StreamQuery. Add one here with its
-// method on Service; nothing else changes.
-var Typed = []string{"GetBlame", "GetSchema", "ListRepositories", "ListRefs", "Resolve"}
 
 // Caller is a Selector that can also run a typed call on the service. Client is one.
 type Caller interface {

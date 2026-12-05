@@ -629,6 +629,28 @@ func (s *Server) acquire(ctx context.Context) (*state, func(), error) {
 	return st, st.users.Done, nil
 }
 
+// Engine is the SQL engine of the manifest the server holds, for a caller outside the
+// package that runs SQL in Workers (the query service); release gives it back. It is the
+// engine every call of this server reads, so one program keeps one lake position. It fails
+// with Unavailable while there is no lake to read.
+func (s *Server) Engine(ctx context.Context) (*query.Engine, func(), error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st.engine, release, nil
+}
+
+// Workers is the pool that runs this server's queries in worker processes.
+func (s *Server) Workers() *Workers { return s.workers }
+
+// LastError is why the lake is not readable, "" when it is.
+func (s *Server) LastError() string {
+	s.load.Lock()
+	defer s.load.Unlock()
+	return s.lastErr
+}
+
 // ResolveRepo is the id and identity key of the one repository that is not removed which name
 // names, found the way every call of this service finds its repo field (Catalog.Find); false
 // when no repository, or more than one, has it, or the lake is not open. The gateway's

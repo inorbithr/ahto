@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/flight"
+	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -126,5 +128,66 @@ func TestTypedListActions(t *testing.T) {
 	}
 	if len(have) <= len(light.Typed) {
 		t.Errorf("ListActions lost the Flight SQL actions: %v", have)
+	}
+}
+
+// A typed call takes a query slot and counts toward its peer's share, and is refused as a
+// statement is when they are taken (#903): the same status and the same text.
+func TestTypedTakesSlotAndPeerShare(t *testing.T) {
+	svc, cl := typedClient(t)
+	ctx := withToken(t.Context(), "t")
+	typed := func() error { return doAction(ctx, cl, light.ActionPrefix+"ListRepositories") }
+	sql := &flightsql.Client{Client: cl, Alloc: memory.DefaultAllocator}
+
+	// Every slot taken: a statement and a typed call get the same refusal.
+	for range cap(svc.slots) {
+		svc.slots <- struct{}{}
+	}
+	_, want := sql.Execute(ctx, "SELECT 1")
+	if status.Code(want) != codes.ResourceExhausted {
+		t.Fatalf("statement with every slot taken: %v", want)
+	}
+	if err := typed(); status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != status.Convert(want).Message() {
+		t.Errorf("typed call with every slot taken: %v, want %v", err, want)
+	}
+	for range cap(svc.slots) {
+		<-svc.slots
+	}
+
+	// A peer at its share: refused with the text a statement gets when its peer waits too
+	// many (keep).
+	svc.pmu.Lock()
+	svc.parked["127.0.0.1"] = svc.parkCap
+	svc.pmu.Unlock()
+	_, wantPeer := svc.keep("127.0.0.1", &pending{})
+	if status.Code(wantPeer) != codes.ResourceExhausted {
+		t.Fatalf("keep of a full peer: %v", wantPeer)
+	}
+	if err := typed(); status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != status.Convert(wantPeer).Message() {
+		t.Errorf("typed call of a full peer: %v, want %v", err, wantPeer)
+	}
+	if len(svc.slots) != 0 {
+		t.Errorf("a refused typed call kept %d slots", len(svc.slots))
+	}
+	svc.pmu.Lock()
+	svc.parked = map[string]int{}
+	svc.pmu.Unlock()
+
+	// A call that is let in gives both back, whatever it answers.
+	_ = typed()
+	svc.pmu.Lock()
+	parked := len(svc.parked)
+	svc.pmu.Unlock()
+	if len(svc.slots) != 0 || parked != 0 {
+		t.Errorf("after a typed call: %d slots, %d peers parked", len(svc.slots), parked)
+	}
+}
+
+// The SQL path and the typed calls read through one lake engine (#901): the workers of
+// the service are the source server's, and Close ends them with it.
+func TestOneEngine(t *testing.T) {
+	svc, _ := typedClient(t)
+	if svc.workers != svc.src.Workers() {
+		t.Error("the SQL path runs on a pool of its own, not the source server's")
 	}
 }
