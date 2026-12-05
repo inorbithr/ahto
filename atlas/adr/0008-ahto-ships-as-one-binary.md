@@ -765,3 +765,27 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   step already compiles all of `./cli` on Windows.
 - **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
   Windows job (up to 45 minutes) on each PR that touches `cli/`.
+
+### The apt and tap jobs failed on v0.1.6 to v0.1.8 (issue #897, 2026-12-05)
+
+- **Asked.** Find why the apt repository and homebrew tap jobs failed on the last three tags, and
+  whether darwin/amd64 still fails; make the tap job say why.
+- **Found** (runs 47311960815 v0.1.6, 47316309307 v0.1.7, 47347561186 v0.1.8, read 2026-12-05).
+  - apt, v0.1.8: `apt-ftparchive is missing on this runner`. The v0.1.8 tag predates #695, which
+    installs `apt-utils` before that check; main already has it, so no workflow change is needed.
+    `apt-utils` on ubuntu 26.04 (the runner image of that run) ships `/usr/bin/apt-ftparchive`
+    (packages.ubuntu.com filelist, 2026-12-05). v0.1.7: the job failed in the `gate.sh` step in
+    11 seconds, before the apt step; gate.sh has since been hardened (#646).
+  - tap, v0.1.8: `gh: Resource not accessible by personal access token (HTTP 403)` on the first
+    call to the tap (`git/ref/heads/main`), then exit 1 with no label. Cause: the secret
+    `AHTO_TAP_TOKEN` (release environment) is set, so the gate passed, but it cannot read or write
+    `inorbithr/homebrew-tap` (it needs Contents and Pull requests read and write on that
+    repository, and the organization must allow the token). The value is the owner's to fix.
+  - darwin/amd64: failed only on v0.1.6. It passed on v0.1.7 and v0.1.8, after #671 ad-hoc signed
+    the darwin/amd64 binaries. No further change.
+- **Decided.** Make `scripts/tap.sh` label every call to the tap and name the secret on a 401, 403
+  or 404; leave the workflow alone. The workflow's dry run (workflow_dispatch) skips every
+  publish job by design, so it cannot reach these steps; `scripts/tap-test.sh` proves the tap
+  script against a stub `gh` instead.
+- **Built.** `step` in `scripts/tap.sh`, `scripts/tap-test.sh` in `mise run release:test` and in
+  the `release:test` inputs of `ci/checks.json`.
