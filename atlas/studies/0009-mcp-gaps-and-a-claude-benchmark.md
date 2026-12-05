@@ -2192,3 +2192,53 @@ Not done:
   hit that carries its declaration line, at the asked commit, is the open change for this.
 - Files, git and ahto costs more a run than files and git (0.0244 against 0.0217 USD): the
   ahto tool list is input on every turn of that arm.
+
+## Proof rows where ahto alone was slower (2026-12-05)
+
+Asked: on the questions where ahto alone answered slower than files and git, find why and
+make it faster.
+
+Found (History bench, 3 seeds a row, sonnet, laptop gateway, main `8c5909c9`):
+
+- Every prompt says "Answer as of commit X", but `source_search` had no `commit`; it
+  answered from the head, and the model then read the file at the commit to check.
+- On `lookup-tokio-01` (where `interval_at` is declared), files and git did one `Grep` and
+  saw the line as written. ahto alone did `source_search` (path, line 108 and the
+  signature), then still called `source_get_file` to see the declaration: 3 turns, 7.05 s
+  mean, against 2 turns and 5.18 s.
+
+Decided and built:
+
+- `source_search` takes `commit`; a search away from the head answers from the lake rows
+  and `git grep` at that commit (ADR 0045, update of 2026-12-05).
+- A symbol hit carries `line`, the declaration line as written (ADR 0045, same update):
+  at the head from the code index's text, else read once per blob. The first build read
+  the blob from git per hit; the Linux box gate measured `SearchAll/Index` at 4.5 µs
+  against 1.6 µs, so the head path now reads the index instead. The core tool description did not grow
+  (`TestMCPCoreList`).
+
+Proof: `TestSearch` (the `Conn` hit's line is `type Conn struct{ open bool }`), `TestLineOf`
+(trim, past the end, not UTF-8, the cut on a rune boundary); `go test ./src/source/...
+./src/query/...` passes. On the laptop gateway a symbol search for `interval_at` answers
+the line in 42 to 50 ms at the head and at an older commit. Bench, four rows x 3 seeds x 3
+arms, before (search at a commit only) and after (with the line), 0.67 USD:
+
+| Question | Arm | Right | Mean s before | Mean s after | Turns before | Turns after | USD a run after |
+|---|---|---|---|---|---|---|---|
+| `lookup-tokio-01` | files and git | 3 of 3 | 5.18 | 4.95 | 2.0 | 2.0 | 0.0243 |
+| `lookup-tokio-01` | ahto alone | 3 of 3 | 7.05 | 5.23 | 3.0 | 2.0 | 0.0102 |
+| `lookup-go-01` | files and git | 3 of 3 | 6.32 | 6.16 | 2.0 | 2.0 | 0.0220 |
+| `lookup-go-01` | ahto alone | 3 of 3 | 6.19 | 5.87 | 2.0 | 2.0 | 0.0193 |
+| `lookup-go-06` | files and git | 3 of 3 | 6.05 | 5.59 | 2.0 | 2.0 | 0.0218 |
+| `lookup-go-06` | ahto alone | 3 of 3 | 6.63 | 5.73 | 2.0 | 2.0 | 0.0065 |
+| `lookup-go-08` | files and git | 3 of 3 | 5.43 | 5.12 | 2.0 | 2.0 | 0.0205 |
+| `lookup-go-08` | ahto alone | 3 of 3 | 5.48 | 6.02 | 2.0 | 2.0 | 0.0088 |
+
+On `lookup-tokio-01` every ahto-alone run now answers from the search alone, with no file
+read. On `lookup-go-08` both arms make one call (`Read` against `source_get_file`); the gap
+is within the spread of 3 seeds.
+
+Not done:
+
+- `lookup-go-08` and other one-call rows: the time is the model's two turns, not the tool;
+  a gain there needs fewer turns, not a faster call.

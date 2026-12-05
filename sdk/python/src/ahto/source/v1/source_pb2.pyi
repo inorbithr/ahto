@@ -1225,18 +1225,20 @@ class GetUpkeepResponse(_message.Message):
     def __init__(self, last_change: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., months_idle: _Optional[int] = ..., active_authors: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., authors: _Optional[int] = ..., as_of: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("text", "repo", "kinds", "limit", "timeout")
+    __slots__ = ("text", "repo", "kinds", "limit", "timeout", "commit")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
     text: str
     repo: str
     kinds: _containers.RepeatedScalarFieldContainer[SearchKind]
     limit: int
     timeout: _duration_pb2.Duration
-    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    commit: str
+    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., commit: _Optional[str] = ...) -> None: ...
 
 class SearchResponse(_message.Message):
     __slots__ = ("groups",)
@@ -1287,20 +1289,22 @@ class FileHit(_message.Message):
     def __init__(self, path: _Optional[str] = ..., language: _Optional[str] = ...) -> None: ...
 
 class SymbolHit(_message.Message):
-    __slots__ = ("name", "kind", "container", "path", "start_line", "signature")
+    __slots__ = ("name", "kind", "container", "path", "start_line", "signature", "line")
     NAME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     CONTAINER_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     START_LINE_FIELD_NUMBER: _ClassVar[int]
     SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
     name: str
     kind: str
     container: str
     path: str
     start_line: int
     signature: str
-    def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., container: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., signature: _Optional[str] = ...) -> None: ...
+    line: str
+    def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., container: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., signature: _Optional[str] = ..., line: _Optional[str] = ...) -> None: ...
 
 class CommitHit(_message.Message):
     __slots__ = ("oid", "subject", "author_name", "author_time")

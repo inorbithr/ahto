@@ -643,6 +643,8 @@ WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + ` AN
 // nameIs is " AND col = 'name'", or nothing for no name. Where d holds the definitions of
 // one name, the constant lets DuckDB filter calls and symbol_refs by the name while it
 // scans them; joined only on d.name, it reads every call of the lake into the join.
+// symbolCond is the other form of the name filter: a WHERE condition on the symbols table
+// itself, which reaches the scan as a bound parameter, so it needs no constant.
 func nameIs(col, name string) string {
 	if name == "" {
 		return ""

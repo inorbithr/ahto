@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -218,6 +219,10 @@ func TestSearch(t *testing.T) {
 		if l := r.GetGroups()[0].GetHits()[0].GetSymbol().GetStartLine(); l != 7 {
 			t.Errorf("Conn start_line = %d, want 7, the type line", l)
 		}
+		// It carries that line as written, so the declaration needs no file read.
+		if l := r.GetGroups()[0].GetHits()[0].GetSymbol().GetLine(); l != "type Conn struct{ open bool }" {
+			t.Errorf("Conn line = %q, want the type line", l)
+		}
 		// The start of a commit id finds that commit first.
 		r = search(url.Values{"text": {head[:8]}, "kinds": {"SEARCH_KIND_COMMIT"}})
 		if g := r.GetGroups()[0]; g.GetTotal() != 1 || g.GetHits()[0].GetCommitHit().GetOid() != head {
@@ -317,15 +322,68 @@ func TestSearch(t *testing.T) {
 			repo = id // the fixture's one repository
 		}
 		release()
-		waitCodeIndex(t, f.srv, repo)
+		x := waitCodeIndex(t, f.srv, repo)
 		r := search(url.Values{"text": {"conn"}, "timeout": {"0.000000001s"}})
 		if code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE); code.GetPartial() || code.GetTotal() == 0 {
 			t.Errorf("code from the index: %v", code)
+		}
+		// A symbol's declaration line is read from the index's text, with no call to git.
+		if b, ok := x.textOf("net/reconnect.go"); !ok || !bytes.HasPrefix(b, []byte("package net\n")) {
+			t.Errorf("textOf(net/reconnect.go) = %q, %v", b, ok)
+		}
+		if _, ok := x.textOf("net/none.go"); ok {
+			t.Error("textOf(net/none.go) found a file")
+		}
+		if _, ok := (*codeIndex)(nil).textOf("net/reconnect.go"); ok {
+			t.Error("a nil index found a file")
+		}
+		r = search(url.Values{"text": {"reconnect"}, "kinds": {"SEARCH_KIND_SYMBOL"}})
+		if h := group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL).GetHits(); len(h) == 0 || h[0].GetSymbol().GetLine() != "func Reconnect(c *Conn) *Conn { _ = c.Close(); return OpenConn() }" {
+			t.Errorf("Reconnect from the index: %v", h)
+		}
+		// HEAD with no repo is the head of every repository, as no commit is.
+		if r := search(url.Values{"text": {"conn"}, "commit": {"HEAD"}}); group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL).GetTotal() != 5 {
+			t.Errorf("commit HEAD with no repo: %v", r)
+		}
+	})
+
+	t.Run("at a commit", func(t *testing.T) {
+		// The commit before the head has no reconnect.go: its symbols and lines are not
+		// found there, and every hit names that commit, not the head.
+		prev := gittest.Git(t, w, "rev-parse", "HEAD~1")
+		for _, q := range []url.Values{{"text": {"conn"}, "commit": {prev}}, {"text": {"conn"}, "commit": {"HEAD~1"}}} {
+			var got sourcev1.SearchResponse
+			if resp, body := f.get(t, "/v1/source/search?"+q.Encode()); resp.StatusCode != http.StatusOK {
+				if q.Get("commit") == prev {
+					t.Fatalf("%s: %d %s", q.Encode(), resp.StatusCode, body)
+				}
+				continue // a rev other than a ref or an id is refused as in GetFile
+			}
+			f.rest(t, "/v1/source/search", q, &got)
+			for _, g := range got.GetGroups() {
+				for _, h := range g.GetHits() {
+					if h.GetCommitHit() == nil && h.GetCommit() != prev {
+						t.Errorf("%s: hit at %s, want %s", g.GetKind(), h.GetCommit(), prev)
+					}
+				}
+			}
+			if s := hitNames(group(&got, sourcev1.SearchKind_SEARCH_KIND_SYMBOL)); slices.Contains(s, "Reconnect") || !slices.Contains(s, "OpenConn") {
+				t.Errorf("symbols at %s: %q", prev, s)
+			}
+			for _, h := range group(&got, sourcev1.SearchKind_SEARCH_KIND_CODE).GetHits() {
+				if strings.Contains(h.GetCode().GetPath(), "reconnect") {
+					t.Errorf("code at %s found %s", prev, h.GetCode().GetPath())
+				}
+			}
+		}
+		if r := search(url.Values{"text": {"conn"}, "commit": {head}}); !slices.Contains(hitNames(group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL)), "Reconnect") {
+			t.Errorf("at the head id: no Reconnect")
 		}
 	})
 
 	t.Run("refused", func(t *testing.T) {
 		for q, code := range map[string]int{
+			"text=a&commit=0000000000000000000000000000000000000000": http.StatusNotFound,
 			"text=a&timeout=11s":                   http.StatusOK, // taken as 10 s
 			"text=a&timeout=0s":                    http.StatusBadRequest,
 			"text=a&limit=101":                     http.StatusOK, // taken as 100
@@ -431,6 +489,24 @@ func TestCodeMatcherMatchesRegexp(t *testing.T) {
 			if wantR = mergeRanges(wantR); !slices.Equal(gotR, wantR) {
 				t.Errorf("ranges of %q in %q: %v, want %v", w, text, gotR, wantR)
 			}
+		}
+	}
+}
+
+func TestLineOf(t *testing.T) {
+	data := []byte("one\n\t  two  \nthree")
+	long := strings.Repeat("é", maxDeclLine) // two bytes a rune: the cut lands mid-rune
+	for _, c := range []struct {
+		data []byte
+		n    int
+		want string
+	}{
+		{data, 1, "one"}, {data, 2, "two"}, {data, 3, "three"}, {data, 4, ""}, {nil, 1, ""},
+		{[]byte("a\n\xff\xfe\n"), 2, ""},
+		{[]byte(long), 1, strings.Repeat("é", maxDeclLine/2)},
+	} {
+		if got := lineOf(c.data, c.n); got != c.want {
+			t.Errorf("lineOf(%q, %d) = %q, want %q", c.data, c.n, got, c.want)
 		}
 	}
 }

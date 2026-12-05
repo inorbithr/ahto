@@ -749,7 +749,7 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	}
 	var ps []part
 	for _, w := range words {
-		got, err := s.searchParts(ctx, st, repos, w,
+		got, err := s.searchParts(ctx, st, repos, "", w,
 			[]sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}, 50, grepBudget, tm)
 		if err != nil {
 			return nil, err

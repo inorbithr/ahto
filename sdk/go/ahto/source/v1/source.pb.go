@@ -7229,7 +7229,11 @@ type SearchRequest struct {
 	// 2 s when unset, at most 10 s (a longer one is taken as 10 s). The UI's search field
 	// sends 150 ms, since it searches while someone types. When the time runs out the CODE
 	// group is partial.
-	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
+	// branch head. Needs one repository: repo, or a commit id only one repository holds. A
+	// search at another commit than the head reads the lake and git grep, not the indexes.
+	Commit        string `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7297,6 +7301,13 @@ func (x *SearchRequest) GetTimeout() *durationpb.Duration {
 		return x.Timeout
 	}
 	return nil
+}
+
+func (x *SearchRequest) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
 }
 
 // SearchResponse is the output of Search.
@@ -7668,7 +7679,10 @@ type SymbolHit struct {
 	// function's func line.
 	StartLine int32 `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
 	// The parameters and results of a function or method, as written.
-	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	// The text of line start_line, trimmed: the declaration as written. Empty
+	// when the file cannot be read.
+	Line          string `protobuf:"bytes,7,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7741,6 +7755,13 @@ func (x *SymbolHit) GetStartLine() int32 {
 func (x *SymbolHit) GetSignature() string {
 	if x != nil {
 		return x.Signature
+	}
+	return ""
+}
+
+func (x *SymbolHit) GetLine() string {
+	if x != nil {
+		return x.Line
 	}
 	return ""
 }
@@ -9682,13 +9703,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"monthsIdle\x12<\n" +
 	"\x0eactive_authors\x18\x03 \x03(\v2\x15.ahto.source.v1.OwnerR\ractiveAuthors\x12\x18\n" +
 	"\aauthors\x18\x04 \x01(\x05R\aauthors\x12/\n" +
-	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xb9\x01\n" +
+	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xd1\x01\n" +
 	"\rSearchRequest\x12\x17\n" +
 	"\x04text\x18\x01 \x01(\tB\x03\xe0A\x02R\x04text\x12\x12\n" +
 	"\x04repo\x18\x02 \x01(\tR\x04repo\x120\n" +
 	"\x05kinds\x18\x03 \x03(\x0e2\x1a.ahto.source.v1.SearchKindR\x05kinds\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x123\n" +
-	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"E\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x16\n" +
+	"\x06commit\x18\x06 \x01(\tR\x06commit\"E\n" +
 	"\x0eSearchResponse\x123\n" +
 	"\x06groups\x18\x01 \x03(\v2\x1b.ahto.source.v1.SearchGroupR\x06groups\"\xd5\x01\n" +
 	"\vSearchGroup\x12.\n" +
@@ -9710,7 +9732,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x03hit\"9\n" +
 	"\aFileHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1a\n" +
-	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xa2\x01\n" +
+	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xb6\x01\n" +
 	"\tSymbolHit\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
@@ -9718,7 +9740,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
 	"start_line\x18\x05 \x01(\x05R\tstartLine\x12\x1c\n" +
-	"\tsignature\x18\x06 \x01(\tR\tsignature\"\x95\x01\n" +
+	"\tsignature\x18\x06 \x01(\tR\tsignature\x12\x12\n" +
+	"\x04line\x18\a \x01(\tR\x04line\"\x95\x01\n" +
 	"\tCommitHit\x12\x10\n" +
 	"\x03oid\x18\x01 \x01(\tR\x03oid\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\tR\asubject\x12\x1f\n" +

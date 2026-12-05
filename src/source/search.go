@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -108,9 +109,14 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	}
 	defer release()
 	tr.seq = st.seq
+	// HEAD is the head, as no commit is: with no repo it searches every repository.
+	rev := req.GetCommit()
+	if rev == "HEAD" {
+		rev = ""
+	}
 	var repos []*query.Repo
-	if req.GetRepo() != "" {
-		r, err := st.repo(req.GetRepo())
+	if req.GetRepo() != "" || rev != "" {
+		r, err := st.repoAt(ctx, req.GetRepo(), rev)
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +142,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		return v.(*sourcev1.SearchResponse), nil
 	}
 	tr.search.Repos = len(repos)
-	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget, tr.search)
+	parts, err := s.searchParts(ctx, st, repos, rev, words, kinds, limit, budget, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -192,12 +198,16 @@ type part struct {
 
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
 // time. In a search of all repositories one that cannot answer is left out; with one
-// repository, or once ctx ends, its error is the answer.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
+// repository, or once ctx ends, its error is the answer. rev, when set, is the commit to
+// search at instead of the head; it is given with one repository only.
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, rev string, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
 	m := newCodeMatcher(words)
 	t0 := time.Now()
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
+	// atHead is false for a commit other than the head: it is read from the lake and git
+	// grep, since building an index for one question's commit costs more than it saves.
+	atHead := make([]bool, len(repos))
 	failed := map[int]error{}
 	// One batch for every head; a repository it leaves out is resolved by Head below,
 	// which says why it fails.
@@ -208,7 +218,15 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			failed[i] = err
 			continue
 		}
-		heads[i] = head
+		heads[i], atHead[i] = head, true
+		if rev != "" && rev != "HEAD" {
+			at, err := r.At(ctx, rev, "commit")
+			if err != nil {
+				failed[i] = err
+				continue
+			}
+			heads[i], atHead[i] = at, at == head
+		}
 		for _, kind := range kinds {
 			parts = append(parts, part{kind: kind, repo: i})
 		}
@@ -223,7 +241,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			p := &parts[i]
 			t := time.Now()
 			defer func() { p.took = time.Since(t) }()
-			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, budget, p)
+			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], atHead[p.repo], words, m, limit, budget, p)
 		})
 	}
 	wg.Wait()
@@ -243,8 +261,9 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	return slices.DeleteFunc(parts, func(p part) bool { return failed[p.repo] != nil }), nil
 }
 
-// searchPart fills p with what p.kind finds in r's head.
-func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
+// searchPart fills p with what p.kind finds in r at head, the default branch head when
+// atHead, else the commit the search named.
+func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, words []string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
 	hide := s.public.Load()
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
@@ -257,7 +276,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	}
 	// The kinds but code come from the search index when it is built, else from SQL.
 	var x *query.SearchIndex
-	if p.kind != sourcev1.SearchKind_SEARCH_KIND_CODE {
+	if p.kind != sourcev1.SearchKind_SEARCH_KIND_CODE && atHead {
 		x, _ = s.searchIndex(ctx, st, r, head, false)
 	}
 	switch p.kind {
@@ -279,10 +298,11 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 			return err
 		}
 		p.total = total
+		lines := s.declLines(ctx, st, r, head, atHead, hits)
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Symbol{Symbol: &sourcev1.SymbolHit{
 				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: lake.Int32(int(h.StartLine)),
-				Signature: deref(h.Signature)}}})
+				Signature: deref(h.Signature), Line: lines[i]}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
 		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.CommitHit, int64) { return x.Commits(words, limit) },
@@ -310,7 +330,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply, h.Account)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
-		lines, more, short, err := s.grep(ctx, st, r, head, words, budget)
+		lines, more, short, err := s.grep(ctx, st, r, head, atHead, words, budget)
 		if err != nil {
 			return err
 		}
@@ -355,12 +375,17 @@ func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.Searc
 	return hits, total, nil
 }
 
-// grep finds the lines of r's head that hold every word: from the code index when it is
-// built (codeindex.go), else by git grep on r's mirror within budget, starting the index
-// for the next call. more says there are more lines than it returned; short says that is
-// because the budget ran out.
-func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
-	if x, _ := s.codeIndex(ctx, st, r, head, false); x != nil {
+// grep finds the lines of r at commit head that hold every word: when indexed (head is the
+// default branch head) from the code index once it is built (codeindex.go), else by git
+// grep on r's mirror within budget, starting the index for the next call when indexed.
+// more says there are more lines than it returned; short says that is because the budget
+// ran out.
+func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, indexed bool, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
+	var x *codeIndex
+	if indexed {
+		x, _ = s.codeIndex(ctx, st, r, head, false)
+	}
+	if x != nil {
 		if lines, more, ok := x.grep(ctx, words, grepLines); ok {
 			if ctx.Err() != nil {
 				return nil, false, false, ctx.Err()
@@ -510,4 +535,79 @@ func mergeRanges(ranges [][2]int) [][2]int {
 		out = append(out, r)
 	}
 	return out
+}
+
+// maxDeclLine bounds the declaration line a symbol hit carries, in bytes.
+const maxDeclLine = 200
+
+// declLines is the line each hit is declared on, as written: with it the model need not
+// read the file to see the declaration (the History bench, 2026-12-05). At the head it is
+// read from the code index once that is built, with no call to git; else from each
+// distinct blob once. A blob that cannot be read leaves its hits' lines empty.
+func (s *Server) declLines(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, hits []query.SymbolHit) []string {
+	out := make([]string, len(hits))
+	var x *codeIndex
+	if atHead && len(hits) > 0 {
+		x, _ = s.codeIndex(ctx, st, r, head, false)
+	}
+	var (
+		dir   string
+		texts map[string][]byte // read from git, only for the hits the index does not hold
+	)
+	for i, h := range hits {
+		if h.StartLine < 1 {
+			continue
+		}
+		if b, ok := x.textOf(h.Path); ok {
+			out[i] = lineOf(b, int(h.StartLine))
+			continue
+		}
+		if h.Blob == "" {
+			continue
+		}
+		if texts == nil {
+			d, err := st.engine.MirrorDir(r.Row.RepoID)
+			if err != nil {
+				return out
+			}
+			dir, texts = d, map[string][]byte{}
+		}
+		b, ok := texts[h.Blob]
+		if !ok {
+			var err error
+			if b, err = s.blobs.read(ctx, s, r.Row.RepoID, dir, git.OID(h.Blob)); err != nil {
+				s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: search could not read a symbol's blob")
+			}
+			texts[h.Blob] = b
+		}
+		out[i] = lineOf(b, int(h.StartLine))
+	}
+	return out
+}
+
+// lineOf is line n of data, from 1, trimmed and cut to maxDeclLine bytes on a rune
+// boundary; empty past the end or when the line is not UTF-8.
+func lineOf(data []byte, n int) string {
+	for ; n > 1; n-- {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			return ""
+		}
+		data = data[i+1:]
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data = data[:i]
+	}
+	line := strings.TrimSpace(string(data))
+	if !utf8.ValidString(line) {
+		return ""
+	}
+	if len(line) > maxDeclLine {
+		cut := maxDeclLine
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut]
+	}
+	return line
 }

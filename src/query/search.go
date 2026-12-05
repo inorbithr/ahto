@@ -163,6 +163,8 @@ type SymbolHit struct {
 	Container, Signature *string
 	StartLine            int64
 	Rank                 int
+	// Blob is the id of the file's blob, for reading the declaration's line.
+	Blob string
 }
 
 // SearchSymbols is the first limit symbols declared in the files of the head tree whose
@@ -191,7 +193,7 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
   FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
   WHERE f.path IS NOT NULL AND ` + cond + `),
 t AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)
-SELECT name, kind, container, path, ` + DeclLineSQL("t") + `, signature, rank, total FROM t
+SELECT name, kind, container, path, ` + DeclLineSQL("t") + `, signature, rank, total, blob_oid FROM t
 ORDER BY rank, NOT exported, name, path, start_line`
 	res, err := r.e.SQL(ctx, q, a.list...)
 	if err != nil {
@@ -201,7 +203,7 @@ ORDER BY rank, NOT exported, name, path, start_line`
 	out := make([]SymbolHit, 0, len(res.Rows))
 	for _, row := range res.Rows {
 		out = append(out, SymbolHit{Name: row[0].(string), Kind: row[1].(string), Container: text(row[2]), Path: row[3].(string),
-			StartLine: *integer(row[4]), Signature: text(row[5]), Rank: int(*integer(row[6]))})
+			StartLine: *integer(row[4]), Signature: text(row[5]), Rank: int(*integer(row[6])), Blob: row[8].(string)})
 		total = row[7].(int64)
 	}
 	return out, total, nil
