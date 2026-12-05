@@ -1556,6 +1556,19 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
   placeholder paths and masked examples, all dismissed.
 
+## Demo b7832b8e (2026-12-05)
+
+- **Demo.** main b7832b8e (`v0.1.8-128-gb7832b8e`) deployed once main CI on it was green
+  (security, scorecard, ci), started 17:14:05 and done at 17:14:32 UTC. It carries #948
+  (`explain_symbol` section `member`) and #952 (the TestSenderToken tamper always changes the
+  token, test only).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started; the
+  recheck gave 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200. demo.ahto.dev `/`
+  and `/docs` and ahto.dev answered 200. The version is read from the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
