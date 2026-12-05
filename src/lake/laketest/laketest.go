@@ -3,6 +3,7 @@
 package laketest
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,6 +18,32 @@ func OpenWrite(t testing.TB, s lake.Settings) *lake.Lake {
 	t.Helper()
 	s.LockTimeout = time.Minute
 	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l
+}
+
+// TempLake opens a new empty lake in a temp dir for writing (default settings) through
+// OpenWrite. Its settings, with the dir, come from the lake's Settings method.
+func TempLake(t testing.TB) *lake.Lake {
+	t.Helper()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	return OpenWrite(t, s)
+}
+
+// ReopenRead closes the writer w and opens the same lake read-only, closing it when the
+// test ends.
+func ReopenRead(t testing.TB, w *lake.Lake) *lake.Lake {
+	t.Helper()
+	s := w.Settings()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := lake.Open(t.Context(), s, lake.Read)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,10 +16,8 @@ import (
 // WarmRust carries on after a repository whose derive fails: the repository first in the list
 // fails (its engine is closed), the one after it is still warm, and the error comes back.
 func TestWarmRustContinuesAfterAFailingRepository(t *testing.T) {
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w := laketest.OpenWrite(t, s)
+	w := laketest.TempLake(t)
+	s := w.Settings()
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "src/lib.rs", "mod hidden;\npub mod api;\n", "lib")
 	gittest.Commit(t, src, "src/hidden.rs", "pub fn leak() {}\n", "hidden")
@@ -39,12 +36,7 @@ func TestWarmRustContinuesAfterAFailingRepository(t *testing.T) {
 	if _, err := parse.Run(t.Context(), w, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		t.Fatal(err)
 	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.ReopenRead(t, w)
 	e, err := query.Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)

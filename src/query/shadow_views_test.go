@@ -3,14 +3,12 @@ package query_test
 import (
 	"encoding/hex"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
@@ -29,10 +27,8 @@ func TestShadowEveryView(t *testing.T) {
 	gittest.Commit(t, src, ".gitmodules", "[submodule \"x\"]\n\tpath = x\n\turl = https://host.test/"+who+".git\n", "three")
 	gittest.Git(t, src, "branch", who)
 	gittest.Git(t, src, "tag", "-a", "-m", "by "+who, "v1-"+who)
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w := laketest.OpenWrite(t, s)
+	w := laketest.TempLake(t)
+	s := w.Settings()
 	in, err := crawl.ResolveInputs(s, []string{"file://" + src})
 	if err != nil {
 		t.Fatal(err)
@@ -43,12 +39,7 @@ func TestShadowEveryView(t *testing.T) {
 	if _, err := parse.Run(t.Context(), w, parse.RunOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.ReopenRead(t, w)
 	e, err := query.Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)
