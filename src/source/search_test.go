@@ -324,8 +324,43 @@ func TestSearch(t *testing.T) {
 		}
 	})
 
+	t.Run("at a commit", func(t *testing.T) {
+		// The commit before the head has no reconnect.go: its symbols and lines are not
+		// found there, and every hit names that commit, not the head.
+		prev := gittest.Git(t, w, "rev-parse", "HEAD~1")
+		for _, q := range []url.Values{{"text": {"conn"}, "commit": {prev}}, {"text": {"conn"}, "commit": {"HEAD~1"}}} {
+			var got sourcev1.SearchResponse
+			if resp, body := f.get(t, "/v1/source/search?"+q.Encode()); resp.StatusCode != http.StatusOK {
+				if q.Get("commit") == prev {
+					t.Fatalf("%s: %d %s", q.Encode(), resp.StatusCode, body)
+				}
+				continue // a rev other than a ref or an id is refused as in GetFile
+			}
+			f.rest(t, "/v1/source/search", q, &got)
+			for _, g := range got.GetGroups() {
+				for _, h := range g.GetHits() {
+					if h.GetCommitHit() == nil && h.GetCommit() != prev {
+						t.Errorf("%s: hit at %s, want %s", g.GetKind(), h.GetCommit(), prev)
+					}
+				}
+			}
+			if s := hitNames(group(&got, sourcev1.SearchKind_SEARCH_KIND_SYMBOL)); slices.Contains(s, "Reconnect") || !slices.Contains(s, "OpenConn") {
+				t.Errorf("symbols at %s: %q", prev, s)
+			}
+			for _, h := range group(&got, sourcev1.SearchKind_SEARCH_KIND_CODE).GetHits() {
+				if strings.Contains(h.GetCode().GetPath(), "reconnect") {
+					t.Errorf("code at %s found %s", prev, h.GetCode().GetPath())
+				}
+			}
+		}
+		if r := search(url.Values{"text": {"conn"}, "commit": {head}}); !slices.Contains(hitNames(group(r, sourcev1.SearchKind_SEARCH_KIND_SYMBOL)), "Reconnect") {
+			t.Errorf("at the head id: no Reconnect")
+		}
+	})
+
 	t.Run("refused", func(t *testing.T) {
 		for q, code := range map[string]int{
+			"text=a&commit=0000000000000000000000000000000000000000": http.StatusNotFound,
 			"text=a&timeout=11s":                   http.StatusOK, // taken as 10 s
 			"text=a&timeout=0s":                    http.StatusBadRequest,
 			"text=a&limit=101":                     http.StatusOK, // taken as 100

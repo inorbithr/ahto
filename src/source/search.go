@@ -109,8 +109,8 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	defer release()
 	tr.seq = st.seq
 	var repos []*query.Repo
-	if req.GetRepo() != "" {
-		r, err := st.repo(req.GetRepo())
+	if req.GetRepo() != "" || req.GetCommit() != "" {
+		r, err := st.repoAt(ctx, req.GetRepo(), req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +136,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		return v.(*sourcev1.SearchResponse), nil
 	}
 	tr.search.Repos = len(repos)
-	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget, tr.search)
+	parts, err := s.searchParts(ctx, st, repos, req.GetCommit(), words, kinds, limit, budget, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -192,12 +192,16 @@ type part struct {
 
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
 // time. In a search of all repositories one that cannot answer is left out; with one
-// repository, or once ctx ends, its error is the answer.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
+// repository, or once ctx ends, its error is the answer. rev, when set, is the commit to
+// search at instead of the head; it is given with one repository only.
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, rev string, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
 	m := newCodeMatcher(words)
 	t0 := time.Now()
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
+	// atHead is false for a commit other than the head: it is read from the lake and git
+	// grep, since building an index for one question's commit costs more than it saves.
+	atHead := make([]bool, len(repos))
 	failed := map[int]error{}
 	// One batch for every head; a repository it leaves out is resolved by Head below,
 	// which says why it fails.
@@ -208,7 +212,15 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			failed[i] = err
 			continue
 		}
-		heads[i] = head
+		heads[i], atHead[i] = head, true
+		if rev != "" && rev != "HEAD" {
+			at, err := r.At(ctx, rev, "commit")
+			if err != nil {
+				failed[i] = err
+				continue
+			}
+			heads[i], atHead[i] = at, at == head
+		}
 		for _, kind := range kinds {
 			parts = append(parts, part{kind: kind, repo: i})
 		}
@@ -223,7 +235,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			p := &parts[i]
 			t := time.Now()
 			defer func() { p.took = time.Since(t) }()
-			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, budget, p)
+			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], atHead[p.repo], words, m, limit, budget, p)
 		})
 	}
 	wg.Wait()
@@ -243,8 +255,9 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	return slices.DeleteFunc(parts, func(p part) bool { return failed[p.repo] != nil }), nil
 }
 
-// searchPart fills p with what p.kind finds in r's head.
-func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
+// searchPart fills p with what p.kind finds in r at head, the default branch head when
+// atHead, else the commit the search named.
+func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, words []string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
 	hide := s.public.Load()
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
@@ -257,7 +270,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	}
 	// The kinds but code come from the search index when it is built, else from SQL.
 	var x *query.SearchIndex
-	if p.kind != sourcev1.SearchKind_SEARCH_KIND_CODE {
+	if p.kind != sourcev1.SearchKind_SEARCH_KIND_CODE && atHead {
 		x, _ = s.searchIndex(ctx, st, r, head, false)
 	}
 	switch p.kind {
@@ -310,7 +323,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply, h.Account)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
-		lines, more, short, err := s.grep(ctx, st, r, head, words, budget)
+		lines, more, short, err := s.grep(ctx, st, r, head, atHead, words, budget)
 		if err != nil {
 			return err
 		}
@@ -357,10 +370,14 @@ func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.Searc
 
 // grep finds the lines of r's head that hold every word: from the code index when it is
 // built (codeindex.go), else by git grep on r's mirror within budget, starting the index
-// for the next call. more says there are more lines than it returned; short says that is
+// for the next call when indexed (head is the default branch head). more says there are more lines than it returned; short says that is
 // because the budget ran out.
-func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
-	if x, _ := s.codeIndex(ctx, st, r, head, false); x != nil {
+func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, indexed bool, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
+	var x *codeIndex
+	if indexed {
+		x, _ = s.codeIndex(ctx, st, r, head, false)
+	}
+	if x != nil {
 		if lines, more, ok := x.grep(ctx, words, grepLines); ok {
 			if ctx.Err() != nil {
 				return nil, false, false, ctx.Err()

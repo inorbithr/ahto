@@ -1635,6 +1635,10 @@ message SearchRequest {
   // sends 150 ms, since it searches while someone types. When the time runs out the CODE
   // group is partial.
   google.protobuf.Duration timeout = 5;
+  // A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
+  // branch head. Needs one repository: repo, or a commit id only one repository holds. A
+  // search at another commit than the head reads the lake and git grep, not the indexes.
+  string commit = 6;
 }
 
 // SearchResponse is the output of Search.
