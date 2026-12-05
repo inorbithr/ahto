@@ -9,7 +9,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -83,4 +85,49 @@ func TestQueryServiceSpike(t *testing.T) {
 			}
 		}), len(got)-1)
 	}
+}
+
+// The per-statement cost of the light client over the service, and of a typed call (#830).
+// The numbers go to atlas/studies/0052. Same gate: AHTO_SPIKE=1.
+func TestLightRoundTrips(t *testing.T) {
+	if os.Getenv("AHTO_SPIKE") == "" {
+		t.Skip("set AHTO_SPIKE=1 to measure")
+	}
+	_, lakeDir, _ := lakeCLI(t)
+	addr := startQueryService(t, lakeDir, "")
+	cl, err := light.Dial(light.Options{Addr: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	ctx := t.Context()
+	report := func(what string, r testing.BenchmarkResult) {
+		t.Logf("ROUNDTRIP %-22s %8.2f ms/op", what, float64(r.NsPerOp())/1e6)
+	}
+	for _, q := range []struct{ name, sql string }{
+		{"select-1", "SELECT 1 AS n"},
+		{"count-commits", "SELECT count(*) AS n FROM commits"},
+	} {
+		report("SelectEach "+q.name, testing.Benchmark(func(b *testing.B) {
+			for b.Loop() {
+				if _, err := cl.SelectEach(ctx, q.sql, 1000, func(_, _ []string) error { return nil }, func([]any) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}))
+	}
+	report("Call ListRepositories", testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			if err := cl.Call(ctx, "ListRepositories", &sourcev1.ListRepositoriesRequest{}, &sourcev1.ListRepositoriesResponse{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	report("Call GetSchema", testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			if err := cl.Call(ctx, "GetSchema", &sourcev1.GetSchemaRequest{Table: "commits"}, &sourcev1.GetSchemaResponse{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
 }

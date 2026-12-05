@@ -131,6 +131,7 @@ type Service struct {
 	waiting map[string]*pending
 	parked  map[string]int // statements waiting per peer
 
+	src     *source.Server  // the full build's engine code, for the typed calls (actions.go)
 	workers *source.Workers // runs each query in a worker process (isolate.go)
 	slots   chan struct{}   // the queries that run at once (lake.limits.query_running)
 	parkCap int             // statements one peer may leave waiting
@@ -157,6 +158,13 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			return nil, err
 		}
 	}
+	src, err := source.New(opts.Lake, opts.Version, log.Logger)
+	if err != nil {
+		s.workers.Close()
+		return nil, err
+	}
+	src.StartReader()
+	s.src = src
 	_ = s.refresh(ctx)
 	return s, nil
 }
@@ -350,6 +358,7 @@ func (s *Service) DoGetStatement(ctx context.Context, t flightsql.StatementQuery
 // Close releases every statement still waiting and the engine.
 func (s *Service) Close() {
 	defer s.workers.Close()
+	defer func() { _ = s.src.Close() }()
 	s.pmu.Lock()
 	ws := s.waiting
 	s.waiting = map[string]*pending{}
@@ -412,7 +421,7 @@ func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(s.opts.TLS)))
 	}
 	g := grpc.NewServer(opts...)
-	flight.RegisterFlightServiceServer(g, flightsql.NewFlightServer(s))
+	flight.RegisterFlightServiceServer(g, actions{flightsql.NewFlightServer(s), s})
 	hs := health.NewServer()
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(g, hs)

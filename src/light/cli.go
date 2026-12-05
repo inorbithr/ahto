@@ -246,7 +246,7 @@ func NewGateway(ctx context.Context, sel Selector, listen, version string, logw 
 	if err != nil {
 		return nil, err
 	}
-	st := protocol.Settings{Listen: listen, Rpcs: protocol.Policy{Allow: append([]string{"base.*"}, Rpcs...)}}
+	st := protocol.Settings{Listen: listen, Rpcs: protocol.Policy{Allow: append([]string{"base.*"}, rpcNames(sel)...)}}
 	st.SetDefaults()
 	return protocol.New(ctx, st, protocol.Options{
 		Version: version, Logger: zerolog.New(logw).With().Timestamp().Logger(),

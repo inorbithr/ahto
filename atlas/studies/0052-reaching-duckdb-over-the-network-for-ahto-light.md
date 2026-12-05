@@ -583,3 +583,34 @@ entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
 Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
 as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
 closed.
+
+## Typed actions on the query service (2026-12-05, #830)
+
+Asked: let the light gateway offer `source_*` tools that run engine code (blame, holders,
+heads, the stores). The light build sent only read-only SELECT over the service.
+
+Measured (nevio-server, loopback, load average about 85, `AHTO_SPIKE=1 go test -run
+TestLightRoundTrips ./cli/`): one `SelectEach` of `SELECT 1` 6.4 ms, of `count(*)` over
+commits 28 ms (each statement is planned and run in a worker, see #771 and #840); a typed call
+`ListRepositories` 0.24 ms, `GetSchema` 0.27 ms. The earlier spike numbers on the same host
+are 20 ms (small) and 177 ms (100000 rows) over Flight. The chatty tools are therefore one
+SQL round trip per statement; a typed call is one round trip and runs in the warm service.
+Over a real network each adds the link latency once.
+
+Decided: Flight `DoAction`, type `ahto.source.v1.<Rpc>`, body the proto request, one result
+holding the proto response. The ticket route was rejected: a ticket carries a statement and
+returns Arrow rows, and these answers are messages. The service holds a `source.Server`
+started with `StartReader` (engine, warm heads, manifest poll, no syncer, so it never
+crawls) and dispatches through `SourceService_ServiceDesc`, so there is no second copy of
+blame or the schema. The allow list is `light.Typed`; an rpc outside it answers
+Unimplemented, so writes stay out. Auth is the service's existing token check. A new tool
+is one name in `light.Typed` and one forwarding method in `src/light/service.go`.
+
+Built: `src/light/actions.go` (`Client.Call`, the forwarding methods, the policy),
+`src/queryservice/actions.go` (the `DoAction` wrapper), `source.Server.StartReader`.
+Five rpcs: GetBlame, GetSchema, ListRepositories, ListRefs, Resolve.
+
+Not done, left as follow-ups: holders, heads and the store tools (the rpc names are not yet
+in `light.Typed`); one lake engine per service (the service now holds its SQL engine and the
+`source.Server` engine, twice the memory and manifest polling); `light.Rpcs`, `light.Typed`
+and the proto rpc list repeat each other.

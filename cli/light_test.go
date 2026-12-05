@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
@@ -123,7 +125,7 @@ func TestLightOverQueryService(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tl := range tools.Tools {
-		if strings.HasPrefix(tl.Name, "source_") && tl.Name != "source_run_query" && tl.Name != "source_stream_query" {
+		if strings.HasPrefix(tl.Name, "source_") && !slices.Contains(lightTools, tl.Name) {
 			t.Errorf("the light gateway offers %s", tl.Name)
 		}
 	}
@@ -140,6 +142,92 @@ func TestLightOverQueryService(t *testing.T) {
 	defer rdr.Release()
 	if !rdr.Next() || rdr.RecordBatch().NumRows() != 1 {
 		t.Errorf("arrow route gave no row: %v", rdr.Err())
+	}
+}
+
+// lightTools are the source_* tools the light gateway offers: the SQL ones, and the typed
+// calls light.Typed names (#830).
+var lightTools = []string{"source_run_query", "source_stream_query", "source_get_blame", "source_get_schema", "source_list_repositories", "source_list_refs", "source_resolve"}
+
+// The typed calls of #830: the light gateway's tools answer what the full build's service
+// answers, over one DoAction each, with the token checked and a bad request refused.
+func TestLightTypedCalls(t *testing.T) {
+	_, lakeDir, work := lakeCLI(t)
+	const token = "s3cret"
+	addr := startQueryService(t, lakeDir, token)
+	cl, err := light.Dial(light.Options{Addr: addr, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	ctx := t.Context()
+
+	svc := light.NewService(cl)
+	repos, err := svc.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(repos.GetRepositories()) != 1 {
+		t.Fatalf("ListRepositories: %v %v", err, repos)
+	}
+	repo := repos.GetRepositories()[0].GetId()
+	sch, err := svc.GetSchema(ctx, &sourcev1.GetSchemaRequest{Table: "commits"})
+	if err != nil || len(sch.GetTables()) != 1 || sch.GetTables()[0].GetName() != "commits" {
+		t.Fatalf("GetSchema: %v %v", err, sch)
+	}
+	if _, err := svc.GetSchema(ctx, &sourcev1.GetSchemaRequest{Table: "nope"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetSchema of a missing table: %v, want InvalidArgument", err)
+	}
+	refs, err := svc.ListRefs(ctx, &sourcev1.ListRefsRequest{Repo: repo})
+	if err != nil || len(refs.GetRefs()) == 0 {
+		t.Fatalf("ListRefs: %v %v", err, refs)
+	}
+	if _, err := svc.Resolve(ctx, &sourcev1.ResolveRequest{Repo: repo, Rev: "HEAD"}); err != nil {
+		t.Errorf("Resolve: %v", err)
+	}
+	file := strings.Fields(gittest.Git(t, work, "ls-files"))[0]
+	bl, err := svc.GetBlame(ctx, &sourcev1.GetBlameRequest{Repo: repo, Path: file})
+	if err != nil || bl.GetTotalLines() == 0 || len(bl.GetHunks()) == 0 {
+		t.Fatalf("GetBlame %s: %v %v", file, err, bl)
+	}
+	if _, err := svc.GetBlame(ctx, &sourcev1.GetBlameRequest{Repo: repo, Path: file, StartLine: 5, EndLine: 2}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetBlame of a bad range: %v, want InvalidArgument", err)
+	}
+
+	// No token, no call; an rpc outside the list is refused by the service.
+	bad, _ := light.Dial(light.Options{Addr: addr})
+	defer func() { _ = bad.Close() }()
+	if _, err := light.NewService(bad).ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("typed call without a token: %v, want Unauthenticated", err)
+	}
+	if err := cl.Call(ctx, "AddRepository", &sourcev1.AddRepositoryRequest{Url: "x"}, &sourcev1.AddRepositoryResponse{}); status.Code(err) != codes.Unimplemented {
+		t.Errorf("a write rpc as a typed call: %v, want Unimplemented", err)
+	}
+
+	// The MCP tools of the light gateway.
+	g, err := light.NewGateway(ctx, cl, "127.0.0.1:0", "test", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- protocol.ServeListener(sctx, g, lis) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	sess := testmcp.Session(t, "http://"+lis.Addr().String()+"/mcp", nil)
+	for tool, args := range map[string]map[string]any{
+		"source_list_repositories": {},
+		"source_get_schema":        {"table": "commits"},
+		"source_get_blame":         {"repo": repo, "path": file, "authors_only": true},
+	} {
+		out, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || out.IsError {
+			t.Errorf("%s: %v %+v", tool, err, out)
+		}
 	}
 }
 
