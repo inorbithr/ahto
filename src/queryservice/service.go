@@ -36,7 +36,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
-	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/source"
@@ -92,23 +91,6 @@ func ClearToken(listen, token string, tls bool) bool {
 	return token != "" && !tls && !loopback.Addr(listen)
 }
 
-// state is the engine of one manifest of the lake; calls hold it with users, so the engine
-// of an older manifest closes when its last call ends.
-type state struct {
-	at     string
-	lakes  []*lake.Lake
-	engine *query.Engine
-	users  sync.WaitGroup
-}
-
-func (st *state) close() {
-	st.users.Wait()
-	_ = st.engine.Close()
-	for _, l := range st.lakes {
-		_ = l.Close()
-	}
-}
-
 type pending struct {
 	peer    string
 	rr      array.RecordReader
@@ -122,17 +104,15 @@ type Service struct {
 	flightsql.BaseServer
 	opts Options
 
-	mu      sync.RWMutex
-	cur     *state
-	load    sync.Mutex
-	lastErr string
-
 	pmu     sync.Mutex
 	waiting map[string]*pending
 	parked  map[string]int // statements waiting per peer
 
-	src     *source.Server  // the full build's engine code, for the typed calls (actions.go)
-	workers *source.Workers // runs each query in a worker process (isolate.go)
+	// src is the one lake engine of the service: it holds the lake position, polls it
+	// (StartReader), answers the typed calls (actions.go) and gives the engine the SQL
+	// statements run on (acquire), so both read the same snapshot (#901).
+	src     *source.Server
+	workers *source.Workers // runs each query in a worker process (isolate.go); src's pool
 	slots   chan struct{}   // the queries that run at once (lake.limits.query_running)
 	parkCap int             // statements one peer may leave waiting
 }
@@ -146,7 +126,6 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		n = 4 // lake.limits.query_running when no settings were loaded
 	}
 	s.slots = make(chan struct{}, n)
-	s.workers = source.NewWorkers(opts.Lake, nil, log.Logger)
 	s.parkCap = max(1, n-1)
 	for id, v := range map[flightsql.SqlInfo]any{
 		flightsql.SqlInfoFlightSqlServerName:     "ahto query-service",
@@ -160,68 +139,68 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	src, err := source.New(opts.Lake, opts.Version, log.Logger)
 	if err != nil {
-		s.workers.Close()
 		return nil, err
 	}
 	src.StartReader()
-	s.src = src
-	_ = s.refresh(ctx)
+	s.src, s.workers = src, src.Workers()
 	return s, nil
 }
 
-// refresh opens the lake and swaps in a new engine when its manifest changed (the same
-// test as source.Server.refresh, lake.OpenChanged).
-func (s *Service) refresh(ctx context.Context) error {
-	s.load.Lock()
-	defer s.load.Unlock()
-	s.mu.RLock()
-	held := ""
-	if s.cur != nil {
-		held = s.cur.at
-	}
-	s.mu.RUnlock()
-	ls, _, key, err := lake.OpenChanged(ctx, s.opts.Lake, held)
+// acquire is the engine of the lake's current manifest for one call; release gives it
+// back. A lake that is not readable answers Unavailable with a fixed text, as the engine's
+// own message may name a path.
+func (s *Service) acquire(ctx context.Context) (*query.Engine, func(), error) {
+	e, release, err := s.src.Engine(ctx)
 	if err != nil {
-		s.lastErr = err.Error()
-		return err
+		return nil, nil, status.Error(codes.Unavailable, "the lake is not open")
 	}
-	if ls == nil {
-		return nil
-	}
-	e, err := query.OpenLakes(ctx, ls)
-	if err == nil {
-		err = e.LockDown(ctx)
-	}
-	if err != nil {
-		if e != nil {
-			_ = e.Close()
-		}
-		for _, l := range ls {
-			_ = l.Close()
-		}
-		s.lastErr = err.Error()
-		return err
-	}
-	s.lastErr = ""
-	st := &state{at: key, lakes: ls, engine: e}
-	s.mu.Lock()
-	old := s.cur
-	s.cur = st
-	s.mu.Unlock()
-	if old != nil {
-		go old.close()
-	}
-	return nil
+	return e, release, nil
 }
 
-func (s *Service) acquire() (*state, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.cur == nil {
-		return nil, status.Error(codes.Unavailable, "the lake is not open")
+// takeSlot takes one of the query slots, or refuses at once: a client retries, the
+// service never queues. Statements, the schema listing and typed calls all take one.
+func (s *Service) takeSlot() error {
+	select {
+	case s.slots <- struct{}{}:
+		return nil
+	default:
+		return status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
 	}
-	s.cur.users.Add(1)
-	return s.cur, nil
+}
+
+// admit is what a typed call takes before it runs: a slot, and one count of its peer's
+// share (parked), held for the call. The refusals are a statement's (takeSlot, peerFull).
+// The returned func gives both back.
+func (s *Service) admit(ctx context.Context) (func(), error) {
+	if err := s.takeSlot(); err != nil {
+		return nil, err
+	}
+	who := peerOf(ctx)
+	s.pmu.Lock()
+	if s.peerFull(who) {
+		s.pmu.Unlock()
+		<-s.slots
+		return nil, errPeerFull
+	}
+	s.parked[who]++
+	s.pmu.Unlock()
+	return func() { s.unpark(who); <-s.slots }, nil
+}
+
+// errPeerFull is the refusal of a peer that holds its share of the slots.
+var errPeerFull = status.Error(codes.ResourceExhausted, "too many statements wait to be fetched; fetch the ones planned before planning more")
+
+// peerFull is whether who holds parkCap counts (statements waiting to be fetched, typed
+// calls running). The caller holds pmu.
+func (s *Service) peerFull(who string) bool { return s.parked[who] >= s.parkCap }
+
+// unpark gives back one count of who.
+func (s *Service) unpark(who string) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	if s.parked[who]--; s.parked[who] <= 0 {
+		delete(s.parked, who)
+	}
 }
 
 // GetFlightInfoStatement runs the statement and keeps its reader for the DoGet that the
@@ -235,12 +214,10 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	if err != nil {
 		return nil, s.fail(err)
 	}
-	select {
-	case s.slots <- struct{}{}:
-	default:
-		return nil, status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
+	if err := s.takeSlot(); err != nil {
+		return nil, err
 	}
-	st, err := s.acquire()
+	engine, release, err := s.acquire(ctx)
 	if err != nil {
 		<-s.slots
 		return nil, err
@@ -248,10 +225,10 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	// The query outlives this call: its context is the statement's own, ended at its
 	// timeout or when the reader is released.
 	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	rr, err := s.workers.SelectArrow(qctx, st.engine, sql, rows)
+	rr, err := s.workers.SelectArrow(qctx, engine, sql, rows)
 	if err != nil {
 		cancel()
-		st.users.Done()
+		release()
 		<-s.slots
 		return nil, s.fail(err)
 	}
@@ -259,7 +236,7 @@ func (s *Service) GetFlightInfoStatement(ctx context.Context, cmd flightsql.Stat
 	p.release = sync.OnceFunc(func() {
 		rr.Release()
 		cancel()
-		st.users.Done()
+		release()
 		<-s.slots
 	})
 	handle, err := s.keep(peerOf(ctx), p)
@@ -311,8 +288,8 @@ func (s *Service) keep(who string, p *pending) (string, error) {
 	h := hex.EncodeToString(b[:])
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	if len(s.waiting) >= maxPending || s.parked[who] >= s.parkCap {
-		return "", status.Error(codes.ResourceExhausted, "too many statements wait to be fetched; fetch the ones planned before planning more")
+	if len(s.waiting) >= maxPending || s.peerFull(who) {
+		return "", errPeerFull
 	}
 	p.peer = who
 	s.parked[who]++
@@ -327,14 +304,12 @@ func (s *Service) keep(who string, p *pending) (string, error) {
 
 func (s *Service) take(h string) *pending {
 	s.pmu.Lock()
-	defer s.pmu.Unlock()
 	p := s.waiting[h]
 	delete(s.waiting, h)
+	s.pmu.Unlock()
 	if p != nil {
 		p.timer.Stop()
-		if s.parked[p.peer]--; s.parked[p.peer] <= 0 {
-			delete(s.parked, p.peer)
-		}
+		s.unpark(p.peer)
 	}
 	return p
 }
@@ -355,9 +330,8 @@ func (s *Service) DoGetStatement(ctx context.Context, t flightsql.StatementQuery
 	return schema, ch, nil
 }
 
-// Close releases every statement still waiting and the engine.
+// Close releases every statement still waiting, then closes the engine and its workers.
 func (s *Service) Close() {
-	defer s.workers.Close()
 	defer func() { _ = s.src.Close() }()
 	s.pmu.Lock()
 	ws := s.waiting
@@ -367,13 +341,6 @@ func (s *Service) Close() {
 	for _, p := range ws {
 		p.timer.Stop()
 		p.release()
-	}
-	s.mu.Lock()
-	cur := s.cur
-	s.cur = nil
-	s.mu.Unlock()
-	if cur != nil {
-		cur.close()
 	}
 }
 
@@ -409,8 +376,8 @@ func bearer(token string) (grpc.UnaryServerInterceptor, grpc.StreamServerInterce
 		}
 }
 
-// Serve answers on lis until ctx ends, looking for a new manifest of the lake every
-// source.PollInterval. It closes the service when it returns.
+// Serve answers on lis until ctx ends, the engine looks for a new manifest of the lake every
+// source.PollInterval (StartReader). It closes the service when it returns.
 func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 	defer s.Close()
 	var opts []grpc.ServerOption
@@ -426,24 +393,13 @@ func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(g, hs)
 
-	pollCtx, stopPoll := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		tick.Every(pollCtx, source.PollInterval, func(ctx context.Context) { _ = s.refresh(ctx) })
-	}()
 	done := make(chan error, 1)
 	go func() { done <- g.Serve(lis) }()
 	select {
 	case err := <-done:
-		stopPoll()
-		wg.Wait()
 		return err
 	case <-ctx.Done():
 	}
-	stopPoll()
-	wg.Wait()
 	stopped := make(chan struct{})
 	go func() { g.GracefulStop(); close(stopped) }()
 	select {
@@ -458,11 +414,7 @@ func (s *Service) Serve(ctx context.Context, lis net.Listener) error {
 }
 
 // LastError is why the lake is not readable, "" when it is.
-func (s *Service) LastError() string {
-	s.load.Lock()
-	defer s.load.Unlock()
-	return s.lastErr
-}
+func (s *Service) LastError() string { return s.src.LastError() }
 
 // ServerTLS is the TLS config of a listener that serves cert (HTTP/2, TLS 1.2 or later).
 func ServerTLS(cert ...tls.Certificate) *tls.Config {

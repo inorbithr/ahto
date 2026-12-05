@@ -715,3 +715,17 @@ Asked: the round trips of the query service were `TestQueryServiceSpike` and `Te
 Decided: one `BenchmarkQueryService` in `cli/queryservice_bench_test.go` with sub-benchmarks `Arrow/{small,large}/{in-process,flight}`, `Light/SelectEach/*`, `Light/Call/*` and `Light/Slots/p{1,4}` (a statement refused for want of a slot is retried and counted as `rejected/op`; the service refuses at once, it has no queue), all with `b.ReportAllocs`. The two Test funcs are removed (the benchmarks hold the same measurements, so two versions would drift). The setup (crawl of the history fixture, service on a free port) is `benchQueryService`, which uses `lakeCLI` and `startQueryService`; those helpers now take `testing.TB` so a benchmark can call them. The `AHTO_SPIKE` gate is gone: the crawl is the small fixture and benchmarks run only under `-bench`.
 
 Run on the build host: `taskset -c 8-11 go test -tags=duckdb_arrow -run '^$' -bench QueryService -count=10 ./cli | benchstat -`. `Slots` measures what main does today: SQL statements compete for `lake.limits.query_running` slots. When typed actions take a query slot (#906), the typed path joins that queue; add a typed sub-benchmark there to compare.
+
+### One lake engine, one rpc list, slots for typed actions (2026-12-05, #901, #902, #903)
+
+Asked: after #891 the query service ran two lake engines (the SQL one behind `RunQuery`, and the one `source.New` builds for the typed actions, each with its own `StartReader` poll), three lists of source rpcs (`light.Rpcs`, `light.Typed`, the proto `SourceService_ServiceDesc.Methods`), and typed actions that skipped the query slots and the per-peer cap.
+
+Found (code read 2026-12-05): `source.Server` already owns the lake state, the engine, `Workers`, `acquire` and the refresh poll, so the service's own copy of the state, position, lock, poll goroutine and `NewWorkers` was a parallel version. The typed handler lookup in `queryservice/actions.go` walked the proto list on every call. `s.slots` and `parked` were taken only by statements and `DoGetTables`.
+
+Decided and built:
+
+- One engine. `queryservice.New` makes one `source.Server`, starts its one reader, and uses `Server.Workers()` for SQL and `Server.Engine(ctx)` for planning and metadata. The service lost `state`, `cur`, `mu`, `load`, `lastErr`, `refresh` and its poll. An open failure still answers Unavailable with the fixed text "the lake is not open".
+- One rpc list. `src/light/rpcs.go`: the proto descriptor is the list of rpcs that exist; the only hand-written names are the two allow lists (`sqlAllowed`, `typedAllowed`). `Rpcs`, `Typed` and the handler lookup (`light.Handler`) derive from the descriptor filtered by those lists, so a name that is not in the proto is dropped, and any other rpc answers Unimplemented. Which rpcs each surface allows does not change. `TestAllowListsAreProtoSubsets` proves it.
+- Slots for typed actions. `Service.admit` takes a query slot and counts the call toward the peer cap, with the same refusal codes and texts as a statement (shared `takeSlot` and `errPeerFull`). `TestTypedTakesSlotAndPeerShare` fills the slots and compares the typed refusal with the statement refusal.
+
+Proof and speed numbers are in the PR.
