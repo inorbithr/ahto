@@ -1271,9 +1271,9 @@ var nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir
   max(dir) FILTER (WHERE kind = 'jvm') AS jdir, max(tool) FILTER (WHERE kind = 'jvm') AS jtool,
   max(dir) FILTER (WHERE kind = 'dotnet') AS ddir, max(dir) FILTER (WHERE kind = 'cmake') AS kdir FROM (
   SELECT path, kind, dir, tool,
-    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config\.[cm]?[jt]s$'))
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)vitest\.config` + filerole.JSConfigRegexp + `$'))
       OR coalesce(regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bvitest\b'), false)) AS v,
-    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)jest\.config\.[cm]?[jt]s(on)?$'))
+    kind = 'npm' AND (EXISTS (SELECT 1 FROM f WHERE regexp_replace(f.path, '[^/]*$', '') = n.dir AND regexp_matches(f.path, '(^|/)jest\.config` + filerole.JSONConfigRegexp + `$'))
       OR coalesce(regexp_matches(c.text, '"jest"\s*:\s*\{') OR regexp_matches(c.text, '"test"\s*:\s*"[^"]*\bjest\b'), false)) AS j
   FROM (SELECT path, kind, dir, tool, oid FROM (
       SELECT a.path, m.kind, m.dir, m.tool, m.oid, row_number() OVER (PARTITION BY a.path, m.kind ORDER BY length(m.dir) DESC, m.tool) AS rn
