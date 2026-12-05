@@ -153,6 +153,10 @@ func checkMCPAnswer(tb testing.TB, tool, name string, a mcpAnswer, want string) 
 				tb.Fatalf("impact has no caller, co_change or test row: %.400s", a.text)
 			}
 		}
+	case "source_get_schema":
+		if !strings.Contains(a.text, `"name":"commits"`) || !strings.Contains(a.text, `"name":"blobs"`) {
+			tb.Fatalf("get_schema does not list the lake tables: %.300s", a.text)
+		}
 	case "source_get_file":
 		var f struct {
 			Text string `json:"text"`
@@ -188,6 +192,9 @@ func mcpTools(repo string) []mcpTool {
 	return []mcpTool{
 		fn("explain_symbol", map[string]any{"name": benchTarget}),
 		fn("impact", map[string]any{"paths": benchTargetPath}),
+		// get_schema walks the table list this change unified (lake.TableNames), so the
+		// benchmark covers the changed path, not only the hot paths around it.
+		{name: "get_schema", tool: "source_get_schema", args: func(int) map[string]any { return map[string]any{} }},
 		{name: "get_file", tool: "source_get_file", args: func(int) map[string]any {
 			return map[string]any{"repo": repo, "path": benchTargetPath, "content": true}
 		}},
@@ -239,7 +246,7 @@ func TestMCPCallPayload(t *testing.T) {
 // (0 when the tool sends none). Every answer is checked as TestMCPCallPayload does. A warm
 // arm makes one call first, so the answer is cached. A cold arm gives each call a limit the
 // cache has not seen, so the built-in runs; after coldKeys calls it builds a new gateway
-// and function server (off the clock) for a new cache. get_file has no answer cache, so it
+// and function server (off the clock) for a new cache. get_file and get_schema have no answer cache, so they
 // has no cold arm.
 func BenchmarkMCPCall(b *testing.B) {
 	duckdbtest.NeedArrow(b)

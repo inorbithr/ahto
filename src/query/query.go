@@ -765,9 +765,8 @@ type Table struct {
 }
 
 // Tables returns every table of the schema, then every derived table a function wrote
-// (lake.TableNames, the order every table listing uses),
-// with the files, rows and bytes the lakes of ms store, summed (rows two lakes both hold
-// count twice).
+// (lake.TableNames, the order every table listing uses), each with the files, rows and
+// bytes the lakes of ms store, summed (rows two lakes both hold count twice).
 func Tables(ms ...lake.Manifest) []Table {
 	names := lake.TableNames(lake.DerivedOf(ms...))
 	out := make([]Table, 0, len(names))
