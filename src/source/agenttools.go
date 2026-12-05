@@ -1293,7 +1293,7 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 // JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
 // cs, a .cs file, and jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
 // namespace or package and type, see typeNames).
-type langs struct{ rs, js, manifest, cs, jvm bool }
+type langs struct{ rs, js, manifest, cs, jvm, uses bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // commit (bounded), and only the first query at a commit pays the probe.
@@ -1394,16 +1394,18 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 }
 
 // rustMacros says whether a Rust file at c has a test written by a macro (a test_macro row). Only
-// then does relevant_tests add the macro stages (rmu, mt). Kept per commit, like commitLangs.
-func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+// then does relevant_tests add the macro stages (rmu, mt). uses says whether a Rust file also has
+// a test_macro_use row (an invocation of a macro of another file, issue 932): only then does the
+// stage mx link anything, else it is left empty and costs nothing. Kept per commit, like commitLangs.
+func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses bool, err error) {
 	l, err := keptLangs(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return langs{}, err
 		}
 		defer f.Release()
-		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(true), false) FROM (` + f.SQL + `) tf
-JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE ` + endsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
+		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ti.kind = 'test_macro'), false), coalesce(bool_or(ti.kind = 'test_macro_use'), false) FROM (` + f.SQL + `) tf
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_use') WHERE ` + endsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
 		if err != nil {
 			return langs{}, err
 		}
@@ -1413,11 +1415,13 @@ JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE ` + end
 			if b := rd.RecordBatch(); b.NumRows() > 0 {
 				col, ok := b.Column(0).(*array.Boolean)
 				l.rs = ok && col.Len() > 0 && col.Value(0)
+				col, ok = b.Column(1).(*array.Boolean)
+				l.uses = ok && col.Len() > 0 && col.Value(0)
 			}
 		}
 		return l, rd.Err()
 	})
-	return l.rs, err
+	return l.rs, l.uses, err
 }
 
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
@@ -1668,9 +1672,9 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// of the tests (macroTests): then only a macro with an invocation of no known name, or with
 	// no invocation at all (the macro is used elsewhere), keeps that rule, per macro (rmu).
 	inFile, mt := "", ""
-	macros := false
+	macros, uses := false, false
 	if need && l.rs {
-		if macros, err = rustMacros(ctx, r, c); err != nil {
+		if macros, uses, err = rustMacros(ctx, r, c); err != nil {
 			return "", nil, err
 		}
 	}
@@ -1679,7 +1683,11 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {
-			p.sql("mx", macroLinks)
+			if uses {
+				p.sql("mx", macroLinks)
+			} else {
+				p.sql("mx", `SELECT * FROM (`+macroLinks+`) WHERE false`)
+			}
 			p.sql("rmu", rustMacroRanges)
 			inFile += ` OR EXISTS (SELECT 1 FROM rmu WHERE rmu.path = u.path AND u.start_byte BETWEEN rmu.s AND rmu.e)`
 			p.sql("mt", macroTests)
