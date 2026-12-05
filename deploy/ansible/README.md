@@ -81,7 +81,7 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 
 - `mise run deploy:ansible`: yamllint, ansible-lint and the syntax check. Needs no
   server and no network beyond installing the pinned tools. CI runs it.
-- `scripts/deploy-check.sh ansible-docker`: converges the role in one throwaway Ubuntu 24.04
+- `mise run deploy:converge` (`scripts/deploy-check.sh ansible-docker`): converges the role in one throwaway Ubuntu 24.04
   container with systemd (a stub binary, no real ahto), checks `/api/healthz` through Caddy, a
   second run with `changed=0` and `--check` with no change, then removes the container. Needs
   docker and network. CI runs it in `.github/workflows/ansible-converge.yml` (path-filtered,

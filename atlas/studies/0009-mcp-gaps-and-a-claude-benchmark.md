@@ -2026,7 +2026,7 @@ brackets.
   deviation went from 1.19 s to 2.55 s, and per question it trails by up to 5.2 s where it
   trailed by 0.6 s at most. Its cost a run went down, from 0.0151 to 0.0144 USD.
 
-This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+ahto.dev showed this run until the `d2805260` run below.
 
 Not done:
 
@@ -2135,6 +2135,63 @@ Not done:
 - A diff or path target still joins on many names; a list of the names as constants is the
   next step if those answers prove slow.
 
+## Public rerun on main d2805260 (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `d2805260`. Since the `d68bd941` run, main
+adds the member section of `explain_symbol` (#948), `source_get_file` `match` answering only
+the matching lines (#949), callers and references filtered by the explained name (#953) and
+cross-file Rust test macros (#935). `ahto bench history run -only lookup -seeds 3 -parallel 4
+-max-usd 3.5`. The runs started over 3 min 45 s, from 19:10:31 to 19:14:16 UTC; model spend
+2.73 USD. The `d68bd941` run's numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.48 (1.60) [6.58] | 5.88 [6.04] | 2.12 [2.21] | 0.0217 [0.0217] | 343 [338] | 4,094 [4,075] |
+| files, git and ahto | 48 | 48/48 [48] | 6.35 (2.16) [6.51] | 5.63 [5.73] | 2.21 [2.12] | 0.0244 [0.0232] | 350 [331] | 4,557 [4,303] |
+| ahto alone | 48 | 48/48 [48] | 6.16 (1.15) [6.77] | 5.76 [5.85] | 2.17 [2.19] | 0.0107 [0.0144] | 360 [383] | 1,416 [2,259] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.2, 2.0 | 7.8, 2.0 | 7.9, 2.0 |
+| definition | 6.7, 2.8 | 5.3, 2.0 | 5.4, 2.0 |
+| dir author | 5.5, 2.0 | 5.5, 2.0 | 6.1, 2.0 |
+| first added | 6.0, 2.0 | 5.4, 2.0 | 6.7, 2.3 |
+| methods | 6.7, 2.5 | 7.6, 2.5 | 8.1, 2.2 |
+| package size | 5.3, 2.0 | 5.1, 2.0 | 5.1, 2.0 |
+| recent hot | 5.0, 2.0 | 8.6, 3.2 | 7.0, 2.5 |
+| requires | 5.8, 2.0 | 5.5, 2.0 | 5.4, 2.0 |
+
+- Every arm answered all 48 right.
+- ahto alone costs 0.0107 USD a run, 51% less than files and git (0.0217). Its uncached
+  input is 1,416 tokens a run against 4,094.
+- ahto alone is the fastest arm by mean, 6.16 s against 6.48 s for files and git, with the
+  smallest spread (standard deviation 1.15 s against 1.60 s). Its median is 0.12 s shorter.
+  Per question it is ahead on 8 of 16, by up to 3.5 s (`lookup-go-02`, 5.14 s against
+  8.69 s), and behind on 8, by up to 1.4 s (`lookup-tokio-01`, 6.05 s against 4.62 s).
+- `lookup-tokio-04`, the slowest question of the `d68bd941` run, took 5.7, 6.3 and 6.9 s
+  with ahto alone, one `source_get_file` call with `match` each, against 7.1, 11.4 and 7.6 s
+  for files and git. It costs 0.0143 USD a run against 0.0253.
+- The slowest run of the 144 is `lookup-go-02` with files, git and ahto, 17.8 s.
+- Tool calls a run: 1.13 files and git, 1.21 files, git and ahto, 1.17 ahto alone. ahto
+  alone called `source_get_file` 17 times, `source_search` 12, `hot_files` 6,
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6,
+  `source_find_files` 2 and `explain_symbol` 1, 56 calls in all. No call was refused in
+  any arm.
+- Against the `d68bd941` run, ahto alone's mean went from 6.77 to 6.16 s, its standard
+  deviation from 2.55 to 1.15 s, its cost a run from 0.0144 to 0.0107 USD and its uncached
+  input from 2,259 to 1,416 tokens. Per question it trails by 1.4 s at most, where it
+  trailed by up to 5.2 s.
+
+This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+
+Not done:
+
+- One run of 3 seeds.
+- `lookup-tokio-01` and `lookup-go-01` (definition) are where ahto alone trails most: it
+  searches, then reads the file to see the declaration (2.8 turns against 2.0). A symbol
+  hit that carries its declaration line, at the asked commit, is the open change for this.
+- Files, git and ahto costs more a run than files and git (0.0244 against 0.0217 USD): the
+  ahto tool list is input on every turn of that arm.
 
 ## Proof rows where ahto alone was slower (2026-12-05)
 

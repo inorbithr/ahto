@@ -325,6 +325,12 @@ description = "Check deploy/ansible: yamllint, ansible-lint, syntax check"
 tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
+# The converge runs in the container, so it pins no tools here (ansible-core is installed in the
+# container, 2.21.7). CI runs it in .github/workflows/ansible-converge.yml (#721), path-filtered.
+[tasks."deploy:converge"]
+description = "Converge deploy/ansible in a throwaway Ubuntu 24.04 systemd container: healthz through Caddy, second run changed=0, check mode no change. Needs docker; CI runs it (ansible-converge.yml), not a Mac"
+run = "scripts/deploy-check.sh ansible-docker"
+
 # Type-checks .github/workflows (#792, #808): expressions, workflow syntax, reusable calls. Pinned per task like
 # the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). No finding is suppressed:
 # jactionlint accepts the self-repository `$/` call that #641 once suppressed.
