@@ -16,3 +16,10 @@ windows_archive_entry=ahto.exe
 # Windows also ships an installer, <asset_prefix>-windows-amd64<windows_msi_ext> (scripts/msi.sh,
 # atlas/adr/0008); winget installs it (scripts/winget.sh). `ahto upgrade` and get.ps1 use the zip.
 windows_msi_ext=.msi
+# The light archives (no DuckDB, #831) are <light_prefix>-<os>-<arch><archive_ext> (.zip on windows),
+# and each set has its sums file: sums_name lists the full assets plus get.sh and get.ps1,
+# light_sums_name lists the light archives only (scripts/release-sums.sh writes both).
+# src/upgrade's test pins light_prefix to <asset_prefix>-light.
+light_prefix=ahto-light
+sums_name=SHA256SUMS
+light_sums_name=SHA256SUMS-light
