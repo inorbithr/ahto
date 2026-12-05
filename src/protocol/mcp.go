@@ -216,7 +216,8 @@ func (nopWriteCloser) Close() error { return nil }
 func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		paged := linePaged(rpc)
-		args, maxBytes, skip, err := sizeOptions(req.Params.Arguments, paged)
+		a, _ := argsFor(ctx, req.Params.Arguments)
+		args, maxBytes, skip, err := sizeOptions(a, paged)
 		if err != nil {
 			return toolError(invalid(err)), nil
 		}

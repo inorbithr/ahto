@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,7 +60,7 @@ func (c *countBody) Read(p []byte) (int, error) {
 // gateway does not expose its *mcp.Server (only ServeMCP over a stream and the HTTP
 // handlers), so an in-memory transport would need an exported accessor in non-test code.
 // The HTTP hop adds loopback and JSON-RPC framing to every number.
-func benchMCP(b testing.TB, srv *Server) *mcpClient {
+func benchMCP(b testing.TB, srv *Server, query string) *mcpClient {
 	b.Helper()
 	srvLocal, err := srv.Local()
 	if err != nil {
@@ -72,7 +73,7 @@ func benchMCP(b testing.TB, srv *Server) *mcpClient {
 	}
 	url := gatewayURL(b, "bench", []protocol.Local{srvLocal, fnLocal}, slices.Concat(srv.Surfaces(), fns.Surfaces()))
 	c := &mcpClient{}
-	c.ClientSession = mcpSession(b, url, "", &http.Client{Transport: wireCounter{c}})
+	c.ClientSession = mcpSession(b, url, query, &http.Client{Transport: wireCounter{c}})
 	return c
 }
 
@@ -130,6 +131,9 @@ func withoutRun(tb testing.TB, text string) string {
 // file's bytes as the generator wrote them (want) for get_file. It answers the decoded rows.
 func checkMCPAnswer(tb testing.TB, tool, name string, a mcpAnswer, want string) {
 	tb.Helper()
+	if tool == "explain_symbol" { // the direct built-in answers as function_call does
+		tool, name = "function_call", "explain_symbol"
+	}
 	switch tool {
 	case "function_call":
 		var r mcpRows
@@ -173,6 +177,7 @@ func checkMCPAnswer(tb testing.TB, tool, name string, a mcpAnswer, want string) 
 type mcpTool struct {
 	name, tool string
 	cached     bool // the function server caches its answers, so it has a cold arm
+	scoped     bool // the session is a scoped view (/mcp?repo=<id>)
 	args       func(limit int) map[string]any
 }
 
@@ -189,6 +194,9 @@ func mcpTools(repo string) []mcpTool {
 			return map[string]any{"name": name, "repository": repo, "args": a}
 		}}
 	}
+	file := func(name string, scoped bool, args map[string]any) mcpTool {
+		return mcpTool{name: name, tool: "source_get_file", scoped: scoped, args: func(int) map[string]any { return args }}
+	}
 	return []mcpTool{
 		fn("explain_symbol", map[string]any{"name": benchTarget}),
 		fn("impact", map[string]any{"paths": benchTargetPath}),
@@ -198,7 +206,26 @@ func mcpTools(repo string) []mcpTool {
 		{name: "get_file", tool: "source_get_file", args: func(int) map[string]any {
 			return map[string]any{"repo": repo, "path": benchTargetPath, "content": true}
 		}},
+		// The scoped view fills in the repo; with the alias it renames repository to repo.
+		file("scoped_get_file", true, map[string]any{"path": benchTargetPath, "content": true}),
+		file("scoped_alias_get_file", true, map[string]any{"repository": repo, "path": benchTargetPath, "content": true}),
+		// A direct built-in: its arguments are rewritten into those of function_call.
+		{name: "direct_explain_symbol", tool: "explain_symbol", cached: true, args: func(limit int) map[string]any {
+			a := map[string]any{"repository": repo, "name": benchTarget}
+			if limit > 0 {
+				a["limit"] = limit
+			}
+			return a
+		}},
 	}
+}
+
+// benchQuery is the query of the session a tool is called on.
+func benchQuery(tl mcpTool, repo string) string {
+	if tl.scoped {
+		return "?repo=" + url.QueryEscape(repo)
+	}
+	return ""
 }
 
 // TestMCPCallPayload checks what BenchmarkMCPCall measures, so that go test catches a
@@ -213,8 +240,8 @@ func TestMCPCallPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := benchMCP(t, srv)
 	for _, tl := range mcpTools(repo) {
+		c := benchMCP(t, srv, benchQuery(tl, repo))
 		first := benchToolCall(t, c, tl.tool, tl.args(coldKeys)) // cold: the built-in runs
 		checkMCPAnswer(t, tl.tool, tl.name, first, string(want))
 		again := benchToolCall(t, c, tl.tool, tl.args(coldKeys))
@@ -263,7 +290,7 @@ func BenchmarkMCPCall(b *testing.B) {
 			}
 			return 0
 		}
-		c := benchMCP(b, srv)
+		c := benchMCP(b, srv, benchQuery(tl, repo))
 		first := benchToolCall(b, c, tl.tool, tl.args(limit(0))) // fails here if the tool cannot answer
 		checkMCPAnswer(b, tl.tool, tl.name, first, string(want))
 		d := make([]time.Duration, 0, max(b.N, 1))
@@ -273,7 +300,7 @@ func BenchmarkMCPCall(b *testing.B) {
 		for i := 0; b.Loop(); i++ {
 			if cold && i > 0 && i%coldKeys == 0 {
 				b.StopTimer()
-				c = benchMCP(b, srv)
+				c = benchMCP(b, srv, benchQuery(tl, repo))
 				b.StartTimer()
 			}
 			a := tl.args(limit(i))
