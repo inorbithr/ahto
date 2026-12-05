@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
@@ -265,39 +268,56 @@ func querySchema(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() > 1 {
 		return errors.New("query schema takes at most one table")
 	}
+	// The lake's own tables are the code's, so with no lake the schema still answers with
+	// them (before #870 it needed none); the derived tables come with a lake.
+	ls, err := readLakes(ctx)
+	if errors.Is(err, lake.ErrNoLake) {
+		return printSchema(ctx, cmd, nil, nil, nil)
+	}
+	if err != nil {
+		return err
+	}
+	closeLakes(ls)
 	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
-		// The same list and walk as the workbench's GetSchema: the tables of the lake, then
-		// the derived tables the lakes hold (lake.TableNames, source.WalkTables).
-		names := lake.TableNames(e.Derived())
-		if one := cmd.Args().First(); one != "" {
-			if !slices.Contains(names, one) {
-				return fmt.Errorf("no table %q; the tables are %s", one, strings.Join(names, ", "))
-			}
-			names = []string{one}
-		}
-		tables, err := source.WalkTables(ctx, names, func(ctx context.Context, n string) (lake.TableSchema, error) {
-			var cols []lake.Column
-			var err error
-			if _, ok := lake.Rows[n]; ok {
-				cols, err = lake.Columns(n)
-			} else {
-				cols, err = e.DerivedColumns(ctx, n, nil)
-			}
-			return lake.TableSchema{Name: n, Columns: cols}, err
-		})
-		if err != nil {
-			return err
-		}
-		docs := []columnDoc{}
-		t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
-		for _, ts := range tables {
-			for _, c := range ts.Columns {
-				docs = append(docs, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
-				t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
-			}
-		}
-		return printRecords(cmd, docs, nil, t)
+		cfg, _ := config.FromContext[Settings](ctx)
+		lakeDir := cmp.Or(cfg.Lake.Dir, lake.DefaultDir())
+		return printSchema(ctx, cmd, e, e.Derived(), function.ColumnDocsDir(function.Dir(lakeDir)))
 	})
+}
+
+// printSchema prints the columns of the tables of lake.TableNames(derived), or of the one
+// table named, as the workbench's GetSchema lists them (source.WalkTables). e is nil with
+// no lake. docs are the functions' column descriptions (function.ColumnDocsDir).
+func printSchema(ctx context.Context, cmd *ucli.Command, e *query.Engine, derived []string, docs map[string]map[string]string) error {
+	names := lake.TableNames(derived)
+	if one := cmd.Args().First(); one != "" {
+		if !slices.Contains(names, one) {
+			return fmt.Errorf("no table %q; the tables are %s", one, strings.Join(names, ", "))
+		}
+		names = []string{one}
+	}
+	tables, err := source.WalkTables(ctx, names, func(ctx context.Context, n string) (lake.TableSchema, error) {
+		var cols []lake.Column
+		var err error
+		if _, ok := lake.Rows[n]; ok {
+			cols, err = lake.Columns(n)
+		} else {
+			cols, err = e.DerivedColumns(ctx, n, docs[n])
+		}
+		return lake.TableSchema{Name: n, Columns: cols}, err
+	})
+	if err != nil {
+		return err
+	}
+	out := []columnDoc{}
+	t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
+	for _, ts := range tables {
+		for _, c := range ts.Columns {
+			out = append(out, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
+			t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
+		}
+	}
+	return printRecords(cmd, out, nil, t)
 }
 
 func queryExport(ctx context.Context, cmd *ucli.Command) error {

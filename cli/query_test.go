@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -305,6 +306,8 @@ func TestQuerySchemaListsDerivedTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A description beside the short type form, as the workbench test has it (#877).
+	m = []byte(strings.Replace(string(m), "todos: int32", "todos: { type: int32, description: TODO comments in the blob }", 1))
 	if err := os.WriteFile(filepath.Join(dir, function.ManifestFile), m, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +342,53 @@ func TestQuerySchemaListsDerivedTables(t *testing.T) {
 	if want := lake.TableNames([]string{"fn_todo_count"}); !slices.Equal(fromSchema, want) || !slices.Equal(fromTables, want) {
 		t.Errorf("query schema lists %v, query tables %v, want %v", fromSchema, fromTables, want)
 	}
-	if out := ahto("query", "schema", "fn_todo_count"); !strings.Contains(out, "fn_todo_count") || !strings.Contains(out, "written by a function of the lake") {
+	// The column docs are the ones the workbench gets from the loaded functions.
+	fns, err := function.NewServer(function.ServerOptions{Dir: function.Dir(lakeDir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(context.WithoutCancel(t.Context())) })
+	fns.Start(t.Context())
+	want := fns.ColumnDocs()["fn_todo_count"]
+	got := map[string]string{}
+	for _, c := range cols {
+		if c.Table == "fn_todo_count" && c.Description != "written by a function of the lake" {
+			got[c.Column] = c.Description
+		}
+	}
+	if len(want) != 1 || !maps.Equal(got, want) || got["todos"] != "TODO comments in the blob" {
+		t.Errorf("CLI column docs %v, workbench %v", got, want)
+	}
+	if out := ahto("query", "schema", "fn_todo_count"); !strings.Contains(out, "TODO comments in the blob") || !strings.Contains(out, "written by a function of the lake") {
 		t.Errorf("schema fn_todo_count:\n%s", out)
+	}
+}
+
+// query schema needs no lake (#878): with none it lists the lake's own tables, opens
+// nothing and does not fail; a derived table is then no table.
+func TestQuerySchemaWithoutLake(t *testing.T) {
+	lakeDir := filepath.Join(t.TempDir(), "none")
+	out, err := runCLI(t, "", "--lake", lakeDir, "query", "schema", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols []columnDoc
+	if err := json.Unmarshal([]byte(out), &cols); err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for _, c := range cols {
+		if !slices.Contains(tables, c.Table) {
+			tables = append(tables, c.Table)
+		}
+	}
+	if !slices.Equal(tables, lake.TableNames(nil)) {
+		t.Errorf("no lake: schema lists %v, want %v", tables, lake.TableNames(nil))
+	}
+	if _, err := os.Stat(lakeDir); err == nil {
+		t.Error("query schema created a lake")
+	}
+	if _, err := runCLI(t, "", "--lake", lakeDir, "query", "schema", "fn_todo_count"); err == nil {
+		t.Error("no lake: a derived table named, no error")
 	}
 }
