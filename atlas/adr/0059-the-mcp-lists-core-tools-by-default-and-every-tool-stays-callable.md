@@ -169,17 +169,26 @@ a direct built-in reads `max_bytes` and `skip` from it with no decode.
 
 Built: the tests `TestArgSetSharedAcrossSteps`, `TestArgSetKinds`,
 `TestDirectCallArgsFeedSizeOptions`; the existing `TestAliasRepo`, `TestScopeRepo`,
-`TestMCPDirectBuiltins` and `TestSizeOptions` pass unchanged in what they assert. Bench (BenchmarkMCPCall warm, default view, 6 alternating pairs of 3 runs on a shared
-48-core host at load 16 to 32): median ns/op explain_symbol 1.96 ms vs 1.97 ms, impact 1.98 ms
-vs 2.14 ms, get_file 1.12 ms vs 1.17 ms (main vs branch); allocs per op +2 to +3. The default
-view decodes once on both sides, so no measurable change in time is the expected result.
+`TestMCPDirectBuiltins` and `TestSizeOptions` pass unchanged in what they assert.
 
-The scoped and direct built-in paths got their own cases (#894): `scoped_get_file`,
-`scoped_alias_get_file` and `direct_explain_symbol`. 4 alternating pairs of 3 runs, load 12 to
-21, median main vs branch: scoped_get_file 974 us vs 1059 us, allocs 2357 vs 2351 (-6);
-scoped_alias_get_file 981 us vs 1014 us, allocs 2369 vs 2355 (-14); direct_explain_symbol
-1.71 ms vs 1.79 ms, allocs 6003 vs 6002 (-1). There is no measurable change in time: a call is
-about 1 ms and a decode of a small object is microseconds. The alloc counts are the evidence.
+Bench (BenchmarkMCPCall warm, all six cases, main at origin/main vs branch head 918bd341,
+10 alternating rounds of one 2 s run each, `-test.benchmem`, both pinned to the same 8 cores
+with taskset, benchstat; 1-minute load 6.5 at the start and 19.4 at the end, from other users
+of the shared 48-core host). An earlier 6-pair run at load 16 to 32 looked 3 to 9% slower for
+the branch in every case; this run does not reproduce it, so that was load, not the change.
+
+| case | main sec/op | branch sec/op | delta (p) | allocs/op main to branch |
+|---|---|---|---|---|
+| explain_symbol | 1.659 ms | 1.685 ms | no change (p=0.80) | 6019 to 6020 |
+| impact | 1.746 ms | 1.741 ms | no change (p=0.68) | 6681 to 6682 |
+| get_file | 885.6 us | 884.0 us | no change (p=0.91) | 2341 to 2342 |
+| scoped_get_file | 884.4 us | 886.8 us | no change (p=0.91) | 2359 to 2352 (-0.30%) |
+| scoped_alias_get_file | 912.5 us | 899.9 us | no change (p=0.22) | 2371 to 2356 (-0.63%) |
+| direct_explain_symbol | 1.658 ms | 1.666 ms | no change (p=0.63) | 6006 to 6003 (-0.05%) |
+
+Geomean of time +0.08%; p50 +0.16%; B/op -0.08%. No measurable change in time; the alloc
+counts fall on the scoped and direct paths, which is the evidence for the saved decode. The
+three scoped and direct cases were added for #894.
 
 One behaviour change: arguments that are only whitespace (spaces, tabs, newlines) are now
 empty, like a missing or null value, because `object()` trims with `bytes.TrimSpace`. The
