@@ -81,7 +81,7 @@ const (
 // bareTestJS is a JS or TS test file named only test or tests (test.js, src/tests.ts): the
 // folder-less convention of node:test and small packages. testPath and nonProductTest take
 // it too, so there is one copy.
-const bareTestJS = `(^|/)tests?\.[cm]?[jt]sx?`
+var bareTestJS = `(^|/)tests?` + JSExtRegexp
 
 // testNames is the one table of test file names: per runner, the conventions that name a
 // test file by its own name (not its folder), as a regexp without its trailing $.
@@ -91,10 +91,10 @@ var testNames = []struct {
 }{
 	{runner: RunnerGo, pattern: `_test\.go`},
 	{runner: RunnerPython, pattern: `_test\.py|(^|/)test_[^/]*\.py`},
-	{runner: RunnerJS, pattern: `\.(test|spec)\.[cm]?[jt]sx?|` + bareTestJS},
-	{runner: RunnerJava, pattern: `Tests?\.java`},
-	{runner: RunnerKotlin, pattern: `Tests?\.kt`},
-	{runner: RunnerCSharp, pattern: `Tests?\.cs`},
+	{runner: RunnerJS, pattern: `\.(test|spec)` + JSExtRegexp + `|` + bareTestJS},
+	{runner: RunnerJava, pattern: `Tests?` + ExtRegexp(JavaExts)},
+	{runner: RunnerKotlin, pattern: `Tests?` + ExtRegexp(KotlinExts)},
+	{runner: RunnerCSharp, pattern: `Tests?` + ExtRegexp(CSharpExts)},
 	{runner: RunnerRust, pattern: `_test\.rs`},
 	{runner: RunnerC, pattern: `_test\.c`},
 	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
@@ -291,8 +291,33 @@ func Of(p, language string, generated bool) string {
 // held to (a test in src/parse fails when they differ).
 var JSExts = []string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 
-// JSExtsSQL is JSExts as the body of an SQL IN list: '.js', '.jsx', ...
-var JSExtsSQL = "'" + strings.Join(JSExts, "', '") + "'"
+// The other test-bearing languages the relevant_tests SQL names by extension. C# and Kotlin
+// are not parsed, so only JavaExts is checked against the parser's table.
+var (
+	CSharpExts = []string{".cs"}
+	JavaExts   = []string{".java"}
+	KotlinExts = []string{".kt"}
+	JVMExts    = append(append([]string{}, JavaExts...), KotlinExts...)
+)
+
+// ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...
+func ExtsSQL(exts []string) string { return "'" + strings.Join(exts, "', '") + "'" }
+
+// ExtRegexp is a language's extensions as a regexp alternation with no anchor: \.(js|jsx|...).
+// Every hand-written pattern that names a language by extension is built from it.
+func ExtRegexp(exts []string) string {
+	a := make([]string, len(exts))
+	for i, e := range exts {
+		a[i] = regexp.QuoteMeta(strings.TrimPrefix(e, "."))
+	}
+	return `\.(` + strings.Join(a, "|") + `)`
+}
+
+// JSExtsSQL is JSExts as the body of an SQL IN list.
+var JSExtsSQL = ExtsSQL(JSExts)
+
+// JSExtRegexp is JSExts as a regexp, \.(js|jsx|...), without an anchor.
+var JSExtRegexp = ExtRegexp(JSExts)
 
 // testPathExpr is the one test-path pattern: the folders alternation dirs, then the test file names.
 // testPath and nonProductTest differ only in dirs.

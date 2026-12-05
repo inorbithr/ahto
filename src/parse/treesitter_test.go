@@ -846,3 +846,59 @@ func TestRustTestMacroCalls(t *testing.T) {
 		t.Errorf("add calls in the body = %d, in the invocation on line 9 = %d, want 1 and 1", inBody, inCall)
 	}
 }
+
+// TestRustTestMacroRepetitionAndPaste (issue 927): the names a macro writes in a $(...),*
+// repetition, by paste ([<test_ $name _ok>]) or from a lead fragment before a repetition
+// are read from the invocation, one row per chunk; a call in the repetition body is a call
+// row; an invocation of another shape stays unnamed.
+func TestRustTestMacroRepetitionAndPaste(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\n" + // 1
+		"macro_rules! rep {\n" + // 2
+		"    ($($name:ident: $x:expr),*) => {\n" + // 3
+		"        $( #[test] fn $name() { assert_eq!(add($x), $x); } )*\n" + // 4
+		"    };\n" + // 5
+		"}\n" + // 6
+		"macro_rules! pst {\n" + // 7
+		"    ($name:ident) => { paste::paste! { #[test] fn [<test_ $name _ok>]() { add(1); } } };\n" + // 8
+		"}\n" + // 9
+		"macro_rules! lead {\n" + // 10
+		"    ($pre:ident, $($name:ident),* $(,)?) => {\n" + // 11
+		"        $( #[test] fn [<$pre _ $name>]() { add(2); } )*\n" + // 12
+		"    };\n" + // 13
+		"}\n" + // 14
+		"rep!(a: 1, b: 2);\n" + // 15
+		"rep!(2: 1);\n" + // 16
+		"pst!(c);\n" + // 17
+		"lead!(p, x, y,);\n" // 18
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_call" {
+			got[fmt.Sprintf("%s:%s@%d", im.Path, im.Name, im.StartLine)] = true
+		}
+	}
+	for _, w := range []string{"rep:a@15", "rep:b@15", "rep:@16", "pst:test_c_ok@17", "lead:p_x@18", "lead:p_y@18"} {
+		if !got[w] {
+			t.Errorf("missing call row %s; got %v", w, got)
+		}
+	}
+	// The lead macro: paste of a lead and a repetition name; its template is not a plain
+	// name, so only the fns that read are asserted above. It must not panic and gives rows.
+	var tests, adds int
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro" {
+			tests++
+		}
+	}
+	for _, c := range r.Calls {
+		if c.Callee == "add" {
+			adds++
+		}
+	}
+	if tests != 3 || adds < 3 {
+		t.Errorf("test_macro rows = %d (want 3), add calls = %d (want the repetition body's and the others')", tests, adds)
+	}
+}

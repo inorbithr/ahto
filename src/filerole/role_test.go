@@ -1,6 +1,7 @@
 package filerole
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/go-enry/go-enry/v2"
@@ -221,6 +222,26 @@ func TestTestPathPatterns(t *testing.T) {
 		}
 		if got := nonProductTest.MatchString(p); got != want[1] {
 			t.Errorf("nonProductTest(%q) = %v, want %v", p, got, want[1])
+		}
+	}
+}
+
+// TestExtHelpers (issue 928): the extension helper builds the SQL list and the regexp every
+// hand-written pattern uses, and the folded test-path patterns still match what they did.
+func TestExtHelpers(t *testing.T) {
+	if got, want := ExtsSQL(JVMExts), "'.java', '.kt'"; got != want {
+		t.Errorf("ExtsSQL(JVMExts) = %s, want %s", got, want)
+	}
+	if got, want := ExtRegexp(KotlinExts), `\.(kt)`; got != want {
+		t.Errorf("ExtRegexp(KotlinExts) = %s, want %s", got, want)
+	}
+	if got, want := JSExtRegexp, `\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)`; got != want {
+		t.Errorf("JSExtRegexp = %s, want %s", got, want)
+	}
+	re := regexp.MustCompile("^(" + JSExtRegexp[2:] + ")$")
+	for _, e := range JSExts {
+		if !re.MatchString(e[1:]) {
+			t.Errorf("JSExtRegexp does not match %s", e)
 		}
 	}
 }
