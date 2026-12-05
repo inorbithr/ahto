@@ -3,6 +3,7 @@ package source
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strconv"
@@ -786,6 +787,9 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err != nil {
 		return "", nil, err
 	}
+	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
+		return "", nil, err
+	}
 	addUses(p, l, want("caller", "test"), want("reference", "test"))
 	all := "h"
 	if hist {
@@ -1098,6 +1102,9 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	if err != nil {
 		return 0, err
 	}
+	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
+		return 0, err
+	}
 	addUses(p, l, true, true)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
@@ -1281,13 +1288,24 @@ type langs struct{ rs, js, manifest bool }
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // commit (bounded), and only the first query at a commit pays the probe.
 func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
+	return keptLangs(langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
+}
+
+// langKey names a kept answer: a commit, and for defLangs the call whose definitions it read.
+type langKey struct {
+	c    git.OID
+	call string
+}
+
+// keptLangs is the answer kept for key, or probe's, kept.
+func keptLangs(key langKey, probe func() (langs, error)) (langs, error) {
 	langProbe.Lock()
-	l, ok := langProbe.seen[c]
+	l, ok := langProbe.seen[key]
 	langProbe.Unlock()
 	if ok {
 		return l, nil
 	}
-	l, err := probeLangs(ctx, r, c)
+	l, err := probe()
 	if err != nil {
 		return langs{}, err
 	}
@@ -1295,16 +1313,52 @@ func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	if len(langProbe.seen) >= 1024 {
 		clear(langProbe.seen)
 	}
-	langProbe.seen[c] = l
+	langProbe.seen[key] = l
 	langProbe.Unlock()
 	return l, nil
 }
 
+// defLangs narrows l, the languages of the tree, to those of the definitions d the uses are
+// read for: the Rust and the relative import rules only match a definition (not a method) in
+// a file of their language, so a Go target in a tree that also holds Rust and JS needs
+// neither rule. It reads d once, before the uses are added.
+func defLangs(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts, l langs) (langs, error) {
+	if !l.rs && !l.js {
+		return l, nil
+	}
+	// d is read from the tree at c and the call alone, so the answer is kept for both: an
+	// agent asks about one name through explain, impact and tests.
+	h := sha256.Sum256([]byte(fmt.Sprint(call.Args)))
+	d, err := keptLangs(langKey{c, string(h[:])}, func() (langs, error) {
+		rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
+  coalesce(bool_or(` + extOf("path") + ` IN ` + jsExts + `), false) FROM d WHERE container IS NULL`), Args: p.args})
+		if err != nil {
+			return langs{}, err
+		}
+		defer rd.Release()
+		var d langs
+		for rd.Next() {
+			b := rd.RecordBatch()
+			if b.NumRows() == 0 {
+				continue
+			}
+			v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
+			d.rs, d.js = v(0), v(1)
+		}
+		return d, rd.Err()
+	})
+	l.rs, l.js = l.rs && d.rs, l.js && d.js
+	return l, err
+}
+
+// jsExts is the SQL list of the extensions of the JS and TS files the relative import rule reads.
+const jsExts = `('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')`
+
 // langProbe keeps the answers of commitLangs per commit.
 var langProbe = struct {
 	sync.Mutex
-	seen map[git.OID]langs
-}{seen: map[git.OID]langs{}}
+	seen map[langKey]langs
+}{seen: map[langKey]langs{}}
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	f, err := r.FindQuery(ctx, c, "", "")
@@ -1313,7 +1367,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	}
 	defer f.Release()
 	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
-  coalesce(bool_or(` + extOf("path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')), false),
+  coalesce(bool_or(` + extOf("path") + ` IN ` + jsExts + `), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false) FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
 		return langs{}, err
