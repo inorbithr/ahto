@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/source"
 )
 
 // QueryCommand returns the "query" command group (atlas/rfc/0004, Query engine).
@@ -259,23 +261,43 @@ type columnDoc struct {
 	Description string `json:"description"`
 }
 
-func querySchema(_ context.Context, cmd *ucli.Command) error {
+func querySchema(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() > 1 {
 		return errors.New("query schema takes at most one table")
 	}
-	tables, err := lake.Schema(cmd.Args().First())
-	if err != nil {
-		return err
-	}
-	docs := []columnDoc{}
-	t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
-	for _, ts := range tables {
-		for _, c := range ts.Columns {
-			docs = append(docs, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
-			t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
+		// The same list and walk as the workbench's GetSchema: the tables of the lake, then
+		// the derived tables the lakes hold (lake.TableNames, source.WalkTables).
+		names := lake.TableNames(e.Derived())
+		if one := cmd.Args().First(); one != "" {
+			if !slices.Contains(names, one) {
+				return fmt.Errorf("no table %q; the tables are %s", one, strings.Join(names, ", "))
+			}
+			names = []string{one}
 		}
-	}
-	return printRecords(cmd, docs, nil, t)
+		tables, err := source.WalkTables(ctx, names, func(ctx context.Context, n string) (lake.TableSchema, error) {
+			var cols []lake.Column
+			var err error
+			if _, ok := lake.Rows[n]; ok {
+				cols, err = lake.Columns(n)
+			} else {
+				cols, err = e.DerivedColumns(ctx, n, nil)
+			}
+			return lake.TableSchema{Name: n, Columns: cols}, err
+		})
+		if err != nil {
+			return err
+		}
+		docs := []columnDoc{}
+		t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
+		for _, ts := range tables {
+			for _, c := range ts.Columns {
+				docs = append(docs, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
+				t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
+			}
+		}
+		return printRecords(cmd, docs, nil, t)
+	})
 }
 
 func queryExport(ctx context.Context, cmd *ucli.Command) error {

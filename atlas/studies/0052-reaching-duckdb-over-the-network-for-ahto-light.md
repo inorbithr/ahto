@@ -562,6 +562,58 @@ the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of th
 entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
 with identical lists.
 
+## Warm worker follow-ups: fresh lake and one retry (2026-12-05, #880, #881)
+
+Asked: two follow-ups the gate of #873 found. (#880) right after a crawl one `source_run_query`
+statement could still read the previous snapshot, until the gateway refreshed its lake position
+(about 0.4 s, 1 of 8 smoke runs); the one-shot worker always opened the newest lake. (#881) a
+reused warm worker that died before its first frame (a life cap, a crash) gave the caller a "no
+answer" error with the context still live.
+
+Found: the worker key was `Engine.Snapshot()`, the position of the gateway's engine, which
+the poll (`source.PollInterval`, 1 s) refreshes. A warm worker keyed on it reopens the lake only
+after that refresh. Reading the lake's own position needs no manifest parse: the position is
+`<lake id>:<manifest sequence>` per lake, and the id is in the `LAKE` marker and the sequence
+in the name `manifest/current` holds.
+
+Decided and built:
+
+- #880, code fix, not docs. `lake.CurrentPosition(settings)` reads those two small files for
+  each lake (the same dirs and order as `OpenAll`, now one `lakeDirs` helper) and gives the
+  string `lake.Position` would give; when it cannot tell it says so and the engine's position
+  is used. `Workers.snapshot` is the key of both the rows path (`streamIsolated`) and the
+  Arrow path (`arrowIsolated`, which `Schema` and `SelectArrow` use). The statement can now read
+  a newer manifest than the gateway's own tools; that is the freshness the one-shot worker had.
+- #881. `workerProc` records that its worker was reused (warm) and whether any frame came.
+  When a reused worker ends with no frame and the context is live, the statement is started
+  again once with `workerRequest.fresh`, which skips the pool and uses a new process. Never
+  retried: a worker that sent a frame (so a result is never run twice or mixed), a worker that
+  was new, a worker that sent its own cap or error status (that is a frame), a cancelled
+  context. A cap the new process hits is the answer. A kernel kill of a warm worker by its
+  lifetime CPU limit sends no frame; it is told apart by its exit and not retried (#888).
+  The Arrow path retries the same way before it returns the reader.
+
+Tests (`isolate_warm_test.go`, `src/lake/locations_test.go`): a query after a crawl and with no
+`refresh` sees the new commit; a warm worker that is stopped, handed a statement and killed
+answers it from the retry; a warm worker killed after its first frame returns the error and the
+statement ran once; `CurrentPosition` equals `Position(OpenAll)` before a first publish, after
+each publish and over two lakes.
+
+### Bench (2026-12-05, shared build host under load average 77 to 96)
+
+`TestQueryWorkerTimings`, `AHTO_TIMINGS=15`, 3 rounds each, main versus this branch. Medians of 15 warm calls:
+
+| statement | main (ms) | branch (ms) |
+|---|---|---|
+| one row | 7, 5, 4 | 5, 5, 4 |
+| 100000 rows | 37, 27, 25 | 27, 28, 27 |
+
+No measurable per-statement cost: the two small file reads are inside the noise of a loaded host. On main the new snapshot test and the warm-death test fail; the after-first-frame test passes on both, as it should.
+
+### Life-cap kills are not retried (#888)
+
+A kernel life-cap kill sends no frame, so it looked like an early death. `workerProc.retryable` now also checks `exitMessage`: when the death reads as the CPU cap, the statement is not retried. A runaway statement runs once. Test: `TestWorkerRetryableSkipsLifeCapKill`.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
@@ -583,6 +635,36 @@ entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
 Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
 as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
 closed.
+
+## One table list for four callers (#870, 2026-12-05)
+
+Asked: `query.Tables` (stats) and `ahto query schema` still built their own table lists after
+#865, and `ahto query schema` (`lake.Schema`) left out the derived fn_ tables the workbench
+and the query service show.
+
+Found (main c252ad02): `source` imports `query`, so `query.Tables` could not call
+`source.ListTables`. `query.Engine.Derived` and `query.Tables` each did the same union, sort
+and compact of the derived tables of the lakes. `lake.Schema` was used only by the CLI.
+`go list -deps ./src/source` is the same before and after (diff in the PR).
+
+Decided and built: the list moves down to `lake` and every caller uses it.
+
+- `lake.TableNames(derived)`: the one order, the lake's tables in `lake.Tables` order, then
+  the derived tables sorted. Used by the workbench `GetSchema`, the query service
+  `DoGetTables`, `query.Tables` and `ahto query schema`. `source.ListTables` is gone.
+- `lake.DerivedOf(manifests...)`: the one union of derived tables (sorted, once each);
+  `Engine.Derived` and `query.Tables` call it.
+- `Engine.DerivedColumns`: the one `DESCRIBE` of a derived table, used by the workbench and
+  the CLI. The CLI has no function manifests, so a derived column there carries the generic
+  description.
+- `ahto query schema` walks the list with `source.WalkTables`, so it now lists derived
+  tables, and a table name that is not in the list is an error that names the list.
+  `lake.Schema` (the fourth walk) is removed. `ahto query schema` now opens the lakes, as
+  `query tables` does.
+
+Proof: `TestTableNamesOrder`, `TestTablesOrderAndDerived`, `TestQuerySchemaListsDerivedTables`
+(schema and tables list the same names in the same order), and the existing workbench and
+Flight SQL order tests.
 
 ### Release upload and image (2026-12-05, #861)
 

@@ -767,17 +767,13 @@ type Table struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// Tables returns every table of the schema, then every derived table a function wrote,
-// with the files, rows and bytes the lakes of ms store, summed (rows two lakes both hold
-// count twice).
+// Tables returns every table of the schema, then every derived table a function wrote
+// (lake.TableNames, the order every table listing uses), each with the files, rows and
+// bytes the lakes of ms store, summed (rows two lakes both hold count twice).
 func Tables(ms ...lake.Manifest) []Table {
-	var derived []string
-	for _, m := range ms {
-		derived = append(derived, m.Derived()...)
-	}
-	slices.Sort(derived)
-	out := make([]Table, 0, len(lake.Tables)+len(derived))
-	for _, name := range slices.Concat(lake.Tables, slices.Compact(derived)) {
+	names := lake.TableNames(lake.DerivedOf(ms...))
+	out := make([]Table, 0, len(names))
+	for _, name := range names {
 		t := Table{Name: name}
 		for _, m := range ms {
 			t.Files += len(m.Tables[name])

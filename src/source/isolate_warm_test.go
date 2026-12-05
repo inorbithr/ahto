@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -124,5 +126,109 @@ func TestQueryWorkerSchemaKeepsWorkerWarm(t *testing.T) {
 		if got := warmPID(t, f); got != pid {
 			t.Fatalf("warm worker %d after a schema read, want the same process %d", got, pid)
 		}
+	}
+}
+
+// A query right after a crawl sees the new rows: the warm worker is keyed on the lake's
+// current manifest, not on the position the gateway has not refreshed yet.
+func TestQueryWorkerWarmSnapshotBeforeRefresh(t *testing.T) {
+	f := isolateFixture(t)
+	before := scalar(t, f, "SELECT count(*) AS n FROM commits")
+	scalar(t, f, "SELECT count(*) AS n FROM commits")
+	warmPID(t, f)
+	gittest.Commit(t, f.w, "fresh.txt", "fresh\n", "fresh")
+	crawlInto(t, f.s, f.w, true)
+	// No refresh: the gateway still serves the old manifest.
+	if after := scalar(t, f, "SELECT count(*) AS n FROM commits"); after == before {
+		t.Errorf("commits %s before and after a crawl: the warm worker read the old snapshot", after)
+	}
+}
+
+// A warm worker that dies before its first frame (here: stopped, handed the statement, then
+// killed) is replaced for that statement, which is answered by the retry.
+func TestQueryWorkerRetriesWarmDeathBeforeFirstFrame(t *testing.T) {
+	f := isolateFixture(t)
+	scalar(t, f, "SELECT 1 AS one")
+	pid := warmPID(t, f)
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 1)
+	go func() { got <- scalar(t, f, "SELECT 42 AS answer") }()
+	// Wait until the statement took the stopped worker, then kill it before it can answer.
+	taken := func() bool {
+		f.srv.workers.spareMu.Lock()
+		defer f.srv.workers.spareMu.Unlock()
+		return !slices.ContainsFunc(f.srv.workers.spare, func(w *spareWorker) bool { return w.cmd.Process.Pid == pid })
+	}
+	for end := time.Now().Add(10 * time.Second); !taken() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case v := <-got:
+		if !strings.Contains(v, "42") {
+			t.Errorf("answer after the retry = %s, want 42", v)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no answer after the warm worker died")
+	}
+}
+
+// A warm worker that dies after its first frame is not retried: the caller gets the error,
+// and the statement is not run twice.
+func TestQueryWorkerNoRetryAfterFirstFrame(t *testing.T) {
+	f := isolateFixture(t)
+	scalar(t, f, "SELECT 1 AS one")
+	pid := warmPID(t, f)
+	st := f.srv.peek()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	first := 0
+	err := f.srv.streamIsolated(ctx, st.engine, "SELECT range AS n FROM range(50000000)", 100000000, 1000, false, func(m *sourcev1.StreamQueryResponse) error {
+		if len(m.Columns) > 0 {
+			first++
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("a worker killed after its first frame answered without error")
+	}
+	if first != 1 {
+		t.Errorf("the statement ran %d times, want 1 (no retry after a frame)", first)
+	}
+}
+
+// A warm worker the kernel stopped for its CPU life is not run again (issue 888); one that
+// died early for another reason, or a new one, is as the retry says.
+func TestWorkerRetryableSkipsLifeCapKill(t *testing.T) {
+	ended := func(sig string) *workerProc {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", "kill -"+sig+" $$")
+		waited := cmd.Run()
+		p := &workerProc{cmd: cmd, waited: waited, reused: true, caps: caps{Life: time.Hour}}
+		p.once.Do(func() {}) // already waited
+		return p
+	}
+	if p := ended("XCPU"); p.retryable() {
+		t.Error("a warm worker the kernel stopped for its CPU cap (SIGXCPU) was retried")
+	}
+	if p := ended("KILL"); !p.retryable() {
+		t.Error("a warm worker killed early for another reason was not retried")
+	}
+	if p := ended("TERM"); !p.retryable() {
+		t.Error("a warm worker that ended on a signal before its first frame was not retried")
+	}
+	p := ended("KILL")
+	p.got = true
+	if p.retryable() {
+		t.Error("a worker that sent a frame was retried")
+	}
+	p = ended("KILL")
+	p.reused = false
+	if p.retryable() {
+		t.Error("a new worker was retried")
 	}
 }
