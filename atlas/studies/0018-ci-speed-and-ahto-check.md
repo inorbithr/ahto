@@ -336,6 +336,42 @@ An explicit `-j` still wins for the job count.
 
 **Not proven live.** The load average of a full local `mise run check` before and after was not measured: the Mac sat at a load average of 50 to 87 from other sessions on 2026-12-04, so a before and after run on it would say nothing.
 
+### Measured, 2026-12-05 (issue #748)
+
+**Asked.** The load of `mise run check` before and after the jobs cap of #749, without waiting for a quiet machine.
+
+**Method.** The shared build host was never quiet (load 8 to 75 from other work), so wall time and load average are not the main numbers. Each run is one process tree started with `setsid` under `/usr/bin/time -v`, and a sampler reads `ps` once a second for that session:
+
+- CPU time (user plus sys) of the whole tree, and the largest single process (peak RSS).
+- Peak and mean of the running processes (state R) in the tree, peak processes and peak threads. The running count is the load the jobs cap limits; other people's jobs are not in it.
+- The host's one-minute load average beside each run (it includes other work, so it is context only).
+
+Both trees are the same commit (main at 7bb7b9d1, with the #824 fix). The "before" arm runs `mise run check:all` (the old `check`, mise's jobs of 8). The "after" arm runs `mise run check`. A third arm runs `mise run -j 3 check:all`, the number the cap gives on a 14-CPU Mac. Each run starts from an empty GOCACHE of its own; the UI install was warmed before. Runs were interleaved in this order: before, after, before, after, jobs 3, before, jobs 3, on a 48-CPU Linux host with mise 2026.12.3 (the host's 2026.9.3 rejects the lockfile). All seven runs passed.
+
+| run | arm | jobs | CPU s | mean running | peak running | peak procs | peak threads | peak tree RSS | host load before |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | before | 8 | 8758 | 12.4 | 184 | 550 | 12052 | 18.1 GB | 24 |
+| 2 | after | 12 | 8612 | 11.9 | 172 | 553 | 12533 | 16.4 GB | 31 |
+| 3 | before | 8 | 8714 | 10.9 | 150 | 457 | 11230 | 15.9 GB | 22 |
+| 4 | after | 12 | 8520 | 11.6 | 162 | 518 | 13083 | 15.7 GB | 26 |
+| 5 | jobs 3 | 3 | 6694 | 4.1 | 65 | 204 | 11775 | 11.0 GB | 15 |
+| 6 | before | 8 | 8613 | 10.5 | 160 | 532 | 10430 | 17.4 GB | 22 |
+| 7 | jobs 3 | 3 | 6818 | 4.5 | 72 | 230 | 13846 | 11.0 GB | 21 |
+
+The wall times were 409 to 455 s in every arm (runs 1 to 7: 445, 453, 455, 418, 409, 429 and 424 s); they are not a result, the host was shared.
+
+**Found.**
+
+- On this host the cap did nothing. `ahto check jobs` prints `cpus/4`, which is 12 on 48 CPUs and above mise's default of 8. The "after" arm ran 12 tasks at once, the "before" arm 8, and the trees look the same: mean running 11.6 to 11.9 against 10.5 to 12.4, CPU time within 2%.
+- With the jobs at 3 (what a 14-CPU Mac gets), the mean running count drops to about 4 (a 60% cut), peak running processes to 65 to 72 from 150 to 184, peak processes to 204 to 230 from 457 to 553, and the CPU time by about 22% (6700 to 6800 s against 8600 to 8800 s). Peak tree RSS falls by a third. Fewer tasks at once also means fewer duplicated builds started in parallel, which is likely where the CPU time goes. Wall time did not rise.
+- Peak threads stay near 10000 to 14000 in every arm, so the thread count is driven by the Go test binaries, not by the number of mise tasks. The cap limits tasks, not the threads inside one.
+
+**Decided.** The cap is correct for a laptop and wrong above 32 CPUs, where it exceeds mise's own default. No code change in this change; filed as #886: off CI, never allow more than mise's default of 8. The study's earlier "not proven live" lines are settled by this table for a 48-CPU host. A 14-CPU Mac itself was not run (it was never quiet either); the jobs 3 arm stands in for it, because the cap only sets mise's `-j`.
+
+**Built.** Nothing in code. This section only.
+
+**Not proven live.** The real cap on a 14-CPU Mac; the host load average (shared, so not comparable); CI (unchanged by the cap).
+
 ### Follow-up, 2026-12-05: the cap never exceeds mise's default of 8 (issue #886)
 
 **Asked.** Off CI, `mise run check` must never allow more tasks than mise's own default of 8. Keep one source for the number.

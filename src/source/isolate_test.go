@@ -312,8 +312,9 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 	}
 }
 
-// After a query, spare workers wait; the next query is answered by one of them, and Close
-// ends those still waiting.
+// After a query, spare workers wait, one of them warm: the worker that answered, with its
+// lake open. The next query is answered by that same process, and Close ends those still
+// waiting.
 func TestQueryWorkerSpare(t *testing.T) {
 	f := isolateFixture(t)
 	one := func(sql string) {
@@ -323,43 +324,47 @@ func TestQueryWorkerSpare(t *testing.T) {
 			t.Fatalf("RunQuery %q: %d %s", sql, resp.StatusCode, body)
 		}
 	}
-	waiting := func() map[int]bool {
+	// waiting is the pids of the workers that wait, and the one of the warm worker (0: none).
+	waiting := func() (map[int]bool, int) {
 		f.srv.workers.spareMu.Lock()
 		defer f.srv.workers.spareMu.Unlock()
-		pids := map[int]bool{}
+		pids, warm := map[int]bool{}, 0
 		for _, w := range f.srv.workers.spare {
 			pids[w.cmd.Process.Pid] = true
-		}
-		return pids
-	}
-	full := func() map[int]bool {
-		t.Helper()
-		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			if pids := waiting(); len(pids) == spares {
-				return pids
+			if w.warm {
+				warm = w.cmd.Process.Pid
 			}
 		}
-		t.Fatalf("%d spare workers wait, want %d", len(waiting()), spares)
-		return nil
+		return pids, warm
+	}
+	full := func() (map[int]bool, int) {
+		t.Helper()
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if pids, warm := waiting(); len(pids) == spares && warm != 0 {
+				return pids, warm
+			}
+		}
+		pids, warm := waiting()
+		t.Fatalf("%d spare workers wait (warm %d), want %d with a warm one", len(pids), warm, spares)
+		return nil, 0
 	}
 	one("SELECT 1 AS one")
-	before := full()
+	before, warm := full()
 	one("SELECT 2 AS two")
-	after := full()
-	taken := 0
+	after, warm2 := full()
+	if warm2 != warm {
+		t.Errorf("the warm worker was %d, then %d: want the next query answered by the same process", warm, warm2)
+	}
 	for pid := range before {
 		if !after[pid] {
-			taken++
+			t.Errorf("spares before %v, after %v: a warm worker answers and leaves the others", before, after)
 		}
-	}
-	if taken != 1 {
-		t.Errorf("spares before %v, after %v: want the query to take one", before, after)
 	}
 	if err := f.srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(waiting()); n != 0 {
-		t.Errorf("%d spare workers wait after Close", n)
+	if pids, _ := waiting(); len(pids) != 0 {
+		t.Errorf("%d spare workers wait after Close", len(pids))
 	}
 	for _, pid := range childPIDs(t) {
 		if p, _ := strconv.Atoi(pid); after[p] {

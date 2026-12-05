@@ -3,7 +3,6 @@ package query
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
@@ -23,10 +21,8 @@ func TestSelectReadOnly(t *testing.T) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "a.txt", "one\n", "one")
 	gittest.Commit(t, src, "b.txt", "two\n", "two")
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w := laketest.OpenWrite(t, s)
+	w := laketest.TempLake(t)
+	s := w.Settings()
 	in, err := crawl.ResolveInputs(s, []string{"file://" + src})
 	if err != nil {
 		t.Fatal(err)
@@ -34,12 +30,7 @@ func TestSelectReadOnly(t *testing.T) {
 	if _, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.ReopenRead(t, w)
 	e, err := Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)
