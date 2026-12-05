@@ -1464,6 +1464,32 @@ of one per unit (the advisories and speed services had the same gap).
   ownership fix-up prunes the same folders. The deploy skill says the same.
 - Restoring the file and finding the exact deploy that removed it is with the ahto session,
   which holds the server.
+- Correction (2026-12-05, 09:30 UTC, checked on the server): the file was not gone.
+  `bench/latest.json` was in place (written 2026-12-04 14:53 UTC, schema
+  `ahto.bench.history/v1`, 144 runs, 16 questions, all three arms). The page hid it because
+  its `measured_at` was `2026-12-04T13:20:18.01441Z`: the template accepts only
+  `YYYY-MM-DDTHH:MM:SSZ` and treats any other value as no run. `bench history report -json`
+  writes whole seconds (`src/bench/history/report.go`, since #198), so this file did not come
+  from that command unchanged; the copy it was sent from has the same fraction.
+- Fixed on the server: backup `bench/latest.json.bak-20261205`, then `measured_at` cut to
+  whole seconds (`2026-12-04T13:20:18Z`), nothing else changed. `/proof/` and `/` show the
+  results again (no "No results yet"), both 200.
+- Follow-up: the site template could accept a fractional second, so a hand-made file cannot
+  hide the results again. That is an ahto-site change and needs the owner's merge.
+
+## Demo at 1933d2a3: docs only over 3937bd60 (2026-12-05)
+
+- **Shipped.** main 1933d2a3 (deploy built `v0.1.8-104-g1933d2a3`).
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 09:27:04 UTC,
+  done 09:27:32 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart (the port opens once the heads load),
+  then 200. `/srv/ahto-site/speed` and `bench` untouched.
+- **Not there.** `/srv/ahto-site/release/` does not exist on the server, so the site has no
+  `release/latest.json` to show the newest release from. `deploy/release.sh` in ahto-site
+  writes it; it has not run there since the folder was lost or was never run.
+- **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
+  documentation address or placeholder path.
 
 ## Not done
 
