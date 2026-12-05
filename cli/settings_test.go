@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -438,6 +441,64 @@ func TestServeLogsFeedNotice(t *testing.T) {
 		t.Fatalf("startup log = %q", got)
 	}
 }
+
+type fakeFeeds struct {
+	ran  bool
+	err  error
+	done chan struct{}
+}
+
+func (f *fakeFeeds) FeedNotice(context.Context) string { return "NOTICE ahto security sync" }
+func (f *fakeFeeds) FirstSync(context.Context) (bool, advisory.Report, error) {
+	defer close(f.done)
+	return f.ran, advisory.Report{Advisories: 3}, f.err
+}
+
+// TestStartFeeds: serve starts the first sync in the background and logs its end; when it
+// has nothing to do (switched off, already synced) the notice line is logged instead; any
+// other gateway (bench) only logs the notice and never syncs.
+func TestStartFeeds(t *testing.T) {
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	for _, tc := range []struct {
+		name         string
+		sync, ran    bool
+		err          error
+		want, absent string
+	}{
+		{"synced", true, true, nil, "the first advisory sync is done", "NOTICE"},
+		{"failed", true, true, errors.New("down"), "the first advisory sync failed", "NOTICE"},
+		{"nothing to do", true, false, nil, "NOTICE", "first advisory sync"},
+		{"not serve", false, false, nil, "NOTICE", "first advisory sync"},
+	} {
+		var buf syncBuffer
+		log.Logger = zerolog.New(&buf)
+		f := &fakeFeeds{ran: tc.ran, err: tc.err, done: make(chan struct{})}
+		startFeeds(t.Context(), f, tc.sync)
+		if tc.sync {
+			<-f.done
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(buf.String(), tc.want) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := buf.String(); !strings.Contains(got, tc.want) || strings.Contains(got, tc.absent) {
+			t.Errorf("%s: log = %q", tc.name, got)
+		}
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the log goroutine and the test.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
