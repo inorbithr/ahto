@@ -1125,11 +1125,13 @@ func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases [
 		}
 	}
 	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
-	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
-		testCommand("rt.path", "rt.test", true) + " AS c FROM " + nearJoin
+	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test, ?::BOOLEAN AS title), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
+		testCommand("rt.path", "rt.test", "rt.title", true) + " AS c FROM " + nearJoin
 	for _, c := range cases {
 		var got *string
-		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(c.test)).Scan(&got); err != nil {
+		// A test written "title:<text>" is the title of an it() or test() call.
+		test, title := strings.CutPrefix(c.test, "title:")
+		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(test), title).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if g := ptr(got); g != c.want {
@@ -1220,6 +1222,37 @@ func TestTestCommand(t *testing.T) {
 		row{"x/a.test.ts", "", "npx jest x/a.test.ts"},
 		row{"apps/v/a.test.ts", "", "cd apps/v && npx vitest run a.test.ts"},
 		row{"apps/m/a.test.ts", "", ""})
+	// A title adds -t only when it is words (issue 674): a quote, a shell or a regex
+	// character leaves the whole file, and a function name (no title mark) adds nothing.
+	js(testCommandFixture{name: "titles", files: append(web, "web/jest.config.js")},
+		row{"web/a.test.ts", "title:adds two numbers", "cd web && npx jest a.test.ts -t 'adds two numbers'"},
+		row{"web/a.test.ts", "title:it's $(id)", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:a|b", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:-x", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "helper", "cd web && npx jest a.test.ts"})
+	// Java, Kotlin, C# and C or C++ (issue 675): the manifest folder, the class from the file
+	// name, the method only when it is a plain name, and nothing when no manifest is above.
+	other := func(name string, files []string, cases ...row) {
+		testCommandRows(t, db, testCommandFixture{name: name, files: files}, cases)
+	}
+	other("gradle", []string{"app/build.gradle.kts"},
+		row{"app/src/test/java/p/FooTest.java", "adds", "cd app && gradle test --tests '*.FooTest.adds'"},
+		row{"app/src/test/kotlin/p/BarTests.kt", "", "cd app && gradle test --tests '*.BarTests'"},
+		row{"app/src/test/java/p/FooTest.java", "a;id", "cd app && gradle test --tests '*.FooTest'"},
+		row{"app/src/test/java/p/Foo Test.java", "", ""},
+		row{"other/FooTest.java", "", ""})
+	other("maven", []string{"pom.xml"},
+		row{"src/test/java/p/FooTest.java", "adds", "mvn test -Dtest='FooTest#adds'"},
+		row{"src/test/java/p/FooTest.java", "", "mvn test -Dtest=FooTest"},
+		row{"src/test/java/p/FooTest.java", "a b", "mvn test -Dtest=FooTest"})
+	other("dotnet", []string{"tests/App.Tests.csproj"},
+		row{"tests/FooTests.cs", "Adds", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests.Adds'"},
+		row{"tests/FooTests.cs", "", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests'"},
+		row{"src/FooTests.cs", "", ""})
+	other("cmake", []string{"CMakeLists.txt", "native/CMakeLists.txt"},
+		row{"native/foo_test.cc", "TestAdd", "cd native && ctest -R foo_test"},
+		row{"bar_test.c", "", "ctest -R bar_test"},
+		row{"native/a b_test.c", "", ""})
 }
 
 func nullIf(s string) any {
@@ -1247,7 +1280,8 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	gittest.Commit(t, w, "src/util_test.rs", "use crate::add;\n\n#[test]\nfn adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "unit test")
 	gittest.Commit(t, w, "tests/api.rs", "use m::add;\n\n#[test]\nfn it_adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "integration test")
 	gittest.Commit(t, w, "web/a.ts", "export function render() { return 1 }\n", "web")
-	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n", "web test")
+	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n\ndescribe('view', () => {\n  it('renders one', () => { render(); });\n});\n", "web test")
+	gittest.Commit(t, w, "src/calc.rs", "pub fn total(a: i32) -> i32 { a }\n\n#[cfg(test)]\nmod tests {\n    use super::total;\n\n    #[test]\n    fn totals() {\n        assert_eq!(total(1), 1);\n    }\n\n    fn helper() -> i32 {\n        total(2)\n    }\n}\n", "in-file rust tests")
 	gittest.Commit(t, w, "web/notes.md", "no tests\n", "notes")
 	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
 	gittest.Commit(t, w, "crates/x/Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n", "nested crate")
@@ -1267,6 +1301,32 @@ func TestRelevantTestsLanguages(t *testing.T) {
 	}
 	if !has(rows, map[string]string{"path": "src/util_test.rs", "test": "adds", "command": "cargo test adds"}) {
 		t.Errorf("relevant_tests of add = %v", rows)
+	}
+	// A call from tests/*.rs into src/ through use m::add is a caller edge (issue 674).
+	if !has(rows, map[string]string{"path": "tests/api.rs", "test": "it_adds", "command": "cargo test --test api it_adds"}) {
+		t.Errorf("relevant_tests of add lacks the cross-crate integration test: %v", rows)
+	}
+	// A #[test] in an in-file mod tests is a test; its helper next to it is not.
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/calc.rs", "test": "totals", "command": "cargo test totals"}) {
+		t.Errorf("relevant_tests of total lacks the in-file test: %v", rows)
+	}
+	for _, r := range rows {
+		if r["test"] == "helper" {
+			t.Errorf("relevant_tests of total lists a plain helper as a test: %v", rows)
+		}
+	}
+	// An it() title is a test name with a -t filter (a plain helper function has none).
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "render"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "test": "renders one", "command": "cd web && npx jest a.test.ts -t 'renders one'"}) ||
+		!has(rows, map[string]string{"path": "web/a.test.ts", "test": "check", "command": "cd web && npx jest a.test.ts"}) {
+		t.Errorf("relevant_tests of render = %v", rows)
 	}
 	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "tests"})
 	if err != nil {
@@ -1364,11 +1424,11 @@ func TestRelevantTestsManifestStage(t *testing.T) {
 	}
 }
 
-// TestHasRustOrJSTestsCache: the probe answers by what the tree holds, and keeps the
-// answer per commit (a commit's tree never changes), so only the first call queries.
-func TestHasRustOrJSTestsCache(t *testing.T) {
+// TestCommitLangsCache: the probe answers by what the tree holds, and keeps the answer
+// per commit (a commit's tree never changes), so only the first call queries.
+func TestCommitLangsCache(t *testing.T) {
 	duckdbtest.NeedArrow(t)
-	probe := func(files map[string]string) (bool, git.OID, *query.Repo, func()) {
+	probe := func(files map[string]string) (langs, git.OID, *query.Repo, func()) {
 		w := gittest.Init(t)
 		for p, txt := range files {
 			gittest.Commit(t, w, p, txt, "add "+p)
@@ -1387,7 +1447,7 @@ func TestHasRustOrJSTestsCache(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := hasRustOrJSTests(t.Context(), r, c)
+		got, err := commitLangs(t.Context(), r, c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1395,31 +1455,117 @@ func TestHasRustOrJSTestsCache(t *testing.T) {
 	}
 	goOnly, c, r, release := probe(map[string]string{"a.go": "package m\n", "a_test.go": "package m\n"})
 	defer release()
-	if goOnly {
-		t.Error("Go-only tree reported Rust or JS tests")
+	if goOnly != (langs{}) {
+		t.Errorf("Go-only tree reported %+v", goOnly)
 	}
-	manifestProbe.Lock()
-	v, ok := manifestProbe.seen[c]
-	manifestProbe.Unlock()
-	if !ok || v {
+	langProbe.Lock()
+	v, ok := langProbe.seen[langKey{c: c}]
+	langProbe.Unlock()
+	if !ok || v != (langs{}) {
 		t.Errorf("answer not kept for the commit: %v %v", v, ok)
 	}
 	// A kept answer is read back without a query: poison it and see it returned.
-	manifestProbe.Lock()
-	manifestProbe.seen[c] = true
-	manifestProbe.Unlock()
-	if got, err := hasRustOrJSTests(t.Context(), r, c); err != nil || !got {
+	langProbe.Lock()
+	langProbe.seen[langKey{c: c}] = langs{rs: true}
+	langProbe.Unlock()
+	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
 		t.Errorf("second call did not read the kept answer: %v %v", got, err)
 	}
 	rs, _, _, rel2 := probe(map[string]string{"Cargo.toml": "[package]\nname = \"m\"\n", "src/lib.rs": "pub fn add() {}\n"})
 	defer rel2()
-	if !rs {
-		t.Error("a tree with only .rs files reported no Rust tests")
+	if rs != (langs{rs: true, manifest: true}) {
+		t.Errorf("a tree with only .rs files reported %+v", rs)
 	}
 	js, _, _, rel3 := probe(map[string]string{"web/a.test.ts": "export const x = 1\n"})
 	defer rel3()
-	if !js {
-		t.Error("a tree with a JS test reported none")
+	if js != (langs{js: true, manifest: true}) {
+		t.Errorf("a tree with a JS test reported %+v", js)
+	}
+	lib, _, _, rel4 := probe(map[string]string{"lib/a.js": "export const x = 1\n"})
+	defer rel4()
+	if lib != (langs{js: true}) {
+		t.Errorf("a tree with a JS library file reported %+v", lib)
+	}
+}
+
+// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
+// queries only for a tree that has files of that language, so a Go tree reads the SQL it
+// read before them.
+func TestSitesGatedByLanguage(t *testing.T) {
+	for name, q := range map[string]func(langs) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+		if none := q(langs{}); strings.Contains(none, "rx") || strings.Contains(none, "starts_with") || strings.Contains(none, "UNION") {
+			t.Errorf("%s: a Go-only tree reads a Rust or JS rule:\n%s", name, none)
+		}
+		if rs := q(langs{rs: true}); !strings.Contains(rs, "rx") || strings.Contains(rs, "'.mjs'") {
+			t.Errorf("%s: the Rust-only tree must hold rustOf and not relImportOf", name)
+		}
+		if js := q(langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
+			t.Errorf("%s: the JS-only tree must hold relImportOf and not rustOf", name)
+		}
+	}
+}
+
+// TestDefLangs: the language rules follow the target's definitions, not only the tree. In a
+// tree with Go, Rust and TypeScript, a Go target reads neither the Rust nor the import rule,
+// a Rust target only the Rust one, and each still finds its own test.
+func TestDefLangs(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	for p, txt := range map[string]string{
+		"go.mod":         "module m\n\ngo 1.22\n",
+		"a.go":           "package m\n\nfunc GoAdd() int { return 1 }\n",
+		"a_test.go":      "package m\n\nimport \"testing\"\n\nfunc TestGoAdd(t *testing.T) { GoAdd() }\n",
+		"Cargo.toml":     "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":     "pub fn rs_add() -> i32 { 1 }\n",
+		"tests/api.rs":   "use m::rs_add;\n\n#[test]\nfn adds() { rs_add(); }\n",
+		"w/package.json": "{}\n",
+		"w/a.ts":         "export function tsAdd() { return 1 }\n",
+		"w/a.test.ts":    "import { tsAdd } from './a'\ntest('adds', () => { tsAdd() })\n",
+	} {
+		gittest.Commit(t, w, p, txt, "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	srv, id := benchServer(t, w)
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		rs, js bool
+		test   string
+	}{"GoAdd": {false, false, "a_test.go"}, "rs_add": {true, false, "tests/api.rs"}, "tsAdd": {false, true, "w/a.test.ts"}} {
+		p := &parts{}
+		if _, err := addChange(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := defLangs(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p, langs{rs: true, js: true})
+		p.free()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.rs != want.rs || got.js != want.js {
+			t.Errorf("%s: defLangs = %+v, want rs %v js %v", name, got, want.rs, want.js)
+		}
+		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			found = found || row["path"] == want.test
+		}
+		if !found {
+			t.Errorf("%s: no test %s in %v", name, want.test, rows)
+		}
 	}
 }
 

@@ -93,7 +93,7 @@ per package, in the module that holds it, with `-run` naming the tests, and one 
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
 change deleted is reported and skipped. `-j N` sets how many commands run at once (same default
-and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). It exits 1 when any command fails.
+and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command. It exits 1 when any command fails.
 
 Limits:
 

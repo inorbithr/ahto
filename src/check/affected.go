@@ -176,7 +176,7 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		case cargo.addCargo(h):
 		case npx.addNpx(h):
 		default:
-			// A command ahto gives but does not run (a runner this planner does not know):
+			// A command ahto gives but does not run (gradle, mvn, dotnet test, ctest or a runner this planner does not know):
 			// the row is a note.
 			noRunner = append(noRunner, h.Path+" (run: "+h.Command+")")
 		}

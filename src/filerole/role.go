@@ -129,6 +129,17 @@ func RunnerPattern(runner string) string {
 	return ""
 }
 
+// RunnerPatterns is the file-name regexp of the test files of any of the runners, for SQL.
+func RunnerPatterns(runners ...string) string {
+	var all []string
+	for _, r := range runners {
+		if p := RunnerPattern(r); p != "" {
+			all = append(all, p)
+		}
+	}
+	return strings.Join(all, "|")
+}
+
 // TestRunner says which runner the test file p belongs to, by its name, or "" when p is not
 // a test file by its name.
 func TestRunner(p string) string {

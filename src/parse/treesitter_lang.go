@@ -268,6 +268,10 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	}
 	exported := t.rustExported(n, c)
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
+	if idx >= 0 && n.kind == "function_item" && t.rustTestAttr(n) {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: t.res.Symbols[idx].Name,
+			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_fn")})
+	}
 	return inFn(c, idx)
 }
 
@@ -711,6 +715,38 @@ func (t *tsx) privateMember(n *tsn) bool {
 	return false
 }
 
+// jsTestTitle is the string node of the title of a test call, it('title', ...) or
+// test('title', ...), also written it.only or test.skip; nil for any other call or a title
+// that is a template with a substitution.
+func (t *tsx) jsTestTitle(fn, args *tsn) *tsn {
+	if fn == nil || args == nil {
+		return nil
+	}
+	name := fn
+	if fn.kind == "member_expression" {
+		switch t.text(fn.f("property")) {
+		case "only", "skip", "concurrent":
+			name = fn.f("object")
+		default:
+			return nil
+		}
+	}
+	if name == nil || name.kind != "identifier" {
+		return nil
+	}
+	if w := t.text(name); w != "it" && w != "test" {
+		return nil
+	}
+	a := args.kid("string", "template_string")
+	if a == nil || len(args.kids) == 0 || a != firstNamed(args) || strings.Contains(t.text(a), "${") || strings.ContainsAny(t.text(a), "\n") {
+		return nil
+	}
+	if len(t.text(a)) > 202 {
+		return nil
+	}
+	return a
+}
+
 func isFunctionValue(v *tsn) bool {
 	if v == nil {
 		return false
@@ -865,6 +901,10 @@ func jsVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			callee, qual = t.text(fn.f("property")), t.text(fn.f("object"))
 		}
 		t.call(n, callee, qual, argCount(args), c)
+		if title := t.jsTestTitle(fn, args); title != nil && c.fn < 0 {
+			// The calls in the callback are made by the test: its title is their caller.
+			return inFn(c, t.sym("test", title, n, "", false, nil, nil, args)), true
+		}
 		return c, true
 	case "new_expression":
 		fn := n.f("constructor")
@@ -1252,6 +1292,28 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 	a := n.start
 	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name,
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp(kind)})
+}
+
+var rustTestAttrRe = regexp.MustCompile(`^#\[\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|test_case)\b`)
+
+// rustTestAttr is whether the function n has a #[test] attribute (also #[tokio::test],
+// #[rstest]), written just before it: an import row of kind test_fn then marks its file as
+// one that holds tests, so relevant_tests finds a test in a src file (mod tests).
+func (t *tsx) rustTestAttr(n *tsn) bool {
+	if n.parent == nil {
+		return false
+	}
+	k := n.parent.kids
+	i := 0
+	for i < len(k) && k[i] != n {
+		i++
+	}
+	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+		if rustTestAttrRe.MatchString(strings.TrimSpace(t.text(k[i]))) {
+			return true
+		}
+	}
+	return false
 }
 
 var rustPathAttrRe = regexp.MustCompile(`^#\[\s*path\s*=\s*"([^"]*)"\s*\]$`)

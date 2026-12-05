@@ -703,3 +703,46 @@ func TestTypeScriptExportTypeStar(t *testing.T) {
 		}
 	}
 }
+
+// TestTestTitlesAndRustTestMarks (issue 674): an it() or test() call is a symbol of kind
+// test named by its title, and the calls in its callback have it as the caller; a Rust
+// #[test] function is marked by a test_fn import row, which other import logic skips.
+func TestTestTitlesAndRustTestMarks(t *testing.T) {
+	for _, lang := range []string{"TypeScript", "JavaScript"} {
+		src := "import { add } from './m';\ndescribe('math', () => {\n  it('adds two', () => { add(1, 2); });\n  test.skip(`not run`, () => { add(3, 4); });\n  it(`has ${x}`, () => { add(5, 6); });\n});\nfunction helper() { add(7, 8); }\n"
+		r := Parse(lang, []byte(src), Options{Tables: true})
+		if r.Status != lake.ParseOK {
+			t.Fatalf("%s status %s: %s", lang, r.Status, r.Error)
+		}
+		titles := map[int32]string{}
+		for _, s := range r.Symbols {
+			if s.Kind == "test" {
+				titles[s.Idx] = s.Name
+			}
+		}
+		if len(titles) != 2 {
+			t.Fatalf("%s test symbols = %v, want 'adds two' and 'not run'", lang, titles)
+		}
+		byCaller := map[string]bool{}
+		for _, c := range r.Calls {
+			if c.Callee == "add" && c.CallerIdx != nil {
+				if n, ok := titles[*c.CallerIdx]; ok {
+					byCaller[n] = true
+				}
+			}
+		}
+		if !byCaller["adds two"] || !byCaller["not run"] || len(byCaller) != 2 {
+			t.Errorf("%s add() callers by title = %v", lang, byCaller)
+		}
+	}
+	r := Parse("Rust", []byte("pub fn add(a: u8) -> u8 { a }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() { super::add(1); }\n    #[tokio::test]\n    async fn later() {}\n    #[rstest]\n    fn cased() {}\n    fn helper() {}\n}\n"), Options{Tables: true})
+	marks := map[string]bool{}
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "test_fn" {
+			marks[i.Name] = true
+		}
+	}
+	if len(marks) != 3 || !marks["adds"] || !marks["later"] || !marks["cased"] {
+		t.Errorf("test_fn rows = %v, want adds, later and cased", marks)
+	}
+}
