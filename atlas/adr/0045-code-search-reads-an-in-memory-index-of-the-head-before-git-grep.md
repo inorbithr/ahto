@@ -129,7 +129,11 @@ per head.
   search is unchanged.
 - **A symbol hit carries its line.** Each symbol hit has `line`, the text of `start_line`
   as written, trimmed and cut at 200 bytes. The symbols query and the search index carry
-  each symbol's blob id (one string per blob in the index). The answer reads each distinct
-  blob once, at the head or at the commit asked for. A blob that cannot be read leaves
-  `line` empty. Before this, the model searched, then read the file only to see the
+  each symbol's blob id (one string per blob in the index). At the head, once the code
+  index is built, the line comes from the index's own text (`codeIndex.textOf`, a binary
+  search of its path order), with no call to git: a first build read each blob from git per
+  hit and took `SearchAll/Index` from 1.6 to 4.5 µs on the Linux box. Otherwise, and for a
+  file the index does not hold, the answer reads each distinct blob once, opening the mirror
+  only then. A blob that cannot be read leaves `line` empty. `commit: "HEAD"` with no
+  `repo` searches every repository, as an empty commit does. Before this, the model searched, then read the file only to see the
   declaration.

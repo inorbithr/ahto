@@ -2154,8 +2154,10 @@ Decided and built:
 
 - `source_search` takes `commit`; a search away from the head answers from the lake rows
   and `git grep` at that commit (ADR 0045, update of 2026-12-05).
-- A symbol hit carries `line`, the declaration line as written, read once per blob
-  (ADR 0045, same update). The core tool description did not grow
+- A symbol hit carries `line`, the declaration line as written (ADR 0045, same update):
+  at the head from the code index's text, else read once per blob. The first build read
+  the blob from git per hit; the Linux box gate measured `SearchAll/Index` at 4.5 µs
+  against 1.6 µs, so the head path now reads the index instead. The core tool description did not grow
   (`TestMCPCoreList`).
 
 Proof: `TestSearch` (the `Conn` hit's line is `type Conn struct{ open bool }`), `TestLineOf`
