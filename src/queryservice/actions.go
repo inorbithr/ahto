@@ -5,12 +5,10 @@ import (
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/flight"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/light"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -18,7 +16,7 @@ import (
 // Typed calls (#830): Flight DoAction types light.ActionPrefix+<rpc>, for the rpcs in
 // light.Typed. The body is the request of the rpc, the one result its response. The
 // service holds a source.Server, started without its syncer (StartReader), and calls the
-// method of SourceService through the service descriptor, so the answer is the full
+// method of SourceService through the service descriptor (light.Handler), so the answer is the full
 // build's: one implementation, no copy of blame or the schema here. The service is
 // read-only: the allow list holds no rpc that writes.
 
@@ -52,23 +50,20 @@ func (a actions) DoAction(cmd *flight.Action, stream flight.FlightService_DoActi
 	return stream.Send(&flight.Result{Body: body})
 }
 
-// typed runs one typed call: the rpc's handler on the source server, under the time of
-// a statement.
+// typed runs one typed call: the rpc's handler on the source server (light.Handler, the
+// one list of rpcs), under the slots and the time of a statement.
 func (s *Service) typed(ctx context.Context, rpc string, body []byte) ([]byte, error) {
-	var found *grpc.MethodDesc
-	for _, n := range light.Typed {
-		if n != rpc {
-			continue
-		}
-		for i := range sourcev1.SourceService_ServiceDesc.Methods {
-			if m := &sourcev1.SourceService_ServiceDesc.Methods[i]; m.MethodName == rpc {
-				found = m
-			}
-		}
-	}
-	if found == nil {
+	found, ok := light.Handler(rpc)
+	if !ok {
 		return nil, status.Errorf(codes.Unimplemented, "%q is not a typed call of this service", rpc)
 	}
+	// Like a statement, a typed call takes a query slot and counts toward its peer's share
+	// (#903): blame on a large file is not cheap.
+	done, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	return s.run(ctx, func(ctx context.Context, dec func(any) error) (any, error) {
 		return found.Handler(s.src, ctx, dec, nil)
 	}, body)

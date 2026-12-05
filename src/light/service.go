@@ -23,10 +23,6 @@ import (
 // Name is the backend name of the source service (source.Name; a test keeps them equal).
 const Name = "source"
 
-// Rpcs are the rpcs of SourceService the light build answers. Every other rpc needs the
-// engine in process, so the gateway of a light build allows only these (Policy).
-var Rpcs = []string{"source.RunQuery", "source.StreamQuery"}
-
 const (
 	arrowPath  = "/arrow/v1/"
 	queryRoute = "query"

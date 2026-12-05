@@ -19,13 +19,8 @@ import (
 // of SELECTs. The action type is ActionPrefix plus the rpc's name, the body is the
 // request message as the proto wire form, and the one result is the response message.
 // The service answers them with the engine of the full build (source.Server), so the
-// answers are the full build's. Typed lists the rpcs; the service refuses any other.
+// answers are the full build's. Typed (rpcs.go) lists the rpcs; the service refuses any other.
 const ActionPrefix = "ahto.source.v1."
-
-// Typed are the read-only unary rpcs of SourceService the service answers as typed calls
-// and the light gateway offers on top of RunQuery and StreamQuery. Add one here with its
-// method on Service; nothing else changes.
-var Typed = []string{"GetBlame", "GetSchema", "ListRepositories", "ListRefs", "Resolve"}
 
 // Caller is a Selector that can also run a typed call on the service. Client is one.
 type Caller interface {
@@ -96,8 +91,8 @@ func call[Resp any, PResp interface {
 	return (*Resp)(out), nil
 }
 
-// GetBlame, GetSchema, ListRepositories, ListRefs and Resolve are the typed calls: the
-// service runs the full build's code and this only carries the message.
+// The typed calls (typedAllowed in rpcs.go): the service runs the full build's code and
+// each method only carries the message.
 func (s *Service) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
 	return call[sourcev1.GetBlameResponse](ctx, s, "GetBlame", req)
 }
@@ -116,4 +111,56 @@ func (s *Service) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (
 
 func (s *Service) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error) {
 	return call[sourcev1.ResolveResponse](ctx, s, "Resolve", req)
+}
+
+func (s *Service) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*sourcev1.GetTreeResponse, error) {
+	return call[sourcev1.GetTreeResponse](ctx, s, "GetTree", req)
+}
+
+func (s *Service) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
+	return call[sourcev1.GetFileResponse](ctx, s, "GetFile", req)
+}
+
+func (s *Service) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) (*sourcev1.GetSyntaxResponse, error) {
+	return call[sourcev1.GetSyntaxResponse](ctx, s, "GetSyntax", req)
+}
+
+func (s *Service) ListHistory(ctx context.Context, req *sourcev1.ListHistoryRequest) (*sourcev1.ListHistoryResponse, error) {
+	return call[sourcev1.ListHistoryResponse](ctx, s, "ListHistory", req)
+}
+
+func (s *Service) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) (*sourcev1.GetCommitResponse, error) {
+	return call[sourcev1.GetCommitResponse](ctx, s, "GetCommit", req)
+}
+
+func (s *Service) GetReview(ctx context.Context, req *sourcev1.GetReviewRequest) (*sourcev1.GetReviewResponse, error) {
+	return call[sourcev1.GetReviewResponse](ctx, s, "GetReview", req)
+}
+
+func (s *Service) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
+	return call[sourcev1.FindFilesResponse](ctx, s, "FindFiles", req)
+}
+
+func (s *Service) GetActivity(ctx context.Context, req *sourcev1.GetActivityRequest) (*sourcev1.GetActivityResponse, error) {
+	return call[sourcev1.GetActivityResponse](ctx, s, "GetActivity", req)
+}
+
+func (s *Service) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsRequest) (*sourcev1.ListFileStatsResponse, error) {
+	return call[sourcev1.ListFileStatsResponse](ctx, s, "ListFileStats", req)
+}
+
+func (s *Service) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummaryRequest) (*sourcev1.GetFileSummaryResponse, error) {
+	return call[sourcev1.GetFileSummaryResponse](ctx, s, "GetFileSummary", req)
+}
+
+func (s *Service) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
+	return call[sourcev1.ListAuthorsResponse](ctx, s, "ListAuthors", req)
+}
+
+func (s *Service) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) (*sourcev1.GetUpkeepResponse, error) {
+	return call[sourcev1.GetUpkeepResponse](ctx, s, "GetUpkeep", req)
+}
+
+func (s *Service) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
+	return call[sourcev1.SearchResponse](ctx, s, "Search", req)
 }

@@ -13,8 +13,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql/schema_ref"
 	"github.com/apache/arrow-go/v18/arrow/memory"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
@@ -105,26 +103,24 @@ func (s *Service) GetFlightInfoTables(_ context.Context, c flightsql.GetTables, 
 // columns, in a query worker under a query slot like any statement.
 func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arrow.Schema, <-chan flight.StreamChunk, error) {
 	sch := tablesSchema(c)
-	st, err := s.acquire()
+	engine, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer st.users.Done()
+	defer release()
 
 	var names []string
 	if catalogMatches(c.GetCatalog()) && likeMatches(c.GetDBSchemaFilterPattern(), SchemaName) &&
 		(len(c.GetTableTypes()) == 0 || slices.ContainsFunc(c.GetTableTypes(), func(t string) bool { return strings.EqualFold(t, TableType) })) {
-		names = lake.TableNames(st.engine.Derived())
+		names = lake.TableNames(engine.Derived())
 		names = slices.DeleteFunc(names, func(n string) bool { return !likeMatches(c.GetTableNameFilterPattern(), n) })
 	}
 	var schemas [][]byte
 	if c.GetIncludeSchema() && len(names) > 0 {
-		select {
-		case s.slots <- struct{}{}:
-			defer func() { <-s.slots }()
-		default:
-			return nil, nil, status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
+		if err := s.takeSlot(); err != nil {
+			return nil, nil, err
 		}
+		defer func() { <-s.slots }()
 		_, timeout, err := query.SelectArgs(s.opts.Rows, s.opts.Timeout)
 		if err != nil {
 			return nil, nil, s.fail(err)
@@ -134,7 +130,7 @@ func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arro
 		// The same walk as the workbench's schema view (source.WalkTables), each read run
 		// in a query worker like any statement (Workers.SelectArrow).
 		schemas, err = source.WalkTables(ctx, names, func(ctx context.Context, n string) ([]byte, error) {
-			sch, err := s.workers.Schema(ctx, st.engine, "SELECT * FROM "+duckdb.QuoteName(n))
+			sch, err := s.workers.Schema(ctx, engine, "SELECT * FROM "+duckdb.QuoteName(n))
 			if err != nil {
 				return nil, s.fail(err)
 			}

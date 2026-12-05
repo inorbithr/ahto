@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -145,9 +146,28 @@ func TestLightOverQueryService(t *testing.T) {
 	}
 }
 
-// lightTools are the source_* tools the light gateway offers: the SQL ones, and the typed
-// calls light.Typed names (#830).
-var lightTools = []string{"source_run_query", "source_stream_query", "source_get_blame", "source_get_schema", "source_list_repositories", "source_list_refs", "source_resolve"}
+// lightTools are the source_* tools the light gateway offers: the SQL ones, and one per
+// rpc light.Typed names (#830), derived so there is one list.
+var lightTools = lightToolNames()
+
+func lightToolNames() []string {
+	names := []string{"source_run_query", "source_stream_query"}
+	for _, rpc := range light.Typed {
+		var sb strings.Builder
+		sb.WriteString("source_")
+		for i, r := range rpc {
+			if unicode.IsUpper(r) {
+				if i > 0 {
+					sb.WriteByte('_')
+				}
+				r = unicode.ToLower(r)
+			}
+			sb.WriteRune(r)
+		}
+		names = append(names, sb.String())
+	}
+	return names
+}
 
 // The typed calls of #830: the light gateway's tools answer what the full build's service
 // answers, over one DoAction each, with the token checked and a bad request refused.
@@ -229,6 +249,120 @@ func TestLightTypedCalls(t *testing.T) {
 		out, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil || out.IsError {
 			t.Errorf("%s: %v %+v", tool, err, out)
+		}
+	}
+}
+
+// The read rpcs added to the typed calls (#830): each answers over one DoAction what the
+// full build's service answers, and each refuses an unknown repository with the same
+// status as a call in process, with no path in the message.
+func TestLightTypedReadRpcs(t *testing.T) {
+	_, lakeDir, _ := lakeCLI(t)
+	const token = "s3cret"
+	addr := startQueryService(t, lakeDir, token)
+	cl, err := light.Dial(light.Options{Addr: addr, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cl.Close() }()
+	ctx := t.Context()
+	svc := light.NewService(cl)
+
+	repos, err := svc.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(repos.GetRepositories()) != 1 {
+		t.Fatalf("ListRepositories: %v %v", err, repos)
+	}
+	repo := repos.GetRepositories()[0].GetId()
+	file := "sub/b.go" // historyFixture's Go file: GetSyntax parses only code
+
+	type call struct {
+		name string
+		ok   func(repo string) error
+		// check reads what the good call answered.
+		check func() bool
+	}
+	var (
+		tree   *sourcev1.GetTreeResponse
+		fl     *sourcev1.GetFileResponse
+		hist   *sourcev1.ListHistoryResponse
+		cmt    *sourcev1.GetCommitResponse
+		find   *sourcev1.FindFilesResponse
+		stats  *sourcev1.ListFileStatsResponse
+		auths  *sourcev1.ListAuthorsResponse
+		search *sourcev1.SearchResponse
+		syn    *sourcev1.GetSyntaxResponse
+		rev    *sourcev1.GetReviewResponse
+		act    *sourcev1.GetActivityResponse
+		sum    *sourcev1.GetFileSummaryResponse
+		keep   *sourcev1.GetUpkeepResponse
+	)
+	calls := []call{
+		{"GetTree", func(r string) (err error) { tree, err = svc.GetTree(ctx, &sourcev1.GetTreeRequest{Repo: r}); return }, func() bool { return len(tree.GetEntries()) > 0 }},
+		{"GetFile", func(r string) (err error) {
+			fl, err = svc.GetFile(ctx, &sourcev1.GetFileRequest{Repo: r, Path: file})
+			return
+		}, func() bool { return fl.GetEntry().GetPath() == file }},
+		{"GetSyntax", func(r string) (err error) {
+			syn, err = svc.GetSyntax(ctx, &sourcev1.GetSyntaxRequest{Repo: r, Path: file})
+			return
+		}, func() bool {
+			return syn.GetStatus() == "ok" && syn.GetPath() == file && syn.GetLanguage() != "" && len(syn.GetNodes()) > 0 && syn.GetNodes()[0].GetKind() == "File"
+		}},
+		{"ListHistory", func(r string) (err error) {
+			hist, err = svc.ListHistory(ctx, &sourcev1.ListHistoryRequest{Repo: r})
+			return
+		}, func() bool { return len(hist.GetCommits()) > 0 }},
+		{"GetCommit", func(r string) (err error) { cmt, err = svc.GetCommit(ctx, &sourcev1.GetCommitRequest{Repo: r}); return }, func() bool { return cmt.GetCommit() != "" }},
+		{"GetReview", func(r string) (err error) { rev, err = svc.GetReview(ctx, &sourcev1.GetReviewRequest{Repo: r}); return },
+			// A local fixture has no forge: the answer is a response with no review.
+			func() bool { return rev != nil && rev.GetReview() == nil }},
+		{"FindFiles", func(r string) (err error) {
+			find, err = svc.FindFiles(ctx, &sourcev1.FindFilesRequest{Repo: r})
+			return
+		}, func() bool { return len(find.GetFiles()) > 0 }},
+		{"GetActivity", func(r string) (err error) {
+			act, err = svc.GetActivity(ctx, &sourcev1.GetActivityRequest{Repo: r})
+			return
+		}, func() bool { return len(act.GetBuckets()) > 0 && act.GetBuckets()[0].GetCommits() > 0 }},
+		{"ListFileStats", func(r string) (err error) {
+			stats, err = svc.ListFileStats(ctx, &sourcev1.ListFileStatsRequest{Repo: r})
+			return
+		}, func() bool { return len(stats.GetFiles()) > 0 }},
+		{"GetFileSummary", func(r string) (err error) {
+			sum, err = svc.GetFileSummary(ctx, &sourcev1.GetFileSummaryRequest{Repo: r, Path: file})
+			return
+		}, func() bool { return sum.GetFiles() == 1 && sum.GetLines() > 0 }},
+		{"ListAuthors", func(r string) (err error) {
+			auths, err = svc.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: r})
+			return
+		}, func() bool { return len(auths.GetAuthors()) > 0 }},
+		{"GetUpkeep", func(r string) (err error) {
+			keep, err = svc.GetUpkeep(ctx, &sourcev1.GetUpkeepRequest{Repo: r, Path: file})
+			return
+		}, func() bool { return keep.GetLastChange() != nil && keep.GetAuthors() > 0 }},
+		{"Search", func(r string) (err error) {
+			search, err = svc.Search(ctx, &sourcev1.SearchRequest{Repo: r, Text: "b.go"})
+			return
+		}, func() bool {
+			return len(search.GetGroups()) > 0 && search.GetGroups()[0].GetTotal() > 0
+		}},
+	}
+	for _, c := range calls {
+		if err := c.ok(repo); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if c.check != nil && !c.check() {
+			t.Errorf("%s: empty answer", c.name)
+		}
+		err := c.ok("no-such-repo")
+		if err == nil {
+			t.Errorf("%s of an unknown repository answered", c.name)
+			continue
+		}
+		if code := status.Code(err); code != codes.NotFound {
+			t.Errorf("%s of an unknown repository: %v, want not_found", c.name, err)
+		}
+		if strings.Contains(err.Error(), lakeDir) {
+			t.Errorf("%s: the error names the lake path: %v", c.name, err)
 		}
 	}
 }

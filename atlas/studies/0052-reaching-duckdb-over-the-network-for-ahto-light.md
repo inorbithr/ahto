@@ -723,3 +723,27 @@ The gate for #889 found two readers of the same two lake files: `filelist.Curren
 Decided: `lake.ReadHead(dir)` returns the lake id, the current sequence and the file name for one lake dir. `CurrentPosition` and `CurrentStamp` both call it. `parseMarker` is the one parse of the `LAKE` bytes, also used by `Open`. `manifestSeqs` now takes an `fs.FS` and is the one empty-lake check (`loadCurrent` and `ReadHead`). Behaviour is the same: a missing marker wraps `fs.ErrNotExist` and `CurrentPosition` skips the lake; a missing `current` is sequence 0 only with no manifest files; an unreadable or unnamed `current` is an error (ok=false, or a stamp error). One small tightening: the empty check counts regular manifest files only, as `loadCurrent` already did.
 
 Bench (nevio-server, 8 alternating runs, 20000 iterations): `CurrentPosition` 18.36us vs 18.41us (no change), `CurrentStamp` 17.31us vs 17.65us (+2%, microseconds). Tests: `TestReadHead`, the existing `TestCurrentPosition` and `filelist` stamp tests, and the lake, filelist and source packages.
+
+### One lake engine, one rpc list, slots for typed actions (2026-12-05, #901, #902, #903)
+
+Asked: after #891 the query service ran two lake engines (the SQL one behind `RunQuery`, and the one `source.New` builds for the typed actions, each with its own `StartReader` poll), three lists of source rpcs (`light.Rpcs`, `light.Typed`, the proto `SourceService_ServiceDesc.Methods`), and typed actions that skipped the query slots and the per-peer cap.
+
+Found (code read 2026-12-05): `source.Server` already owns the lake state, the engine, `Workers`, `acquire` and the refresh poll, so the service's own copy of the state, position, lock, poll goroutine and `NewWorkers` was a parallel version. The typed handler lookup in `queryservice/actions.go` walked the proto list on every call. `s.slots` and `parked` were taken only by statements and `DoGetTables`.
+
+Decided and built:
+
+- One engine. `queryservice.New` makes one `source.Server`, starts its one reader, and uses `Server.Workers()` for SQL and `Server.Engine(ctx)` for planning and metadata. The service lost `state`, `cur`, `mu`, `load`, `lastErr`, `refresh` and its poll. An open failure still answers Unavailable with the fixed text "the lake is not open".
+- One rpc list. `src/light/rpcs.go`: the proto descriptor is the list of rpcs that exist; the only hand-written names are the two allow lists (`sqlAllowed`, `typedAllowed`). `Rpcs`, `Typed` and the handler lookup (`light.Handler`) derive from the descriptor filtered by those lists, so a name that is not in the proto is dropped, and any other rpc answers Unimplemented. Which rpcs each surface allows does not change. `TestAllowListsAreProtoSubsets` proves it.
+- Slots for typed actions. `Service.admit` takes a query slot and counts the call toward the peer cap, with the same refusal codes and texts as a statement (shared `takeSlot` and `errPeerFull`). `TestTypedTakesSlotAndPeerShare` fills the slots and compares the typed refusal with the statement refusal.
+
+Proof and speed numbers are in the PR.
+
+### The read rpcs as typed calls (2026-12-05, #830)
+
+Asked: finish #830. The five typed calls of #891 left the rest of the engine-code rpcs (the issue calls them holders, heads and the stores) off the light gateway.
+
+Found (proto and code read 2026-12-05): no rpc of SourceService is named holders, heads or store. What those tools run is the read rpcs of the source service: the tree, file, syntax, history, commit, review, find, activity, file stats, file summary, authors, upkeep and search rpcs, which resolve the holders of a path and the warm heads in the engine. All thirteen are unary, read-only and need no syncer (`ListRepositories` already reads the sync jobs without one running). After #902 the allow list is the one place a rpc is added.
+
+Decided and built: the thirteen names join `typedAllowed` (src/light/rpcs.go) and `light.Service` gets one forwarding method each (src/light/actions.go). Nothing else changes: the service dispatches through the proto descriptor, takes a slot per call (#903), masks errors through `Service.fail`, and answers Unimplemented for the writes (AddRepository, SyncRepository and the other sync rpcs), `ListFolders` (it reads the server's file system), and every stream. `TestLightTypedReadRpcs` calls each rpc through the light service on a real lake and checks an unknown repository is refused with a status and no lake path in the message.
+
+Bench and merge (2026-12-05, #907): ten kept interleaved rounds of `BenchmarkQueryService`, main against the head merged with main, pinned to 4 cores under a bench lock on a shared build host (rounds at load 8 or more dropped). Geomean +0.79% sec/op; worst row Arrow large flight +2.63% (p=0.023), under the 3% line, on a path this PR does not touch. Pass. After #906 was squash-merged, main was merged into this branch (no rebase); the only conflicts were the study doc and the `typedAllowed` list in `src/light/rpcs.go`, resolved by keeping this PR's 18-name list and main's #905 section. No 907 code changed by the merge.
