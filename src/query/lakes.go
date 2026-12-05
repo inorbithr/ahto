@@ -84,6 +84,7 @@ func OpenLakes(ctx context.Context, ls []*lake.Lake) (*Engine, error) {
 		return nil, err
 	}
 	e.m, e.dir, e.others, e.owner, e.l = parts[0].m, parts[0].dir, parts[1:], owner, ls[0]
+	e.snapshot = lake.Position(ls...)
 	e.m.Repos = repos
 	e.derived = true
 	for _, p := range parts {

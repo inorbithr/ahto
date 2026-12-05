@@ -101,17 +101,27 @@ func OpenChanged(ctx context.Context, s Settings, held string) (ls []*Lake, ms [
 		return nil, nil, "", err
 	}
 	ms = make([]Manifest, len(ls))
-	pos := make([]string, len(ls))
 	for i, l := range ls {
 		ms[i] = l.Current()
-		pos[i] = fmt.Sprint(ms[i].LakeID, ":", ms[i].Seq)
 	}
-	at = strings.Join(pos, " ")
+	at = Position(ls...)
 	if held != "" && held == at {
 		_, _ = closeAll(ls, nil)
 		return nil, nil, at, nil
 	}
 	return ls, ms, at, nil
+}
+
+// Position names the snapshot ls hold: each lake's id and manifest sequence in one string.
+// Two equal positions are the same data, so a reader that keeps a lake open (the gateway,
+// the query service, a warm query worker) knows by it whether a new crawl published.
+func Position(ls ...*Lake) string {
+	pos := make([]string, len(ls))
+	for i, l := range ls {
+		m := l.Current()
+		pos[i] = fmt.Sprint(m.LakeID, ":", m.Seq)
+	}
+	return strings.Join(pos, " ")
 }
 
 // closeAll closes ls and returns err.
