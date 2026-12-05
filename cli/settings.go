@@ -162,7 +162,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ts.SetPublic(cfg.Public)
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
-	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, m != nil)
+	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
 	if err != nil {
 		closeRuns()
 		closeTasks()
@@ -488,7 +488,7 @@ func logLost(lost []runs.Run, err error) {
 // open it again, so a freed file heals without a restart. A serve on a port also takes
 // OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
 // protocol.allow_remote) and prunes the store to its retention every hour.
-func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source, signIn bool) (*debug.Server, func(), error) {
+func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source, snap func() *p2p.Snapshot) (*debug.Server, func(), error) {
 	// A token that is missing or too short stops the start, not the first debug call that
 	// opens the store.
 	var tok string
@@ -498,9 +498,9 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 			return nil, nil, err
 		}
 	}
-	// With sign-in on (signIn: the gateway has identity) allow_remote does not close the
+	// With sign-in on (snap is set: the gateway has identity) allow_remote does not close the
 	// debugger: the gateway's authorizer answers who may read (atlas/rfc/0021, issue #780).
-	remoteClosed := cfg.Protocol.AllowRemote && !signIn
+	remoteClosed := cfg.Protocol.AllowRemote && snap == nil
 	if cmd.Name != "serve" || cfg.Public || remoteClosed {
 		// Closed: with public mode or allow_remote without sign-in every call is refused, so
 		// the store is not even opened, and a receiver asked for by name is an error.
@@ -549,7 +549,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
 		// On a loopback gateway the intake runs beside the loopback receiver.
-		if err := startStore(ictx, st, cfg.Debug.Ingest, tok); err != nil {
+		if err := startStore(ictx, st, cfg.Debug.Ingest, tok, snap); err != nil {
 			return "", err
 		}
 		addr, err := otlpListen(ictx, cmd, st)
@@ -589,12 +589,12 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 
 // startStore runs what an open debug store needs until ctx ends: the hourly prune and,
 // when debug.ingest is on, the token-guarded write-only intake.
-func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string) error {
+func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string, snap func() *p2p.Snapshot) error {
 	go st.PruneEvery(ctx, time.Hour)
 	if !in.On() {
 		return nil
 	}
-	addr, err := st.ListenIngest(ctx, in, token)
+	addr, err := st.ListenIngest(ctx, in, token, senderCheck(snap))
 	if err != nil {
 		return err
 	}
@@ -611,7 +611,7 @@ func remoteIngest(ctx context.Context, set debug.Settings, token string) (func()
 		return nil, err
 	}
 	ictx, cancel := context.WithCancel(ctx)
-	if err := startStore(ictx, st, set.Ingest, token); err != nil {
+	if err := startStore(ictx, st, set.Ingest, token, nil); err != nil {
 		cancel()
 		_ = st.Close()
 		return nil, err
@@ -940,5 +940,48 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
 		Ingest: debug.IntakeStats().Snapshot,
+	}
+}
+
+// memberSnapshot is the membership snapshot of m's log, the one the gateway authorizes with,
+// or nil without identity.
+func memberSnapshot(m *member) func() *p2p.Snapshot {
+	if m == nil {
+		return nil
+	}
+	return m.log.Snapshot
+}
+
+// senderCheck is the intake's per-sender credential check over snap (debug.VerifyToken), nil
+// when there is no snapshot: then only the shared token opens the intake.
+func senderCheck(snap func() *p2p.Snapshot) func(string) bool {
+	if snap == nil {
+		return nil
+	}
+	return func(tok string) bool { return debug.VerifyToken(tok, snap, time.Now()) == nil }
+}
+
+// DebugTokenCommand prints a sender token for the intake, signed with this node's key (a
+// workload admitted with AdmitWorkload), to put in an OTel exporter's static header:
+// OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(ahto debug-token)".
+func DebugTokenCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "debug-token",
+		Usage:    "print a short-lived intake token signed with this node's key",
+		Category: "Gateway",
+		Flags:    []ucli.Flag{&ucli.DurationFlag{Name: "ttl", Value: 10 * time.Minute, Usage: "how long the token lives (at most 1h)"}},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[Settings](ctx)
+			k, _, err := nodeKey(cfg)
+			if err != nil {
+				return err
+			}
+			t, err := debug.MintToken(k, cmd.Duration("ttl"), time.Now())
+			if err != nil {
+				return err
+			}
+			_, err = cmd.Root().Writer.Write([]byte(t + "\n"))
+			return err
+		},
 	}
 }

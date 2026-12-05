@@ -287,7 +287,7 @@ func TestDebugIngestSettings(t *testing.T) {
 		Ingest: debug.Ingest{Listen: addr, TokenFile: tokFile}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil, false)
+	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,12 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 			cfg.Debug = debug.Settings{Path: filepath.Join(t.TempDir(), "d.duckdb"), RetentionDays: 7}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, tc.signIn)
+			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, func() func() *p2p.Snapshot {
+				if !tc.signIn {
+					return nil
+				}
+				return func() *p2p.Snapshot { return nil }
+			}())
 			if err != nil {
 				t.Fatal(err)
 			}
