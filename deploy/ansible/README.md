@@ -1,18 +1,18 @@
 # deploy/ansible
 
-The `ahto` role sets a server up the way `scripts/demo-server.sh` does: the `ahto` user, the
-config at `/etc/ahto/ahto.yaml`, the systemd units and timers, Caddy and ufw. The defaults equal
-the read-only demo. Running it twice changes nothing.
+The `ahto` role sets a server up: the `ahto` user, the config at `/etc/ahto/ahto.yaml`, the
+systemd units and timers, Caddy and ufw. The defaults equal the read-only demo. Running it twice
+changes nothing.
 
-Source of truth: `scripts/demo-server.sh`. The role mirrors it; it does not replace it yet. The
-script also says so in its header.
+The role is the one description of what a demo server runs. `scripts/demo-server.sh <user@host>`
+is a thin wrapper that runs it from your machine over ssh (`DOMAIN=...` sets `ahto_domain`).
+Nothing is installed on the server for it; it needs ssh and python3 only.
 
 ```
 playbooks/ahto.yml            hosts: ahto, role: ahto
 roles/ahto/defaults/          every variable, with the demo values
-roles/ahto/tasks/             main (order), binary, users, render (the three templates)
-roles/ahto/templates/         units, timers, Caddyfile, ahto.yaml, copied from the script
-tests/render.yml              renders the templates into a scratch directory (used by the drift check)
+roles/ahto/tasks/             main (order), binary, users, render (the templates)
+roles/ahto/templates/         units, timers, Caddyfile, ahto.yaml
 tests/stub-ahto.py            a stand-in binary that answers /healthz (used by the container check)
 inventory.example.ini         placeholder host; keep your real inventory out of git
 ```
@@ -57,22 +57,17 @@ All are in `roles/ahto/defaults/main.yml`.
 Secrets are never in the role. Environment files (`/etc/ahto/publish.env` for the bundle job,
 `/etc/ahto/alert.env`, optional, for failure alerts) are yours to create on the host.
 
-## Keep the role and the script in step
+## Change what a server runs
 
-`scripts/demo-server.sh` is the source of truth. After you change a unit, the Caddyfile or the
-config in the script:
-
-1. Copy the change into the matching file in `roles/ahto/templates/`. Parameterise only what a
-   variable needs (memory, cpu weight, domain).
-2. Run `mise run deploy:ansible`. Its drift check renders the role with the defaults (with and
-   without a domain) and compares the units and the Caddyfile byte for byte with the script's
-   text, and `ahto.yaml` as parsed YAML. A difference fails with the file name.
+Edit the unit, the Caddyfile or the config in `roles/ahto/templates/` (or a variable in
+`defaults/main.yml`). Run `mise run deploy:ansible` and the container converge below, then
+`scripts/demo-server.sh <user@host> --check --diff` to see what the change does to a host.
 
 ## Add a variable
 
 1. Add it to `roles/ahto/defaults/main.yml` with a comment and the demo value.
-2. Use it in a template or task. If the default changes what the script writes, the drift check
-   fails until the script and the template agree.
+2. Use it in a template or task. A default must keep the demo as it runs; set a different value
+   for another host with `-e`.
 3. Add a row to the table above.
 
 ## Add a role or a playbook
@@ -84,7 +79,7 @@ ansible-lint, production profile), so there is nothing to register. Pin any new 
 
 ## Checks
 
-- `mise run deploy:ansible`: yamllint, ansible-lint, syntax check and the drift check. Needs no
+- `mise run deploy:ansible`: yamllint, ansible-lint and the syntax check. Needs no
   server and no network beyond installing the pinned tools. CI runs it.
 - `scripts/deploy-check.sh ansible-docker`: converges the role in one throwaway Ubuntu 24.04
   container with systemd (a stub binary, no real ahto), checks `/api/healthz` through Caddy, a

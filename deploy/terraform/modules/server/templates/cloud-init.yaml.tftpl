@@ -1,6 +1,6 @@
 #cloud-config
 # First boot only. Ansible (deploy/ansible, role ahto) does the real setup afterwards:
-# the ahto user, /etc/ahto/ahto.yaml, systemd, Caddy and ufw, as scripts/demo-server.sh.
+# the ahto user, /etc/ahto/ahto.yaml, systemd, Caddy and ufw, as the Ansible role.
 hostname: ${hostname}
 package_update: true
 packages:

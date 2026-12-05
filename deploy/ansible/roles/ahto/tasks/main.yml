@@ -1,6 +1,6 @@
 ---
-# The steps of scripts/demo-server.sh, in its order. Keep a comment with the script's step on
-# each block so a change in one is easy to find in the other.
+# The steps of a demo server, in order. scripts/demo-server.sh runs this role from the operator
+# machine; it has no steps of its own.
 
 - name: Add the Caddy vendor APT repository (the distro package is too old for the Caddyfile)
   ansible.builtin.deb822_repository:
@@ -35,8 +35,6 @@
 - name: Create users, groups and directories
   ansible.builtin.include_tasks: users.yml
 
-# The three template tasks live in render.yml, so tests/render.yml can run them into a scratch
-# directory (ahto_root) and scripts/deploy-check.sh can compare the result with the script.
 - name: Write the config, the systemd units and the Caddyfile
   ansible.builtin.include_tasks: render.yml
 

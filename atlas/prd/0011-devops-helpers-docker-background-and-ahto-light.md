@@ -191,6 +191,50 @@ demo script), not a required check, same pinned action commits. Lint and the dri
 script header and the role README is corrected. Proof: the script ran green locally (see #723);
 the workflow's first run is on the PR. Not proven: a run on the hosted runner before the PR ran.
 
+### 2026-12-05: #722 decided and built (the script runs the role)
+
+Asked: make `scripts/demo-server.sh` call the role or remove it, so one description of a demo
+server exists. The 2026-12-04 stop left four open choices; the owner's answers, with the reason:
+
+1. **No new software on the public demo host.** The role runs from the operator machine:
+   `ansible-playbook` over ssh. The host needs ssh and python3 only. Why: ansible-core from apt
+   is old, pip or a venv adds a toolchain to a public host, and `-c local` on the host was the
+   only alternative.
+2. **Caddy source: unchanged.** `ahto_caddy_repo` stays `false` (the demo host already has a
+   Caddy that accepts `handle_errors`); the wrapper passes nothing, so the package source does
+   not change. A fresh Ubuntu 24.04 host needs `-e ahto_caddy_repo=true`, passed through the
+   wrapper (`scripts/demo-server.sh root@host -e ahto_caddy_repo=true`); the container converge
+   runs that way.
+3. **Script or no script: a thin wrapper.** It is about 20 lines (inventory from `user@host`,
+   `DOMAIN` as `ahto_domain`, extra arguments to ansible-playbook such as `--check --diff`).
+   Removing it would have edited about 30 references (docs, atlas, terraform text, the
+   documented one command); the wrapper keeps them true. It is the smaller change.
+4. **ufw and the packages belong in the role.** They already are (`ahto_manage_firewall`,
+   `ahto_packages`); a host that manages them elsewhere turns them off.
+
+Built: the wrapper; the drift check (`ansible_drift` in `scripts/deploy-check.sh`),
+`tests/render.yml` and the `ahto_root` prefix that only they used are gone; the role's comments
+and `deploy/ansible/README.md` say the role is the source of truth. The role's own checks stay:
+yamllint, ansible-lint, syntax check and the container converge of #769.
+
+Proof that the demo does not change (2026-12-05, on the build host). The previous script was run
+with every command stubbed and its `/etc` paths redirected, and the role's templates were
+rendered with the demo's variables (no domain, and `ahto_domain=demo.example.org`). Result: 14
+files each time, the same set. The 12 unit and timer files and the Caddyfile are byte-identical
+for both domains; `ahto.yaml` is identical as parsed YAML. The role also writes a one-line
+"Managed by Ansible" header and loses the script's comments in `ahto.yaml`; no value differs.
+Steps that are not files, compared by reading: the user, the groups, the directories and modes
+(`/var/lib/ahto/lake`, `/var/lib/ahto-speed`, `/srv/ahto-site/speed`, the 0700 publish home,
+`g+rx` on `/var/lib/ahto`, `g+rX` on the lake), the three ufw rules and `ufw enable`, the
+timers enabled (advisories, speed, bundle; apt-probe and self-review stay off), `caddy validate`
+and caddy enabled all match. Two differences, both safe: the script restarted ahto and reloaded
+caddy on every run, the role does so when a file changes (one restart on the first run, because
+the `ahto.yaml` header differs); and the role refreshes the apt index (cache valid for an hour).
+Nothing was run against the real demo host.
+
+Not proven live: a run of the wrapper against the demo host. First run: use
+`--check --diff` and read the diff before the real run.
+
 ### 2026-12-04: #722 held for a decision
 
 Asked: make `scripts/demo-server.sh` call the role. Found: the issue does not settle whether the
