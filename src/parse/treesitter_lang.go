@@ -1488,37 +1488,6 @@ func (t *tsx) repetition(k *tsn, m *testMacro) {
 	}
 }
 
-// fragments is the source text of the top-level comma-separated parts of the token tree tt,
-// without its brackets; an empty tree has none.
-func (t *tsx) fragments(tt *tsn) []string {
-	var out []string
-	if tt == nil {
-		return nil
-	}
-	var first, last *tsn
-	flush := func() {
-		if first != nil {
-			out = append(out, t.str[first.start:last.end])
-		}
-		first, last = nil, nil
-	}
-	for i, k := range tt.kids {
-		if i == 0 || i == len(tt.kids)-1 { // the brackets
-			continue
-		}
-		if k.kind == "," {
-			flush()
-			continue
-		}
-		if first == nil {
-			first = k
-		}
-		last = k
-	}
-	flush()
-	return out
-}
-
 // callArgs reads the arguments tt of an invocation by the matcher of m: the lead fragments
 // (as text) and, when the matcher has a repetition, the chunks of tokens the separator
 // splits the rest into. ok is false when the arguments are not the shape of the matcher.
@@ -1681,8 +1650,8 @@ func (t *tsx) fnTpl(ks []*tsn) nameTpl {
 	if len(ks) == 0 {
 		return nil
 	}
-	switch k := ks[0]; {
-	case k.kind == "token_tree":
+	switch k := ks[0]; k.kind {
+	case "token_tree":
 		inner := k.kids
 		if len(inner) < 4 || inner[1].kind != "<" || inner[len(inner)-2].kind != ">" {
 			return nil
