@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
@@ -277,7 +278,7 @@ var (
 	cExt      = []string{".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"}
 	rustExt   = []string{".rs"}
 	pythonExt = []string{".py", ".pyw"}
-	jsExt     = []string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+	jsExt     = filerole.JSExts
 )
 
 var callRules = []callRule{

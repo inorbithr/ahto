@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -350,7 +351,7 @@ func relImportOf(x, col string) string {
 	rest := `regexp_replace(regexp_replace(` + ip + `, '^(\./|\.\./)+', ''), '\.(m|c)?[jt]sx?$', '')`
 	target := `array_to_string(list_concat(list_slice(` + dir + `, 1, greatest(0, len(` + dir + `) - ` + ups + `)), [` + rest + `]), '/')`
 	return `(d.container IS NULL AND ` + x + `.resolution = 'import' AND starts_with(` + ip + `, '.')
-    AND ` + extOf("d.path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs') AND ` + extOf(col) + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')
+    AND ` + extOf("d.path") + ` IN (` + filerole.JSExtsSQL + `) AND ` + extOf(col) + ` IN (` + filerole.JSExtsSQL + `)
     AND (` + target + ` = regexp_replace(d.path, '\.[^./]+$', '') OR ` + target + ` = d.dir))`
 }
 
@@ -574,7 +575,7 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 func callSitesSQL(l langs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
-  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
+  d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
@@ -1107,12 +1108,18 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 // notFound is the not_found section (o 0) of a change target, and its args: the name
 // matches no definition, the path no file, or a path of the diff or paths is not in the
 // tree.
-func notFound(c git.OID, call function.BuiltinCall, target int) (string, []any) {
+//
+// unless, when not empty, is an SQL condition that holds when something else found the name
+// (relevant_tests reads C# and Kotlin declarations as text, see typeNames): no not_found then.
+func notFound(c git.OID, call function.BuiltinCall, target int, unless string) (string, []any) {
 	switch target {
 	case targetSymbol:
+		if unless != "" {
+			unless = " AND NOT (" + unless + ")"
+		}
 		return `SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ?::VARCHAR AS name,
     CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
-  WHERE NOT EXISTS (SELECT 1 FROM d)`, []any{call.Args["name"], noMatchHint(call), noSymbolHint(c)}
+  WHERE NOT EXISTS (SELECT 1 FROM d)` + unless, []any{call.Args["name"], noMatchHint(call), noSymbolHint(c)}
 	case targetPath:
 		return `SELECT 0 AS o, 'not_found' AS section, ?::VARCHAR AS path, NULL::BIGINT AS line, NULL::VARCHAR AS name,
     'no file at or under this path at the commit' AS detail, 1 AS rn WHERE NOT EXISTS (SELECT 1 FROM chg)`, []any{strings.Trim(call.Args["path"], "/")}
@@ -1126,7 +1133,7 @@ func notFound(c git.OID, call function.BuiltinCall, target int) (string, []any) 
 // symbol), the tests that reach them, the co-changed files and, when explain, the
 // commits that changed these files (history) and their authors (owner).
 func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, explain bool) {
-	nf, args := notFound(c, call, target)
+	nf, args := notFound(c, call, target, "")
 	// The tests of a changed directory that reach no changed symbol come after the ones that
 	// do (a directory can hold 19 test files of which 2 reach the change), or not at all.
 	sameDir := ""
@@ -1277,8 +1284,9 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 // file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
 // rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
 // JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
-// cs, a .cs file (relevant_tests names C# tests by namespace and type, see csharpNames).
-type langs struct{ rs, js, manifest, cs bool }
+// cs, a .cs file, and jvm, a .java or .kt file (relevant_tests names C#, Java and Kotlin tests by
+// namespace or package and type, see typeNames).
+type langs struct{ rs, js, manifest, cs, jvm bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // commit (bounded), and only the first query at a commit pays the probe.
@@ -1315,8 +1323,9 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	}
 	defer f.Release()
 	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
-  coalesce(bool_or(` + extOf("path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')), false),
-  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(ends_with(path, '.cs')), false) FROM (` + f.SQL + `)`, Args: f.Args})
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
+  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(ends_with(path, '.cs')), false),
+  coalesce(bool_or(ends_with(path, '.java') OR ends_with(path, '.kt')), false) FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
 		return langs{}, err
 	}
@@ -1328,7 +1337,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 			continue
 		}
 		v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-		l = langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3)}
+		l = langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
 	}
 	return l, rd.Err()
 }
@@ -1395,25 +1404,98 @@ func testCommand(path, test, title string, poly bool) string {
   END`
 }
 
-// csharpNames is csn: the C# tests in any folder that name a changed C# type. ahto does not parse
-// C#, so there are no call rows; a C# test lives in its own project (test/MediatR.Tests for
-// src/MediatR) and its `using` names a namespace, not a path. The rule reads the text
-// (blob_contents, which may not hold a file: then no row): a changed .cs file is a type by its file
-// name (the C# convention) in the namespace it declares, and a test file names it when it
-// mentions the type as a word and takes the namespace, by `using <ns>;` or by being in <ns> or
-// a namespace below it (a child namespace sees its parents'). The stem is a plain name
-// (safeName) and the namespace holds only letters, digits, _ and ., so neither is a regex.
-var csharpNames = `SELECT t.path, 'names ' || c.stem || ' of namespace ' || c.ns AS why
-FROM (SELECT ch.path, regexp_replace(ch.path, '^.*/|\.cs$', '', 'g') AS stem,
-    regexp_extract(bc.text, '(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)', 1) AS ns
-  FROM (SELECT DISTINCT path FROM chg) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
-  WHERE ends_with(ch.path, '.cs') AND NOT regexp_matches(ch.path, '` + csTestName + `')) c
-JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid WHERE regexp_matches(f.path, '` + csTestName + `')) t
-  ON c.ns <> '' AND regexp_matches(c.stem, '` + safeName + `') AND regexp_matches(t.text, '\b' || c.stem || '\b')
-  AND regexp_matches(t.text, '(?m)^\s*(using\s+(static\s+)?|namespace\s+)' || replace(c.ns, '.', '\.') || '([\s;.{]|$)')`
+// typeScope is how typeNames reads a language whose tests are in other folders than the code:
+// the files of the language, a declaration of a type (group 1 its name, a capital first so a
+// word after "class" in a comment is not one), the scope a file declares (group 1: a
+// namespace or a package), the test files, and sees, the SQL condition that a test file text t
+// sees the scope sc and the type ty.
+type typeScope struct {
+	ext, tests, decl, scope, noun string
+	sees                          func(sc, ty string) string
+}
 
-// csTestName is the pattern of a C# test file name.
-var csTestName = filerole.RunnerPattern(filerole.RunnerCSharp)
+var (
+	csScope = typeScope{
+		ext: `\.cs$`, tests: filerole.RunnerPattern(filerole.RunnerCSharp), noun: "namespace",
+		decl:  `\b(?:record\s+(?:class|struct)|class|struct|interface|enum|record)\s+([A-Z][A-Za-z0-9_]*)`,
+		scope: `(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)`,
+		// A test names the namespace by `using <ns>;` or is in <ns> or one below it (a child
+		// namespace sees its parents').
+		sees: func(sc, _ string) string {
+			return `regexp_matches(t.text, '(?m)^\s*(using\s+(static\s+)?|namespace\s+)' || replace(` + sc + `, '.', '\.') || '([\s;.{]|$)')`
+		},
+	}
+	// A Java or Kotlin test is in the package of the class (src/test/java mirrors src/main/java)
+	// or imports it, by name or by `<package>.*`; a package below does not see its parents'.
+	jvmScope = typeScope{
+		ext: `\.(java|kt)$`, tests: filerole.RunnerPatterns(filerole.RunnerJava, filerole.RunnerKotlin), noun: "package",
+		decl:  `\b(?:class|interface|enum|object|record)\s+([A-Z][A-Za-z0-9_]*)`,
+		scope: `(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)`,
+		sees: func(sc, ty string) string {
+			pkg := `replace(` + sc + `, '.', '\.')`
+			return `(regexp_matches(t.text, '(?m)^\s*package\s+' || ` + pkg + ` || '[ \t]*;?[ \t]*$')
+    OR regexp_matches(t.text, '(?m)^\s*import\s+(static\s+)?' || ` + pkg + ` || '\.(' || ` + ty + ` || '|\*)([\s;.]|$)'))`
+		},
+	}
+)
+
+// typeNames is csn: the tests in any folder that name a changed type of C#, Java or Kotlin.
+// ahto parses no C# or Kotlin (and a Java test lives in src/test, not by the code), so there
+// are no call rows, and a test's import names a package or a namespace, not a path. The rule
+// reads the text (blob_contents, which may not hold a file: then no row). A changed file is
+// the types it declares (and the type its file name gives, the convention), in the scope it
+// declares, so a file of several types links by each; a test file names one when it mentions
+// the type as a word and sees the scope (typeScope.sees). The types and the scope hold only
+// word characters and dots, so neither is a regex.
+//
+// A name target (only: name) has no definition in a language ahto does not parse, so the
+// files that declare the type are the change: name is that type (a plain name, or the last
+// part of a dotted one), read only when no definition matched.
+func typeNames(l langs, name string) string {
+	var parts []string
+	for _, sc := range []struct {
+		on bool
+		typeScope
+	}{{l.cs, csScope}, {l.jvm, jvmScope}} {
+		if sc.on {
+			parts = append(parts, sc.query(name))
+		}
+	}
+	return strings.Join(parts, "\nUNION ALL\n")
+}
+
+func (x typeScope) query(name string) string {
+	changed, only := `SELECT DISTINCT path FROM chg`, ""
+	if name != "" {
+		only = ` AND ty = '` + name + `'`
+		changed += `
+    UNION SELECT f.path FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid
+    WHERE NOT EXISTS (SELECT 1 FROM d) AND regexp_matches(f.path, '` + x.ext + `') AND NOT regexp_matches(f.path, '` + x.tests + `')
+      AND regexp_matches(bc.text, '` + x.decl[:len(x.decl)-len(`([A-Z][A-Za-z0-9_]*)`)] + name + `\b')`
+	}
+	return `SELECT t.path, 'names ' || c.ty || ' of ` + x.noun + ` ' || c.sc AS why
+FROM (SELECT * FROM (SELECT ch.path, regexp_extract(bc.text, '` + x.scope + `', 1) AS sc,
+      unnest(list_distinct(list_append(regexp_extract_all(bc.text, '` + x.decl + `', 1), regexp_replace(ch.path, '^.*/|` + x.ext + `', '', 'g')))) AS ty
+    FROM (` + changed + `) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
+    WHERE regexp_matches(ch.path, '` + x.ext + `') AND NOT regexp_matches(ch.path, '` + x.tests + `'))
+  WHERE sc <> '' AND regexp_matches(ty, '` + safeName + `')` + only + `) c
+JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid WHERE regexp_matches(f.path, '` + x.tests + `')) t
+  ON regexp_matches(t.text, '\b' || c.ty || '\b') AND ` + x.sees("c.sc", "c.ty")
+}
+
+// macroTests is mt: the Rust tests a macro writes, one row per test a call reaches (issue 924).
+// A macro_rules macro that writes tests has a test_macro_def row, and each invocation of it a
+// test_macro_call row (the invocation's bytes and line, the macro in path, the test it makes
+// in name when the invocation says it, else empty). A call in the macro's body reaches every
+// test the macro makes, and a call in an invocation's arguments the tests of that invocation,
+// each at the invocation's line. A test of no known name is left to the whole-file rule.
+const macroTests = `SELECT cc.path, mc.start_line::BIGINT AS line, mc.name AS test, 'function' AS tk, 'calls ' || cc.d_name AS why, 0 AS near, true AS forced
+FROM cc JOIN imports md ON md.blob_oid = cc.blob_oid AND md.kind = 'test_macro_def' AND cc.start_byte BETWEEN md.start_byte AND md.end_byte
+JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name <> ''
+UNION ALL
+SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true
+FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
+  AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte`
 
 // relevantTests is relevant_tests: the tests that call or use what a change reaches,
 // nearest first, then the other test files in the changed directories.
@@ -1422,32 +1504,60 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err != nil {
 		return "", nil, err
 	}
-	nf, args := notFound(c, call, target)
-	p.sql("nf", nf, args...)
 	l, err := commitLangs(ctx, r, c)
 	if err != nil {
 		return "", nil, err
 	}
+	// A name target is a type a language ahto does not parse declares, read as text.
+	typeName, unless := "", ""
+	if target == targetSymbol && (l.cs || l.jvm) {
+		typeName = plainTypeName(call.Args["name"])
+	}
+	var names string
+	if l.cs || l.jvm {
+		if target == targetSymbol && typeName == "" {
+			names = "" // a pattern or a qualified name is not a type
+		} else {
+			names = typeNames(l, typeName)
+		}
+	}
+	if names != "" {
+		p.sql("csn", names)
+		if typeName != "" {
+			unless = `EXISTS (SELECT 1 FROM csn)`
+		}
+	}
+	nf, args := notFound(c, call, target, unless)
+	p.sql("nf", nf, args...)
 	need := l.manifest
 	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
-	// is a test when its caller is one (an import row of kind test_fn names it).
-	inFile := ""
+	// is a test when its caller is one (an import row of kind test_fn names it). A macro that
+	// writes tests makes the whole file's calls tests, unless its invocations give the names of
+	// the tests (macroTests): then only a file with an invocation of no known name, or with no
+	// invocation at all (the macro is used elsewhere), keeps the whole-file rule.
+	inFile, mt := "", ""
 	if need {
 		inFile = ` OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
-    OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE tf.path = u.path))`
+    OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE tf.path = u.path)
+      AND (NOT EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro_call' AND ti.name <> '' WHERE tf.path = u.path)
+        OR EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro_call' AND ti.name = '' WHERE tf.path = u.path)))`
+		if l.rs {
+			p.sql("mt", macroTests)
+			mt = `
+  UNION ALL SELECT path, line, test, tk, why, near, forced FROM mt`
+		}
 	}
 	cs := ""
-	if l.cs {
-		p.sql("csn", csharpNames)
+	if names != "" {
 		cs = `
-  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2 FROM csn`
+  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2, false FROM csn`
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
   bool_or(tk = 'test') AS title
-FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near FROM callers
-  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0 FROM refs`+cs+`) u
-WHERE (`+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
+FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near, false AS forced FROM callers
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0, false FROM refs`+cs+mt+`) u
+WHERE (forced OR `+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
   UNION ALL
   SELECT 1, near, path, line, test, why, title FROM linked
@@ -1470,3 +1580,17 @@ WHERE (`+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	return `SELECT rt.path, rt.line, rt.test, rt.why, CASE WHEN rt.o = 0 THEN NULL ELSE ` + testCommand("rt.path", "rt.test", "rt.title", true) + ` END AS command
 FROM ` + nearJoin + ` ORDER BY rt.o, rt.near, rt.path, rt.line NULLS FIRST`, nil, nil
 }
+
+// plainTypeName is the type a relevant_tests name target asks for, when it is a plain name or
+// a dotted one (the last part is the type), and "" otherwise (a pattern is not a type).
+func plainTypeName(name string) string {
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	if safeNameRe.MatchString(name) {
+		return name
+	}
+	return ""
+}
+
+var safeNameRe = regexp.MustCompile(safeName)

@@ -70,7 +70,7 @@ type ImportRow struct {
 	StartByte int32   `parquet:"start_byte,delta" doc:"start of the spec"`
 	EndByte   int32   `parquet:"end_byte,delta" doc:"end of the spec"`
 	StartLine int32   `parquet:"start_line,delta" doc:"line of start_byte"`
-	Kind      *string `parquet:"kind,optional,dict" doc:"NULL for an import; Rust: pub_use (a plain pub use), mod or pub_mod (an out-of-line mod x;, path self::x, private or plain pub); NULL in rows of an older parse"`
+	Kind      *string `parquet:"kind,optional,dict" doc:"NULL for an import; Rust: pub_use (a plain pub use), mod or pub_mod (an out-of-line mod x;, path self::x, private or plain pub); test_fn, test_macro, test_macro_def (a macro_rules! that writes tests; Name is the macro) and test_macro_call (an invocation of it; Path is the macro, Name the test it makes or empty); NULL in rows of an older parse"`
 }
 
 // SymbolRefRow is a row of symbol_refs: a use of a name that is not a local variable, a

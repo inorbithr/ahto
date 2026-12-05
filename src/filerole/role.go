@@ -36,8 +36,7 @@ var (
 	ciPath    = regexp.MustCompile(`(?i)(^|/)(\.github/(workflows|actions)/|\.gitlab-ci\.ya?ml$|\.gitlab/ci/|\.circleci/|` +
 		`\.buildkite/|\.travis\.ya?ml$|jenkinsfile$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.ya?ml$|\.drone\.ya?ml$|` +
 		`\.woodpecker(/|\.ya?ml$)|cloudbuild\.ya?ml$|appveyor\.ya?ml$|\.github/dependabot\.ya?ml$|renovate\.json5?$)`)
-	testPath = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`)
+	testPath = regexp.MustCompile(testPathExpr("tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures"))
 	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
 		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
 		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +
@@ -187,8 +186,7 @@ var (
 	// or a test file name. Unlike the role's testPath it leaves out spec/ and fixtures/
 	// folders on their own (app/spec/openapi.go and internal/fixtures/db.go ship); those
 	// count only with a test file name or under a test folder.
-	nonProductTest = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|e2e)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`)
+	nonProductTest = regexp.MustCompile(testPathExpr("tests?|testdata|__tests__|__mocks__|e2e"))
 	// examplePath: plural examples/ and samples/ folders anywhere, and a top-level
 	// example, sample or demo folder. pkg/example/ and cmd/demo/ are real packages.
 	examplePath = regexp.MustCompile(`(?i)((^|/)(examples|samples)/|^(example|sample|demos?)/)`)
@@ -286,4 +284,19 @@ func Of(p, language string, generated bool) string {
 		return Code
 	}
 	return Other
+}
+
+// JSExts are the extensions of JavaScript and TypeScript source, the one list the SQL rules
+// (relevant_tests imports and tests), the security scan and the parser's language table are
+// held to (a test in src/parse fails when they differ).
+var JSExts = []string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+
+// JSExtsSQL is JSExts as the body of an SQL IN list: '.js', '.jsx', ...
+var JSExtsSQL = "'" + strings.Join(JSExts, "', '") + "'"
+
+// testPathExpr is the one test-path pattern: the folders alternation dirs, then the test file names.
+// testPath and nonProductTest differ only in dirs.
+func testPathExpr(dirs string) string {
+	return `(?i)((^|/)(` + dirs + `)/|` +
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`
 }
