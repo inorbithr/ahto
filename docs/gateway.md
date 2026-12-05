@@ -562,8 +562,11 @@ curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v
 A build with the tag `ahto_light` (`CGO_ENABLED=0 go build -tags ahto_light ./entrypoint`)
 has no cgo and no DuckDB. It reaches the lake through a running `ahto query-service`
 (Arrow Flight SQL) and answers `ahto query sql`, `ahto query file` and `ahto serve`. Its
-gateway offers `source_run_query` (and `source_stream_query` where the surface exposes it) and the
-Arrow route `/arrow/v1/<repo>/query`, nothing else of the source service. Point it at the
+gateway offers `source_run_query` (and `source_stream_query` where the surface exposes it),
+the Arrow route `/arrow/v1/<repo>/query`, and the typed calls the service answers as Flight
+actions: `source_get_blame`, `source_get_schema`, `source_list_repositories`,
+`source_list_refs` and `source_resolve`. They run the full build's engine code in the service,
+read-only, behind the same token. Nothing else of the source service. Point it at the
 service with `--service` (or `AHTO_QUERY_SERVICE_ADDR`), `--token-file` (or
 `AHTO_QUERY_SERVICE_TOKEN`), and `--tls` with `--ca`.
 

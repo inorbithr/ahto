@@ -614,6 +614,38 @@ No measurable per-statement cost: the two small file reads are inside the noise 
 
 A kernel life-cap kill sends no frame, so it looked like an early death. `workerProc.retryable` now also checks `exitMessage`: when the death reads as the CPU cap, the statement is not retried. A runaway statement runs once. Test: `TestWorkerRetryableSkipsLifeCapKill`.
 
+## Typed actions on the query service (2026-12-05, #830)
+
+Asked: let the light gateway offer `source_*` tools that run engine code (blame, holders,
+heads, the stores). The light build sent only read-only SELECT over the service.
+
+Measured (a shared build host, loopback, load average about 85, `AHTO_SPIKE=1 go test -run
+TestLightRoundTrips ./cli/`): one `SelectEach` of `SELECT 1` 6.4 ms, of `count(*)` over
+commits 28 ms (each statement is planned and run in a worker, see #771 and #840); a typed call
+`ListRepositories` 0.24 ms, `GetSchema` 0.27 ms. The earlier spike numbers on the same host
+are 20 ms (small) and 177 ms (100000 rows) over Flight. The chatty tools are therefore one
+SQL round trip per statement; a typed call is one round trip and runs in the warm service.
+Over a real network each adds the link latency once.
+
+Decided: Flight `DoAction`, type `ahto.source.v1.<Rpc>`, body the proto request, one result
+holding the proto response. The ticket route was rejected: a ticket carries a statement and
+returns Arrow rows, and these answers are messages. The service holds a `source.Server`
+started with `StartReader` (engine, warm heads, manifest poll, no syncer, so it never
+crawls) and dispatches through `SourceService_ServiceDesc`, so there is no second copy of
+blame or the schema. The allow list is `light.Typed`; an rpc outside it answers
+Unimplemented, so writes stay out. Auth is the service's existing token check. A new tool
+is one name in `light.Typed` and one forwarding method in `src/light/actions.go`.
+
+Built: `src/light/actions.go` (`Client.Call`, the forwarding methods, the policy),
+`src/queryservice/actions.go` (the `DoAction` wrapper), `source.Server.StartReader`.
+Five rpcs: GetBlame, GetSchema, ListRepositories, ListRefs, Resolve.
+
+Not done, left as follow-ups: holders, heads and the store tools (the rpc names are not yet
+in `light.Typed`); one lake engine per service (the service now holds its SQL engine and the
+`source.Server` engine, twice the memory and manifest polling); `light.Rpcs`, `light.Typed`
+and the proto rpc list repeat each other.
+
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
@@ -675,6 +707,14 @@ The release workflow now builds the light archives in their own `light` job (so 
 The names of the light archives, the full sums file and the light sums file are now lines of `scripts/assets.txt`, copied into `scripts/get.sh` and checked by `src/upgrade/assets_test.go`. `scripts/build.sh`, `scripts/verify-release.sh`, the `light` and `light-gate` jobs and the new `scripts/release-sums.sh` (run by `publish`) read them. The replay in `scripts/release-sums-test.sh` shows the same `SHA256SUMS` and `SHA256SUMS-light` as the old inline step.
 
 For ghcr.io (GitHub docs on container registry visibility, read 2026-12-05): a package made by a push is private, the workflow token cannot change visibility, and the link to the repository comes from the `org.opencontainers.image.source` label. The label is set in `deploy/docker/Dockerfile`, so only visibility needs a person, once per package. The `image-probe` job pulls both images anonymously by digest and checks the label after every release. See atlas/prd/0011, log 2026-12-05.
+
+### Query service benchmarks for benchstat (2026-12-05, #905)
+
+Asked: the round trips of the query service were `TestQueryServiceSpike` and `TestLightRoundTrips`, gated on `AHTO_SPIKE=1`, logging ms/op with two decimals. benchstat could not compare them, and the typed calls (about 0.11 ms) were below the print resolution.
+
+Decided: one `BenchmarkQueryService` in `cli/queryservice_bench_test.go` with sub-benchmarks `Arrow/{small,large}/{in-process,flight}`, `Light/SelectEach/*`, `Light/Call/*` and `Light/Slots/p{1,4}` (a statement refused for want of a slot is retried and counted as `rejected/op`; the service refuses at once, it has no queue), all with `b.ReportAllocs`. The two Test funcs are removed (the benchmarks hold the same measurements, so two versions would drift). The setup (crawl of the history fixture, service on a free port) is `benchQueryService`, which uses `lakeCLI` and `startQueryService`; those helpers now take `testing.TB` so a benchmark can call them. The `AHTO_SPIKE` gate is gone: the crawl is the small fixture and benchmarks run only under `-bench`.
+
+Run on the build host: `taskset -c 8-11 go test -tags=duckdb_arrow -run '^$' -bench QueryService -count=10 ./cli | benchstat -`. `Slots` measures what main does today: SQL statements compete for `lake.limits.query_running` slots. When typed actions take a query slot (#906), the typed path joins that queue; add a typed sub-benchmark there to compare.
 
 ### One reader for the lake marker and the current manifest (2026-12-05, #898)
 

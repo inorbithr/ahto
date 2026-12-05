@@ -15,7 +15,7 @@ import (
 // historyFixture is a repository with a subdirectory, a delete, a symlink, an executable,
 // a mode change, a type change, a merge of a branch, a gitlink with its .gitmodules and
 // names with a space and a non-ASCII letter.
-func historyFixture(t *testing.T) string {
+func historyFixture(t testing.TB) string {
 	t.Helper()
 	w := gittest.Init(t)
 	first := gittest.Commit(t, w, "a.txt", "one\n", "one")

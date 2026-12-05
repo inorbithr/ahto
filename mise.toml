@@ -344,8 +344,8 @@ run = "scripts/apt-probe-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh and release-sums.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh, release-sums.sh and tap.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is
