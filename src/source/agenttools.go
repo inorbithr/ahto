@@ -358,13 +358,23 @@ func relImportOf(x, col string) string {
 // in the same file (the parser resolved it), through an import of d's directory, by
 // a bare name in d's own directory and language (one package), or through a relative
 // JS or TS import (relImportOf), or through a Rust module path (rustOf).
-func useOf(x, col string) string {
-	return `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
+//
+// The two language clauses are added only for a tree that has files of that language (l), so
+// a tree without Rust or JS reads the SQL it read before they existed.
+func useOf(x, col string, l langs) string {
+	s := `((` + x + `.resolution = 'same_file' AND ` + x + `.blob_oid = d.blob_oid AND ` + x + `.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND ` + x + `.resolution = 'import' AND d.dir <> '' AND ` + importOf(x+".import_path", "d.dir") + `)
   OR (d.container IS NULL AND ` + x + `.resolution = 'none' AND ` + x + `.qualifier IS NULL AND ` + dirOf(col) + ` = d.dir
-    AND ` + extOf(col) + ` = ` + extOf("d.path") + `)
-  OR ` + relImportOf(x, col) + `
-  OR ` + rustOf(x, col) + `)`
+    AND ` + extOf(col) + ` = ` + extOf("d.path") + `)`
+	if l.js {
+		s += `
+  OR ` + relImportOf(x, col)
+	}
+	if l.rs {
+		s += `
+  OR ` + rustOf(x, col)
+	}
+	return s + `)`
 }
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
@@ -572,7 +582,8 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // in: the symbols are looked up only in the files of these calls (us), not joined whole.
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only.
-var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+func callSitesSQL(l langs) string {
+	return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
@@ -584,9 +595,10 @@ var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.contai
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path") + `
+WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path", l) + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + extOf("cf.path") + ` = ` + extOf("d.path") + `))`
+}
 
 // goParam matches one "name Type" of a Go signature, the name in group 1 and the type's
 // name (a pointer's star and a package qualifier kept, type arguments left out) in group
@@ -601,28 +613,32 @@ var refsSQL = `SELECT d_path, d_line, d_name, rc.path, rc.line,
 FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in.
-var refSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
+func refSitesSQL(l langs) string {
+	return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field' AND ` + useOf("x", "rf.path")
+WHERE d.container IS NULL AND d.kind <> 'field' AND ` + useOf("x", "rf.path", l)
+}
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
-// only when asked, and rx, the Rust modules that name them, which both read.
-func addUses(p *parts, callers, refs bool) {
+// only when asked, and, for a tree with Rust, rx, the Rust modules that name them.
+func addUses(p *parts, l langs, callers, refs bool) {
 	if !callers && !refs {
 		return
 	}
 	// us is the symbols of the files the uses are in, read once for both: joining the
 	// symbols table whole to the few uses hashed every symbol of the lake.
-	p.sql("rx", rustExportsSQL)
-	p.sql("crates", cratesSQL)
+	if l.rs {
+		p.sql("rx", rustExportsSQL)
+		p.sql("crates", cratesSQL)
+	}
 	var files []string
 	if callers {
-		p.sql("cc", callSitesSQL)
+		p.sql("cc", callSitesSQL(l))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
 	if refs {
-		p.sql("rc", refSitesSQL)
+		p.sql("rc", refSitesSQL(l))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
 	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
@@ -753,7 +769,11 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if want("history") {
 		addBodies(p, "h", "true", query.BodyCap)
 	}
-	addUses(p, want("caller", "test"), want("reference", "test"))
+	l, err := commitLangs(ctx, r, c)
+	if err != nil {
+		return "", nil, err
+	}
+	addUses(p, l, want("caller", "test"), want("reference", "test"))
 	all := "h"
 	if hist {
 		// sc is the commits that changed the symbol; its co-changes are counted over the
@@ -1061,7 +1081,11 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
-	addUses(p, true, true)
+	l, err := commitLangs(ctx, r, c)
+	if err != nil {
+		return 0, err
+	}
+	addUses(p, l, true, true)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }
@@ -1235,55 +1259,63 @@ var nearManifests = `SELECT path, max(dir) FILTER (WHERE kind = 'cargo') AS cdir
 // nearest Gradle or Maven, .csproj and CMake folders as nm.jdir (tool nm.jtool), nm.ddir and nm.kdir.
 const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 
-// hasRustOrJSTests says whether the tree at c has a file that testCommand reads the
-// manifests for: a .rs file or a JS or TS test file. A Go or Python tree has none, and
-// then relevant_tests skips the two manifest stages (a fixed cost per stage).
-//
-// A commit's tree never changes, so the answer is kept per commit (bounded), and only the
-// first relevant_tests at a commit pays the probe.
-func hasRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
-	manifestProbe.Lock()
-	need, ok := manifestProbe.seen[c]
-	manifestProbe.Unlock()
+// langs says which languages the tree at a commit holds that the use rules read: rs, a .rs
+// file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
+// rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
+// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages.
+type langs struct{ rs, js, manifest bool }
+
+// commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
+// commit (bounded), and only the first query at a commit pays the probe.
+func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
+	langProbe.Lock()
+	l, ok := langProbe.seen[c]
+	langProbe.Unlock()
 	if ok {
-		return need, nil
+		return l, nil
 	}
-	need, err := probeRustOrJSTests(ctx, r, c)
+	l, err := probeLangs(ctx, r, c)
 	if err != nil {
-		return false, err
+		return langs{}, err
 	}
-	manifestProbe.Lock()
-	if len(manifestProbe.seen) >= 1024 {
-		clear(manifestProbe.seen)
+	langProbe.Lock()
+	if len(langProbe.seen) >= 1024 {
+		clear(langProbe.seen)
 	}
-	manifestProbe.seen[c] = need
-	manifestProbe.Unlock()
-	return need, nil
+	langProbe.seen[c] = l
+	langProbe.Unlock()
+	return l, nil
 }
 
-// manifestProbe keeps the answers of hasRustOrJSTests per commit.
-var manifestProbe = struct {
+// langProbe keeps the answers of commitLangs per commit.
+var langProbe = struct {
 	sync.Mutex
-	seen map[git.OID]bool
-}{seen: map[git.OID]bool{}}
+	seen map[git.OID]langs
+}{seen: map[git.OID]langs{}}
 
-func probeRustOrJSTests(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	f, err := r.FindQuery(ctx, c, "", "")
 	if err != nil {
-		return false, err
+		return langs{}, err
 	}
 	defer f.Release()
-	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT EXISTS (SELECT 1 FROM (` + f.SQL + `) WHERE ` + manifestTestRow("path") + `)`, Args: f.Args})
+	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
+  coalesce(bool_or(` + extOf("path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')), false),
+  coalesce(bool_or(` + manifestTestRow("path") + `), false) FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
-		return false, err
+		return langs{}, err
 	}
 	defer rd.Release()
+	var l langs
 	for rd.Next() {
-		if col, ok := rd.RecordBatch().Column(0).(*array.Boolean); ok && col.Len() > 0 {
-			return col.Value(0), nil
+		b := rd.RecordBatch()
+		if b.NumRows() == 0 {
+			continue
 		}
+		v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
+		l = langs{rs: v(0), js: v(1), manifest: v(2)}
 	}
-	return false, rd.Err()
+	return l, rd.Err()
 }
 
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
@@ -1354,10 +1386,11 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	nf, args := notFound(c, call, target)
 	p.sql("nf", nf, args...)
-	need, err := hasRustOrJSTests(ctx, r, c)
+	l, err := commitLangs(ctx, r, c)
 	if err != nil {
 		return "", nil, err
 	}
+	need := l.manifest
 	// A Rust test in a src file (mod tests) is a test file by its #[test] function: the call
 	// is a test when its caller is one (an import row of kind test_fn names it).
 	inFile := ""

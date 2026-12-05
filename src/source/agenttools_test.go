@@ -1424,11 +1424,11 @@ func TestRelevantTestsManifestStage(t *testing.T) {
 	}
 }
 
-// TestHasRustOrJSTestsCache: the probe answers by what the tree holds, and keeps the
-// answer per commit (a commit's tree never changes), so only the first call queries.
-func TestHasRustOrJSTestsCache(t *testing.T) {
+// TestCommitLangsCache: the probe answers by what the tree holds, and keeps the answer
+// per commit (a commit's tree never changes), so only the first call queries.
+func TestCommitLangsCache(t *testing.T) {
 	duckdbtest.NeedArrow(t)
-	probe := func(files map[string]string) (bool, git.OID, *query.Repo, func()) {
+	probe := func(files map[string]string) (langs, git.OID, *query.Repo, func()) {
 		w := gittest.Init(t)
 		for p, txt := range files {
 			gittest.Commit(t, w, p, txt, "add "+p)
@@ -1447,7 +1447,7 @@ func TestHasRustOrJSTestsCache(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := hasRustOrJSTests(t.Context(), r, c)
+		got, err := commitLangs(t.Context(), r, c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1455,31 +1455,51 @@ func TestHasRustOrJSTestsCache(t *testing.T) {
 	}
 	goOnly, c, r, release := probe(map[string]string{"a.go": "package m\n", "a_test.go": "package m\n"})
 	defer release()
-	if goOnly {
-		t.Error("Go-only tree reported Rust or JS tests")
+	if goOnly != (langs{}) {
+		t.Errorf("Go-only tree reported %+v", goOnly)
 	}
-	manifestProbe.Lock()
-	v, ok := manifestProbe.seen[c]
-	manifestProbe.Unlock()
-	if !ok || v {
+	langProbe.Lock()
+	v, ok := langProbe.seen[c]
+	langProbe.Unlock()
+	if !ok || v != (langs{}) {
 		t.Errorf("answer not kept for the commit: %v %v", v, ok)
 	}
 	// A kept answer is read back without a query: poison it and see it returned.
-	manifestProbe.Lock()
-	manifestProbe.seen[c] = true
-	manifestProbe.Unlock()
-	if got, err := hasRustOrJSTests(t.Context(), r, c); err != nil || !got {
+	langProbe.Lock()
+	langProbe.seen[c] = langs{rs: true}
+	langProbe.Unlock()
+	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
 		t.Errorf("second call did not read the kept answer: %v %v", got, err)
 	}
 	rs, _, _, rel2 := probe(map[string]string{"Cargo.toml": "[package]\nname = \"m\"\n", "src/lib.rs": "pub fn add() {}\n"})
 	defer rel2()
-	if !rs {
-		t.Error("a tree with only .rs files reported no Rust tests")
+	if rs != (langs{rs: true, manifest: true}) {
+		t.Errorf("a tree with only .rs files reported %+v", rs)
 	}
 	js, _, _, rel3 := probe(map[string]string{"web/a.test.ts": "export const x = 1\n"})
 	defer rel3()
-	if !js {
-		t.Error("a tree with a JS test reported none")
+	if js != (langs{js: true, manifest: true}) {
+		t.Errorf("a tree with a JS test reported %+v", js)
+	}
+	lib, _, _, rel4 := probe(map[string]string{"lib/a.js": "export const x = 1\n"})
+	defer rel4()
+	if lib != (langs{js: true}) {
+		t.Errorf("a tree with a JS library file reported %+v", lib)
+	}
+}
+
+// TestUseOfGatedByLanguage: the Rust and relative-import clauses are in the SQL only for a
+// tree that has files of that language, so a Go tree costs what it did before them.
+func TestUseOfGatedByLanguage(t *testing.T) {
+	none := useOf("c", "cf.path", langs{})
+	if strings.Contains(none, "rx") || strings.Contains(none, "crates") || strings.Contains(none, "starts_with") {
+		t.Errorf("a Go-only use rule reads a Rust or JS clause:\n%s", none)
+	}
+	if rs := useOf("c", "cf.path", langs{rs: true}); !strings.Contains(rs, "rx") || strings.Contains(rs, "'.mjs'") {
+		t.Error("the Rust-only use rule must hold rustOf and not relImportOf")
+	}
+	if js := useOf("c", "cf.path", langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
+		t.Error("the JS-only use rule must hold relImportOf and not rustOf")
 	}
 }
 
