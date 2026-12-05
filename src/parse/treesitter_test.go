@@ -919,7 +919,9 @@ func TestRustTestMacroRepetitionStrayChunks(t *testing.T) {
 		"}\n" + // 10
 		"cl!(first => |a, b| a + b, second => |a, b| a * b);\n" + // 11
 		"gen!(x: Foo::<1, 2>::new(), y: 3);\n" + // 12
-		"gen!(u: 1, v: -1);\n" // 13
+		"gen!(u: 1, v: -1);\n" + // 13
+		"gen!(p: |a, b: i32| a, q: 3);\n" + // 14
+		"gen!(m: 1 | 2, n: 3);\n" // 15: a bit-or cannot be told from a closure: no name
 	r := Parse("Rust", []byte(src), Options{Tables: true})
 	if r.Status != lake.ParseOK {
 		t.Fatalf("status %s: %s", r.Status, r.Error)
@@ -930,7 +932,7 @@ func TestRustTestMacroRepetitionStrayChunks(t *testing.T) {
 			got[fmt.Sprintf("%s:%s@%d", im.Path, im.Name, im.StartLine)] = true
 		}
 	}
-	want := []string{"cl:first@11", "cl:second@11", "gen:x@12", "gen:y@12", "gen:u@13", "gen:v@13"}
+	want := []string{"cl:first@11", "cl:second@11", "gen:x@12", "gen:y@12", "gen:u@13", "gen:v@13", "gen:p@14", "gen:q@14", "gen:@15"}
 	if len(got) != len(want) {
 		t.Errorf("call rows = %v, want exactly %v", got, want)
 	}
