@@ -218,6 +218,10 @@ func TestSearch(t *testing.T) {
 		if l := r.GetGroups()[0].GetHits()[0].GetSymbol().GetStartLine(); l != 7 {
 			t.Errorf("Conn start_line = %d, want 7, the type line", l)
 		}
+		// It carries that line as written, so the declaration needs no file read.
+		if l := r.GetGroups()[0].GetHits()[0].GetSymbol().GetLine(); l != "type Conn struct{ open bool }" {
+			t.Errorf("Conn line = %q, want the type line", l)
+		}
 		// The start of a commit id finds that commit first.
 		r = search(url.Values{"text": {head[:8]}, "kinds": {"SEARCH_KIND_COMMIT"}})
 		if g := r.GetGroups()[0]; g.GetTotal() != 1 || g.GetHits()[0].GetCommitHit().GetOid() != head {
@@ -466,6 +470,24 @@ func TestCodeMatcherMatchesRegexp(t *testing.T) {
 			if wantR = mergeRanges(wantR); !slices.Equal(gotR, wantR) {
 				t.Errorf("ranges of %q in %q: %v, want %v", w, text, gotR, wantR)
 			}
+		}
+	}
+}
+
+func TestLineOf(t *testing.T) {
+	data := []byte("one\n\t  two  \nthree")
+	long := strings.Repeat("é", maxDeclLine) // two bytes a rune: the cut lands mid-rune
+	for _, c := range []struct {
+		data []byte
+		n    int
+		want string
+	}{
+		{data, 1, "one"}, {data, 2, "two"}, {data, 3, "three"}, {data, 4, ""}, {nil, 1, ""},
+		{[]byte("a\n\xff\xfe\n"), 2, ""},
+		{[]byte(long), 1, strings.Repeat("é", maxDeclLine/2)},
+	} {
+		if got := lineOf(c.data, c.n); got != c.want {
+			t.Errorf("lineOf(%q, %d) = %q, want %q", c.data, c.n, got, c.want)
 		}
 	}
 }

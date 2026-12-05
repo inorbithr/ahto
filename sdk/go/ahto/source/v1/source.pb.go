@@ -7679,7 +7679,10 @@ type SymbolHit struct {
 	// function's func line.
 	StartLine int32 `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
 	// The parameters and results of a function or method, as written.
-	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	// The text of line start_line, trimmed: the declaration as written. Empty
+	// when the file cannot be read.
+	Line          string `protobuf:"bytes,7,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7752,6 +7755,13 @@ func (x *SymbolHit) GetStartLine() int32 {
 func (x *SymbolHit) GetSignature() string {
 	if x != nil {
 		return x.Signature
+	}
+	return ""
+}
+
+func (x *SymbolHit) GetLine() string {
+	if x != nil {
+		return x.Line
 	}
 	return ""
 }
@@ -9722,7 +9732,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x03hit\"9\n" +
 	"\aFileHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1a\n" +
-	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xa2\x01\n" +
+	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xb6\x01\n" +
 	"\tSymbolHit\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
@@ -9730,7 +9740,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
 	"start_line\x18\x05 \x01(\x05R\tstartLine\x12\x1c\n" +
-	"\tsignature\x18\x06 \x01(\tR\tsignature\"\x95\x01\n" +
+	"\tsignature\x18\x06 \x01(\tR\tsignature\x12\x12\n" +
+	"\x04line\x18\a \x01(\tR\x04line\"\x95\x01\n" +
 	"\tCommitHit\x12\x10\n" +
 	"\x03oid\x18\x01 \x01(\tR\x03oid\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\tR\asubject\x12\x1f\n" +

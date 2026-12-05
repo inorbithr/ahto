@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -292,10 +293,11 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 			return err
 		}
 		p.total = total
+		lines := s.declLines(ctx, st, r, hits)
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Symbol{Symbol: &sourcev1.SymbolHit{
 				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: lake.Int32(int(h.StartLine)),
-				Signature: deref(h.Signature)}}})
+				Signature: deref(h.Signature), Line: lines[i]}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
 		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.CommitHit, int64) { return x.Commits(words, limit) },
@@ -527,4 +529,60 @@ func mergeRanges(ranges [][2]int) [][2]int {
 		out = append(out, r)
 	}
 	return out
+}
+
+// maxDeclLine bounds the declaration line a symbol hit carries, in bytes.
+const maxDeclLine = 200
+
+// declLines is the line each hit is declared on, as written, read from its blob once per
+// blob: with it the model need not read the file to see the declaration (the History
+// bench, 2026-12-05). A blob that cannot be read leaves its hits' lines empty.
+func (s *Server) declLines(ctx context.Context, st *state, r *query.Repo, hits []query.SymbolHit) []string {
+	out := make([]string, len(hits))
+	dir, err := st.engine.MirrorDir(r.Row.RepoID)
+	if err != nil || len(hits) == 0 {
+		return out
+	}
+	texts := map[string][]byte{}
+	for i, h := range hits {
+		if h.Blob == "" || h.StartLine < 1 {
+			continue
+		}
+		b, ok := texts[h.Blob]
+		if !ok {
+			if b, err = s.blobs.read(ctx, s, r.Row.RepoID, dir, git.OID(h.Blob)); err != nil {
+				s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: search could not read a symbol's blob")
+			}
+			texts[h.Blob] = b
+		}
+		out[i] = lineOf(b, int(h.StartLine))
+	}
+	return out
+}
+
+// lineOf is line n of data, from 1, trimmed and cut to maxDeclLine bytes on a rune
+// boundary; empty past the end or when the line is not UTF-8.
+func lineOf(data []byte, n int) string {
+	for ; n > 1; n-- {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			return ""
+		}
+		data = data[i+1:]
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data = data[:i]
+	}
+	line := strings.TrimSpace(string(data))
+	if !utf8.ValidString(line) {
+		return ""
+	}
+	if len(line) > maxDeclLine {
+		cut := maxDeclLine
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut]
+	}
+	return line
 }

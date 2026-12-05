@@ -1714,6 +1714,9 @@ message SymbolHit {
   int32 start_line = 5;
   // The parameters and results of a function or method, as written.
   string signature = 6;
+  // The text of line start_line, trimmed: the declaration as written. Empty
+  // when the file cannot be read.
+  string line = 7;
 }
 
 // CommitHit is a commit Search found.
