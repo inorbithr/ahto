@@ -85,12 +85,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # light: the targets of the light build (AHTO_LIGHT=1) this leg makes. It needs no C
-          # compiler, so the Linux leg also makes the windows one (the full windows build is windows.yml).
-          - { target: linux/amd64, name: linux-amd64, os: ubuntu-24.04, linux: true, light: "linux/amd64 windows/amd64" }
-          - { target: linux/arm64, name: linux-arm64, os: ubuntu-24.04-arm, linux: true, light: "linux/arm64" }
-          - { target: darwin/arm64, name: darwin-arm64, os: macos-15, linux: false, light: "darwin/arm64" }
-          - { target: darwin/amd64, name: darwin-amd64, os: macos-15-intel, linux: false, light: "darwin/amd64" }
+          - { target: linux/amd64, name: linux-amd64, os: ubuntu-24.04, linux: true }
+          - { target: linux/arm64, name: linux-arm64, os: ubuntu-24.04-arm, linux: true }
+          - { target: darwin/arm64, name: darwin-arm64, os: macos-15, linux: false }
+          - { target: darwin/amd64, name: darwin-amd64, os: macos-15-intel, linux: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,29 +108,22 @@ jobs:
       - if: ${{ !matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-          LIGHT_TARGETS: ${{ matrix.light }}
-        run: |
-          mise exec -- scripts/build.sh "$TARGET"
-          # shellcheck disable=SC2086 # LIGHT_TARGETS is a list of targets from the matrix
-          AHTO_LIGHT=1 mise exec -- scripts/build.sh $LIGHT_TARGETS
+        run: mise exec -- scripts/build.sh "$TARGET"
       # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
       # The files are made the runner user's again at the end, so the later steps can read them.
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-          LIGHT_TARGETS: ${{ matrix.light }}
         run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e LIGHT_TARGETS -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
               # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
               apk add --no-cache build-base git mimalloc-dev
               git config --global --add safe.directory /src
               scripts/build.sh "$TARGET"
-              AHTO_LIGHT=1 scripts/build.sh $LIGHT_TARGETS
               chown -R "$HOST_UID:$HOST_GID" dist src/webui/dist'
       - env:
           TARGET: ${{ matrix.target }}
-          LIGHT_TARGETS: ${{ matrix.light }}
         run: |
           . scripts/assets.txt
           name="$asset_prefix-$(echo "$TARGET" | tr / -)"
@@ -148,21 +139,6 @@ jobs:
             echo "dist/$name has no web app (${entry:-no entry chunk})" >&2
             exit 1
           fi
-          # The light archives (#831): built, named as the release uploads them, and the raw
-          # binaries removed (only the archives are assets). The one of this target runs.
-          for t in $LIGHT_TARGETS; do
-            lname="$asset_prefix-light-$(echo "$t" | tr / -)"
-            case "$t" in windows/*) lext=$windows_archive_ext; lexe=.exe ;; *) lext=$archive_ext; lexe= ;; esac
-            test -s "dist/$lname$lext" || { echo "dist/$lname$lext is missing" >&2; exit 1; }
-            if [ "$t" = "$TARGET" ]; then
-              got="$("dist/$lname" --version)"
-              case "$got" in
-                "ahto $GITHUB_REF_NAME (light)" | "ahto ${GITHUB_REF_NAME#v} (light)") ;;
-                *) echo "dist/$lname says '$got', want the release $GITHUB_REF_NAME" >&2; exit 1 ;;
-              esac
-            fi
-            rm -f "dist/$lname$lexe"
-          done
           if [ "${TARGET%/*}" = linux ] && ! file "dist/$name" | grep -Eq 'statically linked|static-pie linked'; then
             echo "dist/$name is not a static binary" >&2
             exit 1
@@ -195,7 +171,69 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-${{ matrix.name }} # ahto-linux-amd64: the image job downloads the Linux ones only
-          path: dist/ahto-*-* # the archives (full and light) and, for the transition, the raw full binaries (ADR 0018)
+          path: dist/ahto-*-* # the archives and, for the transition, the raw binaries (ADR 0018)
+          if-no-files-found: error
+
+  # The light archives (#831, AHTO_LIGHT=1 scripts/build.sh: no cgo, no DuckDB, so no C compiler and
+  # any target on any runner): ahto-light-<os>-<arch>.tar.gz (.zip for windows). A separate job,
+  # so a light failure never cancels the full legs; publish waits for it but runs without it, and
+  # attaches the light assets only when it succeeded. Its artifacts are named light-*, so no
+  # ahto-* pattern of another job picks them up. Only archives are assets: the raw binaries are
+  # not uploaded.
+  light:
+    name: light ${{ matrix.name }}
+    needs: web-app
+    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # targets: the windows light archive is made on the Linux amd64 runner (the full one is windows.yml)
+          - { name: linux-amd64, os: ubuntu-24.04, targets: "linux/amd64 windows/amd64", run: linux/amd64 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, targets: "linux/arm64", run: linux/arm64 }
+          - { name: darwin-arm64, os: macos-15, targets: "darwin/arm64", run: darwin/arm64 }
+          - { name: darwin-amd64, os: macos-15-intel, targets: "darwin/amd64", run: darwin/amd64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scripts/version.sh stamps the tag
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-app
+          path: ui/app/dist
+      - env:
+          TARGETS: ${{ matrix.targets }}
+          RUN_TARGET: ${{ matrix.run }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of targets from the matrix
+          AHTO_LIGHT=1 mise exec -- scripts/build.sh $TARGETS
+          . scripts/assets.txt
+          for t in $TARGETS; do
+            lname="$asset_prefix-light-$(echo "$t" | tr / -)"
+            case "$t" in windows/*) lext=$windows_archive_ext; lexe=.exe ;; *) lext=$archive_ext; lexe= ;; esac
+            test -s "dist/$lname$lext" || { echo "dist/$lname$lext is missing" >&2; exit 1; }
+            if [ "$t" = "$RUN_TARGET" ]; then
+              got="$("dist/$lname" --version)"
+              case "$got" in
+                "ahto $GITHUB_REF_NAME (light)" | "ahto ${GITHUB_REF_NAME#v} (light)") ;;
+                *) echo "dist/$lname says '$got', want the release $GITHUB_REF_NAME" >&2; exit 1 ;;
+              esac
+            fi
+            rm -f "dist/$lname$lexe" # the raw binary is not an asset
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: light-${{ matrix.name }}
+          path: dist/ahto-light-*
           if-no-files-found: error
 
   # Windows is built and proven in windows.yml (one definition, also run for pull requests):
@@ -211,8 +249,10 @@ jobs:
 
   publish:
     name: publish
-    needs: [build, build-windows]
-    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    # The light job may fail without stopping the release: publish runs when the full builds
+    # succeeded, and takes the light archives only if there are any.
+    needs: [build, build-windows, light]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -227,6 +267,12 @@ jobs:
           pattern: ahto-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true # no light archive (the light job failed) is not a release failure
+        with:
+          pattern: light-*
+          path: dist
+          merge-multiple: true
       - run: |
           . scripts/assets.txt
           cp scripts/get.sh scripts/get.ps1 dist/
@@ -237,8 +283,14 @@ jobs:
             case "$f" in "$asset_prefix"-light-*) ;; *) full+=("$f") ;; esac
           done
           sha256sum "${full[@]}" get.sh get.ps1 >SHA256SUMS
-          sha256sum "$asset_prefix"-light-* >SHA256SUMS-light
-          cat SHA256SUMS SHA256SUMS-light
+          cat SHA256SUMS
+          lights=("$asset_prefix"-light-*)
+          if [ -e "${lights[0]}" ]; then
+            sha256sum "${lights[@]}" >SHA256SUMS-light
+            cat SHA256SUMS-light
+          else
+            echo "::warning::no light archives: the release has the full assets only"
+          fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -367,6 +419,13 @@ jobs:
           subject-name: ${{ steps.name.outputs.qs-image }}
           subject-digest: ${{ steps.qs.outputs.digest }}
           push-to-registry: true
+      # The monitor of what was pushed: pull the query service image by digest, as a user does,
+      # and run it (the host's architecture).
+      - env:
+          QS_REF: ${{ steps.name.outputs.qs-image }}@${{ steps.qs.outputs.digest }}
+        run: |
+          docker pull "$QS_REF"
+          test "$(docker run --rm --entrypoint ahto "$QS_REF" --version)" = "ahto version $TAG"
 
   # The monitor of the loopback write gate (#669), on the binary that was just published: it is
   # installed with get.sh (so the archive and its sum are the ones a user gets), started as a
@@ -417,6 +476,41 @@ jobs:
           # Both monitors run on the installed binary: the write gate (#669) and the remote debug
           # intake (#785, #818). One install, one go test run, no second build.
           AHTO_PROBE_BIN="$RUNNER_TEMP/bin/ahto" mise exec -- go test -count=1 -v -run '^Test(WriteGate|IngestGate)Probe' ./src/protocol
+
+  # The monitor of the light archive, after publish: downloads ahto-light-linux-amd64.tar.gz from the
+  # release, checks it against the release's SHA256SUMS-light, unpacks it and runs it. It has no
+  # secret and cancels nothing: a red job here means the light assets are missing or wrong.
+  light-gate:
+    name: light archive probe
+    needs: publish
+    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          name=ahto-light-linux-amd64
+          # The release assets can be missing for a moment after publish: up to 5 tries.
+          ok=
+          for attempt in 1 2 3 4 5; do
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/light" --clobber \
+              --pattern "$name.tar.gz" --pattern SHA256SUMS-light; then ok=1; break; fi
+            echo "download of $name.tar.gz failed (attempt $attempt of 5)" >&2
+            if [ "$attempt" -lt 5 ]; then sleep 20; fi
+          done
+          test -n "$ok" || { echo "no light archive on the release $TAG" >&2; exit 1; }
+          cd "$RUNNER_TEMP/light"
+          grep " $name.tar.gz\$" SHA256SUMS-light | sha256sum --check -
+          tar -xzf "$name.tar.gz"
+          got="$("$name/ahto" --version)"
+          case "$got" in
+            "ahto $TAG (light)" | "ahto ${TAG#v} (light)") ;;
+            *) echo "light archive says '$got', want the release $TAG" >&2; exit 1 ;;
+          esac
 
   # Writes the winget manifest of the release (scripts/winget.sh, from the release's SHA256SUMS)
   # and keeps it as the workflow artifact winget-manifest. It has no secret and submits nothing:
