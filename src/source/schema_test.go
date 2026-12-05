@@ -15,6 +15,7 @@ import (
 	"github.com/inorbithr/ahto/src/function/functiontest"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // TestGetSchemaFunctionTables: the schema lists the tables the lake's functions wrote,
@@ -31,10 +32,7 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
 
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	dir := filepath.Join(function.Dir(l.Dir()), "todo_count")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)

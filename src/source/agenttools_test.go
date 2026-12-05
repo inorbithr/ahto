@@ -22,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -1078,7 +1079,7 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 	}
 	before := versions()
 
-	l := openWrite(t, s)
+	l := laketest.OpenWrite(t, s)
 	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		_ = l.Close()
 		t.Fatal(err)

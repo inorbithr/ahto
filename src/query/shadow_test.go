@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // The salt file is made once, read back the same at each start, and refused when it
@@ -40,10 +41,7 @@ func TestShadowLocked(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := laketest.OpenWrite(t, s)
 	_ = w.Close()
 	l, err := lake.Open(t.Context(), s, lake.Read)
 	if err != nil {

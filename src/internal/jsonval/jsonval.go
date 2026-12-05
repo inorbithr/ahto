@@ -95,3 +95,12 @@ func Value(v any) *structpb.Value {
 	}
 	return structpb.NewStringValue(fmt.Sprint(v))
 }
+
+// List is one row of a query as a list of Values.
+func List(row []any) *structpb.ListValue {
+	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
+	for i, v := range row {
+		l.Values[i] = Value(v)
+	}
+	return l
+}

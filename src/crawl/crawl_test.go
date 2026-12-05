@@ -9,6 +9,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 func testSettings(t *testing.T) lake.Settings {
@@ -22,10 +23,7 @@ func testSettings(t *testing.T) lake.Settings {
 // crawlOnce opens the lake for writing, crawls src and closes the lake.
 func crawlOnce(t *testing.T, s lake.Settings, src string, o Options) Result {
 	t.Helper()
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	in, err := ResolveInputs(s, []string{src})
 	if err != nil {

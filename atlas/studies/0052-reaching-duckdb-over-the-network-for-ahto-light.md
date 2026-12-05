@@ -307,13 +307,40 @@ Added in the same PR (#837): `SqlInfo` already named the server and its read-onl
 it now also reports the server version (the CLI's version, passed in `Options.Version`). The
 primary, exported, imported and cross-reference key calls answer an empty set with their
 `schema_ref` schema, through the same `metaInfo` and `oneBatch`, because the lake declares
-no keys. XDBC type info answers an empty list with its schema, a valid answer that makes a
-tool use Arrow's own types; a real list needs a mapping from DuckDB types and is a
-follow-up.
+no keys. XDBC type info answered an empty list at first; a real list followed (#839, below).
 
 Built and proven: `TestQueryServiceMetadata` drives the arrow-go flightsql client against
 a crawled lake: the four calls, SqlInfo (name, version), the key calls and XDBC types (empty), the catalog filter, a `LIKE` pattern, the table type filter
 and `include_schema` for every table.
+
+## One table walk and a real XDBC type list (2026-12-04, #849, #839)
+
+Asked: the `include_schema` walk of `GetTables` (#838) and the workbench's `GetSchema`
+listed the lake's tables twice, so a change to one (filter, order, hidden table) could make
+the two answers disagree; and XDBC type info (#837) answered an empty set.
+
+Found: `queryservice.DoGetTables` sorted `lake.Tables` and `Derived()` together and read
+each Arrow schema with `engine.SelectArrow` in process, while #841 runs every statement of
+the service through `Workers.SelectArrow`, a capped worker process. `source.GetSchema` listed
+`lake.Tables` in code order and then the derived tables. `lake.Columns` gives only seven
+SQL types to the lake tables: VARCHAR, BLOB, BIGINT, INTEGER, SMALLINT, BOOLEAN, DOUBLE.
+
+Decided and built:
+
+- `src/source/tables.go`: `ListTables` (the lake's tables in `lake.Tables` order, then the
+  derived ones) and `WalkTables` (read each table in order, stop at the first error). Both
+  callers use them; each keeps its own reader, the workbench's columns as text, the service's
+  as an Arrow schema. The service's order is now the workbench's (lake order, not sorted).
+- The service reads each schema with `Workers.SelectArrow`, under the statement timeout and
+  one query slot, so the include_schema reads obey the same worker caps as a statement.
+  Errors go through `fail`, the public status path. The workbench's `GetSchema` still
+  reads derived columns in process with `DESCRIBE` (a worker runs a SELECT only); it is a
+  short metadata read and was not changed.
+- `GetXdbcTypeInfo` lists the seven lake types and TIMESTAMP (derived tables of functions)
+  with JDBC type codes, and filters by `data_type`. An unknown code answers an empty set.
+
+Proof: `TestGetTablesSchemaMatchesWorkbench` (same tables, order and column names as the
+workbench view for one lake) and `TestGetXdbcTypeInfo` (the types, the filter, an unknown code).
 
 ## Follow-ups of step one: parked statements, errors, folds (2026-12-04, #809 to #812)
 
@@ -460,6 +487,70 @@ Decided and built:
 - The client env names are pinned by a test against `EnvPrefix`; `--token-file` of the
   full build now reads the constant of `light`.
 
+## CI guard, release archives, size and start-up (2026-12-04, #829 and #831)
+
+Asked: a CI guard for the light build (#829), light archives in `scripts/build.sh` (#831), and
+the size and start-up numbers #702 asks for.
+
+Found: #702 is met for `query sql`, `query file`, `serve`, the no-duckdb dependency proof and
+the docs section (`docs/gateway.md`, "ahto-light"). Not met, and not buildable without a
+workflow change: the release job shipping the light archive and the service image (`.github/`),
+and the benchmark against main of the typed `source_*` paths (the light build has none; only
+`source_run_query` exists, so there is nothing to compare yet). #702 stays open for those.
+
+Decided: no new CI job. CI runs `mise run ci`, so the guard is a mise task, `build:light`, in
+`ci`'s `depends` (`check` stays the developer gate). It builds with `CGO_ENABLED=0 go build -tags
+ahto_light ./entrypoint`, fails when `go list -deps` or `go version -m` of the result names a
+duckdb module, and removes its output. `scripts/build.sh` takes `AHTO_LIGHT=1`: the same
+target arguments, archives `ahto-light-<os>-<arch>.tar.gz` (`.zip` and `ahto-light-windows-amd64.exe`
+inside for Windows), no raw binary (that exists for the full build's transition only), and
+`dist/SHA256SUMS-light` so a light run never overwrites the full run's sums. It needs no `CC`:
+`CGO_ENABLED=0` makes every target static and buildable on any host. `scripts/assets.txt` is
+unchanged (get.sh keeps a verbatim copy of it); the light prefix is `asset_prefix` plus `-light`.
+
+Measured (2026-12-04, Apple M-series Mac, darwin/arm64, Go 1.27.4, version stamped, `-s -w`):
+
+| Build | Raw binary | Archive | `ahto version`, median of 30 |
+|---|---|---|---|
+| light darwin/arm64 | 27 MB | 9.4 MB | 8.3 ms |
+| full darwin/arm64 (the installed 2026-12-04 build, cgo, duckdb) | 153 MB | not packed | 52.9 ms |
+
+Other light targets (raw / archive): darwin/amd64 29 / 10 MB, linux/amd64 28 / 10 MB, linux/arm64 26 / 9.0 MB,
+windows/amd64 29 / 10 MB. `file` shows linux/amd64 as statically linked. The light build is about 5.6 times
+smaller and starts about 6 times faster; both are the cost of not linking DuckDB, not a query speed claim: every
+statement of the light build is still a network round trip to the service.
+
+Not built here (needs `.github/` and a workflow audit): the release job calling `AHTO_LIGHT=1
+scripts/build.sh` and uploading the archives and `SHA256SUMS-light`, and the service image. Follow-up
+issue, `Refs #831`.
+
+## One Arrow route handler and one row converter (2026-12-04, #856)
+
+Asked: the Arrow query route existed twice (`arrowQuery` in `src/source/arrow.go`,
+`serveArrow` in `src/light/service.go`), and `listValue` existed twice.
+
+Found (code read 2026-12-04, main at 6d010666): `jsonValue` was already folded into
+`jsonval.Value` by #851, so both `listValue` copies were one-line loops over it. The two
+route handlers differed only in the selector (admission, state, repository check and the
+worker in the full build; a context with the timeout in the light build) and in how the
+limit error was wrapped. `query.SelectArgs` already calls `selectlimits.Check` and only
+wraps its error as an invalid argument, which is the status the light route sent, so the
+route needs no second check.
+
+Decided: the handler goes in `src/protocol` (`ServeArrowQuery`, `ArrowHeaders`), which
+both builds already import and which already sits in the graphs of both `./src/source` and
+the light entrypoint, so the light graph gains no package. It takes an `ArrowSelect`: the
+checked SQL, rows and timeout in, a reader and a `done` out. The row converter is
+`jsonval.List`. `query.SelectArgs` stays for the rpcs (it names the errors of the engine).
+
+Built: `protocol.ServeArrowQuery` used by both `arrowQuery` and `serveArrow`;
+`jsonval.List` used by both services; `source.arrowHeaders` is `protocol.ArrowHeaders`.
+Tests: the route checks (SQL from the query or the body, limit, timeout, the 1 MiB cap)
+before the selector runs; one timestamp, blob and NULL row gives equal protobuf rows from
+the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of the light
+entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
+with identical lists.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
@@ -471,3 +562,13 @@ Decided and built:
   (discontinued 2026-10-08); Snowflake-Labs/pg_lake v3.7.4; duckdb/pg_duckdb v1.2.2.
 - In this repository: `src/query/query.go`, `src/source/isolate.go`, `src/adapters/duckdb/`,
   `src/adapters/arrow/arrow.go`, `scripts/build.sh`, #578, #289.
+
+## Audit of #702 and #831 on main (2026-12-05)
+
+Found (main 7bb7b9d1): both issues are met in code. The facts are in
+`atlas/prd/0011-devops-helpers-docker-background-and-ahto-light.md` (item 7 row, the #831 log
+entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
+
+Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
+as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
+closed.

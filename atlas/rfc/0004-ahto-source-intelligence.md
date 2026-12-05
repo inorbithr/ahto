@@ -4533,3 +4533,21 @@ One helper for the NULL head target (2026-12-04, issue 848): asked to fold the t
 package for the lake existed (`src/git/gittest` is git only). Decided: `laketest.NullHeadTargets` in the new
 `src/lake/laketest`, imported only by tests, so it stays out of the binary. It keeps the one-minute lock wait of
 the source copy, which is harmless for the crawl test. Built: both tests call it; what they check is unchanged.
+
+One helper to open a lake for writing in tests (2026-12-05, issue 864): asked to fold `openWrite` (src/source) and
+the hand-written opens in the crawl tests. Found: `openWrite` waited one minute for the writer lock; five other
+`lake.Open(..., lake.Write)` copies sat in src/crawl (`crawlOnce`, `forgetDiffs`) and src/source (logins, schema,
+search tests). Decided: `laketest.OpenWrite(t, s)` in the existing `src/lake/laketest`, with the one-minute lock
+wait and a `t.Cleanup` close (an earlier Close is safe, the lake clears its lock and store). `NullHeadTargets`
+uses it. Test-only, so no bench or MCP smoke. Built: both packages call it, and `openWrite` is gone. What the
+tests check is unchanged. Left alone: about 30 more identical opens in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests (outside the issue; src/query is also being edited for
+issue 822). They are a follow-up.
+
+The rest of the write opens folded into `laketest.OpenWrite` (2026-12-05, issue 868): asked to finish what issue 864
+left. Found: 29 hand-written `lake.Open(..., lake.Write)` plus `t.Fatal` copies in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests. Decided: replace each with `laketest.OpenWrite`; keep a
+`defer Close` only where the lake must be released before the test ends (the helpers `crawlInto` in bundle and query,
+`viewsMatchManifest`, and closures that reopen). Left alone: src/queryservice `metadata_test.go` (checks the Close
+error). `shadow_test.go` closes its writer early before a read open, which OpenWrite allows. Test-only, so no bench or
+MCP smoke. Built: 19 files, what each test checks is unchanged.

@@ -462,6 +462,22 @@ func noSymbolHint(c git.OID) string {
 		c.String()[:min(12, len(c))])
 }
 
+// The ORDER BY tails the agent tools share, one definition each, so two tools never order
+// the same rows differently (#820, #823, #842).
+
+// symbolKeys breaks ties between definition rows after the path: position, name, container
+// and index in the file. prefix is the table alias ("s." or "").
+func symbolKeys(prefix string) string {
+	return prefix + "start_line, " + prefix + "name, " + prefix + "container, " + prefix + "idx"
+}
+
+// callerKeys breaks ties between caller rows, after near (explain_change puts test code last
+// between the two).
+const callerKeys = `path, line, caller, how, d_path, d_line, d_name`
+
+// ownerKeys ranks authors: most changes, then latest change, then name.
+const ownerKeys = `count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name`
+
 // ofTarget ends the detail of a caller or reference row with the definition it is of
 // ("of F at p/f.go:4") only when the tree has more than one (non-field) definition of the
 // name: with one, the definition row says it, and the sentence repeated on every row.
@@ -498,7 +514,7 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
 	addSymbols(p, "d", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE `+cond+`
-QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line, s.name, s.container, s.idx) <= `+strconv.Itoa(max), args...)
+QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, `+symbolKeys("s.")+`) <= `+strconv.Itoa(max), args...)
 }
 
 // callersSQL is the calls in the tree f of a definition of d: one row per call site,
@@ -728,13 +744,13 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"definition": `
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
-    row_number() OVER (ORDER BY kind = 'field', path, start_line, name, container, idx) FROM d`,
+    row_number() OVER (ORDER BY kind = 'field', path, ` + symbolKeys("") + `) FROM d`,
 		"doc": `
   SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(` + query.HideEmailsSQL("doc") + `, 500),
-    row_number() OVER (ORDER BY path, start_line, name, container, idx) FROM d WHERE doc IS NOT NULL`,
+    row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d WHERE doc IS NOT NULL`,
 		"caller": `
   SELECT 3, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, path, line, caller, how, d_path, d_line, d_name) FROM callers WHERE NOT ` + isTest("path"),
+    row_number() OVER (ORDER BY near, ` + callerKeys + `) FROM callers WHERE NOT ` + isTest("path"),
 		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
@@ -759,7 +775,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
 		"owner": `
   SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name)
+    row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
 		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
@@ -807,7 +823,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
 	addSymbols(p, "t", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
-QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line, s.name, s.container, s.idx) = 1`, args...)
+QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, `+symbolKeys("s.")+`) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM t)`)
 	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
@@ -1058,10 +1074,10 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sql := nf + `
   UNION ALL
   SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
-    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line, name, container, idx) FROM d
+    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line, caller, how, d_path, d_line, d_name)
+    row_number() OVER (ORDER BY near, ` + isTest("path") + `, ` + callerKeys + `)
   FROM ` + callers + `
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
@@ -1083,7 +1099,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
     count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
     CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name)
+    row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
 	}
 	p.sql("u", sql, args...)
