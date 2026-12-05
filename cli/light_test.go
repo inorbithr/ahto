@@ -216,7 +216,7 @@ func TestLightTypedCalls(t *testing.T) {
 	go func() { done <- protocol.ServeListener(sctx, g, lis) }()
 	defer func() {
 		cancel()
-		<-done
+		_ = <-done
 	}()
 	sess := testmcp.Session(t, "http://"+lis.Addr().String()+"/mcp", nil)
 	for tool, args := range map[string]map[string]any{
