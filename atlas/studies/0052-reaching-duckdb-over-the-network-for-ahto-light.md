@@ -201,8 +201,76 @@ runs each: a one-row statement over Flight SQL went from 15 to 16 ms (main) to 1
 process (start, opening the lake, the Arrow stream through a pipe), paid by the gateway too;
 what it buys is shown by `TestQueryServiceIsolation`: a statement past a 2 s timeout answers
 `DEADLINE_EXCEEDED`, one past `query_memory` answers `RESOURCE_EXHAUSTED`, and the next
-statement is answered. A worker that stays warm between statements would remove most of the
-cost and is a follow-up.
+statement is answered. A worker that stays warm between statements removes most of the
+cost (below, #840).
+
+## A warm worker between statements (2026-12-05, #840)
+
+Asked: since #771 every statement paid the process (start, opening the lake): a one-row
+statement about 108 ms against 16 ms in process. Keep a worker warm between statements and
+keep what the worker buys (memory and time caps, a crash ends only its own process). One
+implementation: the gateway and the query service share `source.Workers`, so the pool there
+was extended and no second one added.
+
+Found: the pool already held two spare workers, each started ahead of its statement, but a
+worker answered one request and exited (stdin closed after the request, one gob stream per
+process). Nothing else in the repository started workers.
+
+Decided and built (`src/source/isolate.go`, `isolate_unix.go`):
+
+- The request and answer gob streams persist, and the worker loops over requests. The last
+  frame of a statement carries `End`; a worker that will exit says `Retire`. The parent puts a
+  worker back in the pool only when the answer ended, it did not retire and the wall kill did
+  not fire. A consumer that releases a result before its end kills the worker (it may be
+  mid-statement).
+- Caps hold per statement. The kernel `RLIMIT_CPU` is now a lifetime of four statement caps
+  (`caps.Life`); a watch inside the worker compares the CPU time since the statement began
+  with the statement cap and kills at it, as before. Memory is checked against the cap as a
+  high-water mark. After a statement the worker retires when it has answered 256 statements,
+  or used half its lifetime CPU or half its memory cap, so a cap never ends a worker between
+  statements. A cap, an out-of-memory, a context error or an open failure retires it at once.
+  A warm worker that waits exits after five minutes (the pool drops it a little earlier).
+- Freshness: the engine key is `Engine.Snapshot()` (the lake positions, `lake.Position`, the
+  same string `OpenChanged` compares), or `runs` for views of runs only. A worker holds one
+  engine and reopens it when the key of the next statement differs, so a worker never answers
+  from a lake older than the one the gateway's engine reads. After a crawl publishes, the
+  gateway's engine refreshes and its snapshot changes; the next statement reopens the lake
+  in the warm worker. The pool prefers a warm worker with the same key, then a fresh one.
+- Arrow consumers that read to the end settle the frame after the IPC end marker, so the
+  worker can be reused.
+
+Tests (`isolate_warm_test.go`, `isolate_test.go`): the same warm pid answers the next
+statement; a warm worker killed from outside is replaced and the next statement works; a warm
+worker past its CPU cap ends, does not return to the pool, and the next statement works; after
+a new commit, crawl and `refresh` the warm worker's answer holds the new row.
+
+Measured on nevio-server (Go 1.27.4, 48 cores), `AHTO_TIMINGS=15 go test
+-tags=duckdb_arrow -run TestQueryWorkerTimings ./src/source`, `f.srv.workers.SelectArrow`
+read to the end, 15 calls after the first:
+
+| Case | Before: first | Before: later (min / median / max) | After: first | After: later (min / median / max) |
+|---|---|---|---|---|
+| One row | 143 ms | 83 / 88 / 98 ms | 125 ms | 2 / 2 / 5 ms |
+| 100000 rows | 114 ms | 104 / 108 / 121 ms | 23 ms | 18 / 21 / 23 ms |
+
+Load average was 10.6 to 12.3 before and 8.4 to 13.9 after. These timings are at the pool (no network in between); the Flight SQL figures of #771 above
+were taken over loopback with a different harness and are not comparable digit for digit.
+
+Found in CI on PR #873 (run 47446558313, 2026-12-04): `TestQueryServiceMetadata` failed with
+DeadlineExceeded in the Flight SQL `GetTables` with include_schema. That call reads the schema
+of every table, one statement each, under one 10 s timeout. It released each reader unread, and
+a reader released before its end kills its worker, so every table paid a process start and a
+kill: the warm worker was never reused there. On an idle build host the test took 4.7 s on main
+and on the branch (6 of 6 runs passed on each, `-count=1`); under CI load it passed 10 s. Fix:
+`Workers.Schema` reads the one row to the end before it releases, so the worker stays warm;
+`DoGetTables` uses it. The same test then takes 1.5 s (6 of 6). New test
+`TestQueryWorkerSchemaKeepsWorkerWarm` fails before (no warm worker waits) and passes after.
+Rule: a consumer that only wants the schema still reads the answer to its end.
+
+Known gap: a warm worker that dies after the pool handed it out and after its request was
+written (not before) surfaces as the error of a worker that ended with no answer; the next
+statement works. A worker killed while it waits is found when the request is written and
+replaced without an error.
 
 ## Result of step one (2026-12-04, #701)
 
@@ -545,3 +613,7 @@ Decided and built: the list moves down to `lake` and every caller uses it.
 Proof: `TestTableNamesOrder`, `TestTablesOrderAndDerived`, `TestQuerySchemaListsDerivedTables`
 (schema and tables list the same names in the same order), and the existing workbench and
 Flight SQL order tests.
+
+### Release upload and image (2026-12-05, #861)
+
+The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.

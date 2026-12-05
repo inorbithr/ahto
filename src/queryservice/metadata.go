@@ -134,12 +134,11 @@ func (s *Service) DoGetTables(ctx context.Context, c flightsql.GetTables) (*arro
 		// The same walk as the workbench's schema view (source.WalkTables), each read run
 		// in a query worker like any statement (Workers.SelectArrow).
 		schemas, err = source.WalkTables(ctx, names, func(ctx context.Context, n string) ([]byte, error) {
-			rr, err := s.workers.SelectArrow(ctx, st.engine, "SELECT * FROM "+duckdb.QuoteName(n), 1)
+			sch, err := s.workers.Schema(ctx, st.engine, "SELECT * FROM "+duckdb.QuoteName(n))
 			if err != nil {
 				return nil, s.fail(err)
 			}
-			defer rr.Release()
-			return flight.SerializeSchema(rr.Schema(), memory.DefaultAllocator), nil
+			return flight.SerializeSchema(sch, memory.DefaultAllocator), nil
 		})
 		if err != nil {
 			return nil, nil, err

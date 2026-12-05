@@ -15,6 +15,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -343,19 +344,6 @@ func TestTools(t *testing.T) {
 	}
 }
 
-func testLake(t *testing.T) *lake.Lake {
-	t.Helper()
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	return l
-}
-
 // fixed is a reader of fixed releases.
 type fixed struct {
 	eco  string
@@ -378,7 +366,7 @@ func (f *fixed) Releases(_ context.Context, q Query) ([]Release, error) {
 func TestSync(t *testing.T) {
 	var infos atomic.Int32
 	srv := fakeGo(t, &infos)
-	l := testLake(t)
+	l := laketest.TempLake(t)
 	gp := &GoProxy{Client: srv.Client(), Proxy: srv.URL + "/proxy", Index: srv.URL + "/index"}
 	npm := &fixed{eco: deps.NPM, rels: map[string][]Release{"left": {{Version: "1.0.0", Published: days(50)}, {Version: "1.1.0", Published: days(10)}}}}
 	tool := &fixed{eco: deps.Mise, err: ErrNoMise}

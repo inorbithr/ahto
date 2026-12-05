@@ -41,6 +41,8 @@ type Engine struct {
 	db  *duckdb.DB
 	m   lake.Manifest
 	dir string // the lake directory, absolute
+	// snapshot is lake.Position of the lakes the engine reads; empty for the run views alone.
+	snapshot string
 	// spill is the temporary spill folder open made, removed on Close; empty when the
 	// caller named one.
 	spill string
@@ -258,6 +260,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		return nil, err
 	}
 	e.m, e.dir, e.l = m, dir, l
+	e.snapshot = lake.Position(l)
 	e.derived = ReadModelsCurrent(e.m)
 	return e, nil
 }

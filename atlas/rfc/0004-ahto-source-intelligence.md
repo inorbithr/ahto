@@ -4543,3 +4543,23 @@ uses it. Test-only, so no bench or MCP smoke. Built: both packages call it, and 
 tests check is unchanged. Left alone: about 30 more identical opens in src/query, src/parse, src/bundle,
 src/depwatch, src/function/derive and src/advisory tests (outside the issue; src/query is also being edited for
 issue 822). They are a follow-up.
+
+The rest of the write opens folded into `laketest.OpenWrite` (2026-12-05, issue 868): asked to finish what issue 864
+left. Found: 29 hand-written `lake.Open(..., lake.Write)` plus `t.Fatal` copies in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests. Decided: replace each with `laketest.OpenWrite`; keep a
+`defer Close` only where the lake must be released before the test ends (the helpers `crawlInto` in bundle and query,
+`viewsMatchManifest`, and closures that reopen). Left alone: src/queryservice `metadata_test.go` (checks the Close
+error). `shadow_test.go` closes its writer early before a read open, which OpenWrite allows. Test-only, so no bench or
+MCP smoke. Built: 19 files, what each test checks is unchanged.
+
+One temp lake helper in `laketest` (2026-12-05, issue 879): asked after the review of #875 found `testLake` copied in
+src/advisory and src/depwatch, and the same steps by hand in four query tests. Found: `testLake` byte-identical in
+`advisory_test.go` and `depwatch_test.go` (a third use in `advisory/real_test.go`); `shadow_test.go`,
+`shadow_views_test.go`, `workbench_test.go` and `rustwarm_test.go` each did SetDefaults, temp dir, `OpenWrite`, then
+closed the writer and reopened with `lake.Open(..., lake.Read)`. Decided: `laketest.TempLake(t)` (defaults, a `lake`
+dir under `t.TempDir()`, opened through `OpenWrite`, so no second open path) and `laketest.ReopenRead(t, w)` (closes the
+writer, reopens read-only, closes at test end). The settings come back from `l.Settings()`. Left alone: the same
+SetDefaults plus temp dir plus `OpenWrite` steps in about 60 other test sites (src/source, src/parse, src/bundle,
+src/function/derive, other src/query files) that also set fields on the settings before the open; they are a follow-up.
+`queryservice/metadata_test.go` still checks the Close error and opens by hand. Test-only, so no bench or MCP smoke.
+Built: 8 files, what each test checks is unchanged.

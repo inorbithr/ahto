@@ -9,6 +9,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // DuckDB reads every file the crawl wrote, and each view has the rows the manifest counts.
@@ -31,10 +32,7 @@ func viewsMatchManifest(t *testing.T, maxFileRows int64) {
 	if maxFileRows > 0 {
 		s.Parquet.MaxFileRows = maxFileRows
 	}
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
@@ -88,10 +86,7 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	s.Limits.QueryMemory = "2GiB"
 	crawlURL := func(o crawl.Options) {
-		l, err := lake.Open(t.Context(), s, lake.Write)
-		if err != nil {
-			t.Fatal(err)
-		}
+		l := laketest.OpenWrite(t, s)
 		defer func() { _ = l.Close() }()
 		in, err := crawl.ResolveInputs(s, []string{"file://" + src})
 		if err != nil {

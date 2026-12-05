@@ -776,3 +776,7 @@ func (e *Engine) ReadsRuns(ctx context.Context, sql string) (bool, error) {
 
 // HasLake is whether the engine reads a lake, not the run views alone (OpenRuns).
 func (e *Engine) HasLake() bool { return e.dir != "" }
+
+// Snapshot is the position (lake.Position) of the data the engine reads: it changes when a
+// crawl publishes and the lake is opened again. Empty for the run views alone.
+func (e *Engine) Snapshot() string { return e.snapshot }
