@@ -893,6 +893,9 @@ func ServeCommand() *ucli.Command {
 			if !awaitWarm(ctx, start(), cmd.Duration("warm-wait")) {
 				return nil
 			}
+			actx, stopAdmin := context.WithCancel(ctx)
+			waitAdmin := serveAdmin(actx, cmd, m, net)
+			defer func() { stopAdmin(); waitAdmin() }()
 			return protocol.Serve(ctx, g)
 		},
 	}

@@ -3972,3 +3972,43 @@ Built: `errP2PNotServed` in `cli/p2p_status.go` (a hint wrapped around the gatew
 status), and a check in `TestP2PStatus` (a gateway with no P2PService returns the likely
 allow_remote reason, and `errors.Is` and the Unimplemented code survive).
 
+
+### Admin listener for P2PService in the container (issue 737, 2026-12-05)
+
+Asked: build option 1 of the 2026-12-04 comment on issue 737: a way to read `ahto p2p status`
+inside the container with no sign-in, without the loopback exemption this RFC's Scope rules out.
+
+Found (origin/main 24c75b0b, read 2026-12-05): no loopback-only or admin listener existed for the
+gateway. The only other loopback listener is the OTLP receiver (`--otlp-listen`, `cli/settings.go`),
+which is a different protocol and is switched off under `allow_remote`, so it was not reusable.
+A second `protocol.Gateway` over the same in-process `P2PService` is the smallest way: it brings
+the catalog filter (`protocol.rpcs.allow`), the Host and peer guard and the gRPC passthrough with it.
+`ahto p2p status` was the only CLI command that calls `P2PService` over the wire; the invite, join
+and member commands call the same functions in process (`p2pOps`).
+
+Decided: `protocol.admin_listen` (empty or `off`: none; the image sets `127.0.0.1:8081`). With
+`allow_remote`, no sign-in and no `public`, `ahto serve` runs `protocol.NewAdmin`: a gateway on that
+address that serves `P2PService` only (its catalog is `p2p.*`; `base.*` and the rest answer
+Unimplemented), has no web app, never allows remote callers, and refuses a non-loopback address both
+in `Settings.Validate` and in `NewAdmin`. A taken port costs only this listener (a warning). The CLI
+asks it first when `allow_remote` is set and no `--gateway` is given, and falls back to the main
+port when nothing listens there. The image and the Helm chart do not publish it: no `EXPOSE`, no
+compose port, no containerPort, no Service port.
+
+Why this does not weaken the rule: the rule exists because a proxy, a sidecar or a port mapping in
+front of the main port makes every caller look local. Nothing sits in front of this listener: it is
+not published, so a port mapping or Service cannot carry traffic to it, and only a process inside the
+container's network namespace can open a connection to 127.0.0.1 there. Those are the people who can
+run `docker exec` or `kubectl exec`, the same trust as the local admin of a gateway on loopback with
+no `allow_remote`. The main port still denies `P2PService` to every caller. The residual risk is an
+in-container proxy or sidecar that forwards to `127.0.0.1:8081`; docs/p2p.md says not to run one.
+The listener serves the whole `P2PService`, writes included (create network, invite, admit); a
+loopback caller of a gateway without `allow_remote` has the same reach. It carries no write token
+because the CLI of an `allow_remote` gateway sends none (`resolveWriteToken`); the guard still
+refuses a non-loopback peer, Host or Origin.
+
+Built: `src/protocol/admin.go` (`NewAdmin`), `protocol.Settings.AdminListen` and its check,
+`cli/p2p_admin.go` (`serveAdmin`, `withP2PGateway`), `AHTO_PROTOCOL_ADMIN_LISTEN` in the Dockerfile,
+docs/p2p.md, docs/gateway.md and the chart README. Tests: `src/p2p/admin_test.go` (serves P2PService,
+refuses base and every other service, refuses a remote peer and non-loopback addresses) and
+`TestP2PStatusUsesAdminListener` in `cli/p2p_test.go`.
