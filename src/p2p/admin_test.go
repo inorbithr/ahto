@@ -32,7 +32,11 @@ func TestAdminGatewayServesOnlyP2P(t *testing.T) {
 		"/v1/base/info":     http.StatusNotFound,
 		"/v1/base/services": http.StatusNotFound,
 	} {
-		res, err := http.Get(srv.URL + path)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +51,7 @@ func TestAdminGatewayServesOnlyP2P(t *testing.T) {
 		}
 	}
 	// A request from another machine is refused even though the gateway has no sign-in.
-	req := httptest.NewRequest(http.MethodGet, "/v1/p2p/networks", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/p2p/networks", nil)
 	req.RemoteAddr = "10.0.0.5:4000"
 	rec := httptest.NewRecorder()
 	g.Router().ServeHTTP(rec, req)
