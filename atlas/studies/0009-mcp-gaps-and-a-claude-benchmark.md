@@ -1887,8 +1887,8 @@ query worker kept warm between statements (#873), call arguments decoded once a 
   refused in any arm.
 - Tool calls a run: 1.21 files and git, 1.15 files, git and ahto, 1.08 ahto alone. ahto
   alone called `source_get_file` 13 times, `source_search` 9, `hot_files` 6,
-  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6 and
-  `explain_symbol` 4. 31 of its 52 ahto calls named no repository; the scope filled them.
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6,
+  `explain_symbol` 4 and `source_find_files` 2. 31 of its 52 ahto calls named no repository; the scope filled them.
 
 ahto.dev showed this run until the rerun on main `d68bd941` below.
 
@@ -1931,7 +1931,7 @@ The same 16 questions on a gateway built from main `5f9f406b` with #944 merged i
 is the tree of main `d68bd941`, the squash of #944, so this is a run of `d68bd941`. Since
 the `2a94668d` run, main adds the `comment` flag on code hits (#944, the section above).
 `ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`. The runs were
-recorded over 3 min 57 s; model spend 2.85 USD. The `2a94668d` run's numbers are in
+recorded over 3 min 57 s, from 15:05:09 to 15:09:06 UTC; model spend 2.85 USD. The `2a94668d` run's numbers are in
 brackets.
 
 | Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
@@ -1967,7 +1967,12 @@ brackets.
 - Tool calls a run: 1.21 files and git, 1.12 files, git and ahto, 1.19 ahto alone. ahto
   alone called `source_get_file` 14 times, `source_search` 10, `explain_symbol` 6,
   `hot_files` 6, `source_list_authors` 6, `source_list_history` 6,
-  `source_get_file_summary` 6 and `function_call` 2. No call was refused in any arm.
+  `source_get_file_summary` 6, `function_call` 2 and `source_run_query` 1, 57 calls in
+  all. No call was refused in any arm.
+- Against the `2a94668d` run, ahto alone is no longer the fastest arm by mean: 6.77 s
+  against 6.58 s for files and git, where it was 6.27 s against 6.63 s. Its standard
+  deviation went from 1.19 s to 2.55 s, and per question it trails by up to 5.2 s where it
+  trailed by 0.6 s at most. Its cost a run went down, from 0.0151 to 0.0144 USD.
 
 This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
 
