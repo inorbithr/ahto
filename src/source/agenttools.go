@@ -1393,6 +1393,33 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	return l, rd.Err()
 }
 
+// rustMacros says whether a Rust file at c has a test written by a macro (a test_macro row). Only
+// then does relevant_tests add the macro stages (rm, mt). Kept per commit, like commitLangs.
+func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
+	l, err := keptLangs(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
+		f, err := r.FindQuery(ctx, c, "", "")
+		if err != nil {
+			return langs{}, err
+		}
+		defer f.Release()
+		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(true), false) FROM (` + f.SQL + `) tf
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE ends_with(tf.path, '.rs')`, Args: f.Args})
+		if err != nil {
+			return langs{}, err
+		}
+		defer rd.Release()
+		var l langs
+		for rd.Next() {
+			if b := rd.RecordBatch(); b.NumRows() > 0 {
+				col, ok := b.Column(0).(*array.Boolean)
+				l.rs = ok && col.Len() > 0 && col.Value(0)
+			}
+		}
+		return l, rd.Err()
+	})
+	return l.rs, err
+}
+
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
 // in the test file path: go test for Go, pytest for Python, cargo test for Rust, npx
 // vitest or jest for JavaScript and TypeScript, gradle or mvn for Java and Kotlin, dotnet
@@ -1548,6 +1575,13 @@ SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_nam
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
   AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte`
 
+// rustMacroFiles is rm: per Rust file that has a test macro or an invocation of one, whether it
+// has a test written by a macro (has), an invocation of a known test name (named) and one of an
+// unknown name (unnamed). One pass over the macro rows instead of a probe per candidate row.
+const rustMacroFiles = `SELECT tf.path, bool_or(ti.kind = 'test_macro') AS has, bool_or(ti.kind = 'test_macro_call' AND ti.name <> '') AS named,
+  bool_or(ti.kind = 'test_macro_call' AND ti.name = '') AS unnamed
+FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind IN ('test_macro', 'test_macro_call') WHERE ends_with(tf.path, '.rs') GROUP BY tf.path`
+
 // relevantTests is relevant_tests: the tests that call or use what a change reaches,
 // nearest first, then the other test files in the changed directories.
 func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
@@ -1587,13 +1621,19 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// the tests (macroTests): then only a file with an invocation of no known name, or with no
 	// invocation at all (the macro is used elsewhere), keeps the whole-file rule.
 	inFile, mt := "", ""
+	macros := false
+	if need && l.rs {
+		if macros, err = rustMacros(ctx, r, c); err != nil {
+			return "", nil, err
+		}
+	}
 	if need {
 		inFile = ` OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
-    OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE tf.path = u.path)
-      AND (NOT EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro_call' AND ti.name <> '' WHERE tf.path = u.path)
-        OR EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro_call' AND ti.name = '' WHERE tf.path = u.path)))`
-		if l.rs {
+`
+		if l.rs && macros {
+			p.sql("rm", rustMacroFiles)
+			inFile += ` OR u.path IN (SELECT path FROM rm WHERE has AND (NOT named OR unnamed))`
 			p.sql("mt", macroTests)
 			mt = `
   UNION ALL SELECT path, line, test, tk, why, near, forced FROM mt`
