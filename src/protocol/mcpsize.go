@@ -81,7 +81,7 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`or uses INTERSECT in one query. Use it, not repo_commits, which holds every branch; in SQL `+
 	`a repository is repo_id IN (SELECT repo_id FROM repositories WHERE display_name LIKE '%%/name'), so a query `+
 	`needs no source_list_repositories first. function_list names the other built-ins. Reading `+
-	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
+	`code is source_find_files or source_search, then source_get_file with start_line and end_line, or match. The `+
 	`Row answers are {columns, rows}: a column that is null in every row is not listed, a row shorter than columns ends in nulls, `+
 	`a field that is false or an unspecified enum is left out, and a number is never left out (a line 0 is 0). A caller or reference detail names its `+
 	`definition ("of Name at path:line") only when the name has several.`+
@@ -118,7 +118,7 @@ var coreDescriptions = map[string]string{
 	"source_list_authors": `Authors of non-merge commits that change a path, most first: who owns it.`,
 	"source_get_blame":    `The last commit per line of a file. authors_only: who last changed most lines.`,
 	"source_get_file": `One file at a commit, with top authors. content=true adds its text; ` +
-		`start_line and end_line read part.`,
+		`start_line and end_line read part; match (a regex): only matching lines, as grep -n.`,
 	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
 		`Page with page_token.`,
 	"source_search":           `Finds files, symbols, commits, people and code lines holding all words of text.`,

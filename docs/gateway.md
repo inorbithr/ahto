@@ -252,7 +252,9 @@ lake table (what `source_get_schema` answers), and the template
 through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
 `source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
-says `binary` and `raw_url`. Tool answers are JSON text; in the full list (`?tools=full`) and in the brief list of `?tools=schema` every tool also has an `outputSchema`
+says `binary` and `raw_url`. `source_get_file` with `match` (a regular expression) answers
+only the lines that match, numbered as `grep -n` prints them, and like a read of a range it
+answers no owners or co-changes. Tool answers are JSON text; in the full list (`?tools=full`) and in the brief list of `?tools=schema` every tool also has an `outputSchema`
 and sends the answer as `structuredContent` beside the text; the brief default sends text only (its schemas would take it from 64.7 KB to 180 KB and double every answer), and `describe_tools` gives any tool's schema.
 Each answer fits `max_bytes` or says `_truncated`, and the input schema and description say the fields.
 `function_call` and `function_test` answer their rows as `source_run_query` does, `columns`

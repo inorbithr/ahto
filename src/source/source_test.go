@@ -430,6 +430,17 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if lines, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", StartLine: 1, EndLine: 1}); err != nil || lines.GetText() == "" {
 		t.Errorf("GetFile lines 1 to 1 without content: %v %v, want the text", lines, err)
 	}
+	// a match without content carries only the matching lines, numbered, without the owners
+	if m, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Match: "."}); err != nil ||
+		!strings.HasPrefix(m.GetText(), "1:") || len(m.GetOwners()) != 0 || m.GetTotalLines() != 1 {
+		t.Errorf("GetFile with a match: %v %v, want line 1 numbered and no authors", m, err)
+	}
+	if m, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Match: "no such words"}); err != nil || m.GetText() != "" {
+		t.Errorf("GetFile with a match nothing matches: %q %v", m.GetText(), err)
+	}
+	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Match: "("}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetFile with a broken match: %v, want InvalidArgument", err)
+	}
 	for _, r := range [][2]int32{{2, 0}, {-1, 0}, {3, 2}} {
 		if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Content: true, StartLine: r[0], EndLine: r[1]}); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("GetFile lines %v: %v, want InvalidArgument", r, err)

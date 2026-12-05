@@ -717,6 +717,11 @@ pub struct GetFileRequest {
     /// says where to go on.
     #[prost(int32, tag="6")]
     pub end_line: i32,
+    /// A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+    /// the lines that match it, between start_line and end_line, each as its line number, a
+    /// colon and the line, as grep -n prints them. It implies content.
+    #[prost(string, tag="7")]
+    pub r#match: ::prost::alloc::string::String,
 }
 /// GetFileResponse is the output of GetFile.
 #[derive(Clone, PartialEq, ::prost::Message)]

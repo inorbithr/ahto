@@ -3066,7 +3066,11 @@ type GetFileRequest struct {
 	// With content: the last line to return, included; 0 means the last line. At most 2000
 	// lines come back in one answer: past that the answer is truncated and next_start_line
 	// says where to go on.
-	EndLine       int32 `protobuf:"varint,6,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
+	EndLine int32 `protobuf:"varint,6,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
+	// A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+	// the lines that match it, between start_line and end_line, each as its line number, a
+	// colon and the line, as grep -n prints them. It implies content.
+	Match         string `protobuf:"bytes,7,opt,name=match,proto3" json:"match,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3141,6 +3145,13 @@ func (x *GetFileRequest) GetEndLine() int32 {
 		return x.EndLine
 	}
 	return 0
+}
+
+func (x *GetFileRequest) GetMatch() string {
+	if x != nil {
+		return x.Match
+	}
+	return ""
 }
 
 // GetFileResponse is the output of GetFile.
@@ -9349,7 +9360,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05login\x18\x02 \x01(\tR\x05login\x12\x10\n" +
 	"\x03url\x18\x03 \x01(\tR\x03url\x12\x10\n" +
 	"\x03bot\x18\x04 \x01(\bR\x03bot\x12\x1a\n" +
-	"\bunlinked\x18\x05 \x01(\bR\bunlinked\"\xa9\x01\n" +
+	"\bunlinked\x18\x05 \x01(\bR\bunlinked\"\xbf\x01\n" +
 	"\x0eGetFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x17\n" +
@@ -9357,7 +9368,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\acontent\x18\x04 \x01(\bR\acontent\x12\x1d\n" +
 	"\n" +
 	"start_line\x18\x05 \x01(\x05R\tstartLine\x12\x19\n" +
-	"\bend_line\x18\x06 \x01(\x05R\aendLine\"\xaa\x03\n" +
+	"\bend_line\x18\x06 \x01(\x05R\aendLine\x12\x14\n" +
+	"\x05match\x18\a \x01(\tR\x05match\"\xaa\x03\n" +
 	"\x0fGetFileResponse\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12/\n" +
 	"\x05entry\x18\x02 \x01(\v2\x19.ahto.source.v1.TreeEntryR\x05entry\x12-\n" +
