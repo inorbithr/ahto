@@ -26,7 +26,7 @@ on:
   push:
     tags: ["v*"]
   # A dry run (#641): by hand, on any branch. It builds the web app and calls windows.yml, so
-  # the `$/` reusable-workflow call is parsed and run, and nothing else: build, publish, bundle,
+  # the `./` reusable-workflow call is parsed and run, and nothing else: build, publish, bundle,
   # tap and apt carry `if: github.event_name == 'push'`, so they are skipped and their
   # `release` environment (and so every secret) is never reached. No input switches that off.
   workflow_dispatch:
@@ -250,7 +250,8 @@ jobs:
   publish:
     name: publish
     # The light job may fail without stopping the release: publish runs when the full builds
-    # succeeded, and takes the light archives only if there are any.
+    # succeeded. The light release is all or none: the light archives and SHA256SUMS-light are
+    # attached only when every light leg succeeded.
     needs: [build, build-windows, light]
     if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && needs.build-windows.result == 'success' }}
     runs-on: ubuntu-latest
@@ -267,13 +268,15 @@ jobs:
           pattern: ahto-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true # no light archive (the light job failed) is not a release failure
+      - if: ${{ needs.light.result == 'success' }} # a partial light set never ships
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: light-*
           path: dist
           merge-multiple: true
-      - run: |
+      - env:
+          LIGHT_RESULT: ${{ needs.light.result }}
+        run: |
           . scripts/assets.txt
           cp scripts/get.sh scripts/get.ps1 dist/
           cd dist
@@ -284,12 +287,11 @@ jobs:
           done
           sha256sum "${full[@]}" get.sh get.ps1 >SHA256SUMS
           cat SHA256SUMS
-          lights=("$asset_prefix"-light-*)
-          if [ -e "${lights[0]}" ]; then
-            sha256sum "${lights[@]}" >SHA256SUMS-light
+          if [ "$LIGHT_RESULT" = success ]; then
+            sha256sum "$asset_prefix"-light-* >SHA256SUMS-light
             cat SHA256SUMS-light
           else
-            echo "::warning::no light archives: the release has the full assets only"
+            echo "::warning::light job result is $LIGHT_RESULT: the release has the full assets only"
           fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -482,8 +484,9 @@ jobs:
   # secret and cancels nothing: a red job here means the light assets are missing or wrong.
   light-gate:
     name: light archive probe
-    needs: publish
-    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    needs: [publish, light]
+    # only when the light assets were attached (every light leg succeeded)
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish.result == 'success' && needs.light.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
