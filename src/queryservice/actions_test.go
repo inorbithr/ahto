@@ -69,8 +69,12 @@ func TestTypedWrongToken(t *testing.T) {
 	if err := doAction(ctx, cl, light.ActionPrefix+"ListRepositories"); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("wrong token on a typed call: %v", err)
 	}
-	if _, err := cl.ListActions(ctx, &flight.Empty{}); err == nil {
-		t.Error("ListActions passed with a wrong token")
+	st, err := cl.ListActions(ctx, &flight.Empty{})
+	if err == nil {
+		_, err = st.Recv()
+	}
+	if status.Code(err) != codes.Unauthenticated {
+		t.Errorf("wrong token on ListActions: %v", err)
 	}
 }
 
