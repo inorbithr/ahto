@@ -13,12 +13,14 @@ ever synced: it never blocks startup or health, logs one line when it starts, an
 start. Turn it off with `lake.security.first_sync: false` or `AHTO_LAKE_SECURITY_FIRST_SYNC=false`
 (an air-gapped host); then serve logs one line, naming `ahto security sync`, as it does for a stale
 sync. Public mode and `--stdio` never sync. In a container the first start does the sync; to run it
-by hand use `docker exec ahto ahto security sync`.
+by hand use `docker exec ahto ahto security sync`. The local `ahto security posture` says the same:
+with no feed in the lake a repository with no finding is `unknown` and the reason names `ahto security sync`.
 
 An old sync is treated the same way. When the latest check is older than `lake.security.feed_max_age`
 (default `168h`, 7 days; `0` turns the check off), a posture answer says `feeds: stale` with the time of
 that check, and a repository with no finding is unknown, not grade A. A repository with findings still
-grades, since those findings are real. `ahto security sync` clears it.
+grades, since those findings are real. `ahto security sync` clears it. `ahto security posture` applies
+the same rule as the gateway.
 
 ```sh
 ahto security sync                 # the default feeds

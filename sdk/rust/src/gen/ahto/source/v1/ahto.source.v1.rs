@@ -1871,6 +1871,11 @@ pub struct CodeHit {
     /// in order.
     #[prost(message, repeated, tag="5")]
     pub ranges: ::prost::alloc::vec::Vec<TextRange>,
+    /// Whether the first match sits in a comment: a line comment, or a line inside a block
+    /// comment that the line itself shows, such as one starting with * or /*. Decided from the
+    /// line and the file's language, not a parse.
+    #[prost(bool, tag="6")]
+    pub comment: bool,
 }
 /// TextRange is a span of a text: from start, end excluded.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

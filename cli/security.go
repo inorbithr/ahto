@@ -276,6 +276,12 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
 			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
 		d.Grade, d.Reason = a.Grade()
+		rows, err := s.engine.AdvisorySources(ctx)
+		if err != nil {
+			return err
+		}
+		fs, at := query.FeedStateOf(rows, s.lakes[0].Settings().Security.FeedMaxAge, time.Now())
+		d.Grade, d.Reason = query.FeedGrade(d.Grade, d.Reason, fs, at) // the gateway's rule
 		for _, sev := range query.Severities {
 			d.BySeverity[sev] = 0
 		}

@@ -79,7 +79,7 @@ func (s p2pNetworkStatus) MarshalJSON() ([]byte, error) {
 // has protocol.allow_remote and no sign-in (docs/p2p.md), as the container image does. It is
 // only a likely cause: the catalog answers Unimplemented for any missing method (an older
 // gateway, a protocol.rpcs.deny entry), so the original status is wrapped, not replaced.
-var errP2PNotServed = errors.New("the peer probably does not serve the P2P status calls; usually the gateway has protocol.allow_remote (the container image sets it) or public set and no sign-in, so P2PService is left out, loopback callers included. Turn on sign-in (docs/identity.md), or read membership with `ahto p2p network` (docs/p2p.md)")
+var errP2PNotServed = errors.New("the peer probably does not serve the P2P status calls; usually the gateway has protocol.allow_remote (the container image sets it) or public set and no sign-in, so P2PService is left out, loopback callers included. Turn on sign-in (docs/identity.md), set protocol.admin_listen to a loopback address, or read membership with `ahto p2p network` (docs/p2p.md)")
 
 // listP2PNetworks is ListNetworks with the hint added for Unimplemented. The original
 // status stays wrapped, so errors.Is and status.FromError still see it; the CLI prints
@@ -93,7 +93,7 @@ func listP2PNetworks(ctx context.Context, c p2pv1.P2PServiceClient) ([]*p2pv1.Ne
 }
 
 func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
-	return withGateway(ctx, cmd, p2pv1.NewP2PServiceClient, func(ctx context.Context, c p2pv1.P2PServiceClient) error {
+	return withP2PGateway(ctx, cmd, p2pv1.NewP2PServiceClient, func(ctx context.Context, c p2pv1.P2PServiceClient) error {
 		nets, err := listP2PNetworks(ctx, c)
 		if err != nil {
 			return err

@@ -35,7 +35,10 @@ args:
 # The ahto.yaml, rendered to a ConfigMap and mounted at /etc/ahto/ahto.yaml. Any key of
 # the ahto config is valid here. The image sets protocol.allow_remote=true by environment
 # (the gateway listens on the pod network). The gateway has no sign-in: keep the Service
-# ClusterIP and put an authenticating proxy in front of any ingress.
+# ClusterIP and put an authenticating proxy in front of any ingress. The image also runs an
+# admin listener on 127.0.0.1:8081 inside the pod (P2PService only) for
+# `kubectl exec ... ahto p2p status`; the chart never publishes it: no containerPort, no
+# Service port.
 config:
   log:
     format: json

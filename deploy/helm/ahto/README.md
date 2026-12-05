@@ -85,6 +85,10 @@ top-level key fails `helm lint`.
 | `extraVolumes`, `extraVolumeMounts` | empty | A CA bundle, a credential file. |
 | `serviceAccount.*`, `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity`, `priorityClassName`, `imagePullSecrets`, `nameOverride`, `fullnameOverride` | empty | The usual. |
 
+The first start of a new volume syncs the advisory feeds in the background; until one has synced a
+posture answer says unknown, not grade A. Run it once by hand with `kubectl exec <pod> -- ahto security sync`,
+or keep it off with `AHTO_LAKE_SECURITY_FIRST_SYNC=false` (an air-gapped cluster).
+
 Writable paths with a read-only root: `/data` (the volume) and `/tmp` (an emptyDir).
 
 ## Check it (no cluster needed)
@@ -134,6 +138,15 @@ Set `p2p.enabled=true` to open the P2P port on the pod and get the `<fullname>-p
 cluster use `p2p.service.type=LoadBalancer` (both protocols on one LoadBalancer needs
 Kubernetes 1.26 or newer and a provider that allows it) or `NodePort`, and give the address
 peers can reach in `config.p2p.announce` (see `ci/p2p-values.yaml` and docs/p2p.md).
+
+To read status in the pod: `kubectl exec deploy/ahto -- ahto p2p status`. The image runs an admin
+listener on `127.0.0.1:8081` inside the pod that serves `P2PService` only; the chart never
+publishes it (no containerPort, no Service port), so only `kubectl exec` reaches it. With
+sign-in on the command asks the main port as an admin instead.
+
+For sidecars in the pod, put a token in a Secret and pass it as `AHTO_PROTOCOL_WRITE_TOKEN` through
+`extraEnvFrom`: the admin listener then needs it in the `Ahto-Write` header for every write; reads
+need none. Off by default.
 
 To join a network from an invite, run `ahto p2p join` in the pod:
 

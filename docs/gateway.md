@@ -676,6 +676,8 @@ The settings layers are described in [configuration](configuration.md). The gate
 protocol:
   listen: 127.0.0.1:8080
   allow_remote: false           # true: accept a non-loopback address and remote callers
+  admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
+                                # "" or off: none. The container image sets 127.0.0.1:8081
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 

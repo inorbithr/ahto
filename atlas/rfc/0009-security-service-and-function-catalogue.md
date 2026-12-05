@@ -1002,3 +1002,27 @@ syncs once, already synced does not, switched off and public do not; local feed 
 network); `TestStartFeeds` (background start, end line, notice when nothing to do, no sync outside serve); docs: README, getting-started
 (quick start and container), security, configuration.
 Not done: the UI banner (777 stays open).
+
+2026-12-05 (#756, #777, non-UI): a check of main found the gateway side done (#778, #790 unknown and
+feed state, #855 startup line, #915 first sync) but the local `ahto security posture` still printed
+grade A on a lake with no feed, because it grades from `query.Analysis` and never reads the feed
+state. Decided: the same rule as GetPosture, kept small: when the grade is A and
+`AdvisorySources` is empty, the CLI says `unknown` and names `ahto security sync`. Not covered: the
+stale case in the CLI (needs `feed_max_age` from settings; follow-up). Built: `securityPosture` in
+cli/security.go; `TestSecurityPostureNeverSynced` (fails on main); a line in docs/security.md and in
+deploy/helm/ahto/README.md. Still open: the UI banner.
+
+2026-12-05 (#939, non-UI): asked for one feed-state rule for the CLI and the gateway, and the
+stale case on the CLI. Found: the rule "a would-be grade A with no synced feed, or one older than
+`feed_max_age`, is unknown" lived twice (`securityPosture` in cli/security.go, `GetPosture` in
+src/source/posture.go), and the age check (`feedState`) only in the gateway; no other copy of
+either (`DefaultFeedMaxAge` is read only by the settings defaults). Decided: both sit in
+src/query/feeds.go, which the CLI and the gateway already import: `FeedStateOf` (rows, max age, now
+to never, stale or synced plus the last check) and `FeedGrade` (grade, reason, state to the
+downgrade with its reason). The gateway maps `FeedState` to the proto enum and keeps its own
+wording unchanged; the CLI reads `lake.Settings.Security.FeedMaxAge` from its first lake. Built:
+src/query/feeds.go, its use in cli/security.go and `feedState`/`GetPosture`; `TestFeedGrade`
+(never, stale, fresh, off, non-A untouched), `TestSecurityPostureStaleFeed` (fails on main: grade A
+on a stale feed; env `AHTO_LAKE_SECURITY_FEED_MAX_AGE`); the gateway cases of `TestSecurityRoutes`
+still cover never synced and stale through the shared code. Needs the bench vs main and MCP smoke
+gate (source change).

@@ -1887,12 +1887,98 @@ query worker kept warm between statements (#873), call arguments decoded once a 
   refused in any arm.
 - Tool calls a run: 1.21 files and git, 1.15 files, git and ahto, 1.08 ahto alone. ahto
   alone called `source_get_file` 13 times, `source_search` 9, `hot_files` 6,
-  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6 and
-  `explain_symbol` 4. 31 of its 52 ahto calls named no repository; the scope filled them.
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6,
+  `explain_symbol` 4 and `source_find_files` 2. 31 of its 52 ahto calls named no repository; the scope filled them.
 
-This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+ahto.dev showed this run until the rerun on main `d68bd941` below.
 
 Not done:
 
 - One run of 3 seeds. The questions where ahto alone is behind are behind by 0.6 s or
   less, inside the run-to-run spread of the model service.
+
+### Code hits say when they are a comment (2026-12-05)
+
+Found: `lookup-tokio-07` asks how many calls to `consume_budget` tokio's `.rs` files
+make; the truth is 14. The ahto-only arm calls `source_search` with
+`{"text":"consume_budget","kinds":["code"],"limit":100}` and gets 25 code hits at tokio
+`d64421a1`. One is a doc comment, `tokio/src/task/coop/consume_budget.rs:19`
+(`///         tokio::task::consume_budget().await`), and the hit said nothing about it. The
+model counted it and answered 15 in about 1 of 3 runs.
+
+Changed: `CodeHit` has `bool comment = 6`. `inComment` in `src/source/search.go` sets it
+from the line and the file extension, not a parse: true when the first match starts after
+the extension's line-comment marker (`//` for Rust, Go, C-family, Java, JS/TS, Swift,
+Kotlin, PHP, Solidity; `#` for Python, Ruby, shell, YAML, TOML; `--` for SQL, Lua,
+Haskell), or when the trimmed line of a C-like language starts with `/*`, `* `, a lone
+`*` or `*/`. Rust `#[...]` is not a comment, and `*p = x` is a dereference, not a block
+comment line. A marker inside a string literal before the match is misjudged as a
+comment; that is accepted to keep it a one-line check. No comment detector or
+extension-to-marker table existed (`src/parse/languages.go` maps extensions to languages
+and needs cgo for most of them), so this table is the only one. SDKs, descriptor set and
+API catalog are regenerated.
+
+Tested: `TestCodeHitComment` in `src/source/search_test.go` covers a Rust `///` line
+against a real call, a trailing `//` comment, `#[cfg(...)]`, Go `//`, Python `#`, C `*`
+lines and a file with no marker. Before the change the package did not compile
+(`hit.Comment undefined`).
+
+Not done: the History bench run is in the next section.
+
+### Public rerun on main d68bd941 (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `5f9f406b` with #944 merged in; its tree
+is the tree of main `d68bd941`, the squash of #944, so this is a run of `d68bd941`. Since
+the `2a94668d` run, main adds the `comment` flag on code hits (#944, the section above).
+`ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`. The runs were
+recorded over 3 min 57 s, from 15:05:09 to 15:09:06 UTC; model spend 2.85 USD. The `2a94668d` run's numbers are in
+brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.58 (1.97) [6.63] | 6.04 [6.07] | 2.21 [2.21] | 0.0217 [0.0219] | 338 [340] | 4,075 [4,112] |
+| files, git and ahto | 48 | 48/48 [48] | 6.51 (1.90) [6.57] | 5.73 [6.25] | 2.12 [2.15] | 0.0232 [0.0241] | 331 [362] | 4,303 [4,458] |
+| ahto alone | 48 | 48/48 [47] | 6.77 (2.55) [6.27] | 5.85 [5.77] | 2.19 [2.08] | 0.0144 [0.0151] | 383 [370] | 2,259 [2,470] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 7.4, 2.0 | 8.5, 2.2 | 8.6, 2.0 |
+| definition | 4.9, 2.0 | 5.6, 2.0 | 6.3, 2.2 |
+| dir author | 6.4, 2.2 | 6.9, 2.2 | 5.2, 2.0 |
+| first added | 8.8, 2.5 | 6.1, 2.0 | 6.3, 2.0 |
+| methods | 7.6, 2.3 | 7.3, 2.2 | 10.1, 3.3 |
+| package size | 4.8, 2.0 | 5.0, 2.0 | 5.0, 2.0 |
+| recent hot | 7.4, 2.7 | 7.5, 2.5 | 6.9, 2.0 |
+| requires | 5.3, 2.0 | 5.3, 2.0 | 5.7, 2.0 |
+
+- Every arm answered all 48 right. `lookup-tokio-07`, the one miss of the `2a94668d` run,
+  answered 14 in all three seeds of ahto alone; the `///` example hit now says
+  `comment: true`.
+- ahto alone costs 0.0144 USD a run, 34% less than files and git (0.0217). Its uncached
+  input is 2,259 tokens a run against 4,075.
+- Time is a tie. ahto alone's median is 0.19 s shorter than files and git's (5.85 s
+  against 6.04 s) and its mean 0.19 s longer (6.77 s against 6.58 s). Per question
+  it is ahead on 7 of 16, by up to 3.6 s, and behind on 9, by up to 5.2 s.
+- The mean is pulled by `lookup-tokio-04`: ahto alone took 7.4, 18.4 and 14.9 s against
+  7.0, 9.3 and 8.8 s for files and git. On seeds 2 and 3 the model made 5 tool calls
+  (`function_call`, `source_search`, `source_get_file`, and on seed 3 `explain_symbol` and
+  `source_run_query`) where seed 1 answered after one `source_get_file`. That run of 18.4 s
+  is the slowest of the 144. Without that question ahto alone's mean is 6.32 s.
+- Tool calls a run: 1.21 files and git, 1.12 files, git and ahto, 1.19 ahto alone. ahto
+  alone called `source_get_file` 14 times, `source_search` 10, `explain_symbol` 6,
+  `hot_files` 6, `source_list_authors` 6, `source_list_history` 6,
+  `source_get_file_summary` 6, `function_call` 2 and `source_run_query` 1, 57 calls in
+  all. No call was refused in any arm.
+- Against the `2a94668d` run, ahto alone is no longer the fastest arm by mean: 6.77 s
+  against 6.58 s for files and git, where it was 6.27 s against 6.63 s. Its standard
+  deviation went from 1.19 s to 2.55 s, and per question it trails by up to 5.2 s where it
+  trailed by 0.6 s at most. Its cost a run went down, from 0.0151 to 0.0144 USD.
+
+This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+
+Not done:
+
+- One run of 3 seeds; the gap in the mean is inside the run-to-run spread of the model
+  service (the `2a94668d` run had ahto alone 0.36 s ahead).
+- Why the model takes five calls on `lookup-tokio-04` in two seeds of three, and which
+  answer would let it stop after one, is not studied yet.

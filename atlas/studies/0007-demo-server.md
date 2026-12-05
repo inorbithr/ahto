@@ -1502,6 +1502,42 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
   documentation address or placeholder path.
 
+## Bench file, site 991a117a and demo 63673f23 (2026-12-05)
+
+- **Bench file (11:03 UTC).** The ahto-seo session asked for its history bench run on ahto main
+  2a94668d to go live. Placed as `/srv/ahto-site/bench/latest.json` (10750 bytes) by hand on the
+  server; nothing else in `bench/` changed. Later site deploys left it in place.
+- **Site.** ahto-site main 991a117a (ahto-site #68, merged by the owner) deployed at
+  14:36:05 UTC from a fresh clone: `mise run build` and `mise run check` passed, assets sent
+  first, the rest with `--delete` excluding `/assets`, `/speed`, `/bench` and `/release`, then
+  the ownership fix-up with `speed/` and `release/` pruned. `/`, `/proof/`, `/benchmarks/`,
+  `/tour/` and demo.ahto.dev answered 200. `bench/latest.json` kept its 11:03 time and size;
+  `speed/` and `release/` kept `ahto:ahto`. `/bench/*` answers 404 from outside on purpose
+  (`respond /bench/* 404` in `deploy/ahto.dev.caddy`); the pages read the file server side.
+  "No results yet" does not show.
+- **Demo.** main 63673f23 (#929, `v0.1.8-115-g63673f23`) deployed once main CI was green,
+  around 14:50 UTC. From the Mac through Cloudflare: `/api/healthz` 200 in 0.21 s (three
+  calls), `/api/v1/base/info` 0.25 s on the first call and 0.22 s on the second,
+  `/api/openapi.json` 0.41 s. The gateway has no `/api/version` route: the version is in the
+  OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses
+  and placeholder paths, all dismissed.
+
+## Bench file and demo d68bd941 (2026-12-05)
+
+- **Bench file.** The ahto-seo session asked for its history bench run on ahto main d68bd941
+  (`ahto.bench.history/v1`, `measured_at` 2026-12-05T15:09:06Z, whole seconds) to go live.
+  Checked before placing: valid JSON, no local paths, addresses or email addresses. The old
+  `/srv/ahto-site/bench/latest.json` was backed up next to it, the new one installed as root,
+  mode 644. `/` and `/proof/` on ahto.dev answered 200 and show the 12-05 run; "No results yet"
+  does not show.
+- **Demo.** main d68bd941 (#944 on top of #936, `v0.1.8-119-gd68bd941`) deployed once main CI
+  on d68bd941 was green, done at 15:27 UTC. From the Mac through Cloudflare: `/api/healthz` 200
+  in 0.24, 0.20 and 0.20 s; demo.ahto.dev and ahto.dev answered 200. The version is read from
+  the OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
