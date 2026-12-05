@@ -562,32 +562,6 @@ the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of th
 entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
 with identical lists.
 
-## Sources
-
-- duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
-- duckdb.org/2026/05/12/quack-remote-protocol, duckdb.org/docs/2.0/quack/overview, duckdb.org/quack/faq,
-  duckdb.org/docs/2.0/connect/concurrency, github.com/duckdb/duckdb-quack (read 2026-12-04).
-- github.com/gizmodata/gizmosql README and v1.42.5 (2026-12-01).
-- github.com/apache/arrow-go v18.9.0 (2026-11-16), `arrow/flight/flightsql`.
-- github.com/Query-farm/httpserver v0.1.9 (2025-08-12); Query-farm/airport; PostHog/duckgres README
-  (discontinued 2026-10-08); Snowflake-Labs/pg_lake v3.7.4; duckdb/pg_duckdb v1.2.2.
-- In this repository: `src/query/query.go`, `src/source/isolate.go`, `src/adapters/duckdb/`,
-  `src/adapters/arrow/arrow.go`, `scripts/build.sh`, #578, #289.
-
-## Audit of #702 and #831 on main (2026-12-05)
-
-Found (main 7bb7b9d1): both issues are met in code. The facts are in
-`atlas/prd/0011-devops-helpers-docker-background-and-ahto-light.md` (item 7 row, the #831 log
-entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
-
-Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
-as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
-closed.
-
-### Release upload and image (2026-12-05, #861)
-
-The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.
-
 ## Typed actions on the query service (2026-12-05, #830)
 
 Asked: let the light gateway offer `source_*` tools that run engine code (blame, holders,
@@ -618,3 +592,35 @@ Not done, left as follow-ups: holders, heads and the store tools (the rpc names 
 in `light.Typed`); one lake engine per service (the service now holds its SQL engine and the
 `source.Server` engine, twice the memory and manifest polling); `light.Rpcs`, `light.Typed`
 and the proto rpc list repeat each other.
+
+## Sources
+
+- duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
+- duckdb.org/2026/05/12/quack-remote-protocol, duckdb.org/docs/2.0/quack/overview, duckdb.org/quack/faq,
+  duckdb.org/docs/2.0/connect/concurrency, github.com/duckdb/duckdb-quack (read 2026-12-04).
+- github.com/gizmodata/gizmosql README and v1.42.5 (2026-12-01).
+- github.com/apache/arrow-go v18.9.0 (2026-11-16), `arrow/flight/flightsql`.
+- github.com/Query-farm/httpserver v0.1.9 (2025-08-12); Query-farm/airport; PostHog/duckgres README
+  (discontinued 2026-10-08); Snowflake-Labs/pg_lake v3.7.4; duckdb/pg_duckdb v1.2.2.
+- In this repository: `src/query/query.go`, `src/source/isolate.go`, `src/adapters/duckdb/`,
+  `src/adapters/arrow/arrow.go`, `scripts/build.sh`, #578, #289.
+
+## Audit of #702 and #831 on main (2026-12-05)
+
+Found (main 7bb7b9d1): both issues are met in code. The facts are in
+`atlas/prd/0011-devops-helpers-docker-background-and-ahto-light.md` (item 7 row, the #831 log
+entry, the #702 entry); the query-service Dockerfile came with #770 (0d2ca41d).
+
+Decided: no new code. #702 closed as done (rest: #830 typed actions, #861 publishing). #831 closed
+as not planned, its rest is #861. #772 (publish the query-service image) is folded into #861 and
+closed.
+
+### Release upload and image (2026-12-05, #861)
+
+The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.
+
+### Release names in one place, package visibility (2026-12-05, #883 and #884)
+
+The names of the light archives, the full sums file and the light sums file are now lines of `scripts/assets.txt`, copied into `scripts/get.sh` and checked by `src/upgrade/assets_test.go`. `scripts/build.sh`, `scripts/verify-release.sh`, the `light` and `light-gate` jobs and the new `scripts/release-sums.sh` (run by `publish`) read them. The replay in `scripts/release-sums-test.sh` shows the same `SHA256SUMS` and `SHA256SUMS-light` as the old inline step.
+
+For ghcr.io (GitHub docs on container registry visibility, read 2026-12-05): a package made by a push is private, the workflow token cannot change visibility, and the link to the repository comes from the `org.opencontainers.image.source` label. The label is set in `deploy/docker/Dockerfile`, so only visibility needs a person, once per package. The `image-probe` job pulls both images anonymously by digest and checks the label after every release. See atlas/prd/0011, log 2026-12-05.

@@ -31,13 +31,17 @@ func (r *Repo) ShareMachine(jobs int) {
 // onCI is whether this run is in CI. GitHub Actions and most CI systems set CI.
 func onCI() bool { return os.Getenv("CI") != "" }
 
+// maxLocalJobs is mise's own default of `jobs`. Off CI the cap must not allow more tasks at
+// once than mise would without it: on 48 CPUs a quarter is 12, which the cap raised (#886).
+const maxLocalJobs = 8
+
 // defaultJobs is how many checks run at once when -j is not given: every CPU in CI, a
-// quarter of them (at least one) on a developer machine.
+// quarter of them (at least one, at most maxLocalJobs) on a developer machine.
 func defaultJobs(ci bool, cpus int) int {
 	if ci {
 		return cpus
 	}
-	return max(1, cpus/4)
+	return min(maxLocalJobs, max(1, cpus/4))
 }
 
 // procsFor is the GOMAXPROCS of each check on a developer machine: the CPUs split over the

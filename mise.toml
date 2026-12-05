@@ -344,8 +344,8 @@ run = "scripts/apt-probe-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, gate.sh and winget.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh and release-sums.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is
@@ -435,7 +435,7 @@ run = "buf generate"
 
 # ---- gates ----
 
-# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, the
+# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, at most 8 like mise, the
 # same cap as `ahto check run`) instead of mise's 8: mise has no per-task or conditional jobs
 # setting, so a wrapper passes -j. In CI nothing changes: mise's own jobs setting applies.
 # MISE_JOBS or `mise run check:all -j N` still picks a number.
