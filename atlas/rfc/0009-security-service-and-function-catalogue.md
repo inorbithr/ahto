@@ -1002,3 +1002,12 @@ syncs once, already synced does not, switched off and public do not; local feed 
 network); `TestStartFeeds` (background start, end line, notice when nothing to do, no sync outside serve); docs: README, getting-started
 (quick start and container), security, configuration.
 Not done: the UI banner (777 stays open).
+
+2026-12-05 (#756, #777, non-UI): a check of main found the gateway side done (#778, #790 unknown and
+feed state, #855 startup line, #915 first sync) but the local `ahto security posture` still printed
+grade A on a lake with no feed, because it grades from `query.Analysis` and never reads the feed
+state. Decided: the same rule as GetPosture, kept small: when the grade is A and
+`AdvisorySources` is empty, the CLI says `unknown` and names `ahto security sync`. Not covered: the
+stale case in the CLI (needs `feed_max_age` from settings; follow-up). Built: `securityPosture` in
+cli/security.go; `TestSecurityPostureNeverSynced` (fails on main); a line in docs/security.md and in
+deploy/helm/ahto/README.md. Still open: the UI banner.
