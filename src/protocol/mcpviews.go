@@ -232,7 +232,9 @@ func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
 				if key, _ := g.repoArg(call.Params.Name); key != "" {
-					call.Params.Arguments = withDefaultArg(call.Params.Arguments, key, repo)
+					var a *argSet
+					a, ctx = argsFor(ctx, call.Params.Arguments)
+					call.Params.Arguments = withDefaultArg(a, key, repo)
 				}
 			}
 			return next(ctx, method, req)
@@ -270,8 +272,10 @@ func (g *Gateway) repoArg(tool string) (key, alias string) {
 func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
-			if key, alias := g.repoArg(call.Params.Name); alias != "" {
-				args, err := renameArg(call.Params.Arguments, alias, key)
+			if key, alias := g.repoArg(call.Params.Name); alias != "" && mayHaveArg(call.Params.Arguments, alias) {
+				var a *argSet
+				a, ctx = argsFor(ctx, call.Params.Arguments)
+				args, err := renameArg(a, alias, key)
 				if err != nil {
 					return toolError(invalid(err)), nil
 				}
@@ -282,49 +286,45 @@ func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
-// renameArg is args with the argument from written as to. Both with different values is
-// an error. Arguments that are not a JSON object are kept, for the tool to refuse.
-func renameArg(args json.RawMessage, from, to string) (json.RawMessage, error) {
-	// Most calls do not write the alias: skip the decode unless the key can be there, spelled
-	// plainly or with a JSON escape (a backslash).
-	if !bytes.Contains(args, []byte(`"`+from+`"`)) && !bytes.Contains(args, []byte(`\`)) {
-		return args, nil
-	}
-	var m map[string]json.RawMessage
-	isObject := len(args) > 0 && json.Unmarshal(args, &m) == nil
+// mayHaveArg is false when args cannot hold the argument name: it is not there spelled
+// plainly, and there is no backslash (a JSON-escaped spelling of the key). One byte scan, so
+// most calls, which do not write the alias, decode nothing.
+func mayHaveArg(args json.RawMessage, name string) bool {
+	return bytes.Contains(args, []byte(`"`+name+`"`)) || bytes.Contains(args, []byte(`\`))
+}
+
+// renameArg is the arguments with the argument from written as to. Both with different
+// values is an error. Arguments that are not a JSON object are kept, for the tool to refuse.
+func renameArg(a *argSet, from, to string) (json.RawMessage, error) {
+	m, isObject := a.object()
 	v, ok := m[from]
 	if !isObject || !ok {
-		return args, nil
+		return a.raw, nil
 	}
 	if w, both := m[to]; both {
-		var a, b any
-		if json.Unmarshal(v, &a) != nil || json.Unmarshal(w, &b) != nil || !reflect.DeepEqual(a, b) {
+		var x, y any
+		if json.Unmarshal(v, &x) != nil || json.Unmarshal(w, &y) != nil || !reflect.DeepEqual(x, y) {
 			return nil, fmt.Errorf("%s and %s name the same repository and differ: give one, or the same value", to, from)
 		}
 	}
 	delete(m, from)
-	m[to] = v
-	return json.Marshal(m)
+	a.set(to, v)
+	return a.bytes()
 }
 
-// withDefaultArg is args with key set to value when args has no key, or an empty one.
-// Arguments that are not a JSON object are kept as they are, for the tool to refuse.
-func withDefaultArg(args json.RawMessage, key, value string) json.RawMessage {
-	m := map[string]json.RawMessage{}
-	if len(args) > 0 && json.Unmarshal(args, &m) != nil {
-		return args
-	}
-	if m == nil { // the arguments were null
-		m = map[string]json.RawMessage{}
+// withDefaultArg is the arguments with key set to value when they have no key, or an empty
+// one. Arguments that are not a JSON object are kept as they are, for the tool to refuse.
+func withDefaultArg(a *argSet, key, value string) json.RawMessage {
+	m, isObject := a.object()
+	if !isObject {
+		return a.raw
 	}
 	var have string
 	if raw, ok := m[key]; ok && (json.Unmarshal(raw, &have) != nil || strings.TrimSpace(have) != "") {
-		return args
+		return a.raw
 	}
-	m[key], _ = json.Marshal(value)
-	out, err := json.Marshal(m)
-	if err != nil {
-		return args
-	}
+	v, _ := json.Marshal(value)
+	a.set(key, v)
+	out, _ := a.bytes() // on a failed encode a.raw is still the arguments as they came
 	return out
 }

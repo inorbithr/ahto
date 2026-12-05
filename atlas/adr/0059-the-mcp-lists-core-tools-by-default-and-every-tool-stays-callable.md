@@ -143,3 +143,54 @@ view), the argument decode in `mcpbuiltin.go` and the size fit in `mcpsize.go`; 
 different fields for a different job, and folding them into one decode is a larger change.
 Tests: `TestAliasRepo` (arguments pass byte for byte with no alias; an escaped alias is still
 read). Numbers are in the PR.
+
+## Amendment, 2026-12-05: one decode of the arguments per call (issue #866)
+
+Asked: a `tools/call` decoded its JSON arguments in several steps (#860 left them in place):
+`withDefaultArg` (`scopeRepo`, scoped views only), the decode in `mcpbuiltin.go` (direct
+built-ins), `sizeOptions` (`mcpsize.go`), and `renameArg` when the alias is written.
+
+Found (reading the code at a65dbf54, 2026-12-05): a plain call to a source_* tool decoded once
+(`sizeOptions`). A call on a scoped view decoded twice and encoded the arguments once
+before the size step. A direct built-in decoded in `callArgs`, encoded the function_call
+arguments, then `sizeOptions` decoded that output again. A call that wrote the alias on a
+scoped view could decode three times. The two other `json.Unmarshal` sites on arguments are
+not call paths: `describe_tools` (`mcpbrief.go`, decodes a names list into a struct) and the
+agent's tool box (`src/agent/mcp.go`, decodes for the client side); they were left alone.
+
+Decided: `argSet` (`src/protocol/mcpargs.go`) holds the arguments of one call and decodes them
+at most once. `aliasRepo` (only when the alias key can be present, as in #860), `scopeRepo`,
+the direct built-in's `forward` and the size options of `call` all read and edit that one
+map. It travels on the request context and is used only when it holds the very bytes of
+`Params.Arguments` (same slice), so a step that replaced the arguments gets a fresh set rather
+than a stale one. The bytes are encoded again only when a step changed an argument, once, when
+the next step or the handler needs them. `callArgs` returns the set it built, so the call after
+a direct built-in reads `max_bytes` and `skip` from it with no decode.
+
+Built: the tests `TestArgSetSharedAcrossSteps`, `TestArgSetKinds`,
+`TestDirectCallArgsFeedSizeOptions`; the existing `TestAliasRepo`, `TestScopeRepo`,
+`TestMCPDirectBuiltins` and `TestSizeOptions` pass unchanged in what they assert.
+
+Bench (BenchmarkMCPCall warm, all six cases, main at origin/main vs branch head 918bd341,
+10 alternating rounds of one 2 s run each, `-test.benchmem`, both pinned to the same 8 cores
+with taskset, benchstat; 1-minute load 6.5 at the start and 19.4 at the end, from other users
+of the shared 48-core host). An earlier 6-pair run at load 16 to 32 looked 3 to 9% slower for
+the branch in every case; this run does not reproduce it, so that was load, not the change.
+
+| case | main sec/op | branch sec/op | delta (p) | allocs/op main to branch |
+|---|---|---|---|---|
+| explain_symbol | 1.659 ms | 1.685 ms | no change (p=0.80) | 6019 to 6020 |
+| impact | 1.746 ms | 1.741 ms | no change (p=0.68) | 6681 to 6682 |
+| get_file | 885.6 us | 884.0 us | no change (p=0.91) | 2341 to 2342 |
+| scoped_get_file | 884.4 us | 886.8 us | no change (p=0.91) | 2359 to 2352 (-0.30%) |
+| scoped_alias_get_file | 912.5 us | 899.9 us | no change (p=0.22) | 2371 to 2356 (-0.63%) |
+| direct_explain_symbol | 1.658 ms | 1.666 ms | no change (p=0.63) | 6006 to 6003 (-0.05%) |
+
+Geomean of time +0.08%; p50 +0.16%; B/op -0.08%. No measurable change in time; the alloc
+counts fall on the scoped and direct paths, which is the evidence for the saved decode. The
+three scoped and direct cases were added for #894.
+
+One behaviour change: arguments that are only whitespace (spaces, tabs, newlines) are now
+empty, like a missing or null value, because `object()` trims with `bytes.TrimSpace`. The
+scope default (`withDefaultArg`) fills them in; before, it left them alone, as they did not
+decode. `TestArgSetKinds` pins this.

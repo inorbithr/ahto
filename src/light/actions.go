@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"google.golang.org/grpc/codes"
@@ -65,7 +66,7 @@ func (c *Client) Call(ctx context.Context, rpc string, req, resp proto.Message) 
 // rpcNames are the rpcs a gateway over sel allows: the SQL ones, and the typed ones when
 // sel can call the service.
 func rpcNames(sel Selector) []string {
-	out := slicesClone(Rpcs)
+	out := slices.Clone(Rpcs)
 	if _, ok := sel.(Caller); ok {
 		for _, n := range Typed {
 			out = append(out, Name+"."+n)
@@ -74,14 +75,12 @@ func rpcNames(sel Selector) []string {
 	return out
 }
 
-func slicesClone(s []string) []string { return append([]string(nil), s...) }
-
 func errUnimplemented(rpc string) error {
 	return status.Error(codes.Unimplemented, "source."+rpc+" needs the query service's typed calls")
 }
 
-// call runs rpc through the service's Caller, Unavailable-free: a Selector that is not a
-// Caller answers Unimplemented.
+// call runs rpc through the service's Caller. A Selector that is not a Caller (the
+// in-process one) answers Unimplemented.
 func call[Resp any, PResp interface {
 	*Resp
 	proto.Message

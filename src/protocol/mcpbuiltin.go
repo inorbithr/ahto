@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -120,26 +119,31 @@ func (d directBuiltin) schema() map[string]any {
 // repository and commit_oid, and the rest as its string args.
 func (d directBuiltin) forward(call mcp.ToolHandler) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args, err := d.callArgs(req.Params.Arguments)
+		var in *argSet
+		in, ctx = argsFor(ctx, req.Params.Arguments)
+		out, err := d.callArgs(in)
 		if err != nil {
 			return toolError(invalid(err)), nil
 		}
+		// The call decodes max_bytes and skip from these arguments: hand it the map built here.
+		ctx = context.WithValue(ctx, argSetKey{}, out)
 		r := *req
 		p := *req.Params
-		p.Arguments = args
+		p.Arguments = out.raw
 		r.Params = &p
 		return call(ctx, &r)
 	}
 }
 
-func (d directBuiltin) callArgs(raw json.RawMessage) (json.RawMessage, error) {
-	var in map[string]json.RawMessage
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, fmt.Errorf("the arguments must be a JSON object: %w", err)
-		}
+// callArgs is the arguments of function_call for the built-in, built from the decoded
+// arguments of the tool.
+func (d directBuiltin) callArgs(a *argSet) (*argSet, error) {
+	in, ok := a.object()
+	if !ok {
+		return nil, fmt.Errorf("the arguments must be a JSON object: %w", a.err)
 	}
-	out := map[string]any{"name": d.name}
+	name, _ := json.Marshal(d.name)
+	out := map[string]json.RawMessage{"name": name}
 	fnArgs := map[string]string{}
 	keys := make([]string, 0, len(in))
 	for k := range in {
@@ -159,7 +163,7 @@ func (d directBuiltin) callArgs(raw json.RawMessage) (json.RawMessage, error) {
 			if k == "commit" {
 				k = "commit_oid"
 			}
-			out[k] = s
+			out[k], _ = json.Marshal(s)
 		case slices.Contains(d.args, k):
 			s, err := argText(v)
 			if err != nil {
@@ -177,8 +181,12 @@ func (d directBuiltin) callArgs(raw json.RawMessage) (json.RawMessage, error) {
 			return nil, fmt.Errorf("%s needs %s", d.name, r)
 		}
 	}
-	out["args"] = fnArgs
-	return json.Marshal(out)
+	out["args"], _ = json.Marshal(fnArgs)
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	return &argSet{raw: raw, m: out, decoded: true}, nil
 }
 
 // argText reads an argument as the text function_call takes: a string, a number, or a list of

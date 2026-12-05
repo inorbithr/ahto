@@ -562,12 +562,64 @@ the full and the light RunQuery (`TestWorkbenchMatchGit`). `go list -deps` of th
 entrypoint is 500 packages before and after, and of `./src/source` 712 before and after,
 with identical lists.
 
+## Warm worker follow-ups: fresh lake and one retry (2026-12-05, #880, #881)
+
+Asked: two follow-ups the gate of #873 found. (#880) right after a crawl one `source_run_query`
+statement could still read the previous snapshot, until the gateway refreshed its lake position
+(about 0.4 s, 1 of 8 smoke runs); the one-shot worker always opened the newest lake. (#881) a
+reused warm worker that died before its first frame (a life cap, a crash) gave the caller a "no
+answer" error with the context still live.
+
+Found: the worker key was `Engine.Snapshot()`, the position of the gateway's engine, which
+the poll (`source.PollInterval`, 1 s) refreshes. A warm worker keyed on it reopens the lake only
+after that refresh. Reading the lake's own position needs no manifest parse: the position is
+`<lake id>:<manifest sequence>` per lake, and the id is in the `LAKE` marker and the sequence
+in the name `manifest/current` holds.
+
+Decided and built:
+
+- #880, code fix, not docs. `lake.CurrentPosition(settings)` reads those two small files for
+  each lake (the same dirs and order as `OpenAll`, now one `lakeDirs` helper) and gives the
+  string `lake.Position` would give; when it cannot tell it says so and the engine's position
+  is used. `Workers.snapshot` is the key of both the rows path (`streamIsolated`) and the
+  Arrow path (`arrowIsolated`, which `Schema` and `SelectArrow` use). The statement can now read
+  a newer manifest than the gateway's own tools; that is the freshness the one-shot worker had.
+- #881. `workerProc` records that its worker was reused (warm) and whether any frame came.
+  When a reused worker ends with no frame and the context is live, the statement is started
+  again once with `workerRequest.fresh`, which skips the pool and uses a new process. Never
+  retried: a worker that sent a frame (so a result is never run twice or mixed), a worker that
+  was new, a worker that sent its own cap or error status (that is a frame), a cancelled
+  context. A cap the new process hits is the answer. A kernel kill of a warm worker by its
+  lifetime CPU limit sends no frame; it is told apart by its exit and not retried (#888).
+  The Arrow path retries the same way before it returns the reader.
+
+Tests (`isolate_warm_test.go`, `src/lake/locations_test.go`): a query after a crawl and with no
+`refresh` sees the new commit; a warm worker that is stopped, handed a statement and killed
+answers it from the retry; a warm worker killed after its first frame returns the error and the
+statement ran once; `CurrentPosition` equals `Position(OpenAll)` before a first publish, after
+each publish and over two lakes.
+
+### Bench (2026-12-05, shared build host under load average 77 to 96)
+
+`TestQueryWorkerTimings`, `AHTO_TIMINGS=15`, 3 rounds each, main versus this branch. Medians of 15 warm calls:
+
+| statement | main (ms) | branch (ms) |
+|---|---|---|
+| one row | 7, 5, 4 | 5, 5, 4 |
+| 100000 rows | 37, 27, 25 | 27, 28, 27 |
+
+No measurable per-statement cost: the two small file reads are inside the noise of a loaded host. On main the new snapshot test and the warm-death test fail; the after-first-frame test passes on both, as it should.
+
+### Life-cap kills are not retried (#888)
+
+A kernel life-cap kill sends no frame, so it looked like an early death. `workerProc.retryable` now also checks `exitMessage`: when the death reads as the CPU cap, the statement is not retried. A runaway statement runs once. Test: `TestWorkerRetryableSkipsLifeCapKill`.
+
 ## Typed actions on the query service (2026-12-05, #830)
 
 Asked: let the light gateway offer `source_*` tools that run engine code (blame, holders,
 heads, the stores). The light build sent only read-only SELECT over the service.
 
-Measured (nevio-server, loopback, load average about 85, `AHTO_SPIKE=1 go test -run
+Measured (a shared build host, loopback, load average about 85, `AHTO_SPIKE=1 go test -run
 TestLightRoundTrips ./cli/`): one `SelectEach` of `SELECT 1` 6.4 ms, of `count(*)` over
 commits 28 ms (each statement is planned and run in a worker, see #771 and #840); a typed call
 `ListRepositories` 0.24 ms, `GetSchema` 0.27 ms. The earlier spike numbers on the same host
@@ -582,7 +634,7 @@ started with `StartReader` (engine, warm heads, manifest poll, no syncer, so it 
 crawls) and dispatches through `SourceService_ServiceDesc`, so there is no second copy of
 blame or the schema. The allow list is `light.Typed`; an rpc outside it answers
 Unimplemented, so writes stay out. Auth is the service's existing token check. A new tool
-is one name in `light.Typed` and one forwarding method in `src/light/service.go`.
+is one name in `light.Typed` and one forwarding method in `src/light/actions.go`.
 
 Built: `src/light/actions.go` (`Client.Call`, the forwarding methods, the policy),
 `src/queryservice/actions.go` (the `DoAction` wrapper), `source.Server.StartReader`.
@@ -592,6 +644,7 @@ Not done, left as follow-ups: holders, heads and the store tools (the rpc names 
 in `light.Typed`); one lake engine per service (the service now holds its SQL engine and the
 `source.Server` engine, twice the memory and manifest polling); `light.Rpcs`, `light.Typed`
 and the proto rpc list repeat each other.
+
 
 ## Sources
 

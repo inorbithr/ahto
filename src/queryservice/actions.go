@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/flight"
-	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -70,19 +69,24 @@ func (s *Service) typed(ctx context.Context, rpc string, body []byte) ([]byte, e
 	if found == nil {
 		return nil, status.Errorf(codes.Unimplemented, "%q is not a typed call of this service", rpc)
 	}
+	return s.run(ctx, func(ctx context.Context, dec func(any) error) (any, error) {
+		return found.Handler(s.src, ctx, dec, nil)
+	}, body)
+}
+
+// run decodes body, runs h under the time of a statement and encodes the answer. Every
+// error goes through fail, the one rule that keeps an engine error (a lake path) from
+// reaching a client.
+func (s *Service) run(ctx context.Context, h func(context.Context, func(any) error) (any, error), body []byte) ([]byte, error) {
 	_, timeout, err := query.SelectArgs(s.opts.Rows, s.opts.Timeout)
 	if err != nil {
 		return nil, s.fail(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := found.Handler(s.src, ctx, func(m any) error { return proto.Unmarshal(body, m.(proto.Message)) }, nil)
+	out, err := h(ctx, func(m any) error { return proto.Unmarshal(body, m.(proto.Message)) })
 	if err != nil {
-		if _, ok := status.FromError(err); !ok {
-			log.Warn().Err(err).Str("rpc", rpc).Msg("query-service: a typed call failed")
-			return nil, status.Error(codes.Internal, "the call failed")
-		}
-		return nil, err
+		return nil, s.fail(err)
 	}
 	return proto.Marshal(out.(proto.Message))
 }
