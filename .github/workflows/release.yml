@@ -26,7 +26,7 @@ on:
   push:
     tags: ["v*"]
   # A dry run (#641): by hand, on any branch. It builds the web app and calls windows.yml, so
-  # the `./` reusable-workflow call is parsed and run, and nothing else: build, publish, bundle,
+  # the `$/` reusable-workflow call is parsed and run, and nothing else: build, publish, bundle,
   # tap and apt carry `if: github.event_name == 'push'`, so they are skipped and their
   # `release` environment (and so every secret) is never reached. No input switches that off.
   workflow_dispatch:
@@ -243,7 +243,7 @@ jobs:
     needs: web-app
     permissions:
       contents: read
-    uses: ./.github/workflows/windows.yml
+    uses: $/.github/workflows/windows.yml
     with:
       web-app: true
 
