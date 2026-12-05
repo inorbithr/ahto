@@ -729,3 +729,13 @@ Decided and built:
 - Slots for typed actions. `Service.admit` takes a query slot and counts the call toward the peer cap, with the same refusal codes and texts as a statement (shared `takeSlot` and `errPeerFull`). `TestTypedTakesSlotAndPeerShare` fills the slots and compares the typed refusal with the statement refusal.
 
 Proof and speed numbers are in the PR.
+
+### The read rpcs as typed calls (2026-12-05, #830)
+
+Asked: finish #830. The five typed calls of #891 left the rest of the engine-code rpcs (the issue calls them holders, heads and the stores) off the light gateway.
+
+Found (proto and code read 2026-12-05): no rpc of SourceService is named holders, heads or store. What those tools run is the read rpcs of the source service: the tree, file, syntax, history, commit, review, find, activity, file stats, file summary, authors, upkeep and search rpcs, which resolve the holders of a path and the warm heads in the engine. All thirteen are unary, read-only and need no syncer (`ListRepositories` already reads the sync jobs without one running). After #902 the allow list is the one place a rpc is added.
+
+Decided and built: the thirteen names join `typedAllowed` (src/light/rpcs.go) and `light.Service` gets one forwarding method each (src/light/actions.go). Nothing else changes: the service dispatches through the proto descriptor, takes a slot per call (#903), masks errors through `Service.fail`, and answers Unimplemented for the writes (AddRepository, SyncRepository and the other sync rpcs), `ListFolders` (it reads the server's file system), and every stream. `TestLightTypedReadRpcs` calls each rpc through the light service on a real lake and checks an unknown repository is refused with a status and no lake path in the message.
+
+Bench and merge (2026-12-05, #907): ten kept interleaved rounds of `BenchmarkQueryService`, main against the head merged with main, pinned to 4 cores under a bench lock on a shared build host (rounds at load 8 or more dropped). Geomean +0.79% sec/op; worst row Arrow large flight +2.63% (p=0.023), under the 3% line, on a path this PR does not touch. Pass. After #906 was squash-merged, main was merged into this branch (no rebase); the only conflicts were the study doc and the `typedAllowed` list in `src/light/rpcs.go`, resolved by keeping this PR's 18-name list and main's #905 section. No 907 code changed by the merge.
