@@ -1841,3 +1841,58 @@ Not done:
 - The first `explain_symbol` of a name scans the whole calls table (study 0042). An
   in-memory index of the heads' calls (callee, blob) is the next change.
 - One run of 3 seeds, on a slow day for the model service.
+
+### Public rerun on main 2a94668d (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `2a94668d`. Since the repository scope
+run above, main adds the single scan of a name's symbols in `explain_symbol` (#814, #821),
+a warm-up that carries on past a repository whose head does not resolve (#817, #827), a
+query worker kept warm between statements (#873), call arguments decoded once a call
+(#895) and a fixed order for tied rows (#835, #836). `ahto bench history run -only lookup
+-seeds 3 -parallel 4 -max-usd 3.5`. The runs were recorded over 3 min 53 s; model spend
+2.93 USD. The repository scope run's numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.63 (1.71) [10.54] | 6.07 [9.46] | 2.21 [2.27] | 0.0219 [0.0221] | 340 [353] | 4,112 [4,109] |
+| files, git and ahto | 48 | 48/48 [47] | 6.57 (1.48) [9.54] | 6.25 [8.96] | 2.15 [2.06] | 0.0241 [0.0227] | 362 [314] | 4,458 [4,264] |
+| ahto alone | 48 | 47/48 [48] | 6.27 (1.19) [9.76] | 5.77 [8.33] | 2.08 [2.08] | 0.0151 [0.0143] | 370 [365] | 2,470 [2,276] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.2, 2.0 | 7.9, 2.0 | 8.5, 2.2 |
+| definition | 6.1, 2.2 | 5.7, 2.0 | 5.8, 2.0 |
+| dir author | 5.7, 2.0 | 7.1, 2.3 | 6.2, 2.2 |
+| first added | 6.2, 2.0 | 5.8, 2.0 | 8.4, 2.5 |
+| methods | 7.5, 2.5 | 6.9, 2.0 | 7.3, 2.3 |
+| package size | 5.4, 2.0 | 5.3, 2.0 | 5.0, 2.0 |
+| recent hot | 5.3, 2.0 | 8.3, 2.8 | 6.4, 2.5 |
+| requires | 5.8, 2.0 | 5.7, 2.0 | 5.3, 2.0 |
+
+- The model service was back to its usual speed: files and git took 6.63 s, against
+  10.54 s on the slow day of the scope run and 6.59 s at `f31e78d7`.
+- ahto alone is the fastest arm: 0.36 s ahead of files and git in the mean and 0.30 s in
+  the median, with the smallest spread (sd 1.19 s against 1.71 s). Per question it is
+  ahead on 6 of 16, by up to 2.6 s, and behind on the other 10 by at most 0.6 s.
+- ahto alone costs 0.0151 USD a run, 31% less than files and git (0.0219). Its uncached
+  input is 2,470 tokens a run against 4,112.
+- The `explain_symbol` outliers of the scope run are gone. That run had `lookup-go-01` at
+  24.3 s and `lookup-tokio-01` at 19.8 s; here ahto alone answered them in 5.1 to 7.2 s and
+  4.8 to 6.9 s with one `explain_symbol` call each, and the slowest ahto alone run of the
+  48 took 9.4 s.
+- The miss: ahto alone on `lookup-tokio-07` (call sites of `consume_budget`), seed 3,
+  answered 15 where the expected answer is 14. All three seeds got the same
+  `source_search` answer; on seed 3 the model also counted a call written as a macro
+  argument, and said so. The other two seeds and both other arms answered 14. No call was
+  refused in any arm.
+- Tool calls a run: 1.21 files and git, 1.15 files, git and ahto, 1.08 ahto alone. ahto
+  alone called `source_get_file` 13 times, `source_search` 9, `hot_files` 6,
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6 and
+  `explain_symbol` 4. 31 of its 52 ahto calls named no repository; the scope filled them.
+
+This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+
+Not done:
+
+- One run of 3 seeds. The questions where ahto alone is behind are behind by 0.6 s or
+  less, inside the run-to-run spread of the model service.

@@ -59,8 +59,10 @@ get it working on it".
 
 ## Built
 
-`scripts/demo-server.sh` sets up a fresh server as root and can run again after any
-change. It:
+`scripts/demo-server.sh <user@host>` sets up a server and can run again after any change. Since
+#722 (2026-12-05) it is a thin wrapper that runs the Ansible role `deploy/ansible/roles/ahto`
+against the host over ssh from the operator machine (PRD 0011, entry of 2026-12-05); until then
+it was a root bash script with the heredocs below. The role does:
 - creates the `ahto` system user and the lake;
 - writes ahto's config with the deny list;
 - writes the service unit, sandboxed and capped at 10 GB of memory;

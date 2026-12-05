@@ -148,7 +148,7 @@ self_review:
   repo: ""         # the repository the nightly run reviews when the lake holds several
 ```
 
-On the demo server `scripts/demo-server.sh` installs `ahto-self-review.service` and its timer but
+On the demo server the Ansible role (`scripts/demo-server.sh` runs it) installs `ahto-self-review.service` and its timer but
 does not enable the timer. The unit needs a gateway that is not public: a public gateway (the
 demo) refuses the task service to every caller, the write token included, so the run could file
 nothing there. Point `--gateway` at a private loopback gateway, then turn the timer on with

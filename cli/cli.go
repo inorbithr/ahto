@@ -59,7 +59,7 @@ func New(version string) *ucli.Command {
 			// Look after the lake
 			RepoCommand(), LoginCommand(), ParseCommand(), StorageCommand(),
 			// Gateway
-			MCPToolsCommand(), WriteTokenCommand(), UICommand(), NodeCommand(), MigrateCommand(),
+			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), NodeCommand(), MigrateCommand(),
 			// Agents and peers
 			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
 			// Look after ahto

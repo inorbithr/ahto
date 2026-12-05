@@ -321,7 +321,7 @@ tools = { terraform = "1.17.3", tflint = "0.66.0" }
 run = "scripts/deploy-check.sh terraform"
 
 [tasks."deploy:ansible"]
-description = "Check deploy/ansible: yamllint, ansible-lint, syntax check, and no drift from scripts/demo-server.sh"
+description = "Check deploy/ansible: yamllint, ansible-lint, syntax check"
 tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
 
