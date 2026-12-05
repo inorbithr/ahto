@@ -229,13 +229,20 @@ func (s *Server) Surfaces() []protocol.Surface {
 // A lake that is missing or fails to open is logged; the calls answer Unavailable until
 // a crawl makes it.
 func (s *Server) Start() {
+	s.StartReader()
+	s.sync.Start()
+}
+
+// StartReader is Start without the syncer: it opens the engine, warms the heads and looks
+// for a new manifest every PollInterval, and never crawls. The query service uses it to
+// answer typed read-only calls (ahto-light, #830).
+func (s *Server) StartReader() {
 	s.started = time.Now()
 	s.warming.Store(true)
 	_ = s.refresh(s.ctx)
 	if cur := s.peek(); cur == nil || cur.engine == nil {
 		s.warmDone(nil) // no lake yet: nothing to warm, nothing to wait for
 	}
-	s.sync.Start()
 	s.poll.Add(1)
 	go func() {
 		defer s.poll.Done()
