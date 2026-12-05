@@ -1746,6 +1746,10 @@ message CodeHit {
   // Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
   // in order.
   repeated TextRange ranges = 5;
+  // Whether the first match sits in a comment: a line comment, or a line inside a block
+  // comment that the line itself shows, such as one starting with * or /*. Decided from the
+  // line and the file's language, not a parse.
+  bool comment = 6;
 }
 
 // TextRange is a span of a text: from start, end excluded.

@@ -1325,18 +1325,20 @@ class PersonHit(_message.Message):
     def __init__(self, name: _Optional[str] = ..., commits: _Optional[int] = ..., last_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., profile: _Optional[_Union[Profile, _Mapping]] = ...) -> None: ...
 
 class CodeHit(_message.Message):
-    __slots__ = ("path", "line", "text", "cut", "ranges")
+    __slots__ = ("path", "line", "text", "cut", "ranges", "comment")
     PATH_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     CUT_FIELD_NUMBER: _ClassVar[int]
     RANGES_FIELD_NUMBER: _ClassVar[int]
+    COMMENT_FIELD_NUMBER: _ClassVar[int]
     path: str
     line: int
     text: str
     cut: bool
     ranges: _containers.RepeatedCompositeFieldContainer[TextRange]
-    def __init__(self, path: _Optional[str] = ..., line: _Optional[int] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., ranges: _Optional[_Iterable[_Union[TextRange, _Mapping]]] = ...) -> None: ...
+    comment: bool
+    def __init__(self, path: _Optional[str] = ..., line: _Optional[int] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., ranges: _Optional[_Iterable[_Union[TextRange, _Mapping]]] = ..., comment: _Optional[bool] = ...) -> None: ...
 
 class TextRange(_message.Message):
     __slots__ = ("start", "end")

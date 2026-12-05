@@ -371,6 +371,34 @@ func TestCodeMatcher(t *testing.T) {
 	}
 }
 
+// TestCodeHitComment: a code hit says when the first match sits in a comment.
+func TestCodeHitComment(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		path, text string
+		want       bool
+	}{
+		{"coop/consume_budget.rs", "///         tokio::task::consume_budget().await", true},
+		{"coop/mod.rs", "    consume_budget().await;", false},
+		{"coop/mod.rs", "    run(); // then consume_budget()", true},
+		{"coop/mod.rs", "    consume_budget(); // done", false},
+		{"coop/mod.rs", "#[cfg(consume_budget)]", false},
+		{"a.go", "\t// consume_budget is called", true},
+		{"a.go", "\tconsume_budget()", false},
+		{"a.py", "    # consume_budget()", true},
+		{"a.py", "    consume_budget()", false},
+		{"a.c", " * consume_budget()", true},
+		{"a.c", "*consume_budget = 1;", false},
+		{"a.txt", "// consume_budget", false},
+	}
+	for _, c := range cases {
+		hit := newCodeMatcher([]string{"consume_budget"}).hit(git.GrepLine{Path: c.path, Line: 1, Text: c.text})
+		if hit.GetComment() != c.want {
+			t.Errorf("%s %q: comment %v, want %v", c.path, c.text, hit.GetComment(), c.want)
+		}
+	}
+}
+
 // TestCodeMatcherMatchesRegexp: the matcher ranks and marks each line as the regexps it
 // replaced did (query.WordStart, and (?i) on each word), Unicode case folding included.
 func TestCodeMatcherMatchesRegexp(t *testing.T) {

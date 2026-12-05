@@ -7894,7 +7894,11 @@ type CodeHit struct {
 	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
 	// Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
 	// in order.
-	Ranges        []*TextRange `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	Ranges []*TextRange `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	// Whether the first match sits in a comment: a line comment, or a line inside a block
+	// comment that the line itself shows, such as one starting with * or /*. Decided from the
+	// line and the file's language, not a parse.
+	Comment       bool `protobuf:"varint,6,opt,name=comment,proto3" json:"comment,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7962,6 +7966,13 @@ func (x *CodeHit) GetRanges() []*TextRange {
 		return x.Ranges
 	}
 	return nil
+}
+
+func (x *CodeHit) GetComment() bool {
+	if x != nil {
+		return x.Comment
+	}
+	return false
 }
 
 // TextRange is a span of a text: from start, end excluded.
@@ -9707,13 +9718,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\acommits\x18\x02 \x01(\x03R\acommits\x127\n" +
 	"\tlast_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x121\n" +
-	"\aprofile\x18\x04 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"\x8a\x01\n" +
+	"\aprofile\x18\x04 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"\xa4\x01\n" +
 	"\aCodeHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x10\n" +
 	"\x03cut\x18\x04 \x01(\bR\x03cut\x121\n" +
-	"\x06ranges\x18\x05 \x03(\v2\x19.ahto.source.v1.TextRangeR\x06ranges\"3\n" +
+	"\x06ranges\x18\x05 \x03(\v2\x19.ahto.source.v1.TextRangeR\x06ranges\x12\x18\n" +
+	"\acomment\x18\x06 \x01(\bR\acomment\"3\n" +
 	"\tTextRange\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\x05R\x05start\x12\x10\n" +
 	"\x03end\x18\x02 \x01(\x05R\x03end\"s\n" +

@@ -1,6 +1,7 @@
 package source
 
 import (
+	"path"
 	"cmp"
 	"context"
 	"errors"
@@ -421,9 +422,13 @@ func (m *codeMatcher) rank(text string) int {
 func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	text := strings.ToValidUTF8(l.Text, "\uFFFD")
 	var ranges [][2]int
+	first := -1 // byte offset of the first match
 	for _, w := range m.Words {
 		for p := 0; p < len(text); {
 			if e := query.FoldAt(text, p, w); e >= 0 {
+				if first < 0 || p < first {
+					first = p
+				}
 				ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:p]), utf8.RuneCountInString(text[:e])})
 				p = e
 				continue
@@ -434,6 +439,7 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	}
 	ranges = mergeRanges(ranges)
 	hit := &sourcev1.CodeHit{Path: strings.ToValidUTF8(l.Path, "\uFFFD"), Line: lake.Int32(l.Line)}
+	hit.Comment = first >= 0 && inComment(l.Path, text, first)
 	runes := []rune(text)
 	lo, hi := 0, len(runes)
 	if hi > codeWidth {
@@ -453,6 +459,43 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 		}
 	}
 	return hit
+}
+
+// lineComments is the line-comment marker of a file extension. Rust's `#[...]` attribute
+// is not one, so "#" is listed only for the languages where it starts a comment.
+var lineComments = map[string]string{
+	".rs": "//", ".go": "//", ".c": "//", ".h": "//", ".cc": "//", ".cpp": "//", ".cxx": "//", ".hh": "//", ".hpp": "//",
+	".java": "//", ".js": "//", ".mjs": "//", ".cjs": "//", ".jsx": "//", ".ts": "//", ".tsx": "//", ".mts": "//", ".cts": "//",
+	".swift": "//", ".kt": "//", ".kts": "//", ".php": "//", ".sol": "//",
+	".py": "#", ".pyi": "#", ".rb": "#", ".sh": "#", ".bash": "#", ".zsh": "#", ".yaml": "#", ".yml": "#", ".toml": "#",
+	".sql": "--", ".lua": "--", ".hs": "--",
+}
+
+// blockComments are the extensions whose block comments start with /* and continue with *.
+var blockComments = map[string]bool{
+	".rs": true, ".go": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hh": true, ".hpp": true,
+	".java": true, ".js": true, ".mjs": true, ".cjs": true, ".jsx": true, ".ts": true, ".tsx": true, ".mts": true, ".cts": true,
+	".swift": true, ".kt": true, ".kts": true, ".php": true, ".sol": true,
+}
+
+// inComment is whether the match at byte offset at of line sits in a comment: after the
+// file's line-comment marker, or on a line that starts with /* or * (C-like languages).
+// It reads the one line and the file extension, not a parse, so a marker inside a string
+// literal before the match counts as a comment, and a block comment line without a
+// leading * does not.
+func inComment(file, line string, at int) bool {
+	ext := strings.ToLower(path.Ext(file))
+	if m, ok := lineComments[ext]; ok {
+		if i := strings.Index(line, m); i >= 0 && i < at {
+			return true
+		}
+	}
+	if blockComments[ext] {
+		t := strings.TrimSpace(line)
+		// A lone * or "* ..." continues a block comment; "*p = x" is a dereference.
+		return strings.HasPrefix(t, "/*") || t == "*" || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "*/")
+	}
+	return false
 }
 
 // mergeRanges sorts ranges and joins those that overlap or touch.
