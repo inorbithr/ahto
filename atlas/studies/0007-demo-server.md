@@ -1523,6 +1523,21 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses
   and placeholder paths, all dismissed.
 
+## Bench file and demo d68bd941 (2026-12-05)
+
+- **Bench file.** The ahto-seo session asked for its history bench run on ahto main d68bd941
+  (`ahto.bench.history/v1`, `measured_at` 2026-12-05T15:09:06Z, whole seconds) to go live.
+  Checked before placing: valid JSON, no local paths, addresses or email addresses. The old
+  `/srv/ahto-site/bench/latest.json` was backed up next to it, the new one installed as root,
+  mode 644. `/` and `/proof/` on ahto.dev answered 200 and show the 12-05 run; "No results yet"
+  does not show.
+- **Demo.** main d68bd941 (#944 on top of #936, `v0.1.8-119-gd68bd941`) deployed once main CI
+  on d68bd941 was green, done at 15:27 UTC. From the Mac through Cloudflare: `/api/healthz` 200
+  in 0.24, 0.20 and 0.20 s; demo.ahto.dev and ahto.dev answered 200. The version is read from
+  the OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
