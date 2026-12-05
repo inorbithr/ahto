@@ -52,8 +52,9 @@ func (s *Server) agentTools() []function.Builtin {
 				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
 				"A caller or reference detail ends with \"of Name at path:line\" only when the name has several definitions. " +
 				"A name the tree does not define answers one not_found row. " +
-				"section names the sections to answer and skips the rest (section=caller,test counts the call sites; each test row says its calls apart from references); empty answers all.",
-			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security"},
+				"section names the sections to answer and skips the rest (section=caller,test counts the call sites; each test row says its calls apart from references); empty answers all but member. " +
+				"section=member (or methods) answers a type's methods and fields in its directory, one row each with the declaration line as written (pub, pub(crate) or none); a Rust method in a trait impl says (in a trait impl).",
+			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security", "members", "methods"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionParam, sectionLimit(20)),
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
 		}, agentQuery(explainSymbol)),
@@ -746,22 +747,30 @@ func listItems(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' })
 }
 
-// sectionsOf is the sections the section param asks for: all of them when it is empty,
-// else the named ones, and an invalid argument that lists the names when one is not a
-// section. Asked for a type's methods, it names exported_api, which lists them.
+// memberSection is the section of a type's members (its methods and fields). It is
+// answered only when section names it, so the default answer stays as it was; method,
+// methods and members name it too.
+const memberSection = "member"
+
+// sectionsOf is the sections the section param asks for: all of explainSections when it
+// is empty, else the named ones, and an invalid argument that lists the names when one
+// is not a section.
 func sectionsOf(call function.BuiltinCall) (func(...string) bool, error) {
 	asked := listItems(call.Args["section"])
-	for _, n := range asked {
+	for i, n := range asked {
+		switch strings.ToLower(n) {
+		case "member", "members", "method", "methods":
+			asked[i] = memberSection
+			continue
+		}
 		if !slices.Contains(explainSections, n) {
-			hint := ""
-			if strings.HasPrefix(strings.ToLower(n), "method") || strings.HasPrefix(strings.ToLower(n), "member") {
-				hint = "; a type's methods are exported_api with container set to the type and path to its folder"
-			}
-			return nil, status.Errorf(codes.InvalidArgument, "section is a comma-separated list of %s, not %q%s", strings.Join(explainSections, ", "), n, hint)
+			return nil, status.Errorf(codes.InvalidArgument, "section is a comma-separated list of %s, not %q", strings.Join(append(slices.Clone(explainSections), memberSection), ", "), n)
 		}
 	}
 	return func(names ...string) bool {
-		return len(asked) == 0 || slices.ContainsFunc(names, func(n string) bool { return slices.Contains(asked, n) })
+		return slices.ContainsFunc(names, func(n string) bool {
+			return slices.Contains(asked, n) || len(asked) == 0 && n != memberSection
+		})
 	}, nil
 }
 
@@ -864,9 +873,37 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 			u += "\n  UNION ALL" + branches[n]
 		}
 	}
+	if want(memberSection) {
+		addMembers(p)
+		u += "\n  UNION ALL" + memberBranch
+	}
 	p.sql("u", u, call.Args["name"], noMatchHint(call), noSymbolHint(c))
 	return cut(call, ", "+matchedSQL+" AS matched"), nil, nil
 }
+
+// addMembers adds mb, the members of the types d defines: the symbols whose container is
+// the type, in the type's directory (Go methods are in the package; Rust inherent impls
+// are most often in the type's module), and mbt, the text of their files' lines.
+func addMembers(p *parts) {
+	addSymbols(p, "mb", `FROM (SELECT DISTINCT dir, name FROM d WHERE kind NOT IN ('function', 'method', 'field')) t
+  JOIN f ON `+dirOf("f.path")+` = t.dir
+  JOIN symbols s ON s.blob_oid = f.oid AND ltrim(coalesce(s.container, ''), '*') = t.name`)
+	p.sql("mbt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM mb)`)
+}
+
+// memberBranch is the member section over mb: one row per member, its detail the kind and
+// the declaration line as written (the signature when the file text is not held), so a
+// visibility like pub or pub(crate) shows. An exported Rust member with no pub before
+// its own fn (or const, type, static) is in a trait impl (impl Default for T), and the
+// detail says so.
+const memberBranch = `
+  SELECT 11, 'member', m.path, m.line, ltrim(m.container, '*') || '.' || m.name,
+    m.kind || ': ' || coalesce(nullif(trim(t.ls[m.line]), ''), m.signature, '') ||
+      CASE WHEN ends_with(m.path, '.rs') AND s.exported AND t.ls[m.line] IS NOT NULL
+        AND NOT regexp_matches(t.ls[m.line], '\bpub(\([^)]*\))?\s+(\w+\s+|extern\s+"[^"]*"\s+)*(fn|const|type|static)\s+' || m.name || '\b')
+        THEN ' (in a trait impl)' ELSE '' END,
+    row_number() OVER (ORDER BY m.path, m.start_line, m.name)
+  FROM mb m JOIN symbols s ON s.blob_oid = m.blob_oid AND s.idx = m.idx LEFT JOIN mbt t ON t.blob_oid = m.blob_oid`
 
 // cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
 // rn), with the columns extra (an expression list led by a comma) after the five: the first limit rows of each section, and after a section cut short one more row,

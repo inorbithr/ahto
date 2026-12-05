@@ -343,8 +343,16 @@ func TestAgentTools(t *testing.T) {
 	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
 		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
 	}
-	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T", "section": "methods"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "exported_api with container") {
-		t.Errorf("explain_symbol section=methods = %v, want an invalid argument that names exported_api", err)
+	// member is answered only when asked (method, methods and members name it too): a
+	// type's members with the declaration line as written.
+	if has(must(runTool(t, f, "explain_symbol", map[string]string{"name": "T"})), map[string]string{"section": "member"}) {
+		t.Errorf("explain_symbol T answered member rows unasked")
+	}
+	for _, s := range []string{"member", "methods", "Members"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T", "section": s}))
+		if len(got) != 1 || !has(got, map[string]string{"section": "member", "name": "T.Run", "path": "pkg/a/a.go", "detail": "method: func (t *T) Run() { _ = Open(\"x\") }"}) {
+			t.Errorf("explain_symbol T section=%s = %v, want the one member row of Run", s, got)
+		}
 	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
@@ -948,6 +956,20 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 	} {
 		if got := has(rows, map[string]string{"path": c.path, "name": c.name}); got != c.want {
 			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+	// explain_symbol section=methods: Outer's members in its directory, with the
+	// declaration as written, and the one in a trait impl said apart.
+	got, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Outer", "path": "c/src/types.rs", "section": "methods"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"section": "member", "name": "Outer.mine", "path": "c/src/types.rs", "detail": "method: impl Outer { pub fn mine(&self) {} }"},
+		{"section": "member", "name": "Outer.clone", "path": "c/src/impls.rs", "detail": "method: impl Clone for Outer { fn clone(&self) -> Outer { Outer } } (in a trait impl)"},
+	} {
+		if !has(got, want) {
+			t.Errorf("explain_symbol Outer section=methods = %v, want %v", got, want)
 		}
 	}
 }
