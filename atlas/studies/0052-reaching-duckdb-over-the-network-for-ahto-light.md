@@ -590,8 +590,7 @@ Decided and built:
   retried: a worker that sent a frame (so a result is never run twice or mixed), a worker that
   was new, a worker that sent its own cap or error status (that is a frame), a cancelled
   context. A cap the new process hits is the answer. A kernel kill of a warm worker by its
-  lifetime CPU limit sends no frame, so a runaway statement that ends this way runs once more
-  on a new process and is stopped there by the statement cap; that doubles one runaway at most.
+  lifetime CPU limit sends no frame; it is told apart by its exit and not retried (#888).
   The Arrow path retries the same way before it returns the reader.
 
 Tests (`isolate_warm_test.go`, `src/lake/locations_test.go`): a query after a crawl and with no
@@ -610,6 +609,10 @@ each publish and over two lakes.
 | 100000 rows | 37, 27, 25 | 27, 28, 27 |
 
 No measurable per-statement cost: the two small file reads are inside the noise of a loaded host. On main the new snapshot test and the warm-death test fail; the after-first-frame test passes on both, as it should.
+
+### Life-cap kills are not retried (#888)
+
+A kernel life-cap kill sends no frame, so it looked like an early death. `workerProc.retryable` now also checks `exitMessage`: when the death reads as the CPU cap, the statement is not retried. A runaway statement runs once. Test: `TestWorkerRetryableSkipsLifeCapKill`.
 
 ## Sources
 

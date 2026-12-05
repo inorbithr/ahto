@@ -394,7 +394,7 @@ func (s *Server) drain(ctx context.Context, p *workerProc, send func(*sourcev1.S
 	case done:
 		return false, nil
 	}
-	return p.diedWarm(), p.noAnswer()
+	return p.retryable(), p.noAnswer()
 }
 
 // Workers is the pool of query workers of one program: the slots (lake.limits.query_running)
@@ -462,7 +462,7 @@ func (s *Workers) arrowIsolated(ctx context.Context, engine *query.Engine, sql s
 		return nil, err
 	}
 	rr, err := arrow.ReadIPC(&frameReader{p: p})
-	if err != nil && ctx.Err() == nil && p.final == nil && p.diedWarm() {
+	if err != nil && ctx.Err() == nil && p.final == nil && p.retryable() {
 		// A warm worker died before its first frame: run the statement again on a new process, once.
 		p.close()
 		req.fresh = true
@@ -585,6 +585,16 @@ type workerProc struct {
 // worker that sent a frame, or a new one, never qualifies: the second try is the last, and
 // a cap that a new process hits is the answer.
 func (p *workerProc) diedWarm() bool { return p.reused && !p.got }
+
+// retryable is diedWarm and the death was not the kernel's CPU cap: a worker stopped for the
+// CPU it used would use it again, so that statement is not run twice. It waits for p.
+func (p *workerProc) retryable() bool {
+	if !p.diedWarm() {
+		return false
+	}
+	p.close()
+	return exitMessage(p.cmd.ProcessState, p.waited, p.caps) != cpuCapMessage
+}
 
 // startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
 // and starts a worker for req under the caps of its timeout: the deadline of ctx, or

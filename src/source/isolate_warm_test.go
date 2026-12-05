@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
@@ -198,5 +199,36 @@ func TestQueryWorkerNoRetryAfterFirstFrame(t *testing.T) {
 	}
 	if first != 1 {
 		t.Errorf("the statement ran %d times, want 1 (no retry after a frame)", first)
+	}
+}
+
+// A warm worker the kernel stopped for its CPU life is not run again (issue 888); one that
+// died early for another reason, or a new one, is as the retry says.
+func TestWorkerRetryableSkipsLifeCapKill(t *testing.T) {
+	ended := func(sig string) *workerProc {
+		cmd := exec.Command("sh", "-c", "kill -"+sig+" $$")
+		waited := cmd.Run()
+		p := &workerProc{cmd: cmd, waited: waited, reused: true, caps: caps{Life: time.Hour}}
+		p.once.Do(func() {}) // already waited
+		return p
+	}
+	if p := ended("XCPU"); p.retryable() {
+		t.Error("a warm worker the kernel stopped for its CPU cap (SIGXCPU) was retried")
+	}
+	if p := ended("KILL"); !p.retryable() {
+		t.Error("a warm worker killed early for another reason was not retried")
+	}
+	if p := ended("TERM"); !p.retryable() {
+		t.Error("a warm worker that ended on a signal before its first frame was not retried")
+	}
+	p := ended("KILL")
+	p.got = true
+	if p.retryable() {
+		t.Error("a worker that sent a frame was retried")
+	}
+	p = ended("KILL")
+	p.reused = false
+	if p.retryable() {
+		t.Error("a new worker was retried")
 	}
 }
