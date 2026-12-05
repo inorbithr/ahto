@@ -117,7 +117,7 @@ func TestGetFileBreakdown(t *testing.T) {
 	f, _ := r.File(ctx, commit, p)
 	var data []byte
 	tBlob := avg(func() { data, _ = srv.blob(ctx, id, git.OID(f.Entry.OID)) })
-	tText := avg(func() { fileText(data, 3, 9) })
+	tText := avg(func() { fileText(data, 3, 9, nil) })
 	req := &sourcev1.GetFileRequest{Repo: id, Path: "go.mod", Content: true}
 	gm, _ := srv.GetFile(ctx, req)
 	tManifest := avg(func() { srv.manifestCounts(ctx, req, string(commit), []byte(gm.GetText())) })

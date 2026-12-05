@@ -529,20 +529,22 @@ class Profile(_message.Message):
     def __init__(self, forge: _Optional[str] = ..., login: _Optional[str] = ..., url: _Optional[str] = ..., bot: _Optional[bool] = ..., unlinked: _Optional[bool] = ...) -> None: ...
 
 class GetFileRequest(_message.Message):
-    __slots__ = ("repo", "commit", "path", "content", "start_line", "end_line")
+    __slots__ = ("repo", "commit", "path", "content", "start_line", "end_line", "match")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     CONTENT_FIELD_NUMBER: _ClassVar[int]
     START_LINE_FIELD_NUMBER: _ClassVar[int]
     END_LINE_FIELD_NUMBER: _ClassVar[int]
+    MATCH_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     path: str
     content: bool
     start_line: int
     end_line: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., content: _Optional[bool] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ...) -> None: ...
+    match: str
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., content: _Optional[bool] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ..., match: _Optional[str] = ...) -> None: ...
 
 class GetFileResponse(_message.Message):
     __slots__ = ("commit", "entry", "owners", "co_changes", "raw_url", "text", "binary", "total_lines", "truncated", "next_start_line", "manifest")

@@ -1321,6 +1321,58 @@ nothing on this lake (the spill directory stayed empty); there is no setting for
 - The first read of a file after the warm-up: 37 to 43 ms, most of it the `path_changes`
   query behind the file's stats (#644).
 
+## The lines of a file that match (2026-12-05)
+
+### Asked
+
+Why ahto alone was the slowest and dearest arm on `lookup-tokio-04` (how many `pub fn` the
+type `Notify` declares in its inherent impls; the truth is 7).
+
+### Found
+
+In every ahto-alone run on main `d68bd941` the model read `tokio/src/sync/notify.rs` whole
+with `source_get_file` (1,413 lines, about 50 KB) and counted. The files arms answered with
+one `grep -n`. The whole read is 15,000 to 21,000 input tokens a run.
+
+### Decided and built
+
+ADR 0057, amended 2026-12-05: `source_get_file` takes `match`, a regular expression; the text
+holds only the matching lines, numbered as `grep -n` prints them, and the answer has no owners
+or co-changes, like a ranged read. The core MCP description names it.
+
+### Proof
+
+- On a laptop gateway built from the change, `source_get_file` on `notify.rs` with
+  `match: "^\\s*pub fn"` answers 8 numbered lines (six on `Notify`, and `enable` on
+  `Notified` and `OwnedNotified`), with `total_lines` 1,413 and no owners. With
+  `match: "^impl|^\\s*pub (const )?fn"` it answers 25 lines, the `impl` headers among them, from
+  which the 7 `pub fn` of `impl Notify` (lines 480 to 740, `const_new` included) can be read.
+- `TestFileText` (numbered lines, a range, `\r\n` endings, no match, the 2,000-line cap
+  counting lines given) and `TestTreeHistoryMatchGit` (a match through `GetFile`, no owners, a
+  broken pattern is `InvalidArgument`) pass; `go test ./src/source/... ./src/protocol/...
+  ./src/light/...` passes. `TestMCPCoreList`: the core descriptions are 2,331 bytes of 2,345.
+- History bench, `lookup-tokio-04` only, 5 seeds x 3 arms, sonnet, laptop gateway, main
+  `d68bd941` against this change (0.38 USD model spend for this change's run):
+
+| Build | Arm | Right | Mean s | Median s | USD a run |
+|---|---|---|---|---|---|
+| main | files and git | 5 of 5 | 7.93 | 7.74 | 0.0281 |
+| main | files, git and ahto | 5 of 5 | 6.94 | 6.22 | 0.0267 |
+| main | ahto alone | 5 of 5 | 7.76 | 7.64 | 0.0374 |
+| match | files and git | 5 of 5 | 7.4 | 6.9 | 0.0278 |
+| match | files, git and ahto | 5 of 5 | 6.8 | 6.6 | 0.0327 |
+| match | ahto alone | 5 of 5 | 6.0 | 6.1 | 0.0149 |
+
+- In all five ahto-alone runs the model called `source_get_file` once, with `match`. ahto alone
+  goes from the dearest arm to the cheapest: 0.0149 USD a run against 0.0278 for files and git
+  (46% less), and 2,321 input tokens a run against 5,190. The files, git and ahto arm used
+  `grep` as before; its cost moved with the model's spread.
+
+### Not done
+
+- The 48-run public rerun on this build, to see what `match` does to the other questions.
+- The demo gateway runs main until this merges and deploys.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

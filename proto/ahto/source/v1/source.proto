@@ -843,6 +843,10 @@ message GetFileRequest {
   // lines come back in one answer: past that the answer is truncated and next_start_line
   // says where to go on.
   int32 end_line = 6;
+  // A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+  // the lines that match it, between start_line and end_line, each as its line number, a
+  // colon and the line, as grep -n prints them. It implies content.
+  string match = 7;
 }
 
 // GetFileResponse is the output of GetFile.

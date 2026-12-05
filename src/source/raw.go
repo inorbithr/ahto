@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -86,10 +88,11 @@ const (
 )
 
 // fileText is lines start to end of data (from 1, both included, 0 for the first or the
-// last), at most maxLines whole lines and maxText bytes. next is the line after the last
-// one given when a cap stopped it, else 0. Data with a NUL in its first 8000 bytes is
-// binary and has no text, as git decides.
-func fileText(data []byte, start, end int) (text string, binary bool, total int32, next int32) {
+// last), at most maxLines whole lines and maxText bytes. With match, only the lines it
+// matches, each after its number and a colon as grep -n prints them. next is the line
+// after the last one given when a cap stopped it, else 0. Data
+// with a NUL in its first 8000 bytes is binary and has no text, as git decides.
+func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, binary bool, total int32, next int32) {
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 		return "", true, 0, 0
 	}
@@ -102,11 +105,22 @@ func fileText(data []byte, start, end int) (text string, binary bool, total int3
 		end = len(lines)
 	}
 	var b strings.Builder
+	given := 0
 	for i := start; i <= end; i++ {
-		if i-start == maxLines || b.Len()+len(lines[i-1]) > maxText {
+		line := lines[i-1]
+		var num string
+		if match != nil {
+			if !match.Match(bytes.TrimRight(line, "\r\n")) {
+				continue
+			}
+			num = strconv.Itoa(i) + ":"
+		}
+		if given == maxLines || b.Len()+len(num)+len(line) > maxText {
 			return b.String(), false, int32(len(lines)), int32(i) //nolint:gosec // a blob has fewer lines than int32
 		}
-		b.Write(lines[i-1])
+		b.WriteString(num)
+		b.Write(line)
+		given++
 	}
 	return b.String(), false, int32(len(lines)), 0 //nolint:gosec // a blob has fewer lines than int32
 }
