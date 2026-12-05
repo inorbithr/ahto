@@ -276,6 +276,15 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
 			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
 		d.Grade, d.Reason = a.Grade()
+		if d.Grade == "A" { // as GetPosture: nothing compared against no feed is unknown, not A
+			rows, err := s.engine.AdvisorySources(ctx)
+			if err != nil {
+				return err
+			}
+			if len(rows) == 0 {
+				d.Grade, d.Reason = "unknown", "advisory feeds never synced, so nothing was checked; run `ahto security sync`; "+d.Reason
+			}
+		}
 		for _, sev := range query.Severities {
 			d.BySeverity[sev] = 0
 		}
