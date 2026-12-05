@@ -128,7 +128,7 @@ func (s *IngestStats) clock() time.Time {
 	return time.Now()
 }
 
-func (s *IngestStats) count(path string, status int) {
+func (s *IngestStats) count(path string, status int, sender bool) {
 	r := route(path)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -146,6 +146,11 @@ func (s *IngestStats) count(path string, status int) {
 		s.unauthLocked()
 	case status < 400:
 		c.Accepted++
+		if sender {
+			c.AcceptedSender++
+		} else {
+			c.AcceptedShared++
+		}
 	default:
 		c.Failed++
 	}
@@ -220,12 +225,12 @@ func (st *Store) ingestHandler(token string, stats *IngestStats, sender func(str
 		if !ok || (!shared && (sender == nil || !strings.HasPrefix(got, TokenPrefix) || !sender(got))) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ahto-ingest"`)
 			http.Error(w, "the ingest token is missing or wrong", http.StatusUnauthorized)
-			stats.count(r.URL.Path, http.StatusUnauthorized)
+			stats.count(r.URL.Path, http.StatusUnauthorized, false)
 			return
 		}
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		mux.ServeHTTP(sw, r)
-		stats.count(r.URL.Path, sw.status)
+		stats.count(r.URL.Path, sw.status, !shared)
 	})
 }
 

@@ -48,6 +48,9 @@ func MintToken(k crypto.Signer, ttl time.Duration, now time.Time) (string, error
 	if err != nil {
 		return "", err
 	}
+	if key[0] != p2p.KeyEd25519 {
+		return "", errors.New("debug token: this node's key is not ed25519, and the intake only accepts ed25519 sender tokens")
+	}
 	body, err := json.Marshal(tokenBody{K: hex.EncodeToString(key), E: now.Add(ttl).Unix()})
 	if err != nil {
 		return "", err
