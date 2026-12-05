@@ -1582,6 +1582,35 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
   placeholder paths and masked examples, all dismissed.
 
+## Ansible role converge in CI (#721, 2026-12-05)
+
+- **Asked.** A converge test for the demo-server Ansible role, run in CI only when `deploy/`
+  changes, with a second run asserting `changed=0`. The issue was parked on #724 (a CI image
+  with the deploy tools baked in).
+- **Found.** The test already exists. `scripts/deploy-check.sh ansible-docker` (the #697
+  script) converges the role in one Ubuntu 24.04 systemd container with a stub binary, checks
+  `/api/healthz` through the vendor Caddy, runs a second time asserting `changed=0 failed=0`
+  and a `--check` run with no change. `.github/workflows/ansible-converge.yml` (#769) runs it
+  on a push or pull request that touches `deploy/ansible/**`, `scripts/deploy-check.sh`,
+  `scripts/demo-server.sh` or the workflow itself, with pinned actions and `contents: read`.
+  Recent runs: 1m47s on the #722 PR and 1m52s on main (2026-12-05). The #722 role
+  (closed 2026-12-05) is what it converges. What was missing was a mise entry point and the
+  docs naming it.
+- **Decided.** No molecule. It would add a config, a docker driver and a dependency for the one
+  converge the script already does, and this role has one scenario. #724 is not needed: the
+  tools download in about 1 s (terraform, tflint) and 2.4 s (uv, ansible-core, ansible-lint,
+  yamllint) (finding of 2026-12-04), and the converge installs ansible-core inside the
+  container, so #721 no longer waits on #724. The workflow is a file of its own because
+  ci.yml runs in a container with no docker; it is not a required check, so a skipped run
+  never blocks a merge.
+- **Built.** The `deploy:converge` mise task (the same script, needs docker), and the role
+  README names it. No `.github` change.
+- **Proves.** The role converges on a fresh Ubuntu 24.04 with systemd, the service answers
+  through Caddy, the second run and check mode change nothing.
+- **Does not prove.** The real ahto binary (a stub answers `/healthz`), the real host, DNS and
+  TLS issuance, the bundle and timer units firing on schedule, or an upgrade from an older
+  converged state.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

@@ -151,7 +151,9 @@ directly and through Caddy at `/api/healthz`, services and timers active, ufw wi
 and 443, ownership and modes as the script sets them; a run with other values changed the config
 and unit as expected. Not proven: the `apt` and `release` binary sources against real servers, a
 real host, the real ahto binary. The PRD row mentions molecule; the proof is a one-off docker
-script instead, and molecule is a follow-up.
+script instead, and molecule is a follow-up. Update 2026-12-05 (#721): the script runs in CI
+(`ansible-converge.yml`) and as `mise run deploy:converge`; molecule is not used (see the
+demo-server study).
 
 ### 2026-12-04: #723 Caddy repository variable in the role
 
