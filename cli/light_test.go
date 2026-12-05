@@ -341,7 +341,7 @@ func TestLightTypedReadRpcs(t *testing.T) {
 			return
 		}, func() bool { return keep.GetLastChange() != nil && keep.GetAuthors() > 0 }},
 		{"Search", func(r string) (err error) {
-			search, err = svc.Search(ctx, &sourcev1.SearchRequest{Repo: r, Text: "package"})
+			search, err = svc.Search(ctx, &sourcev1.SearchRequest{Repo: r, Text: "b.go"})
 			return
 		}, func() bool {
 			return len(search.GetGroups()) > 0 && search.GetGroups()[0].GetTotal() > 0
