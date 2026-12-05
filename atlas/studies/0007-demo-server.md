@@ -1569,6 +1569,19 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
   placeholder paths and masked examples, all dismissed.
 
+## Demo 05953fbd (2026-12-05)
+
+- **Demo.** main 05953fbd (`v0.1.8-133-g05953fbd`) deployed once main CI on it was green, done
+  at 17:57:21 UTC. It carries #951 (the remaining `.rs` checks folded into `RustExts`), #949
+  (`source_get_file` match returns only the matching lines), #953 (`calls` and `symbol_refs`
+  filtered by the explained name) and #956 (Rust `unsafe` and `transmute` pinned as counted in
+  the posture, not listed as findings; test and docs only).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started; the
+  recheck gave 200 in 0.23 s and `/api/readyz` 200 in 0.22 s. demo.ahto.dev `/` and `/docs`
+  and ahto.dev answered 200. The version is read from the OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
