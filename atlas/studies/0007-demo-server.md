@@ -1611,6 +1611,25 @@ of one per unit (the advisories and speed services had the same gap).
   TLS issuance, the bundle and timer units firing on schedule, or an upgrade from an older
   converged state.
 
+## Site 992b8138 and demo 2c2f9d76 (2026-12-05)
+
+- **ahto.dev.** ahto-site main 992b8138 (#70, the home tiles re-pinned to the d2805260 bench
+  rerun) deployed from a fresh clone at 22:22:20 UTC, assets first, then the rest with
+  `/assets`, `/speed`, `/bench` and `/release` excluded from the delete pass. The first try
+  stopped on a flaky site test (`test/speed.test.mjs`, a port and readiness race: 2 of 6
+  local runs failed at the same commit); the rerun passed. `bench/latest.json` is the
+  d2805260 history run (`measured_at` 2026-12-05T19:14:16Z), checked for local paths,
+  addresses and email addresses before it was placed, root, mode 644. `speed/` and `release/`
+  were not touched.
+- **Demo.** main 2c2f9d76 (`v0.1.8-137-g2c2f9d76`) deployed once main CI on it was green;
+  ahto restarted at 22:32:22 UTC. It carries #958 (source search at a commit; symbol hits
+  carry their declaration line) and #959 (the `deploy:converge` mise task), plus docs.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is read from the OpenAPI
+  document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
