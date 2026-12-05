@@ -603,7 +603,8 @@ Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
 - The site: a fresh clone of ahto-site `main` at e6f2203 (PR #12, the compare audit). `pnpm
   check` passed (49 pass, 1 skipped). Sent as the deploy skill says: assets first without
   `--delete`, then the rest with `--delete --exclude /assets --exclude /speed`, then `chown
-  root:root` outside `speed/`, which stays `ahto:ahto`. The server's Caddy site file matches
+  root:root` outside `speed/`, which stays `ahto:ahto`. (That exclude list is too short and
+  was replaced on 2026-12-05; see "Site deploys keep bench/ and release/" below.) The server's Caddy site file matches
   the clone's `deploy/ahto.dev.caddy`, so Caddy was not reloaded; Caddy is v2.11.9.
 - Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `https://ahto.dev/` and
   `/compare/` answer 200. The built bundles and the live page, the live main bundle and the
@@ -1445,6 +1446,24 @@ of one per unit (the advisories and speed services had the same gap).
   the unit's log there, and a real webhook. After deploy: run `demo-server.sh`, make
   `/etc/ahto/alert.env` with the webhook (or leave it, and read the journal), then
   `systemctl start ahto-failed@ahto-bundle.service` once to see the alert arrive.
+
+## Site deploys keep bench/ and release/ (2026-12-05)
+
+- Asked: the owner saw the benchmark results gone from ahto.dev.
+- Found (2026-12-05, 08:0x UTC): `/`, `/benchmarks/` and the Speed section answer 200 with
+  numbers, but the front page's Proof section and `/proof/` say "No results yet". Both read
+  `/srv/ahto-site/bench/latest.json` on each request (ahto-site ADR 0001). That file was in
+  place after the 2026-12-04 14:53 UTC site deploy (bench from ahto main f31e78d7) and is gone
+  now.
+- Why it can go: the site deploy step sends the rest of `dist/` with
+  `rsync --delete --exclude /assets --exclude /speed` (the 2026-11-30 section above and the
+  deploy skill). `bench/` and `release/` are written on the server, not built into `dist/`, so
+  any later site deploy with that command deletes both.
+- Decided: the second rsync excludes every folder that lives only on the server:
+  `--delete --exclude /assets --exclude /speed --exclude /bench --exclude /release`. The
+  ownership fix-up prunes the same folders. The deploy skill says the same.
+- Restoring the file and finding the exact deploy that removed it is with the ahto session,
+  which holds the server.
 
 ## Not done
 
