@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -310,25 +309,15 @@ func TestRustAuditCounted(t *testing.T) {
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
-	get := func(route string, q url.Values, m proto.Message) {
-		t.Helper()
-		resp, body := f.get(t, route+"?"+q.Encode())
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", route, resp.StatusCode, body)
-		}
-		if err := protojson.Unmarshal(body, m); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, aside := range []string{"false", "true"} {
 		var fl securityv1.ListFindingsResponse
-		get("/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"dangerous_call"}, "aside": {aside}}, &fl)
+		f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"dangerous_call"}, "aside": {aside}}, &fl)
 		if fl.GetTotal() != 0 {
 			t.Errorf("aside=%s: audit hits listed: %v", aside, &fl)
 		}
 	}
 	var p securityv1.GetPostureResponse
-	get("/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
 	counted := map[string]int64{}
 	for _, c := range p.GetCode().GetCounted() {
 		counted[c.GetRuleId()] = c.GetCount()
