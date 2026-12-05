@@ -2,7 +2,7 @@
 
 Everything that deploys ahto outside a developer's machine lives here, one directory per
 tool. They are small on purpose: each one mirrors something that already works
-(`scripts/demo-server.sh` is the reference setup) and none of them is a second copy of it.
+(the demo server is the reference setup; `scripts/demo-server.sh` runs the Ansible role against it) and none of them is a second copy of it.
 
 | Directory | What it does | Check |
 | --- | --- | --- |

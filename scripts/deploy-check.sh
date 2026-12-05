@@ -3,8 +3,7 @@
 # server: `scripts/deploy-check.sh terraform` runs fmt, init -backend=false, validate and
 # tflint on every module, provider directory and example under deploy/terraform;
 # `scripts/deploy-check.sh ansible` runs yamllint, ansible-lint and a syntax check on
-# deploy/ansible, and fails when the role's units, Caddyfile or ahto.yaml drift from
-# scripts/demo-server.sh. `scripts/deploy-check.sh ansible-docker` converges the role in one
+# deploy/ansible. `scripts/deploy-check.sh ansible-docker` converges the role in one
 # throwaway systemd container and checks /healthz through Caddy and a second run that changes
 # nothing (needs docker and network; run by
 # .github/workflows/ansible-converge.yml). `scripts/deploy-check.sh helm` lints the
@@ -37,61 +36,6 @@ terraform_check() {
   done < <(find deploy/terraform -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u)
 }
 
-# The role's templates, rendered with its defaults, must equal what scripts/demo-server.sh
-# writes: every unit and the Caddyfile byte for byte, ahto.yaml as data (comments and key order
-# differ). The same check runs with a domain, which only adds the named site to the Caddyfile.
-ansible_drift() {
-  local tmp py
-  tmp=$(mktemp -d)
-  # The python that ansible runs on has PyYAML; the system one may not.
-  py=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#!//')
-  local domain
-  for domain in "" demo.example.org; do
-    rm -rf "$tmp/out" "$tmp/want"
-    mkdir -p "$tmp/out" "$tmp/want"
-    ANSIBLE_CONFIG=deploy/ansible/ansible.cfg ansible-playbook -i localhost, -c local \
-      deploy/ansible/tests/render.yml -e "out_dir=$tmp/out" -e "ahto_domain=$domain" >/dev/null
-    "$py" -I - "$tmp/want" "$domain" "$tmp/out/etc" <<'PY'
-import os, re, sys, yaml
-want, domain, out = sys.argv[1:4]
-lines = open('scripts/demo-server.sh').read().split('\n')
-named = f'{domain} {{\n\timport demo\n}}\n' if domain else ''
-files, i = {}, 0
-while i < len(lines):
-    m = re.match(r"cat >(\S+) <<'?EOF'?$", lines[i])
-    if m:
-        j = i + 1
-        while lines[j] != 'EOF':
-            j += 1
-        body = '\n'.join(lines[i + 1:j]) + '\n'
-        files[os.path.basename(m.group(1))] = body.replace('${named}', named)
-        i = j
-    i += 1
-bad = []
-def tree(d):
-    return {f for _, _, fs in os.walk(d) for f in fs}
-role = tree(out)
-for name, body in files.items():
-    got = open(next(os.path.join(r, name) for r, _, fs in os.walk(out) if name in fs)).read()
-    if name == 'ahto.yaml':
-        if yaml.safe_load(got) != yaml.safe_load(body):
-            bad.append(name)
-    elif got != body:
-        bad.append(name)
-        open(os.path.join(want, name), 'w').write(body)
-for name in sorted(role - set(files)):
-    bad.append(f'{name} (in the role, not in the script)')
-for name in sorted(set(files) - role):
-    bad.append(f'{name} (in the script, not in the role)')
-if bad:
-    print('role and scripts/demo-server.sh differ' + (f' (domain {domain})' if domain else '') + ': ' + ', '.join(bad), file=sys.stderr)
-    sys.exit(1)
-PY
-  done
-  rm -rf "$tmp"
-  echo "role matches scripts/demo-server.sh"
-}
-
 ansible_check() {
   local t
   for t in yamllint ansible-lint ansible-playbook ansible-galaxy; do
@@ -107,7 +51,6 @@ ansible_check() {
   yamllint -c deploy/ansible/.yamllint deploy/ansible
   (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
   ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
-  ansible_drift
 }
 
 # One Ubuntu container with systemd, a stub binary that answers /healthz (tests/stub-ahto.py) and

@@ -1,8 +1,8 @@
 # deploy/terraform
 
 Makes the server ahto runs on: one cloud server, a firewall that lets in 22, 80 and 443 (what
-`ufw` allows in `scripts/demo-server.sh`), and an SSH key. It stops there. What runs on the
-server is `deploy/ansible` (role `ahto`) or `scripts/demo-server.sh`.
+`ufw` allows in the Ansible role), and an SSH key. It stops there. What runs on the
+server is `deploy/ansible` (role `ahto`), which `scripts/demo-server.sh` runs.
 
 ```
 modules/server/        provider-agnostic: validated inputs, the cloud-init text, no cloud resource
