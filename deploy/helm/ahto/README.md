@@ -140,6 +140,10 @@ listener on `127.0.0.1:8081` inside the pod that serves `P2PService` only; the c
 publishes it (no containerPort, no Service port), so only `kubectl exec` reaches it. With
 sign-in on the command asks the main port as an admin instead.
 
+For sidecars in the pod, put a token in a Secret and pass it as `AHTO_PROTOCOL_WRITE_TOKEN` through
+`extraEnvFrom`: the admin listener then needs it in the `Ahto-Write` header for every write; reads
+need none. Off by default.
+
 To join a network from an invite, run `ahto p2p join` in the pod:
 
 ```sh

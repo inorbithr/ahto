@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -18,7 +19,7 @@ func TestAdminGatewayServesOnlyP2P(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := protocol.NewAdmin(context.Background(), "127.0.0.1:0", "test", zerolog.Nop(), local)
+	g, err := protocol.NewAdmin(context.Background(), "127.0.0.1:0", "test", "", zerolog.Nop(), local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestAdminGatewayServesOnlyP2P(t *testing.T) {
 func TestAdminGatewayRefusesNonLoopback(t *testing.T) {
 	local, _ := NewServer(nil, nil).Local()
 	for _, addr := range []string{"0.0.0.0:8081", "10.0.0.5:8081", "example.com:8081", ":8081", "nonsense"} {
-		if _, err := protocol.NewAdmin(context.Background(), addr, "test", zerolog.Nop(), local); err == nil {
+		if _, err := protocol.NewAdmin(context.Background(), addr, "test", "", zerolog.Nop(), local); err == nil {
 			t.Errorf("NewAdmin(%q) took a non-loopback address", addr)
 		}
 	}
@@ -72,5 +73,57 @@ func TestAdminGatewayRefusesNonLoopback(t *testing.T) {
 	s.AdminListen = "127.0.0.1:8081"
 	if err := s.Validate(); err != nil {
 		t.Error(err)
+	}
+}
+
+// An admin gateway made with a write token (#937) refuses a write without it, accepts it
+// with the Ahto-Write header, and still answers reads without one. Without a token the
+// loopback boundary alone applies, as before.
+func TestAdminGatewayWriteToken(t *testing.T) {
+	local, err := NewServer(nil, nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(g *protocol.Gateway, token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/p2p/networks", strings.NewReader(`{"network":"acme"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "127.0.0.1:4000"
+		req.Host = "127.0.0.1:8081"
+		if token != "" {
+			req.Header.Set(protocol.WriteHeader, token)
+		}
+		rec := httptest.NewRecorder()
+		g.Router().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	g, err := protocol.NewAdmin(context.Background(), "127.0.0.1:0", "test", "s3cret", zerolog.Nop(), local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if c := post(g, ""); c != http.StatusForbidden {
+		t.Errorf("write without the token: %d, want 403", c)
+	}
+	if c := post(g, "wrong"); c != http.StatusForbidden {
+		t.Errorf("write with a wrong token: %d, want 403", c)
+	}
+	if c := post(g, "s3cret"); c == http.StatusForbidden {
+		t.Errorf("write with the token was refused: %d", c)
+	}
+	rec := httptest.NewRecorder()
+	get := httptest.NewRequest(http.MethodGet, "/v1/p2p/networks", nil)
+	get.RemoteAddr = "127.0.0.1:4000"
+	get.Host = "127.0.0.1:8081"
+	g.Router().ServeHTTP(rec, get)
+	if rec.Code != http.StatusOK {
+		t.Errorf("read without the token: %d, want 200", rec.Code)
+	}
+	open, err := protocol.NewAdmin(context.Background(), "127.0.0.1:0", "test", "", zerolog.Nop(), local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	if c := post(open, ""); c == http.StatusForbidden {
+		t.Errorf("no token set: write refused %d", c)
 	}
 }
