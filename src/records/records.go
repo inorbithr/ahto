@@ -8,8 +8,11 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
+	"strconv"
+	"time"
 	"unicode/utf8"
 )
 
@@ -116,4 +119,32 @@ func Dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// Cell is a query value as text, the one formatter of `ahto query` in the full and the
+// light build: NULL for nil, bytes as a quoted string, times in UTC as RFC 3339.
+func Cell(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "NULL"
+	case string:
+		return x
+	case []byte:
+		return strconv.Quote(string(x))
+	case time.Time:
+		return x.UTC().Format(time.RFC3339Nano)
+	case bool:
+		return strconv.FormatBool(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int32:
+		return strconv.FormatInt(int64(x), 10)
+	case int:
+		return strconv.Itoa(x)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	}
+	return fmt.Sprint(v)
 }

@@ -548,7 +548,7 @@ func (e *Engine) ResolveHeads(ctx context.Context, repos []*Repo) error {
 		return nil // one repository is as fast through Head
 	}
 	res, err := e.SQL(ctx, `SELECT s.snapshot_id, s.head_target, coalesce(f.peeled_oid, f.target_oid)
-FROM (SELECT snapshot_id, head_target FROM snapshots WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) s
+FROM (SELECT snapshot_id, CASE WHEN head_state = 'detached' THEN NULL ELSE head_target END AS head_target FROM snapshots WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) s
 LEFT JOIN (SELECT snapshot_id, name, peeled_oid, target_oid FROM refs WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) f
 ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target`, snaps)
 	if err != nil {
@@ -604,7 +604,7 @@ ON rc.commit_oid = c.commit_oid`, oids, ids)
 	return ctx.Err()
 }
 
-// Head is the snapshot's default branch peeled to to. The snapshot records every ref the
+// Head is the snapshot's default branch (or the commit of a detached HEAD) peeled to to. The snapshot records every ref the
 // remote advertised, crawled or not (atlas/rfc/0004, Phase 2, slice B): when the default
 // branch was not crawled, as after crawl --commit <id> --baseline none, Head is the one
 // tip the lake crawled for the repository, and it fails when there are none or several.
@@ -638,6 +638,16 @@ func (r *Repo) head(ctx context.Context, to string) (git.OID, error) {
 			}
 		}
 	}
+	d, err := r.DetachedHead(ctx)
+	if err != nil {
+		return "", err
+	}
+	if d != "" {
+		p, err := r.Peel(ctx, d, to)
+		if !errors.Is(err, ErrNotInLake) {
+			return p, err
+		}
+	}
 	tips, err := r.CrawledTips(ctx)
 	if err != nil {
 		return "", err
@@ -645,7 +655,19 @@ func (r *Repo) head(ctx context.Context, to string) (git.OID, error) {
 	if len(tips) == 1 {
 		return r.Peel(ctx, tips[0], to)
 	}
-	return "", notFound("the default branch %s of %s was not crawled and the lake has %d crawled tips for it; name a crawled ref or commit id", branch, r.Row.DisplayName, len(tips))
+	return "", notFound("the default branch %s of %s was not crawled and the lake has %d crawled tips for it; name a crawled ref or commit id%s", branch, r.Row.DisplayName, len(tips), r.noDetachedTargetHint(ctx))
+}
+
+// noDetachedTargetHint is the sentence added to a failed head when the snapshot's HEAD is
+// detached and its head_target is NULL: a snapshot written before issue 731 is repaired
+// only when the repository is crawled again (issue 758), so until then the head cannot be
+// told from the other tips (issue 801). Empty for any other snapshot.
+func (r *Repo) noDetachedTargetHint(ctx context.Context) string {
+	res, err := r.e.SQL(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = ? AND head_state = 'detached' AND head_target IS NULL", r.Snapshot)
+	if err != nil || len(res.Rows) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; the snapshot's detached HEAD has no recorded commit (it was written before that was kept), so crawl %s again", r.Row.DisplayName)
 }
 
 // DefaultBranch is the ref the remote's HEAD pointed at in the last snapshot, such as
@@ -657,7 +679,8 @@ func (r *Repo) DefaultBranch(ctx context.Context) (string, error) {
 		return *r.branch, nil
 	}
 	end := perf.Span(ctx, "head.branch")
-	res, err := r.e.SQL(ctx, "SELECT head_target FROM snapshots WHERE snapshot_id = ?", r.Snapshot)
+	// A detached HEAD has no branch: its head_target is a commit, read by DetachedHead.
+	res, err := r.e.SQL(ctx, "SELECT CASE WHEN head_state = 'detached' THEN NULL ELSE head_target END FROM snapshots WHERE snapshot_id = ?", r.Snapshot)
 	end()
 	if err != nil {
 		return "", err
@@ -668,6 +691,17 @@ func (r *Repo) DefaultBranch(ctx context.Context) (string, error) {
 	}
 	r.branch = &b
 	return b, nil
+}
+
+// DetachedHead is the commit the snapshot's HEAD was detached at (head_target of a
+// detached snapshot), or "" when HEAD named a branch, or the snapshot is older than the
+// crawl that began to record it (issue 731).
+func (r *Repo) DetachedHead(ctx context.Context) (git.OID, error) {
+	res, err := r.e.SQL(ctx, "SELECT head_target FROM snapshots WHERE snapshot_id = ? AND head_state = 'detached'", r.Snapshot)
+	if err != nil || len(res.Rows) == 0 || res.Rows[0][0] == nil {
+		return "", err
+	}
+	return git.OID(res.Rows[0][0].(string)), nil
 }
 
 // CrawledTips are the tips the lake has for the repository: the refs the last snapshot

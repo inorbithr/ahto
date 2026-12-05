@@ -106,7 +106,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.logger.Warn().Err(err).Str("repository", p.Repository.FullName).Msg("webhook: the sync was not queued")
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	s.logger.Info().Str("event", event).Str("job", j.ID).Str("repository", j.RepoName).Msg("webhook: sync queued")

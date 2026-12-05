@@ -162,7 +162,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ts.SetPublic(cfg.Public)
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
-	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
+	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, m != nil)
 	if err != nil {
 		closeRuns()
 		closeTasks()
@@ -175,7 +175,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// GetNodeStats is the exception (atlas/rfc/0037): with sign-in on an admin may still
 	// read it, so there only the other rpcs are denied, by name; without sign-in it is
 	// denied with the rest.
-	if cfg.Public || cfg.Protocol.AllowRemote {
+	if cfg.Public || (cfg.Protocol.AllowRemote && m == nil) {
 		deny := []string{"debug.*"}
 		if m != nil {
 			deny = deny[:0]
@@ -263,7 +263,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
-	start = func() <-chan struct{} { src.Start(); fns.Start(ctx); return src.Warmed() }
+	start = func() <-chan struct{} {
+		src.Start()
+		fns.Start(ctx)
+		if !cmd.Bool("stdio") {
+			logFeedNotice(ctx, src.Security())
+		}
+		return src.Warmed()
+	}
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
@@ -481,16 +488,37 @@ func logLost(lost []runs.Run, err error) {
 // open it again, so a freed file heals without a restart. A serve on a port also takes
 // OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
 // protocol.allow_remote) and prunes the store to its retention every hour.
-func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
-	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
-		// Closed: with public mode or allow_remote every call is refused, so the store is
-		// not even opened, and a receiver asked for by name is an error.
+func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source, signIn bool) (*debug.Server, func(), error) {
+	// A token that is missing or too short stops the start, not the first debug call that
+	// opens the store.
+	var tok string
+	if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" && !cfg.Public {
+		var err error
+		if tok, err = in.Token(); err != nil {
+			return nil, nil, err
+		}
+	}
+	// With sign-in on (signIn: the gateway has identity) allow_remote does not close the
+	// debugger: the gateway's authorizer answers who may read (atlas/rfc/0021, issue #780).
+	remoteClosed := cfg.Protocol.AllowRemote && !signIn
+	if cmd.Name != "serve" || cfg.Public || remoteClosed {
+		// Closed: with public mode or allow_remote without sign-in every call is refused, so
+		// the store is not even opened, and a receiver asked for by name is an error.
 		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
 			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
 		}
 		srv := debug.NewServer(nil, nil, nil)
 		srv.SetPublic(cfg.Public)
 		srv.AllowRemote(cfg.Protocol.AllowRemote)
+		if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" {
+			if cfg.Public {
+				return nil, nil, errors.New("debug.ingest.listen is off in public mode")
+			}
+			// allow_remote: the debug service stays closed (every read refused), but the
+			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
+			stop, err := remoteIngest(ctx, cfg.Debug, tok)
+			return srv, stop, err
+		}
 		return srv, func() {}, nil
 	}
 	var (
@@ -520,7 +548,10 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		ictx, cancel := context.WithCancel(ctx)
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
-		go st.PruneEvery(ictx, time.Hour)
+		// On a loopback gateway the intake runs beside the loopback receiver.
+		if err := startStore(ictx, st, cfg.Debug.Ingest, tok); err != nil {
+			return "", err
+		}
 		addr, err := otlpListen(ictx, cmd, st)
 		if addr != "" {
 			srv.SetIngest(addr)
@@ -554,6 +585,38 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		return nil, nil, err
 	}
 	return srv, stop, nil
+}
+
+// startStore runs what an open debug store needs until ctx ends: the hourly prune and,
+// when debug.ingest is on, the token-guarded write-only intake.
+func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string) error {
+	go st.PruneEvery(ctx, time.Hour)
+	if !in.On() {
+		return nil
+	}
+	addr, err := st.ListenIngest(ctx, in, token)
+	if err != nil {
+		return err
+	}
+	log.Info().Str("addr", addr).Msg("debug ingest listening (token required, write only)")
+	return nil
+}
+
+// remoteIngest opens the debug store for a gateway that allows remote callers and serves the
+// token-guarded write-only intake from it (startStore). The debug service itself stays
+// closed, so nothing can be read back through the gateway. The returned stop closes both.
+func remoteIngest(ctx context.Context, set debug.Settings, token string) (func(), error) {
+	st, err := debug.Open(ctx, set)
+	if err != nil {
+		return nil, err
+	}
+	ictx, cancel := context.WithCancel(ctx)
+	if err := startStore(ictx, st, set.Ingest, token); err != nil {
+		cancel()
+		_ = st.Close()
+		return nil, err
+	}
+	return func() { cancel(); _ = st.Close() }, nil
 }
 
 // otlpListen starts the OTLP/HTTP receiver --otlp-listen asks for and answers its
@@ -700,6 +763,15 @@ func webApp(cmd *ucli.Command) fs.FS {
 		return nil
 	}
 	return ui
+}
+
+// logFeedNotice logs the one startup line that says no advisory feed has synced (or the
+// sync is stale) and names `ahto security sync`. serve does not sync on its own: that is a
+// network call at startup.
+func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Context) string }) {
+	if msg := sec.FeedNotice(ctx); msg != "" {
+		log.Warn().Msg(msg)
+	}
 }
 
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
@@ -867,5 +939,6 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
+		Ingest: debug.IntakeStats().Snapshot,
 	}
 }

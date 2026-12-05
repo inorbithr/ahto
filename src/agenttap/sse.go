@@ -1,6 +1,9 @@
 package agenttap
 
-import "bytes"
+import (
+	"bytes"
+	"io"
+)
 
 // Decoder reads a reply as it streams past and keeps a Turn of what it said. It is an
 // io.Writer, so the gateway tees the response body into it; it never fails a write and
@@ -9,6 +12,13 @@ import "bytes"
 // only while its buffers grow, so a decoder reused across replies does not allocate.
 type Decoder struct {
 	Turn
+	// Each, when set, is called with the data of every event that does not end the reply
+	// (the "[DONE]" of a chat stream, the last event of the others), after the Turn has
+	// read it. It returns false to stop Stream. The slice is the decoder's own and is valid
+	// only during the call. The decoder still counts the event itself, so a caller that
+	// needs the content (a text delta, a tool call's arguments) reads it here and takes
+	// token counts from the Turn.
+	Each    func(data []byte) bool
 	format  Format
 	part    []byte // a line not yet ended
 	data    []byte // the event's data lines, joined with '\n'
@@ -16,6 +26,8 @@ type Decoder struct {
 	skipLF  bool   // the last write ended in '\r'; a '\n' that starts the next ends the same line
 	over    bool   // the event passed MaxEvent
 	long    bool   // the line passed MaxEvent; skip to its end
+	stop    bool   // Each asked to stop, or the reply ended; Stream returns
+	buf     []byte // Stream's read buffer
 }
 
 // NewDecoder returns a decoder for replies in format f.
@@ -28,7 +40,8 @@ func (d *Decoder) Reset(f Format) {
 	d.reset()
 	d.format = f
 	d.part, d.data = keep(d.part), keep(d.data)
-	d.hasData, d.skipLF, d.over, d.long = false, false, false, false
+	d.hasData, d.skipLF, d.over, d.long, d.stop = false, false, false, false, false
+	d.buf = keep(d.buf)
 }
 
 // keep empties b, letting go of it when it grew past keepCap.
@@ -167,10 +180,19 @@ func (d *Decoder) dispatch() {
 	switch {
 	case d.over:
 		d.Dropped++
+	case d.stop:
 	case d.hasData:
 		d.Events++
+		was := d.Done
 		if !d.event(d.data) {
 			d.Dropped++
+		}
+		if d.Each != nil {
+			if d.Done && !was {
+				d.stop = true
+			} else if !d.Each(d.data) {
+				d.stop = true
+			}
 		}
 	}
 	d.data, d.hasData, d.over = d.data[:0], false, false
@@ -217,4 +239,34 @@ func (d *Decoder) Body(b []byte) bool {
 	}
 	d.Done = true
 	return true
+}
+
+// Stream reads r to its end, or until Each stops it or the reply ends, and then closes the
+// decoder. It returns the error of the read, never io.EOF. Reading stops at the end of the
+// reply, so a server that keeps the connection open after it does not hold the caller.
+func (d *Decoder) Stream(r io.Reader) error {
+	if cap(d.buf) == 0 {
+		d.buf = make([]byte, 32<<10)
+	}
+	buf := d.buf[:cap(d.buf)]
+	for !d.stop {
+		n, err := r.Read(buf)
+		if n > 0 {
+			_, _ = d.Write(buf[:n])
+		}
+		if err != nil {
+			if err == io.EOF {
+				d.Close()
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// NotSSE reports that the reply had bytes but no event: not a server-sent event stream
+// (NDJSON from a local server, say). The caller reads the body again with Body.
+func (t *Turn) NotSSE() bool {
+	return t.Events == 0 && t.Bytes > 0
 }

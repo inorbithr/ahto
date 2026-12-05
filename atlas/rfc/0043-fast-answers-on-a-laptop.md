@@ -157,7 +157,13 @@ lake:
     nothing else from the caller's context;
   - `SetHeader`, `SendHeader`, `SetTrailer` and the `Header` and `Trailer` call options;
   - deadlines and cancellation;
-  - the same status codes and messages, size limits included.
+  - the same status codes and messages, size limits included. One exception, found
+    2026-12-05 (issue #892): a deadline that expires while the call is in flight. The
+    transport races it, so `bufconn` answers `DeadlineExceeded` with either "context
+    deadline exceeded" or "stream terminated by RST_STREAM with error code: CANCEL"
+    depending on host load. `TestDirectMatchesBufconn/deadline_expires` therefore compares
+    the code only (`codeOnly` in the case table); every other case, including a deadline
+    that has already passed, still compares the message exactly.
 - What it does not keep: the call returns when the handler does. A handler that ignores
   its context holds the caller past the deadline. On `bufconn` the caller returns at the
   deadline and the handler runs on.

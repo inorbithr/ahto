@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // In public mode a client's SQL query runs at most lake.limits.query_time, whatever
@@ -85,16 +87,36 @@ func TestPublicQueryBounds(t *testing.T) {
 func TestTakePlaceWaits(t *testing.T) {
 	srv := &Server{queries: make(chan struct{}, 1)}
 	srv.queries <- struct{}{}
-	if err := srv.takePlace(t.Context(), srv.queries, 50*time.Millisecond); status.Code(err) != codes.ResourceExhausted {
+	if err := takePlace(t.Context(), srv.queries, 50*time.Millisecond); status.Code(err) != codes.ResourceExhausted {
 		t.Errorf("takePlace on a full gate = %v", err)
 	}
 	go func() { time.Sleep(50 * time.Millisecond); <-srv.queries }()
-	if err := srv.takePlace(t.Context(), srv.queries, 5*time.Second); err != nil {
+	if err := takePlace(t.Context(), srv.queries, 5*time.Second); err != nil {
 		t.Errorf("takePlace with a place given back = %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := srv.takePlace(ctx, srv.queries, time.Second); status.Code(err) != codes.Canceled {
+	if err := takePlace(ctx, srv.queries, time.Second); status.Code(err) != codes.Canceled {
 		t.Errorf("takePlace for a gone client = %v", err)
+	}
+}
+
+// PublicStatusOf keeps the codes of StatusOf and gives an unexpected error a fixed
+// message, so a lake path in the engine's text never reaches a client (#811); StatusOf
+// keeps the text for the gateway.
+func TestPublicStatusOf(t *testing.T) {
+	boom := errors.New("read /srv/lake/tables/x.parquet: boom")
+	if got := StatusOf(boom); status.Code(got) != codes.Internal || !strings.Contains(got.Error(), "/srv/lake") {
+		t.Fatalf("StatusOf = %v", got)
+	}
+	got := PublicStatusOf(boom)
+	if status.Code(got) != codes.Internal || strings.Contains(got.Error(), "/srv") {
+		t.Fatalf("PublicStatusOf = %v", got)
+	}
+	if got := PublicStatusOf(query.ErrInvalid); status.Code(got) != codes.InvalidArgument {
+		t.Fatalf("invalid = %v", got)
+	}
+	if PublicStatusOf(nil) != nil {
+		t.Fatal("nil")
 	}
 }

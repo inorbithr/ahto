@@ -1,10 +1,7 @@
 package source
 
 import (
-	"archive/zip"
-	"bytes"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -26,40 +23,23 @@ import (
 // replaces one affected module with a local folder: it is counted, never a finding.
 func TestSecurityRoutes(t *testing.T) {
 	t.Parallel()
-	var zb bytes.Buffer
-	z := zip.NewWriter(&zb)
-	w, _ := z.Create("GO-2026-0001.json")
-	_, _ = w.Write([]byte(`{"id":"GO-2026-0001","aliases":["CVE-2026-0001"],"summary":"Path traversal in fetcher",
+	osv := `{"id":"GO-2026-0001","aliases":["CVE-2026-0001"],"summary":"Path traversal in fetcher",
 "modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
 "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
 "affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},
  "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]},
  {"package":{"ecosystem":"Go","name":"example.com/folder"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}],
 "references":[{"type":"FIX","url":"https://github.com/example/fetch/commit/0123456789abcdef0123456789abcdef01234567"}],
-"database_specific":{"cwe_ids":["CWE-22"]}}`))
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
+"database_specific":{"cwe_ids":["CWE-22"]}}`
 	kev := `{"catalogVersion":"2026.11.24","vulnerabilities":[{"cveID":"CVE-2026-0001","vendorProject":"Example",
 "product":"Fetch","vulnerabilityName":"Fetch traversal","dateAdded":"2026-11-20","shortDescription":"x",
 "requiredAction":"Patch","dueDate":"2026-12-11","knownRansomwareCampaignUse":"Unknown"}]}`
-	bodies := map[string][]byte{"/go.zip": zb.Bytes(), "/kev.json": []byte(kev)}
-	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if b, ok := bodies[r.URL.Path]; ok {
-			_, _ = w.Write(b)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(feeds.Close)
-	saved := advisory.Feeds
-	advisory.Feeds = []advisory.Feed{
-		{Name: "osv:Go", URL: feeds.URL + "/go.zip", Kind: advisory.OSV, Default: true},
-		{Name: "kev", URL: feeds.URL + "/kev.json", Kind: advisory.KEV, Default: true},
-	}
-	t.Cleanup(func() { advisory.Feeds = saved })
+	feedsURL := serveFeeds(t,
+		fakeFeed{"osv:Go", advisory.OSV, osvZip(t, map[string]string{"GO-2026-0001.json": osv})},
+		fakeFeed{"kev", advisory.KEV, []byte(kev)})
 
 	w0 := fixture(t)
+	clean := strings.TrimSpace(gittest.Git(t, w0, "rev-parse", "HEAD")) // before any dependency
 	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/folder v1.0.0\n"+
 		"\texample.com/safe v0.2.0 // indirect\n)\n\nreplace example.com/folder => ../folder\n", "deps")
 	var s lake.Settings
@@ -67,13 +47,16 @@ func TestSecurityRoutes(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w0, false)
 	var lakeSrc *Server
-	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
-		lakeSrc = src
+	withSecurity := func(src *Server) ([]protocol.Local, []protocol.Surface) {
 		local, err := src.Security().Local()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return []protocol.Local{local}, nil
+	}
+	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		lakeSrc = src
+		return withSecurity(src)
 	})
 
 	// Before a sync: no sources, an empty search with every severity key.
@@ -81,6 +64,21 @@ func TestSecurityRoutes(t *testing.T) {
 	f.rest(t, "/v1/security/sources", nil, &src)
 	if len(src.GetSources()) != 0 || len(src.GetKnown()) != 2 {
 		t.Fatalf("sources before a sync = %v", &src)
+	}
+	// No feed has synced: the posture is unknown, never grade A.
+	var repos0 sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos0)
+	var p0 securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repos0.GetRepositories()[0].GetId()}}, &p0)
+	if p0.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || p0.GetFeeds() != securityv1.FeedState_FEED_STATE_NEVER_SYNCED ||
+		p0.GetFeedsSynced() != nil || !strings.Contains(p0.GetGradeReason(), "never synced") {
+		t.Fatalf("posture before a sync = %v", &p0)
+	}
+	if !strings.Contains(p0.GetGradeReason(), "no known vulnerable version") {
+		t.Fatalf("the old grade reason was dropped: %q", p0.GetGradeReason())
+	}
+	if n := lakeSrc.Security().FeedNotice(t.Context()); !strings.Contains(n, "no advisory feed has ever synced") || !strings.Contains(n, "ahto security sync") {
+		t.Fatalf("startup notice before a sync = %q", n)
 	}
 	var empty securityv1.SearchAdvisoriesResponse
 	f.rest(t, "/v1/security/advisories", nil, &empty)
@@ -203,8 +201,45 @@ func TestSecurityRoutes(t *testing.T) {
 		len(p.GetBySeverity()) != 6 || p.GetBySeverity()[1].GetValue() != "high" || p.GetBySeverity()[1].GetCount() != 1 ||
 		p.GetDependencies().GetTotal() != 3 || p.GetDependencies().GetDirect() != 2 || len(p.GetManifests()) != 1 ||
 		p.GetOldestOpenPublished().AsTime().Format("2006-01-02") != "2026-10-30" || len(p.GetExposure()) != 1 ||
-		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" {
+		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" ||
+		p.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED || p.GetFeedsSynced() == nil {
 		t.Fatalf("posture = %v", &p)
+	}
+	// Synced and no match is grade A (the commit before go.mod has no dependency); a sync
+	// older than lake.security.feed_max_age is stale: no finding is unknown, findings grade.
+	// A server reads its settings while it polls, so the feed age is never changed on a
+	// running one: each age is its own server over the same lake.
+	withAge := func(age time.Duration) *fixtureServer {
+		s := s
+		s.Security.FeedMaxAge = age
+		return serveWith(t, w0, s, withSecurity)
+	}
+	posture := func(f *fixtureServer, commit string) *securityv1.GetPostureResponse {
+		var r securityv1.GetPostureResponse
+		f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}, "commit": {commit}}, &r)
+		return &r
+	}
+	if pc := posture(f, clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+		t.Fatalf("synced, no match = %v", pc)
+	}
+	if n := lakeSrc.Security().FeedNotice(t.Context()); n != "" {
+		t.Fatalf("startup notice after a sync = %q", n)
+	}
+	stale := withAge(time.Nanosecond)
+	if n := stale.srv.Security().FeedNotice(t.Context()); !strings.Contains(n, "feed_max_age") || !strings.Contains(n, "ahto security sync") {
+		t.Fatalf("startup notice for a stale sync = %q", n)
+	}
+	if pc := posture(stale, clean); pc.GetGrade() != securityv1.Grade_GRADE_UNSPECIFIED || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE ||
+		pc.GetFeedsSynced() == nil || !strings.Contains(pc.GetGradeReason(), "feed_max_age") ||
+		!strings.Contains(pc.GetGradeReason(), "no manifest or lockfile") { // the old reason is kept
+		t.Fatalf("stale, no match = %v", pc)
+	}
+	if ps := posture(stale, ""); ps.GetGrade() != securityv1.Grade_GRADE_F || ps.GetFeeds() != securityv1.FeedState_FEED_STATE_STALE {
+		t.Fatalf("stale with a finding = %v", ps)
+	}
+	off := withAge(0)
+	if pc := posture(off, clean); pc.GetGrade() != securityv1.Grade_GRADE_A || pc.GetFeeds() != securityv1.FeedState_FEED_STATE_SYNCED {
+		t.Fatalf("check off = %v", pc)
 	}
 	var dl securityv1.ListDependenciesResponse
 	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "vulnerable_only": {"true"}}, &dl)
@@ -235,7 +270,7 @@ func TestSecurityRoutes(t *testing.T) {
 		t.Fatalf("sources after a sync = %v", &src)
 	}
 	for _, x := range src.GetSources() {
-		if x.GetStatus() != "ok" || x.GetRecords() != 1 || x.GetFetched() == nil || !strings.HasPrefix(x.GetUrl(), feeds.URL) {
+		if x.GetStatus() != "ok" || x.GetRecords() != 1 || x.GetFetched() == nil || !strings.HasPrefix(x.GetUrl(), feedsURL) {
 			t.Fatalf("source = %v", x)
 		}
 	}

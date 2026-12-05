@@ -388,14 +388,18 @@ func isTestFile(col string, poly bool) string {
 var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
+// nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols,
+// DeclLineSQL and the versions of addHistory read.
+const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc`
+
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
-// clause over f and symbols s) with line: the line after the last line of the
-// definition's doc comment, else start_line. The line comes from query.DeclLineSQL, the
-// same expression every other declaration view uses.
+// clause over f and symbols s, or nsym s for a name) with line: the line after the last
+// line of the definition's doc comment, else start_line. The line comes from
+// query.DeclLineSQL, the same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
-	// _dc reads the doc comments of the files of _s only (query.DocEndSQL).
-	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid FROM `+name+`_s`))
+	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
+	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM `+name+`_s WHERE name_line IS NULL`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
   `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
@@ -437,8 +441,14 @@ func inPath(col string, call function.BuiltinCall) (string, []any) {
 // Type of Type.Method), directory (pkg.Func where no container pkg holds Func: the plain
 // function Func in a directory named pkg), or none (pkg is neither). The tree at the
 // commit decides, also for the history, which reads older versions of it.
+//
+// It adds nsym first: the symbols of the bare name in every blob of the lake. The parts
+// of a name (rule, the definitions d or t, the versions v) read nsym, not symbols, so the
+// table, sorted by blob and not by name, is scanned for the name once per query instead
+// of once per part.
 func addRule(p *parts, call function.BuiltinCall) {
 	name, container, fromName, _ := symbolName(call)
+	p.sql("nsym", `SELECT `+nsymCols+` FROM symbols WHERE name = ?`, name)
 	if !fromName {
 		how := "name"
 		if container != "" {
@@ -448,7 +458,7 @@ func addRule(p *parts, call function.BuiltinCall) {
 		return
 	}
 	scope, scopeArgs := inPath("f.path", call)
-	const from = `SELECT 1 FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.name = ? AND `
+	const from = `SELECT 1 FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.name = ? AND `
 	args := append([]any{name, container}, scopeArgs...)
 	args = append(args, name, container, container)
 	p.sql("rule", `SELECT CASE WHEN EXISTS (`+from+`ltrim(coalesce(s.container, ''), '*') = ? AND `+scope+`) THEN 'container'
@@ -479,6 +489,22 @@ func noSymbolHint(c git.OID) string {
 		"To read a branch: crawl it (source_add_repository with branches or all_branches), then call again with commit_oid set to its name or commit id. source_search finds the name as text",
 		c.String()[:min(12, len(c))])
 }
+
+// The ORDER BY tails the agent tools share, one definition each, so two tools never order
+// the same rows differently (#820, #823, #842).
+
+// symbolKeys breaks ties between definition rows after the path: position, name, container
+// and index in the file. prefix is the table alias ("s." or "").
+func symbolKeys(prefix string) string {
+	return prefix + "start_line, " + prefix + "name, " + prefix + "container, " + prefix + "idx"
+}
+
+// callerKeys breaks ties between caller rows, after near (explain_change puts test code last
+// between the two).
+const callerKeys = `path, line, caller, how, d_path, d_line, d_name`
+
+// ownerKeys ranks authors: most changes, then latest change, then name.
+const ownerKeys = `count(DISTINCT commit_oid) DESC, max(author_ts) DESC, author_name`
 
 // ofTarget ends the detail of a caller or reference row with the definition it is of
 // ("of F at p/f.go:4") only when the tree has more than one (non-field) definition of the
@@ -511,11 +537,12 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 }
 
 // addDefinitions adds d, the definitions of the name, container and path params at the
-// tree f: at most max, code before tests and declarations before fields.
+// tree f, read from nsym (addRule): at most max, code before tests and declarations
+// before fields.
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
-	addSymbols(p, "d", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
-QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line) <= `+strconv.Itoa(max), args...)
+	addSymbols(p, "d", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE `+cond+`
+QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, `+symbolKeys("s.")+`) <= `+strconv.Itoa(max), args...)
 }
 
 // callersSQL is the calls in the tree f of a definition of d: one row per call site,
@@ -543,6 +570,8 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 
 // callSitesSQL is cc, the call sites callersSQL reads before it names the function each is
 // in: the symbols are looked up only in the files of these calls (us), not joined whole.
+// di, the files that import a definition's directory, only matters to a method (near0 is
+// 0 for anything else), so it reads the imports of methods' directories only.
 var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
@@ -553,7 +582,7 @@ var callSitesSQL = `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.contai
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
-LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
+LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -617,9 +646,9 @@ func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
 		narrow = ` AND h.path IN (SELECT path FROM d)`
 	}
 	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s", "SELECT new_oid FROM h")+` AS line, s.end_line::BIGINT AS end_line
-FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+FROM h JOIN nsym s ON s.blob_oid = h.new_oid
 WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
-QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, args...)
+QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
 	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
   v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
@@ -674,7 +703,7 @@ FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND (? = 'all' O
 UNION ALL
 SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
 FROM rule WHERE rule = 'none'
-) ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
+) ORDER BY pos, path, kind, container, line, signature, commit_oid LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
 }
 
 // explainSections are the sections of explain_symbol, in answer order (the o of u).
@@ -744,38 +773,38 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"definition": `
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
-    row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d`,
+    row_number() OVER (ORDER BY kind = 'field', path, ` + symbolKeys("") + `) FROM d`,
 		"doc": `
   SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(` + query.HideEmailsSQL("doc") + `, 500),
-    row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL`,
+    row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d WHERE doc IS NOT NULL`,
 		"caller": `
   SELECT 3, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT ` + isTest("path"),
+    row_number() OVER (ORDER BY near, ` + callerKeys + `) FROM callers WHERE NOT ` + isTest("path"),
 		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
-    row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee)
+    row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee, d.path, c.resolution, c.import_path)
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx
   WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM d)
   GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path`,
 		"reference": `
   SELECT 5, 'reference', path, line, "user", kind || ' use'` + ofTarget + `,
-    row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT ` + isTest("path"),
+    row_number() OVER (ORDER BY path, line, "user", kind, d_path, d_line, d_name) FROM refs WHERE NOT ` + isTest("path"),
 		// A test row counts the calls and the references in the test; when it has
 		// references, the calls are said apart, so section=caller,test counts call sites.
 		"test": `
   SELECT 6, 'test', path, min(line), test,
     count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
-    row_number() OVER (ORDER BY min(near), path, min(line))
+    row_number() OVER (ORDER BY min(near), path, min(line), test)
   FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
 		"history": `
   SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
-    row_number() OVER (ORDER BY pos, path) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
+    row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
 		"owner": `
   SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
+    row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
 		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
@@ -784,7 +813,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"security": `
   SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
     coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
-    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
+    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid, advisory_id)
   FROM (` + fixesSQL("SELECT commit_oid FROM sc") + `)`,
 	}
 	u := `
@@ -822,8 +851,8 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	addRule(p, call)
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
-	addSymbols(p, "t", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
-QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
+	addSymbols(p, "t", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
+QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, `+symbolKeys("s.")+`) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> '' AND c.blob_oid IN (SELECT blob_oid FROM t)`)
 	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
@@ -848,7 +877,7 @@ FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx W
   LEFT JOIN own ON own.blob_oid = o.blob_oid AND own.idx = o.idx
   WHERE o.body_hash = t.body_hash OR (sh.shared IS NOT NULL AND tn.n >= 3))
 WHERE match = 'exact' OR score * 100 >= `+min+`
-ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
+ORDER BY score DESC, same_signature DESC, path, line, name, container LIMIT `+limit(call))
 	// An answer with no match says why in one row: the definition compared (match none,
 	// shared_calls the names it calls), or not_found.
 	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls, ` + matchedSQL + ` AS matched FROM (
@@ -858,7 +887,7 @@ ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
   FROM t WHERE NOT EXISTS (SELECT 1 FROM res)
   UNION ALL
   SELECT 2, NULL, NULL, CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END, NULL, NULL, 'not_found', NULL, NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM t)
-) ORDER BY o, score DESC, same_signature DESC, path, line`, []any{noMatchHint(call), call.Args["name"]}, nil
+) ORDER BY o, score DESC, same_signature DESC, path, line, name, container`, []any{noMatchHint(call), call.Args["name"]}, nil
 }
 
 // MaxImpactRanges is the most changed ranges impact reads: a diff past it is refused,
@@ -1074,10 +1103,10 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sql := nf + `
   UNION ALL
   SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
-    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line) FROM d
+    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
-    row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line)
+    row_number() OVER (ORDER BY near, ` + isTest("path") + `, ` + callerKeys + `)
   FROM ` + callers + `
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
@@ -1094,12 +1123,12 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   UNION ALL
   SELECT 5, 'history', min(path), NULL, ` + query.HideEmailsSQL("author_name") + `,
     left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
-    row_number() OVER (ORDER BY pos) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
+    row_number() OVER (ORDER BY pos, commit_oid) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
   UNION ALL
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
     count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
     CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
-    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
+    row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
 	}
 	p.sql("u", sql, args...)

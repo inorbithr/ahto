@@ -421,7 +421,7 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 		defer func() { _ = f.Close() }()
 		return limited(w, f, limit, name)
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !loopback.Host(u.Hostname())) {
+	if !loopback.HTTPSOrLocal(u) {
 		return fmt.Errorf("%s: a release is downloaded over https only", from)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, from+"/"+name, nil)

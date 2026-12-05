@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -143,19 +143,6 @@ const (
 		"CVE-2026-0001,0.00123,0.41\nCVE-2026-0002,0.91,0.998\n"
 )
 
-func testLake(t *testing.T) *lake.Lake {
-	t.Helper()
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	return l
-}
-
 func sqlRows(t *testing.T, l *lake.Lake, q string) [][]any {
 	t.Helper()
 	e, err := query.Open(t.Context(), l)
@@ -190,7 +177,7 @@ func TestSync(t *testing.T) {
 	saved := Feeds
 	Feeds = feeds
 	t.Cleanup(func() { Feeds = saved })
-	l := testLake(t)
+	l := laketest.TempLake(t)
 	clock := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 	opts := Options{Feeds: feeds, Client: srv.Client(), Now: func() time.Time { return clock }}
 
@@ -289,7 +276,7 @@ func TestSync(t *testing.T) {
 // answers with zero counts, then words, ids, aliases, filters, facets, orders and pages,
 // and one advisory whole by its id or an alias.
 func TestSearchAndDetail(t *testing.T) {
-	l := testLake(t)
+	l := laketest.TempLake(t)
 	e, err := query.Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)
@@ -392,7 +379,7 @@ func TestSearchAndDetail(t *testing.T) {
 // TestSyncNothingRead leaves the lake as it was when no feed can be read at all.
 func TestSyncNothingRead(t *testing.T) {
 	srv := newFeedServer(t, map[string][]byte{})
-	l := testLake(t)
+	l := laketest.TempLake(t)
 	seq := l.Current().Seq
 	_, err := Sync(t.Context(), l, Options{Feeds: []Feed{{Name: "kev", URL: srv.URL + "/kev.json", Kind: KEV}}, Client: srv.Client()})
 	if err == nil || !strings.Contains(err.Error(), "404") {

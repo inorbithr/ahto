@@ -13,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // Derive flattens the head tree into tree_files once (the crawl does not write it) and keeps
@@ -27,11 +28,7 @@ func TestDerive(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	crawlOnce := func() {
 		t.Helper()
 		in, err := crawl.ResolveInputs(s, []string{src})
@@ -159,11 +156,7 @@ func TestTreeFilesAtTips(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -303,10 +296,7 @@ func TestTreeFilesOfUnselectedTags(t *testing.T) {
 		s.SetDefaults()
 		s.Dir = filepath.Join(t.TempDir(), "lake")
 		s.Derive.TagTrees = on
-		l, err := lake.Open(t.Context(), s, lake.Write)
-		if err != nil {
-			t.Fatal(err)
-		}
+		l := laketest.OpenWrite(t, s)
 		in, err := crawl.ResolveInputs(s, []string{src})
 		if err != nil {
 			t.Fatal(err)
@@ -352,11 +342,7 @@ func TestTagTreesSkipCommitMissingFromMirror(t *testing.T) {
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	s.Derive.TagTrees = true
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{fork, src})
 	if err != nil {
 		t.Fatal(err)

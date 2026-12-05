@@ -227,6 +227,15 @@ core list. `protocol.mcp.brief: false` makes every list full unless it says `bri
 list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
 tools of the `source` group.
 
+`/mcp?repo=<repository>` scopes a client to one repository: on `tools/call`, a tool whose
+input has a `repo` or `repository` argument gets the scope when the call leaves that
+argument out or empty. The scope is a repository id or a name as `source_list_repositories`
+gives it (`owner/name`); an argument the call gives wins over it. It names one repository,
+so a comma is refused with 400, as is a value longer than 200 bytes. It combines with
+`tools`, `/mcp?tools=core&repo=golang/go`, and each scope is its own list in the 64 the
+gateway keeps. A repository the lake does not have answers `not_found` on the call, as the
+same argument would.
+
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or
@@ -547,6 +556,28 @@ as `5s`) as query parameters; it answers `Cache-Control: no-store` and no `ETag`
 curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
 curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
 ```
+
+### ahto-light
+
+A build with the tag `ahto_light` (`CGO_ENABLED=0 go build -tags ahto_light ./entrypoint`)
+has no cgo and no DuckDB. It reaches the lake through a running `ahto query-service`
+(Arrow Flight SQL) and answers `ahto query sql`, `ahto query file` and `ahto serve`. Its
+gateway offers `source_run_query` (and `source_stream_query` where the surface exposes it),
+the Arrow route `/arrow/v1/<repo>/query`, and the typed calls the service answers as Flight
+actions: `source_get_blame`, `source_get_schema`, `source_list_repositories`,
+`source_list_refs` and `source_resolve`. They run the full build's engine code in the service,
+read-only, behind the same token. Nothing else of the source service. Point it at the
+service with `--service` (or `AHTO_QUERY_SERVICE_ADDR`), `--token-file` (or
+`AHTO_QUERY_SERVICE_TOKEN`), and `--tls` with `--ca`.
+
+It is an option for advanced users and never the default: every statement is a network
+round trip to the service, and the commands that need the lake in process (crawl, blame,
+files and so on) are in the full build only.
+
+`AHTO_LIGHT=1 scripts/build.sh linux/amd64 darwin/arm64 windows/amd64` builds light archives
+(`ahto-light-<os>-<arch>`, static, no C compiler needed) and `dist/SHA256SUMS-light`. The light
+binary is about a fifth of the size of the full one and starts in a few milliseconds. `mise run
+build:light` (part of `mise run ci`) keeps DuckDB out of it.
 
 ## The task service
 

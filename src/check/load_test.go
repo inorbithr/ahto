@@ -1,7 +1,10 @@
 package check
 
 import (
+	"bytes"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +15,7 @@ func TestDefaultJobs(t *testing.T) {
 	}{
 		{true, 14, 14}, {true, 1, 1},
 		{false, 14, 3}, {false, 16, 4}, {false, 4, 1}, {false, 2, 1}, {false, 1, 1},
+		{false, 32, 8}, {false, 48, 8}, {false, 128, 8}, {true, 48, 48},
 	} {
 		if got := defaultJobs(c.ci, c.cpus); got != c.want {
 			t.Errorf("defaultJobs(%v, %d) = %d, want %d", c.ci, c.cpus, got, c.want)
@@ -54,5 +58,16 @@ func TestShareMachineInCI(t *testing.T) {
 	r.ShareMachine(3)
 	if r.Procs != 0 {
 		t.Errorf("Procs = %d in CI, want 0", r.Procs)
+	}
+}
+
+// `ahto check jobs` prints DefaultJobs, which mise.toml's check task passes to mise as -j.
+func TestJobsCommand(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := Main(t.Context(), []string{"jobs"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if got, want := strings.TrimSpace(out.String()), strconv.Itoa(DefaultJobs()); got != want {
+		t.Errorf("jobs printed %q, want %q", got, want)
 	}
 }

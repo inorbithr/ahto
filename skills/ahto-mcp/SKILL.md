@@ -19,7 +19,7 @@ skipped skill.
 
 ## First call
 
-`source_list_repositories` gives the repository ids. Every other tool takes `repo`.
+`source_list_repositories` gives the repository ids. The `source_*` and `security_*` tools take `repo`; `explain_symbol`, `impact`, `relevant_tests`, `explain_change` and `hot_files` take `repository`. Every tool takes either name for the same value (both with different values is an error).
 
 ## ahto first, the shell last
 

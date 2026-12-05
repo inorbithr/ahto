@@ -1,8 +1,12 @@
 package protocol
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,6 +27,7 @@ type view struct {
 	core   bool   // keeps only coreTools, with the short coreInstructions and coreDescriptions
 	schema bool   // a brief list that also has each tool's outputSchema and sends structuredContent (?tools=schema)
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
+	repo   string // ?repo=: the repository a call that names none reads (scopeRepo)
 }
 
 // coreTools are the tools an agent answering questions about code and history calls:
@@ -82,10 +87,26 @@ func (v view) has(name string) bool {
 // (protocol.mcp.default_tools); one that names anything lists every tool of its groups
 // unless it says core, and is brief unless it says full or protocol.mcp.brief is false.
 // A group no tool has keeps nothing.
+//
+// ?repo= names one repository, by id or name, that a call naming none reads (scopeRepo).
 func requestView(r *http.Request, def view) (view, error) {
 	if r == nil {
 		return def, nil
 	}
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if strings.Contains(repo, ",") || len(repo) > maxRepoArg {
+		return def, fmt.Errorf("repo: %q is not one repository id or name", repo)
+	}
+	v, err := toolsView(r, def)
+	v.repo = repo
+	return v, err
+}
+
+// maxRepoArg bounds ?repo=, which is a view key: a repository id or an owner/name.
+const maxRepoArg = 200
+
+// toolsView is the view of a request's ?tools=, as requestView says.
+func toolsView(r *http.Request, def view) (view, error) {
 	words := strings.Split(r.URL.Query().Get("tools"), ",")
 	if !slices.ContainsFunc(words, func(w string) bool { return strings.TrimSpace(w) != "" }) {
 		return def, nil
@@ -200,4 +221,110 @@ func (g *Gateway) requestServer(r *http.Request) *mcp.Server {
 		return nil
 	}
 	return g.server(v)
+}
+
+// scopeRepo fills the repository of a tool call that names none with the view's ?repo=.
+// An agent working on one repository then reads only it: a call with no repository
+// otherwise answers from every repository in the lake (source_search), or is refused
+// when several hold the path or the name. A call that names a repository keeps it.
+func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+				if key, _ := g.repoArg(call.Params.Name); key != "" {
+					var a *argSet
+					a, ctx = argsFor(ctx, call.Params.Arguments)
+					call.Params.Arguments = withDefaultArg(a, key, repo)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// repoArg is the argument that names a tool's repository, repo or repository; "" when
+// the tool takes none or is unknown. alias is the other name, which aliasRepo accepts
+// for it; "" when the tool has both names (or neither) in its schema.
+func (g *Gateway) repoArg(tool string) (key, alias string) {
+	e, ok := g.entry(tool)
+	if !ok {
+		return "", ""
+	}
+	in, _ := e.full.InputSchema.(map[string]any)
+	props, _ := in["properties"].(map[string]any)
+	names := []string{"repo", "repository"}
+	for i, k := range names {
+		if _, ok := props[k]; ok {
+			if _, both := props[names[1-i]]; both {
+				return k, ""
+			}
+			return k, names[1-i]
+		}
+	}
+	return "", ""
+}
+
+// aliasRepo lets every tool that reads one repository take either name: a call that
+// writes the alias (repository for a tool that advertises repo, repo for one that
+// advertises repository) is read as the advertised name. Both names with different
+// values is refused. It runs before scopeRepo and before the tool decodes its arguments,
+// so the source_*, security_* and direct built-in tools share this one rule.
+func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+			if key, alias := g.repoArg(call.Params.Name); alias != "" && mayHaveArg(call.Params.Arguments, alias) {
+				var a *argSet
+				a, ctx = argsFor(ctx, call.Params.Arguments)
+				args, err := renameArg(a, alias, key)
+				if err != nil {
+					return toolError(invalid(err)), nil
+				}
+				call.Params.Arguments = args
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
+// mayHaveArg is false when args cannot hold the argument name: it is not there spelled
+// plainly, and there is no backslash (a JSON-escaped spelling of the key). One byte scan, so
+// most calls, which do not write the alias, decode nothing.
+func mayHaveArg(args json.RawMessage, name string) bool {
+	return bytes.Contains(args, []byte(`"`+name+`"`)) || bytes.Contains(args, []byte(`\`))
+}
+
+// renameArg is the arguments with the argument from written as to. Both with different
+// values is an error. Arguments that are not a JSON object are kept, for the tool to refuse.
+func renameArg(a *argSet, from, to string) (json.RawMessage, error) {
+	m, isObject := a.object()
+	v, ok := m[from]
+	if !isObject || !ok {
+		return a.raw, nil
+	}
+	if w, both := m[to]; both {
+		var x, y any
+		if json.Unmarshal(v, &x) != nil || json.Unmarshal(w, &y) != nil || !reflect.DeepEqual(x, y) {
+			return nil, fmt.Errorf("%s and %s name the same repository and differ: give one, or the same value", to, from)
+		}
+	}
+	delete(m, from)
+	a.set(to, v)
+	return a.bytes()
+}
+
+// withDefaultArg is the arguments with key set to value when they have no key, or an empty
+// one. Arguments that are not a JSON object are kept as they are, for the tool to refuse.
+func withDefaultArg(a *argSet, key, value string) json.RawMessage {
+	m, isObject := a.object()
+	if !isObject {
+		return a.raw
+	}
+	var have string
+	if raw, ok := m[key]; ok && (json.Unmarshal(raw, &have) != nil || strings.TrimSpace(have) != "") {
+		return a.raw
+	}
+	v, _ := json.Marshal(value)
+	a.set(key, v)
+	out, _ := a.bytes() // on a failed encode a.raw is still the arguments as they came
+	return out
 }

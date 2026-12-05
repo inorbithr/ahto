@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
 // workerSupported is false where there is no process group to kill and no rlimit: the
@@ -21,7 +22,14 @@ func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
 
 func runtimeCPUs() int { return runtime.NumCPU() }
 
-func watchWorker(caps, int, func(string)) {}
+// capWatch is the watch of a worker, which needs the process caps this system lacks.
+type capWatch struct{}
+
+func newCapWatch(int, func(string)) *capWatch { return &capWatch{} }
+
+func (*capWatch) begin(caps, time.Duration) {}
+
+func (*capWatch) end(int) bool { return true }
 
 func applyCaps(caps) error { return nil }
 

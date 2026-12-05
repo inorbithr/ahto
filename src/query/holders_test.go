@@ -12,6 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/git/gittest"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // HoldersOfPath resolves the heads side by side and walks the path in one query. Its answer
@@ -23,11 +24,7 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	var rows []lake.RepositoryRow
 	add := func(files map[string]string, msg string) {
 		src := gittest.Init(t)

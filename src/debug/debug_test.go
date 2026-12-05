@@ -6,11 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path"
 	"path/filepath"
+	"runtime"
+	runtimedebug "runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +110,83 @@ func TestParseCrash(t *testing.T) {
 	}
 	if top, ok := c.top(); !ok || top.Function != "runtime.gopark" {
 		t.Fatalf("top %+v", top)
+	}
+}
+
+// Lines the helpers below panic at, recorded where they run so the test needs no source
+// file (a -trimpath build has none to read).
+var crashLine, nestedLine int
+
+// crashF panics in a map write.
+func crashF() {
+	var m map[string]int
+	_, _, l, _ := runtime.Caller(0)
+	crashLine = l + 2
+	m["x"] = 1 //nolint:staticcheck // SA5000: the nil map write is the panic under test
+}
+
+// recoveredStack runs f; a deferred recover takes the stack, as an HTTP middleware does.
+func recoveredStack(f func()) string {
+	var stack string
+	func() {
+		defer func() {
+			if recover() != nil {
+				stack = string(runtimedebug.Stack())
+			}
+		}()
+		f()
+	}()
+	return stack
+}
+
+// nestedCrash: a deferred function panics again while crashF's panic is running.
+func nestedCrash() {
+	defer func() {
+		_, _, l, _ := runtime.Caller(0)
+		nestedLine = l + 2
+		panic("second")
+	}()
+	crashF()
+}
+
+// TestCrashTop: the stack a deferred recover records starts at the handler, so top() starts
+// after the nearest "panic(" frame (#763). That is the first one: when a deferred function
+// panics during a panic, the stack reads handler, panic(second), deferred function,
+// panic(first), original frames, and the deferred function is the real crasher.
+func TestCrashTop(t *testing.T) {
+	const head = "panic: boom\n\ngoroutine 1 [running]:\n"
+	frame := func(fn, file string, line int) string {
+		return fmt.Sprintf("%s(0x1)\n\t%s:%d +0x1d\n", fn, file, line)
+	}
+	pnc := frame("panic", "/usr/local/go/src/runtime/panic.go", 800)
+	for _, tc := range []struct {
+		name  string
+		stack string
+		fn    string // suffix of the top function
+		file  string // base name of the top file
+		line  int    // 0: any
+	}{
+		{"no panic frame", head + frame("main.run", "/b/app/run.go", 7) + frame("main.main", "/b/app/main.go", 3), "main.run", "run.go", 7},
+		{"panic is the last frame", head + frame("main.handler", "/b/app/h.go", 9) + pnc, "main.handler", "h.go", 9},
+		{"only runtime frames after panic", head + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("runtime.goPanicIndex", "/usr/local/go/src/runtime/panic.go", 115) + frame("runtime.main", "/usr/local/go/src/runtime/proc.go", 283), "runtime.goPanicIndex", "panic.go", 115},
+		{"handler then panicking frame", head + frame("runtime/debug.Stack", "/usr/local/go/src/runtime/debug/stack.go", 26) + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("main.crash", "/b/app/c.go", 21) + frame("main.main", "/b/app/main.go", 3), "main.crash", "c.go", 21},
+		{"nested panic, synthetic", head + frame("main.handler", "/b/app/h.go", 9) + pnc + frame("main.deferred", "/b/app/d.go", 30) + pnc + frame("main.crash", "/b/app/c.go", 21), "main.deferred", "d.go", 30},
+		{"recovered panic", "panic: boom\n\n" + recoveredStack(crashF), ".crashF", "debug_test.go", -1},
+		{"recovered nested panic", "panic: boom\n\n" + recoveredStack(nestedCrash), ".nestedCrash.func1", "debug_test.go", -2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			top, ok := parseCrash(tc.stack).top()
+			line := tc.line
+			switch line {
+			case -1:
+				line = crashLine
+			case -2:
+				line = nestedLine
+			}
+			if !ok || !strings.HasSuffix(top.Function, tc.fn) || filepath.Base(top.File) != tc.file || int(top.Line) != line {
+				t.Fatalf("top %+v, want %s at %s:%d", top, tc.fn, tc.file, line)
+			}
+		})
 	}
 }
 
@@ -258,7 +338,9 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func post(t *testing.T, url, ct string, body []byte, gz bool) (int, string) {
+// post sends body to url. header is name, value pairs set on the request; a "Host" pair sets
+// the request's Host.
+func post(t *testing.T, url, ct string, body []byte, gz bool, header ...string) (int, string) {
 	t.Helper()
 	if gz {
 		var buf bytes.Buffer
@@ -274,6 +356,13 @@ func post(t *testing.T, url, ct string, body []byte, gz bool) (int, string) {
 	req.Header.Set("Content-Type", ct)
 	if gz {
 		req.Header.Set("Content-Encoding", "gzip")
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		if header[i] == "Host" {
+			req.Host = header[i+1]
+			continue
+		}
+		req.Header.Set(header[i], header[i+1])
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

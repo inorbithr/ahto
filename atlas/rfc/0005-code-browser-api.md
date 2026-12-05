@@ -430,7 +430,7 @@ default build.
 ### Edits to shared areas
 
 - `proto/ahto/source/v1/source.proto`: the two rpcs and their messages (added only).
-- `src/source/source.go`: one line in `grpcError`, one in `Surfaces`.
+- `src/source/source.go`: one line in `StatusOf`, one in `Surfaces`.
 - `src/protocol` and `src/base`: unchanged.
 
 ### Tests

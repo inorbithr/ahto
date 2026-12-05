@@ -28,8 +28,8 @@ import (
 
 // Route is one upstream and the credential added to every request sent to it.
 type Route struct {
-	// Upstream is the base URL requests go to. It must be https. A path in it is
-	// joined in front of the request's path.
+	// Upstream is the base URL requests go to. It must be https, or http to a loopback host. A path in it
+	// is joined in front of the request's path.
 	Upstream string
 	// Header is the header that carries the credential, such as "x-api-key". The client
 	// sends the route's token in the same header: "Bearer <token>" when it is
@@ -87,8 +87,8 @@ type Handler struct {
 // Close it when no request is left.
 func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 	up, err := url.Parse(r.Upstream)
-	if err != nil || up.Scheme != "https" || up.Host == "" {
-		return nil, fmt.Errorf("egress: upstream %q is not an https URL", r.Upstream)
+	if err != nil || !loopback.HTTPSOrLocal(up) {
+		return nil, fmt.Errorf("egress: upstream %q is not an https URL (http only to a loopback host)", r.Upstream)
 	}
 	if http.CanonicalHeaderKey(r.Header) == "" || r.Value == "" {
 		return nil, errors.New("egress: a route needs a header and a value")

@@ -7,7 +7,6 @@ package filelist
 import (
 	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/records"
 )
@@ -92,21 +92,11 @@ func (s Stamp) ok() bool {
 
 // CurrentStamp reads the stamp of the lake in dir as it is now, for version.
 func CurrentStamp(dir, version string) (Stamp, error) {
-	data, err := os.ReadFile(filepath.Join(dir, lakedir.Marker))
+	h, err := lake.ReadHead(dir)
 	if err != nil {
 		return Stamp{}, err
 	}
-	var m struct {
-		LakeID string `json:"lake_id"`
-	}
-	if err := json.Unmarshal(data, &m); err != nil {
-		return Stamp{}, err
-	}
-	cur, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(lakedir.Current)))
-	if err != nil {
-		return Stamp{}, err
-	}
-	s := Stamp{Version: version, LakeID: m.LakeID, Manifest: strings.TrimSpace(string(cur))}
+	s := Stamp{Version: version, LakeID: h.LakeID, Manifest: h.Name}
 	if !s.ok() {
 		return Stamp{}, errors.New("filelist: the lake has no lake id or no published manifest")
 	}

@@ -603,7 +603,8 @@ Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
 - The site: a fresh clone of ahto-site `main` at e6f2203 (PR #12, the compare audit). `pnpm
   check` passed (49 pass, 1 skipped). Sent as the deploy skill says: assets first without
   `--delete`, then the rest with `--delete --exclude /assets --exclude /speed`, then `chown
-  root:root` outside `speed/`, which stays `ahto:ahto`. The server's Caddy site file matches
+  root:root` outside `speed/`, which stays `ahto:ahto`. (That exclude list is too short and
+  was replaced on 2026-12-05; see "Site deploys keep bench/ and release/" below.) The server's Caddy site file matches
   the clone's `deploy/ahto.dev.caddy`, so Caddy was not reloaded; Caddy is v2.11.9.
 - Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `https://ahto.dev/` and
   `/compare/` answer 200. The built bundles and the live page, the live main bundle and the
@@ -1445,6 +1446,59 @@ of one per unit (the advisories and speed services had the same gap).
   the unit's log there, and a real webhook. After deploy: run `demo-server.sh`, make
   `/etc/ahto/alert.env` with the webhook (or leave it, and read the journal), then
   `systemctl start ahto-failed@ahto-bundle.service` once to see the alert arrive.
+
+## Site deploys keep bench/ and release/ (2026-12-05)
+
+- Asked: the owner saw the benchmark results gone from ahto.dev.
+- Found (2026-12-05, 08:0x UTC): `/`, `/benchmarks/` and the Speed section answer 200 with
+  numbers, but the front page's Proof section and `/proof/` say "No results yet". Both read
+  `/srv/ahto-site/bench/latest.json` on each request (ahto-site ADR 0001). That file was in
+  place after the 2026-12-04 14:53 UTC site deploy (bench from ahto main f31e78d7) and is gone
+  now.
+- Why it can go: the site deploy step sends the rest of `dist/` with
+  `rsync --delete --exclude /assets --exclude /speed` (the 2026-11-30 section above and the
+  deploy skill). `bench/` and `release/` are written on the server, not built into `dist/`, so
+  any later site deploy with that command deletes both.
+- Decided: the second rsync excludes every folder that lives only on the server:
+  `--delete --exclude /assets --exclude /speed --exclude /bench --exclude /release`. The
+  ownership fix-up prunes the same folders. The deploy skill says the same.
+- Restoring the file and finding the exact deploy that removed it is with the ahto session,
+  which holds the server.
+- Correction (2026-12-05, 09:30 UTC, checked on the server): the file was not gone.
+  `bench/latest.json` was in place (written 2026-12-04 14:53 UTC, schema
+  `ahto.bench.history/v1`, 144 runs, 16 questions, all three arms). The page hid it because
+  its `measured_at` was `2026-12-04T13:20:18.01441Z`: the template accepts only
+  `YYYY-MM-DDTHH:MM:SSZ` and treats any other value as no run. `bench history report -json`
+  writes whole seconds (`src/bench/history/report.go`, since #198), so this file did not come
+  from that command unchanged; the copy it was sent from has the same fraction.
+- Fixed on the server: backup `bench/latest.json.bak-20261205`, then `measured_at` cut to
+  whole seconds (`2026-12-04T13:20:18Z`), nothing else changed. `/proof/` and `/` show the
+  results again (no "No results yet"), both 200.
+- Follow-up: the site template could accept a fractional second, so a hand-made file cannot
+  hide the results again. That is an ahto-site change and needs the owner's merge.
+
+## Demo at 1933d2a3: docs only over 3937bd60 (2026-12-05)
+
+- **Shipped.** main 1933d2a3 (deploy built `v0.1.8-104-g1933d2a3`).
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 09:27:04 UTC,
+  done 09:27:32 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart (the port opens once the heads load),
+  then 200. `/srv/ahto-site/speed` and `bench` untouched.
+- **Not there.** `/srv/ahto-site/release/` does not exist on the server, so the site has no
+  `release/latest.json` to show the newest release from. `deploy/release.sh` in ahto-site
+  writes it; it has not run there since the folder was lost or was never run.
+- **Release folder restored (09:31 UTC).** The timer was installed and active, but every run
+  of `ahto-release.service` failed at step NAMESPACE (status 226): the unit names
+  `/srv/ahto-site/release` in `ReadWritePaths`, and systemd cannot set up the sandbox for a
+  path that does not exist, so the script never started and could not recreate it. Made the
+  folder (`install -d -o ahto -g ahto -m 755`, the unit's `User` and `Group`) and started the
+  service once: `release/latest.json` holds `v0.1.8` (commit 84ab5320), and the front page shows
+  it, 200. So `release/` was lost the same way as the deploy rule above says, and a site deploy
+  that deletes it breaks the timer for good, not for one run. The deploy skill now says to
+  recreate it.
+- **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
+  documentation address or placeholder path.
 
 ## Not done
 
