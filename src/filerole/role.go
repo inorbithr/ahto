@@ -292,12 +292,16 @@ func Of(p, language string, generated bool) string {
 var JSExts = []string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 
 // The other test-bearing languages the relevant_tests SQL names by extension. C# and Kotlin
-// are not parsed, so only JavaExts is checked against the parser's table.
+// are not parsed, so only the others are checked against the parser's table. PythonExts is
+// .py alone: the SQL runs pytest on a source file, not on a .pyi stub.
 var (
 	CSharpExts = []string{".cs"}
 	JavaExts   = []string{".java"}
 	KotlinExts = []string{".kt"}
 	JVMExts    = append(append([]string{}, JavaExts...), KotlinExts...)
+	GoExts     = []string{".go"}
+	PythonExts = []string{".py"}
+	RustExts   = []string{".rs"}
 )
 
 // ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...

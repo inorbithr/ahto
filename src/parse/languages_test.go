@@ -42,3 +42,15 @@ func TestJavaExtsMatchLanguages(t *testing.T) {
 		t.Errorf("language table Java extensions = %v, filerole.JavaExts = %v", table, want)
 	}
 }
+
+// TestRustGoPythonExtsMatchLanguages (issue 933): the extensions the relevant_tests SQL names
+// for Rust, Go and Python are ones the parser's table gives that language.
+func TestRustGoPythonExtsMatchLanguages(t *testing.T) {
+	for lang, exts := range map[string][]string{"Rust": filerole.RustExts, "Go": filerole.GoExts, "Python": filerole.PythonExts} {
+		for _, e := range exts {
+			if got := extensions[e]; got != lang {
+				t.Errorf("%s is %q in the language table, want %s", e, got, lang)
+			}
+		}
+	}
+}

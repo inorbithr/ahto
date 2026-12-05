@@ -300,10 +300,10 @@ const importRow = query.ImportRow
 var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
-  WHERE ` + extOf("fi.path") + ` = '.rs' AND ` + importRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
+  WHERE ` + extOf("fi.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + importRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
 ), r(blob_oid, idx, mk) AS (
   SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
-  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` = '.rs'
+  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `)
   UNION
   SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
@@ -330,7 +330,7 @@ func rustOf(x, col string) string {
       WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
       WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
 	root := srcRoot("d.path")
-	return `(d.container IS NULL AND ` + extOf(col) + ` = '.rs' AND ` + extOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
+	return `(d.container IS NULL AND ` + extOf(col) + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + extOf("d.path") + ` IN (` + filerole.ExtsSQL(filerole.RustExts) + `) AND ` + root + ` <> ''
     AND ` + mod + ` IS NOT NULL
     AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
       OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1)
@@ -563,7 +563,7 @@ var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller, ckind,
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
     CASE WHEN fit THEN 0 ELSE near0 END AS near
   FROM (SELECT cc.*, coalesce(us.container || '.', '') || coalesce(us.name, '') AS caller, us.kind AS ckind,
-  CASE WHEN d_container IS NOT NULL AND resolution = 'local' AND ends_with(path, '.go') AND qualifier NOT LIKE '%.%' THEN
+  CASE WHEN d_container IS NOT NULL AND resolution = 'local' AND ` + endsWith("path", filerole.GoExts) + ` AND qualifier NOT LIKE '%.%' THEN
     ltrim(regexp_extract_all(us.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(us.signature, '` + goParam + `', 1), qualifier)], '*')
     END AS ptype,
   ptype = ltrim(d_container, '*') OR ends_with(ptype, '.' || ltrim(d_container, '*')) AS fit
@@ -1248,7 +1248,7 @@ WHERE EXISTS (SELECT 1 FROM rt WHERE starts_with(rt.path, m.dir) AND ` + manifes
 
 // manifestTestRow is the SQL that says a path column is a file whose command reads a manifest.
 func manifestTestRow(col string) string {
-	return `(ends_with(` + col + `, '.rs') OR regexp_matches(` + col + `, '` + manifestTest + `'))`
+	return `(` + endsWith(col, filerole.RustExts) + ` OR regexp_matches(` + col + `, '` + manifestTest + `'))`
 }
 
 // nearManifests is the SQL of a CTE with one row per Rust or JavaScript test path of rt
@@ -1340,7 +1340,7 @@ func defLangs(ctx context.Context, r *query.Repo, c git.OID, call function.Built
 	// agent asks about one name through explain, impact and tests.
 	h := sha256.Sum256([]byte(fmt.Sprint(call.Args)))
 	d, err := keptLangs(langKey{c, string(h[:])}, func() (langs, error) {
-		rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
+		rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT coalesce(bool_or(` + endsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false) FROM d WHERE container IS NULL`), Args: p.args})
 		if err != nil {
 			return langs{}, err
@@ -1373,7 +1373,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 		return langs{}, err
 	}
 	defer f.Release()
-	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
+	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(` + endsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
   coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
   coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false) FROM (` + f.SQL + `)`, Args: f.Args})
@@ -1403,7 +1403,7 @@ func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (bool, error) {
 		}
 		defer f.Release()
 		rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(true), false) FROM (` + f.SQL + `) tf
-JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE ends_with(tf.path, '.rs')`, Args: f.Args})
+JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE ` + endsWith("tf.path", filerole.RustExts) + ``, Args: f.Args})
 		if err != nil {
 			return langs{}, err
 		}
@@ -1469,7 +1469,7 @@ func testCommand(path, test, title string, poly bool) string {
 	more := ""
 	if poly { // a tree with none of these files has no row for these branches
 		more = `
-  WHEN ends_with(` + path + `, '.rs') AND ` + ok + ` THEN ` + rust + `
+  WHEN ` + endsWith(path, filerole.RustExts) + ` AND ` + ok + ` THEN ` + rust + `
   WHEN regexp_matches(` + path + `, '` + jsTestFile + `') AND ` + ok + ` THEN ` + js + `
   WHEN regexp_matches(` + path + `, '` + filerole.RunnerPatterns(filerole.RunnerJava, filerole.RunnerKotlin) + `') AND ` + ok + ` AND regexp_matches(` + class + `, '` + safeName + `') THEN ` + jvm + `
   WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerCSharp) + `') AND ` + ok + ` AND regexp_matches(` + class + `, '` + safeName + `') THEN ` + dotnet + `
@@ -1477,7 +1477,7 @@ func testCommand(path, test, title string, poly bool) string {
 	}
 	return `CASE WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerGo) + `') AND ` + ok + ` THEN '` + testcmd.GoTest + `./' || ` + dirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN '` + testcmd.GoRun + `''^' || ` + test + ` || '$''' ELSE '' END
-  WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN '` + testcmd.Pytest + `' || ` + path + ` ||
+  WHEN ` + endsWith(path, filerole.PythonExts) + ` AND ` + ok + ` THEN '` + testcmd.Pytest + `' || ` + path + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END` + more + `
   END`
 }
@@ -1596,13 +1596,13 @@ FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_c
 // bytes (the calls in its arguments). A macro whose every invocation is named is not here:
 // macroTests links its calls to those tests only. So a file with a named macro and another
 // macro used only elsewhere keeps the fallback for the second.
-const rustMacroRanges = `SELECT tf.path, md.start_byte AS s, md.end_byte AS e
-FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ends_with(tf.path, '.rs')
+var rustMacroRanges = `SELECT tf.path, md.start_byte AS s, md.end_byte AS e
+FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ` + endsWith("tf.path", filerole.RustExts) + `
   AND (NOT EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name)
     OR EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name = ''))
 UNION ALL
 SELECT tf.path, mc.start_byte, mc.end_byte
-FROM f tf JOIN imports mc ON mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.name = '' WHERE ends_with(tf.path, '.rs')`
+FROM f tf JOIN imports mc ON mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.name = '' WHERE ` + endsWith("tf.path", filerole.RustExts) + ``
 
 // relevantTests is relevant_tests: the tests that call or use what a change reaches,
 // nearest first, then the other test files in the changed directories.
@@ -1650,7 +1650,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	if need {
-		inFile = ` OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
+		inFile = ` OR (` + endsWith("path", filerole.RustExts) + ` AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {
@@ -1707,3 +1707,17 @@ func plainTypeName(name string) string {
 }
 
 var safeNameRe = regexp.MustCompile(safeName)
+
+// endsWith is the SQL test that a path column ends in one of a language's extensions
+// (filerole.RustExts and the others). For one extension it is a plain ends_with, which is what
+// the hand-written tests were.
+func endsWith(col string, exts []string) string {
+	a := make([]string, len(exts))
+	for i, e := range exts {
+		a[i] = "ends_with(" + col + ", '" + e + "')"
+	}
+	if len(a) == 1 {
+		return a[0]
+	}
+	return "(" + strings.Join(a, " OR ") + ")"
+}
