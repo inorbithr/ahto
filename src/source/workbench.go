@@ -289,7 +289,7 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 	})
 }
 
-// GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
+// GetSchema lists the tables RunQuery reads with their columns (lake.TableNames order). It needs no
 // lake: the schema is the code's. table names one table, or several separated by commas,
 // so an agent reads every table a query joins in one call; empty lists every table.
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
@@ -335,9 +335,9 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 	var list []string
 	switch {
 	case all && st == nil:
-		list = ListTables(nil)
+		list = lake.TableNames(nil)
 	case all:
-		list = ListTables(st.engine.Derived())
+		list = lake.TableNames(st.engine.Derived())
 	default:
 		list = names
 		if st != nil {
@@ -356,19 +356,9 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 			}
 			return schemaTable(t, cols), nil
 		}
-		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
+		fn, err := st.engine.DerivedColumns(ctx, t, docs[t])
 		if err != nil {
 			return nil, s.queryError(ctx, err)
-		}
-		fn := make([]lake.Column, 0, len(cols.Rows))
-		for _, r := range cols.Rows {
-			name, _ := r[0].(string)
-			typ, _ := r[1].(string)
-			desc := docs[t][name]
-			if desc == "" {
-				desc = "written by a function of the lake"
-			}
-			fn = append(fn, lake.Column{Name: name, Type: typ, Doc: desc})
 		}
 		return schemaTable(t, fn), nil
 	})
