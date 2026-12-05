@@ -22,7 +22,7 @@ import (
 )
 
 // runCLI runs ahto with a config file holding body and returns stdout.
-func runCLI(t *testing.T, body string, args ...string) (string, error) {
+func runCLI(t testing.TB, body string, args ...string) (string, error) {
 	t.Helper()
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "LAKE_DIR"} {
 		t.Setenv(EnvPrefix+k, "")
