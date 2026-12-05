@@ -46,18 +46,9 @@ func (x *Security) Local() (protocol.Local, error) {
 // latest sync is stale, naming the fix; empty when the feeds are current or cannot be read.
 // It reuses feedState, the same state GetPosture answers, and never syncs.
 func (x *Security) FeedNotice(ctx context.Context) string {
-	var fi feedInfo
-	if cur := x.s.peek(); cur == nil || cur.engine == nil {
-		fi.state = securityv1.FeedState_FEED_STATE_NEVER_SYNCED // no lake yet (a lake that fails to open is logged by Start), so no feed either
-	} else {
-		st, release, err := x.s.acquire(ctx)
-		if err != nil {
-			return ""
-		}
-		defer release()
-		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
-			return ""
-		}
+	fi, ok := x.feedNow(ctx)
+	if !ok {
+		return ""
 	}
 	switch fi.state {
 	case securityv1.FeedState_FEED_STATE_NEVER_SYNCED:
@@ -66,6 +57,64 @@ func (x *Security) FeedNotice(ctx context.Context) string {
 		return "security: advisory feeds last synced " + fi.at.AsTime().Format("2006-01-02") + ", older than lake.security.feed_max_age, so postures with no finding are unknown; run `ahto security sync`"
 	}
 	return ""
+}
+
+// feedNow is the feed state now, false when it cannot be read.
+func (x *Security) feedNow(ctx context.Context) (feedInfo, bool) {
+	var fi feedInfo
+	if cur := x.s.peek(); cur == nil || cur.engine == nil {
+		fi.state = securityv1.FeedState_FEED_STATE_NEVER_SYNCED // no lake yet (a lake that fails to open is logged by Start), so no feed either
+		return fi, true
+	}
+	st, release, err := x.s.acquire(ctx)
+	if err != nil {
+		return fi, false
+	}
+	defer release()
+	if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+		return fi, false
+	}
+	return fi, true
+}
+
+// FirstSync runs one sync of the default feeds when no feed has ever synced and
+// lake.security.first_sync is on (#777). It is the
+// same sync as SyncAdvisories and `ahto security sync` (runSync), waits its turn for the
+// lake's write lock, and answers false with no error when it had nothing to do (feeds
+// present, switched off, or public mode). The caller runs it in the background.
+func (x *Security) FirstSync(ctx context.Context) (bool, advisory.Report, error) {
+	if !x.s.settings.Security.FirstSync || x.s.public.Load() {
+		return false, advisory.Report{}, nil
+	}
+	if fi, ok := x.feedNow(ctx); !ok || fi.state != securityv1.FeedState_FEED_STATE_NEVER_SYNCED {
+		return false, advisory.Report{}, nil
+	}
+	feeds, err := advisory.Select(nil)
+	if err != nil {
+		return false, advisory.Report{}, err
+	}
+	x.s.logger.Info().Msg("security: no advisory feed has synced; fetching the default feeds in the background (lake.security.first_sync: false turns this off)")
+	rep, err := x.runSync(ctx, feeds, false, nil)
+	return true, rep, err
+}
+
+// runSync is the one server-side sync path: it waits for the lake's write lock, runs
+// advisory.Sync, and refreshes the served state so the new tables are read at once.
+func (x *Security) runSync(ctx context.Context, feeds []advisory.Feed, offline bool, progress func(advisory.Progress)) (advisory.Report, error) {
+	l, release, err := x.s.sync.OpenWrite(ctx)
+	if err != nil {
+		return advisory.Report{}, err
+	}
+	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: offline, Progress: progress})
+	release()
+	if err != nil {
+		return rep, err
+	}
+	// The new tables are in the lake now; the next call reads them, sent or not.
+	if err := x.s.refresh(context.WithoutCancel(ctx)); err != nil {
+		x.s.logger.Warn().Err(err).Msg("refresh after an advisory sync")
+	}
+	return rep, nil
 }
 
 func (x *Security) GetSources(ctx context.Context, _ *securityv1.GetSourcesRequest) (*securityv1.GetSourcesResponse, error) {
@@ -92,24 +141,15 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	ctx := stream.Context()
-	l, release, err := x.s.sync.OpenWrite(ctx)
-	if err != nil {
-		return StatusOf(err)
-	}
 	var sendErr error
-	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: req.GetOffline(), Progress: func(p advisory.Progress) {
+	rep, err := x.runSync(ctx, feeds, req.GetOffline(), func(p advisory.Progress) {
 		if sendErr == nil {
 			sendErr = stream.Send(&securityv1.SyncAdvisoriesResponse{Feed: p.Feed, Phase: p.Phase, Records: p.Records,
 				Status: p.Status, Error: p.Error})
 		}
-	}})
-	release()
+	})
 	if err != nil {
 		return StatusOf(err)
-	}
-	// The new tables are in the lake now; the next call reads them, sent or not.
-	if err := x.s.refresh(context.WithoutCancel(ctx)); err != nil {
-		x.s.logger.Warn().Err(err).Msg("refresh after an advisory sync")
 	}
 	if sendErr != nil {
 		return sendErr

@@ -970,3 +970,35 @@ Built: `FeedNotice` in src/source/security.go, `logFeedNotice` in the `serve` st
 (before sync, synced, stale), and one sync line each in the README quick start, the Docker
 section and the serve section of docs/getting-started.md, and docs/security.md.
 Not done: the banner (UI, issue 777 stays open); an automatic first sync.
+
+## Update 2026-12-05: serve runs the first sync (issue 777, Go and docs part)
+
+Asked: issue 777: `ahto serve` runs a first sync of the default feeds when none has ever
+synced; the quick start and container docs say so. The banner stays with the UI session, so 777
+stays open (`Refs`).
+Found (2026-12-05): the sync has two callers, `securitySync` in cli/security.go and
+`Security.SyncAdvisories` in src/source/security.go, and both end in `advisory.Sync`. The
+server one already waits for the lake write lock (`sync.OpenWrite`) and refreshes the served
+state. No setting or env var for offline or no-network exists at serve level (`--offline` is a
+flag of the sync command only). The 776 notice already reads the one `feedState`.
+Decided: one server-side path. `SyncAdvisories` and the new `Security.FirstSync` both call
+`runSync` (lock, `advisory.Sync`, refresh); the CLI keeps its own call because it holds the lake
+directly with no server. `FirstSync` runs only when `feedState` says never synced (a stale sync is
+left to the notice and the operator), the setting is on, and the server is not public. The
+switch is `lake.security.first_sync` (bool, default true; env `AHTO_LAKE_SECURITY_FIRST_SYNC`),
+next to `feed_max_age`, because no offline setting exists to reuse; an air-gapped host sets it to
+false and gets the notice line instead. It runs in a goroutine from the serve start path, so startup
+and health never wait; `serve --stdio` stays silent and does not sync. Only the `serve` command
+syncs: `ahto bench` and the other in-process gateways share the start path but must not download
+feeds or hold the lake write lock (the first draft synced from the shared path and broke
+`TestBenchRun`, which found it). One info line at the start,
+one at the end (a warning that names `ahto security sync` on failure). A failed first sync is not
+retried until the next start. Default on, because the owner asked for the first-run experience to
+need no extra step; the cost is one download of the default feeds (OSV zips, KEV, EPSS) on the
+first start of a lake with none.
+Built: `FirstSync`, `runSync`, `feedNow` in src/source/security.go; `startFeeds` in
+cli/settings.go; `Security.FirstSync` in src/lake/settings.go; `TestFirstSync` (never synced
+syncs once, already synced does not, switched off and public do not; local feed server, no
+network); `TestStartFeeds` (background start, end line, notice when nothing to do, no sync outside serve); docs: README, getting-started
+(quick start and container), security, configuration.
+Not done: the UI banner (777 stays open).

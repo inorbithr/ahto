@@ -143,7 +143,12 @@ mise run dev:all                  # for work on ui/app: the gateway, then the we
 ```
 
 When no advisory feed has ever synced, or the last sync is older than `lake.security.feed_max_age`,
-`serve` logs one line at startup that names `ahto security sync`. It never syncs by itself.
+When no advisory feed has ever synced, `serve` runs the first sync of the default feeds in the
+background (the same sync as `ahto security sync`), logs one line when it starts, and never delays
+startup. Set `lake.security.first_sync: false` (or `AHTO_LAKE_SECURITY_FIRST_SYNC=false`) to turn that
+off, for example on an air-gapped host; then, and when the last sync is older than
+`lake.security.feed_max_age`, `serve` logs one line that names `ahto security sync`. Public mode and
+`--stdio` never sync.
 
 `serve` runs the gateway on one port, on 127.0.0.1 only, with no sign-in (unless
 the node is an authority member; see [when sign-in applies](identity.md#when-it-applies)): MCP for
@@ -180,14 +185,15 @@ gateway listens on all addresses (`protocol.allow_remote`), and it has no sign-i
 ```sh
 docker run --detach --name ahto -p 127.0.0.1:8080:8080 -v ahto-data:/data ghcr.io/inorbithr/ahto:latest
 docker exec ahto ahto crawl https://github.com/golang/example   # then open http://127.0.0.1:8080
-docker exec ahto ahto security sync                             # once: a new volume has no advisory feeds
+docker exec ahto ahto security sync                             # optional: serve already does the first sync
 docker run --rm ghcr.io/inorbithr/ahto:latest version
 ```
 
 A new volume has no advisory feeds: until `ahto security sync` has run, a posture answer says
 `feeds: never_synced` and a repository with no finding is unknown, not grade A (see
-[security](security.md#the-advisory-feeds)). `ahto serve` logs a line that names the step, and does
-not sync by itself.
+[security](security.md#the-advisory-feeds)). `ahto serve` now runs that first sync itself in the background, so the container fetches the
+feeds on its first start (it needs outbound network; set `AHTO_LAKE_SECURITY_FIRST_SYNC=false` to
+keep it off and run `docker exec ahto ahto security sync` yourself).
 
 `docker compose -f deploy/docker/compose.yaml up --detach` does the same. The image is a static
 musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's build script, for
