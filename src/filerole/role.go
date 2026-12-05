@@ -37,7 +37,7 @@ var (
 		`\.buildkite/|\.travis\.ya?ml$|jenkinsfile$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.ya?ml$|\.drone\.ya?ml$|` +
 		`\.woodpecker(/|\.ya?ml$)|cloudbuild\.ya?ml$|appveyor\.ya?ml$|\.github/dependabot\.ya?ml$|renovate\.json5?$)`)
 	testPath = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`)
 	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
 		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
 		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +
@@ -79,6 +79,11 @@ const (
 	RunnerCPP    = "cpp"
 )
 
+// bareTestJS is a JS or TS test file named only test or tests (test.js, src/tests.ts): the
+// folder-less convention of node:test and small packages. testPath and nonProductTest take
+// it too, so there is one copy.
+const bareTestJS = `(^|/)tests?\.[cm]?[jt]sx?`
+
 // testNames is the one table of test file names: per runner, the conventions that name a
 // test file by its own name (not its folder), as a regexp without its trailing $.
 var testNames = []struct {
@@ -87,7 +92,7 @@ var testNames = []struct {
 }{
 	{runner: RunnerGo, pattern: `_test\.go`},
 	{runner: RunnerPython, pattern: `_test\.py|(^|/)test_[^/]*\.py`},
-	{runner: RunnerJS, pattern: `\.(test|spec)\.[cm]?[jt]sx?`},
+	{runner: RunnerJS, pattern: `\.(test|spec)\.[cm]?[jt]sx?|` + bareTestJS},
 	{runner: RunnerJava, pattern: `Tests?\.java`},
 	{runner: RunnerKotlin, pattern: `Tests?\.kt`},
 	{runner: RunnerCSharp, pattern: `Tests?\.cs`},
@@ -183,7 +188,7 @@ var (
 	// folders on their own (app/spec/openapi.go and internal/fixtures/db.go ship); those
 	// count only with a test file name or under a test folder.
 	nonProductTest = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|e2e)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`)
 	// examplePath: plural examples/ and samples/ folders anywhere, and a top-level
 	// example, sample or demo folder. pkg/example/ and cmd/demo/ are real packages.
 	examplePath = regexp.MustCompile(`(?i)((^|/)(examples|samples)/|^(example|sample|demos?)/)`)

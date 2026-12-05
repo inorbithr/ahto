@@ -18,6 +18,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -25,6 +26,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/testcmd"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -1239,6 +1241,8 @@ func TestTestCommand(t *testing.T) {
 		row{"app/src/test/java/p/FooTest.java", "adds", "cd app && gradle test --tests '*.FooTest.adds'"},
 		row{"app/src/test/kotlin/p/BarTests.kt", "", "cd app && gradle test --tests '*.BarTests'"},
 		row{"app/src/test/java/p/FooTest.java", "a;id", "cd app && gradle test --tests '*.FooTest'"},
+		row{"app/src/test/java/FooTest.java", "adds", "cd app && gradle test --tests 'FooTest.adds'"},
+		row{"app/src/test/kotlin/BarTests.kt", "", "cd app && gradle test --tests 'BarTests'"},
 		row{"app/src/test/java/p/Foo Test.java", "", ""},
 		row{"other/FooTest.java", "", ""})
 	other("maven", []string{"pom.xml"},
@@ -1253,6 +1257,80 @@ func TestTestCommand(t *testing.T) {
 		row{"native/foo_test.cc", "TestAdd", "cd native && ctest -R foo_test"},
 		row{"bar_test.c", "", "ctest -R bar_test"},
 		row{"native/a b_test.c", "", ""})
+}
+
+// TestRelevantTestsOtherFolderCSharpBareJSMacroRust (issues 918 and 919): a C# test in its
+// own project links to the type it names by namespace (ahto does not parse C#), a bare test.js
+// is a test file, and a #[test] written inside a macro_rules body is a test.
+func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "lib project")
+	gittest.Commit(t, w, "src/Lib/Mediator.cs", "namespace Acme.Lib\n{\n    public class Mediator\n    {\n        public int Send() { return 1; }\n    }\n}\n", "mediator")
+	gittest.Commit(t, w, "src/Lib/Other.cs", "namespace Acme.Lib\n{\n    public class Other { }\n}\n", "other")
+	gittest.Commit(t, w, "test/Lib.Tests/Lib.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "test project")
+	gittest.Commit(t, w, "test/Lib.Tests/MediatorTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class MediatorTests\n    {\n        public void Sends() { var m = new Mediator(); m.Send(); }\n    }\n}\n", "linked test")
+	gittest.Commit(t, w, "test/Lib.Tests/UnrelatedTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class UnrelatedTests { }\n}\n", "unlinked test")
+	gittest.Commit(t, w, "test/Elsewhere/MediatorTests.cs", "using Beta.Core;\n\nnamespace Beta.Tests\n{\n    public class MediatorTests { Mediator m; }\n}\n", "same type name, other namespace")
+	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
+	gittest.Commit(t, w, "web/a.js", "export function render() { return 1 }\n", "web")
+	gittest.Commit(t, w, "web/test.js", "import { render } from './a'\n\nexport function check() { return render() }\n", "bare test.js")
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() {\n            assert_eq!(add($x, 1), $x + 1);\n        }\n    };\n}\n\nadd_tests!(one, 1);\n", "macro tests")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"path": "src/Lib/Mediator.cs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "test/Lib.Tests/MediatorTests.cs", "command": "cd test/Lib.Tests && dotnet test --filter 'FullyQualifiedName~MediatorTests'"}) {
+		t.Errorf("relevant_tests of Mediator.cs lacks the C# test in another folder: %v", rows)
+	}
+	for _, r := range rows {
+		if r["path"] == "test/Lib.Tests/UnrelatedTests.cs" || r["path"] == "test/Elsewhere/MediatorTests.cs" {
+			t.Errorf("relevant_tests of Mediator.cs lists an unlinked C# test %s: %v", r["path"], rows)
+		}
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "render"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/test.js", "command": "cd web && npx jest test.js"}) {
+		t.Errorf("relevant_tests of render lacks the bare test.js: %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/lib.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of add lacks the macro-written Rust test: %v", rows)
+	}
+}
+
+// TestTestCommandContract (issue 921): the command each runner's relevant_tests row gets is a
+// command testcmd.Runner names back as the same runner, so check.testGroups reads what
+// relevant_tests writes. It runs the commands the fixtures above produce.
+func TestTestCommandContract(t *testing.T) {
+	for want, cmds := range map[string][]string{
+		filerole.RunnerGo:     {"go test ./a/ -run '^(TestA)$'"},
+		filerole.RunnerPython: {"pytest a/test_b.py -k adds"},
+		filerole.RunnerRust:   {"cargo test adds", "cargo test --test api it_adds", "cargo test --manifest-path crates/x/Cargo.toml --test api"},
+		filerole.RunnerJS:     {"cd web && npx jest a.test.ts -t 'renders one'", "npx vitest run x/a.test.ts"},
+		filerole.RunnerJava:   {"mvn test -Dtest=FooTest", "cd app && gradle test --tests 'FooTest.adds'"},
+		filerole.RunnerCSharp: {"cd tests && dotnet test --filter 'FullyQualifiedName~FooTests'"},
+		filerole.RunnerC:      {"cd native && ctest -R foo_test"},
+	} {
+		for _, c := range cmds {
+			got := testcmd.Runner(c)
+			if got != want && (want != filerole.RunnerJava || got != filerole.RunnerKotlin) {
+				t.Errorf("testcmd.Runner(%q) = %q, want %q", c, got, want)
+			}
+		}
+	}
 }
 
 func nullIf(s string) any {

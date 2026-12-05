@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/testcmd"
 )
 
 // TopLevel is the root of the repository the working directory is in.
@@ -159,14 +160,14 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		case h.Path == "":
 		case !exists(h.Path):
 			notes = append(notes, h.Path+": gone from the working tree")
-		case strings.HasPrefix(h.Command, "go test "):
+		case strings.HasPrefix(h.Command, testcmd.GoTest):
 			test := ""
-			if strings.Contains(h.Command, " -run ") {
+			if strings.Contains(h.Command, testcmd.GoRun) {
 				test = h.Test
 			}
 			addPkg(path.Dir(h.Path), test)
-		case strings.HasPrefix(h.Command, "pytest "):
-			id := strings.TrimPrefix(h.Command, "pytest ")
+		case strings.HasPrefix(h.Command, testcmd.Pytest):
+			id := strings.TrimPrefix(h.Command, testcmd.Pytest)
 			if id == h.Path {
 				id = ""
 			}
@@ -273,41 +274,26 @@ func (g *testGroups) group(key string, mk func() *testGroup) *testGroup {
 // addCargo takes a hit whose command is a cargo test line; one job per crate and test
 // target, the names after --, a row with no name running the whole target.
 func (g *testGroups) addCargo(h Hit) bool {
-	f := strings.Fields(h.Command)
-	if len(f) < 2 || f[0] != "cargo" || f[1] != "test" {
+	c, ok := testcmd.ParseCargo(h.Command)
+	if !ok {
 		return false
 	}
-	dir, stem, name := "", "", ""
-	for i := 2; i < len(f); i++ {
-		switch {
-		case f[i] == "--manifest-path" && i+1 < len(f):
-			i++
-			if d := path.Dir(f[i]); d != "." {
-				dir = d
-			}
-		case f[i] == "--test" && i+1 < len(f):
-			i++
-			stem = f[i]
-		default:
-			name = f[i]
-		}
-	}
 	label := "cargo"
-	if dir != "" {
-		label += " " + dir
+	if c.Dir != "" {
+		label += " " + c.Dir
 	}
 	head := []string{"cargo", "test"}
-	if stem != "" {
-		label += " --test " + stem
-		head = append(head, "--test", stem)
+	if c.Stem != "" {
+		label += " --test " + c.Stem
+		head = append(head, "--test", c.Stem)
 	}
-	t := g.group(dir+"\x00"+stem, func() *testGroup { return &testGroup{dir: dir, name: label, head: head} })
+	t := g.group(c.Dir+"\x00"+c.Stem, func() *testGroup { return &testGroup{dir: c.Dir, name: label, head: head} })
 	switch {
 	case t.whole:
-	case name == "":
+	case c.Name == "":
 		t.whole, t.args = true, nil
-	case !slices.Contains(t.args, name):
-		t.args = append(t.args, name)
+	case !slices.Contains(t.args, c.Name):
+		t.args = append(t.args, c.Name)
 	}
 	return true
 }
@@ -315,24 +301,19 @@ func (g *testGroups) addCargo(h Hit) bool {
 // addNpx takes a hit whose command is [cd <pkg> && ]npx <runner> <file>; one job per
 // package and runner, with its files. The job runs `npx --no-install`, so it never downloads a package.
 func (g *testGroups) addNpx(h Hit) bool {
-	f := strings.Fields(h.Command)
-	dir := ""
-	if len(f) >= 4 && f[0] == "cd" && f[2] == "&&" {
-		dir, f = f[1], f[3:]
-	}
-	if len(f) < 3 || f[0] != "npx" {
+	n, ok := testcmd.ParseNpx(h.Command)
+	if !ok {
 		return false
 	}
-	runner, file := f[1:len(f)-1], f[len(f)-1]
-	label := "npx " + strings.Join(runner, " ")
-	if dir != "" {
-		label += " in " + dir
+	label := "npx " + strings.Join(n.Runner, " ")
+	if n.Dir != "" {
+		label += " in " + n.Dir
 	}
-	t := g.group(dir+"\x00"+label, func() *testGroup {
-		return &testGroup{dir: dir, name: label, head: append([]string{"npx", "--no-install"}, runner...)}
+	t := g.group(n.Dir+"\x00"+label, func() *testGroup {
+		return &testGroup{dir: n.Dir, name: label, head: append([]string{"npx", "--no-install"}, n.Runner...)}
 	})
-	if !slices.Contains(t.args, file) {
-		t.args = append(t.args, file)
+	if !slices.Contains(t.args, n.File) {
+		t.args = append(t.args, n.File)
 	}
 	return true
 }

@@ -37,8 +37,9 @@ const TreeSitterVersion = 6
 // 9 impl_path rows (impl Tr for a::S), so those changes parse Rust blobs again and no other
 // language's (issue 614).
 //
-// 10 adds test_fn rows, the #[test] functions (issue 674), so Rust blobs parse again.
-const RustVersion = TreeSitterVersion + 4
+// 10 adds test_fn rows, the #[test] functions (issue 674), so Rust blobs parse again. 11 adds
+// test_macro rows and reads the calls of a macro_rules body that writes a #[test] (issue 919).
+const RustVersion = TreeSitterVersion + 5
 
 // TypeScriptVersion is TreeSitterVersion plus 1 for TypeScript and TSX: 7 reads `export type *
 // from` as valid (issue 730), 8 adds the it() and test() titles as symbols of kind test (issue

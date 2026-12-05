@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/testcmd"
 )
 
 // The agent tools are composite, bounded built-ins that answer what an agent otherwise
@@ -1275,8 +1276,9 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 // langs says which languages the tree at a commit holds that the use rules read: rs, a .rs
 // file (the Rust module path rule and its tables); js, a JS or TS file (the relative import
 // rule); manifest, a file whose test command reads a manifest (a .rs file or a test file of
-// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages.
-type langs struct{ rs, js, manifest bool }
+// JS, TS, Java, Kotlin, C#, C or C++), so a Go or Python tree skips the two manifest stages;
+// cs, a .cs file (relevant_tests names C# tests by namespace and type, see csharpNames).
+type langs struct{ rs, js, manifest, cs bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // commit (bounded), and only the first query at a commit pays the probe.
@@ -1314,7 +1316,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	defer f.Release()
 	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(ends_with(path, '.rs')), false),
   coalesce(bool_or(` + extOf("path") + ` IN ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs')), false),
-  coalesce(bool_or(` + manifestTestRow("path") + `), false) FROM (` + f.SQL + `)`, Args: f.Args})
+  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(ends_with(path, '.cs')), false) FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
 		return langs{}, err
 	}
@@ -1326,7 +1328,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 			continue
 		}
 		v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-		l = langs{rs: v(0), js: v(1), manifest: v(2)}
+		l = langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3)}
 	}
 	return l, rd.Err()
 }
@@ -1354,26 +1356,29 @@ func testCommand(path, test, title string, poly bool) string {
 	rel := `substr(` + path + `, length(nm.pdir) + 1)`
 	stem := `regexp_replace(` + path + `, '^.*/|\.rs$', '', 'g')`
 	target := `regexp_matches(substr(` + path + `, length(nm.cdir) + 1), '^tests/[^/]+\.rs$') AND regexp_matches(` + stem + `, '` + safeStem + `')`
-	rust := `CASE WHEN nm.cdir IS NULL THEN NULL ELSE 'cargo test' || CASE WHEN nm.cdir <> '' THEN ' --manifest-path ' || nm.cdir || 'Cargo.toml' ELSE '' END ||
-      CASE WHEN ` + target + ` THEN ' --test ' || ` + stem + ` ELSE '' END ||
+	rust := `CASE WHEN nm.cdir IS NULL THEN NULL ELSE '` + testcmd.Cargo + `' || CASE WHEN nm.cdir <> '' THEN '` + testcmd.ManifestPath + `' || nm.cdir || '` + testcmd.CargoToml + `' ELSE '' END ||
+      CASE WHEN ` + target + ` THEN '` + testcmd.CargoTarget + `' || ` + stem + ` ELSE '' END ||
       CASE WHEN ` + name + ` THEN ' ' || ` + test + ` ELSE '' END END`
 	js := `CASE WHEN nm.runner IS NULL OR NOT regexp_matches(` + rel + `, '` + safePath + `') THEN NULL
-      WHEN nm.pdir = '' THEN 'npx ' || nm.runner || ' ' || ` + path + `
-      ELSE 'cd ' || rtrim(nm.pdir, '/') || ' && npx ' || nm.runner || ' ' || ` + rel + ` END ||
-      CASE WHEN ` + title + ` AND regexp_matches(coalesce(` + test + `, ''), '` + safeTitle + `') THEN ' -t ''' || ` + test + ` || '''' ELSE '' END`
+      WHEN nm.pdir = '' THEN '` + testcmd.Npx + `' || nm.runner || ' ' || ` + path + `
+      ELSE '` + testcmd.Cd + `' || rtrim(nm.pdir, '/') || '` + testcmd.And + testcmd.Npx + `' || nm.runner || ' ' || ` + rel + ` END ||
+      CASE WHEN ` + title + ` AND regexp_matches(coalesce(` + test + `, ''), '` + safeTitle + `') THEN '` + testcmd.NpxTitle + `''' || ` + test + ` || '''' ELSE '' END`
 	// The class of a Java, Kotlin or C# test is its file name (the convention the test file
 	// pattern names), and its method the test name when that is a plain name.
 	class := `regexp_replace(` + path + `, '^.*/|\.(java|kt|cs)$', '', 'g')`
 	cstem := `regexp_replace(` + path + `, '^.*/|\.(c|cc|cpp)$', '', 'g')`
+	// Gradle's filter matches the qualified name: '*.<Class>' needs a package, so a class in
+	// the default package (a file straight under src/<set>/java or kotlin) is named without it.
+	pkgDot := `CASE WHEN regexp_matches(` + path + `, '(^|/)src/[^/]+/(java|kotlin)/[^/]+$') THEN '' ELSE '*.' END`
 	method := `CASE WHEN ` + name + ` THEN '.' || ` + test + ` ELSE '' END`
 	in := func(dir string) string { // the cd into a manifest folder, nothing at the repository root
-		return `CASE WHEN ` + dir + ` = '' THEN '' ELSE 'cd ' || rtrim(` + dir + `, '/') || ' && ' END`
+		return `CASE WHEN ` + dir + ` = '' THEN '' ELSE '` + testcmd.Cd + `' || rtrim(` + dir + `, '/') || '` + testcmd.And + `' END`
 	}
 	jvm := `CASE WHEN nm.jdir IS NULL THEN NULL
-      WHEN nm.jtool = 'mvn' THEN ` + in("nm.jdir") + ` || 'mvn test -Dtest=' || CASE WHEN ` + name + ` THEN '''' || ` + class + ` || '#' || ` + test + ` || '''' ELSE ` + class + ` END
-      ELSE ` + in("nm.jdir") + ` || 'gradle test --tests ''*.' || ` + class + ` || ` + method + ` || '''' END`
-	dotnet := `CASE WHEN nm.ddir IS NULL THEN NULL ELSE ` + in("nm.ddir") + ` || 'dotnet test --filter ''FullyQualifiedName~' || ` + class + ` || ` + method + ` || '''' END`
-	cmake := `CASE WHEN nm.kdir IS NULL THEN NULL ELSE ` + in("nm.kdir") + ` || 'ctest -R ' || ` + cstem + ` END`
+      WHEN nm.jtool = 'mvn' THEN ` + in("nm.jdir") + ` || '` + testcmd.MvnTest + `' || CASE WHEN ` + name + ` THEN '''' || ` + class + ` || '#' || ` + test + ` || '''' ELSE ` + class + ` END
+      ELSE ` + in("nm.jdir") + ` || '` + testcmd.GradleTest + `''' || ` + pkgDot + ` || ` + class + ` || ` + method + ` || '''' END`
+	dotnet := `CASE WHEN nm.ddir IS NULL THEN NULL ELSE ` + in("nm.ddir") + ` || '` + testcmd.DotnetTest + `''FullyQualifiedName~' || ` + class + ` || ` + method + ` || '''' END`
+	cmake := `CASE WHEN nm.kdir IS NULL THEN NULL ELSE ` + in("nm.kdir") + ` || '` + testcmd.Ctest + `' || ` + cstem + ` END`
 	more := ""
 	if poly { // a tree with none of these files has no row for these branches
 		more = `
@@ -1383,12 +1388,32 @@ func testCommand(path, test, title string, poly bool) string {
   WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerCSharp) + `') AND ` + ok + ` AND regexp_matches(` + class + `, '` + safeName + `') THEN ` + dotnet + `
   WHEN regexp_matches(` + path + `, '` + filerole.RunnerPatterns(filerole.RunnerC, filerole.RunnerCPP) + `') AND ` + ok + ` AND regexp_matches(` + cstem + `, '` + safeStem + `') THEN ` + cmake
 	}
-	return `CASE WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerGo) + `') AND ` + ok + ` THEN 'go test ./' || ` + dirOf(path) + ` ||
-    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
-  WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN 'pytest ' || ` + path + ` ||
+	return `CASE WHEN regexp_matches(` + path + `, '` + filerole.RunnerPattern(filerole.RunnerGo) + `') AND ` + ok + ` THEN '` + testcmd.GoTest + `./' || ` + dirOf(path) + ` ||
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN '` + testcmd.GoRun + `''^' || ` + test + ` || '$''' ELSE '' END
+  WHEN ends_with(` + path + `, '.py') AND ` + ok + ` THEN '` + testcmd.Pytest + `' || ` + path + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '` + safeNode + `') THEN '::' || replace(` + test + `, '.', '::') ELSE '' END` + more + `
   END`
 }
+
+// csharpNames is csn: the C# tests in any folder that name a changed C# type. ahto does not parse
+// C#, so there are no call rows; a C# test lives in its own project (test/MediatR.Tests for
+// src/MediatR) and its `using` names a namespace, not a path. The rule reads the text
+// (blob_contents, which may not hold a file: then no row): a changed .cs file is a type by its file
+// name (the C# convention) in the namespace it declares, and a test file names it when it
+// mentions the type as a word and takes the namespace, by `using <ns>;` or by being in <ns> or
+// a namespace below it (a child namespace sees its parents'). The stem is a plain name
+// (safeName) and the namespace holds only letters, digits, _ and ., so neither is a regex.
+var csharpNames = `SELECT t.path, 'names ' || c.stem || ' of namespace ' || c.ns AS why
+FROM (SELECT ch.path, regexp_replace(ch.path, '^.*/|\.cs$', '', 'g') AS stem,
+    regexp_extract(bc.text, '(?m)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)', 1) AS ns
+  FROM (SELECT DISTINCT path FROM chg) ch JOIN f ON f.path = ch.path JOIN blob_contents bc ON bc.blob_oid = f.oid
+  WHERE ends_with(ch.path, '.cs') AND NOT regexp_matches(ch.path, '` + csTestName + `')) c
+JOIN (SELECT f.path, bc.text FROM f JOIN blob_contents bc ON bc.blob_oid = f.oid WHERE regexp_matches(f.path, '` + csTestName + `')) t
+  ON c.ns <> '' AND regexp_matches(c.stem, '` + safeName + `') AND regexp_matches(t.text, '\b' || c.stem || '\b')
+  AND regexp_matches(t.text, '(?m)^\s*(using\s+(static\s+)?|namespace\s+)' || replace(c.ns, '.', '\.') || '([\s;.{]|$)')`
+
+// csTestName is the pattern of a C# test file name.
+var csTestName = filerole.RunnerPattern(filerole.RunnerCSharp)
 
 // relevantTests is relevant_tests: the tests that call or use what a change reaches,
 // nearest first, then the other test files in the changed directories.
@@ -1409,12 +1434,19 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
 	inFile := ""
 	if need {
 		inFile = ` OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_fn'
-    WHERE tf.path = u.path AND ti.name = u.test))`
+    WHERE tf.path = u.path AND ti.name = u.test))
+    OR (ends_with(path, '.rs') AND EXISTS (SELECT 1 FROM f tf JOIN imports ti ON ti.blob_oid = tf.oid AND ti.kind = 'test_macro' WHERE tf.path = u.path))`
+	}
+	cs := ""
+	if l.cs {
+		p.sql("csn", csharpNames)
+		cs = `
+  UNION ALL SELECT path, NULL::BIGINT, NULL::VARCHAR, 'file', why, 2 FROM csn`
 	}
 	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near,
   bool_or(tk = 'test') AS title
 FROM (SELECT path, line, caller AS test, ckind AS tk, 'calls ' || d_name AS why, near FROM callers
-  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0 FROM refs) u
+  UNION ALL SELECT path, line, "user", ukind, 'uses ' || d_name, 0 FROM refs`+cs+`) u
 WHERE (`+isTestFile("path", need)+inFile+`) GROUP BY path, test`)
 	rows := `SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, false AS title FROM nf
   UNION ALL
