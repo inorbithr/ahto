@@ -600,6 +600,17 @@ answers it from the retry; a warm worker killed after its first frame returns th
 statement ran once; `CurrentPosition` equals `Position(OpenAll)` before a first publish, after
 each publish and over two lakes.
 
+### Bench (2026-12-05, shared build host under load average 77 to 96)
+
+`TestQueryWorkerTimings`, `AHTO_TIMINGS=15`, 3 rounds each, main versus this branch. Medians of 15 warm calls:
+
+| statement | main (ms) | branch (ms) |
+|---|---|---|
+| one row | 7, 5, 4 | 5, 5, 4 |
+| 100000 rows | 37, 27, 25 | 27, 28, 27 |
+
+No measurable per-statement cost: the two small file reads are inside the noise of a loaded host. On main the new snapshot test and the warm-death test fail; the after-first-frame test passes on both, as it should.
+
 ## Sources
 
 - duckdb/duckdb v2.0.1, 2026-11-20; duckdb/duckdb-go v2.20001.0, 2026-11-23 (GitHub releases API).
