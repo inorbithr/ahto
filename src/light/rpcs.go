@@ -18,7 +18,11 @@ var (
 	sqlAllowed = []string{"RunQuery", "StreamQuery"}
 	// typedAllowed are the read-only unary rpcs the query service answers as typed calls
 	// (actions.go). Add one here with its method on Service; nothing else changes.
-	typedAllowed = []string{"GetBlame", "GetSchema", "ListRepositories", "ListRefs", "Resolve"}
+	typedAllowed = []string{
+		"GetBlame", "GetSchema", "ListRepositories", "ListRefs", "Resolve",
+		"GetTree", "GetFile", "GetSyntax", "ListHistory", "GetCommit", "GetReview", "FindFiles",
+		"GetActivity", "ListFileStats", "GetFileSummary", "ListAuthors", "GetUpkeep", "Search",
+	}
 
 	// Rpcs are the rpcs of SourceService the light build answers. Every other rpc needs the
 	// engine in process, so the gateway of a light build allows only these (Policy).
