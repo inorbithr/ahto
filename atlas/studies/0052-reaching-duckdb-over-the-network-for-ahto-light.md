@@ -587,3 +587,9 @@ closed.
 ### Release upload and image (2026-12-05, #861)
 
 The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.
+
+### Release names in one place, package visibility (2026-12-05, #883 and #884)
+
+The names of the light archives, the full sums file and the light sums file are now lines of `scripts/assets.txt`, copied into `scripts/get.sh` and checked by `src/upgrade/assets_test.go`. `scripts/build.sh`, `scripts/verify-release.sh`, the `light` and `light-gate` jobs and the new `scripts/release-sums.sh` (run by `publish`) read them. The replay in `scripts/release-sums-test.sh` shows the same `SHA256SUMS` and `SHA256SUMS-light` as the old inline step.
+
+For ghcr.io (GitHub docs on container registry visibility, read 2026-12-05): a package made by a push is private, the workflow token cannot change visibility, and the link to the repository comes from the `org.opencontainers.image.source` label. The label is set in `deploy/docker/Dockerfile`, so only visibility needs a person, once per package. The `image-probe` job pulls both images anonymously by digest and checks the label after every release. See atlas/prd/0011, log 2026-12-05.

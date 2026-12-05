@@ -131,12 +131,12 @@ fi
 
 if [ "${AHTO_LIGHT:-}" = 1 ]; then
 	build=build_light
-	prefix="${asset_prefix}-light"
-	sums=SHA256SUMS-light
+	prefix="$light_prefix"
+	sums="$light_sums_name"
 else
 	build=build
 	prefix="$asset_prefix"
-	sums=SHA256SUMS
+	sums="$sums_name"
 fi
 
 if [ "$#" -eq 0 ]; then
