@@ -1896,3 +1896,31 @@ Not done:
 
 - One run of 3 seeds. The questions where ahto alone is behind are behind by 0.6 s or
   less, inside the run-to-run spread of the model service.
+
+### Code hits say when they are a comment (2026-12-05)
+
+Found: `lookup-tokio-07` asks how many calls to `consume_budget` tokio's `.rs` files
+make; the truth is 14. The ahto-only arm calls `source_search` with
+`{"text":"consume_budget","kinds":["code"],"limit":100}` and gets 25 code hits at tokio
+`d64421a1`. One is a doc comment, `tokio/src/task/coop/consume_budget.rs:19`
+(`///         tokio::task::consume_budget().await`), and the hit said nothing about it. The
+model counted it and answered 15 in about 1 of 3 runs.
+
+Changed: `CodeHit` has `bool comment = 6`. `inComment` in `src/source/search.go` sets it
+from the line and the file extension, not a parse: true when the first match starts after
+the extension's line-comment marker (`//` for Rust, Go, C-family, Java, JS/TS, Swift,
+Kotlin, PHP, Solidity; `#` for Python, Ruby, shell, YAML, TOML; `--` for SQL, Lua,
+Haskell), or when the trimmed line of a C-like language starts with `/*`, `* `, a lone
+`*` or `*/`. Rust `#[...]` is not a comment, and `*p = x` is a dereference, not a block
+comment line. A marker inside a string literal before the match is misjudged as a
+comment; that is accepted to keep it a one-line check. No comment detector or
+extension-to-marker table existed (`src/parse/languages.go` maps extensions to languages
+and needs cgo for most of them), so this table is the only one. SDKs, descriptor set and
+API catalog are regenerated.
+
+Tested: `TestCodeHitComment` in `src/source/search_test.go` covers a Rust `///` line
+against a real call, a trailing `//` comment, `#[cfg(...)]`, Go `//`, Python `#`, C `*`
+lines and a file with no marker. Before the change the package did not compile
+(`hit.Comment undefined`).
+
+Not done: no History bench run against a gateway built from this change.
