@@ -15,6 +15,7 @@ func TestDefaultJobs(t *testing.T) {
 	}{
 		{true, 14, 14}, {true, 1, 1},
 		{false, 14, 3}, {false, 16, 4}, {false, 4, 1}, {false, 2, 1}, {false, 1, 1},
+		{false, 32, 8}, {false, 48, 8}, {false, 128, 8}, {true, 48, 48},
 	} {
 		if got := defaultJobs(c.ci, c.cpus); got != c.want {
 			t.Errorf("defaultJobs(%v, %d) = %d, want %d", c.ci, c.cpus, got, c.want)
