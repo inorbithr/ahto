@@ -2,6 +2,7 @@ package filerole
 
 import (
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/go-enry/go-enry/v2"
@@ -242,6 +243,66 @@ func TestExtHelpers(t *testing.T) {
 	for _, e := range JSExts {
 		if !re.MatchString(e[1:]) {
 			t.Errorf("JSExtRegexp does not match %s", e)
+		}
+	}
+}
+
+// TestJSConfigExts pins the vitest and jest config patterns the relevant_tests npm stage builds
+// from JSConfigExts and JSONConfigExts to what its hand-written forms matched,
+// [cm]?[jt]s and [cm]?[jt]s(on)?, except .tson, .cjson and .mjson, which no tool reads.
+func TestJSConfigExts(t *testing.T) {
+	vitest := regexp.MustCompile(`(^|/)vitest\.config` + JSConfigRegexp + `$`)
+	jest := regexp.MustCompile(`(^|/)jest\.config` + JSONConfigRegexp + `$`)
+	oldVitest := regexp.MustCompile(`(^|/)vitest\.config\.[cm]?[jt]s$`)
+	oldJest := regexp.MustCompile(`(^|/)jest\.config\.[cm]?[jt]s(on)?$`)
+	for _, c := range []struct {
+		path         string
+		vitest, jest bool
+	}{
+		{"vitest.config.ts", true, false},
+		{"vitest.config.js", true, false},
+		{"web/vitest.config.mts", true, false},
+		{"vitest.config.cjs", true, false},
+		{"vitest.config.mjs", true, false},
+		{"vitest.config.cts", true, false},
+		{"vitest.config.json", false, false},
+		{"vitest.config.tsx", false, false},
+		{"vitest.config.jsx", false, false},
+		{"vitest.config.ts.bak", false, false},
+		{"myvitest.config.ts", false, false},
+		{"jest.config.js", false, true},
+		{"jest.config.ts", false, true},
+		{"app/jest.config.cjs", false, true},
+		{"jest.config.mjs", false, true},
+		{"jest.config.mts", false, true},
+		{"jest.config.cts", false, true},
+		{"jest.config.json", false, true},
+		{"jest.config.tsx", false, false},
+		{"jest.config.json5", false, false},
+		{"jest.config", false, false},
+		{"vite.config.ts", false, false},
+	} {
+		if got := vitest.MatchString(c.path); got != c.vitest {
+			t.Errorf("vitest %s = %v", c.path, got)
+		}
+		if got := jest.MatchString(c.path); got != c.jest {
+			t.Errorf("jest %s = %v", c.path, got)
+		}
+		if oldVitest.MatchString(c.path) != c.vitest || oldJest.MatchString(c.path) != c.jest {
+			t.Errorf("%s drifted from the hand-written pattern", c.path)
+		}
+	}
+	for _, p := range []string{"jest.config.tson", "jest.config.cjson", "jest.config.mjson"} {
+		if jest.MatchString(p) || !oldJest.MatchString(p) {
+			t.Errorf("%s: the old pattern matched it by accident and the new one must not", p)
+		}
+	}
+	if JSConfigRegexp != `\.(js|ts|mjs|cjs|mts|cts)` || JSONConfigRegexp != `\.(js|ts|mjs|cjs|mts|cts|json)` {
+		t.Errorf("config regexps drifted: %s %s", JSConfigRegexp, JSONConfigRegexp)
+	}
+	for _, e := range JSConfigExts {
+		if !slices.Contains(JSExts, e) {
+			t.Errorf("%s is not a JS extension", e)
 		}
 	}
 }

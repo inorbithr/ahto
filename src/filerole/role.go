@@ -319,6 +319,16 @@ var JSExtsSQL = ExtsSQL(JSExts)
 // JSExtRegexp is JSExts as a regexp, \.(js|jsx|...), without an anchor.
 var JSExtRegexp = ExtRegexp(JSExts)
 
+// JSConfigExts are the extensions a JavaScript or TypeScript tool config file takes
+// (vitest.config.ts, jest.config.cjs): the script extensions without JSX, which a config
+// never uses. JSONConfigExts adds .json for jest.config.json.
+var (
+	JSConfigExts     = []string{".js", ".ts", ".mjs", ".cjs", ".mts", ".cts"}
+	JSONConfigExts   = append(append([]string{}, JSConfigExts...), ".json")
+	JSConfigRegexp   = ExtRegexp(JSConfigExts)
+	JSONConfigRegexp = ExtRegexp(JSONConfigExts)
+)
+
 // testPathExpr is the one test-path pattern: the folders alternation dirs, then the test file names.
 // testPath and nonProductTest differ only in dirs.
 func testPathExpr(dirs string) string {
