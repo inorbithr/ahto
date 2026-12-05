@@ -357,3 +357,14 @@ secret; the job's `go test -run` pattern now matches both probes
 pattern and the job comment. Run on a local build 2026-12-04: both probes and the squatter
 test pass. The job runs after `publish`, so it flags a bad release; it does not block it
 (the existing choice for the write gate, ADR 0027).
+
+### Flaky sender-token tamper test (issue #950, 2026-12-05)
+
+Asked: `TestSenderToken` failed at random. Found: it tampered with a token by setting its last
+two characters to "AA". The token ends in a base64url signature; when it already ended in "AA"
+the tamper changed nothing and the valid token was accepted. The last characters also carry
+padding bits that RawURLEncoding decodes to the same bytes, so a tail edit can be harmless even
+when it differs. Decided: flip one character inside the signature (to 'A', or 'B' if it is
+already 'A'), so the token always differs and the signature always breaks. Built: that change in
+`src/debug/intaketoken_test.go` only; no other test uses the constant-tail tamper (grep on
+2026-12-05). Ran `-count=200` on the test and the package once with `-race`: pass.
