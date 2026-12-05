@@ -1521,8 +1521,16 @@ func (t *tsx) callArgs(tt *tsn, m *testMacro) (lead []string, chunks [][]*tsn, o
 		return lead, nil, false // with no separator the chunks are not told apart
 	}
 	var cur []*tsn
+	inPipe := false // inside a closure's parameter list |a, b|: its commas do not split
 	for _, k := range ks[i:] {
-		if k.kind == m.sep {
+		if k.kind == "|" {
+			if inPipe {
+				inPipe = false
+			} else if len(cur) == 0 || !rustOperand(cur[len(cur)-1]) {
+				inPipe = true // a | after a value is a bit-or, not a closure
+			}
+		}
+		if k.kind == m.sep && !inPipe {
 			chunks, cur = append(chunks, cur), nil
 			continue
 		}
@@ -1566,6 +1574,30 @@ func (t *tsx) chunkFits(m *testMacro, chunk []*tsn) bool {
 	return true
 }
 
+// rustOperand says whether the token ends a value (a name, a literal, a bracketed group), so a
+// | after it is a bit-or and a | after anything else opens a closure.
+func rustOperand(k *tsn) bool {
+	return rustWord(k) || k.kind == "token_tree" || strings.HasSuffix(k.kind, "_literal")
+}
+
+// openPipe says whether a chunk holds an odd number of | tokens: a separator fell inside a
+// closure's parameter list that never closed, or the | is a bit-or the split took for a closure. Either way the cut is not
+// known to be right, so the invocation names no test. (|| is one token, an empty closure.)
+func openPipe(chunks [][]*tsn) bool {
+	for _, c := range chunks {
+		n := 0
+		for _, k := range c {
+			if k.kind == "|" {
+				n++
+			}
+		}
+		if n%2 == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // rustTestMacroCall adds the test_macro_call rows of the invocation n of a macro that writes
 // tests, if it is one defined above in this file: one per test function (and per repetition
 // chunk the function's name comes from), named by the argument (the macro's name in path,
@@ -1602,6 +1634,9 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 			if t.chunkFits(m, c) {
 				fit = append(fit, c)
 			}
+		}
+		if openPipe(chunks) {
+			fit = nil // a | cut apart (a closure's parameters, or a bit-or): no chunk can be trusted
 		}
 		if len(fit) == 0 {
 			add("") // nothing reads: the whole-target fallback
