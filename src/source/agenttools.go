@@ -1587,19 +1587,44 @@ JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND
 UNION ALL
 SELECT cc.path, mc.start_line::BIGINT, mc.name, 'function', 'calls ' || cc.d_name, 0, true
 FROM cc JOIN imports mc ON mc.blob_oid = cc.blob_oid AND mc.kind = 'test_macro_call' AND mc.name <> ''
-  AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte`
+  AND cc.start_byte BETWEEN mc.start_byte AND mc.end_byte
+UNION ALL
+SELECT x.cpath, x.line, x.cname, 'function', 'calls ' || cc.d_name, 0, true
+FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
+
+// macroLinks is mx: the invocations of a macro that sit in another Rust file than its
+// definition (issue 932), one row per invocation and test fn of the macro, with the name the
+// invocation gives (empty when it cannot be read). The invocation (a test_macro_use row) is
+// linked by the macro's name, and only when one file of the commit defines that name: a name
+// defined in two files (or a file that has its own definition, which the same-file rule in
+// macroTests serves first) is not guessed at, and its macro keeps the whole-file fallback.
+// The name is the macro's template ({0} to {3}, a test_macro_tpl row) filled with the
+// invocation's arguments, and read only when the argument count is the macro's and the result
+// is an identifier.
+var macroLinks = `SELECT d_blob, ds, de, cpath, line,
+  CASE WHEN tpl <> '' AND args IS NOT NULL AND len(args) = nargs AND regexp_matches(nm, '^[A-Za-z_][A-Za-z0-9_]*$') THEN nm ELSE '' END AS cname
+FROM (SELECT md.blob_oid AS d_blob, md.start_byte AS ds, md.end_byte AS de, mf.path AS cpath, mu.start_line::BIGINT AS line,
+    tp.name AS tpl, try_cast(tp.alias AS INTEGER) AS nargs, CASE WHEN mu.name = '' THEN NULL ELSE string_split(mu.name, chr(31)) END AS args,
+    replace(replace(replace(replace(tp.name, '{0}', coalesce(args[1], '')), '{1}', coalesce(args[2], '')), '{2}', coalesce(args[3], '')), '{3}', coalesce(args[4], '')) AS nm
+  FROM (SELECT md.* FROM (SELECT md.*, count(*) OVER (PARTITION BY md.name) AS n
+      FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ` + endsWith("tf.path", filerole.RustExts) + `) md WHERE n = 1) md
+  JOIN imports tp ON tp.blob_oid = md.blob_oid AND tp.kind = 'test_macro_tpl' AND tp.path = md.name
+  JOIN imports mu ON mu.kind = 'test_macro_use' AND mu.path = md.name AND mu.blob_oid <> md.blob_oid
+  JOIN f mf ON mf.oid = mu.blob_oid AND ` + endsWith("mf.path", filerole.RustExts) + `)`
 
 // rustMacroRanges is rmu: the byte ranges of Rust files in which a call is a test because a
 // test macro is not told by name (issue 927), one macro at a time. A macro that writes tests
 // leaves its own definition (its body's calls) when no invocation of it is in the file or one
 // of its invocations gives no name, and each invocation that gives no name leaves its own
 // bytes (the calls in its arguments). A macro whose every invocation is named is not here:
-// macroTests links its calls to those tests only. So a file with a named macro and another
+// macroTests links its calls to those tests only (an invocation in another file counts too, mx). So a file with a named macro and another
 // macro used only elsewhere keeps the fallback for the second.
 var rustMacroRanges = `SELECT tf.path, md.start_byte AS s, md.end_byte AS e
 FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ` + endsWith("tf.path", filerole.RustExts) + `
   AND (NOT EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name)
-    OR EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name = ''))
+      AND NOT EXISTS (SELECT 1 FROM mx WHERE mx.d_blob = md.blob_oid AND mx.ds = md.start_byte)
+    OR EXISTS (SELECT 1 FROM imports mc WHERE mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.path = md.name AND mc.name = '')
+    OR EXISTS (SELECT 1 FROM mx WHERE mx.d_blob = md.blob_oid AND mx.ds = md.start_byte AND mx.cname = ''))
 UNION ALL
 SELECT tf.path, mc.start_byte, mc.end_byte
 FROM f tf JOIN imports mc ON mc.blob_oid = tf.oid AND mc.kind = 'test_macro_call' AND mc.name = '' WHERE ` + endsWith("tf.path", filerole.RustExts) + ``
@@ -1654,6 +1679,7 @@ func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.
     WHERE tf.path = u.path AND ti.name = u.test))
 `
 		if l.rs && macros {
+			p.sql("mx", macroLinks)
 			p.sql("rmu", rustMacroRanges)
 			inFile += ` OR EXISTS (SELECT 1 FROM rmu WHERE rmu.path = u.path AND u.start_byte BETWEEN rmu.s AND rmu.e)`
 			p.sql("mt", macroTests)

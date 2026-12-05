@@ -5,6 +5,7 @@ package parse
 import (
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unsafe"
@@ -241,6 +242,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		m := n.f("macro")
 		if m != nil && m.kind == "identifier" {
 			t.rustTestMacroCall(n, t.text(m))
+			t.rustMacroUse(n, t.text(m))
 		}
 		if m != nil && m.kind == "scoped_identifier" {
 			t.call(n, t.text(m.f("name")), t.text(m.f("path")), 0, c)
@@ -1395,6 +1397,10 @@ func (t *tsx) rustTestMacroDef(n, matcher *tsn) {
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_def")})
 	m := &testMacro{tpls: t.macroTpl, at: map[string]macroAt{}}
 	t.matcher(matcher, m)
+	for _, tpl := range m.tpls {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: m.crossTpl(tpl),
+			Alias: t.x.strp(strconv.Itoa(m.nargs)), StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_tpl")})
+	}
 	if t.testMacros == nil {
 		t.testMacros = map[string]*testMacro{}
 	}
@@ -1930,4 +1936,67 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		return c, false
 	}
 	return c, true
+}
+
+// crossTpl is the name template tpl as relevant_tests composes it for an invocation in another
+// file (issue 932): the literals, and {k} for the k-th argument of the invocation (k up to 3).
+// It is empty when the name cannot be read there: a macro with a repetition, a name that is
+// not known, or a metavariable that is not one of the first four arguments.
+func (m *testMacro) crossTpl(tpl nameTpl) string {
+	if m.rep || tpl == nil {
+		return ""
+	}
+	name := ""
+	for _, p := range tpl {
+		if p.v == "" {
+			name += p.lit
+			continue
+		}
+		at, ok := m.at[p.v]
+		if !ok || at.rep || at.pos < 0 || at.pos > 3 {
+			return ""
+		}
+		name += "{" + strconv.Itoa(at.pos) + "}"
+	}
+	return name
+}
+
+// rustMacroUse adds a test_macro_use row for the item-level invocation n of a macro that is not
+// defined in this file (issue 932): Path the macro, Name the top-level arguments joined by the
+// unit separator (empty when they are too long to be a test name), so relevant_tests can link
+// it to a test_macro_def of another file and compose the names the invocation gives. Invocations
+// inside a function body, and a braced one (`m! { .. }`, a block of items), are not kept: a macro that writes tests is invoked as an item.
+func (t *tsx) rustMacroUse(n *tsn, name string) {
+	p := n.parent
+	if p != nil && p.kind == "expression_statement" {
+		p = p.parent
+	}
+	if t.testMacros[name] != nil || p == nil || p.kind != "source_file" && p.kind != "declaration_list" {
+		return
+	}
+	tt := n.kid("token_tree")
+	if tt == nil || len(tt.kids) < 2 || tt.kids[0].kind != "(" {
+		return
+	}
+	var args []string
+	start := 1
+	flush := func(end int) {
+		if end > start {
+			args = append(args, t.str[tt.kids[start].start:tt.kids[end-1].end])
+		}
+	}
+	ks := tt.kids
+	for i := 1; i < len(ks)-1; i++ {
+		if ks[i].kind == "," {
+			flush(i)
+			start = i + 1
+		}
+	}
+	flush(len(ks) - 1)
+	joined := strings.Join(args, "\x1f")
+	if len(joined) > 256 {
+		joined = ""
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: joined,
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_use")})
 }
