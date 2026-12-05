@@ -64,6 +64,12 @@ type Security struct {
 	// feeds: stale and a repository with no finding has no grade (unknown), not grade A;
 	// findings still grade. 0 turns the check off. Default 168h (7 days).
 	FeedMaxAge time.Duration `yaml:"feed_max_age"`
+	// FirstSync lets `ahto serve` run one sync of the default advisory feeds in the
+	// background when no feed has ever synced (#777). It never blocks startup, runs once per
+	// start, and skips public mode and --stdio. false leaves the first sync to
+	// `ahto security sync`, for an air-gapped host. Env: AHTO_LAKE_SECURITY_FIRST_SYNC.
+	// Default true.
+	FirstSync bool `yaml:"first_sync"`
 }
 
 // Webhook is lake.webhook: the GitHub webhook route of `ahto serve`, /hooks/v1/github.
@@ -290,7 +296,7 @@ func (s *Settings) SetDefaults() {
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
 	s.SyncInterval = DefaultSyncInterval
-	s.Security = Security{FeedMaxAge: DefaultFeedMaxAge}
+	s.Security = Security{FeedMaxAge: DefaultFeedMaxAge, FirstSync: true}
 }
 
 // Validate reports every invalid setting at once.

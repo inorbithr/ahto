@@ -1635,14 +1635,14 @@ func TestCommitLangsCache(t *testing.T) {
 		t.Errorf("Go-only tree reported %+v", goOnly)
 	}
 	langProbe.Lock()
-	v, ok := langProbe.seen[c]
+	v, ok := langProbe.seen[langKey{c: c}]
 	langProbe.Unlock()
 	if !ok || v != (langs{}) {
 		t.Errorf("answer not kept for the commit: %v %v", v, ok)
 	}
 	// A kept answer is read back without a query: poison it and see it returned.
 	langProbe.Lock()
-	langProbe.seen[c] = langs{rs: true}
+	langProbe.seen[langKey{c: c}] = langs{rs: true}
 	langProbe.Unlock()
 	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
 		t.Errorf("second call did not read the kept answer: %v %v", got, err)
@@ -1677,6 +1677,70 @@ func TestSitesGatedByLanguage(t *testing.T) {
 		}
 		if js := q(langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
 			t.Errorf("%s: the JS-only tree must hold relImportOf and not rustOf", name)
+		}
+	}
+}
+
+// TestDefLangs: the language rules follow the target's definitions, not only the tree. In a
+// tree with Go, Rust and TypeScript, a Go target reads neither the Rust nor the import rule,
+// a Rust target only the Rust one, and each still finds its own test.
+func TestDefLangs(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	for p, txt := range map[string]string{
+		"go.mod":         "module m\n\ngo 1.22\n",
+		"a.go":           "package m\n\nfunc GoAdd() int { return 1 }\n",
+		"a_test.go":      "package m\n\nimport \"testing\"\n\nfunc TestGoAdd(t *testing.T) { GoAdd() }\n",
+		"Cargo.toml":     "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":     "pub fn rs_add() -> i32 { 1 }\n",
+		"tests/api.rs":   "use m::rs_add;\n\n#[test]\nfn adds() { rs_add(); }\n",
+		"w/package.json": "{}\n",
+		"w/a.ts":         "export function tsAdd() { return 1 }\n",
+		"w/a.test.ts":    "import { tsAdd } from './a'\ntest('adds', () => { tsAdd() })\n",
+	} {
+		gittest.Commit(t, w, p, txt, "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	srv, id := benchServer(t, w)
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		rs, js bool
+		test   string
+	}{"GoAdd": {false, false, "a_test.go"}, "rs_add": {true, false, "tests/api.rs"}, "tsAdd": {false, true, "w/a.test.ts"}} {
+		p := &parts{}
+		if _, err := addChange(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := defLangs(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p, langs{rs: true, js: true})
+		p.free()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.rs != want.rs || got.js != want.js {
+			t.Errorf("%s: defLangs = %+v, want rs %v js %v", name, got, want.rs, want.js)
+		}
+		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			found = found || row["path"] == want.test
+		}
+		if !found {
+			t.Errorf("%s: no test %s in %v", name, want.test, rows)
 		}
 	}
 }
