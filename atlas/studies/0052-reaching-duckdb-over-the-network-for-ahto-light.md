@@ -614,6 +614,29 @@ Proof: `TestTableNamesOrder`, `TestTablesOrderAndDerived`, `TestQuerySchemaLists
 (schema and tables list the same names in the same order), and the existing workbench and
 Flight SQL order tests.
 
+### Derived column docs and a lake-free schema (#877 and #878, 2026-12-05)
+
+Asked: `ahto query schema` showed the generic description "written by a function of the lake"
+on derived columns (#877), and it needed a lake since #870 moved it into `withEngine` (#878).
+
+Found (main 1d0d010): the workbench gets the descriptions from `function.Server.ColumnDocs`,
+which reads the manifests of the loaded functions. The CLI never started the function service.
+Before #870 the schema was the code's and needed no lake; the workbench `GetSchema` still
+answers the lake's own tables with no lake.
+
+Decided and built:
+
+- `function.ColumnDocsDir(dir)` reads the manifests of a functions folder without compiling
+  anything. It and `Server.ColumnDocs` share `columnDocsOf`, so the workbench and the CLI
+  describe a column from one function. The CLI passes the folder of `lake.dir`, as the
+  gateway does.
+- `ahto query schema` tries to open the lakes. With none (`lake.ErrNoLake`) it prints the
+  lake's tables and opens nothing; a derived table named then is "no table". With a lake it
+  adds the derived tables with their manifest descriptions. One `printSchema` serves both.
+
+Proof: `TestQuerySchemaListsDerivedTables` (the CLI docs equal `ColumnDocs` of a started
+function server) and `TestQuerySchemaWithoutLake`. No query hot path is touched.
+
 ### Release upload and image (2026-12-05, #861)
 
 The release workflow now builds the light archives in their own `light` job (so a light failure cannot cancel the full release; windows/amd64 on the Linux amd64 runner), writes `SHA256SUMS-light` in `publish` beside `SHA256SUMS` (full assets only; light assets only when the job succeeded), probes the published light linux/amd64 archive in `light-gate`, pulls the query-service image back by digest, and publishes the query-service image from the `image` job as `ghcr.io/<owner>/ahto-query-service`, built on the ahto image by digest for both architectures. Installers and `ahto upgrade` stay on the full names. See atlas/prd/0011, log 2026-12-05.

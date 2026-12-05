@@ -20,6 +20,8 @@ ahto query export --format parquet --out authors.parquet "select ..."   # json, 
 
 `ahto query schema` with no table prints every table and column with its description, the lake's tables first and then the derived `fn_` tables, in the order `query tables`, the workbench schema and Flight SQL `GetTables` use.
 
+The derived columns carry the descriptions of the function's manifest, as in the workbench. With no lake yet, `ahto query schema` still prints the lake's own tables (no error, nothing is opened); the derived tables need a lake.
+
 ## Macros
 
 Four macros save the joins most questions need:

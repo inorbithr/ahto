@@ -260,12 +260,41 @@ func (s *Server) Start(ctx context.Context) {
 func (s *Server) ColumnDocs() map[string]map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := map[string]map[string]string{}
+	ms := make([]*Manifest, 0, len(s.fns))
 	for _, e := range s.fns {
-		if e.fn == nil {
+		if e.fn != nil {
+			ms = append(ms, e.fn.Manifest)
+		}
+	}
+	return columnDocsOf(ms)
+}
+
+// ColumnDocsDir is ColumnDocs for the functions folder dir, read from the manifests alone:
+// nothing is compiled, so `ahto query schema` describes the fn_ tables as the workbench
+// does without starting the function service. A folder that is not a function or whose
+// manifest does not parse is left out, as Start leaves out one that does not load.
+func ColumnDocsDir(dir string) map[string]map[string]string {
+	dirs, _ := os.ReadDir(dir) // a missing folder has no functions
+	var ms []*Manifest
+	for _, d := range dirs {
+		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
 			continue
 		}
-		m := e.fn.Manifest
+		data, err := os.ReadFile(filepath.Join(dir, d.Name(), ManifestFile))
+		if err != nil {
+			continue
+		}
+		if m, err := ParseManifest(data); err == nil && m.Name == d.Name() {
+			ms = append(ms, m)
+		}
+	}
+	return columnDocsOf(ms)
+}
+
+// columnDocsOf is the descriptions of the manifests' output columns by table then column.
+func columnDocsOf(ms []*Manifest) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, m := range ms {
 		docs := map[string]string{}
 		for _, c := range m.Output.Columns {
 			if c.Description != "" {
