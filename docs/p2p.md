@@ -111,7 +111,8 @@ The service shows addresses and peer IDs, so who may call it is narrow:
 - with sign-in on ([identity](identity.md)), only an admin; a member gets `PERMISSION_DENIED`;
 - with sign-in off, only a caller on loopback;
 - a gateway with `public: true` or `protocol.allow_remote` and no sign-in does not serve it at
-  all.
+  all on its main port; with `allow_remote` it serves it on the loopback-only admin listener
+  (`protocol.admin_listen`, see "Status on the command line").
 
 On the node itself:
 
@@ -139,15 +140,29 @@ acme     12D3KooWHTeF...  laptop-1  inbound    -        /ip4/127.0.0.1/tcp/65255
 as the API returns them. It prints no key. With p2p off it prints `p2p is off` and exits 0. It
 follows the API's access rules above, so with sign-in on it needs an admin.
 
-The container image sets `protocol.allow_remote`, so with no sign-in the gateway in it does not
-serve `P2PService` and `ahto p2p status` (also from `docker exec` or `kubectl exec`) says
-`the peer probably does not serve the P2P status calls` and keeps the gateway's own
-Unimplemented text after it (the same status also comes from an older gateway or a
-`protocol.rpcs.deny` entry, so the reason is a likely one). A proxy or a port mapping on the same
-machine makes remote callers look like loopback, so no caller is exempt without sign-in
-([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). Turn on sign-in
-([identity](identity.md)), or read membership from the log with `ahto p2p network`; that reads
-the file and shows members, not live connections.
+The container image sets `protocol.allow_remote`, so with no sign-in the main port does not
+serve `P2PService`: a proxy or a port mapping on the same machine makes remote callers look like
+loopback, so no caller is exempt without sign-in
+([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). The image therefore
+also sets `protocol.admin_listen` to `127.0.0.1:8081`: an admin listener inside the container that
+serves `P2PService` and nothing else. `ahto p2p status` with no `--gateway` asks it first when
+`protocol.allow_remote` is set, so `docker exec` and `kubectl exec` work as they are:
+
+```sh
+docker exec ahto ahto p2p status
+```
+
+The admin listener binds only a loopback address (any other value fails the config check), is not
+in `EXPOSE`, the compose file or the Helm chart (no containerPort, no Service port), and exists only
+with `allow_remote`, no sign-in and no `public`. Only a process in the container's network
+namespace reaches it, the same people who can run `docker exec`. With sign-in on, it is not started
+and the command asks the main port as an admin. Set `protocol.admin_listen: off` to run none; then
+the command says `the peer probably does not serve the P2P status calls` and keeps the gateway's
+own Unimplemented text after it (an older gateway or a `protocol.rpcs.deny` entry gives the same
+status). Then turn on sign-in ([identity](identity.md)) or read membership from the log with
+`ahto p2p network`; that reads the file and shows members, not live connections. Do not run a
+proxy or a sidecar in the container that forwards to `127.0.0.1:8081`: that would make it
+reachable.
 
 ## Invite and join
 

@@ -486,3 +486,40 @@ func TestP2PStatus(t *testing.T) {
 		t.Errorf("p2p off: %q %v", off, err)
 	}
 }
+
+// With protocol.allow_remote the main port leaves P2PService out, so `ahto p2p status`
+// with no --gateway asks the admin listener first (atlas/rfc/0014, note of 2026-12-05);
+// with nothing there it asks the main port.
+func TestP2PStatusUsesAdminListener(t *testing.T) {
+	listen := func() (net.Listener, string) {
+		lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lis, lis.Addr().String()
+	}
+	adminLis, admin := listen()
+	s := grpc.NewServer()
+	p2pv1.RegisterP2PServiceServer(s, &fakeP2P{nets: []*p2pv1.Network{{Id: "acme", PeerId: "12D3KooWacme"}}})
+	go func() { _ = s.Serve(adminLis) }()
+	t.Cleanup(s.Stop)
+	// The main port serves no P2PService, as with allow_remote and no sign-in.
+	mainLis, mainAddr := listen()
+	empty := grpc.NewServer()
+	go func() { _ = empty.Serve(mainLis) }()
+	t.Cleanup(empty.Stop)
+	cfg := "protocol:\n  allow_remote: true\n  listen: " + mainAddr + "\n  admin_listen: " + admin + "\n"
+	out, err := runCLI(t, cfg, "p2p", "status")
+	if err != nil || !strings.Contains(out, "12D3KooWacme") {
+		t.Fatalf("status through the admin listener: %q %v", out, err)
+	}
+	// The admin listener is not used without allow_remote, nor when it is off.
+	for _, body := range []string{
+		"protocol:\n  listen: " + mainAddr + "\n  admin_listen: " + admin + "\n",
+		"protocol:\n  allow_remote: true\n  listen: " + mainAddr + "\n  admin_listen: off\n",
+	} {
+		if _, err := runCLI(t, body, "p2p", "status"); err == nil || !strings.Contains(err.Error(), "probably") {
+			t.Errorf("config %q used the admin listener: %v", body, err)
+		}
+	}
+}
