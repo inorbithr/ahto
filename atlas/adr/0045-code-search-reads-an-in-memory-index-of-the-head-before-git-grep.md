@@ -114,3 +114,16 @@ per head.
 - **One entry per repository.** `Server.index` takes a slot, the repository and kind. When
   an index is stored it drops the entry its slot held, for the search index and the code
   index alike, so a new commit or stamp does not leave the old index in the cache.
+
+## Update 2026-12-05: a search at a commit
+
+- **What.** `source_search` takes `commit` (a commit id, branch, tag or `HEAD`), as
+  `source_get_file` does. Empty and `HEAD` are the default branch head, as before. A commit
+  needs one repository: `repo`, or a commit id only one repository holds.
+- **Why.** Every other read tool answers at a commit, and the history bench asks each
+  question as of one. A search without it answered from the head, so its paths and lines
+  could differ from the commit asked about, and the model re-read the file to check.
+- **The indexes stay head only.** The search index and the code index are built for the
+  head. A search at another commit skips both and answers from the lake rows of that commit
+  and `git grep` at it, the paths this ADR keeps for an index that is not built. A head
+  search is unchanged.
