@@ -269,6 +269,15 @@ func TestAliasRepo(t *testing.T) {
 		{"explain_symbol", `[1]`, `[1]`, ""},
 		{"explain_symbol", ``, ``, ""},
 		{"ping", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+		// No alias in the arguments: they pass byte for byte, spacing and order kept.
+		{"source_list_history", `{ "q" : "x",  "repo" : "a" }`, `{ "q" : "x",  "repo" : "a" }`, ""},
+		{"explain_symbol", `{ "q" : "repository" }`, `{ "q" : "repository" }`, ""},
+		// An escaped spelling of the alias is still read as the alias.
+		{"source_list_history", `{"repo\u0073itory":"a"}`, `{"repo":"a"}`, ""},
+		// An escaped alias next to a differing real key is still the conflict error.
+		{"source_list_history", `{"repo":"a","repo\u0073itory":"b"}`, "", "differ"},
+		// A nested "repository" key is not the alias: the arguments pass untouched.
+		{"source_list_history", `{"q":{"repository":"b"},"repo":"a"}`, `{"q":{"repository":"b"},"repo":"a"}`, ""},
 	} {
 		seen = ""
 		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
