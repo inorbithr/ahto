@@ -8,9 +8,12 @@ what else in the code puts it at risk, and this page says how ahto keeps itself 
 
 A new install has no feeds. Until the first sync, a posture answer says `feeds: never_synced` and a
 repository with no finding has no grade (unknown), not grade A. Run the sync below once.
-`ahto serve` logs one line at startup, naming `ahto security sync`, while no feed has synced (or the
-sync is stale). It does not sync on its own, because that is a network call at startup. In a
-container run `docker exec ahto ahto security sync`.
+`ahto serve` runs the first sync of the default feeds itself, in the background, when no feed has
+ever synced: it never blocks startup or health, logs one line when it starts, and runs once per
+start. Turn it off with `lake.security.first_sync: false` or `AHTO_LAKE_SECURITY_FIRST_SYNC=false`
+(an air-gapped host); then serve logs one line, naming `ahto security sync`, as it does for a stale
+sync. Public mode and `--stdio` never sync. In a container the first start does the sync; to run it
+by hand use `docker exec ahto ahto security sync`.
 
 An old sync is treated the same way. When the latest check is older than `lake.security.feed_max_age`
 (default `168h`, 7 days; `0` turns the check off), a posture answer says `feeds: stale` with the time of

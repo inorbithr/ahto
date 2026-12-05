@@ -275,3 +275,48 @@ func TestSecurityRoutes(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstSync: a never-synced lake syncs the default feeds once (#777), a synced lake does
+// not, lake.security.first_sync: false and public mode leave it alone. It uses the same
+// sync path as SyncAdvisories; the feed is a local test server, no network.
+func TestFirstSync(t *testing.T) {
+	rec := `{"id":"GO-2026-0002","summary":"x","modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
+"affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]}]}`
+	osvFeed(t, "osv:Go", map[string]string{"GO-2026-0002.json": rec})
+	w0 := fixture(t)
+	serve := func(tune func(*lake.Settings)) *Security {
+		var s lake.Settings
+		s.SetDefaults()
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		if tune != nil {
+			tune(&s)
+		}
+		crawlInto(t, s, w0, false)
+		return serveWith(t, w0, s, nil).srv.Security()
+	}
+	notSynced := func(sec *Security) bool {
+		return strings.Contains(sec.FeedNotice(t.Context()), "no advisory feed has ever synced")
+	}
+
+	off := serve(func(s *lake.Settings) { s.Security.FirstSync = false })
+	if ran, _, err := off.FirstSync(t.Context()); ran || err != nil || !notSynced(off) {
+		t.Fatalf("switched off: ran=%v err=%v", ran, err)
+	}
+	pub := serve(nil)
+	pub.s.SetPublic(true)
+	if ran, _, err := pub.FirstSync(t.Context()); ran || err != nil || !notSynced(pub) {
+		t.Fatalf("public mode: ran=%v err=%v", ran, err)
+	}
+
+	sec := serve(nil)
+	ran, rep, err := sec.FirstSync(t.Context())
+	if !ran || err != nil || rep.Advisories != 1 {
+		t.Fatalf("never synced: ran=%v report=%+v err=%v", ran, rep, err)
+	}
+	if n := sec.FeedNotice(t.Context()); n != "" {
+		t.Fatalf("notice after the first sync = %q", n)
+	}
+	if ran, _, err := sec.FirstSync(t.Context()); ran || err != nil {
+		t.Fatalf("already synced: ran=%v err=%v", ran, err)
+	}
+}

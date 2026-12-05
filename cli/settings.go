@@ -20,6 +20,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
@@ -267,7 +268,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		src.Start()
 		fns.Start(ctx)
 		if !cmd.Bool("stdio") {
-			logFeedNotice(ctx, src.Security())
+			// Only `ahto serve` syncs: bench and the other in-process gateways must not
+			// download feeds or hold the lake's write lock.
+			startFeeds(ctx, src.Security(), cmd.Name == "serve")
 		}
 		return src.Warmed()
 	}
@@ -765,9 +768,38 @@ func webApp(cmd *ucli.Command) fs.FS {
 	return ui
 }
 
+// feedSyncer is the part of the security service `ahto serve` needs at startup.
+type feedSyncer interface {
+	FeedNotice(context.Context) string
+	FirstSync(context.Context) (bool, advisory.Report, error)
+}
+
+// startFeeds handles the advisory feeds at startup (#777). When no feed has ever synced and
+// lake.security.first_sync is on, it syncs the default feeds in the background with the same
+// sync `ahto security sync` runs: it never blocks startup, and logs one line when it starts
+// and one when it ends. Otherwise it logs the one startup line that says no feed has synced
+// (or the sync is stale) and names `ahto security sync`.
+func startFeeds(ctx context.Context, sec feedSyncer, first bool) {
+	if !first {
+		logFeedNotice(ctx, sec)
+		return
+	}
+	go func() {
+		// FirstSync checks the state itself; the notice covers every case it skips.
+		ran, rep, err := sec.FirstSync(ctx)
+		switch {
+		case !ran && err == nil:
+			logFeedNotice(ctx, sec)
+		case err != nil:
+			log.Warn().Err(err).Msg("security: the first advisory sync failed; run `ahto security sync` to retry")
+		default:
+			log.Info().Int("advisories", int(rep.Advisories)).Msg("security: the first advisory sync is done")
+		}
+	}()
+}
+
 // logFeedNotice logs the one startup line that says no advisory feed has synced (or the
-// sync is stale) and names `ahto security sync`. serve does not sync on its own: that is a
-// network call at startup.
+// sync is stale) and names `ahto security sync`.
 func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Context) string }) {
 	if msg := sec.FeedNotice(ctx); msg != "" {
 		log.Warn().Msg(msg)

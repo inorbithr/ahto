@@ -82,7 +82,7 @@ curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 an
 ahto setup                                           # connect your coding agents
 ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
 ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
-ahto security sync                                   # once: a new install has no advisory feeds, so posture says unknown until then
+ahto security sync                                   # optional: `ahto serve` runs this first sync itself; posture says unknown until feeds exist
 ahto security posture                                # grade the repository's safety at its head
 ahto history gotypes/weave.go                        # the commits that changed a path
 ahto serve                                           # the web app at http://127.0.0.1:8080, API below /api
