@@ -143,3 +143,34 @@ view), the argument decode in `mcpbuiltin.go` and the size fit in `mcpsize.go`; 
 different fields for a different job, and folding them into one decode is a larger change.
 Tests: `TestAliasRepo` (arguments pass byte for byte with no alias; an escaped alias is still
 read). Numbers are in the PR.
+
+## Amendment, 2026-12-05: one decode of the arguments per call (issue #866)
+
+Asked: a `tools/call` decoded its JSON arguments in several steps (#860 left them in place):
+`withDefaultArg` (`scopeRepo`, scoped views only), the decode in `mcpbuiltin.go` (direct
+built-ins), `sizeOptions` (`mcpsize.go`), and `renameArg` when the alias is written.
+
+Found (reading the code at a65dbf54, 2026-12-05): a plain call to a source_* tool decoded once
+(`sizeOptions`). A call on a scoped view decoded twice and encoded the arguments once
+before the size step. A direct built-in decoded in `callArgs`, encoded the function_call
+arguments, then `sizeOptions` decoded that output again. A call that wrote the alias on a
+scoped view could decode three times. The two other `json.Unmarshal` sites on arguments are
+not call paths: `describe_tools` (`mcpbrief.go`, decodes a names list into a struct) and the
+agent's tool box (`src/agent/mcp.go`, decodes for the client side); they were left alone.
+
+Decided: `argSet` (`src/protocol/mcpargs.go`) holds the arguments of one call and decodes them
+at most once. `aliasRepo` (only when the alias key can be present, as in #860), `scopeRepo`,
+the direct built-in's `forward` and the size options of `call` all read and edit that one
+map. It travels on the request context and is used only when it holds the very bytes of
+`Params.Arguments` (same slice), so a step that replaced the arguments gets a fresh set rather
+than a stale one. The bytes are encoded again only when a step changed an argument, once, when
+the next step or the handler needs them. `callArgs` returns the set it built, so the call after
+a direct built-in reads `max_bytes` and `skip` from it with no decode.
+
+Built: the tests `TestArgSetSharedAcrossSteps`, `TestArgSetKinds`,
+`TestDirectCallArgsFeedSizeOptions`; the existing `TestAliasRepo`, `TestScopeRepo`,
+`TestMCPDirectBuiltins` and `TestSizeOptions` pass unchanged in what they assert. Bench (BenchmarkMCPCall warm, default view, 6 alternating pairs of 3 runs on a shared
+48-core host at load 16 to 32): median ns/op explain_symbol 1.96 ms vs 1.97 ms, impact 1.98 ms vs
+2.14 ms, get_file 1.12 ms vs 1.17 ms (main vs branch), within the noise of that load; allocs
+per op +2 to +3. The default view decodes once on both sides, so level is the expected result.
+The scoped and direct built-in paths gain a decode but no benchmark covers them (follow-up).
