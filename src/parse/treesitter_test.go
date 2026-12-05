@@ -775,3 +775,74 @@ func TestRustMacroTests(t *testing.T) {
 		t.Errorf("add calls = %d, want 1 (the test macro's; the plain macro is left alone)", calls)
 	}
 }
+
+// TestRustTestMacroCalls (issue 924): each invocation of a macro that writes tests is a
+// test_macro_call row with the test name the invocation gives (the argument at the place of
+// the $name metavariable), the line of the invocation, and the macro's name in path; the
+// macro's definition is a test_macro_def row over its bytes. A name that is not an identifier,
+// an arm of another shape and a macro written without a test are not named.
+func TestRustTestMacroCalls(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\n" + // 1
+		"macro_rules! add_tests {\n" + // 2
+		"    ($name:ident, $x:expr) => {\n" + // 3
+		"        #[test]\n" + // 4
+		"        fn $name() { assert_eq!(add($x), $x); }\n" + // 5
+		"    };\n" + // 6
+		"}\n" + // 7
+		"add_tests!(adds_one, 1);\n" + // 8
+		"add_tests!(adds_two, add(2));\n" + // 9
+		"add_tests!(a b, 3);\n" + // 10
+		"add_tests!(lonely);\n" + // 11
+		"macro_rules! plain { ($x:expr) => { fn helper() { add($x); } }; }\n" + // 12
+		"plain!(4);\n"
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	type row struct {
+		name string
+		line int32
+	}
+	var calls []row
+	var def *lake.ImportRow
+	for i, im := range r.Imports {
+		switch {
+		case im.Kind != nil && *im.Kind == "test_macro_call":
+			if im.Path != "add_tests" {
+				t.Errorf("call row path = %q, want add_tests", im.Path)
+			}
+			calls = append(calls, row{im.Name, im.StartLine})
+		case im.Kind != nil && *im.Kind == "test_macro_def":
+			def = &r.Imports[i]
+		}
+	}
+	want := []row{{"adds_one", 8}, {"adds_two", 9}, {"", 10}, {"", 11}}
+	if len(calls) != len(want) {
+		t.Fatalf("test_macro_call rows = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Errorf("row %d = %v, want %v", i, calls[i], want[i])
+		}
+	}
+	if def == nil || def.Name != "add_tests" || def.StartLine != 2 {
+		t.Fatalf("test_macro_def = %+v, want add_tests at line 2", def)
+	}
+	// The call of add inside the macro body lies in the definition's bytes; the one in the
+	// invocation on line 9 lies in that invocation's bytes.
+	var inBody, inCall int
+	for _, c := range r.Calls {
+		if c.Callee != "add" {
+			continue
+		}
+		if c.StartByte >= def.StartByte && c.StartByte <= def.EndByte {
+			inBody++
+		}
+		if c.StartLine == 9 {
+			inCall++
+		}
+	}
+	if inBody != 1 || inCall != 1 {
+		t.Errorf("add calls in the body = %d, in the invocation on line 9 = %d, want 1 and 1", inBody, inCall)
+	}
+}

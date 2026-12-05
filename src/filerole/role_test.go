@@ -194,3 +194,33 @@ func TestIsTestAndRunner(t *testing.T) {
 		t.Errorf("RunnerPattern = %q", RunnerPattern(RunnerGo))
 	}
 }
+
+// TestTestPathPatterns pins what the two test-path patterns (one expression, two folder lists) match:
+// spec/ and fixtures/ folders alone are tests for the role (testPath) but not for NonProduct.
+func TestTestPathPatterns(t *testing.T) {
+	for p, want := range map[string][2]bool{
+		"a/test/x.go":             {true, true},
+		"tests/x.go":              {true, true},
+		"a/testdata/x.go":         {true, true},
+		"a/__tests__/x.js":        {true, true},
+		"a/__mocks__/x.js":        {true, true},
+		"e2e/x.go":                {true, true},
+		"a/spec/openapi.go":       {true, false},
+		"internal/fixtures/db.go": {true, false},
+		"a/b_test.go":             {true, true},
+		"a/b.spec.ts":             {true, true},
+		"a/test_b.py":             {true, true},
+		"a/conftest.py":           {true, true},
+		"src/tests.rs":            {true, true},
+		"a/b.go":                  {false, false},
+		"a/contest/b.go":          {false, false},
+		"a/specs/b.go":            {true, false},
+	} {
+		if got := testPath.MatchString(p); got != want[0] {
+			t.Errorf("testPath(%q) = %v, want %v", p, got, want[0])
+		}
+		if got := nonProductTest.MatchString(p); got != want[1] {
+			t.Errorf("nonProductTest(%q) = %v, want %v", p, got, want[1])
+		}
+	}
+}

@@ -160,13 +160,13 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		case h.Path == "":
 		case !exists(h.Path):
 			notes = append(notes, h.Path+": gone from the working tree")
-		case strings.HasPrefix(h.Command, testcmd.GoTest):
+		case testcmd.Runner(h.Command) == filerole.RunnerGo:
 			test := ""
 			if strings.Contains(h.Command, testcmd.GoRun) {
 				test = h.Test
 			}
 			addPkg(path.Dir(h.Path), test)
-		case strings.HasPrefix(h.Command, testcmd.Pytest):
+		case testcmd.Runner(h.Command) == filerole.RunnerPython:
 			id := strings.TrimPrefix(h.Command, testcmd.Pytest)
 			if id == h.Path {
 				id = ""

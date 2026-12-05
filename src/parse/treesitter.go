@@ -250,6 +250,8 @@ type tsx struct {
 	// (rustReexport).
 	pubUse    []lake.ImportRow
 	hiddenPub []hiddenItem
+	// testMacros are the macro_rules macros of the file that write tests, by name (issue 924).
+	testMacros map[string]*testMacro
 }
 
 func treeSitter(lang string, src []byte, o Options) *Result {

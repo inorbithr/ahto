@@ -239,6 +239,9 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		return c, false
 	case "macro_invocation":
 		m := n.f("macro")
+		if m != nil && m.kind == "identifier" {
+			t.rustTestMacroCall(n, t.text(m))
+		}
 		if m != nil && m.kind == "scoped_identifier" {
 			t.call(n, t.text(m.f("name")), t.text(m.f("path")), 0, c)
 		} else {
@@ -1330,13 +1333,137 @@ func (t *tsx) rustMacroTests(n *tsn, c tctx) {
 		if r.kind != "macro_rule" {
 			continue
 		}
+		before := len(t.res.Imports)
+		var tts []*tsn
 		for _, tt := range r.kids {
-			if tt.kind == "token_tree" && t.macroTestFns(tt) {
-				t.rustTokens(tt, c)
+			if tt.kind == "token_tree" {
+				tts = append(tts, tt)
 			}
+		}
+		found := false
+		for _, tt := range tts {
+			if t.macroTestFns(tt) {
+				t.rustTokens(tt, c)
+				found = true
+			}
+		}
+		if found {
+			// The matcher is the rule's left side (a token_tree_pattern), not a token_tree.
+			t.rustTestMacroDef(n, r.f("left"), before)
 		}
 	}
 }
+
+// testMacro is a macro_rules macro that writes tests (issue 924): the names of its test
+// functions as the macro invocation says them, one per fn. A fixed name is written in the macro
+// (fn adds_up), a metavariable ($name) is the invocation's argument at the same place in the
+// matcher (arg, from 0, counting the top-level comma-separated fragments), and "" is a name
+// that is not known (a repetition, a name pasted from parts, or an arm with another shape).
+type testMacro struct {
+	fixed []string // the fixed names
+	arg   []int    // the argument index of each metavariable name, -1 when unknown
+	nargs int      // the fragments of the matcher
+}
+
+// rustTestMacroDef records the macro definition n (matcher tt) that writes tests: a
+// test_macro_def row (name the macro, the bytes of the whole definition, so a call row inside
+// it is told from its start_byte) and the testMacro that invocations of it are read by. The
+// test_macro rows added since from are its test functions.
+func (t *tsx) rustTestMacroDef(n, matcher *tsn, from int) {
+	name := t.text(n.f("name"))
+	if name == "" {
+		return
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_def")})
+	frags := t.fragments(matcher)
+	m := &testMacro{nargs: len(frags)}
+	for _, i := range t.res.Imports[from:] {
+		if i.Kind == nil || *i.Kind != "test_macro" {
+			continue
+		}
+		if !strings.HasPrefix(i.Name, "$") {
+			m.fixed = append(m.fixed, i.Name)
+			continue
+		}
+		at := -1
+		re := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(i.Name) + `\s*:`)
+		for j, f := range frags {
+			if re.MatchString(f) {
+				at = j
+				break
+			}
+		}
+		m.arg = append(m.arg, at)
+	}
+	if t.testMacros == nil {
+		t.testMacros = map[string]*testMacro{}
+	}
+	t.testMacros[name] = m
+}
+
+// fragments is the source text of the top-level comma-separated parts of the token tree tt,
+// without its brackets; an empty tree has none.
+func (t *tsx) fragments(tt *tsn) []string {
+	var out []string
+	if tt == nil {
+		return nil
+	}
+	var first, last *tsn
+	flush := func() {
+		if first != nil {
+			out = append(out, t.str[first.start:last.end])
+		}
+		first, last = nil, nil
+	}
+	for i, k := range tt.kids {
+		if i == 0 || i == len(tt.kids)-1 { // the brackets
+			continue
+		}
+		if k.kind == "," {
+			flush()
+			continue
+		}
+		if first == nil {
+			first = k
+		}
+		last = k
+	}
+	flush()
+	return out
+}
+
+// rustTestMacroCall adds the test_macro_call rows of the invocation n of a macro that writes
+// tests, if it is one defined above in this file: one per test function, named by the
+// argument (the macro's name in path, the invocation's bytes and line), so relevant_tests
+// links a call inside the invocation or the macro's body to the test it generates.
+func (t *tsx) rustTestMacroCall(n *tsn, name string) {
+	m := t.testMacros[name]
+	if m == nil {
+		return
+	}
+	var args []string
+	if tt := n.kid("token_tree"); tt != nil {
+		args = t.fragments(tt)
+	}
+	add := func(test string) {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: test,
+			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_call")})
+	}
+	for _, f := range m.fixed {
+		add(f)
+	}
+	for _, a := range m.arg {
+		test := ""
+		// An arm of another shape has another number of fragments: the name is not known.
+		if a >= 0 && len(args) == m.nargs && a < len(args) && rustIdentRe.MatchString(args[a]) {
+			test = args[a]
+		}
+		add(test)
+	}
+}
+
+var rustIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // macroTestFns adds a test_macro row for each fn after a test attribute in the token tree tt
 // (and the token trees inside it), and says whether it found one.

@@ -1306,8 +1306,106 @@ func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !has(rows, map[string]string{"path": "src/lib.rs", "command": "cargo test"}) {
+	if !has(rows, map[string]string{"path": "src/lib.rs", "test": "one", "command": "cargo test one"}) {
 		t.Errorf("relevant_tests of add lacks the macro-written Rust test: %v", rows)
+	}
+}
+
+// TestRelevantTestsTypesAndMacros (issues 922, 923, 924): relevant_tests links a C# test to a
+// type named by its name (ahto defines no C# type), a file of several C# types by each of them,
+// a Kotlin test in another folder by package and class (the same package or an import, not
+// another package), and a macro-written Rust test by the name and the line of its invocation,
+// keeping the whole-target cargo test for a macro whose invocation does not say the name.
+func TestRelevantTestsTypesAndMacros(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "lib project")
+	gittest.Commit(t, w, "src/Lib/Types.cs", "namespace Acme.Lib\n{\n    public class Alpha { }\n\n    public interface IBeta { }\n\n    public record struct Gamma(int X);\n}\n", "three types, one file")
+	gittest.Commit(t, w, "test/Lib.Tests/Lib.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "test project")
+	gittest.Commit(t, w, "test/Lib.Tests/AlphaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class AlphaTests { Alpha a; }\n}\n", "alpha test")
+	gittest.Commit(t, w, "test/Lib.Tests/BetaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class BetaTests { IBeta b; }\n}\n", "beta test")
+	gittest.Commit(t, w, "test/Lib.Tests/GammaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class GammaTests { Gamma g; }\n}\n", "gamma test")
+	gittest.Commit(t, w, "test/Lib.Tests/OtherTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class OtherTests { }\n}\n", "unlinked test")
+	gittest.Commit(t, w, "app/src/main/kotlin/com/acme/Tally.kt", "package com.acme\n\nclass Tally {\n    fun add(a: Int) = a\n}\n", "kotlin class")
+	gittest.Commit(t, w, "checks/kotlin/com/acme/TallyTest.kt", "package com.acme\n\nclass TallyTest {\n    fun adds() { Tally().add(1) }\n}\n", "same package, other folder")
+	gittest.Commit(t, w, "checks/kotlin/imp/TallyImportTest.kt", "package imp\n\nimport com.acme.Tally\n\nclass TallyImportTest {\n    fun adds() { Tally() }\n}\n", "imports the class")
+	gittest.Commit(t, w, "checks/kotlin/other/TallyOtherTest.kt", "package other.pkg\n\nclass TallyOtherTest {\n    fun adds() { Tally() }\n}\n", "another package, same class name")
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	// Line 3 is the macro body's call, lines 8 and 9 the invocations.
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32) -> i32 { a }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n    };\n}\nadd_tests!(adds_one, 1);\nadd_tests!(adds_two, 2);\n", "named macro tests")
+	gittest.Commit(t, w, "src/dynamic.rs", "pub fn sub(a: i32) -> i32 { a }\n\nmacro_rules! sub_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\nsub_tests!(sub_a sub_b);\n", "macro tests of unknown names")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(args map[string]string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	absent := func(rows []map[string]string, paths ...string) {
+		t.Helper()
+		for _, r := range rows {
+			for _, p := range paths {
+				if r["path"] == p {
+					t.Errorf("rows list %s: %v", p, rows)
+				}
+			}
+		}
+	}
+	// 922: a name target. ahto has no C# definition, the file that declares the type is read.
+	rows := run(map[string]string{"name": "Alpha"})
+	if !has(rows, map[string]string{"path": "test/Lib.Tests/AlphaTests.cs", "command": "cd test/Lib.Tests && dotnet test --filter 'FullyQualifiedName~AlphaTests'"}) {
+		t.Errorf("relevant_tests of the C# name Alpha lacks its test: %v", rows)
+	}
+	absent(rows, "test/Lib.Tests/BetaTests.cs", "test/Lib.Tests/OtherTests.cs")
+	for _, r := range rows {
+		if strings.HasPrefix(r["why"], "not_found") {
+			t.Errorf("relevant_tests of the C# name Alpha says not found: %v", rows)
+		}
+	}
+	// A name that no file declares is still not found.
+	if rows := run(map[string]string{"name": "Missing"}); len(rows) == 0 || !strings.HasPrefix(rows[0]["why"], "not_found") {
+		t.Errorf("relevant_tests of an unknown name should say not_found: %v", rows)
+	}
+	// 922: a file of several types links by each of them, not by its file name (Types) only.
+	rows = run(map[string]string{"path": "src/Lib/Types.cs"})
+	for _, p := range []string{"AlphaTests", "BetaTests", "GammaTests"} {
+		if !has(rows, map[string]string{"path": "test/Lib.Tests/" + p + ".cs"}) {
+			t.Errorf("relevant_tests of Types.cs lacks %s: %v", p, rows)
+		}
+	}
+	absent(rows, "test/Lib.Tests/OtherTests.cs")
+	// 923: Kotlin by package and class, in another folder, for a file and for a name.
+	for _, args := range []map[string]string{{"path": "app/src/main/kotlin/com/acme/Tally.kt"}, {"name": "Tally"}} {
+		rows = run(args)
+		for _, p := range []string{"checks/kotlin/com/acme/TallyTest.kt", "checks/kotlin/imp/TallyImportTest.kt"} {
+			if !has(rows, map[string]string{"path": p}) {
+				t.Errorf("relevant_tests %v lacks the Kotlin test %s: %v", args, p, rows)
+			}
+		}
+		absent(rows, "checks/kotlin/other/TallyOtherTest.kt")
+	}
+	// 924: each macro invocation is a test of its name at its line; a call in the body reaches both.
+	rows = run(map[string]string{"name": "add"})
+	for name, line := range map[string]string{"adds_one": "9", "adds_two": "10"} {
+		if !has(rows, map[string]string{"path": "src/lib.rs", "test": name, "line": line, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the macro test %s at line %s: %v", name, line, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/lib.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the named macro: %v", rows)
+		}
+	}
+	// 924: names the invocation does not give keep the whole-target command.
+	rows = run(map[string]string{"name": "sub"})
+	if !has(rows, map[string]string{"path": "src/dynamic.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of sub lacks the whole-target cargo test for the macro of unknown names: %v", rows)
 	}
 }
 
