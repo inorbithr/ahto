@@ -2,7 +2,11 @@ package lake
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -133,4 +137,48 @@ func TestCurrentPosition(t *testing.T) {
 		check()
 	}
 	_ = l.Close()
+}
+
+// ReadHead is the one reader of the marker and the pointer: a missing marker wraps
+// fs.ErrNotExist, a lake with no manifest is sequence 0, a missing pointer next to
+// manifests is an error, and a published lake gives its sequence and file name.
+func TestReadHead(t *testing.T) {
+	s := settings(t)
+	if _, err := ReadHead(s.Dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadHead of a missing lake = %v, want not-exist", err)
+	}
+	l := OpenWrite(t, s)
+	h, err := ReadHead(s.Dir)
+	if err != nil || h.LakeID != l.ID() || h.Seq != 0 || h.Name != "" {
+		t.Fatalf("ReadHead of a new lake = %+v, %v", h, err)
+	}
+	if err := publishRows(t, l, 3); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	h, err = ReadHead(s.Dir)
+	if err != nil || h.Seq != 1 || h.Name != manifestName(1) {
+		t.Fatalf("ReadHead after a publish = %+v, %v", h, err)
+	}
+	if err := os.Remove(filepath.Join(s.Dir, currentFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHead(s.Dir); err == nil {
+		t.Error("ReadHead with manifests and no pointer is ok")
+	}
+}
+
+func BenchmarkCurrentPosition(b *testing.B) {
+	s := settings(b)
+	l := OpenWrite(b, s)
+	if err := publishRows(b, l, 3); err != nil {
+		b.Fatal(err)
+	}
+	_ = l.Close()
+	b.ResetTimer()
+	for range b.N {
+		if _, ok := CurrentPosition(s); !ok {
+			b.Fatal("not ok")
+		}
+	}
 }

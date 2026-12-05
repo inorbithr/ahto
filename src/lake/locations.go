@@ -2,7 +2,6 @@ package lake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -106,6 +105,51 @@ func lakeDirs(s Settings) ([]string, error) {
 	return out, nil
 }
 
+// Head is what the LAKE marker and manifest/current of one lake directory say: which lake
+// it is and which manifest is published.
+type Head struct {
+	LakeID string
+	Seq    int64  // the current manifest's sequence; 0 for a lake with none published
+	Name   string // its file name, as lakedir.Current names it; "" when Seq is 0
+}
+
+// ReadHead reads the Head of the lake in dir: two small files, no manifest is parsed and
+// nothing is locked or kept open. It is the one reader of the marker and the pointer for
+// callers that only need to know where a lake is (CurrentPosition, filelist.CurrentStamp).
+// The error wraps fs.ErrNotExist when the marker is missing (a lake not made yet). A
+// missing manifest/current is sequence 0 only when manifest/ holds no manifest; any
+// other unreadable or unclear state is an error.
+func ReadHead(dir string) (Head, error) {
+	fsys := os.DirFS(dir)
+	b, err := fs.ReadFile(fsys, markerFile)
+	if err != nil {
+		return Head{}, err
+	}
+	m, err := parseMarker(b)
+	if err != nil {
+		return Head{}, err
+	}
+	h := Head{LakeID: m.LakeID}
+	b, err = fs.ReadFile(fsys, currentFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		// loadCurrent: no pointer and no manifest is sequence 0; anything else is unclear.
+		if seqs, serr := manifestSeqs(fsys); serr == nil && len(seqs) == 0 {
+			return h, nil
+		}
+		return Head{}, fmt.Errorf("lake: %s: manifests but no %s", dir, currentFile)
+	}
+	if err != nil {
+		return Head{}, err
+	}
+	name := strings.TrimSpace(string(b))
+	seq, ok := parseManifestName(name)
+	if !ok {
+		return Head{}, fmt.Errorf("lake: %s names no manifest: %q", currentFile, name)
+	}
+	h.Seq, h.Name = seq, name
+	return h, nil
+}
+
 // CurrentPosition is the Position that OpenAll would give now, read from the LAKE marker
 // and manifest/current of each lake alone: two small files each, no manifest is parsed and
 // no lake is locked or kept open. A reader that keeps a snapshot open (a warm query worker)
@@ -119,33 +163,14 @@ func CurrentPosition(s Settings) (pos string, ok bool) {
 	}
 	var parts []string
 	for _, d := range dirs {
-		b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(markerFile)))
+		h, err := ReadHead(d)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // a lake not made yet: OpenAll skips it
 		}
 		if err != nil {
 			return "", false
 		}
-		var m marker
-		if json.Unmarshal(b, &m) != nil || m.LakeID == "" {
-			return "", false
-		}
-		var seq int64
-		switch b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(currentFile))); {
-		case errors.Is(err, fs.ErrNotExist):
-			// loadCurrent: no pointer and no manifest is sequence 0; anything else is unclear.
-			if entries, derr := os.ReadDir(filepath.Join(d, manifestDir)); derr == nil && len(entries) > 0 {
-				return "", false
-			}
-		case err != nil:
-			return "", false
-		default:
-			var valid bool
-			if seq, valid = parseManifestName(strings.TrimSpace(string(b))); !valid {
-				return "", false
-			}
-		}
-		parts = append(parts, fmt.Sprint(m.LakeID, ":", seq))
+		parts = append(parts, fmt.Sprint(h.LakeID, ":", h.Seq))
 	}
 	if len(parts) == 0 {
 		return "", false
