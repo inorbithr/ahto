@@ -295,11 +295,6 @@ func TestLightTypedReadRpcs(t *testing.T) {
 		act    *sourcev1.GetActivityResponse
 		sum    *sourcev1.GetFileSummaryResponse
 		keep   *sourcev1.GetUpkeepResponse
-		syn    *sourcev1.GetSyntaxResponse
-		rev    *sourcev1.GetReviewResponse
-		act    *sourcev1.GetActivityResponse
-		sum    *sourcev1.GetFileSummaryResponse
-		keep   *sourcev1.GetUpkeepResponse
 	)
 	calls := []call{
 		{"GetTree", func(r string) (err error) { tree, err = svc.GetTree(ctx, &sourcev1.GetTreeRequest{Repo: r}); return }, func() bool { return len(tree.GetEntries()) > 0 }},
