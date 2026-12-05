@@ -119,7 +119,7 @@ func TestCurrentPosition(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := Position(ls...)
-		closeAll(ls, nil)
+		_, _ = closeAll(ls, nil)
 		got, ok := CurrentPosition(s)
 		if !ok || got != want {
 			t.Errorf("CurrentPosition = %q, %v; want %q", got, ok, want)

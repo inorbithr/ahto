@@ -206,7 +206,7 @@ func TestQueryWorkerNoRetryAfterFirstFrame(t *testing.T) {
 // died early for another reason, or a new one, is as the retry says.
 func TestWorkerRetryableSkipsLifeCapKill(t *testing.T) {
 	ended := func(sig string) *workerProc {
-		cmd := exec.Command("sh", "-c", "kill -"+sig+" $$")
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", "kill -"+sig+" $$")
 		waited := cmd.Run()
 		p := &workerProc{cmd: cmd, waited: waited, reused: true, caps: caps{Life: time.Hour}}
 		p.once.Do(func() {}) // already waited
