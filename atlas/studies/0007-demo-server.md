@@ -1538,6 +1538,24 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
   placeholder paths and masked examples, all dismissed.
 
+## Site e27dc8c4 and demo 38304be4 (2026-12-05)
+
+- **ahto.dev.** ahto-site main e27dc8c4 (#69) deployed from a fresh clone at 15:36:47 UTC,
+  assets first, then the rest with `/assets`, `/speed`, `/bench` and `/release` excluded from
+  the delete pass. `/`, `/proof/`, `/benchmarks/` and `/tour/` answered 200, and
+  `/benchmarks/` shows the d68bd941 run. `speed/`, `release/` and `bench/latest.json` were not
+  touched.
+- **Demo.** main 38304be4 (`v0.1.8-124-g38304be4`) deployed once main CI on it was green, done
+  at 15:57:10 UTC. It carries #941 (a stale feed shows "unknown" on the CLI), #942 (an
+  optional write token on the p2p admin listener) and #931 (the vitest and jest config
+  patterns built from the filerole extension lists).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started;
+  the recheck gave 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200. demo.ahto.dev
+  `/` and `/docs` and ahto.dev answered 200. The version is read from the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
