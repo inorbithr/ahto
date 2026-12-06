@@ -1068,8 +1068,13 @@ All three already share `findingsCheck` and `postureNumbers` in `security-data.t
 Decided: one mapping, `feedNotice` in `security-data.ts`, keyed on the generated `FeedState`:
 never synced is grey with "a first sync may be running" and `ahto security sync`; stale is amber
 with the date of the last check and the same command; synced and unspecified say nothing.
-`findingsCheck` uses it: an ungraded posture names the feed state, and a good grade over stale
-feeds is capped at "Needs attention" (findings are real, the absence of more is not known).
+`underFeeds` is the one cap: a "good" level over never-synced feeds becomes not checked, over
+stale feeds needs attention; risk and the other levels pass through. `findingsCheck`, `safety` (the
+headline and the lens badge) and the two Known exploited tiles all use it, so nothing reads green
+under a notice (a first review found the headline and the tiles still green). `feedsCheck` takes the
+posture feeds state as its rule (one row, the server's `feed_max_age`) and keeps the per-feed
+failures as extra text; the old 7 and 30 day row limits remain only for a gateway that sends no
+state. The never-synced text names `lake.security.first_sync: false` (no automatic first sync).
 One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
 posture list; Home's lowest-grade tile adds the title and loses its green.
 Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.

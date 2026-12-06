@@ -17,6 +17,7 @@ import {
   EPSS_BAND_TEXT,
   EPSS_FLOORS,
   epssBands,
+  feedNotice,
   feedsCheck,
   FINDING_KINDS,
   findingsCheck,
@@ -27,6 +28,7 @@ import {
   LEVEL_TEXT,
   monthFacets,
   safety,
+  underFeeds,
   severityCounts,
   severityKey,
   type Check,
@@ -53,7 +55,7 @@ export function useChecks(posture: GetPostureResponse | null, more: readonly Che
   const sources = useSources();
   const feeds = (sources.data?.sources ?? []).map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched) }));
   const feedCheck: Check = sources.data
-    ? feedsCheck(feeds, now)
+    ? feedsCheck(feeds, now, posture ? { feeds: posture.feeds, synced: ms(posture.feedsSynced) } : undefined)
     : { key: "feeds", name: "Advisory data", level: "unchecked", answer: sources.error ? "Could not ask" : "Reading…", why: sources.error ?? "GetSources" };
   return [findingsCheck(postureNumbers(posture)), ...more, feedCheck];
 }
@@ -299,7 +301,7 @@ export function checkHref(base: string, key: string, byKind: Record<string, numb
 /** The verdict: the grade, the safety level over every check, and each check's answer, each opening its
  *  evidence in the Security lens at `base`. Shared by this tab and the code lens's Security summary. */
 export function Verdict({ posture: p, checks, base }: { posture: GetPostureResponse | null; checks: readonly Check[]; base: string }) {
-  const s = safety(checks);
+  const s = safety(checks, p?.feeds);
   const byKind = kindCounts(p?.byKind ?? []);
   const letter = p ? gradeLetter(p.grade) : "";
   return (
@@ -380,7 +382,7 @@ export function PostureKpis({
   const oldest = ms(p?.oldestOpenPublished);
   const severe = counts.critical + counts.high;
   const severeLevel: Level | undefined = !g ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
-  const kevLevel: Level | undefined = !g ? undefined : kev ? "risk" : "good";
+  const kevLevel: Level | undefined = !g ? undefined : underFeeds(kev ? "risk" : "good", p?.feeds);
   return (
     <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
       <Kpi
@@ -403,7 +405,7 @@ export function PostureKpis({
         label="Exploited in the wild"
         value={g ? num(kev) : "…"}
         level={kevLevel}
-        sub={g ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
+        sub={g ? (kev ? "in CISA's KEV catalog: patch these first" : p && feedNotice(p.feeds) ? "none matched, but the advisory feeds are not current" : "none in CISA's KEV catalog") : undefined}
         chart={g ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
         onOpen={go(findingsHref(base, { fkev: "1" }))}
       />

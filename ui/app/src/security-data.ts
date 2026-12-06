@@ -245,15 +245,23 @@ export type Level = "risk" | "watch" | "good" | "unchecked";
 export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
 export const LEVEL_TEXT: Record<Level, string> = { risk: "At risk", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
 
+/** A level over advisory feeds that never synced or are stale is never "good": nothing was matched (never
+ *  synced: not checked) or new advisories may be missing (stale: needs attention). The one cap every verdict,
+ *  tile and check uses; other levels and states pass through. */
+export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
+  if (level !== "good") return level;
+  return feeds === FeedState.NEVER_SYNCED ? "unchecked" : feeds === FeedState.STALE ? "watch" : level;
+}
+
 /** One check behind the safety level: its answer in a few words and why. */
 export type Check = { key: string; name: string; level: Level; answer: string; why: string };
 
 /** The safety level: the worst level among the checks that ran ("unchecked" when none did), how many ran
  *  of how many there are, and how many checks are at each level. */
-export function safety(checks: readonly Check[]): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
+export function safety(checks: readonly Check[], feeds?: FeedState): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
   const counts: Record<Level, number> = { risk: 0, watch: 0, good: 0, unchecked: 0 };
   for (const c of checks) counts[c.level]++;
-  const level = LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked";
+  const level = underFeeds(LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked", feeds);
   return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
 }
 
@@ -279,8 +287,27 @@ export function ownershipCheck(bus: { n: number; total: number; top: number }, a
 const DAY = 86_400_000;
 /** Whether the advisory data can be trusted: every feed synced without an error and none older than 7 days
  *  (older than 30 days is at risk). `fetched` is each feed's last sync, ms. */
-export function feedsCheck(feeds: readonly { name: string; status: string; fetched?: number }[], now: number): Check {
+export function feedsCheck(
+  feeds: readonly { name: string; status: string; fetched?: number }[],
+  now: number,
+  state?: { feeds: FeedState; synced?: number },
+): Check {
   const base = { key: "feeds", name: "Advisory data" };
+  // The server's feeds state (lake.security.feed_max_age) is the rule when the gateway sends it; the rows
+  // only add which feed failed. Without it (an older gateway) the row-based limits below apply.
+  const n = state && feedNotice(state.feeds, state.synced);
+  const failedNames = feeds.filter((f) => f.status !== "ok").map((f) => f.name);
+  if (n) {
+    const answer = state.feeds === FeedState.STALE ? "Stale" : "Never synced";
+    return { ...base, level: n.level, answer, why: [n.title, `run ${n.command}`, failedNames.length ? `failed: ${failedNames.join(", ")}` : ""].filter(Boolean).join(" · ") };
+  }
+  if (state?.feeds === FeedState.SYNCED && feeds.length) {
+    const days = Math.floor((now - Math.min(...feeds.map((f) => f.fetched ?? 0))) / DAY);
+    const ago = days >= 1 ? `${days} days` : "less than a day";
+    return failedNames.length
+      ? { ...base, level: "watch", answer: `${failedNames.length} of ${feeds.length} feeds failed`, why: `failed: ${failedNames.join(", ")}` }
+      : { ...base, level: "good", answer: days >= 1 ? `Oldest feed ${days} d old` : `${feeds.length} feeds fresh`, why: `${feeds.length} feeds synced, the oldest ${ago} ago` };
+  }
   if (!feeds.length) return { ...base, level: "unchecked", answer: "No feeds synced", why: "ahto has not synced OSV, KEV or EPSS yet" };
   const failed = feeds.filter((f) => f.status !== "ok");
   const oldest = Math.min(...feeds.map((f) => f.fetched ?? 0));
@@ -308,7 +335,7 @@ export function feedNotice(state: FeedState | undefined, synced?: number): FeedN
       return {
         level: "unchecked",
         title: "Advisory feeds never synced",
-        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not graded, not clean. A first sync may be running now (ahto serve starts one); if it does not finish, run",
+        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not graded, not clean. A first sync may be running now (ahto serve starts one unless lake.security.first_sync is false, as on an air-gapped host, where none runs). To sync by hand, run",
         command,
       };
     case FeedState.STALE:
@@ -367,10 +394,9 @@ type Count = bigint | string | number;
 export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
   const base = { key: "vulns", name: "Graded findings" };
   const g = p ? gradeLetter(p.grade) : "";
-  const notice = feedNotice(p?.feeds);
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (notice ? (p.feeds === FeedState.STALE ? "Feeds stale, not graded" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not graded" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
   // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
-  const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" || (notice && g !== "") ? "watch" : "good";
+  const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
   const why = [`grade ${g}: ${p.gradeReason}`, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
   return { ...base, level, answer, why };

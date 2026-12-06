@@ -27,6 +27,7 @@ import {
   gradeLetter,
   LEVEL_TEXT,
   postureNumbers,
+  underFeeds,
   SEVERITIES,
   severityCounts,
   type Level,
@@ -191,7 +192,7 @@ function KFindings({ repos }: { repos: RepoLake[] }) {
 function KKev({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
   const s = postureSum(all.data);
-  const level: Level | undefined = !all.data ? undefined : !s.graded.length ? "unchecked" : s.kev ? "risk" : "good";
+  const level: Level | undefined = !all.data ? undefined : !s.graded.length ? "unchecked" : underFeeds(s.kev ? "risk" : "good", feedPosture(all.data)?.feeds);
   return (
     <Kpi
       label="Known exploited"

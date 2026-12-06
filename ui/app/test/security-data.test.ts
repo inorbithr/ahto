@@ -18,6 +18,7 @@ import {
   epssBands,
   feedNotice,
   feedsCheck,
+  underFeeds,
   findingsCheck,
   foldersLine,
   gradeLetter,
@@ -291,4 +292,30 @@ test("findingsCheck: stale or never-synced feeds never read as safe", () => {
   assert.equal(findingsCheck(p(2, FeedState.STALE)).level, "watch");
   assert.equal(findingsCheck(p(2, FeedState.SYNCED)).level, "good");
   assert.equal(findingsCheck(p(6, FeedState.STALE)).level, "risk");
+});
+
+test("safety: never green under never-synced or stale feeds, one rule for the headline and the tiles", () => {
+  const c = (key: string, level: "good" | "unchecked" | "watch" | "risk") => ({ key, name: key, level, answer: "", why: "" });
+  const checks = [c("vulns", "unchecked"), c("maintenance", "good"), c("ownership", "good"), c("feeds", "unchecked")];
+  assert.equal(safety(checks).level, "good");
+  assert.equal(safety(checks, FeedState.SYNCED).level, "good");
+  assert.equal(safety(checks, FeedState.UNSPECIFIED).level, "good");
+  assert.equal(safety(checks, FeedState.NEVER_SYNCED).level, "unchecked");
+  assert.equal(safety(checks, FeedState.STALE).level, "watch");
+  assert.equal(safety([c("a", "risk"), c("b", "good")], FeedState.STALE).level, "risk");
+  assert.deepEqual([FeedState.NEVER_SYNCED, FeedState.STALE, FeedState.SYNCED, FeedState.UNSPECIFIED].map((f) => underFeeds("good", f)), ["unchecked", "watch", "good", "good"]);
+  assert.equal(underFeeds("risk", FeedState.NEVER_SYNCED), "risk");
+});
+
+test("feedsCheck: the posture's feeds state is the rule, the rows only add failures; no state falls back to the row limits", () => {
+  const ok = [{ name: "osv:Go", status: "ok", fetched: 0 }];
+  const now = 100 * 86_400_000;
+  const never = feedsCheck([], now, { feeds: FeedState.NEVER_SYNCED });
+  assert.deepEqual([never.level, never.answer], ["unchecked", "Never synced"]);
+  assert.equal(feedsCheck(ok, now, { feeds: FeedState.STALE, synced: now - 9 * 86_400_000 }).level, "watch");
+  assert.match(feedsCheck([{ name: "kev", status: "failed", fetched: 0 }], now, { feeds: FeedState.STALE }).why, /failed: kev/);
+  // 100 days old by the rows, but the server says synced (its own feed_max_age): the server wins.
+  assert.equal(feedsCheck(ok, now, { feeds: FeedState.SYNCED }).level, "good");
+  assert.equal(feedsCheck(ok, now, { feeds: FeedState.UNSPECIFIED }).level, "risk");
+  assert.equal(feedsCheck(ok, now).level, "risk");
 });
