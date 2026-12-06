@@ -148,3 +148,26 @@ Median of 5 calls with the answer cache empty (`args.limit` varied), laptop gate
 
 A repeat of the same call answers from the cache in 1 to 2 ms. Also filtering the callee
 sites by the definitions' blob ids as constants was tried and gave no gain; it is not in.
+
+## Amendment, 2026-12-06: the probe caches use the shared LRU
+
+`defsOf` and the language probe (`commitLangs`, `rustMacros`) kept their answers in
+`kept[T]`, a map that cleared every entry once it held 1,024 and had no bound on bytes.
+It was a third cache beside `src/source/cache.go` and `Server.kept`, both over
+`src/internal/lru`.
+
+- Both now use `internal/lru` through `probeOnce`: a hit returns the kept answer, a miss
+  runs the probe and keeps it, an error is not kept. The key is the commit, the snapshot
+  and the call, as before.
+- `langProbe` is bounded at 1,024 entries. `defProbe` is bounded at 1,024 entries and
+  16 MiB, weighed by its paths, so a full cache drops its oldest answer rather than every
+  answer, and the definitions of a name found in very many files are not kept at all.
+- `TestProbeOnce` covers the four cases: an error not kept, an answer kept, a new snapshot
+  probing again, and a value over the per-value cap neither kept nor flushing the others.
+- The key also carries the lake position (`Repo.Position`, the lake and its manifest's
+  sequence). The snapshot is a hash of the refs, so two lakes of one repository share it,
+  and a parse rewrites `symbols` without a new one. The caches are process-wide, so a key
+  without the position could answer from another lake or from the rows before a parse; a
+  test package that builds many lakes of the same fixture saw `explain_symbol` lose its
+  history, co-change and security rows this way. With the position, a write to the lake
+  starts the probes again.

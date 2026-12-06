@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
@@ -19,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
+	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testcmd"
 )
@@ -1357,32 +1357,33 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 type langs struct{ rs, js, manifest, cs, jvm, uses bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
-// commit (bounded), and only the first query at a commit pays the probe.
+// lake position and commit (bounded), and only the first query at a commit pays the probe.
 func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
-	return langProbe.get(langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
+	return probeOnce(langProbe, langKey{pos: r.Position(), c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
 }
 
-// langKey names a kept answer: a commit, and for defsOf the snapshot and the call whose
-// definitions it read (two lakes, or two crawls of one, can hold the same commit parsed apart).
+// langKey names a kept answer: the lake position it was read at (Repo.Position), a commit,
+// and for defsOf the snapshot and the call whose definitions it read. The position tells two
+// lakes holding the same commit apart, and one lake before and after a parse, which rewrites
+// the rows without a new snapshot.
 type langKey struct {
+	pos  string
 	c    git.OID
 	snap string
 	call string
 }
 
-// kept is answers kept per key, bounded: a commit's tree never changes, nor what a call
-// reads from it, so only the first query pays the probe.
-type kept[T any] struct {
-	sync.Mutex
-	seen map[langKey]T
+// String is the key in the cache. A position, a commit id and a snapshot never hold a NUL byte.
+func (k langKey) String() string {
+	return k.pos + "\x00" + string(k.c) + "\x00" + k.snap + "\x00" + k.call
 }
 
-// get is the answer kept for key, or probe's, kept.
-func (k *kept[T]) get(key langKey, probe func() (T, error)) (T, error) {
-	k.Lock()
-	v, ok := k.seen[key]
-	k.Unlock()
-	if ok {
+// probeOnce is the answer kept in c for key, or probe's, kept. A commit's tree never
+// changes, nor what a call reads from it, so only the first query pays the probe. An error
+// is not kept.
+func probeOnce[T any](c *lrucache.Cache[T], key langKey, probe func() (T, error)) (T, error) {
+	k := key.String()
+	if v, ok := c.Get(k); ok {
 		return v, nil
 	}
 	v, err := probe()
@@ -1390,12 +1391,7 @@ func (k *kept[T]) get(key langKey, probe func() (T, error)) (T, error) {
 		var zero T
 		return zero, err
 	}
-	k.Lock()
-	if len(k.seen) >= 1024 {
-		clear(k.seen)
-	}
-	k.seen[key] = v
-	k.Unlock()
+	c.Add(k, v)
 	return v, nil
 }
 
@@ -1416,7 +1412,7 @@ func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
   coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
 FROM d GROUP BY path ORDER BY path`)
 	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
-	return defProbe.get(langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+	return probeOnce(defProbe, langKey{r.Position(), c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
 		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
 		if err != nil {
 			return defFacts{}, err
@@ -1454,11 +1450,23 @@ func defLangs(ctx context.Context, r *query.Repo, c git.OID, call function.Built
 	return l, err
 }
 
-// langProbe keeps the answers of commitLangs per commit, defProbe those of defsOf.
+// langProbe keeps the answers of commitLangs and rustMacros per commit, defProbe those of
+// defsOf. A langs is a few bytes, so entries bound langProbe; a defFacts holds the paths of
+// a name's definitions, so defProbe is also bound in bytes, and a name defined in very many
+// files is not kept rather than flushing every other answer.
 var (
-	langProbe = &kept[langs]{seen: map[langKey]langs{}}
-	defProbe  = &kept[defFacts]{seen: map[langKey]defFacts{}}
+	langProbe = lrucache.New[langs](1024)
+	defProbe  = lrucache.NewWith(lrucache.Options[defFacts]{Entries: 1024, Bytes: 16 << 20, Size: defFactsSize})
 )
+
+// defFactsSize weighs d as its paths and their string headers.
+func defFactsSize(d defFacts) int64 {
+	n := int64(24 * cap(d.paths))
+	for _, p := range d.paths {
+		n += int64(len(p))
+	}
+	return n
+}
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	f, err := r.FindQuery(ctx, c, "", "")
@@ -1491,7 +1499,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 // a test_macro_use row (an invocation of a macro of another file, issue 932): only then does the
 // stage mx link anything, else it is left empty and costs nothing. Kept per commit, like commitLangs.
 func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses bool, err error) {
-	l, err := langProbe.get(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
+	l, err := probeOnce(langProbe, langKey{pos: r.Position(), c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return langs{}, err

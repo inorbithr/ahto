@@ -1745,6 +1745,18 @@ of one per unit (the advisories and speed services had the same gap).
   ahto.dev; only loopback, documentation and this-network addresses, a version string that
   looks like an address, placeholder paths and example repository links, all dismissed.
 
+## Demo 3773b076 (2026-12-06)
+
+- **Demo.** main 3773b076 (`v0.1.8-164-g3773b076`) deployed once main CI on it was green;
+  the deploy started at 12:50:02 UTC and finished at 12:50:58 UTC. Since 2fed8ea1 it carries
+  #971 (explain keeps probe answers in the shared LRU cache) and a docs record (#988).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo (page, bundles, chunks, OpenAPI and llms.txt) and
+  ahto.dev; only loopback, documentation and this-network addresses, a version string that
+  looks like an address, placeholder paths and example repository links, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
