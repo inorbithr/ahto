@@ -502,6 +502,8 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
+// The agent session log stays loopback only in every case: debugService itself marks the
+// server remote, so the test does not (atlas/prd/0005).
 func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -528,12 +530,14 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer stop()
-			srv.AllowRemote(true)
 			srv.SetPublic(tc.public)
 			srv.RequireSignIn(tc.signIn)
 			_, err = srv.FindTraces(ctx, &debugv1.FindTracesRequest{})
 			if got := status.Code(err) == codes.PermissionDenied; got != tc.denied {
 				t.Errorf("FindTraces: %v, denied want %v", err, tc.denied)
+			}
+			if _, err := srv.ListAgentSessions(ctx, &debugv1.ListAgentSessionsRequest{}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("ListAgentSessions: %v, want denied", err)
 			}
 		})
 	}
