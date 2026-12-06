@@ -124,16 +124,17 @@ a body over 1 MiB is refused. When `ahto serve` is not running, Claude reports t
 non-blocking error and carries on.
 
 Codex gives the same from its own OpenTelemetry trace export. Each `codex.tool_result` event a
-`codex` service sends to the OTLP receiver on loopback, with the tap on, becomes a
-`tool_result` packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
-`mcp__<server>__<tool>` whether Codex gives the namespace bare or prefixed, a namespace of
-only `mcp__` leaving the tool's own name, a tool in another namespace `<namespace>__<tool>`), its MCP server, the `call_id`, how long it ran, the size of what it
-returned and whether it failed. What the tool was given, what it returned, the error text and
-the signed-in identity are never read, and the event is taken off its span, so the trace store
-does not keep it either. A person who points Codex's log export at the receiver as well sends
-the same event as a log record; it is held to the same rule: it becomes the same packet and is
-not stored, and Codex's other log records are stored as before. Events on the remote intake,
-and from other services, stay as they are.
+`codex` service sends to the OTLP receiver on loopback, with the tap on, becomes a `tool_result`
+packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
+`mcp__<server>__<tool>` whether Codex gives the namespace bare or prefixed, a namespace of only
+`mcp__` leaving the tool's own name, a tool in another namespace `<namespace>__<tool>`), its MCP
+server (none for a tool in `functions` or in no namespace), the `call_id`, how long it ran, the
+size of what it returned and whether it failed. What the tool was given, what it returned, the
+error text and the signed-in identity are never read, and the event is taken off its span, so
+the trace store does not keep it either. A person who points Codex's log export at the receiver
+as well sends the same event as a log record; it is held to the same rule: it becomes the same
+packet and is not stored, and Codex's other log records are stored as before. Events on the
+remote intake, and from other services, stay as they are.
 
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
 input and output through, prints its calls on stderr while it runs and the summary when it

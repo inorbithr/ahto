@@ -611,6 +611,12 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   Proof: `TestMCPServer` (bare, prefixed, trailing separator, `__` inside, prefix alone,
   empty; 0 allocations), `TestSetMCPName` (the two new cases), `TestPushCodex` unchanged and
   green, race tests green; `BenchmarkPushCodex` 82.6 to 83.2 ns on one core, 0 allocations.
+- 2026-12-06: chunk 3l: an MCP-flagged tool in `functions` or in no namespace names no
+  server. Found (review of chunk 3k): before chunk 3j, such a tool got the namespace as its
+  server (`functions`), because the server fell back to the trimmed namespace whenever the
+  name did not split; since 3j it gets none. Decided: keep none, since `functions` is Codex's
+  own namespace, not an MCP server, and an empty namespace names nothing; pin it with a test
+  and say it in `docs/debugger.md`. Proof: `TestPushCodex` rows for both cases.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
