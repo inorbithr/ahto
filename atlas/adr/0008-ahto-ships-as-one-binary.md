@@ -814,3 +814,28 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `brew update && brew install inorbithr/tap/ahto` installed it and `ahto --version` from
   Homebrew's bin prints `ahto version v0.1.8`. Homebrew warns when another `ahto` sits earlier on
   `PATH` (for example a local build in `~/.local/bin`); that one then runs instead.
+
+### The v0.1.9 release stamped `-dirty` and published nothing (2026-12-06)
+
+- **Asked.** Release v0.1.9 with its assets, and the Homebrew formula with it.
+- **Found.** The v0.1.9 release run failed before publish:
+  - The darwin/arm64 full build and all four light builds failed their version check, for
+    example `dist/ahto-darwin-arm64 says 'ahto version v0.1.9-dirty', want 'ahto version v0.1.9'`.
+    Fail-fast cancelled darwin/amd64. Publish, tap and apt were skipped, so v0.1.9 has no assets.
+  - The cause: `mise.toml` sets `lockfile = true` and `mise.lock` is tracked. On a runner,
+    `mise exec` writes that runner's platform into `mise.lock`, the checkout turns dirty, and
+    `scripts/version.sh` (`git describe --tags --always --dirty`) adds `-dirty`.
+  - The Linux full builds run in a container without mise, so they passed.
+  - A local light build at the tag on a clean tree printed `ahto v0.1.9 (light)`, so the
+    bundle key and the build script were not the cause.
+- **Decided.** A tag build stamps the tag itself. `scripts/version.sh` already prefers a
+  non-empty `AHTO_VERSION`, so the workflows set it; no script change. The v0.1.9 tag stays as
+  it is (no tag is moved or deleted) and the next release is v0.1.10.
+- **Built.** `.github/workflows/release.yml` sets a workflow-level `AHTO_VERSION` to the tag
+  on a `v*` tag ref (empty in the hand-started dry run) and passes it into the Linux container
+  build. `.github/workflows/windows.yml` sets the same in its build step.
+- **Still open.** `mise exec` still writes `mise.lock` on CI, so any other job that runs
+  `git describe --dirty` sees a dirty tree. Either stop the write on CI or commit every runner
+  platform to the lock.
+- **Proof.** `AHTO_VERSION=v0.1.10 scripts/version.sh` prints `v0.1.10`; with it empty the
+  script falls back to `git describe`. The live proof is the v0.1.10 release run.
