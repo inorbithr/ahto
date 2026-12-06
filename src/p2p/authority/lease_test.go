@@ -60,9 +60,24 @@ func TestLeaseFailover(t *testing.T) {
 	t.Logf("a new leader after %v, every survivor leased from it after %v", elected, renewed)
 }
 
+// stallGap is the longest the poll of failover may go unscheduled before a failed run is
+// put down to the machine. It is the lease's own retry period at LeaseTerm (L/16), and
+// about a Raft heartbeat: a process held up that long is not measuring the protocol.
+const stallGap = LeaseTerm / 16
+
+// failoverTries is how many fresh clusters TestLeaseFailoverDefaults gives a subtest whose
+// run was starved, before it skips.
+const failoverTries = 3
+
 // TestLeaseFailoverDefaults measures the failover with Raft's default timeouts and
 // LeaseTerm, over libp2p on loopback: each kill of the leader elects a new one within
 // L/2, and no survivor loses its lease. A run takes L; -short skips it.
+//
+// The bounds are real time, so a CI runner that pauses the process for seconds (run
+// 47616432626 lost a lease 9.97 s after the kill, with a 5 s setup) fails a run that
+// proves nothing about the protocol. failover reports the longest gap its own 1 ms poll
+// went unscheduled: a failed run with a gap over stallGap is measured again on a fresh
+// cluster, and skips after failoverTries. A failed run with no gap still fails.
 func TestLeaseFailoverDefaults(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real timeouts")
@@ -70,9 +85,24 @@ func TestLeaseFailoverDefaults(t *testing.T) {
 	var elected, renewed []time.Duration
 	for i := range 3 {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			_, ms := clusterOf(t, 3, 3, true)
-			e, r := failover(t, ms, LeaseTerm)
-			elected, renewed = append(elected, e), append(renewed, r)
+			for try := 1; ; try++ {
+				_, ms := clusterOf(t, 3, 3, true)
+				e, r, gap, err := measureFailover(t, ms, LeaseTerm)
+				if err == nil {
+					elected, renewed = append(elected, e), append(renewed, r)
+					return
+				}
+				if gap < stallGap {
+					t.Fatal(err)
+				}
+				t.Logf("try %d: the poll went unscheduled for %v, so the run is the machine's: %v", try, gap, err)
+				if try == failoverTries {
+					t.Skipf("%d runs in a row were starved", try)
+				}
+				for _, m := range ms {
+					m.kill()
+				}
+			}
 		})
 	}
 	slices.Sort(elected)
@@ -80,12 +110,23 @@ func TestLeaseFailoverDefaults(t *testing.T) {
 	t.Logf("elected %v, leased from the new leader %v", elected, renewed)
 }
 
-// failover kills the leader of ms and returns how long until a survivor led, and until
-// every survivor held a lease from it. It fails if the election takes over l/2, a
-// survivor is unleased at any moment until every lease from the old leader has run out,
-// or one still holds no lease from the new leader by then. A survivor renews on its own
-// l/2 schedule, so renewed is near l/2 by design.
+// failover is measureFailover that fails the test on an error.
 func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed time.Duration) {
+	t.Helper()
+	elected, renewed, _, err := measureFailover(t, ms, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return elected, renewed
+}
+
+// measureFailover kills the leader of ms and returns how long until a survivor led, and
+// until every survivor held a lease from it, with the longest gap between two looks of its
+// own poll. The error is set if the election takes over l/2, a survivor is unleased at any
+// moment until every lease from the old leader has run out, or one still holds no lease
+// from the new leader by then. A survivor renews on its own l/2 schedule, so renewed is
+// near l/2 by design.
+func measureFailover(t *testing.T, ms []*member, l time.Duration) (elected, renewed, gap time.Duration, err error) {
 	t.Helper()
 	old := leader(t, ms...)
 	leased(t, ms...)
@@ -96,11 +137,13 @@ func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed tim
 	// between leader() and the kill, so whether a time was seen is kept apart from its value.
 	var next *member
 	all := false
+	last := time.Duration(0)
 	for since := time.Duration(0); since < l; since = time.Since(killed) {
+		gap, last = max(gap, since-last), since
 		done := next != nil
 		for _, m := range rest {
 			if !m.le.Leased() {
-				t.Fatalf("a survivor lost its lease %v after the leader died", since)
+				return elected, renewed, gap, fmt.Errorf("a survivor lost its lease %v after the leader died", since)
 			}
 			if next == nil && m.g.State() == raft.Leader {
 				next, elected = m, since
@@ -115,9 +158,9 @@ func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed tim
 		time.Sleep(time.Millisecond)
 	}
 	if next == nil || elected > l/2 || !all {
-		t.Fatalf("a new leader after %v, every survivor leased from it after %v; want a leader within %v, leases within %v", elected, renewed, l/2, l)
+		return elected, renewed, gap, fmt.Errorf("a new leader after %v, every survivor leased from it after %v; want a leader within %v, leases within %v", elected, renewed, l/2, l)
 	}
-	return elected, renewed
+	return elected, renewed, gap, nil
 }
 
 // A leader cut off with no quorum cannot commit and loses its lease L after the cut at
