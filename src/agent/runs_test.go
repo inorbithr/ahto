@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/runs"
@@ -173,6 +174,41 @@ func TestRunsAreRecorded(t *testing.T) {
 	p2, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: 3, PageToken: p1.GetNextPageToken()})
 	if err != nil || len(p2.GetRuns()) != 1 || p2.GetNextPageToken() != "" || p2.GetRuns()[0].GetId() != id {
 		t.Fatalf("page 2 %v %v", p2, err)
+	}
+	// A full walk at page size 1 returns every run once, and a token is tied to its request:
+	// one made under the ollama filter is refused under none, with the shared error.
+	seen := map[string]bool{}
+	var walkTok string
+	for range 10 {
+		pg, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: 1, PageToken: walkTok})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range pg.GetRuns() {
+			if seen[r.GetId()] {
+				t.Errorf("run %s listed twice", r.GetId())
+			}
+			seen[r.GetId()] = true
+		}
+		if walkTok = pg.GetNextPageToken(); walkTok == "" {
+			break
+		}
+	}
+	if len(seen) != len(all.GetRuns()) || walkTok != "" {
+		t.Errorf("walk saw %d of %d runs, next %q", len(seen), len(all.GetRuns()), walkTok)
+	}
+	olp, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama, PageSize: 1})
+	if err != nil || olp.GetNextPageToken() == "" {
+		t.Fatalf("ollama page %v %v", olp, err)
+	}
+	for _, req := range []*agentv1.ListRunsRequest{{PageToken: olp.GetNextPageToken()}, {Agent: Mistral, PageToken: olp.GetNextPageToken()}, {PageToken: id}} {
+		if _, err := c.ListRuns(ctx, req); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "page_token is not one this server gave") {
+			t.Errorf("token %q under %v: %v", req.GetPageToken(), req, err)
+		}
+	}
+	// A negative page_size is the shared InvalidArgument, like every other list rpc.
+	if _, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: -1}); code(err) != codes.InvalidArgument || status.Convert(err).Message() != "page_size -1 is not 0 or more" {
+		t.Errorf("negative page_size: %v", err)
 	}
 	ol, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama})
 	if err != nil || len(ol.GetRuns()) != 3 {

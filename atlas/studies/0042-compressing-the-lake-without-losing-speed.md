@@ -535,6 +535,77 @@ Sources: laptop gateway against the real lake, read only, 2026-12-06; base binar
 `perf/explain-head-uses` (77359236), branch from `perf/explain-head-symbols`; the name scan
 and the list timings are the built SQL through `source_run_query`; resident size from `ps`.
 
+### The sections of explain_symbol side by side
+
+Date: 2026-12-06. Asked: after the head symbols of a name, `explain_symbol` still runs its
+sections one after another in one statement. Does running them side by side make the first
+call faster? Status: measured, not shipped.
+
+The change that was tried:
+
+- The union of sections was cut into four statements, one per run of sections that
+  `cut()` already groups (definition and doc; caller, callee, reference and test; history,
+  owner, co_change and security; member). Each statement kept only the CTEs it reads.
+- `Repo.Arrow` ran the statements together on the connection pool, checked that their
+  schemas match, and answered them in section order.
+- The rows were the same as main's in all 12 calls below, in both orders, and the
+  `src/query` and `src/source` suites passed (`-shuffle=on -count=1`).
+
+The tools, one uncached call each, main (f8621961) against the branch on the same laptop
+gateway, 150 s after start, run in both orders. Main first, then the branch:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 981 | 757 | -23% |
+| `impact` ServeMux.Handle | 391 | 357 | -9% |
+| `explain_symbol` Server.Close | 973 | 1018 | +5% |
+| `impact` Server.Close | 683 | 674 | -1% |
+| `explain_symbol` Client.Do | 602 | 543 | -10% |
+| `impact` Client.Do | 444 | 408 | -8% |
+| `explain_symbol` Reader.Read | 986 | 935 | -5% |
+| `impact` Reader.Read | 624 | 989 | +58% |
+| `explain_symbol` Runtime.block_on (tokio) | 427 | 504 | +18% |
+| `impact` Runtime.block_on (tokio) | 297 | 320 | +8% |
+| `explain_symbol` spawn (tokio) | 893 | 746 | -16% |
+| `impact` spawn (tokio) | 646 | 628 | -3% |
+
+Geometric mean -1%. The branch first, then main:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 904 | 952 | +5% |
+| `impact` ServeMux.Handle | 390 | 360 | -8% |
+| `explain_symbol` Server.Close | 883 | 921 | +4% |
+| `impact` Server.Close | 672 | 626 | -7% |
+| `explain_symbol` Client.Do | 617 | 611 | -1% |
+| `impact` Client.Do | 389 | 417 | +7% |
+| `explain_symbol` Reader.Read | 837 | 940 | +12% |
+| `impact` Reader.Read | 578 | 643 | +11% |
+| `explain_symbol` Runtime.block_on (tokio) | 411 | 480 | +17% |
+| `impact` Runtime.block_on (tokio) | 290 | 291 | +0% |
+| `explain_symbol` spawn (tokio) | 751 | 845 | +13% |
+| `impact` spawn (tokio) | 585 | 559 | -4% |
+
+Geometric mean +4%. `impact` does not take this path, so its rows show the noise (about
+±15% on the laptop, one row +58%). In the fair order (the branch first, main on the warmer
+page cache), `explain_symbol` was slower in five of six rows.
+
+Why it does not pay:
+
+- DuckDB already runs one statement on every core (`threads` is left at its default; see
+  `src/adapters/duckdb/duckdb.go`), and concurrent statements share one thread pool. Side
+  by side, the statements only overlap their serial phases.
+- Each statement pays the common part again (the rule and `nsym`), so an answer costs more
+  CPU, not less. Under several callers at once that is a loss.
+
+Verdict: not shipped. The next gain on `explain_symbol`'s first call has to come from less
+work, not more parallel work: the probes before the statement (`defsOf`, `commitLangs`)
+and the sections that add the most on top of the common part (caller, test, history,
+security).
+
+Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from main
+(f8621961), branch built from the change above; one serve at a time.
+
 ## What formal methods add
 
 Each recommendation adds compaction rewrites, which change the lake's file set while readers and crawls run. ahto already has the tools for checking this:

@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eight backends, all inside the process, and 87 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 120 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a ninth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -377,11 +377,13 @@ ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
 ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
+ahto setup --identity on --helper-prefix "docker exec ahto"   # identity on, gateway in a container
 ```
 
 Each server gets the `Ahto-Write` header with the write token; the token is never printed,
 and the files that hold it are written 0600. An agent that already has a server named `ahto`
-keeps it as it is; remove it there and run `ahto setup` again to replace it. A skill folder
+keeps it as it is, except Claude Code's: that one is replaced, in its own scope, when it points
+at `--mcp-url` and lacks working auth (see below). A skill folder
 that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` runs
 `ahto setup` after the install, and `--claude` runs it for Claude Code only. Run `ahto setup`
 again after an upgrade to bring the skill up to date. Without `--mcp-url` the address is
@@ -390,6 +392,32 @@ again after an upgrade to bring the skill up to date. Without `--mcp-url` the ad
 `--tap` also points Claude Code and Codex at the [agent tap](debugger.md#agent-traffic) in their
 user config, so every run of them shows in it while `ahto serve` runs; `--tap=false` takes
 that out again. See the agent tap for what it writes and what it leaves alone.
+
+#### When the gateway has identity on
+
+With identity on (`authority.member: true`, see [identity](identity.md)) every call needs a
+session, and the write token is ignored, so a fixed header is not enough. `ahto setup`
+asks the gateway at `--mcp-url` whether it wants a sign-in (`--identity auto`, or say `on` or
+`off`). With identity on, Claude Code gets a `headersHelper`: the command
+`ahto mcp-headers`, which Claude Code runs on each connection. It signs in with this node's
+key and prints `{"ahto-session": "..."}`; it keeps the session in `mcp-session` beside the
+write token (0600) and reuses it while the gateway still holds it. Claude Code runs a
+`headersHelper` only in a workspace where you accepted the trust dialog once. Codex, Cursor,
+VS Code, Gemini CLI and Grok Build cannot run a command for their headers yet, so `ahto setup`
+leaves them out and says so.
+
+The node key signs in as the network owner, so an agent connected this way has the owner's
+rights. Whoever can run the helper has them too.
+
+For a gateway in a container, the key and config are inside it, so the helper must run there:
+
+```sh
+cd <the project>                  # a local-scope entry belongs to the folder you ran it in
+ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto"
+```
+
+writes `docker exec ahto ahto mcp-headers` as the helper. Without `--helper-prefix` the helper
+is this binary with `--listen` set to the host and port of `--mcp-url`.
 
 #### Register by hand
 
@@ -454,7 +482,7 @@ until one appears.
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
-| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
+| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`hour`, `day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
 | `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
 | `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |

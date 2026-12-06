@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -372,11 +373,16 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, err
 	}
-	f := runs.Filter{Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: req.GetPageToken(), Limit: int(req.GetPageSize())}
-	if f.Limit <= 0 {
-		f.Limit = DefaultRunPage
+	size, err := paging.Size("page_size", req.GetPageSize(), DefaultRunPage, MaxRunPage)
+	if err != nil {
+		return nil, err
 	}
-	f.Limit = min(f.Limit, MaxRunPage)
+	scope := paging.Scope(req)
+	after, err := paging.Decode(paging.KindAfter, scope, req.GetPageToken())
+	if err != nil {
+		return nil, err
+	}
+	f := runs.Filter{Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
 	for _, v := range req.GetStates() {
 		state := runs.State(v)
 		if !state.Valid() {
@@ -393,7 +399,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	resp := &agentv1.ListRunsResponse{}
 	if len(list) == f.Limit {
 		list = list[:len(list)-1]
-		resp.NextPageToken = list[len(list)-1].ID
+		resp.NextPageToken = paging.Encode(paging.KindAfter, scope, list[len(list)-1].ID)
 	}
 	for _, r := range list {
 		resp.Runs = append(resp.Runs, runPB(r))

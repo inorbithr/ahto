@@ -1,0 +1,134 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// mcpCall is a tools/call at the gateway's /mcp, with the session header when given.
+func mcpCall(t *testing.T, base, session string) string {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"source_list_repositories","arguments":{}}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if session != "" {
+		req.Header.Set(protocol.SessionHeader, session)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	return string(b)
+}
+
+// ahto mcp-headers on a gateway with identity on signs in with the node's key, so an MCP
+// call that "sign in first" refused goes through, and it keeps the session and reuses it.
+func TestMCPHeadersSignsInAndReusesTheSession(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true) // gRPC on a plain port, as the gateway serves it
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		cache := filepath.Join(t.TempDir(), "state", "mcp-session")
+
+		if out := mcpCall(t, srv.URL, ""); !strings.Contains(out, "sign in first") {
+			t.Fatalf("a call with no session: %s", out)
+		}
+		first, err := mcpHeadersOn(ctx, cfg, dial(t, addr), addr, cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := first[protocol.SessionHeader]
+		if len(s) != 64 || len(first) != 1 {
+			t.Fatalf("headers %d keys, session %d chars", len(first), len(s))
+		}
+		if out := mcpCall(t, srv.URL, s); strings.Contains(out, "sign in first") || !strings.Contains(out, `"result"`) {
+			t.Fatalf("a call with the session: %s", out)
+		}
+		if fi, err := os.Stat(cache); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("kept session: %v %v", fi, err)
+		}
+
+		again, err := mcpHeadersOn(ctx, cfg, dial(t, addr), addr, cache)
+		if err != nil || again[protocol.SessionHeader] != s {
+			t.Fatalf("second call did not reuse the session: %v", err)
+		}
+
+		// A session the gateway does not know is replaced, not sent.
+		if err := os.WriteFile(cache, []byte(`{"addr":"`+addr+`","session":"`+strings.Repeat("ab", 32)+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := mcpHeadersOn(ctx, cfg, dial(t, addr), addr, cache)
+		if err != nil || fresh[protocol.SessionHeader] == "" || fresh[protocol.SessionHeader] == strings.Repeat("ab", 32) {
+			t.Fatalf("an unknown kept session: %v %v", fresh, err)
+		}
+
+		// A gateway that does not answer is an error that names the address and no secret.
+		_, err = mcpHeadersOn(ctx, cfg, dial(t, "127.0.0.1:1"), "127.0.0.1:1", cache)
+		if err == nil || strings.Contains(err.Error(), fresh[protocol.SessionHeader]) {
+			t.Fatalf("unreachable gateway: %v", err)
+		}
+	})
+}
+
+func dial(t *testing.T, addr string) *grpc.ClientConn {
+	t.Helper()
+	c, err := gatewayConn(addr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// With identity off the headers are the write token, or none, and no session is kept.
+func TestMCPHeadersIdentityOff(t *testing.T) {
+	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
+	cache := filepath.Join(t.TempDir(), "mcp-session")
+	h, err := mcpHeadersOn(t.Context(), Settings{Protocol: protocol.Settings{WriteToken: "tok"}}, off, "127.0.0.1:1", cache)
+	if err != nil || len(h) != 1 || h[protocol.WriteHeader] != "tok" {
+		t.Fatalf("write token: %v %v", h, err)
+	}
+	if _, err := os.Stat(cache); err == nil {
+		t.Fatal("a session was kept with identity off")
+	}
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	h, err = mcpHeadersOn(t.Context(), Settings{Protocol: protocol.Settings{AllowRemote: true}}, off, "127.0.0.1:1", "")
+	if err != nil || len(h) != 0 {
+		t.Fatalf("a gateway with no token: %v %v", h, err)
+	}
+}
+
+// A gateway that is not on this machine is refused, with no token minted.
+func TestMCPHeadersRefusesARemoteGateway(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080"); err == nil {
+		t.Fatal("a remote gateway was accepted")
+	}
+	if _, err := os.Stat(lakedir.DefaultWriteToken()); err == nil {
+		t.Fatal("a write token was minted")
+	}
+}
