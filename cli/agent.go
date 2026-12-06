@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto"
 	"errors"
 	"fmt"
 	"io"
@@ -424,20 +425,36 @@ func signInLocal(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface,
 // localSession is the session secret signInLocal sends, "" when there is none to send
 // (a gateway elsewhere, no network key, identity off).
 func localSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr string) (string, error) {
+	s, err := ownerSignIn(cfg, addr, func(k crypto.Signer, self string) (string, error) {
+		return identity.SignIn(ctx, cc, k, "", self)
+	})
+	if errors.Is(err, errNoNodeKey) {
+		return "", nil
+	}
+	return s, err
+}
+
+// errNoNodeKey says this node has no network key to sign in with.
+var errNoNodeKey = errors.New("no network key: nothing to sign in with")
+
+// ownerSignIn is the one place this node's own key signs in as the owner of a gateway on
+// this machine at addr, through sign (gRPC for localSession, HTTP for ownerSession). It
+// returns "" when identity is off or the gateway is elsewhere, errNoNodeKey when there is
+// no key, and any other error as it is (NOT_FOUND "no genesis yet" included).
+func ownerSignIn(cfg Settings, addr string, sign func(k crypto.Signer, self string) (string, error)) (string, error) {
 	if !protocol.LoopbackAddr(addr) {
 		return "", nil
 	}
 	k, self, err := nodeKey(cfg)
 	if err != nil {
-		return "", nil //nolint:nilerr // no network key: nothing to sign in with
+		return "", errNoNodeKey
 	}
-	s, err := identity.SignIn(ctx, cc, k, "", self)
+	s, err := sign(k, self)
 	switch status.Code(err) {
 	case codes.OK:
 		return s, nil
 	case codes.FailedPrecondition, codes.Unimplemented:
 		return "", nil // identity is off
 	}
-	// Anything else, NOT_FOUND "no genesis yet" included, is shown: identity is on.
 	return "", err
 }

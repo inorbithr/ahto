@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,8 +13,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -125,10 +128,119 @@ func TestMCPHeadersIdentityOff(t *testing.T) {
 func TestMCPHeadersRefusesARemoteGateway(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("AHTO_WRITE_TOKEN", "")
-	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080"); err == nil {
+	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080", false); err == nil {
 		t.Fatal("a remote gateway was accepted")
 	}
 	if _, err := os.Stat(lakedir.DefaultWriteToken()); err == nil {
 		t.Fatal("a write token was minted")
+	}
+}
+
+// With --member the session is an agent credential of its own, admitted as a member: it reads
+// (the MCP call goes through), it cannot invite (an owner call), it is made once and reused,
+// and a key an owner removed is not admitted again.
+func TestMCPHeadersMemberCredential(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		dir := t.TempDir()
+		keyPath, cache := filepath.Join(dir, "agent-key"), filepath.Join(dir, "mcp-session-member")
+		sign := func(ctx context.Context) (string, error) {
+			return memberSession(ctx, cfg, dial(t, addr), addr, keyPath)
+		}
+
+		first, err := headersWith(ctx, cfg, dial(t, addr), addr, cache, sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := first[protocol.SessionHeader]
+		if len(s) != 64 {
+			t.Fatalf("session %q", s)
+		}
+		if fi, err := os.Stat(keyPath); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("agent key: %v %v", fi, err)
+		}
+		if out := mcpCall(t, srv.URL, s); strings.Contains(out, "sign in first") || !strings.Contains(out, `"result"`) {
+			t.Fatalf("a member's read: %s", out)
+		}
+		_, err = identityv1.NewIdentityServiceClient(dial(t, addr)).CreateInvite(
+			metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s),
+			&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER})
+		if status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("a member invited: %v", err)
+		}
+
+		// Same key, new sign-in after the kept session is gone: no second member is made.
+		key1, _ := os.ReadFile(keyPath)
+		if err := os.Remove(cache); err != nil {
+			t.Fatal(err)
+		}
+		again, err := headersWith(ctx, cfg, dial(t, addr), addr, cache, sign)
+		if err != nil || again[protocol.SessionHeader] == "" {
+			t.Fatalf("second sign-in: %v %v", again, err)
+		}
+		if key2, _ := os.ReadFile(keyPath); string(key1) != string(key2) {
+			t.Fatal("the agent key was replaced")
+		}
+
+		// Several first calls at once (Claude Code may start more than one helper): one makes and
+		// admits the key, the others find it, and none removes it.
+		racing := filepath.Join(dir, "racing-key")
+		const n = 4
+		got := make(chan error, n)
+		for range n {
+			go func() {
+				s, err := memberSession(ctx, cfg, dial(t, addr), addr, racing)
+				if err == nil && s == "" {
+					err = errors.New("no session")
+				}
+				got <- err
+			}()
+		}
+		for range n {
+			if err := <-got; err != nil {
+				t.Fatalf("a concurrent first call: %v", err)
+			}
+		}
+		if _, err := os.Stat(racing); err != nil {
+			t.Fatalf("the key the winner admitted is gone: %v", err)
+		}
+		if _, err := memberSession(ctx, cfg, dial(t, addr), addr, racing); err != nil {
+			t.Fatalf("the admitted key signs in: %v", err)
+		}
+
+		// A key the gateway does not know is refused, and the file stays (never re-admitted).
+		other := filepath.Join(dir, "other-key")
+		if _, _, err := p2p.LoadKey(other, true); err != nil {
+			t.Fatal(err)
+		}
+		_, err = memberSession(ctx, cfg, dial(t, addr), addr, other)
+		if err == nil || !strings.Contains(err.Error(), "removed") {
+			t.Fatalf("an unknown agent key: %v", err)
+		}
+		if _, serr := os.Stat(other); serr != nil {
+			t.Fatal("the refused key was deleted")
+		}
+	})
+}
+
+// With identity off the member credential makes nothing.
+func TestMemberSessionIdentityOff(t *testing.T) {
+	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
+	keyPath := filepath.Join(t.TempDir(), "agent-key")
+	cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+	s, err := memberSession(t.Context(), cfg, off, "127.0.0.1:1", keyPath)
+	if err != nil || s != "" {
+		t.Fatalf("%q %v", s, err)
+	}
+	if _, err := os.Stat(keyPath); err == nil {
+		t.Fatal("an agent key was made with identity off")
 	}
 }

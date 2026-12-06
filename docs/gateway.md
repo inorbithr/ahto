@@ -403,11 +403,19 @@ asks the gateway at `--mcp-url` whether it wants a sign-in (`--identity auto`, o
 key and prints `{"ahto-session": "..."}`; it keeps the session in `mcp-session` beside the
 write token (0600) and reuses it while the gateway still holds it. Claude Code runs a
 `headersHelper` only in a workspace where you accepted the trust dialog once. Codex, Cursor,
-VS Code, Gemini CLI and Grok Build cannot run a command for their headers yet, so `ahto setup`
-leaves them out and says so.
+VS Code, Gemini CLI and Grok Build cannot run a command for their headers, so they get
+`ahto mcp-proxy` instead: an MCP server on stdio that forwards every message to the gateway's
+`/mcp` with the same headers (Codex and Grok in `config.toml`, Cursor and Gemini in their JSON,
+VS Code through `code --add-mcp`). An old plain HTTP entry at the gateway is replaced by it;
+one that points elsewhere is left alone.
 
-The node key signs in as the network owner, so an agent connected this way has the owner's
-rights. Whoever can run the helper has them too.
+`--agent-role member` (the default) gives the agents a credential of their own: a device key
+in `agent-key` (0600, in the data folder), admitted as a member the first time the helper or
+proxy runs (the node key signs in, invites a member, and the new key joins). Its session is
+kept in `mcp-session-member`. A member reads and cannot write or invite, so a coding agent
+cannot change the network. If an owner removes the credential, it is not admitted again; delete
+`agent-key` to make a new one. `--agent-role owner` signs in with the node key as before, with
+the owner's rights, which whoever can run the helper then has too.
 
 For a gateway in a container, the key and config are inside it, so the helper must run there:
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -63,6 +66,33 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 		return "", fmt.Errorf("identity: the gateway signed in without a session")
 	}
 	return v[0], nil
+}
+
+// JoinWithKey joins the network behind cc with the invite token and the device key k, which
+// proves it holds the key over a challenge of the gateway (PossessionText). The new person
+// holds the role the invite names. The session the join opens is dropped: sign in with k.
+func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, token string) error {
+	c := identityv1.NewIdentityServiceClient(cc)
+	ch, err := c.CreateSignInChallenge(ctx, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		return err
+	}
+	key, err := p2p.KeyV2(k)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(PossessionText(ch.GetNetworkFingerprint(), ch.GetNonce(), key))
+	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		return err
+	}
+	_, err = c.AcceptInvite(ctx, &identityv1.AcceptInviteRequest{
+		Token: token, Nonce: ch.GetNonce(),
+		Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
+			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
+		}}},
+	})
+	return err
 }
 
 // SignInHTTP is SignIn over the gateway's HTTP/JSON routes at base (for example
