@@ -251,6 +251,16 @@ func TestSecurityRoutes(t *testing.T) {
 	if dl.GetTotal() != 3 || len(dl.GetDependencies()) != 1 || dl.GetNextPageToken() == "" {
 		t.Fatalf("dependency page = %v", &dl)
 	}
+	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "ecosystem": {"go"}}, &dl) // any case
+	if dl.GetTotal() != 3 {
+		t.Fatalf("go dependencies = %v", &dl)
+	}
+	// Only the dependency list is strict: its ecosystems are the manifest ones. Findings keep
+	// any value the data holds (see TestCommitFindings), so a bogus one is an empty answer.
+	resp, body := f.get(t, "/v1/security/dependencies?repo="+url.QueryEscape(repo)+"&ecosystem=bogus")
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `ecosystem \"bogus\" is not one of Go, npm, crates.io`) {
+		t.Errorf("an unknown ecosystem on dependencies: %d %s", resp.StatusCode, body)
+	}
 	var fl securityv1.ListFindingsResponse
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "query": {"traversal"}}, &fl)
 	if fl.GetTotal() != 1 || fl.GetKev() != 1 {

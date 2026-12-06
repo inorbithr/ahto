@@ -335,7 +335,7 @@ func (e *Engine) Advisory(ctx context.Context, id string) (AdvisoryDetail, error
 		return AdvisoryDetail{}, err
 	}
 	if len(res.Rows) == 0 {
-		return AdvisoryDetail{}, fmt.Errorf("%w: no advisory %q", ErrNotInLake, id)
+		return AdvisoryDetail{}, notFound("advisory %q %s", id, ErrNotInLake)
 	}
 	r := res.Rows[0]
 	d := AdvisoryDetail{Advisory: advisoryRow(r), Details: str(r[17]), Related: strings.Fields(str(r[18]))}
