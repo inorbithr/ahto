@@ -48,6 +48,7 @@ func Scope(req proto.Message) string {
 const (
 	KindOffset = 'o' // the offset of the next row
 	KindCommit = 'c' // the commit the next page starts after
+	KindAfter  = 'a' // the id of the last row of the page before
 )
 
 // ErrToken is the one answer to a page token this server did not give.

@@ -12,7 +12,7 @@ import (
 )
 
 func TestPageTokens(t *testing.T) {
-	for _, kind := range []byte{KindOffset, KindCommit} {
+	for _, kind := range []byte{KindOffset, KindCommit, KindAfter} {
 		tok := Encode(kind, "abcd1234", "4f55df07")
 		if v, err := Decode(kind, "abcd1234", tok); err != nil || v != "4f55df07" {
 			t.Fatalf("round trip %c: %q %v", kind, v, err)
