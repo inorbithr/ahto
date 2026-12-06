@@ -4936,6 +4936,33 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 **Proof:** see the pull request.
 
 
+### Chunk 100: the Agent tap tab of the Debugger (2026-12-06)
+
+What was asked: take the Agent tap prototype (study 0054) to a pull request, running on the gateway's own API and
+showing no made-up number.
+
+What was built (`ui/app/src/agent-tap.ts`, `ui/app/src/views/agent-tap.tsx`, wired into `views/debugger.tsx` as the
+`tap` tab and the turn route; route `#/debugger?tab=tap`):
+
+- Packets: `ListAgentTraffic`, then `WatchAgentTraffic` (falls back to polling when the watch is unserved, the same
+  `useWatch` the Debugger uses). Filters by kind (model, tool calls, results, MCP, skills, hooks, connects), search,
+  follow and pause. Provider column is generic, so a `hooks` provider shows as it comes.
+- Packet inspector and turn page (`GetAgentTurn`): timeline, tool calls, raw headers with secrets masked as the server
+  sends them. Bodies are never shown; the tap keeps names, status and timings only.
+- Sessions: grouped on the client from the packets held; the tap keeps no session list.
+- Efficiency: `GetAgentEfficiency` for the tool-definition cost, never-called tools, offers used and call success.
+  The efficiency rpc has no per-tool latency, so per-model, per-tool, per-MCP-server, per-skill percentiles are
+  computed in the view by nearest rank over the packets held, and the page says so.
+- Empty state says nothing has been captured yet and shows `ahto setup --tap`, with the tap and OTLP addresses from
+  the gateway.
+- Public mode: every tap rpc is refused on a public gateway (ADR 0005), and `debugOff` already hides the whole
+  Debugger there, so the tab is never offered.
+
+Not yet proven live: the OpenAI Responses route (the driver got a 404 from the route, not investigated), a real
+Claude Code session through hooks and OTLP, and the empty state against a gateway with no tap.
+
+Folded: the prototype's `latencyText` is gone (the Debugger's `usText` is used), and the sample data file is deleted.
+
 ### Chunk 101: production-readiness pass over the pages' wording (2026-12-06)
 
 **Asked:** read every page of the web UI as a person meets it, on the public demo and on a private gateway, desktop

@@ -29,7 +29,7 @@ import (
 const (
 	Bucket = "bkt"
 	Access = "AKIATESTACCESS"
-	Secret = "s3cr3t-do-not-print-0123456789"
+	Secret = "s3cr3t-do-not-print-fake-0123456789"
 )
 
 type part struct {

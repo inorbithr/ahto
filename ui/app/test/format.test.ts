@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, escapeRe, hintParts, initials, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, escapeRe, hintParts, initials, percentile, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
 
 test("profileUrl: only a known account on its own forge's host", () => {
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo" }), "https://github.com/octo");
@@ -102,4 +102,18 @@ test("whenTitle: the landed time alone when it was written then, both when it wa
   assert.equal(whenTitle(landed, landed - 59_000), new Date(landed).toLocaleString());
   const written = Date.UTC(2026, 9, 27, 9, 0);
   assert.equal(whenTitle(landed, written), `Landed ${new Date(landed).toLocaleString()} · written ${new Date(written).toLocaleString()}`);
+});
+
+test("percentile: nearest rank, always one of the values", () => {
+  const ten = [15, 20, 35, 40, 50, 3, 7, 9, 11, 13];
+  assert.equal(percentile(ten, 50), 13);
+  assert.equal(percentile(ten, 95), 50);
+  assert.equal(percentile(ten, 100), 50);
+  assert.equal(percentile(ten, 0), 3);
+  assert.equal(percentile([42], 99), 42);
+  assert.ok(Number.isNaN(percentile([], 50)));
+  const hundred = Array.from({ length: 100 }, (_, i) => 100 - i);
+  assert.equal(percentile(hundred, 95), 95);
+  assert.equal(percentile(hundred, 99), 99);
+  assert.deepEqual(hundred.slice(0, 2), [100, 99], "the input is not reordered");
 });
