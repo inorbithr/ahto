@@ -445,6 +445,22 @@ func TestAgentTools(t *testing.T) {
 	if !has(rows, map[string]string{"name": "Run", "kind": "method", "line": "25"}) || has(rows, map[string]string{"name": "Open"}) {
 		t.Errorf("exported_api container=*T = %v", rows)
 	}
+	// T and **T ask for the same members as *T, and the documented filter keeps the doc
+	// comment of Run (exported_api writes both filters for the values asked).
+	for _, c := range []string{"T", "**T"} {
+		if got := must(runTool(t, f, "exported_api", map[string]string{"container": c, "path": "pkg/a"})); !reflect.DeepEqual(plain(got), plain(rows)) {
+			t.Errorf("exported_api container=%s = %v, want %v", c, got, rows)
+		}
+	}
+	if got := must(runTool(t, f, "exported_api", map[string]string{"container": "T", "path": "pkg/a", "documented": "yes"})); !has(got, map[string]string{"name": "Run"}) {
+		t.Errorf("exported_api container=T documented=yes = %v, want Run", got)
+	}
+	if got := must(runTool(t, f, "exported_api", map[string]string{"container": "T", "path": "pkg/a", "documented": "no"})); has(got, map[string]string{"name": "Run"}) {
+		t.Errorf("exported_api container=T documented=no = %v, want no Run", got)
+	}
+	if got := must(runTool(t, f, "exported_api", map[string]string{"path": "pkg/a/a.go", "documented": "no"})); has(got, map[string]string{"name": "Open"}) || has(got, map[string]string{"name": "T"}) {
+		t.Errorf("exported_api documented=no = %v, want neither Open nor T", got)
+	}
 	if rows := must(runTool(t, f, "exported_api", map[string]string{"path": "pkg/a/a.go"})); !has(rows, map[string]string{"name": "Open", "line": "10"}) {
 		t.Errorf("exported_api a.go = %v, want Open at its func line", rows)
 	}
@@ -1029,7 +1045,7 @@ func TestExportedAPIFirstQueriesRace(t *testing.T) {
 func TestExportedAPIIsAPlainQuery(t *testing.T) {
 	t.Parallel()
 	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
-	q := exportedAPISQL(call, "s.exported")
+	q, _ := exportedAPISQL(call, "s.exported")
 	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") {
 		t.Fatalf("exported_api is not the plain query:\n%s", q)
 	}
