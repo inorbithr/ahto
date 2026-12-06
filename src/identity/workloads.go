@@ -113,13 +113,13 @@ func (s *Service) ListWorkloads(ctx context.Context, req *identityv1.ListWorkloa
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
 	all := s.audit.workloadList(s.log, s.now().Unix())
 	return &identityv1.ListWorkloadsResponse{
-		Workloads: paging.Slice(all, from, size), TotalSize: int64(len(all)), NextPageToken: paging.Next(from, size, len(all)),
+		Workloads: paging.Slice(all, from, size), TotalSize: int64(len(all)), NextPageToken: paging.Next(req, from, size, len(all)),
 	}, nil
 }
 

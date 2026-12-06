@@ -371,12 +371,169 @@ average 6 to 18 during the run):
 | Runtime.block_on (tokio) | 574 | 394 | -31% |
 
 spawn's median rose while its minimum fell; with the load rising during the run, that one
-is within noise. The calls scan by callee and the symbol_refs scan by name are still left
-for the head index.
+is within noise. The calls scan by callee and the symbol_refs scan by name are left
+for the head index (the next section).
 
 Sources: `explain_symbol` SQL timed on a laptop against the real lake, read only,
 2026-12-04, on `perf/explain-doc-end` (ae844e02) with the `nsym` form substituted into the
 built SQL; throwaway Go bench, not committed.
+
+### The head index of callers and references
+
+Date: 2026-12-06. Asked: take the calls scan by callee and the symbol_refs scan by name off
+the answer at the head, as this study recommended. Status: built on
+`perf/explain-head-uses`.
+
+`calls` is sorted by blob, not by callee, and `symbol_refs` by blob, not by name, so the
+caller and reference parts of `explain_symbol` and `impact` scanned both tables in full for
+every name. At the head commit only the head tree's blobs can match, since both parts join
+to the tree at the commit.
+
+- `Engine.IndexHeadUses` (`src/query/browse.go`) runs once per head after `IndexHeads`
+  (`src/source/source.go`): one query per table gives, for each callee or name, the head
+  blobs that use it. The index is kept on the `Repo` as `headUses`, with the head tree it
+  was built for. `KeepFrom` does not carry it: a parse rewrites `calls` and `symbol_refs`
+  without a new snapshot, so the warm-up builds it again and a read until then scans.
+- `Repo.HeadUses` answers only at the commit whose tree the index was built for. At another
+  commit, or before the index is built, it says it cannot, and the part scans as before.
+- `callSitesSQL` and `refSitesSQL` (`src/source/agenttools.go`) add the blobs as an
+  `IN` list of constants (`headBlobs.in`), so DuckDB reads only their row groups. An empty
+  list gives `AND false`. A name used by more than `HeadUsesCap` (2,048) head files scans,
+  since a long list costs more than the scan.
+- The filter only narrows to rows the join already keeps, so the answer is the same.
+  `TestHeadUsesMatchesScan` (`src/query/head_uses_test.go`) checks every name of a fixture
+  repository against the scan of each table, a dropped file's calls not counting at the
+  head, and no answer for an older commit or before the index is built.
+
+Size on the laptop lake, both heads: 175,582 callee-to-blob pairs over 38,486 names
+(2.7 s to build) and 154,287 name-to-blob pairs over 66,154 names (1.8 s), built in the
+background after the heads.
+
+The two parts alone, `ServeMux.Handle` on golang/go through the gateway: callers 338 to
+375 ms scanning, 65 to 77 ms with the list; references 252 to 310 ms, 67 to 80 ms.
+
+The tools, one uncached call each, the base (`perf/explain-history-cochange`) and the branch
+run one after the other on the same laptop gateway, 150 s after start; the rows are the same
+in all 12:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 836 | 860 | +3% |
+| `impact` ServeMux.Handle | 537 | 428 | -20% |
+| `explain_symbol` Server.Close | 933 | 781 | -16% |
+| `impact` Server.Close | 624 | 598 | -4% |
+| `explain_symbol` Client.Do | 663 | 587 | -11% |
+| `impact` Client.Do | 566 | 441 | -22% |
+| `explain_symbol` Reader.Read | 917 | 776 | -15% |
+| `impact` Reader.Read | 668 | 608 | -9% |
+| `explain_symbol` Runtime.block_on (tokio) | 535 | 666 | +24% |
+| `impact` Runtime.block_on (tokio) | 415 | 408 | -2% |
+| `explain_symbol` spawn (tokio) | 858 | 730 | -15% |
+| `impact` spawn (tokio) | 727 | 586 | -19% |
+
+Geometric mean -10%. These are single runs; the two that rose are within the spread a
+single run shows on this laptop.
+
+Why `explain_symbol` on ServeMux.Handle did not move: each section asked alone, uncached, on
+the branch:
+
+| Section | ServeMux.Handle (ms) | Server.Close (ms) | Runtime.block_on (ms) |
+|---|---|---|---|
+| doc | 174 | 168 | 117 |
+| callee | 166 | 188 | 142 |
+| owner | 195 | 197 | 139 |
+| co_change | 203 | 205 | 142 |
+| reference | 244 | 200 | 121 |
+| definition | 585 (first call, with the definitions probe) | 246 | 193 |
+| history | 290 | 281 | 181 |
+| caller | 299 | 416 | 256 |
+| test | 303 | 438 | 246 |
+| security | 312 | 319 | 230 |
+| all sections | 860 | 668 | 376 |
+
+No one section dominates now. Every section pays about 120 to 170 ms that is common to all
+(the rule and the one scan of the name's symbols), and caller, test, history and security
+each add about 120 to 150 ms on top. One statement runs those parts one after another, so
+the whole answer is close to their sum. The next step for the whole answer is to run the
+parts side by side, which costs more CPU per answer, or to make the common part cheaper.
+
+Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from
+`perf/explain-history-cochange` (46d98153), branch from `perf/explain-head-uses`; the part
+timings are the built SQL with and without the list through `source_run_query`.
+
+### The head symbols of a name
+
+Date: 2026-12-06. Asked: what is left of the common part every section of `explain_symbol`
+pays, after the head index of callers and references. Status: built on
+`perf/explain-head-symbols`.
+
+The common part was the rule and `nsym`, the one read of `symbols` by name. `symbols` is
+sorted by blob, not by name, so that read scanned the whole table (21.66 million rows on
+golang/go): 119 to 144 ms for the name alone, against 31 to 83 ms for the same rows read
+through a list of blobs.
+
+- The head uses index keeps a third map per head tree: from a name to the head blobs that
+  declare it (`query.UseSymbols`, built from `symbols` next to `UseCalls` and `UseRefs`).
+- At the head, `addRule` adds `nsb`, the symbols of those blobs (`blob_oid IN (...)`), and
+  `nsym` filters `nsb` by the name. Over `HeadUsesCap`, at another commit or before the
+  index is built, `nsym` scans by name as before.
+- Every part that reads `nsym` joins the commit's own files, so the rows are the same. The
+  versions of `addHistory` read older blobs, so with `nsb` they read `symbols` for the
+  history's changed blobs (`s.blob_oid IN (SELECT new_oid FROM h)`) instead.
+- `TestHeadUsesMatchesScan` (`src/query/head_uses_test.go`) now also checks `symbols`
+  against the scan: a name declared only in a file the head dropped has no head files, and
+  a state taken over with `KeepFrom` does not answer from the old index.
+  `TestExplainSymbolScansTheNameOnce` (`src/source/agenttools_test.go`) checks the head
+  shape of the statement with the index built.
+
+The tools, one uncached call each, the base (`perf/explain-head-uses`, 77359236) and the
+branch on the same laptop gateway, 150 s after start, run in both orders; the rows are the
+same in all 12 each time. Base first, then the branch:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 1415 | 979 | -31% |
+| `impact` ServeMux.Handle | 793 | 395 | -50% |
+| `explain_symbol` Server.Close | 1286 | 1106 | -14% |
+| `impact` Server.Close | 1021 | 764 | -25% |
+| `explain_symbol` Client.Do | 1056 | 1075 | +2% |
+| `impact` Client.Do | 734 | 421 | -43% |
+| `explain_symbol` Reader.Read | 1297 | 884 | -32% |
+| `impact` Reader.Read | 1168 | 599 | -49% |
+| `explain_symbol` Runtime.block_on (tokio) | 782 | 477 | -39% |
+| `impact` Runtime.block_on (tokio) | 612 | 309 | -50% |
+| `explain_symbol` spawn (tokio) | 1305 | 872 | -33% |
+| `impact` spawn (tokio) | 1268 | 753 | -41% |
+
+Geometric mean -35%. The branch first, then the base:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 1084 | 922 | -15% |
+| `impact` ServeMux.Handle | 475 | 460 | -3% |
+| `explain_symbol` Server.Close | 934 | 1018 | +9% |
+| `impact` Server.Close | 745 | 734 | -1% |
+| `explain_symbol` Client.Do | 759 | 759 | 0% |
+| `impact` Client.Do | 621 | 378 | -39% |
+| `explain_symbol` Reader.Read | 1214 | 834 | -31% |
+| `impact` Reader.Read | 892 | 580 | -35% |
+| `explain_symbol` Runtime.block_on (tokio) | 693 | 407 | -41% |
+| `impact` Runtime.block_on (tokio) | 529 | 287 | -46% |
+| `explain_symbol` spawn (tokio) | 1352 | 719 | -47% |
+| `impact` spawn (tokio) | 1024 | 645 | -37% |
+
+Geometric mean -26%. The arm that runs second is faster on the laptop (its page cache is
+warmer), so the second table is the fair one for the branch. These laptop timings run
+higher than the head-index section's, because the laptop was busier; compare within a table
+only. A second call of each hits the answer cache at 1 to 6 ms in both arms.
+
+Memory: both arms peak at about 10.3 GB in the first 22 to 38 s after start (the head
+indexes and the warm-up), and two minutes after start the branch held 2.45 GB resident
+against the base's 5.49 GB. The third map adds no measurable memory.
+
+Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from
+`perf/explain-head-uses` (77359236), branch from `perf/explain-head-symbols`; the name scan
+and the list timings are the built SQL through `source_run_query`; resident size from `ps`.
 
 ## What formal methods add
 

@@ -1,6 +1,7 @@
 package source
 
 import (
+	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -87,6 +89,23 @@ func TestListRepositoriesBoard(t *testing.T) {
 	p2 := list(&sourcev1.ListRepositoriesRequest{OrderBy: "size", PageSize: 1, PageToken: p1.GetNextPageToken(), Stats: true})
 	if got := names(p2); strings.Join(got, ",") != "alpha-svc" || p2.GetNextPageToken() != "" {
 		t.Fatalf("size page 2: %v (%v)", got, p2)
+	}
+	// A token pages the request that made it (issue 994): the same request keeps paging with
+	// another page_size, another sort or filter is refused.
+	for name, req := range map[string]*sourcev1.ListRepositoriesRequest{
+		"another page_size": {OrderBy: "size", PageSize: 5, PageToken: p1.GetNextPageToken(), Stats: true},
+	} {
+		if out, err := f.srv.ListRepositories(ctx, req); err != nil || strings.Join(names(out), ",") != "alpha-svc" {
+			t.Errorf("%s: %v, %v; want alpha-svc", name, names(out), err)
+		}
+	}
+	for name, req := range map[string]*sourcev1.ListRepositoriesRequest{
+		"another sort":   {OrderBy: "name", PageSize: 1, PageToken: p1.GetNextPageToken(), Stats: true},
+		"another filter": {OrderBy: "size", Query: "alpha", PageSize: 1, PageToken: p1.GetNextPageToken(), Stats: true},
+	} {
+		if _, err := f.srv.ListRepositories(ctx, req); !errors.Is(err, paging.ErrToken) {
+			t.Errorf("%s: %v, want paging.ErrToken", name, err)
+		}
 	}
 	if got := names(list(&sourcev1.ListRepositoriesRequest{OrderBy: "changes"})); strings.Join(got, ",") != "alpha-svc,beta-web" {
 		t.Errorf("order changes: %v", got)

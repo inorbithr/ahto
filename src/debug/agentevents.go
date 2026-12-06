@@ -93,7 +93,7 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		case "num_cancelled":
 			cancelled = intValue(v)
 		case "total_duration_ms", "duration_ms":
-			p.Latency = time.Duration(intValue(v)) * time.Millisecond
+			p.Latency = agenttap.Millis(intValue(v))
 		case "status":
 			status = v.GetStringValue()
 		case "server_name":

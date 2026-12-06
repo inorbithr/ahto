@@ -1851,7 +1851,10 @@ func TestProbeOnce(t *testing.T) {
 // queries only for a tree that has files of that language, so a Go tree reads the SQL it
 // read before them. A name is a constant filter of every branch, quoted.
 func TestSitesGatedByLanguage(t *testing.T) {
-	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+	for name, site := range map[string]func(langs, string) string{
+		"calls": func(l langs, n string) string { return callSitesSQL(l, n, headBlobs{}) },
+		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
+	} {
 		q := func(l langs) string { return site(l, "") }
 		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
 			t.Errorf("%s: the name filters %d of the 3 branches", name, n)
@@ -1964,9 +1967,11 @@ func TestRelevantTestsRustOnly(t *testing.T) {
 	}
 }
 
-// TestExplainSymbolScansTheNameOnce checks that explain_symbol reads the symbols of the
-// name once (nsym) and that the rule, definition and version parts read nsym, not the
-// symbols table, which is sorted by blob and not by name.
+// TestExplainSymbolScansTheNameOnce checks that explain_symbol at the head never scans
+// the symbols table for the name: with the head uses index built, the name's symbols
+// (nsym) come from the head blobs that declare it (nsb), and the versions read the
+// changed blobs of the history by blob, not by name. The rule and definition parts read
+// nsym, not symbols, which is sorted by blob and not by name.
 func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	t.Parallel()
 	srv, id := benchServer(t, agentFixture(t))
@@ -1979,6 +1984,12 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The warm-up builds the index in the background; build it here so the shape is
+	// the head's (IndexHeadUses skips a repo it already built).
+	<-st.indexed
+	if err := st.engine.IndexHeadUses(t.Context(), []*query.Repo{r}); err != nil {
+		t.Fatal(err)
+	}
 	c, err := commitArg(t.Context(), r, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1988,12 +1999,16 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Release()
-	if got := strings.Count(n.SQL, "FROM symbols WHERE name = ?"); got != 1 {
-		t.Errorf("symbols scanned by name %d times, want 1", got)
+	if got := strings.Count(n.SQL, "FROM symbols WHERE name = ?"); got != 0 {
+		t.Errorf("symbols scanned by name %d times at the head, want 0", got)
 	}
-	for _, join := range []string{"JOIN symbols s ON s.blob_oid = f.oid", "JOIN symbols s ON s.blob_oid = h.new_oid"} {
-		if strings.Contains(n.SQL, join) {
-			t.Errorf("a name part still reads symbols: %q", join)
-		}
+	if got := strings.Count(n.SQL, "FROM nsb WHERE name = ?"); got != 1 {
+		t.Errorf("nsym read from the declaring blobs %d times, want 1", got)
+	}
+	if strings.Contains(n.SQL, "JOIN symbols s ON s.blob_oid = f.oid") {
+		t.Error("a name part still joins symbols on the head files")
+	}
+	if strings.Contains(n.SQL, "JOIN symbols s ON s.blob_oid = h.new_oid") && !strings.Contains(n.SQL, "s.blob_oid IN (SELECT new_oid FROM h)") {
+		t.Error("the versions join symbols without limiting them to the history's blobs")
 	}
 }

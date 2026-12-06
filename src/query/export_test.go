@@ -18,3 +18,11 @@ func RustWarmForTest(r *Repo, tree string) bool {
 	_, ok := r.rustFull.Get(tree)
 	return ok
 }
+
+// HeadTreeForTest is the root tree IndexHeads read for r, or "" before it.
+func HeadTreeForTest(r *Repo) string {
+	if hf := r.hf.Load(); hf != nil {
+		return hf.tree
+	}
+	return ""
+}

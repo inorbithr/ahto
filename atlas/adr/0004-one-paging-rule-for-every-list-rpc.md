@@ -34,7 +34,13 @@ caps a list that has no next page; it is not paging.
   the existing `total` fields stay as they are.
 - One helper, `src/internal/paging` (moved from `src/source/page.go` on 2026-11-27), does it for every such rpc:
   - one token codec: base64url (no padding) of a one-letter kind and a value, `o` and an
-    offset, `c` and a commit id. Clients treat it as opaque;
+    offset, `c` and a commit id, between them a short hash of the request that made it (every
+    field but `page_size` and `page_token`, `paging.Scope`), so a token is tied to the request:
+    one sent with another repository, filter or sort is refused with the one error below, and
+    tokens made before 2026-12-06 are refused too. Clients treat it as opaque. `agent.ListRuns`
+    was the last list rpc with its own rule (the raw run id as token, issue #998, 2026-12-06):
+    it now sends kind `a` (the id of the last run of the page) through `paging.Size`,
+    `paging.Decode` and `paging.Encode`, and the run store still takes the decoded id;
   - one size rule, `paging.Size(field, n, def, max)`: 0 means the rpc's default, 1 to max is
     taken, more than max is max (revised 2026-12-02 to AIP-158: a caller that asks for
     everything gets a full page and a `next_page_token`, not an error and a second call), and

@@ -50,7 +50,7 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 // ListRefs lists the branches and tags of the last snapshot in name order, one page at a
 // time.
 func (s *Server) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (*sourcev1.ListRefsResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, maxLimit)
+	size, offset, err := paging.Args(req, 200, maxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (s *Server) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (*
 		if err != nil {
 			return nil, err
 		}
-		out := &sourcev1.ListRefsResponse{Repo: r.Row.RepoID, Snapshot: r.Snapshot, TotalSize: int64(len(refs)), NextPageToken: paging.Next(offset, size, len(refs))}
+		out := &sourcev1.ListRefsResponse{Repo: r.Row.RepoID, Snapshot: r.Snapshot, TotalSize: int64(len(refs)), NextPageToken: paging.Next(req, offset, size, len(refs))}
 		for _, ri := range paging.Slice(refs, offset, size) {
 			out.Refs = append(out.Refs, &sourcev1.Ref{Name: ri.Name, ShortName: strings.TrimPrefix(strings.TrimPrefix(ri.Name, "refs/heads/"), "refs/tags/"),
 				Kind: ri.Kind, Target: ri.Target, Commit: ri.Commit, Selected: ri.Selected})
@@ -325,7 +325,11 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if err != nil {
 		return nil, err
 	}
-	after, err := paging.Decode(paging.KindCommit, req.GetPageToken())
+	// limit is a size here, like page_size, so it is not part of what the token is bound to.
+	hist := proto.CloneOf(req)
+	hist.Limit = 0
+	scope := paging.Scope(hist)
+	after, err := paging.Decode(paging.KindCommit, scope, req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +353,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 			return nil, err
 		}
 		if next != "" {
-			next = paging.Encode(paging.KindCommit, next)
+			next = paging.Encode(paging.KindCommit, scope, next)
 		}
 		lg, err := r.Logins(ctx)
 		if err != nil {
