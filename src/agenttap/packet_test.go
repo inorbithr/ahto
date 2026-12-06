@@ -133,3 +133,16 @@ func BenchmarkAddHeader(b *testing.B) {
 		p.AddHeader("User-Agent", "claude-cli/2.0 (external, cli)")
 	}
 }
+
+// TestMillis: a count of milliseconds is held to 0 up to the longest duration.
+func TestMillis(t *testing.T) {
+	most := time.Duration(1<<63 - 1).Truncate(time.Millisecond)
+	for _, c := range []struct {
+		ms   int64
+		want time.Duration
+	}{{0, 0}, {40, 40 * time.Millisecond}, {-1, 0}, {-1 << 63, 0}, {1 << 62, most}, {1<<63 - 1, most}} {
+		if got := Millis(c.ms); got != c.want {
+			t.Errorf("Millis(%d) = %v, want %v", c.ms, got, c.want)
+		}
+	}
+}

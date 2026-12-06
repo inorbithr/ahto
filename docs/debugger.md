@@ -107,6 +107,16 @@ local store, with the attributes Claude puts on every event, the signed-in accou
 for the store's retention. Events that arrive on the remote intake are never turned into
 calls.
 
+Claude Code's HTTP hooks give a second `tool_result` for each tool it runs, posted to
+`/tap/hooks/claude` after the run (`PostToolUse`) or its failure (`PostToolUseFailure`): the
+tool, its MCP server (plugin servers included), how long it ran, the size of what it returned
+and whether it failed. What the tool was given, what it returned and the failure's text are
+never kept. These results have provider `hooks`, so they can be told from the ones read off
+the agent's next request, and belong to the session's last turn. The tap answers an empty 204,
+which Claude reads as success; a post with an `Origin` header (a browser page) is refused, and
+a body over 1 MiB is refused. When `ahto serve` is not running, Claude reports the hook as a
+non-blocking error and carries on.
+
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
 input and output through, prints its calls on stderr while it runs and the summary when it
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
@@ -122,7 +132,13 @@ the tap on (`--tap-listen off`), it says so and runs nothing.
 
 `ahto setup --tap` writes the same into the agents' user config, so every run is tapped while
 `ahto serve` runs: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` and the top-level
-`openai_base_url` in `~/.codex/config.toml`, keeping everything else in them. A base URL of
+`openai_base_url` in `~/.codex/config.toml`, keeping everything else in them. In
+`~/.claude/settings.json` it also adds one `http` hook posting to `/tap/hooks/claude` under
+`PostToolUse` and `PostToolUseFailure` (matcher `*`, a 2-second timeout), beside any hooks of
+your own; a new tap address replaces it, and `--tap=false` takes out only these hooks. The
+hooks are added even when the base URL is a gateway of your own, since they record tool runs
+wherever model traffic goes. A `hooks` value Claude would not read (not an object, or an event
+that is not a list) is refused before anything is written. A base URL of
 your own (a proxy, a gateway) is left as it is: only a plain `http` address on this machine
 under `/tap/` counts as the tap's. `ahto setup --tap=false` takes out only the tap's.
 Claude's `settings.json` is rewritten through JSON: every value stays, numbers exactly, but
