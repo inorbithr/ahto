@@ -188,3 +188,21 @@ and `symbol_refs` by name in full, since both tables are sorted by blob.
   build their callers and references through the same two functions.
 - Measured in Study 0042, "The head index of callers and references": the same rows in
   12 calls on golang/go and tokio, `impact` up to 22% faster, a geometric mean of -10%.
+
+## Amendment, 2026-12-06: the name's symbols at the head come from the files that declare it
+
+`nsym`, the one read of `symbols` by name that the rule, the definitions and the versions
+share, still scanned the whole table, which is sorted by blob and not by name.
+
+- The head uses index also keeps, per head tree, the blobs that declare each name
+  (`query.UseSymbols`, next to `UseCalls` and `UseRefs`). `Repo.HeadUses` takes the use.
+- At the head, `addRule` adds `nsb`, the symbols of those blobs (`blob_oid IN (...)`, a few
+  row groups), and `nsym` filters it by the name. Elsewhere, over the cap or before the
+  index is built, `nsym` scans by name as before.
+- Every part that reads `nsym` joins the commit's own files, so it keeps the same rows.
+  The versions are the exception: they read older blobs. When `nsb` is present they read
+  `symbols` for the changed blobs of the history instead (`s.blob_oid IN (SELECT new_oid
+  FROM h)`), also a few row groups.
+- `explain_symbol`, `impact`, `explain_change`, `relevant_tests`, `symbol_history` and
+  `similar_code` all build their rule through `addRule`, so all of them get it.
+- Measured in Study 0042, "The head symbols of a name".
