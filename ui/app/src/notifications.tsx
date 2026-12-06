@@ -46,7 +46,7 @@ export function gatewayNeeds(g: { data: Gateway | null; error: string | null }):
         page: "home",
         level: "blocking",
         title: "The gateway is not answering",
-        impact: `${g.error}. Is \`mise run dev\` running?`,
+        impact: `${g.error}. Check that ahto is running, then reload the page.`,
         act: { label: "Open Home", href: "#/home" },
       },
     ];

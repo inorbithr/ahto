@@ -810,7 +810,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
             ) : null}
             {all.error ? (
               <p className="text-muted-foreground text-[12px]">
-                The job list did not answer: {all.error}. Trying again.
+                Could not read the job list: {serverText(all.error)}. It is read again shortly.
               </p>
             ) : null}
           </div>
@@ -1330,7 +1330,7 @@ export function LakeRepos() {
         </label>
       </div>
       {first.error && !page ? (
-        <ReadFailed title="The lake did not answer" error={first.error} retry={first.reload} />
+        <ReadFailed title="Could not read the lake" error={first.error} retry={first.reload} />
       ) : !rows ? (
         <Note>Reading the lake…</Note>
       ) : (
@@ -1428,7 +1428,7 @@ function PickedRepo({ r }: { r: Repository }) {
     <RepoInspector r={lake.data} />
   ) : (
     <div className="text-muted-foreground p-4 text-[13px]" role="status">
-      {lake.error ? `The lake did not answer: ${lake.error}` : "Reading the repository…"}
+      {lake.error ? `Could not read the repository: ${serverText(lake.error)}` : "Reading the repository…"}
     </div>
   );
 }
@@ -1945,7 +1945,7 @@ export function RepoCard({
           <Trend bare height={32} what="Commits" partial={partial} points={months.map((m) => ({ start: m.start, value: m.commits }))} />
           <span className="text-muted-foreground flex justify-between font-mono text-[11px]">
             <span>{monthShort(months[0].start)}</span>
-            <span>last {months.length} months</span>
+            <span>last {plural(months.length, "month")}</span>
             <span>
               {monthShort(months[months.length - 1].start)}
               {partial ? " so far" : ""}
@@ -2119,7 +2119,7 @@ export function LensAtLake({
   useEffect(() => {
     if (list?.length === 1) location.replace(lensAt(lens, list[0].name));
   }, [list, lens]);
-  if (repos.error) return <ReadFailed title="The lake did not answer" error={repos.error} retry={repos.reload} />;
+  if (repos.error) return <ReadFailed title="Could not read the lake" error={repos.error} retry={repos.reload} />;
   if (!list || list.length === 1) return <Note>Opening {title}…</Note>;
   const tile = LENS_TILES.find(([id]) => id === lens);
   const action = `Open ${title}`;

@@ -210,7 +210,7 @@ function KSync({ repos }: { repos: RepoLake[] }) {
     <Kpi
       label="In sync"
       value={`${num(fine)}/${num(repos.length)}`}
-      level={s.failed ? "watch" : "good"}
+      level={s.failed ? "watch" : s.syncing ? undefined : "good"}
       sub={s.syncing ? `${s.syncing} syncing now` : s.failed ? `${plural(s.failed, "repository", "repositories")} failed last time` : s.next ? `next sync ${untilText(s.next, now)}` : "no sync scheduled"}
     />
   );
@@ -239,7 +239,7 @@ function KCrashes() {
       label="Crashes"
       value={r.data ? num(total) : r.error ? "—" : "…"}
       level={r.data ? (total ? "watch" : "good") : undefined}
-      sub={r.error ? "The Debugger did not answer" : `${plural(groups.length, "kind", "kinds")} of panic kept`}
+      sub={r.error ? "Could not read the Debugger" : `${plural(groups.length, "kind", "kinds")} of panic kept`}
       onOpen={go(debuggerAt("crashes"))}
     />
   );
@@ -274,7 +274,7 @@ function KSources({ repos }: { repos: RepoLake[] }) {
       label="Advisory feeds"
       value={feeds ? `${ok}/${feeds.length}` : error ? "—" : "…"}
       level={check?.level}
-      sub={check ? check.answer : error ? "The feeds did not answer" : "Reading the feeds"}
+      sub={check ? check.answer : error ? "Could not read the feeds" : "Reading the feeds"}
       onOpen={go(advisoriesAt(repos))}
     />
   );
@@ -287,7 +287,7 @@ function PCommits({ repos }: { repos: RepoLake[] }) {
   const shown = pts.slice(-36);
   const total = shown.reduce((n, p) => n + p.value, 0);
   return (
-    <Panel title="Commits by month" description={pts.length ? `${num(total)} in the last ${shown.length} months` : undefined} aside={<More href="#/history">History</More>} pad>
+    <Panel title="Commits by month" description={pts.length ? `${num(total)} in the last ${plural(shown.length, "month")}` : undefined} aside={<More href="#/history">History</More>} pad>
       {shown.length > 1 ? <Trend points={shown} what="commits" partial height={150} /> : <Quiet>Not enough history for a chart yet.</Quiet>}
     </Panel>
   );
@@ -363,7 +363,7 @@ function PRuns() {
   return (
     <Panel title="Agent runs" description={runs.length ? `the latest ${runs.length}` : undefined} aside={debug ? <More href={debuggerAt("runs")}>Debugger</More> : null} pad>
       {r.error ? (
-        <Quiet>The gateway did not list its agent runs.</Quiet>
+        <Quiet>Could not read the agent runs. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the runs…</Quiet>
       ) : !runs.length ? (
@@ -421,7 +421,7 @@ function PAgents() {
       pad
     >
       {list.error ? (
-        <Quiet>The gateway did not list its agents.</Quiet>
+        <Quiet>Could not read the agents. Reload the page to try again.</Quiet>
       ) : !list.data ? (
         <Quiet>Reading the agents…</Quiet>
       ) : !agents.length ? (
@@ -588,7 +588,7 @@ function PAdvisories({ repos }: { repos: RepoLake[] }) {
   const shown = r.data ?? r.last;
   return (
     <Panel title="Most likely to be exploited" description="by EPSS, every ecosystem" aside={<More href={advisoriesAt(repos)}>Advisories</More>}>
-      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
+      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
     </Panel>
   );
 }
@@ -598,7 +598,7 @@ function PKev({ repos }: { repos: RepoLake[] }) {
   const shown = r.data ?? r.last;
   return (
     <Panel title="Known exploited, newest" aside={<More href={withQuery(advisoriesAt(repos), { kev: "1" })}>All</More>}>
-      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
+      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
     </Panel>
   );
 }
@@ -610,7 +610,7 @@ function PSources({ repos }: { repos: RepoLake[] }) {
   return (
     <Panel title="Advisory feeds" description={check?.answer} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
       {error && !feeds ? (
-        <Quiet>The feeds did not answer.</Quiet>
+        <Quiet>Could not read the feeds. Reload the page to try again.</Quiet>
       ) : !feeds ? (
         <Quiet>Reading the feeds…</Quiet>
       ) : !feeds.length ? (
@@ -638,7 +638,7 @@ function PTasks() {
   return (
     <Panel title="Tasks" description={r.data ? `${num(open.length)} open of ${num(tasks.length)}` : undefined} aside={<More href="#/tasks">Tasks</More>} pad>
       {r.error ? (
-        <Quiet>The task list did not answer.</Quiet>
+        <Quiet>Could not read the tasks. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the tasks…</Quiet>
       ) : !tasks.length ? (
@@ -668,7 +668,7 @@ function PFunctions() {
   return (
     <Panel title="Functions" description={r.data ? `${all.length - added.length} built in · ${added.length} added` : undefined} aside={<More href="#/functions">Functions</More>} pad>
       {r.error ? (
-        <Quiet>The functions did not answer.</Quiet>
+        <Quiet>Could not read the functions. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the functions…</Quiet>
       ) : (
@@ -697,7 +697,7 @@ function PCrashes() {
       {!on ? (
         <Quiet>The Debugger is off on this gateway, so its crashes are not shown here.</Quiet>
       ) : r.error ? (
-        <Quiet>The Debugger did not answer.</Quiet>
+        <Quiet>Could not read the Debugger. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the crashes…</Quiet>
       ) : !groups.length ? (

@@ -23,7 +23,7 @@ export function HomePage() {
   if (lake.error)
     return (
       <div className="mx-auto w-full max-w-3xl px-6 py-10 max-sm:px-4">
-        <ReadFailed title="The lake did not answer" error={lake.error} retry={lake.reload} />
+        <ReadFailed title="Could not read the lake" error={lake.error} retry={lake.reload} />
       </div>
     );
   if (!lake.data) return <LakeLoading />;
