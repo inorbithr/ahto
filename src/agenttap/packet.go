@@ -104,6 +104,9 @@ type Packet struct {
 	Latency          time.Duration
 	TTFT             time.Duration
 	Bytes            int64
+	// On a call: a hash of its arguments (argHash), so a retry with the same arguments
+	// can be told apart; 0 when it had none. The arguments are never kept.
+	ArgsHash uint64
 
 	// On a model response: what the turn's request spent its context on. Tools is shared
 	// with every turn that offered the same tools and never changed.

@@ -783,7 +783,7 @@ class GetAgentEfficiencyRequest(_message.Message):
     def __init__(self, agent: _Optional[str] = ..., session: _Optional[str] = ...) -> None: ...
 
 class GetAgentEfficiencyResponse(_message.Message):
-    __slots__ = ("tools", "models", "summary", "from_seq", "to_seq", "cut_requests", "rows_cut")
+    __slots__ = ("tools", "models", "summary", "from_seq", "to_seq", "cut_requests", "rows_cut", "unmatched_results")
     TOOLS_FIELD_NUMBER: _ClassVar[int]
     MODELS_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -791,6 +791,7 @@ class GetAgentEfficiencyResponse(_message.Message):
     TO_SEQ_FIELD_NUMBER: _ClassVar[int]
     CUT_REQUESTS_FIELD_NUMBER: _ClassVar[int]
     ROWS_CUT_FIELD_NUMBER: _ClassVar[int]
+    UNMATCHED_RESULTS_FIELD_NUMBER: _ClassVar[int]
     tools: _containers.RepeatedCompositeFieldContainer[AgentToolEfficiency]
     models: _containers.RepeatedCompositeFieldContainer[AgentModelEfficiency]
     summary: AgentTrafficSummary
@@ -798,10 +799,11 @@ class GetAgentEfficiencyResponse(_message.Message):
     to_seq: int
     cut_requests: int
     rows_cut: bool
-    def __init__(self, tools: _Optional[_Iterable[_Union[AgentToolEfficiency, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[AgentModelEfficiency, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., from_seq: _Optional[int] = ..., to_seq: _Optional[int] = ..., cut_requests: _Optional[int] = ..., rows_cut: _Optional[bool] = ...) -> None: ...
+    unmatched_results: int
+    def __init__(self, tools: _Optional[_Iterable[_Union[AgentToolEfficiency, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[AgentModelEfficiency, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., from_seq: _Optional[int] = ..., to_seq: _Optional[int] = ..., cut_requests: _Optional[int] = ..., rows_cut: _Optional[bool] = ..., unmatched_results: _Optional[int] = ...) -> None: ...
 
 class AgentToolEfficiency(_message.Message):
-    __slots__ = ("name", "mcp_server", "kind", "offered", "called", "offered_unused", "definition_bytes", "offered_bytes", "tokens_around_p50")
+    __slots__ = ("name", "mcp_server", "kind", "offered", "called", "offered_unused", "definition_bytes", "offered_bytes", "tokens_around_p50", "results", "errors", "latency_p50_us", "latency_p95_us", "latency_p99_us", "retries")
     NAME_FIELD_NUMBER: _ClassVar[int]
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -811,6 +813,12 @@ class AgentToolEfficiency(_message.Message):
     DEFINITION_BYTES_FIELD_NUMBER: _ClassVar[int]
     OFFERED_BYTES_FIELD_NUMBER: _ClassVar[int]
     TOKENS_AROUND_P50_FIELD_NUMBER: _ClassVar[int]
+    RESULTS_FIELD_NUMBER: _ClassVar[int]
+    ERRORS_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P50_US_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P95_US_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P99_US_FIELD_NUMBER: _ClassVar[int]
+    RETRIES_FIELD_NUMBER: _ClassVar[int]
     name: str
     mcp_server: str
     kind: str
@@ -820,7 +828,13 @@ class AgentToolEfficiency(_message.Message):
     definition_bytes: int
     offered_bytes: int
     tokens_around_p50: int
-    def __init__(self, name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., kind: _Optional[str] = ..., offered: _Optional[int] = ..., called: _Optional[int] = ..., offered_unused: _Optional[int] = ..., definition_bytes: _Optional[int] = ..., offered_bytes: _Optional[int] = ..., tokens_around_p50: _Optional[int] = ...) -> None: ...
+    results: int
+    errors: int
+    latency_p50_us: int
+    latency_p95_us: int
+    latency_p99_us: int
+    retries: int
+    def __init__(self, name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., kind: _Optional[str] = ..., offered: _Optional[int] = ..., called: _Optional[int] = ..., offered_unused: _Optional[int] = ..., definition_bytes: _Optional[int] = ..., offered_bytes: _Optional[int] = ..., tokens_around_p50: _Optional[int] = ..., results: _Optional[int] = ..., errors: _Optional[int] = ..., latency_p50_us: _Optional[int] = ..., latency_p95_us: _Optional[int] = ..., latency_p99_us: _Optional[int] = ..., retries: _Optional[int] = ...) -> None: ...
 
 class AgentModelEfficiency(_message.Message):
     __slots__ = ("model", "summary")

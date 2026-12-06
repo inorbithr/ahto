@@ -426,12 +426,20 @@ func TestAgentTapTurn(t *testing.T) {
 func TestAgentTapEfficiency(t *testing.T) {
 	gw, tap := tapGateway(t)
 	tapCall(t, tap)
+	// A pushed result whose call_id matches no call in the window.
+	orphan := &agenttap.Packet{Time: time.Now(), Kind: agenttap.KindToolResult, Dir: agenttap.DirIn}
+	agenttap.SetField(&orphan.Agent, "codex")
+	agenttap.SetField(&orphan.Session, "s1")
+	agenttap.SetField(&orphan.CallID, "call_x")
+	tap.Ring().Push(orphan)
 
 	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 2: 1 replies") {
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 3: 1 replies") ||
+		!strings.Contains(out, "RESULTS") || !strings.Contains(out, "RETRIES") ||
+		!strings.Contains(out, "\n1 tool results matched no call in the window\n") {
 		t.Errorf("text:\n%s", out)
 	}
 
@@ -443,9 +451,11 @@ func TestAgentTapEfficiency(t *testing.T) {
 		Models []struct {
 			Model string `json:"model"`
 		} `json:"models"`
-		ToSeq string `json:"to_seq"`
+		ToSeq            string `json:"to_seq"`
+		UnmatchedResults string `json:"unmatched_results"`
 	}
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" || doc.ToSeq != "2" {
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" ||
+		doc.ToSeq != "3" || doc.UnmatchedResults != "1" {
 		t.Errorf("json %q: %+v %v", out, doc, err)
 	}
 

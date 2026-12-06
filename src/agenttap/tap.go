@@ -442,6 +442,7 @@ func (t *Tap) response(x *exchange) {
 		SetField(&p.Server, tc.Server)
 		SetField(&p.CallID, tc.ID)
 		p.Bytes = tc.ArgBytes
+		p.ArgsHash = tc.args.Sum()
 		t.ring.Push(p)
 	}
 }

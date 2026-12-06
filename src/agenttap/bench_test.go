@@ -199,3 +199,33 @@ func BenchmarkSplitMCPName(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkArgHash hashes 1 KiB of call arguments the two ways decode sees them: raw JSON
+// (an Anthropic reply's input) and a JSON string with escapes (deltas, OpenAI arguments).
+func BenchmarkArgHash(b *testing.B) {
+	raw := []byte(`{"path":"` + strings.Repeat("src/a.go ", 110) + `","n":1}`)
+	quoted, err := json.Marshal(string(raw))
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		f    func(*argHash)
+	}{
+		{"raw", func(a *argHash) { a.raw(raw) }},
+		{"quoted", func(a *argHash) { a.quoted(quoted) }},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(raw)))
+			var a argHash
+			for b.Loop() {
+				a = argHash{}
+				c.f(&a)
+			}
+			if a.Sum() == 0 {
+				b.Fatal("no hash")
+			}
+		})
+	}
+}
