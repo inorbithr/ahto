@@ -380,6 +380,12 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   not mark it. The side-listener server limits are folded into `loopback.Run`, the one server
   the OTLP receiver, the remote intake, the tap and pprof start, each with its write timeout
   (none for the tap and pprof, which stream).
+- 2026-12-06: follow-ups after chunk 2 merged. The agent session log reads
+  (`ListAgentSessions`, `GetAgentSession`) are now admin only when identity is on, the same rule
+  as the agent traffic reads (`adminOnly` in `src/identity/authorize.go`), with member and admin
+  rows in `TestAuthorize`. Three locked test log buffers fold onto `testwait.Buffer`. The bundle
+  fetch already used `loopback.HTTPSOrLocal`, and `agent.Config.Local` is a different rule (any
+  loopback host, no scheme check), so neither needed a change.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
