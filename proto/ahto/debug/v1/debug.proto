@@ -183,6 +183,16 @@ service DebugService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/traffic/watch"};
   }
+  // One exchange of an agent's session as the tap saw it: the model request, its reply and
+  // the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+  // one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+  // round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+  // of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+  // this rpc.
+  rpc GetAgentTurn(GetAgentTurnRequest) returns (GetAgentTurnResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/traffic/turns/{turn}"};
+  }
 }
 
 // Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -898,6 +908,28 @@ message ListAgentTrafficResponse {
   // The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
   // (http://<addr>/tap/<route>); empty when it has no listener of its own.
   string addr = 8;
+}
+
+// GetAgentTurnRequest is the input of GetAgentTurn.
+message GetAgentTurnRequest {
+  // The agent's session, as packets give it; empty for an agent that sends none.
+  string session = 1;
+  // The exchange's number within the session, from 1, as packets give it.
+  uint64 turn = 2;
+}
+
+// GetAgentTurnResponse is the output of GetAgentTurn.
+message GetAgentTurnResponse {
+  // The exchange's packets, oldest first: the model request, its reply, then the calls
+  // the reply asked for. A request still waiting for its reply comes alone.
+  repeated AgentPacket packets = 1;
+  // The tool sets the packets name.
+  repeated AgentToolSet tool_sets = 2;
+  // The exchange from the request leaving to the reply's last byte, a client span with
+  // gen_ai.* attributes and an event for its first byte and for each call the reply
+  // asked for. Unset while the reply has not come, or when the tap no longer keeps the
+  // request.
+  Span span = 3;
 }
 
 // WatchAgentTrafficRequest is the input of WatchAgentTraffic.

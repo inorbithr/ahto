@@ -101,6 +101,11 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.FromString,
                 _registered_method=True)
+        self.GetAgentTurn = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/GetAgentTurn',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.FromString,
+                _registered_method=True)
 
 
 class DebugServiceServicer:
@@ -287,6 +292,18 @@ class DebugServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetAgentTurn(self, request, context):
+        """One exchange of an agent's session as the tap saw it: the model request, its reply and
+        the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+        one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+        round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+        of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+        this rpc.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DebugServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -374,6 +391,11 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     servicer.WatchAgentTraffic,
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.SerializeToString,
+            ),
+            'GetAgentTurn': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAgentTurn,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -837,6 +859,33 @@ class DebugService:
             '/ahto.debug.v1.DebugService/WatchAgentTraffic',
             ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.WatchAgentTrafficResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAgentTurn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/GetAgentTurn',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.FromString,
             options,
             channel_credentials,
             insecure,

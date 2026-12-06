@@ -51,6 +51,7 @@ const (
 	DebugService_GetAgentSession_FullMethodName   = "/ahto.debug.v1.DebugService/GetAgentSession"
 	DebugService_ListAgentTraffic_FullMethodName  = "/ahto.debug.v1.DebugService/ListAgentTraffic"
 	DebugService_WatchAgentTraffic_FullMethodName = "/ahto.debug.v1.DebugService/WatchAgentTraffic"
+	DebugService_GetAgentTurn_FullMethodName      = "/ahto.debug.v1.DebugService/GetAgentTurn"
 )
 
 // DebugServiceClient is the client API for DebugService service.
@@ -154,6 +155,13 @@ type DebugServiceClient interface {
 	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
 	// see this rpc.
 	WatchAgentTraffic(ctx context.Context, in *WatchAgentTrafficRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchAgentTrafficResponse], error)
+	// One exchange of an agent's session as the tap saw it: the model request, its reply and
+	// the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+	// one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+	// round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+	// of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+	// this rpc.
+	GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*GetAgentTurnResponse, error)
 }
 
 type debugServiceClient struct {
@@ -343,6 +351,16 @@ func (c *debugServiceClient) WatchAgentTraffic(ctx context.Context, in *WatchAge
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DebugService_WatchAgentTrafficClient = grpc.ServerStreamingClient[WatchAgentTrafficResponse]
 
+func (c *debugServiceClient) GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*GetAgentTurnResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAgentTurnResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetAgentTurn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DebugServiceServer is the server API for DebugService service.
 // All implementations must embed UnimplementedDebugServiceServer
 // for forward compatibility.
@@ -444,6 +462,13 @@ type DebugServiceServer interface {
 	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
 	// see this rpc.
 	WatchAgentTraffic(*WatchAgentTrafficRequest, grpc.ServerStreamingServer[WatchAgentTrafficResponse]) error
+	// One exchange of an agent's session as the tap saw it: the model request, its reply and
+	// the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+	// one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+	// round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+	// of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+	// this rpc.
+	GetAgentTurn(context.Context, *GetAgentTurnRequest) (*GetAgentTurnResponse, error)
 	mustEmbedUnimplementedDebugServiceServer()
 }
 
@@ -504,6 +529,9 @@ func (UnimplementedDebugServiceServer) ListAgentTraffic(context.Context, *ListAg
 }
 func (UnimplementedDebugServiceServer) WatchAgentTraffic(*WatchAgentTrafficRequest, grpc.ServerStreamingServer[WatchAgentTrafficResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchAgentTraffic not implemented")
+}
+func (UnimplementedDebugServiceServer) GetAgentTurn(context.Context, *GetAgentTurnRequest) (*GetAgentTurnResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAgentTurn not implemented")
 }
 func (UnimplementedDebugServiceServer) mustEmbedUnimplementedDebugServiceServer() {}
 func (UnimplementedDebugServiceServer) testEmbeddedByValue()                      {}
@@ -825,6 +853,24 @@ func _DebugService_WatchAgentTraffic_Handler(srv interface{}, stream grpc.Server
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DebugService_WatchAgentTrafficServer = grpc.ServerStreamingServer[WatchAgentTrafficResponse]
 
+func _DebugService_GetAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetAgentTurn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetAgentTurn(ctx, req.(*GetAgentTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DebugService_ServiceDesc is the grpc.ServiceDesc for DebugService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -895,6 +941,10 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAgentTraffic",
 			Handler:    _DebugService_ListAgentTraffic_Handler,
+		},
+		{
+			MethodName: "GetAgentTurn",
+			Handler:    _DebugService_GetAgentTurn_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

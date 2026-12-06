@@ -62,7 +62,30 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 	var sl trafficSlab
 	resp.Packets = make([]*debugv1.AgentPacket, 0, min(size, trafficChunk))
 	var oldest uint64 // the oldest packet listed, once the page is full
-scan:
+	scanBack(ring, hi, sc, func(p *agenttap.Packet) bool {
+		if !f.pass(p) {
+			return true
+		}
+		resp.ToolSets = sc.add(p, &sl, size-len(resp.Packets), &resp.Packets, resp.ToolSets)
+		sc.stats.add(p)
+		if len(resp.Packets) == size {
+			oldest = p.Seq
+			return false
+		}
+		return true
+	})
+	// A full page points back only when the ring still holds something older.
+	if _, first, _ := ring.Since(1, nil); oldest > first {
+		resp.OlderSeq = oldest
+	}
+	resp.Summary = new(debugv1.AgentTrafficSummary)
+	sc.stats.summary(resp.Summary)
+	return resp, nil
+}
+
+// scanBack visits the ring's packets from seq hi down, newest first, a chunk at a time,
+// until visit says stop, the ring has nothing older, or the writer overtook the scan.
+func scanBack(ring *agenttap.Ring, hi uint64, sc *trafficScan, visit func(p *agenttap.Packet) bool) {
 	for hi >= 1 {
 		lo := uint64(1)
 		if hi > trafficChunk {
@@ -71,35 +94,28 @@ scan:
 		var dropped uint64
 		sc.buf, _, dropped = ring.Since(lo, sc.buf[:0])
 		for i := len(sc.buf) - 1; i >= 0; i-- {
-			p := &sc.buf[i]
-			if p.Seq > hi || !f.pass(p) {
-				continue
-			}
-			id, isNew := sc.conv.set(p.Tools)
-			if isNew {
-				resp.ToolSets = append(resp.ToolSets, sc.conv.toolSet(id, p.Tools))
-			}
-			m := sl.packet(len(p.Headers), size-len(resp.Packets))
-			sc.conv.packet(p, m, id)
-			resp.Packets = append(resp.Packets, m)
-			sc.stats.add(p)
-			if len(resp.Packets) == size {
-				oldest = p.Seq
-				break scan
+			if p := &sc.buf[i]; p.Seq <= hi && !visit(p) {
+				return
 			}
 		}
 		if dropped > 0 || lo == 1 {
-			break
+			return
 		}
 		hi = lo - 1
 	}
-	// A full page points back only when the ring still holds something older.
-	if _, first, _ := ring.Since(1, nil); oldest > first {
-		resp.OlderSeq = oldest
+}
+
+// add converts p into a message from sl, appended to pkts, and gives sets with p's tool
+// set appended when the scan had not met it; left is how many more the answer may take.
+func (sc *trafficScan) add(p *agenttap.Packet, sl *trafficSlab, left int, pkts *[]*debugv1.AgentPacket, sets []*debugv1.AgentToolSet) []*debugv1.AgentToolSet {
+	id, isNew := sc.conv.set(p.Tools)
+	if isNew {
+		sets = append(sets, sc.conv.toolSet(id, p.Tools))
 	}
-	resp.Summary = new(debugv1.AgentTrafficSummary)
-	sc.stats.summary(resp.Summary)
-	return resp, nil
+	m := sl.packet(len(p.Headers), left)
+	sc.conv.packet(p, m, id)
+	*pkts = append(*pkts, m)
+	return sets
 }
 
 // trafficScan is what a list reads with: the chunk the ring copies into, whose buffers

@@ -1,0 +1,122 @@
+package debug
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/agenttap"
+)
+
+// turnMax is the most packets one exchange gives: its request, its reply and the calls
+// the reply asked for.
+const turnMax = 256
+
+// GetAgentTurn gives one exchange of an agent's session, oldest first, with its span.
+func (s *Server) GetAgentTurn(_ context.Context, req *debugv1.GetAgentTurnRequest) (*debugv1.GetAgentTurnResponse, error) {
+	if err := s.agentAllowed(); err != nil {
+		return nil, err
+	}
+	turn := req.GetTurn()
+	if turn == 0 {
+		return nil, status.Error(codes.InvalidArgument, "turn counts from 1")
+	}
+	t := s.tap.Load()
+	if t == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the agent tap is off on this gateway")
+	}
+	ring := t.Ring()
+	sc := scanPool.Get().(*trafficScan) //nolint:forcetypeassert // the pool holds only scans
+	defer sc.put()
+	var sl trafficSlab
+	resp := new(debugv1.GetAgentTurnResponse)
+	session := req.GetSession()
+	// Newest first, so a turn number that came round again gives its newest exchange: the
+	// scan stops at the request that opened it.
+	scanBack(ring, ring.Last(), sc, func(p *agenttap.Packet) bool {
+		if p.Turn != turn || string(p.Session) != session {
+			return true
+		}
+		resp.ToolSets = sc.add(p, &sl, turnMax-len(resp.Packets), &resp.Packets, resp.ToolSets)
+		return p.Kind != agenttap.KindModelRequest && len(resp.Packets) < turnMax
+	})
+	if len(resp.Packets) == 0 {
+		return nil, status.Errorf(codes.NotFound, "the agent tap keeps no turn %d of that session", turn)
+	}
+	slices.Reverse(resp.Packets)
+	resp.Span = turnSpan(resp.Packets)
+	return resp, nil
+}
+
+// turnSpan is the exchange as an OpenTelemetry GenAI client span (semantic conventions
+// for generative AI, development status): from the request leaving to the reply's last
+// byte, with an event for the first byte and for each call the reply asked for. Nil
+// until both the request and its reply are there.
+func turnSpan(pkts []*debugv1.AgentPacket) *debugv1.Span {
+	if len(pkts) < 2 || pkts[0].GetKind() != agenttap.KindModelRequest.String() || pkts[1].GetKind() != agenttap.KindModelResponse.String() {
+		return nil
+	}
+	rq, rp := pkts[0], pkts[1]
+	start := rq.GetTime().AsTime()
+	model := rp.GetModel()
+	if model == "" {
+		model = rq.GetModel()
+	}
+	sp := &debugv1.Span{
+		SpanId: spanID(rq.GetSeq()), Name: "chat " + model, Service: rq.GetAgent(), Kind: "client",
+		Start: rq.GetTime(), DurationUs: rp.GetLatencyUs(), Error: rp.GetError() != "", StatusMessage: rp.GetError(),
+	}
+	attr := func(k, v string) {
+		if v != "" {
+			sp.Attributes = append(sp.Attributes, &debugv1.Attribute{Key: k, Value: v})
+		}
+	}
+	num := func(k string, v int64) {
+		if v > 0 {
+			attr(k, strconv.FormatInt(v, 10))
+		}
+	}
+	attr("gen_ai.operation.name", "chat")
+	attr("gen_ai.request.model", rq.GetModel())
+	attr("gen_ai.response.model", rp.GetModel())
+	attr("gen_ai.conversation.id", rq.GetSession())
+	num("gen_ai.usage.input_tokens", rp.GetInputTokens())
+	num("gen_ai.usage.output_tokens", rp.GetOutputTokens())
+	num("gen_ai.usage.cache_read.input_tokens", rp.GetCacheReadTokens())
+	num("http.response.status_code", int64(rp.GetStatus()))
+	attr("ahto.tap.route", rq.GetProvider())
+	if rp.GetError() != "" {
+		attr("error.type", "_OTHER")
+	}
+	if ttft := rp.GetTtftUs(); ttft > 0 {
+		sp.Events = append(sp.Events, &debugv1.SpanEvent{Name: "first_byte", Time: timestamppb.New(start.Add(time.Duration(ttft) * time.Microsecond))})
+	}
+	for _, p := range pkts[2:] {
+		ev := &debugv1.SpanEvent{Name: p.GetKind(), Time: p.GetTime()}
+		if n := p.GetName(); n != "" {
+			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "gen_ai.tool.name", Value: n})
+		}
+		if m := p.GetMcpServer(); m != "" {
+			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "ahto.mcp.server", Value: m})
+		}
+		sp.Events = append(sp.Events, ev)
+	}
+	return sp
+}
+
+// spanID is seq as the 16 hex digits of an OTLP span id.
+func spanID(seq uint64) string {
+	const digits = "0123456789abcdef"
+	var b [16]byte
+	for i := 15; i >= 0; i-- {
+		b[i] = digits[seq&0xf]
+		seq >>= 4
+	}
+	return string(b[:])
+}

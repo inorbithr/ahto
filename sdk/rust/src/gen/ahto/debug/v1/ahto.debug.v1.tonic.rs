@@ -506,6 +506,30 @@ pub mod debug_service_client {
                 );
             self.inner.server_streaming(req, path, codec).await
         }
+        pub async fn get_agent_turn(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetAgentTurnRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentTurnResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.debug.v1.DebugService/GetAgentTurn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.debug.v1.DebugService", "GetAgentTurn"));
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -647,6 +671,13 @@ pub mod debug_service_server {
             request: tonic::Request<super::WatchAgentTrafficRequest>,
         ) -> std::result::Result<
             tonic::Response<Self::WatchAgentTrafficStream>,
+            tonic::Status,
+        >;
+        async fn get_agent_turn(
+            &self,
+            request: tonic::Request<super::GetAgentTurnRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentTurnResponse>,
             tonic::Status,
         >;
     }
@@ -1493,6 +1524,51 @@ pub mod debug_service_server {
                                 max_encoding_message_size,
                             );
                         let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.debug.v1.DebugService/GetAgentTurn" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetAgentTurnSvc<T: DebugService>(pub Arc<T>);
+                    impl<
+                        T: DebugService,
+                    > tonic::server::UnaryService<super::GetAgentTurnRequest>
+                    for GetAgentTurnSvc<T> {
+                        type Response = super::GetAgentTurnResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetAgentTurnRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as DebugService>::get_agent_turn(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetAgentTurnSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
                         Ok(res)
                     };
                     Box::pin(fut)

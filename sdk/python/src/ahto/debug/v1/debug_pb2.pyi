@@ -732,6 +732,24 @@ class ListAgentTrafficResponse(_message.Message):
     addr: str
     def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ...) -> None: ...
 
+class GetAgentTurnRequest(_message.Message):
+    __slots__ = ("session", "turn")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    TURN_FIELD_NUMBER: _ClassVar[int]
+    session: str
+    turn: int
+    def __init__(self, session: _Optional[str] = ..., turn: _Optional[int] = ...) -> None: ...
+
+class GetAgentTurnResponse(_message.Message):
+    __slots__ = ("packets", "tool_sets", "span")
+    PACKETS_FIELD_NUMBER: _ClassVar[int]
+    TOOL_SETS_FIELD_NUMBER: _ClassVar[int]
+    SPAN_FIELD_NUMBER: _ClassVar[int]
+    packets: _containers.RepeatedCompositeFieldContainer[AgentPacket]
+    tool_sets: _containers.RepeatedCompositeFieldContainer[AgentToolSet]
+    span: Span
+    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., span: _Optional[_Union[Span, _Mapping]] = ...) -> None: ...
+
 class WatchAgentTrafficRequest(_message.Message):
     __slots__ = ("filter", "from_seq")
     FILTER_FIELD_NUMBER: _ClassVar[int]

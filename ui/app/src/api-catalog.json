@@ -124,6 +124,13 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentTurn",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic/turns/{turn}",
+    "description": "One exchange of an agent's session as the tap saw it: the model request, its reply and\nthe tool, MCP and skill calls the reply asked for, oldest first, with the exchange as\none span in the OpenTelemetry GenAI conventions. When a session's turn number came\nround again, the newest exchange is the one given. NOT_FOUND when the tap keeps none\nof it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see\nthis rpc."
+  },
+  {
+    "tag": "debug",
     "name": "GetCrash",
     "method": "GET",
     "path": "/v1/debug/crashes/{id}",
