@@ -111,7 +111,7 @@ func (t *Tap) serveHook(w http.ResponseWriter, req *http.Request, path string) {
 		}
 	}
 	if event == 2 {
-		SetField(&p.Error, toolFailed)
+		SetField(&p.Error, ToolFailed)
 	}
 	p.Time, p.Kind, p.Dir = time.Now(), KindToolResult, DirOut
 	p.Turn = t.lastTurn(p.Session)

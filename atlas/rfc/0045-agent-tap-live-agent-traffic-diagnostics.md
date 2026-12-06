@@ -546,6 +546,29 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   id from the hook, and none when the hook has none), `TestGetAgentTurn` (the attribute set,
   and absent for a call with no id), `TestListAgentTrafficToolSetsAndFields`. `BenchmarkHook`
   is 452 ns on one core, 0 allocations; `BenchmarkReadRequest` 0 allocations.
+- 2026-12-06: chunk 3g: Codex tool results from its own trace export. Found (Codex source,
+  checked 2026-12-06): Codex exports OpenTelemetry traces when `otel.trace_exporter` is set,
+  with service name `codex_cli_rs`, and records each tool run as a `codex.tool_result` event
+  carrying `conversation.id`, `model`, `tool_name`, `tool_namespace`, `call_id`,
+  `duration_ms`, `success`, `output_length`, `tool_origin` and `mcp_tool`, beside the tool's
+  `arguments` and `output` and the signed-in identity. Decided: `ahto agent tap -- codex` adds
+  one `-c otel.trace_exporter` override pointing at the OTLP receiver's `/v1/traces`, unless
+  the person passed their own `otel` override or their config.toml already sets a trace
+  exporter (or cannot be read); no content option is set. On the loopback receiver, with the tap
+  on, each `codex.tool_result` event of a `codex` service becomes a `tool_result` packet
+  (provider `otlp`, agent `codex`): the tool's name (an MCP tool as `mcp__<server>__<tool>`), its
+  MCP server, `call_id`, latency, output size and failure. Only these fields are read;
+  `arguments`, `output`, `error.message` and every identity attribute are never read, and the
+  event leaves the span so the trace store does not keep it either. Remote intake and other
+  services are unchanged. Proof: `TestCodexToolResult`, `TestPushCodex` (7 cases: builtin,
+  function namespace, MCP namespace, MCP origin, failure as string and as bool, negative
+  duration; markers in content and identity reach no field), `TestCodexEventsDivert`
+  (loopback, remote, another service, tap off), `TestPushCodexZeroAlloc`, `TestCodexOTel`
+  (the override, and each case that leaves the args alone). `BenchmarkPushCodex` is about
+  105 ns on one core, 0 allocations; the profile is flat. Not yet proven: a live Codex run, and
+  how long Codex's batch span export holds a result before it arrives. Follow-up: a person who
+  points Codex's log exporter at the receiver sends records that may carry content into the
+  local log store.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

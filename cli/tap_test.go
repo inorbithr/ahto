@@ -521,3 +521,51 @@ func errString(err error) string {
 	}
 	return err.Error()
 }
+
+// TestCodexOTel: a codex run through the tap exports its traces to the tap's receiver, by a
+// -c override that sets only the trace exporter. A person's own OTel settings, on the
+// command line or in config.toml, and a config.toml ahto cannot read are left alone, and
+// no content opt-in is ever set.
+func TestCodexOTel(t *testing.T) {
+	none := func() []byte { return nil }
+	got := codexOTel("127.0.0.1:7", []string{"/usr/local/bin/codex", "exec", "hi"}, none)
+	want := []string{"/usr/local/bin/codex", "-c", `otel.trace_exporter={otlp-http={endpoint="http://127.0.0.1:7/v1/traces",protocol="binary"}}`, "exec", "hi"}
+	if !slices.Equal(got, want) {
+		t.Errorf("args %q, want %q", got, want)
+	}
+	for _, a := range got {
+		if strings.Contains(a, "log_user_prompt") || strings.Contains(a, "log_agent_responses") || strings.Contains(a, "log_guardian") {
+			t.Errorf("content opt-in %s", a)
+		}
+	}
+	cfg := func(s string) func() []byte { return func() []byte { return []byte(s) } }
+	if got := codexOTel("127.0.0.1:7", []string{"codex"}, cfg("model = \"gpt-5-codex\"\n[otel]\nenvironment = \"dev\"\n")); len(got) != 3 {
+		t.Errorf("an [otel] table without a trace exporter: %q", got)
+	}
+	for _, c := range []struct {
+		name   string
+		otlp   string
+		args   []string
+		config func() []byte
+	}{
+		{"claude", "127.0.0.1:7", []string{"claude"}, none},
+		{"receiver off", "", []string{"codex"}, none},
+		{"own -c", "127.0.0.1:7", []string{"codex", "-c", "otel.exporter=none"}, none},
+		{"own -c=", "127.0.0.1:7", []string{"codex", "-c=otel.trace_exporter=none"}, none},
+		{"own --config", "127.0.0.1:7", []string{"codex", "exec", "--config", " otel.environment=\"x\""}, none},
+		{"own --config=", "127.0.0.1:7", []string{"codex", "--config=otel.trace_exporter=none"}, none},
+		{"own trace exporter", "127.0.0.1:7", []string{"codex"}, cfg("[otel]\ntrace_exporter = \"none\"\n")},
+		{"own trace exporter table", "127.0.0.1:7", []string{"codex"}, cfg("[otel.trace_exporter.otlp-http]\nendpoint = \"x\"\n")},
+		{"config unreadable", "127.0.0.1:7", []string{"codex"}, cfg("[otel\n")},
+	} {
+		if got := codexOTel(c.otlp, c.args, c.config); !slices.Equal(got, c.args) {
+			t.Errorf("%s: args %q, want them unchanged", c.name, got)
+		}
+	}
+	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c"}, none); len(got) != 4 {
+		t.Errorf("a trailing -c: %q", got)
+	}
+	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c", "model=x"}, none); len(got) != 5 {
+		t.Errorf("another -c override: %q", got)
+	}
+}

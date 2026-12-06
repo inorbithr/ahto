@@ -55,7 +55,7 @@ func TestHook(t *testing.T) {
 		{name: "a run", body: hookBody(hookDone, "Bash", `,"tool_response":{"stdout":"`+hookMarker+`"},"duration_ms":42`),
 			pkt: true, id: "toolu_1", tool: "Bash", bytes: int64(len(`{"stdout":"` + hookMarker + `"}`)), latency: 42 * time.Millisecond},
 		{name: "a failure", body: hookBody(hookFailed, "Bash", `,"error":"`+hookMarker+`","duration_ms":7`),
-			pkt: true, id: "toolu_1", tool: "Bash", error: toolFailed, latency: 7 * time.Millisecond},
+			pkt: true, id: "toolu_1", tool: "Bash", error: ToolFailed, latency: 7 * time.Millisecond},
 		{name: "MCP server from the hook", body: hookBody(hookDone, "mcp__docs__search", `,"mcp_server":{"name":"plugin:docs","source":"plugin"},"tool_response":"ok"`),
 			pkt: true, id: "toolu_1", tool: "mcp__docs__search", server: "plugin:docs", bytes: 4},
 		{name: "MCP server from the name", body: hookBody(hookDone, "mcp__github__get_issue", `,"tool_response":[]`),
