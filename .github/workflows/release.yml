@@ -40,6 +40,10 @@ env:
   # The clean machines the Linux archive is installed and run in.
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
   DEBIAN_IMAGE: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+  # The version every build stamps (scripts/version.sh prefers it). `mise exec` writes this
+  # runner's platform into the tracked mise.lock, so `git describe --dirty` would stamp
+  # "<tag>-dirty" and the version checks fail (v0.1.9, 2026-12-06). Empty in the dry run.
+  AHTO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -117,7 +121,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_VERSION -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
               # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
               apk add --no-cache build-base git mimalloc-dev

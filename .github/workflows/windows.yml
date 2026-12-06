@@ -69,6 +69,9 @@ jobs:
       - name: build
         env:
           AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
+          # On a tag, stamp the tag itself: `mise exec` writes the tracked mise.lock, so
+          # `git describe --dirty` would add "-dirty" (see release.yml). Empty elsewhere.
+          AHTO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: |
           echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
           mise exec -- bash scripts/build.sh windows/amd64
