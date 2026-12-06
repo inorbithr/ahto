@@ -291,22 +291,47 @@ const (
 	tapSummaryWait = 1250 * time.Millisecond // for the summary after them
 )
 
-// tapCommand is args with the model calls of the agent it starts sent through the tap
-// at addr, and the environment to add. claude reads ANTHROPIC_BASE_URL. codex takes
-// openai_base_url on its command line and sends <base>/responses and <base>/models: at
-// the ChatGPT backend when it signs in with a subscription, at the API with a key. grok
-// reads GROK_XAI_API_BASE_URL, which stands for xAI's /v1: the tap's xai route ends there.
-func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
+// tapURL is the base URL the agent named sends its model calls to through the tap at
+// addr, or "" when the tap has no route for it. claude reads ANTHROPIC_BASE_URL. codex
+// takes openai_base_url and sends <base>/responses and <base>/models: at the ChatGPT
+// backend when it signs in with a subscription, at the API with a key. grok reads
+// GROK_XAI_API_BASE_URL, which stands for xAI's /v1: the tap's xai route ends there.
+func tapURL(addr, name, codexAuth string) string {
 	base := "http://" + addr + "/tap/"
-	env := []string{"ANTHROPIC_BASE_URL=" + base + "anthropic", "GROK_XAI_API_BASE_URL=" + base + "xai"}
-	if filepath.Base(args[0]) == "codex" {
-		u := base + "codex/codex"
+	switch name {
+	case "claude":
+		return base + "anthropic"
+	case "grok":
+		return base + "xai"
+	case "codex":
 		if codexAuth == agent.AuthAPIKey {
-			u = base + "openai/v1"
+			return base + "openai/v1"
 		}
-		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(u)}, args[1:]...)
+		return base + "codex/codex"
+	}
+	return ""
+}
+
+// isTapURL says whether a base URL is one the tap gives (tapURL), at any address.
+func isTapURL(v string) bool {
+	return strings.HasPrefix(v, "http://") && strings.Contains(v, "/tap/")
+}
+
+// tapCommand is args with the model calls of the agent it starts sent through the tap
+// at addr, and the environment to add: codex takes its base URL on its command line, the
+// others from the environment.
+func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
+	env := []string{"ANTHROPIC_BASE_URL=" + tapURL(addr, "claude", ""), "GROK_XAI_API_BASE_URL=" + tapURL(addr, "grok", "")}
+	if filepath.Base(args[0]) == "codex" {
+		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(tapURL(addr, "codex", codexAuth))}, args[1:]...)
 	}
 	return args, env
+}
+
+// tapListenFlag is the tap's address: where ahto serve runs it, and where ahto setup
+// points the agents.
+func tapListenFlag() *ucli.StringFlag {
+	return &ucli.StringFlag{Name: "tap-listen", Value: agenttap.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "TAP_LISTEN"), Usage: "loopback host:port of the agent tap, which passes an agent's model calls through /tap/<provider>/ (anthropic, openai, codex, xai, local/<agent>) and shows them in the debugger; \"off\" turns it off. Never in public mode or with protocol.allow_remote"}
 }
 
 // tapWatch prints the packets from seq from on until ctx ends or the stream does.
