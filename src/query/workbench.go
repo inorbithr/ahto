@@ -39,6 +39,9 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	if err != nil {
 		return Named{}, err
 	}
+	if err := r.RequirePath(ctx, commit, path); err != nil {
+		return Named{}, err
+	}
 	from, files, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
@@ -247,7 +250,11 @@ func (r *Repo) AuthorsIn(ctx context.Context, commit git.OID, path string, rg Ra
 	if _, err := r.commitTree(ctx, commit); err != nil {
 		return nil, err
 	}
-	return r.owners(ctx, commit, path, 0, rg)
+	out, err := r.owners(ctx, commit, path, 0, rg)
+	if err == nil && len(out) == 0 && path != "" {
+		err = r.requireHistory(ctx, commit, path)
+	}
+	return out, err
 }
 
 // Upkeep is whether a path is still kept up at a moment, from Authors.

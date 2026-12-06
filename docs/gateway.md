@@ -468,6 +468,31 @@ curl '127.0.0.1:8080/v1/source/resolve?repo=github.com/golang/example&rev=master
 curl '127.0.0.1:8080/v1/source/tree?repo=github.com/golang/example&commit=<id>&path=hello'
 ```
 
+#### A repository or a path that is not there
+
+Both answer `404` `not_found`, and the error body says which one failed in `details[0]`, an
+`ErrorInfo` whose `reason` is a value a program can test:
+
+```json
+{"code":"not_found","message":"path \"nope/x\" is not in the tree of <commit>",
+ "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"path_not_found",
+             "domain":"ahto","metadata":{"path":"nope/x","commit":"<commit>"}}]}
+```
+
+- `repository_not_found`: no repository, or none with a snapshot, has the `repo` asked for
+  (`metadata.repo`). The message starts with `repository` or says `no repository`.
+- `path_not_found`: the repository is there, the path is not. The message names the whole
+  path asked for, not its first missing segment.
+
+A call over one snapshot refuses a path that is not in that snapshot, the same way on every
+route: `GetTree`, `GetFile`, `ListFileStats` (and its stream and Arrow `stats`), and the MCP
+tools that read file stats (`hot_files`, `stale_files`, `largest_files` and the others over
+the same query). A call over history keeps answering for a path that was deleted, because it has history:
+`ListHistory` and `GetActivity` (and the Arrow `activity` route and MCP `activity` tool) answer
+empty rows for a path that never existed, and never refuse. `ListAuthors` and `GetUpkeep`
+answer `path_not_found` only when the path is not in the snapshot and no commit reachable from
+it ever changed it, a typo; a deleted path still answers.
+
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
 It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),

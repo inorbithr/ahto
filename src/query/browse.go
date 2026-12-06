@@ -43,6 +43,26 @@ func notFound(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrNotInLake}
 }
 
+// PathError is the error of a path that is not in a snapshot: it names the whole path
+// asked for, not its first missing segment. It is one of ErrNotInLake; the gateway
+// answers it with the reason PathNotFound.
+type PathError struct {
+	Path   string
+	Commit git.OID
+}
+
+func (e PathError) Error() string {
+	return fmt.Sprintf("path %q is not in the tree of %s", e.Path, e.Commit)
+}
+func (e PathError) Unwrap() error { return ErrNotInLake }
+
+// PathNotFound is the reason the gateway gives a PathError (an ErrorInfo of the error's
+// details); RepositoryNotFound is the reason of a repository that is not in the lake.
+const (
+	PathNotFound       = "path_not_found"
+	RepositoryNotFound = "repository_not_found"
+)
+
 func invalid(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrInvalid}
 }
@@ -1181,20 +1201,47 @@ func (r *Repo) Lookup(ctx context.Context, commit git.OID, path string) (Object,
 		return o, nil
 	}
 	parts := strings.Split(path, "/")
-	for i, name := range parts {
+	for _, name := range parts {
 		if o.Kind != "tree" {
-			return Object{}, notFound("%s at %s is a %s, not a directory", strings.Join(parts[:i], "/"), commit, o.Kind)
+			return Object{}, PathError{Path: path, Commit: commit}
 		}
 		res, err := r.e.SQL(ctx, "SELECT kind, target_oid, mode FROM tree_entries WHERE tree_oid = ? AND name = ? LIMIT 1", o.OID, name)
 		if err != nil {
 			return Object{}, err
 		}
 		if len(res.Rows) == 0 {
-			return Object{}, notFound("%s is not in the tree of %s", strings.Join(parts[:i+1], "/"), commit)
+			return Object{}, PathError{Path: path, Commit: commit}
 		}
 		o.Kind, o.OID, o.Mode = res.Rows[0][0].(string), res.Rows[0][1].(string), res.Rows[0][2].(string)
 	}
 	return o, nil
+}
+
+// RequirePath is nil when path (the root when empty) is in the snapshot of commit, else
+// the PathError Lookup answers. Every query of one snapshot (StatsQuery, Tree, File) refuses
+// a path through it.
+func (r *Repo) RequirePath(ctx context.Context, commit git.OID, path string) error {
+	_, err := r.Lookup(ctx, commit, path)
+	return err
+}
+
+// requireHistory is the PathError for path when an empty answer of the authors query
+// has no history to show for it: path is not in the snapshot of commit and no commit
+// reachable from it ever changed it. A deleted path has history, so it is not refused.
+func (r *Repo) requireHistory(ctx context.Context, commit git.OID, path string) error {
+	err := r.RequirePath(ctx, commit, path)
+	var pe PathError
+	if !errors.As(err, &pe) {
+		return err
+	}
+	cp, cerr := cleanPath(path)
+	if cerr != nil {
+		return nil // History reads "." as the root; that is not a missing path
+	}
+	if o, err := r.owners(ctx, commit, cp, 1, Range{}); err != nil || len(o) > 0 {
+		return err
+	}
+	return pe
 }
 
 // Resolve is rev (a ref of the last snapshot, HEAD or a full object id) peeled to a
@@ -1342,11 +1389,15 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		o, err := r.Lookup(ctx, commit, dir)
 		endLookup()
 		ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
+		var pe PathError
+		if errors.As(err, &pe) {
+			return FileInfo{}, PathError{Path: path, Commit: commit} // the whole path, not its directory
+		}
 		if err != nil {
 			return FileInfo{}, err
 		}
 		if o.Kind != "tree" {
-			return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
+			return FileInfo{}, PathError{Path: path, Commit: commit}
 		}
 		if es, err = r.entries(ctx, commit, o, name); err != nil {
 			return FileInfo{}, err
@@ -1354,7 +1405,7 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 	}
 	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Entries })
 	if len(es) == 0 {
-		return FileInfo{}, notFound("%s is not in the tree of %s", path, commit)
+		return FileInfo{}, PathError{Path: path, Commit: commit}
 	}
 	if es[0].Kind == "tree" {
 		return FileInfo{}, invalid("%s at %s is a directory; GetTree lists it", path, commit)

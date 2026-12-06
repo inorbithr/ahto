@@ -2376,3 +2376,45 @@ Arrow answers behind the code city get fast too.
   golang/go has about a twentieth of linux's commits, so the cold authors gain is small
   here. The walk that no longer runs per request is what cost 3.2 s on linux. The linux
   numbers after the deploy are added below once it runs.
+
+## Fixed: a missing path answered 404 on some routes and empty rows on others (2026-12-06, issue 993)
+
+### Asked
+Tree and file refused a path that is not in the snapshot; stats, authors, activity and
+upkeep answered 200 with empty rows, so a typo looked like "no data". An unknown repository
+and a missing path were both `not_found` with nothing a program could test, and the path
+message named the first missing segment, not the path asked for.
+
+### Found (read 2026-12-06, main at `40dfbd0`)
+- `Repo.Lookup` (src/query/browse.go) was the only check, and `FileTimed` had two copies of
+  its text ("is not in the tree of", "is a ..., not a directory") that named the path
+  differently from Lookup.
+- `StatsQuery`, `AuthorsIn`, `Activity` and `History` never checked the path. `Upkeep` goes
+  through `AuthorsIn`. The MCP tools over `StatsQuery` (`hot_files` and the others in
+  src/source/builtins.go) inherit what it does.
+- The gateway error body (`protocol.Problem`) already carries `details`, each a protobuf
+  message as JSON, but no backend filled it for a not found.
+
+### Decided
+- One check: `Repo.RequirePath` (Lookup) for snapshot queries, called first in `StatsQuery`.
+  No second checker.
+- One error type: `query.PathError{Path, Commit}`, one of `ErrNotInLake`, replacing the three
+  `notFound` calls; it names the whole path. `source.StatusOf` maps it to `NotFound` with a
+  `google.rpc.ErrorInfo` detail, reason `path_not_found`, metadata `path` and `commit`.
+  `source.state.repo` answers the repository case with the same builder and reason
+  `repository_not_found`, metadata `repo`. `ErrorInfo` is the standard detail, so the
+  gateway's `details` array needed no new field.
+- `History` and `Activity` keep answering empty for a path that never existed. A first try
+  refused them too (`requireHistory` on an empty answer); the existing match-git tests showed
+  it is wrong: they ask for paths the `owners` read does not see (vendored files) and for
+  paths older than the commit asked, and expect empty rows. So only `AuthorsIn` (and
+  `Upkeep` through it) uses `requireHistory`: refused when the path is not in the snapshot
+  and no commit reachable from it changed it. A deleted path still answers.
+- Not changed: `ActivityQuery` and the Arrow routes return SQL that runs later.
+
+### Built
+`PathError`, `RequirePath`, `requireHistory` (src/query), `notFoundStatus` and the two
+reasons (src/source/source.go), the test `TestMissingPath` (src/source/missingpath_test.go),
+and the rule in docs/gateway.md ("A repository or a path that is not there"). The authors
+test no longer reads a path that never existed as an empty answer. This touches query and
+serve paths, so it needs a bench against main before it merges.

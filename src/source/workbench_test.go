@@ -142,7 +142,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
 			later := 0 // upkeep checks whose as_of falls before some of the changes
 			for _, c := range commits {
-				for _, dir := range []string{"", "src", "docs/guide.md", "nothing"} {
+				for _, dir := range []string{"", "src", "docs/guide.md"} {
 					var want []string
 					tree := gittest.Git(t, w, "-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(path)|%(objectmode)|%(objectsize)", c)
 					for _, l := range strings.Split(tree, "\n") {
@@ -159,6 +159,9 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						}
 						last := strings.Split(log[0], "|")
 						want = append(want, fmt.Sprintf("%s|%s|%s|1|%d|%d|%s|%s", p, kind, size, len(log), len(emails), last[0], last[1]))
+					}
+					if dir != "" && len(want) == 0 {
+						continue // not in this snapshot: refused, see TestMissingPath
 					}
 					q := url.Values{"commit": {c}, "path": {dir}}
 					var got sourcev1.ListFileStatsResponse
@@ -238,8 +241,11 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						t.Errorf("GetFileSummary %s %q languages %q, want %q", c[:7], dir, gotLangs, langs)
 					}
 				}
-				for _, p := range []string{"", "src", "src/main.go", "README.md", "nothing"} {
+				for _, p := range []string{"", "src", "src/main.go", "README.md"} {
 					want := gitAuthors(t, w, c, p)
+					if p != "" && len(want) == 0 {
+						continue // never touched at this commit: refused, see TestMissingPath
+					}
 					var got sourcev1.ListAuthorsResponse
 					resp := f.rest(t, "/v1/source/authors", url.Values{"commit": {c}, "path": {p}}, &got)
 					var rows, wantRows []string

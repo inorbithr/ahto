@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -673,16 +675,17 @@ func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 
 // repo is the repository a request names, or the only one when name is empty.
 func (st *state) repo(name string) (*query.Repo, error) {
+	md := map[string]string{"repo": name}
 	row, err := st.catalog.Select(name, "repo")
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, notFoundStatus(query.RepositoryNotFound, err.Error(), md)
 	}
 	r, ok := st.repos[row.RepoID]
 	if !ok {
 		if row.RemovedRun != nil {
-			return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+			return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s was removed from the lake", row.DisplayName), md)
 		}
-		return nil, status.Errorf(codes.NotFound, "%s has no snapshot yet; crawl it first", row.DisplayName)
+		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), md)
 	}
 	return r, nil
 }
@@ -788,7 +791,10 @@ func StatusOf(err error) error {
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
+	var pe query.PathError
 	switch {
+	case errors.As(err, &pe):
+		return notFoundStatus(query.PathNotFound, err.Error(), map[string]string{"path": pe.Path, "commit": string(pe.Commit)})
 	case errors.Is(err, query.ErrNotInLake):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, query.ErrInvalid):
@@ -811,6 +817,18 @@ func StatusOf(err error) error {
 		return status.FromContextError(err).Err()
 	}
 	return status.Error(codes.Internal, err.Error())
+}
+
+// notFoundStatus is a NotFound status that says which part was not found: its details hold
+// an ErrorInfo whose reason is query.PathNotFound or query.RepositoryNotFound and whose
+// metadata names the path or repository asked for. The gateway sends it as details[0] of the
+// error body, so a program tests the reason, not the message.
+func notFoundStatus(reason, msg string, md map[string]string) error {
+	st := status.New(codes.NotFound, msg)
+	if d, err := st.WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: "ahto", Metadata: md}); err == nil {
+		st = d
+	}
+	return st.Err()
 }
 
 // commitArg is the commit an rpc names, as Resolve takes a rev (query.Repo.At): a full
