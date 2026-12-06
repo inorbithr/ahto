@@ -1841,7 +1841,10 @@ func TestProbeOnce(t *testing.T) {
 }
 
 func TestSitesGatedByLanguage(t *testing.T) {
-	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+	for name, site := range map[string]func(langs, string) string{
+		"calls": func(l langs, n string) string { return callSitesSQL(l, n, headBlobs{}) },
+		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
+	} {
 		q := func(l langs) string { return site(l, "") }
 		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
 			t.Errorf("%s: the name filters %d of the 3 branches", name, n)

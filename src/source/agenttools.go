@@ -576,7 +576,7 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only. A name
 // (nameIs) is the one name every row of d has, written into the query as a constant.
-func callSitesSQL(l langs, name string) string {
+func callSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
@@ -590,7 +590,7 @@ func callSitesSQL(l langs, name string) string {
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field'` + nameIs("c.callee", name) + ` AND ` + where
+WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
 	}
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -629,12 +629,12 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in; name
 // as in callSitesSQL.
-func refSitesSQL(l langs, name string) string {
+func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + ` AND ` + where
+WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
 	return sel(base) + langBranches(sel, "x", "rf.path", base, l)
@@ -652,11 +652,48 @@ func nameIs(col, name string) string {
 	return " AND " + col + " = " + duckdb.QuoteText(name)
 }
 
+// headBlobs is the head files that call (or refer to) one name, from the head uses index
+// (query.Repo.HeadUses), or ok false when the index cannot answer and the site query scans
+// calls or symbol_refs whole. The site queries join their rows to f, the files of the tree
+// at the commit, so at the head commit the list is the same files the join keeps: the
+// filter changes no row, only how many rows the scan reads.
+type headBlobs struct {
+	oids []string
+	ok   bool
+}
+
+// in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
+// index cannot answer.
+func (h headBlobs) in(col string) string {
+	if !h.ok {
+		return ""
+	}
+	if len(h.oids) == 0 {
+		return " AND false"
+	}
+	q := make([]string, len(h.oids))
+	for i, o := range h.oids {
+		q[i] = duckdb.QuoteText(o)
+	}
+	return " AND " + col + " IN (" + strings.Join(q, ", ") + ")"
+}
+
+// headUses is the head files that call (refs false) or refer to (refs true) name at c; the
+// zero value when there is no name or the index cannot answer.
+func headUses(r *query.Repo, c git.OID, refs bool, name string) headBlobs {
+	if name == "" {
+		return headBlobs{}
+	}
+	oids, ok := r.HeadUses(c, refs, name)
+	return headBlobs{oids, ok}
+}
+
 // addUses adds callers and refs, the calls of and references to the definitions d, each
 // only when asked, and, for a tree with Rust, rx, the Rust modules that name them. name is
 // the one name of every row of d (the name param of explain_symbol), or "" when d holds
-// several (the symbols a diff changes).
-func addUses(p *parts, l langs, callers, refs bool, name string) {
+// several (the symbols a diff changes). r and c find the head files that use name
+// (headUses), so a read of the head scans only those.
+func addUses(p *parts, r *query.Repo, c git.OID, l langs, callers, refs bool, name string) {
 	if !callers && !refs {
 		return
 	}
@@ -668,11 +705,11 @@ func addUses(p *parts, l langs, callers, refs bool, name string) {
 	}
 	var files []string
 	if callers {
-		p.sql("cc", callSitesSQL(l, name))
+		p.sql("cc", callSitesSQL(l, name, headUses(r, c, false, name)))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
 	if refs {
-		p.sql("rc", refSitesSQL(l, name))
+		p.sql("rc", refSitesSQL(l, name, headUses(r, c, true, name)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
 	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
@@ -835,7 +872,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	name, _, _, _ := symbolName(call)
-	addUses(p, l, want("caller", "test"), want("reference", "test"), name)
+	addUses(p, r, c, l, want("caller", "test"), want("reference", "test"), name)
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	branches := map[string]string{
 		"definition": `
@@ -1168,7 +1205,7 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	if target == targetSymbol {
 		name, _, _, _ = symbolName(call)
 	}
-	addUses(p, l, true, true, name)
+	addUses(p, r, c, l, true, true, name)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }

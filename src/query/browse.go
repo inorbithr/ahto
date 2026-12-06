@@ -105,6 +105,9 @@ type Repo struct {
 
 	// hf is the files of the default branch head's root tree, once IndexHeads read them.
 	hf atomic.Pointer[headFiles]
+	// hu is the files of the default branch head that call or name each symbol, once
+	// IndexHeadUses read them.
+	hu atomic.Pointer[headUses]
 }
 
 // headFiles is every path under one root tree that is not a tree, from tree_files, and
@@ -495,6 +498,124 @@ func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
 	return e, ok
 }
 
+// headUses is, for one root tree, the files that call each name (calls.callee) and the
+// files that name it (symbol_refs.name), as indexes into blobs. It never changes once built.
+type headUses struct {
+	tree        string
+	blobs       []string
+	calls, refs map[string][]int32
+}
+
+// HeadUsesCap is the most files HeadUses gives for one name. A name used in more files
+// reads the calls or refs whole, as before the index: a longer list costs DuckDB more to
+// match than the scan it saves.
+const HeadUsesCap = 2048
+
+// IndexHeadUses reads, for the head tree of each of repos that IndexHeads indexed, which
+// of its files call each name and which name it, so an answer about one symbol at the head
+// reads the calls and symbol_refs of those files only. A full scan of calls for one name in
+// golang/go took 338 to 375 ms and of symbol_refs 252 to 310 ms; the same scans limited to
+// the head's files that use the name took 65 to 80 ms (2026-12-06). Building it for
+// golang/go and tokio read 175,582 call pairs and 154,287 ref pairs in about 4.5 s.
+func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "heads.uses")()
+	byTree := map[string][]*Repo{}
+	var trees []string
+	for _, r := range repos {
+		hf := r.hf.Load()
+		if hf == nil || r.hu.Load() != nil {
+			continue
+		}
+		if _, ok := byTree[hf.tree]; !ok {
+			trees = append(trees, hf.tree)
+		}
+		byTree[hf.tree] = append(byTree[hf.tree], r)
+	}
+	if len(trees) == 0 {
+		return nil
+	}
+	idx := map[string]*headUses{}
+	oids := map[string]int32{}
+	var blobs []string
+	of := func(t string) *headUses {
+		h := idx[t]
+		if h == nil {
+			h = &headUses{tree: t, calls: map[string][]int32{}, refs: map[string][]int32{}}
+			idx[t] = h
+		}
+		return h
+	}
+	for _, q := range []struct {
+		col, table string
+		into       func(*headUses) map[string][]int32
+	}{
+		{"callee", "calls", func(h *headUses) map[string][]int32 { return h.calls }},
+		{"name", "symbol_refs", func(h *headUses) map[string][]int32 { return h.refs }},
+	} {
+		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.`+q.col+`, x.blob_oid
+FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
+JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{trees}, func(row []any) error {
+			t, name, oid := row[0].(string), row[1].(string), row[2].(string)
+			i, ok := oids[oid]
+			if !ok {
+				i = int32(len(blobs))
+				oids[oid] = i
+				blobs = append(blobs, oid)
+			}
+			m := q.into(of(t))
+			m[name] = append(m[name], i)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for t, h := range idx {
+		h.blobs = blobs
+		for _, r := range byTree[t] {
+			r.hu.Store(h)
+		}
+	}
+	// A head tree with no calls and no refs still has an index: every name has no uses.
+	for t, rs := range byTree {
+		if _, ok := idx[t]; ok {
+			continue
+		}
+		h := &headUses{tree: t, calls: map[string][]int32{}, refs: map[string][]int32{}}
+		for _, r := range rs {
+			r.hu.Store(h)
+		}
+	}
+	return ctx.Err()
+}
+
+// HeadUses is the files of the tree at commit that call name (refs false) or name it (refs
+// true), when commit is the default branch head and IndexHeadUses has its tree. An empty
+// list means no file of the tree uses the name. ok is false when the index cannot say, or
+// the name is used in more than HeadUsesCap files.
+func (r *Repo) HeadUses(commit git.OID, refs bool, name string) (oids []string, ok bool) {
+	hu, hf := r.hu.Load(), r.hf.Load()
+	if hu == nil || hf == nil || hu.tree != hf.tree {
+		return nil, false
+	}
+	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+		return nil, false
+	}
+	m := hu.calls
+	if refs {
+		m = hu.refs
+	}
+	is := m[name]
+	if len(is) > HeadUsesCap {
+		return nil, false
+	}
+	oids = make([]string, len(is))
+	for k, i := range is {
+		oids[k] = hu.blobs[i]
+	}
+	return oids, true
+}
+
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
 // old is the same repository at the same snapshot, as on a new manifest of a sync that
 // found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs
@@ -506,6 +627,7 @@ func (r *Repo) KeepFrom(old *Repo) {
 	}
 	r.heads, r.trees = old.heads, old.trees
 	r.hf.Store(old.hf.Load())
+	r.hu.Store(old.hu.Load())
 	r.rustTree, r.rustFull, r.rustMu = old.rustTree, old.rustFull, old.rustMu // fixed by the tree, kept only when ready
 	old.mmMu.Lock()
 	mm, mmRead, ak, akRead := old.mm, old.mmRead, old.ak, old.akRead
