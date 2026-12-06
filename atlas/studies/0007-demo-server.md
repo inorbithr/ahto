@@ -1840,10 +1840,12 @@ of one per unit (the advisories and speed services had the same gap).
   200. The served version is `v0.2.0-7-g82cbca66`.
 - **Public safety.** Clean over the demo and ahto.dev: only loopback, documentation and
   this-network addresses, masked emails and placeholder paths, all dismissed.
-- **The early 502, explained.** `scripts/deploy.sh` restarts ahto and checks only
-  `systemctl is-active`; the 502 came from the operator's live check right after it, before
-  the gateway listened. That check now waits up to 60 s for `/api/readyz` first, so the
-  follow-up of the section above is closed without a change to the repository.
+- **The early 502, explained.** `scripts/deploy.sh` restarts ahto, waits one second and
+  checks only `systemctl is-active` and `ahto --version`, with no HTTP probe; the 502 came
+  from the operator's live check right after it, before the gateway listened. The
+  operator's check now waits up to 60 s for `/api/readyz` first. `scripts/deploy.sh` has no
+  such wait yet, so anyone probing right after it still sees the 502: the follow-up of the
+  section above stays open for the script.
 
 ## Not done
 
