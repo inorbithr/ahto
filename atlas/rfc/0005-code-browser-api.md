@@ -2480,7 +2480,7 @@ Tests (2026-12-06, Mac, `-race`): src/query, src/crawl, src/protocol pass; src/s
 with `TestStreamTimeLapse` adapted in one place: it asked `StreamActivity` for the path
 `nothing` and expected an empty answer; it now expects the stream to end with an error after
 the paths before it, as `GetActivity` answers 404 (1007 is the decision). The match-git tests
-are unchanged and green.
+are unchanged and green, except the CLI one (`TestFilesHistoryMatchGit`, found by CI): it compared `ahto history nope` with `git log -- nope`; the never-changed path is now asserted as an error outside the loop.
 Bench on the build host (`BenchmarkStatsQuery`, `-count=10` interleaved, `taskset` on 4 cores,
 load 3 at start, 22 at the end), main against the branch: `hot_files` on a directory
 20.4 ms to 19.7 ms (~, p=0.11), `ListFileStats` first 20.4 ms to 20.9 ms (~), cached
