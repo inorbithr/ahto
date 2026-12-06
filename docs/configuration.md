@@ -140,7 +140,7 @@ tasks:
 ## Self-review
 
 `ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the
-owner turns it on, after the spot check of the top five agrees ([design](../atlas/rfc/0040-the-self-review-suite-senses-ranks-and-files-ahto-s-own-back.md)). Then it files the top
+someone turns it on, after the spot check of the top five agrees ([design](../atlas/rfc/0040-the-self-review-suite-senses-ranks-and-files-ahto-s-own-back.md)). Then it files the top
 tasks like `--write-tasks`.
 
 ```yaml

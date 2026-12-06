@@ -10,8 +10,8 @@ summary: "The Docs pages on the demo had two start guides (Getting started and Q
 
 ## What was asked
 
-Go through the Docs on the demo (`/docs`) after the many changes of the last weeks. The
-owner found the guides confusing (Getting started and Quick start), could not find a page
+Review the Docs on the demo (`/docs`) after the many changes of the last weeks.
+Readers found the guides confusing (Getting started and Quick start), could not find a page
 on how the MCP server works, and could not find what the core features are and what each
 does.
 
