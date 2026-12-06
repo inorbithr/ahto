@@ -5,7 +5,7 @@ import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { AgentPacketSchema, SpanSchema, GetAgentTurnResponseSchema, ListAgentTrafficResponseSchema, WatchAgentTrafficResponseSchema } from "../src/gen/ahto/debug/v1/debug_pb.ts";
 import type { AgentPacket } from "../src/gen/ahto/debug/v1/debug_pb.ts";
-import { agentCounts, foldTraffic, latencyRows, quantiles, sessionRows, splitTurn, turnId, turnSpans } from "../src/agent-tap.ts";
+import { agentCounts, foldTraffic, latencyRows, quantiles, sessionRows, splitTurn, toolLabel, turnId, turnSpans } from "../src/agent-tap.ts";
 
 let seq = 0n;
 const pkt = (o: Partial<AgentPacket>): AgentPacket => create(AgentPacketSchema, { seq: ++seq, agent: "claude", session: "s1", turn: 1n, time: timestampFromMs(1_700_000_000_000 + Number(seq) * 1000), ...o } as never);
@@ -69,4 +69,10 @@ test("turnSpans: the model span first, the tool calls as its children", () => {
   assert.equal(out.length, 2);
   assert.equal(out[1].parent_span_id, "0000000000000001");
   assert.match(out[1].name, /Read/);
+});
+
+test("toolLabel strips the mcp__server__ prefix only when the server is known", () => {
+  assert.equal(toolLabel("ahto", "mcp__ahto__source_search"), "ahto · source_search");
+  assert.equal(toolLabel("", "Bash"), "Bash");
+  assert.equal(toolLabel("ahto", "Read"), "ahto · Read");
 });

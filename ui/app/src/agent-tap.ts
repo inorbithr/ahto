@@ -320,3 +320,9 @@ const spanIdOf = (seq: bigint) => seq.toString(16).padStart(16, "0");
 
 /** The error text a read failed with, and whether the gateway refused the tap rather than failing to answer it. */
 export const tapError = (e: string | null) => (e && /permission|not allowed|denied|public/i.test(e) ? { refused: true, text: serverText(e) } : e ? { refused: false, text: serverText(e) } : null);
+
+/** "server · tool": the tool name without its mcp__<server>__ prefix when the server is known. */
+export const toolLabel = (server: string, name: string) => {
+  const pre = server ? `mcp__${server}__` : "";
+  return [server, pre && name.startsWith(pre) ? name.slice(pre.length) : name].filter(Boolean).join(" · ");
+};

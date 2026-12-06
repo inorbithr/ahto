@@ -13,7 +13,7 @@ import { useWatch } from "../watch.ts";
 import type { AgentPacket } from "../gen/ahto/debug/v1/debug_pb.ts";
 import {
   agentCounts, connectTraffic, foldTraffic, getEfficiency, getTurn, headerRows, isError, isModel, kindMatch, kindText, latencyRows, loadTraffic, offeredTools, packetStats, quantiles,
-  sessionRows, splitTurn, tapError, timeOf, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
+  sessionRows, splitTurn, tapError, timeOf, toolLabel, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
 } from "../agent-tap.ts";
 import { Back, HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
 import { CARD } from "./lake.tsx";
@@ -36,10 +36,10 @@ const trio = (q: Quantiles) => (q ? [us(q.p50), us(q.p95), us(q.p99)] : ["-", "-
 const clock = (p: AgentPacket) => (Number.isNaN(timeOf(p)) ? "-" : new Date(timeOf(p)).toISOString().slice(11, 23));
 const statusOf = (p: AgentPacket) => (p.error ? "error" : p.status ? String(p.status) : "ok");
 const PHONE = "max-md:hidden";
-/** Columns that go when the card is narrower than 56rem (the inspector takes a third of the page), the agent below 48rem and the direction below 42rem. */
+/** Columns that go as the card narrows: Dir, Provider and Bytes below 64rem, Session and the token counts below 56rem, the agent below 48rem; the table fits its card at 1280 and 1440. */
 const MID = "@max-4xl:hidden";
 const MID2 = "@max-3xl:hidden";
-const MID3 = "@max-2xl:hidden";
+const WIDE = "@max-5xl:hidden";
 
 /** Headers as name and value. `stack` puts the name above the value (the narrow inspector); otherwise a 14rem name column (the Raw view). A comma list (anthropic-beta) takes one item per line; a value breaks only at spaces and hyphens, and anywhere only when one word is wider than the column. */
 function Headers({ rows, empty, stack }: { rows: readonly { name: string; value: string }[] | undefined; empty: string; stack?: boolean }) {
@@ -187,14 +187,14 @@ function Packets({ params, set, tap }: Q & { tap: TapState }) {
               <th className={cn(TH, PHONE)}>Time</th>
               <th className={cn(TH, PHONE, MID2)}>Agent</th>
               <th className={cn(TH, PHONE, MID)}>Session</th>
-              <th className={cn(TH, PHONE, MID3)}>Dir</th>
+              <th className={cn(TH, PHONE, WIDE)}>Dir</th>
               <th className={TH}>Kind</th>
-              <th className={cn(TH, PHONE, MID)}>Provider</th>
+              <th className={cn(TH, PHONE, WIDE)}>Provider</th>
               <th className={cn(TH, PHONE)}>Model</th>
               <th className={cn(TH, PHONE, MID, "text-right")}>In</th>
               <th className={cn(TH, PHONE, MID, "text-right")}>Out</th>
               <th className={cn(TH, "text-right")}>Latency</th>
-              <th className={cn(TH, PHONE, MID, "text-right")}>Bytes</th>
+              <th className={cn(TH, PHONE, WIDE, "text-right")}>Bytes</th>
               <th className={TH}>Status</th>
             </tr>
           </thead>
@@ -206,20 +206,20 @@ function Packets({ params, set, tap }: Q & { tap: TapState }) {
                   <td className={cn(PHONE, "text-muted-foreground font-mono whitespace-nowrap")}>{clock(p)}</td>
                   <td className={cn(PHONE, MID2, "whitespace-nowrap")}>{p.agent}</td>
                   <td className={cn(PHONE, MID, "max-w-[9rem] truncate font-mono whitespace-nowrap")} title={p.session}>{p.session || "-"}</td>
-                  <td className={cn(PHONE, MID3, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
+                  <td className={cn(PHONE, WIDE, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
                   <td className="max-md:max-w-[150px] md:min-w-[120px]">
                     <div className="whitespace-nowrap">{kindText(p.kind)}</div>
                     <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[130px] @3xl:max-w-[140px]">
                       <span className="@3xl:hidden">{p.agent} · </span>
-                      {[p.mcpServer, p.name].filter(Boolean).join(" · ") || p.error || "-"}
+                      {toolLabel(p.mcpServer, p.name) || p.error || "-"}
                     </div>
                   </td>
-                  <td className={cn(PHONE, MID, "text-muted-foreground font-mono whitespace-nowrap")}>{p.provider || "-"}</td>
+                  <td className={cn(PHONE, WIDE, "text-muted-foreground font-mono whitespace-nowrap")}>{p.provider || "-"}</td>
                   <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.model || "-"}</td>
                   <td className={cn(PHONE, MID, NUM)}>{dash(p.inputTokens)}</td>
                   <td className={cn(PHONE, MID, NUM)}>{dash(p.outputTokens)}</td>
                   <td className={NUM}>{us(Number(p.latencyUs))}</td>
-                  <td className={cn(PHONE, MID, NUM)}>{p.bytes ? bytesText(p.bytes) : "-"}</td>
+                  <td className={cn(PHONE, WIDE, NUM)}>{p.bytes ? bytesText(p.bytes) : "-"}</td>
                   <td>
                     <Pill square tone={isError(p) ? "bad" : "live"} title={p.error || undefined}>
                       {statusOf(p)}
@@ -558,7 +558,7 @@ function Efficiency({ tap, agent }: { tap: TapState; agent: string }) {
               {rows.map((t) => (
                 <tr key={`${t.kind}\n${t.mcpServer}\n${t.name}`} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
                   <td>
-                    <span className="font-mono">{[t.mcpServer, t.name].filter(Boolean).join(" · ") || "-"}</span> {t.kind === "skill_load" ? <Pill square>Skill</Pill> : t.kind === "mcp_call" ? <Pill square>MCP</Pill> : null}
+                    <span className="font-mono">{toolLabel(t.mcpServer, t.name) || "-"}</span> {t.kind === "skill_load" ? <Pill square>Skill</Pill> : t.kind === "mcp_call" ? <Pill square>MCP</Pill> : null}
                     {t.name ? null : <div className="text-muted-foreground text-[11px]">the whole server, connected by the provider</div>}
                   </td>
                   <td className={NUM}>
