@@ -1656,6 +1656,95 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
   this-network addresses and placeholder paths, all dismissed.
 
+## Demo 7bb12d0c (2026-12-06)
+
+- **Demo.** main 7bb12d0c (`v0.1.8-150-g7bb12d0c`) deployed once main CI on it was green;
+  the deploy started at 09:06:29 UTC and finished at 09:07:22 UTC, with the UI built from a
+  clean export of that commit. Since e45b643c it carries #969 (explain_symbol reads a
+  symbol's history from its definitions' own files) and a docs record (#973).
+- **CI.** The first main run on 7bb12d0c failed in `TestAgentTools` (explain_symbol answered
+  without its co-change, security and history parts). A rerun of the failed job passed. The
+  cause is the process-wide probe caches in `src/source/agenttools.go`, whose key does not
+  name the lake, so temp lakes built from the same fixture can share an entry depending on
+  test order. The fix (the lake position in every key) is follow-up work on #971 and #974.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.23 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses and a placeholder path, all dismissed.
+
+## Demo 8eb9ca5e (2026-12-06)
+
+- **Demo.** main 8eb9ca5e (`v0.1.8-153-g8eb9ca5e`) deployed once main CI on it was green;
+  the deploy started at 09:50:38 UTC and finished at 09:51:33 UTC. Since 7bb12d0c it carries
+  #977 (the agent session log's list and get reads are admin only, the same rule as agent
+  traffic), a test-only change (#976) and a docs record (#975).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
+## Demo a82e3ec1 (2026-12-06)
+
+- **Demo.** main a82e3ec1 (`v0.1.8-156-ga82e3ec1`) deployed once main CI on it was green;
+  the deploy started at 11:09:05 UTC and finished at 11:09:58 UTC. Since 8eb9ca5e it carries
+  #979 (`GetAgentTurn`: one agent exchange with its OpenTelemetry span) and #981
+  (`GetAgentEfficiency` and `ahto agent tap --efficiency`), both admin-only debug reads, and
+  a docs record (#980). One deploy covers both, since #981 merged shortly after #979.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+- **CI note.** #981's pull request check failed twice in `TestAgentTools` before a third run
+  passed: the order-dependent probe-cache failure recorded under "Demo 7bb12d0c", not #981's
+  code. The cache-key fix is on #971.
+
+## Demo ad4c00d3 (2026-12-06)
+
+- **Demo.** main ad4c00d3 (`v0.1.8-158-gad4c00d3`) deployed once main CI on it was green;
+  the deploy started at 11:38:52 UTC and finished at 11:39:44 UTC. Since a82e3ec1 it carries
+  #982 (`ahto setup --tap` for Claude Code and Codex user config, and Grok in
+  `ahto agent tap` wrap mode) and a docs record (#983). #982 changes the CLI only; the
+  deploy keeps the demo on main.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
+## Demo 5047b618 (2026-12-06)
+
+- **Demo.** main 5047b618 (`v0.1.8-160-g5047b618`) deployed once main CI on it was green;
+  the deploy started at 11:55:47 UTC and finished at 11:56:37 UTC. Since ad4c00d3 it carries
+  #985 (`ahto agent tap` keeps tool results and skill loads from the wire: size and error
+  flag only, never the content; `GetAgentTurn` shows them as span events) and a docs
+  record (#984).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
+## Demo 2fed8ea1 (2026-12-06)
+
+- **Demo.** main 2fed8ea1 (`v0.1.8-162-g2fed8ea1`) deployed once main CI on it was green;
+  the deploy started at 12:17:15 UTC and finished at 12:18:06 UTC. Since 5047b618 it carries
+  #987 (`ahto agent tap` keeps a skill name only when it is 1 to 128 bytes of
+  `[A-Za-z0-9-_.:]`, clears the skill input buffer once the name is found, and
+  `GetAgentTurn` sorts span events stably by time) and a docs record (#986).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo (page, bundles, chunks, OpenAPI and llms.txt) and
+  ahto.dev; only loopback, documentation and this-network addresses, a version string that
+  looks like an address, placeholder paths and example repository links, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

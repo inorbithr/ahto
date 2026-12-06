@@ -4283,6 +4283,129 @@ func (x *ListAgentTrafficResponse) GetAddr() string {
 	return ""
 }
 
+// GetAgentTurnRequest is the input of GetAgentTurn.
+type GetAgentTurnRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The agent's session, as packets give it; empty for an agent that sends none.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// The exchange's number within the session, from 1, as packets give it.
+	Turn          uint64 `protobuf:"varint,2,opt,name=turn,proto3" json:"turn,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAgentTurnRequest) Reset() {
+	*x = GetAgentTurnRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAgentTurnRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAgentTurnRequest) ProtoMessage() {}
+
+func (x *GetAgentTurnRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAgentTurnRequest.ProtoReflect.Descriptor instead.
+func (*GetAgentTurnRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *GetAgentTurnRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *GetAgentTurnRequest) GetTurn() uint64 {
+	if x != nil {
+		return x.Turn
+	}
+	return 0
+}
+
+// GetAgentTurnResponse is the output of GetAgentTurn.
+type GetAgentTurnResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The exchange's packets, oldest first: the model request, its reply, then the calls
+	// the reply asked for. A request still waiting for its reply comes alone.
+	Packets []*AgentPacket `protobuf:"bytes,1,rep,name=packets,proto3" json:"packets,omitempty"`
+	// The tool sets the packets name.
+	ToolSets []*AgentToolSet `protobuf:"bytes,2,rep,name=tool_sets,json=toolSets,proto3" json:"tool_sets,omitempty"`
+	// The exchange from the request leaving to the reply's last byte, a client span with
+	// gen_ai.* attributes and an event for its first byte and for each call the reply
+	// asked for. Unset while the reply has not come, or when the tap no longer keeps the
+	// request.
+	Span          *Span `protobuf:"bytes,3,opt,name=span,proto3" json:"span,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAgentTurnResponse) Reset() {
+	*x = GetAgentTurnResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAgentTurnResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAgentTurnResponse) ProtoMessage() {}
+
+func (x *GetAgentTurnResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAgentTurnResponse.ProtoReflect.Descriptor instead.
+func (*GetAgentTurnResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *GetAgentTurnResponse) GetPackets() []*AgentPacket {
+	if x != nil {
+		return x.Packets
+	}
+	return nil
+}
+
+func (x *GetAgentTurnResponse) GetToolSets() []*AgentToolSet {
+	if x != nil {
+		return x.ToolSets
+	}
+	return nil
+}
+
+func (x *GetAgentTurnResponse) GetSpan() *Span {
+	if x != nil {
+		return x.Span
+	}
+	return nil
+}
+
 // WatchAgentTrafficRequest is the input of WatchAgentTraffic.
 type WatchAgentTrafficRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4296,7 +4419,7 @@ type WatchAgentTrafficRequest struct {
 
 func (x *WatchAgentTrafficRequest) Reset() {
 	*x = WatchAgentTrafficRequest{}
-	mi := &file_ahto_debug_v1_debug_proto_msgTypes[53]
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4308,7 +4431,7 @@ func (x *WatchAgentTrafficRequest) String() string {
 func (*WatchAgentTrafficRequest) ProtoMessage() {}
 
 func (x *WatchAgentTrafficRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_debug_v1_debug_proto_msgTypes[53]
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4321,7 +4444,7 @@ func (x *WatchAgentTrafficRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchAgentTrafficRequest.ProtoReflect.Descriptor instead.
 func (*WatchAgentTrafficRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{53}
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *WatchAgentTrafficRequest) GetFilter() *AgentTrafficFilter {
@@ -4355,7 +4478,7 @@ type WatchAgentTrafficResponse struct {
 
 func (x *WatchAgentTrafficResponse) Reset() {
 	*x = WatchAgentTrafficResponse{}
-	mi := &file_ahto_debug_v1_debug_proto_msgTypes[54]
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4367,7 +4490,7 @@ func (x *WatchAgentTrafficResponse) String() string {
 func (*WatchAgentTrafficResponse) ProtoMessage() {}
 
 func (x *WatchAgentTrafficResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_debug_v1_debug_proto_msgTypes[54]
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4380,7 +4503,7 @@ func (x *WatchAgentTrafficResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchAgentTrafficResponse.ProtoReflect.Descriptor instead.
 func (*WatchAgentTrafficResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{54}
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *WatchAgentTrafficResponse) GetFrame() isWatchAgentTrafficResponse_Frame {
@@ -4449,6 +4572,339 @@ func (*WatchAgentTrafficResponse_Packet) isWatchAgentTrafficResponse_Frame() {}
 func (*WatchAgentTrafficResponse_ToolSet) isWatchAgentTrafficResponse_Frame() {}
 
 func (*WatchAgentTrafficResponse_Summary) isWatchAgentTrafficResponse_Frame() {}
+
+// GetAgentEfficiencyRequest is the input of GetAgentEfficiency.
+type GetAgentEfficiencyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only this agent's packets; empty counts every agent.
+	Agent string `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
+	// Only this session's packets; empty counts every session.
+	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAgentEfficiencyRequest) Reset() {
+	*x = GetAgentEfficiencyRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAgentEfficiencyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAgentEfficiencyRequest) ProtoMessage() {}
+
+func (x *GetAgentEfficiencyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAgentEfficiencyRequest.ProtoReflect.Descriptor instead.
+func (*GetAgentEfficiencyRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *GetAgentEfficiencyRequest) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *GetAgentEfficiencyRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+// GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
+type GetAgentEfficiencyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One row per tool, MCP server and skill tool offered or called, the most offered
+	// first, at most 1,024.
+	Tools []*AgentToolEfficiency `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
+	// One row per model, the most replies first, at most 32.
+	Models []*AgentModelEfficiency `protobuf:"bytes,2,rep,name=models,proto3" json:"models,omitempty"`
+	// The replies and calls counted, over every model.
+	Summary *AgentTrafficSummary `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The oldest and the newest packet counted; 0 when none was.
+	FromSeq uint64 `protobuf:"varint,4,opt,name=from_seq,json=fromSeq,proto3" json:"from_seq,omitempty"`
+	ToSeq   uint64 `protobuf:"varint,5,opt,name=to_seq,json=toSeq,proto3" json:"to_seq,omitempty"`
+	// Replies whose request offered 256 tools or more: the tap keeps the first 256, so
+	// tools past them are missing from offered.
+	CutRequests int64 `protobuf:"varint,6,opt,name=cut_requests,json=cutRequests,proto3" json:"cut_requests,omitempty"`
+	// True when there were more tools or models than rows given.
+	RowsCut       bool `protobuf:"varint,7,opt,name=rows_cut,json=rowsCut,proto3" json:"rows_cut,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAgentEfficiencyResponse) Reset() {
+	*x = GetAgentEfficiencyResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAgentEfficiencyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAgentEfficiencyResponse) ProtoMessage() {}
+
+func (x *GetAgentEfficiencyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAgentEfficiencyResponse.ProtoReflect.Descriptor instead.
+func (*GetAgentEfficiencyResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *GetAgentEfficiencyResponse) GetTools() []*AgentToolEfficiency {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+func (x *GetAgentEfficiencyResponse) GetModels() []*AgentModelEfficiency {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+func (x *GetAgentEfficiencyResponse) GetSummary() *AgentTrafficSummary {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+func (x *GetAgentEfficiencyResponse) GetFromSeq() uint64 {
+	if x != nil {
+		return x.FromSeq
+	}
+	return 0
+}
+
+func (x *GetAgentEfficiencyResponse) GetToSeq() uint64 {
+	if x != nil {
+		return x.ToSeq
+	}
+	return 0
+}
+
+func (x *GetAgentEfficiencyResponse) GetCutRequests() int64 {
+	if x != nil {
+		return x.CutRequests
+	}
+	return 0
+}
+
+func (x *GetAgentEfficiencyResponse) GetRowsCut() bool {
+	if x != nil {
+		return x.RowsCut
+	}
+	return false
+}
+
+// How the agents used one tool, MCP server or skill tool.
+type AgentToolEfficiency struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The tool's name; empty for a whole MCP server the provider connects to.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The MCP server the tool belongs to, when it is one.
+	McpServer string `protobuf:"bytes,2,opt,name=mcp_server,json=mcpServer,proto3" json:"mcp_server,omitempty"`
+	// The kind its calls have: tool_call, mcp_call or skill_load.
+	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Replies to a request that offered it.
+	Offered int64 `protobuf:"varint,4,opt,name=offered,proto3" json:"offered,omitempty"`
+	// Calls the replies asked for, offered or not.
+	Called int64 `protobuf:"varint,5,opt,name=called,proto3" json:"called,omitempty"`
+	// Replies to a request that offered it which asked for no call of it. A whole MCP
+	// server counts as called when any of its tools was.
+	OfferedUnused int64 `protobuf:"varint,6,opt,name=offered_unused,json=offeredUnused,proto3" json:"offered_unused,omitempty"`
+	// Raw bytes of its definition, schema included, the largest offered; 0 when it was
+	// called but never offered.
+	DefinitionBytes int64 `protobuf:"varint,7,opt,name=definition_bytes,json=definitionBytes,proto3" json:"definition_bytes,omitempty"`
+	// Its definition's bytes summed over every request that offered it.
+	OfferedBytes int64 `protobuf:"varint,8,opt,name=offered_bytes,json=offeredBytes,proto3" json:"offered_bytes,omitempty"`
+	// The median by nearest rank, over its calls, of the input and output tokens of the
+	// reply that asked for the call and of the next reply in its session; 0 when it was
+	// never called.
+	TokensAroundP50 int64 `protobuf:"varint,9,opt,name=tokens_around_p50,json=tokensAroundP50,proto3" json:"tokens_around_p50,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AgentToolEfficiency) Reset() {
+	*x = AgentToolEfficiency{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentToolEfficiency) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentToolEfficiency) ProtoMessage() {}
+
+func (x *AgentToolEfficiency) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentToolEfficiency.ProtoReflect.Descriptor instead.
+func (*AgentToolEfficiency) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *AgentToolEfficiency) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AgentToolEfficiency) GetMcpServer() string {
+	if x != nil {
+		return x.McpServer
+	}
+	return ""
+}
+
+func (x *AgentToolEfficiency) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AgentToolEfficiency) GetOffered() int64 {
+	if x != nil {
+		return x.Offered
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetCalled() int64 {
+	if x != nil {
+		return x.Called
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetOfferedUnused() int64 {
+	if x != nil {
+		return x.OfferedUnused
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetDefinitionBytes() int64 {
+	if x != nil {
+		return x.DefinitionBytes
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetOfferedBytes() int64 {
+	if x != nil {
+		return x.OfferedBytes
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetTokensAroundP50() int64 {
+	if x != nil {
+		return x.TokensAroundP50
+	}
+	return 0
+}
+
+// How one model answered.
+type AgentModelEfficiency struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The model the replies named; empty when they named none.
+	Model string `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
+	// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+	Summary       *AgentTrafficSummary `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentModelEfficiency) Reset() {
+	*x = AgentModelEfficiency{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentModelEfficiency) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentModelEfficiency) ProtoMessage() {}
+
+func (x *AgentModelEfficiency) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentModelEfficiency.ProtoReflect.Descriptor instead.
+func (*AgentModelEfficiency) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *AgentModelEfficiency) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *AgentModelEfficiency) GetSummary() *AgentTrafficSummary {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
 
 var File_ahto_debug_v1_debug_proto protoreflect.FileDescriptor
 
@@ -4798,7 +5254,14 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\tolder_seq\x18\x05 \x01(\x04R\bolderSeq\x12\x16\n" +
 	"\x06routes\x18\x06 \x03(\tR\x06routes\x12\x18\n" +
 	"\aenabled\x18\a \x01(\bR\aenabled\x12\x12\n" +
-	"\x04addr\x18\b \x01(\tR\x04addr\"p\n" +
+	"\x04addr\x18\b \x01(\tR\x04addr\"C\n" +
+	"\x13GetAgentTurnRequest\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
+	"\x04turn\x18\x02 \x01(\x04R\x04turn\"\xaf\x01\n" +
+	"\x14GetAgentTurnResponse\x124\n" +
+	"\apackets\x18\x01 \x03(\v2\x1a.ahto.debug.v1.AgentPacketR\apackets\x128\n" +
+	"\ttool_sets\x18\x02 \x03(\v2\x1b.ahto.debug.v1.AgentToolSetR\btoolSets\x12'\n" +
+	"\x04span\x18\x03 \x01(\v2\x13.ahto.debug.v1.SpanR\x04span\"p\n" +
 	"\x18WatchAgentTrafficRequest\x129\n" +
 	"\x06filter\x18\x01 \x01(\v2!.ahto.debug.v1.AgentTrafficFilterR\x06filter\x12\x19\n" +
 	"\bfrom_seq\x18\x02 \x01(\x04R\afromSeq\"\xee\x01\n" +
@@ -4807,7 +5270,32 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\btool_set\x18\x02 \x01(\v2\x1b.ahto.debug.v1.AgentToolSetH\x00R\atoolSet\x12>\n" +
 	"\asummary\x18\x03 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryH\x00R\asummary\x12\x18\n" +
 	"\adropped\x18\x04 \x01(\x04R\adroppedB\a\n" +
-	"\x05frame2\xd0\x10\n" +
+	"\x05frame\"K\n" +
+	"\x19GetAgentEfficiencyRequest\x12\x14\n" +
+	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x18\n" +
+	"\asession\x18\x02 \x01(\tR\asession\"\xc1\x02\n" +
+	"\x1aGetAgentEfficiencyResponse\x128\n" +
+	"\x05tools\x18\x01 \x03(\v2\".ahto.debug.v1.AgentToolEfficiencyR\x05tools\x12;\n" +
+	"\x06models\x18\x02 \x03(\v2#.ahto.debug.v1.AgentModelEfficiencyR\x06models\x12<\n" +
+	"\asummary\x18\x03 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary\x12\x19\n" +
+	"\bfrom_seq\x18\x04 \x01(\x04R\afromSeq\x12\x15\n" +
+	"\x06to_seq\x18\x05 \x01(\x04R\x05toSeq\x12!\n" +
+	"\fcut_requests\x18\x06 \x01(\x03R\vcutRequests\x12\x19\n" +
+	"\brows_cut\x18\a \x01(\bR\arowsCut\"\xb1\x02\n" +
+	"\x13AgentToolEfficiency\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"mcp_server\x18\x02 \x01(\tR\tmcpServer\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x18\n" +
+	"\aoffered\x18\x04 \x01(\x03R\aoffered\x12\x16\n" +
+	"\x06called\x18\x05 \x01(\x03R\x06called\x12%\n" +
+	"\x0eoffered_unused\x18\x06 \x01(\x03R\rofferedUnused\x12)\n" +
+	"\x10definition_bytes\x18\a \x01(\x03R\x0fdefinitionBytes\x12#\n" +
+	"\roffered_bytes\x18\b \x01(\x03R\fofferedBytes\x12*\n" +
+	"\x11tokens_around_p50\x18\t \x01(\x03R\x0ftokensAroundP50\"j\n" +
+	"\x14AgentModelEfficiency\x12\x14\n" +
+	"\x05model\x18\x01 \x01(\tR\x05model\x12<\n" +
+	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary2\xee\x12\n" +
 	"\fDebugService\x12r\n" +
 	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12x\n" +
 	"\fGetNodeStats\x12\".ahto.debug.v1.GetNodeStatsRequest\x1a#.ahto.debug.v1.GetNodeStatsResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/debug/node/stats\x90\x02\x01\x12n\n" +
@@ -4827,7 +5315,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x11ListAgentSessions\x12'.ahto.debug.v1.ListAgentSessionsRequest\x1a(.ahto.debug.v1.ListAgentSessionsResponse\"#\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/debug/agent/sessions\x90\x02\x01\x12\x8a\x01\n" +
 	"\x0fGetAgentSession\x12%.ahto.debug.v1.GetAgentSessionRequest\x1a&.ahto.debug.v1.GetAgentSessionResponse\"(\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/sessions/{id}\x90\x02\x01\x12\x87\x01\n" +
 	"\x10ListAgentTraffic\x12&.ahto.debug.v1.ListAgentTrafficRequest\x1a'.ahto.debug.v1.ListAgentTrafficResponse\"\"\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/debug/agent/traffic\x90\x02\x01\x12\x92\x01\n" +
-	"\x11WatchAgentTraffic\x12'.ahto.debug.v1.WatchAgentTrafficRequest\x1a(.ahto.debug.v1.WatchAgentTrafficResponse\"(\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/traffic/watch\x90\x02\x010\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
+	"\x11WatchAgentTraffic\x12'.ahto.debug.v1.WatchAgentTrafficRequest\x1a(.ahto.debug.v1.WatchAgentTrafficResponse\"(\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/traffic/watch\x90\x02\x010\x01\x12\x88\x01\n" +
+	"\fGetAgentTurn\x12\".ahto.debug.v1.GetAgentTurnRequest\x1a#.ahto.debug.v1.GetAgentTurnResponse\"/\x82\xd3\xe4\x93\x02&\x12$/v1/debug/agent/traffic/turns/{turn}\x90\x02\x01\x12\x90\x01\n" +
+	"\x12GetAgentEfficiency\x12(.ahto.debug.v1.GetAgentEfficiencyRequest\x1a).ahto.debug.v1.GetAgentEfficiencyResponse\"%\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/debug/agent/efficiency\x90\x02\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
 
 var (
 	file_ahto_debug_v1_debug_proto_rawDescOnce sync.Once
@@ -4841,166 +5331,183 @@ func file_ahto_debug_v1_debug_proto_rawDescGZIP() []byte {
 	return file_ahto_debug_v1_debug_proto_rawDescData
 }
 
-var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_ahto_debug_v1_debug_proto_goTypes = []any{
-	(*CodeRef)(nil),                   // 0: ahto.debug.v1.CodeRef
-	(*Build)(nil),                     // 1: ahto.debug.v1.Build
-	(*Target)(nil),                    // 2: ahto.debug.v1.Target
-	(*ListTargetsRequest)(nil),        // 3: ahto.debug.v1.ListTargetsRequest
-	(*ListTargetsResponse)(nil),       // 4: ahto.debug.v1.ListTargetsResponse
-	(*Attribute)(nil),                 // 5: ahto.debug.v1.Attribute
-	(*SpanEvent)(nil),                 // 6: ahto.debug.v1.SpanEvent
-	(*Span)(nil),                      // 7: ahto.debug.v1.Span
-	(*TraceSummary)(nil),              // 8: ahto.debug.v1.TraceSummary
-	(*FindTracesRequest)(nil),         // 9: ahto.debug.v1.FindTracesRequest
-	(*FindTracesResponse)(nil),        // 10: ahto.debug.v1.FindTracesResponse
-	(*GetTraceRequest)(nil),           // 11: ahto.debug.v1.GetTraceRequest
-	(*GetTraceResponse)(nil),          // 12: ahto.debug.v1.GetTraceResponse
-	(*LogRecord)(nil),                 // 13: ahto.debug.v1.LogRecord
-	(*ListLogsRequest)(nil),           // 14: ahto.debug.v1.ListLogsRequest
-	(*ListLogsResponse)(nil),          // 15: ahto.debug.v1.ListLogsResponse
-	(*Frame)(nil),                     // 16: ahto.debug.v1.Frame
-	(*Goroutine)(nil),                 // 17: ahto.debug.v1.Goroutine
-	(*GoroutineGroup)(nil),            // 18: ahto.debug.v1.GoroutineGroup
-	(*CrashSummary)(nil),              // 19: ahto.debug.v1.CrashSummary
-	(*ReportCrashRequest)(nil),        // 20: ahto.debug.v1.ReportCrashRequest
-	(*ReportCrashResponse)(nil),       // 21: ahto.debug.v1.ReportCrashResponse
-	(*ListCrashesRequest)(nil),        // 22: ahto.debug.v1.ListCrashesRequest
-	(*ListCrashesResponse)(nil),       // 23: ahto.debug.v1.ListCrashesResponse
-	(*GetCrashRequest)(nil),           // 24: ahto.debug.v1.GetCrashRequest
-	(*GetCrashResponse)(nil),          // 25: ahto.debug.v1.GetCrashResponse
-	(*Probe)(nil),                     // 26: ahto.debug.v1.Probe
-	(*CreateProbeRequest)(nil),        // 27: ahto.debug.v1.CreateProbeRequest
-	(*CreateProbeResponse)(nil),       // 28: ahto.debug.v1.CreateProbeResponse
-	(*ApproveProbeRequest)(nil),       // 29: ahto.debug.v1.ApproveProbeRequest
-	(*ApproveProbeResponse)(nil),      // 30: ahto.debug.v1.ApproveProbeResponse
-	(*ListProbesRequest)(nil),         // 31: ahto.debug.v1.ListProbesRequest
-	(*ListProbesResponse)(nil),        // 32: ahto.debug.v1.ListProbesResponse
-	(*GetProbeSitesRequest)(nil),      // 33: ahto.debug.v1.GetProbeSitesRequest
-	(*ProbeSite)(nil),                 // 34: ahto.debug.v1.ProbeSite
-	(*GetProbeSitesResponse)(nil),     // 35: ahto.debug.v1.GetProbeSitesResponse
-	(*RemoveProbeRequest)(nil),        // 36: ahto.debug.v1.RemoveProbeRequest
-	(*RemoveProbeResponse)(nil),       // 37: ahto.debug.v1.RemoveProbeResponse
-	(*GetNodeStatsRequest)(nil),       // 38: ahto.debug.v1.GetNodeStatsRequest
-	(*GetNodeStatsResponse)(nil),      // 39: ahto.debug.v1.GetNodeStatsResponse
-	(*AgentSession)(nil),              // 40: ahto.debug.v1.AgentSession
-	(*AgentCall)(nil),                 // 41: ahto.debug.v1.AgentCall
-	(*ListAgentSessionsRequest)(nil),  // 42: ahto.debug.v1.ListAgentSessionsRequest
-	(*ListAgentSessionsResponse)(nil), // 43: ahto.debug.v1.ListAgentSessionsResponse
-	(*GetAgentSessionRequest)(nil),    // 44: ahto.debug.v1.GetAgentSessionRequest
-	(*GetAgentSessionResponse)(nil),   // 45: ahto.debug.v1.GetAgentSessionResponse
-	(*AgentPacket)(nil),               // 46: ahto.debug.v1.AgentPacket
-	(*AgentToolSet)(nil),              // 47: ahto.debug.v1.AgentToolSet
-	(*AgentTool)(nil),                 // 48: ahto.debug.v1.AgentTool
-	(*AgentTrafficSummary)(nil),       // 49: ahto.debug.v1.AgentTrafficSummary
-	(*AgentTrafficFilter)(nil),        // 50: ahto.debug.v1.AgentTrafficFilter
-	(*ListAgentTrafficRequest)(nil),   // 51: ahto.debug.v1.ListAgentTrafficRequest
-	(*ListAgentTrafficResponse)(nil),  // 52: ahto.debug.v1.ListAgentTrafficResponse
-	(*WatchAgentTrafficRequest)(nil),  // 53: ahto.debug.v1.WatchAgentTrafficRequest
-	(*WatchAgentTrafficResponse)(nil), // 54: ahto.debug.v1.WatchAgentTrafficResponse
-	(*timestamppb.Timestamp)(nil),     // 55: google.protobuf.Timestamp
+	(*CodeRef)(nil),                    // 0: ahto.debug.v1.CodeRef
+	(*Build)(nil),                      // 1: ahto.debug.v1.Build
+	(*Target)(nil),                     // 2: ahto.debug.v1.Target
+	(*ListTargetsRequest)(nil),         // 3: ahto.debug.v1.ListTargetsRequest
+	(*ListTargetsResponse)(nil),        // 4: ahto.debug.v1.ListTargetsResponse
+	(*Attribute)(nil),                  // 5: ahto.debug.v1.Attribute
+	(*SpanEvent)(nil),                  // 6: ahto.debug.v1.SpanEvent
+	(*Span)(nil),                       // 7: ahto.debug.v1.Span
+	(*TraceSummary)(nil),               // 8: ahto.debug.v1.TraceSummary
+	(*FindTracesRequest)(nil),          // 9: ahto.debug.v1.FindTracesRequest
+	(*FindTracesResponse)(nil),         // 10: ahto.debug.v1.FindTracesResponse
+	(*GetTraceRequest)(nil),            // 11: ahto.debug.v1.GetTraceRequest
+	(*GetTraceResponse)(nil),           // 12: ahto.debug.v1.GetTraceResponse
+	(*LogRecord)(nil),                  // 13: ahto.debug.v1.LogRecord
+	(*ListLogsRequest)(nil),            // 14: ahto.debug.v1.ListLogsRequest
+	(*ListLogsResponse)(nil),           // 15: ahto.debug.v1.ListLogsResponse
+	(*Frame)(nil),                      // 16: ahto.debug.v1.Frame
+	(*Goroutine)(nil),                  // 17: ahto.debug.v1.Goroutine
+	(*GoroutineGroup)(nil),             // 18: ahto.debug.v1.GoroutineGroup
+	(*CrashSummary)(nil),               // 19: ahto.debug.v1.CrashSummary
+	(*ReportCrashRequest)(nil),         // 20: ahto.debug.v1.ReportCrashRequest
+	(*ReportCrashResponse)(nil),        // 21: ahto.debug.v1.ReportCrashResponse
+	(*ListCrashesRequest)(nil),         // 22: ahto.debug.v1.ListCrashesRequest
+	(*ListCrashesResponse)(nil),        // 23: ahto.debug.v1.ListCrashesResponse
+	(*GetCrashRequest)(nil),            // 24: ahto.debug.v1.GetCrashRequest
+	(*GetCrashResponse)(nil),           // 25: ahto.debug.v1.GetCrashResponse
+	(*Probe)(nil),                      // 26: ahto.debug.v1.Probe
+	(*CreateProbeRequest)(nil),         // 27: ahto.debug.v1.CreateProbeRequest
+	(*CreateProbeResponse)(nil),        // 28: ahto.debug.v1.CreateProbeResponse
+	(*ApproveProbeRequest)(nil),        // 29: ahto.debug.v1.ApproveProbeRequest
+	(*ApproveProbeResponse)(nil),       // 30: ahto.debug.v1.ApproveProbeResponse
+	(*ListProbesRequest)(nil),          // 31: ahto.debug.v1.ListProbesRequest
+	(*ListProbesResponse)(nil),         // 32: ahto.debug.v1.ListProbesResponse
+	(*GetProbeSitesRequest)(nil),       // 33: ahto.debug.v1.GetProbeSitesRequest
+	(*ProbeSite)(nil),                  // 34: ahto.debug.v1.ProbeSite
+	(*GetProbeSitesResponse)(nil),      // 35: ahto.debug.v1.GetProbeSitesResponse
+	(*RemoveProbeRequest)(nil),         // 36: ahto.debug.v1.RemoveProbeRequest
+	(*RemoveProbeResponse)(nil),        // 37: ahto.debug.v1.RemoveProbeResponse
+	(*GetNodeStatsRequest)(nil),        // 38: ahto.debug.v1.GetNodeStatsRequest
+	(*GetNodeStatsResponse)(nil),       // 39: ahto.debug.v1.GetNodeStatsResponse
+	(*AgentSession)(nil),               // 40: ahto.debug.v1.AgentSession
+	(*AgentCall)(nil),                  // 41: ahto.debug.v1.AgentCall
+	(*ListAgentSessionsRequest)(nil),   // 42: ahto.debug.v1.ListAgentSessionsRequest
+	(*ListAgentSessionsResponse)(nil),  // 43: ahto.debug.v1.ListAgentSessionsResponse
+	(*GetAgentSessionRequest)(nil),     // 44: ahto.debug.v1.GetAgentSessionRequest
+	(*GetAgentSessionResponse)(nil),    // 45: ahto.debug.v1.GetAgentSessionResponse
+	(*AgentPacket)(nil),                // 46: ahto.debug.v1.AgentPacket
+	(*AgentToolSet)(nil),               // 47: ahto.debug.v1.AgentToolSet
+	(*AgentTool)(nil),                  // 48: ahto.debug.v1.AgentTool
+	(*AgentTrafficSummary)(nil),        // 49: ahto.debug.v1.AgentTrafficSummary
+	(*AgentTrafficFilter)(nil),         // 50: ahto.debug.v1.AgentTrafficFilter
+	(*ListAgentTrafficRequest)(nil),    // 51: ahto.debug.v1.ListAgentTrafficRequest
+	(*ListAgentTrafficResponse)(nil),   // 52: ahto.debug.v1.ListAgentTrafficResponse
+	(*GetAgentTurnRequest)(nil),        // 53: ahto.debug.v1.GetAgentTurnRequest
+	(*GetAgentTurnResponse)(nil),       // 54: ahto.debug.v1.GetAgentTurnResponse
+	(*WatchAgentTrafficRequest)(nil),   // 55: ahto.debug.v1.WatchAgentTrafficRequest
+	(*WatchAgentTrafficResponse)(nil),  // 56: ahto.debug.v1.WatchAgentTrafficResponse
+	(*GetAgentEfficiencyRequest)(nil),  // 57: ahto.debug.v1.GetAgentEfficiencyRequest
+	(*GetAgentEfficiencyResponse)(nil), // 58: ahto.debug.v1.GetAgentEfficiencyResponse
+	(*AgentToolEfficiency)(nil),        // 59: ahto.debug.v1.AgentToolEfficiency
+	(*AgentModelEfficiency)(nil),       // 60: ahto.debug.v1.AgentModelEfficiency
+	(*timestamppb.Timestamp)(nil),      // 61: google.protobuf.Timestamp
 }
 var file_ahto_debug_v1_debug_proto_depIdxs = []int32{
-	55, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
-	55, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
+	61, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
+	61, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
 	1,  // 2: ahto.debug.v1.Target.builds:type_name -> ahto.debug.v1.Build
-	55, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
+	61, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
 	2,  // 4: ahto.debug.v1.ListTargetsResponse.targets:type_name -> ahto.debug.v1.Target
-	55, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
+	61, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
 	5,  // 6: ahto.debug.v1.SpanEvent.attributes:type_name -> ahto.debug.v1.Attribute
-	55, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
+	61, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
 	5,  // 8: ahto.debug.v1.Span.attributes:type_name -> ahto.debug.v1.Attribute
 	6,  // 9: ahto.debug.v1.Span.events:type_name -> ahto.debug.v1.SpanEvent
 	0,  // 10: ahto.debug.v1.Span.code:type_name -> ahto.debug.v1.CodeRef
-	55, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
-	55, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
+	61, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
+	61, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
 	8,  // 13: ahto.debug.v1.FindTracesResponse.traces:type_name -> ahto.debug.v1.TraceSummary
 	8,  // 14: ahto.debug.v1.GetTraceResponse.summary:type_name -> ahto.debug.v1.TraceSummary
 	7,  // 15: ahto.debug.v1.GetTraceResponse.spans:type_name -> ahto.debug.v1.Span
 	13, // 16: ahto.debug.v1.GetTraceResponse.logs:type_name -> ahto.debug.v1.LogRecord
-	55, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
+	61, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
 	5,  // 18: ahto.debug.v1.LogRecord.attributes:type_name -> ahto.debug.v1.Attribute
 	0,  // 19: ahto.debug.v1.LogRecord.code:type_name -> ahto.debug.v1.CodeRef
-	55, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
+	61, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
 	13, // 21: ahto.debug.v1.ListLogsResponse.logs:type_name -> ahto.debug.v1.LogRecord
 	0,  // 22: ahto.debug.v1.Frame.code:type_name -> ahto.debug.v1.CodeRef
 	16, // 23: ahto.debug.v1.Goroutine.frames:type_name -> ahto.debug.v1.Frame
 	16, // 24: ahto.debug.v1.GoroutineGroup.frames:type_name -> ahto.debug.v1.Frame
 	16, // 25: ahto.debug.v1.CrashSummary.top:type_name -> ahto.debug.v1.Frame
-	55, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
-	55, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
+	61, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
+	61, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
 	19, // 28: ahto.debug.v1.ReportCrashResponse.crash:type_name -> ahto.debug.v1.CrashSummary
-	55, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
+	61, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
 	19, // 30: ahto.debug.v1.ListCrashesResponse.crashes:type_name -> ahto.debug.v1.CrashSummary
 	19, // 31: ahto.debug.v1.GetCrashResponse.summary:type_name -> ahto.debug.v1.CrashSummary
 	17, // 32: ahto.debug.v1.GetCrashResponse.crashing:type_name -> ahto.debug.v1.Goroutine
 	18, // 33: ahto.debug.v1.GetCrashResponse.groups:type_name -> ahto.debug.v1.GoroutineGroup
-	55, // 34: ahto.debug.v1.Probe.create_time:type_name -> google.protobuf.Timestamp
-	55, // 35: ahto.debug.v1.Probe.approve_time:type_name -> google.protobuf.Timestamp
-	55, // 36: ahto.debug.v1.Probe.end_time:type_name -> google.protobuf.Timestamp
-	55, // 37: ahto.debug.v1.Probe.expire_time:type_name -> google.protobuf.Timestamp
+	61, // 34: ahto.debug.v1.Probe.create_time:type_name -> google.protobuf.Timestamp
+	61, // 35: ahto.debug.v1.Probe.approve_time:type_name -> google.protobuf.Timestamp
+	61, // 36: ahto.debug.v1.Probe.end_time:type_name -> google.protobuf.Timestamp
+	61, // 37: ahto.debug.v1.Probe.expire_time:type_name -> google.protobuf.Timestamp
 	0,  // 38: ahto.debug.v1.Probe.code:type_name -> ahto.debug.v1.CodeRef
 	26, // 39: ahto.debug.v1.CreateProbeResponse.probe:type_name -> ahto.debug.v1.Probe
 	26, // 40: ahto.debug.v1.ApproveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
 	26, // 41: ahto.debug.v1.ListProbesResponse.probes:type_name -> ahto.debug.v1.Probe
 	34, // 42: ahto.debug.v1.GetProbeSitesResponse.sites:type_name -> ahto.debug.v1.ProbeSite
 	26, // 43: ahto.debug.v1.RemoveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
-	55, // 44: ahto.debug.v1.AgentSession.start_time:type_name -> google.protobuf.Timestamp
-	55, // 45: ahto.debug.v1.AgentSession.last_time:type_name -> google.protobuf.Timestamp
-	55, // 46: ahto.debug.v1.AgentCall.time:type_name -> google.protobuf.Timestamp
+	61, // 44: ahto.debug.v1.AgentSession.start_time:type_name -> google.protobuf.Timestamp
+	61, // 45: ahto.debug.v1.AgentSession.last_time:type_name -> google.protobuf.Timestamp
+	61, // 46: ahto.debug.v1.AgentCall.time:type_name -> google.protobuf.Timestamp
 	40, // 47: ahto.debug.v1.ListAgentSessionsResponse.sessions:type_name -> ahto.debug.v1.AgentSession
 	40, // 48: ahto.debug.v1.GetAgentSessionResponse.session:type_name -> ahto.debug.v1.AgentSession
 	41, // 49: ahto.debug.v1.GetAgentSessionResponse.calls:type_name -> ahto.debug.v1.AgentCall
-	55, // 50: ahto.debug.v1.AgentPacket.time:type_name -> google.protobuf.Timestamp
+	61, // 50: ahto.debug.v1.AgentPacket.time:type_name -> google.protobuf.Timestamp
 	5,  // 51: ahto.debug.v1.AgentPacket.headers:type_name -> ahto.debug.v1.Attribute
 	48, // 52: ahto.debug.v1.AgentToolSet.tools:type_name -> ahto.debug.v1.AgentTool
 	50, // 53: ahto.debug.v1.ListAgentTrafficRequest.filter:type_name -> ahto.debug.v1.AgentTrafficFilter
 	46, // 54: ahto.debug.v1.ListAgentTrafficResponse.packets:type_name -> ahto.debug.v1.AgentPacket
 	47, // 55: ahto.debug.v1.ListAgentTrafficResponse.tool_sets:type_name -> ahto.debug.v1.AgentToolSet
 	49, // 56: ahto.debug.v1.ListAgentTrafficResponse.summary:type_name -> ahto.debug.v1.AgentTrafficSummary
-	50, // 57: ahto.debug.v1.WatchAgentTrafficRequest.filter:type_name -> ahto.debug.v1.AgentTrafficFilter
-	46, // 58: ahto.debug.v1.WatchAgentTrafficResponse.packet:type_name -> ahto.debug.v1.AgentPacket
-	47, // 59: ahto.debug.v1.WatchAgentTrafficResponse.tool_set:type_name -> ahto.debug.v1.AgentToolSet
-	49, // 60: ahto.debug.v1.WatchAgentTrafficResponse.summary:type_name -> ahto.debug.v1.AgentTrafficSummary
-	3,  // 61: ahto.debug.v1.DebugService.ListTargets:input_type -> ahto.debug.v1.ListTargetsRequest
-	38, // 62: ahto.debug.v1.DebugService.GetNodeStats:input_type -> ahto.debug.v1.GetNodeStatsRequest
-	9,  // 63: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
-	11, // 64: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
-	14, // 65: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
-	20, // 66: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
-	22, // 67: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
-	24, // 68: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
-	27, // 69: ahto.debug.v1.DebugService.CreateProbe:input_type -> ahto.debug.v1.CreateProbeRequest
-	29, // 70: ahto.debug.v1.DebugService.ApproveProbe:input_type -> ahto.debug.v1.ApproveProbeRequest
-	31, // 71: ahto.debug.v1.DebugService.ListProbes:input_type -> ahto.debug.v1.ListProbesRequest
-	33, // 72: ahto.debug.v1.DebugService.GetProbeSites:input_type -> ahto.debug.v1.GetProbeSitesRequest
-	36, // 73: ahto.debug.v1.DebugService.RemoveProbe:input_type -> ahto.debug.v1.RemoveProbeRequest
-	42, // 74: ahto.debug.v1.DebugService.ListAgentSessions:input_type -> ahto.debug.v1.ListAgentSessionsRequest
-	44, // 75: ahto.debug.v1.DebugService.GetAgentSession:input_type -> ahto.debug.v1.GetAgentSessionRequest
-	51, // 76: ahto.debug.v1.DebugService.ListAgentTraffic:input_type -> ahto.debug.v1.ListAgentTrafficRequest
-	53, // 77: ahto.debug.v1.DebugService.WatchAgentTraffic:input_type -> ahto.debug.v1.WatchAgentTrafficRequest
-	4,  // 78: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
-	39, // 79: ahto.debug.v1.DebugService.GetNodeStats:output_type -> ahto.debug.v1.GetNodeStatsResponse
-	10, // 80: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
-	12, // 81: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
-	15, // 82: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
-	21, // 83: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
-	23, // 84: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
-	25, // 85: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
-	28, // 86: ahto.debug.v1.DebugService.CreateProbe:output_type -> ahto.debug.v1.CreateProbeResponse
-	30, // 87: ahto.debug.v1.DebugService.ApproveProbe:output_type -> ahto.debug.v1.ApproveProbeResponse
-	32, // 88: ahto.debug.v1.DebugService.ListProbes:output_type -> ahto.debug.v1.ListProbesResponse
-	35, // 89: ahto.debug.v1.DebugService.GetProbeSites:output_type -> ahto.debug.v1.GetProbeSitesResponse
-	37, // 90: ahto.debug.v1.DebugService.RemoveProbe:output_type -> ahto.debug.v1.RemoveProbeResponse
-	43, // 91: ahto.debug.v1.DebugService.ListAgentSessions:output_type -> ahto.debug.v1.ListAgentSessionsResponse
-	45, // 92: ahto.debug.v1.DebugService.GetAgentSession:output_type -> ahto.debug.v1.GetAgentSessionResponse
-	52, // 93: ahto.debug.v1.DebugService.ListAgentTraffic:output_type -> ahto.debug.v1.ListAgentTrafficResponse
-	54, // 94: ahto.debug.v1.DebugService.WatchAgentTraffic:output_type -> ahto.debug.v1.WatchAgentTrafficResponse
-	78, // [78:95] is the sub-list for method output_type
-	61, // [61:78] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	46, // 57: ahto.debug.v1.GetAgentTurnResponse.packets:type_name -> ahto.debug.v1.AgentPacket
+	47, // 58: ahto.debug.v1.GetAgentTurnResponse.tool_sets:type_name -> ahto.debug.v1.AgentToolSet
+	7,  // 59: ahto.debug.v1.GetAgentTurnResponse.span:type_name -> ahto.debug.v1.Span
+	50, // 60: ahto.debug.v1.WatchAgentTrafficRequest.filter:type_name -> ahto.debug.v1.AgentTrafficFilter
+	46, // 61: ahto.debug.v1.WatchAgentTrafficResponse.packet:type_name -> ahto.debug.v1.AgentPacket
+	47, // 62: ahto.debug.v1.WatchAgentTrafficResponse.tool_set:type_name -> ahto.debug.v1.AgentToolSet
+	49, // 63: ahto.debug.v1.WatchAgentTrafficResponse.summary:type_name -> ahto.debug.v1.AgentTrafficSummary
+	59, // 64: ahto.debug.v1.GetAgentEfficiencyResponse.tools:type_name -> ahto.debug.v1.AgentToolEfficiency
+	60, // 65: ahto.debug.v1.GetAgentEfficiencyResponse.models:type_name -> ahto.debug.v1.AgentModelEfficiency
+	49, // 66: ahto.debug.v1.GetAgentEfficiencyResponse.summary:type_name -> ahto.debug.v1.AgentTrafficSummary
+	49, // 67: ahto.debug.v1.AgentModelEfficiency.summary:type_name -> ahto.debug.v1.AgentTrafficSummary
+	3,  // 68: ahto.debug.v1.DebugService.ListTargets:input_type -> ahto.debug.v1.ListTargetsRequest
+	38, // 69: ahto.debug.v1.DebugService.GetNodeStats:input_type -> ahto.debug.v1.GetNodeStatsRequest
+	9,  // 70: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
+	11, // 71: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
+	14, // 72: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
+	20, // 73: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
+	22, // 74: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
+	24, // 75: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
+	27, // 76: ahto.debug.v1.DebugService.CreateProbe:input_type -> ahto.debug.v1.CreateProbeRequest
+	29, // 77: ahto.debug.v1.DebugService.ApproveProbe:input_type -> ahto.debug.v1.ApproveProbeRequest
+	31, // 78: ahto.debug.v1.DebugService.ListProbes:input_type -> ahto.debug.v1.ListProbesRequest
+	33, // 79: ahto.debug.v1.DebugService.GetProbeSites:input_type -> ahto.debug.v1.GetProbeSitesRequest
+	36, // 80: ahto.debug.v1.DebugService.RemoveProbe:input_type -> ahto.debug.v1.RemoveProbeRequest
+	42, // 81: ahto.debug.v1.DebugService.ListAgentSessions:input_type -> ahto.debug.v1.ListAgentSessionsRequest
+	44, // 82: ahto.debug.v1.DebugService.GetAgentSession:input_type -> ahto.debug.v1.GetAgentSessionRequest
+	51, // 83: ahto.debug.v1.DebugService.ListAgentTraffic:input_type -> ahto.debug.v1.ListAgentTrafficRequest
+	55, // 84: ahto.debug.v1.DebugService.WatchAgentTraffic:input_type -> ahto.debug.v1.WatchAgentTrafficRequest
+	53, // 85: ahto.debug.v1.DebugService.GetAgentTurn:input_type -> ahto.debug.v1.GetAgentTurnRequest
+	57, // 86: ahto.debug.v1.DebugService.GetAgentEfficiency:input_type -> ahto.debug.v1.GetAgentEfficiencyRequest
+	4,  // 87: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
+	39, // 88: ahto.debug.v1.DebugService.GetNodeStats:output_type -> ahto.debug.v1.GetNodeStatsResponse
+	10, // 89: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
+	12, // 90: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
+	15, // 91: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
+	21, // 92: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
+	23, // 93: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
+	25, // 94: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
+	28, // 95: ahto.debug.v1.DebugService.CreateProbe:output_type -> ahto.debug.v1.CreateProbeResponse
+	30, // 96: ahto.debug.v1.DebugService.ApproveProbe:output_type -> ahto.debug.v1.ApproveProbeResponse
+	32, // 97: ahto.debug.v1.DebugService.ListProbes:output_type -> ahto.debug.v1.ListProbesResponse
+	35, // 98: ahto.debug.v1.DebugService.GetProbeSites:output_type -> ahto.debug.v1.GetProbeSitesResponse
+	37, // 99: ahto.debug.v1.DebugService.RemoveProbe:output_type -> ahto.debug.v1.RemoveProbeResponse
+	43, // 100: ahto.debug.v1.DebugService.ListAgentSessions:output_type -> ahto.debug.v1.ListAgentSessionsResponse
+	45, // 101: ahto.debug.v1.DebugService.GetAgentSession:output_type -> ahto.debug.v1.GetAgentSessionResponse
+	52, // 102: ahto.debug.v1.DebugService.ListAgentTraffic:output_type -> ahto.debug.v1.ListAgentTrafficResponse
+	56, // 103: ahto.debug.v1.DebugService.WatchAgentTraffic:output_type -> ahto.debug.v1.WatchAgentTrafficResponse
+	54, // 104: ahto.debug.v1.DebugService.GetAgentTurn:output_type -> ahto.debug.v1.GetAgentTurnResponse
+	58, // 105: ahto.debug.v1.DebugService.GetAgentEfficiency:output_type -> ahto.debug.v1.GetAgentEfficiencyResponse
+	87, // [87:106] is the sub-list for method output_type
+	68, // [68:87] is the sub-list for method input_type
+	68, // [68:68] is the sub-list for extension type_name
+	68, // [68:68] is the sub-list for extension extendee
+	0,  // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_ahto_debug_v1_debug_proto_init() }
@@ -5008,7 +5515,7 @@ func file_ahto_debug_v1_debug_proto_init() {
 	if File_ahto_debug_v1_debug_proto != nil {
 		return
 	}
-	file_ahto_debug_v1_debug_proto_msgTypes[54].OneofWrappers = []any{
+	file_ahto_debug_v1_debug_proto_msgTypes[56].OneofWrappers = []any{
 		(*WatchAgentTrafficResponse_Packet)(nil),
 		(*WatchAgentTrafficResponse_ToolSet)(nil),
 		(*WatchAgentTrafficResponse_Summary)(nil),
@@ -5019,7 +5526,7 @@ func file_ahto_debug_v1_debug_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_debug_v1_debug_proto_rawDesc), len(file_ahto_debug_v1_debug_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   55,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

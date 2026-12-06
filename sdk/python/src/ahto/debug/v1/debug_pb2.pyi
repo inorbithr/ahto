@@ -732,6 +732,24 @@ class ListAgentTrafficResponse(_message.Message):
     addr: str
     def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ...) -> None: ...
 
+class GetAgentTurnRequest(_message.Message):
+    __slots__ = ("session", "turn")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    TURN_FIELD_NUMBER: _ClassVar[int]
+    session: str
+    turn: int
+    def __init__(self, session: _Optional[str] = ..., turn: _Optional[int] = ...) -> None: ...
+
+class GetAgentTurnResponse(_message.Message):
+    __slots__ = ("packets", "tool_sets", "span")
+    PACKETS_FIELD_NUMBER: _ClassVar[int]
+    TOOL_SETS_FIELD_NUMBER: _ClassVar[int]
+    SPAN_FIELD_NUMBER: _ClassVar[int]
+    packets: _containers.RepeatedCompositeFieldContainer[AgentPacket]
+    tool_sets: _containers.RepeatedCompositeFieldContainer[AgentToolSet]
+    span: Span
+    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., span: _Optional[_Union[Span, _Mapping]] = ...) -> None: ...
+
 class WatchAgentTrafficRequest(_message.Message):
     __slots__ = ("filter", "from_seq")
     FILTER_FIELD_NUMBER: _ClassVar[int]
@@ -751,3 +769,59 @@ class WatchAgentTrafficResponse(_message.Message):
     summary: AgentTrafficSummary
     dropped: int
     def __init__(self, packet: _Optional[_Union[AgentPacket, _Mapping]] = ..., tool_set: _Optional[_Union[AgentToolSet, _Mapping]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., dropped: _Optional[int] = ...) -> None: ...
+
+class GetAgentEfficiencyRequest(_message.Message):
+    __slots__ = ("agent", "session")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    agent: str
+    session: str
+    def __init__(self, agent: _Optional[str] = ..., session: _Optional[str] = ...) -> None: ...
+
+class GetAgentEfficiencyResponse(_message.Message):
+    __slots__ = ("tools", "models", "summary", "from_seq", "to_seq", "cut_requests", "rows_cut")
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    MODELS_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    FROM_SEQ_FIELD_NUMBER: _ClassVar[int]
+    TO_SEQ_FIELD_NUMBER: _ClassVar[int]
+    CUT_REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    ROWS_CUT_FIELD_NUMBER: _ClassVar[int]
+    tools: _containers.RepeatedCompositeFieldContainer[AgentToolEfficiency]
+    models: _containers.RepeatedCompositeFieldContainer[AgentModelEfficiency]
+    summary: AgentTrafficSummary
+    from_seq: int
+    to_seq: int
+    cut_requests: int
+    rows_cut: bool
+    def __init__(self, tools: _Optional[_Iterable[_Union[AgentToolEfficiency, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[AgentModelEfficiency, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., from_seq: _Optional[int] = ..., to_seq: _Optional[int] = ..., cut_requests: _Optional[int] = ..., rows_cut: _Optional[bool] = ...) -> None: ...
+
+class AgentToolEfficiency(_message.Message):
+    __slots__ = ("name", "mcp_server", "kind", "offered", "called", "offered_unused", "definition_bytes", "offered_bytes", "tokens_around_p50")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    OFFERED_FIELD_NUMBER: _ClassVar[int]
+    CALLED_FIELD_NUMBER: _ClassVar[int]
+    OFFERED_UNUSED_FIELD_NUMBER: _ClassVar[int]
+    DEFINITION_BYTES_FIELD_NUMBER: _ClassVar[int]
+    OFFERED_BYTES_FIELD_NUMBER: _ClassVar[int]
+    TOKENS_AROUND_P50_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    mcp_server: str
+    kind: str
+    offered: int
+    called: int
+    offered_unused: int
+    definition_bytes: int
+    offered_bytes: int
+    tokens_around_p50: int
+    def __init__(self, name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., kind: _Optional[str] = ..., offered: _Optional[int] = ..., called: _Optional[int] = ..., offered_unused: _Optional[int] = ..., definition_bytes: _Optional[int] = ..., offered_bytes: _Optional[int] = ..., tokens_around_p50: _Optional[int] = ...) -> None: ...
+
+class AgentModelEfficiency(_message.Message):
+    __slots__ = ("model", "summary")
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    model: str
+    summary: AgentTrafficSummary
+    def __init__(self, model: _Optional[str] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ...) -> None: ...

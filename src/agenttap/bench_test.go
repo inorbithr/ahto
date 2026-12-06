@@ -129,17 +129,30 @@ func BenchmarkBaselineChat(b *testing.B) {
 	}
 }
 
-// BenchmarkReadRequest reads a request offering 50 tools with a reused Request.
+// BenchmarkReadRequest reads a request offering 50 tools with a reused Request: "results"
+// hands back a tool result in every turn, "plain" is the body without them, kept the same
+// across changes so their cost compares like for like.
 func BenchmarkReadRequest(b *testing.B) {
-	body := []byte(requestBody(50))
-	var r Request
-	b.SetBytes(int64(len(body)))
-	b.ReportAllocs()
-	for b.Loop() {
-		r.Read(body)
-	}
-	if len(r.Tools) != 50 {
-		b.Fatalf("%d tools", len(r.Tools))
+	for _, c := range []struct {
+		name    string
+		results bool
+	}{{"results", true}, {"plain", false}} {
+		b.Run(c.name, func(b *testing.B) {
+			body := []byte(anthropicRequest(50, c.results))
+			var r Request
+			b.SetBytes(int64(len(body)))
+			b.ReportAllocs()
+			for b.Loop() {
+				r.Read(body)
+			}
+			want := 0
+			if c.results {
+				want = 1 // only the result after the model's last turn is new
+			}
+			if len(r.Tools) != 50 || len(r.Results) != want {
+				b.Fatalf("%d tools, %d results", len(r.Tools), len(r.Results))
+			}
+		})
 	}
 }
 

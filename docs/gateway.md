@@ -361,6 +361,7 @@ already there:
 |---|---|---|---|
 | Claude Code | `claude` on PATH | `claude mcp add --scope user` | `~/.claude/skills/ahto-mcp` |
 | Codex | `codex` on PATH | `[mcp_servers.ahto]` in `~/.codex/config.toml` | `~/.agents/skills/ahto-mcp` |
+| Grok Build | `grok` on PATH | `grok mcp add` | `~/.grok/skills/ahto-mcp` |
 | Gemini CLI | `gemini` on PATH | `gemini mcp add --scope user` | `~/.agents/skills/ahto-mcp` |
 | Cursor | `~/.cursor` | `mcpServers.ahto` in `~/.cursor/mcp.json` | `~/.cursor/skills/ahto-mcp` |
 | VS Code | `code` on PATH | `code --add-mcp` | `~/.agents/skills/ahto-mcp` |
@@ -370,6 +371,7 @@ ahto setup --dry-run              # say what it would do, change nothing
 ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
+ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
 ```
 
 Each server gets the `Ahto-Write` header with the write token; the token is never printed,
@@ -379,6 +381,10 @@ that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` r
 `ahto setup` after the install, and `--claude` runs it for Claude Code only. Run `ahto setup`
 again after an upgrade to bring the skill up to date. Without `--mcp-url` the address is
 `protocol.listen`, `http://127.0.0.1:8080/mcp` by default.
+
+`--tap` also points Claude Code and Codex at the [agent tap](debugger.md#agent-traffic) in their
+user config, so every run of them shows in it while `ahto serve` runs; `--tap=false` takes
+that out again. See the agent tap for what it writes and what it leaves alone.
 
 #### Register by hand
 

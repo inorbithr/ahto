@@ -147,14 +147,58 @@ func TestTapCommand(t *testing.T) {
 		{[]string{"claude", "-p", "hi"}, agent.AuthSubscription, "claude -p hi"},
 		{[]string{"/bin/codex", "exec", "hi"}, agent.AuthSubscription, `/bin/codex -c openai_base_url="http://127.0.0.1:9/tap/codex/codex" exec hi`},
 		{[]string{"codex", "exec"}, agent.AuthAPIKey, `codex -c openai_base_url="http://127.0.0.1:9/tap/openai/v1" exec`},
+		{[]string{"grok", "-p", "hi"}, agent.AuthSubscription, "grok -p hi"},
 	} {
 		args, env := tapCommand("127.0.0.1:9", c.args, c.auth)
 		if got := strings.Join(args, " "); got != c.want {
 			t.Errorf("%v: %s, want %s", c.args, got, c.want)
 		}
-		if !slices.Equal(env, []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:9/tap/anthropic"}) {
+		if !slices.Equal(env, []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:9/tap/anthropic", "GROK_XAI_API_BASE_URL=http://127.0.0.1:9/tap/xai"}) {
 			t.Errorf("env %v", env)
 		}
+	}
+}
+
+// TestTapCommandGrok: the base URL wrap mode gives grok reaches xAI's /v1 through the
+// tap's xai route, the way grok appends its paths to it.
+func TestTapCommandGrok(t *testing.T) {
+	paths := make(chan string, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer up.Close()
+	var s agent.Settings
+	s.SetDefaults()
+	s.Grok.BaseURL = up.URL + "/v1"
+	tap, err := agenttap.NewTap(t.Context(), agenttap.NewRing(8), tapRoutes(&s), agenttap.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tap.Close()
+	srv := httptest.NewServer(tap)
+	defer srv.Close()
+	_, env := tapCommand(strings.TrimPrefix(srv.URL, "http://"), []string{"grok"}, agent.AuthAPIKey)
+	var base string
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "GROK_XAI_API_BASE_URL="); ok {
+			base = v
+		}
+	}
+	if base == "" {
+		t.Fatalf("no GROK_XAI_API_BASE_URL in %v", env)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/chat/completions", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := <-paths; got != "/v1/chat/completions" {
+		t.Errorf("upstream got %s, want /v1/chat/completions", got)
 	}
 }
 
@@ -218,7 +262,7 @@ func tapGateway(t *testing.T) (gw string, tap *agenttap.Tap) {
 	return lis.Addr().String(), tap
 }
 
-// tapCall sends one model call through the tap and waits until both its packets are kept.
+// tapCall sends one model call of session s1 through the tap and waits until both its packets are kept.
 func tapCall(t *testing.T, tap *agenttap.Tap) {
 	t.Helper()
 	n := tap.Ring().Last()
@@ -228,6 +272,7 @@ func tapCall(t *testing.T, tap *agenttap.Tap) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Session-Id", "s1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +334,68 @@ func TestAgentTap(t *testing.T) {
 	defer g.Stop()
 	if _, err := runCLI(t, "", "agent", "tap", "--gateway", lis.Addr().String()); err == nil || !strings.Contains(err.Error(), "--tap-listen") {
 		t.Errorf("tap off: %v", err)
+	}
+}
+
+// TestAgentTapTurn: --turn lists one exchange, its request and reply, then its span; it
+// refuses -f, and a turn the tap does not keep is an error.
+func TestAgentTapTurn(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+
+	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 4 || !strings.Contains(rows[1], "model_request") || !strings.Contains(rows[2], "model_response") {
+		t.Fatalf("turn:\n%s", out)
+	}
+	if !strings.HasPrefix(rows[3], "span ") || !strings.Contains(rows[3], " · chat m · ") || !strings.Contains(rows[3], "gen_ai.usage.output_tokens=7") {
+		t.Errorf("span line: %s", rows[3])
+	}
+
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "1", "-f"); err == nil || !strings.Contains(err.Error(), "--follow") {
+		t.Errorf("turn -f: %v", err)
+	}
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "9"); err == nil || !strings.Contains(err.Error(), "no turn 9") {
+		t.Errorf("turn 9: %v", err)
+	}
+}
+
+// TestAgentTapEfficiency: --efficiency prints a line per model and the summary of all
+// in text, the report in JSON, and refuses what it cannot filter by.
+func TestAgentTapEfficiency(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+
+	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 2: 1 replies") {
+		t.Errorf("text:\n%s", out)
+	}
+
+	out, err = runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Models []struct {
+			Model string `json:"model"`
+		} `json:"models"`
+		ToSeq string `json:"to_seq"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" || doc.ToSeq != "2" {
+		t.Errorf("json %q: %+v %v", out, doc, err)
+	}
+
+	for _, args := range [][]string{{"-f"}, {"--name", "Read"}, {"--kind", "tool_call"}, {"--session", "s1", "--turn", "1"}, {"--", "true"}} {
+		a := append([]string{"agent", "tap", "--gateway", gw, "--efficiency"}, args...)
+		if _, err := runCLI(t, "", a...); err == nil || !strings.Contains(err.Error(), "--efficiency") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
 }
 

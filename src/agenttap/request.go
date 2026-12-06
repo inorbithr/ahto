@@ -19,17 +19,32 @@ type ToolDef struct {
 type Request struct {
 	Model        []byte
 	Stream       bool
-	Tools        []ToolDef // the tools offered, the first maxTools of them
-	ToolBytes    int       // raw bytes of every tool definition offered
-	SystemBytes  int       // raw bytes of the system prompt and instructions
-	MessageBytes int       // raw bytes of the conversation, system messages apart
-	Messages     int       // messages in the conversation, system messages apart
+	Tools        []ToolDef    // the tools offered, the first maxTools of them
+	ToolBytes    int          // raw bytes of every tool definition offered
+	SystemBytes  int          // raw bytes of the system prompt and instructions
+	MessageBytes int          // raw bytes of the conversation, system messages apart
+	Messages     int          // messages in the conversation, system messages apart
+	Results      []ToolResult // the tool results sent back since the model's last turn, the first maxTools
+
+	calls []modelCall // the model's last tool calls; sub-slices of the body, cleared when Read ends
 }
+
+// ToolResult is one tool result the agent sends the model. Only its size and whether it
+// failed are kept: what the tool returned is the person's data.
+type ToolResult struct {
+	Name   []byte // the tool, from the call the result answers; empty when that call is not in the request
+	Server []byte // the MCP server, from the mcp__server__tool name
+	Bytes  int    // raw bytes of the result
+	Error  bool   // the agent marked it failed
+}
+
+// modelCall is a tool call of the model's: its id and name as raw JSON values.
+type modelCall struct{ id, name []byte }
 
 // Read reads a request body in any of the three formats; false when it is not a JSON
 // object. It allocates only while its buffers grow.
 func (r *Request) Read(body []byte) bool {
-	*r = Request{Model: r.Model[:0], Tools: r.Tools[:0]}
+	*r = Request{Model: r.Model[:0], Tools: r.Tools[:0], Results: r.Results[:0], calls: r.calls[:0]}
 	m, ok := object(body)
 	if !ok {
 		return false
@@ -132,7 +147,9 @@ func (r *Request) readTool(v []byte) {
 }
 
 // readMessages reads the conversation: a string is one message; in an array, system and
-// developer messages count as system text.
+// developer messages count as system text. Every request repeats the whole history, so
+// only the items after the model's last turn are read for tool results: earlier ones
+// went with an earlier request.
 func (r *Request) readMessages(v []byte) {
 	if _, ok := rawString(v); ok {
 		r.Messages++
@@ -140,19 +157,151 @@ func (r *Request) readMessages(v []byte) {
 		return
 	}
 	e, _ := array(v)
+	// last is the walk from the first item of the model's last turn. With no turn of the
+	// model's (a Responses request that goes on from previous_response_id sends only the
+	// results), it is the whole input.
+	last := e
+	model := false
 	for {
+		at := e
 		msg, ok := e.next()
 		if !ok {
-			return
+			break
 		}
-		switch string(str(member(msg, "role"))) {
+		role, typ := item(msg)
+		switch string(role) {
 		case "system", "developer":
 			r.SystemBytes += len(msg)
 		default:
 			r.Messages++
 			r.MessageBytes += len(msg)
 		}
+		m := byModel(role, typ)
+		if m && !model {
+			last = at
+		}
+		model = m
 	}
+	r.readTail(last)
+}
+
+// readTail reads the model's last turn for its tool calls, then what followed it for the
+// results that answer them.
+func (r *Request) readTail(e elements) {
+	for {
+		msg, ok := e.next()
+		if !ok {
+			break
+		}
+		role, typ := item(msg)
+		switch {
+		case byModel(role, typ):
+			r.readCalls(msg, typ)
+		case string(typ) == "function_call_output", string(typ) == "custom_tool_call_output":
+			r.result(member(msg, "call_id"), member(msg, "output"), false)
+		case string(role) == "tool":
+			r.result(member(msg, "tool_call_id"), member(msg, "content"), false)
+		case string(role) == "user":
+			b, _ := array(member(msg, "content"))
+			for {
+				c, ok := b.next()
+				if !ok {
+					break
+				}
+				if string(str(member(c, "type"))) == "tool_result" {
+					r.result(member(c, "tool_use_id"), member(c, "content"), string(member(c, "is_error")) == "true")
+				}
+			}
+		}
+	}
+	clear(r.calls)
+	r.calls = r.calls[:0]
+}
+
+// readCalls keeps the tool calls of one item of the model's: a Responses call item, a
+// chat-completions message's tool_calls, or a Messages message's tool_use blocks.
+func (r *Request) readCalls(msg, typ []byte) {
+	if string(typ) == "function_call" || string(typ) == "custom_tool_call" {
+		r.call(member(msg, "call_id"), member(msg, "name"))
+		return
+	}
+	tc, _ := array(member(msg, "tool_calls"))
+	for {
+		c, ok := tc.next()
+		if !ok {
+			break
+		}
+		r.call(member(c, "id"), member(member(c, "function"), "name"))
+	}
+	b, _ := array(member(msg, "content"))
+	for {
+		c, ok := b.next()
+		if !ok {
+			break
+		}
+		if string(str(member(c, "type"))) == "tool_use" {
+			r.call(member(c, "id"), member(c, "name"))
+		}
+	}
+}
+
+func (r *Request) call(id, name []byte) {
+	if len(r.calls) < maxTools && len(str(id)) > 0 {
+		r.calls = append(r.calls, modelCall{id: id, name: name})
+	}
+}
+
+// result keeps one tool result, named by the call with its id.
+func (r *Request) result(id, out []byte, failed bool) {
+	if len(r.Results) >= maxTools {
+		return
+	}
+	var res *ToolResult
+	r.Results, res = grow(r.Results)
+	*res = ToolResult{Name: res.Name[:0], Server: res.Server[:0], Bytes: len(out), Error: failed}
+	if id = str(id); len(id) == 0 {
+		return
+	}
+	for i := range r.calls {
+		if bytes.Equal(str(r.calls[i].id), id) {
+			set(&res.Name, r.calls[i].name)
+			break
+		}
+	}
+	if s, _, ok := SplitMCPName(res.Name); ok {
+		res.Server = append(res.Server, s...)
+	}
+}
+
+// item is an item's role and type, either empty when it has none. It stops at the role,
+// or at a type other than "message": only a message item has both, and the rest of the
+// item (its content, often most of the request) is not walked again.
+func item(msg []byte) (role, typ []byte) {
+	m, _ := object(msg)
+	for {
+		k, v, ok := m.next()
+		if !ok {
+			return role, typ
+		}
+		switch string(k) {
+		case "role":
+			return str(v), typ
+		case "type":
+			if typ = str(v); string(typ) != "message" {
+				return role, typ
+			}
+		}
+	}
+}
+
+// byModel reports whether an item is the model's: an assistant message, or a Responses
+// call or reasoning item.
+func byModel(role, typ []byte) bool {
+	switch string(typ) {
+	case "function_call", "custom_tool_call", "local_shell_call", "reasoning":
+		return true
+	}
+	return string(role) == "assistant"
 }
 
 // ToolSet is the tools a request offered. Turns that offer the same tools share one

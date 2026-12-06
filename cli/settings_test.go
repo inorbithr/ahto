@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +27,7 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // testWriteToken is the write token the package's HTTP helpers send. TestMain pins it
@@ -493,7 +493,7 @@ func TestStartFeeds(t *testing.T) {
 		{"nothing to do", true, false, nil, "NOTICE", "first advisory sync"},
 		{"not serve", false, false, nil, "NOTICE", "first advisory sync"},
 	} {
-		var buf syncBuffer
+		var buf testwait.Buffer
 		log.Logger = zerolog.New(&buf)
 		f := &fakeFeeds{ran: tc.ran, err: tc.err, done: make(chan struct{})}
 		startFeeds(t.Context(), f, tc.sync)
@@ -509,19 +509,6 @@ func TestStartFeeds(t *testing.T) {
 		}
 	}
 }
-
-// syncBuffer is a bytes.Buffer safe for the log goroutine and the test.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
@@ -564,6 +551,9 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 			}
 			if _, err := srv.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); status.Code(err) != codes.PermissionDenied {
 				t.Errorf("ListAgentTraffic: %v, want denied", err)
+			}
+			if _, err := srv.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Turn: 1}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("GetAgentTurn: %v, want denied", err)
 			}
 		})
 	}

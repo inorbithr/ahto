@@ -93,11 +93,26 @@ them. `--agent`, `--session`, `--name` and `--kind` (`model_request`, `model_res
 the list, then each call as it ends, until you stop it. `-o jsonl` and `-o csv` print one
 call per line for a script.
 
+A `tool_result` comes from the next request the agent sends, the one that hands the result
+back to the model: it is named by the call it answers and keeps the result's size and whether
+it failed, never its content. A `skill_load` carries the skill's name.
+
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
 input and output through, prints its calls on stderr while it runs and the summary when it
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
 Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
-with an API key. Without the tap on (`--tap-listen off`), it says so and runs nothing.
+with an API key, and `grok` (Grok Build) gets `GROK_XAI_API_BASE_URL` on `/tap/xai`. Without
+the tap on (`--tap-listen off`), it says so and runs nothing.
+
+`ahto setup --tap` writes the same into the agents' user config, so every run is tapped while
+`ahto serve` runs: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` and the top-level
+`openai_base_url` in `~/.codex/config.toml`, keeping everything else in them. A base URL of
+your own (a proxy, a gateway) is left as it is: only a plain `http` address on this machine
+under `/tap/` counts as the tap's. `ahto setup --tap=false` takes out only the tap's.
+Claude's `settings.json` is rewritten through JSON: every value stays, numbers exactly, but
+its keys come back sorted and indented by two spaces, and `--tap=false` does not bring the
+old layout back. Both files are written readable by you only (mode 0600). Grok Build reads its API address from its environment only, so run it as
+`ahto agent tap -- grok`.
 
 ## Node stats
 

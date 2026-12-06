@@ -17,6 +17,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/skills"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -25,15 +26,17 @@ import (
 )
 
 // setupAgents are the agents ahto setup knows, in the order it reports them.
-var setupAgents = []string{"claude", "codex", "gemini", "cursor", "vscode"}
+var setupAgents = []string{"claude", "codex", "grok", "gemini", "cursor", "vscode"}
 
 // skillRoot is the user skill folder each agent reads, under home. Codex, Gemini CLI and VS
 // Code read the open standard's ~/.agents/skills. Cursor reads that too, but only
 // ~/.cursor/skills shows in its / menu and syncs to its Cloud Agents (cursor.com/docs/skills,
-// read 2026-12-02).
+// read 2026-12-02). Grok Build reads ~/.grok/skills (docs.x.ai/build/settings, read
+// 2026-12-06).
 var skillRoot = map[string]string{
 	"claude": ".claude/skills",
 	"codex":  ".agents/skills",
+	"grok":   ".grok/skills",
 	"gemini": ".agents/skills",
 	"cursor": ".cursor/skills",
 	"vscode": ".agents/skills",
@@ -45,13 +48,17 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "connect your coding agents (Claude Code, Codex, Gemini, Cursor, VS Code) to ahto",
+		Usage:    "connect Claude Code, Codex, Grok, Gemini, Cursor and VS Code to ahto",
 		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
-			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.cursor/skills (Cursor)\n" +
-			"or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already named ahto is left\n" +
-			"as it is. Run it again after an upgrade to bring the skill up to date.\n" +
+			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.grok/skills (Grok Build),\n" +
+			"~/.cursor/skills (Cursor) or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already\n" +
+			"named ahto is left as it is. Run it again after an upgrade to bring the skill up to date.\n" +
+			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
+			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
+			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
+			"it is. Grok Build reads its address from its environment only: run it as ahto agent tap -- grok.\n" +
 			"Last it offers the public crawl bundle (what ahto bundle fetch downloads, with its signature\n" +
 			"and hash checks), showing its size first; the answer defaults to no, and with no terminal\n" +
 			"nothing is downloaded unless --bundle is given. It needs a trusted publisher key\n" +
@@ -63,6 +70,8 @@ func SetupCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
 			bundleKeyFlag("bundle-key"),
+			&ucli.BoolFlag{Name: "tap", Usage: "send Claude Code's and Codex's model calls through the agent tap (--tap=false takes it out)"},
+			tapListenFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
@@ -93,6 +102,14 @@ func SetupCommand() *ucli.Command {
 				},
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
+			if cmd.IsSet("tap") {
+				on := cmd.Bool("tap")
+				listen := cmd.String("tap-listen")
+				if on && (listen == "" || listen == "off") {
+					return errors.New("--tap needs the agent tap on: --tap-listen is off")
+				}
+				s.tap, s.tapAddr, s.codexAuth = &on, gatewayAddr(listen), cfg.Agents.Codex.Auth
+			}
 			s.bundle = &bundleOffer{
 				yes: cmd.Bool("bundle"), base: cmd.String("bundle-url"), keys: cmd.StringSlice("bundle-key"),
 				dir:         lakedir.Bundles(bundlePrefix),
@@ -119,6 +136,9 @@ type agentSetup struct {
 	token           func() string
 	tok             *string
 	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
+	tap             *bool        // --tap: nil leaves the agents' base URLs alone
+	tapAddr         string       // the tap's address, as the agents reach it
+	codexAuth       string       // how codex signs in, which picks its tap route
 }
 
 func (s *agentSetup) say(format string, a ...any) { _, _ = fmt.Fprintf(s.out, format+"\n", a...) }
@@ -164,6 +184,10 @@ func (s *agentSetup) connect(only []string) error {
 		} else if ok {
 			added++
 		}
+		if err := s.pointTap(a); err != nil {
+			errs = append(errs, err)
+			s.say("%s: %v", a, err)
+		}
 		if r := skillRoot[a]; !slices.Contains(roots, r) {
 			roots = append(roots, r)
 		}
@@ -188,7 +212,7 @@ func (s *agentSetup) connect(only []string) error {
 
 // present says whether an agent is installed: its command on PATH, or Cursor's folder.
 func (s *agentSetup) present(agent string) bool {
-	bin := map[string]string{"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor", "vscode": "code"}[agent]
+	bin := map[string]string{"claude": "claude", "codex": "codex", "grok": "grok", "gemini": "gemini", "cursor": "cursor", "vscode": "code"}[agent]
 	if _, err := s.lookPath(bin); err == nil {
 		return true
 	}
@@ -215,24 +239,21 @@ func (s *agentSetup) register(agent string) (bool, error) {
 		return false, nil
 	}
 	tok := s.writeToken()
-	header := "Ahto-Write: " + tok
 	headers := map[string]string{}
 	if tok != "" {
 		headers["Ahto-Write"] = tok
 	}
 	switch agent {
-	case "claude":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
-		if tok != "" {
-			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
+	case "claude", "gemini", "grok":
+		args := []string{"mcp", "add"}
+		if agent != "grok" { // grok mcp add writes the user config and has no --scope
+			args = append(args, "--scope", "user")
 		}
-		err = s.run("claude", args...)
-	case "gemini":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
+		args = append(args, "--transport", "http", "ahto", s.url)
 		if tok != "" {
-			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
+			args = append(args, "--header", "Ahto-Write: "+tok) // variadic: last, or it swallows the name and URL
 		}
-		err = s.run("gemini", args...)
+		err = s.run(agent, args...)
 	case "vscode":
 		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.url, "headers": headers})
 		err = s.run("code", "--add-mcp", string(b))
@@ -257,8 +278,8 @@ func (s *agentSetup) has(agent string) (bool, error) {
 	switch agent {
 	case "claude":
 		return s.run("claude", "mcp", "get", "ahto") == nil, nil
-	case "codex":
-		b, err := readIfAny(filepath.Join(s.home, ".codex", "config.toml"))
+	case "codex", "grok":
+		b, err := readIfAny(filepath.Join(s.home, "."+agent, "config.toml"))
 		return bytes.Contains(b, []byte("[mcp_servers.ahto]")), err
 	case "gemini":
 		return jsonHas(filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers")
@@ -285,10 +306,9 @@ func (s *agentSetup) addCodex(headers map[string]string) error {
 	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
 		b.WriteByte('\n')
 	}
-	q := func(v string) string { j, _ := json.Marshal(v); return string(j) } // a JSON string is a TOML basic string
-	fmt.Fprintf(&b, "\n[mcp_servers.ahto]\nurl = %s\n", q(s.url))
+	fmt.Fprintf(&b, "\n[mcp_servers.ahto]\nurl = %s\n", agent.TOMLString(s.url))
 	if t, ok := headers["Ahto-Write"]; ok {
-		fmt.Fprintf(&b, "http_headers = { %s = %s }\n", q("Ahto-Write"), q(t))
+		fmt.Fprintf(&b, "http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
 	}
 	return writePrivate(path, b.Bytes())
 }
@@ -355,33 +375,69 @@ func jsonHas(path, key string) (bool, error) {
 
 func readJSON(path string) (map[string]any, error) {
 	b, err := readIfAny(path)
-	if err != nil || len(bytes.TrimSpace(b)) == 0 {
-		return map[string]any{}, err
+	if err != nil {
+		return nil, err
+	}
+	return parseJSON(path, b)
+}
+
+// parseJSON is the JSON config b read from path; empty is an empty object.
+func parseJSON(path string, b []byte) (map[string]any, error) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return map[string]any{}, nil
 	}
 	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // numbers come back exactly as written
+	if err := d.Decode(&m); err != nil {
 		return nil, fmt.Errorf("%s is not plain JSON (%w); add ahto there by hand", path, err)
+	}
+	if d.More() {
+		return nil, fmt.Errorf("%s is not plain JSON (more than one value); add ahto there by hand", path)
 	}
 	return m, nil
 }
 
 // editJSON sets key.ahto in a JSON config file, keeping everything else in it.
 func editJSON(path, key string, server map[string]any) error {
-	m, err := readJSON(path)
+	b, err := readIfAny(path)
 	if err != nil {
 		return err
 	}
-	servers, _ := m[key].(map[string]any)
-	if servers == nil {
-		servers = map[string]any{}
-	}
-	servers["ahto"] = server
-	m[key] = servers
-	b, err := json.MarshalIndent(m, "", "  ")
+	out, err := rewriteJSON(path, b, func(m map[string]any) error {
+		servers, _ := m[key].(map[string]any)
+		if servers == nil {
+			servers = map[string]any{}
+		}
+		servers["ahto"] = server
+		m[key] = servers
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	return writePrivate(path, append(b, '\n'))
+	return writePrivate(path, out)
+}
+
+// rewriteJSON is the JSON config b read from path with edit applied. Every value stays as
+// it was, numbers exactly, but the file comes back with its keys sorted and indented by two
+// spaces.
+func rewriteJSON(path string, b []byte, edit func(m map[string]any) error) ([]byte, error) {
+	m, err := parseJSON(path, b)
+	if err != nil {
+		return nil, err
+	}
+	if err := edit(m); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if err := e.Encode(m); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // writePrivate writes a config that holds a token: 0600, its folder made if missing, and

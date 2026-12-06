@@ -35,11 +35,16 @@ const (
 // The debug methods only an admin may call. GetNodeStats names the machine's size and use,
 // and the key of the node (atlas/rfc/0037); the agent traffic carries the headers, tools
 // and, with bodies on, the prompts of every local agent's model calls, as the agent
-// service's run table does.
+// service's run table does; the agent session log keeps every MCP call an agent made and
+// its arguments.
 const (
-	nodeStats     protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
-	agentTraffic  protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentTraffic"
-	agentWatching protoreflect.FullName = "ahto.debug.v1.DebugService.WatchAgentTraffic"
+	nodeStats       protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
+	agentTraffic    protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentTraffic"
+	agentWatching   protoreflect.FullName = "ahto.debug.v1.DebugService.WatchAgentTraffic"
+	agentSessions   protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentSessions"
+	agentSessionGet protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentSession"
+	agentTurn       protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentTurn"
+	agentEfficiency protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentEfficiency"
 )
 
 var (
@@ -207,14 +212,16 @@ func adminRead(name protoreflect.Name) bool {
 // service names this node's peer ID, addresses and peers in every network it is in, which
 // links it across organizations (RFC 0034), so a member may not read it either. So are
 // the debug service's GetNodeStats, the signed snapshot of what this node uses, and its
-// agent traffic, which keeps what the agent service keeps for runs ahto did not start.
+// agent traffic, which keeps what the agent service keeps for runs ahto did not start,
+// and its agent session log, which keeps every MCP call a local agent made, and the
+// efficiency report, which names every tool and model the local agents used.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
 	switch m.Parent().FullName() {
 	case agentService, decideService, p2pService:
 		return true
 	}
 	switch m.FullName() {
-	case nodeStats, agentTraffic, agentWatching:
+	case nodeStats, agentTraffic, agentWatching, agentSessions, agentSessionGet, agentTurn, agentEfficiency:
 		return true
 	}
 	return false

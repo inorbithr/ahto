@@ -971,6 +971,33 @@ pub struct ListAgentTrafficResponse {
     #[prost(string, tag="8")]
     pub addr: ::prost::alloc::string::String,
 }
+/// GetAgentTurnRequest is the input of GetAgentTurn.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetAgentTurnRequest {
+    /// The agent's session, as packets give it; empty for an agent that sends none.
+    #[prost(string, tag="1")]
+    pub session: ::prost::alloc::string::String,
+    /// The exchange's number within the session, from 1, as packets give it.
+    #[prost(uint64, tag="2")]
+    pub turn: u64,
+}
+/// GetAgentTurnResponse is the output of GetAgentTurn.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetAgentTurnResponse {
+    /// The exchange's packets, oldest first: the model request, its reply, then the calls
+    /// the reply asked for. A request still waiting for its reply comes alone.
+    #[prost(message, repeated, tag="1")]
+    pub packets: ::prost::alloc::vec::Vec<AgentPacket>,
+    /// The tool sets the packets name.
+    #[prost(message, repeated, tag="2")]
+    pub tool_sets: ::prost::alloc::vec::Vec<AgentToolSet>,
+    /// The exchange from the request leaving to the reply's last byte, a client span with
+    /// gen_ai.* attributes and an event for its first byte and for each call the reply
+    /// asked for. Unset while the reply has not come, or when the tap no longer keeps the
+    /// request.
+    #[prost(message, optional, tag="3")]
+    pub span: ::core::option::Option<Span>,
+}
 /// WatchAgentTrafficRequest is the input of WatchAgentTraffic.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchAgentTrafficRequest {
@@ -1005,6 +1032,87 @@ pub mod watch_agent_traffic_response {
         #[prost(message, tag="3")]
         Summary(super::AgentTrafficSummary),
     }
+}
+/// GetAgentEfficiencyRequest is the input of GetAgentEfficiency.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetAgentEfficiencyRequest {
+    /// Only this agent's packets; empty counts every agent.
+    #[prost(string, tag="1")]
+    pub agent: ::prost::alloc::string::String,
+    /// Only this session's packets; empty counts every session.
+    #[prost(string, tag="2")]
+    pub session: ::prost::alloc::string::String,
+}
+/// GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetAgentEfficiencyResponse {
+    /// One row per tool, MCP server and skill tool offered or called, the most offered
+    /// first, at most 1,024.
+    #[prost(message, repeated, tag="1")]
+    pub tools: ::prost::alloc::vec::Vec<AgentToolEfficiency>,
+    /// One row per model, the most replies first, at most 32.
+    #[prost(message, repeated, tag="2")]
+    pub models: ::prost::alloc::vec::Vec<AgentModelEfficiency>,
+    /// The replies and calls counted, over every model.
+    #[prost(message, optional, tag="3")]
+    pub summary: ::core::option::Option<AgentTrafficSummary>,
+    /// The oldest and the newest packet counted; 0 when none was.
+    #[prost(uint64, tag="4")]
+    pub from_seq: u64,
+    #[prost(uint64, tag="5")]
+    pub to_seq: u64,
+    /// Replies whose request offered 256 tools or more: the tap keeps the first 256, so
+    /// tools past them are missing from offered.
+    #[prost(int64, tag="6")]
+    pub cut_requests: i64,
+    /// True when there were more tools or models than rows given.
+    #[prost(bool, tag="7")]
+    pub rows_cut: bool,
+}
+/// How the agents used one tool, MCP server or skill tool.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentToolEfficiency {
+    /// The tool's name; empty for a whole MCP server the provider connects to.
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+    /// The MCP server the tool belongs to, when it is one.
+    #[prost(string, tag="2")]
+    pub mcp_server: ::prost::alloc::string::String,
+    /// The kind its calls have: tool_call, mcp_call or skill_load.
+    #[prost(string, tag="3")]
+    pub kind: ::prost::alloc::string::String,
+    /// Replies to a request that offered it.
+    #[prost(int64, tag="4")]
+    pub offered: i64,
+    /// Calls the replies asked for, offered or not.
+    #[prost(int64, tag="5")]
+    pub called: i64,
+    /// Replies to a request that offered it which asked for no call of it. A whole MCP
+    /// server counts as called when any of its tools was.
+    #[prost(int64, tag="6")]
+    pub offered_unused: i64,
+    /// Raw bytes of its definition, schema included, the largest offered; 0 when it was
+    /// called but never offered.
+    #[prost(int64, tag="7")]
+    pub definition_bytes: i64,
+    /// Its definition's bytes summed over every request that offered it.
+    #[prost(int64, tag="8")]
+    pub offered_bytes: i64,
+    /// The median by nearest rank, over its calls, of the input and output tokens of the
+    /// reply that asked for the call and of the next reply in its session; 0 when it was
+    /// never called.
+    #[prost(int64, tag="9")]
+    pub tokens_around_p50: i64,
+}
+/// How one model answered.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentModelEfficiency {
+    /// The model the replies named; empty when they named none.
+    #[prost(string, tag="1")]
+    pub model: ::prost::alloc::string::String,
+    /// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+    #[prost(message, optional, tag="2")]
+    pub summary: ::core::option::Option<AgentTrafficSummary>,
 }
 include!("ahto.debug.v1.tonic.rs");
 // @@protoc_insertion_point(module)

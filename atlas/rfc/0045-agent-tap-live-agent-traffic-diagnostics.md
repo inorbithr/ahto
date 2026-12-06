@@ -5,7 +5,7 @@ title: "Agent tap: live agent traffic diagnostics"
 status: draft
 date: 2026-12-04
 public: false
-summary: "A light, local tap in `ahto serve` that shows, live, what every agent on the machine sends to its model and what comes back: model requests and responses, tool calls, MCP calls and skill loads, with tokens, latency, cache reads and bytes. It works for any provider (Claude Code, Codex, Grok Build, a local LLM) because the primary capture is a base-URL gateway every one of them supports, built on the existing egress handler; Claude's, Codex's and Grok's own OpenTelemetry, hooks and transcripts fill in what the wire cannot say (which skill loaded, which MCP server a tool came from). Live over REST (SSE), WebSocket and an `ahto agent tap` CLI, with MCP and skill efficiency per tool. Everything stays on the machine, bodies are off by default, credentials are never recorded. Docs only until reviewed; the UI design is reviewed by the owner before anything ships."
+summary: "A light, local tap in `ahto serve` that shows, live, what every agent on the machine sends to its model and what comes back: model requests and responses, tool calls, MCP calls and skill loads, with tokens, latency, cache reads and bytes. It works for any provider (Claude Code, Codex, Grok Build, a local LLM) because the primary capture is a base-URL gateway every one of them supports, built on the existing egress handler. The wire also names each skill loaded and each tool result's outcome; Claude's and Codex's own OpenTelemetry, hooks and transcripts fill in what it cannot say. Live over REST (SSE), WebSocket and an `ahto agent tap` CLI, with MCP and skill efficiency per tool. Everything stays on the machine, bodies are off by default, credentials are never recorded. Docs only until reviewed; the UI design is reviewed by the owner before anything ships."
 ---
 
 # Agent tap: live agent traffic diagnostics
@@ -35,7 +35,7 @@ goes live. The UI lane owns it; this RFC owns capture, the event contract, the A
 | Run events | `agent.proto` `RunEvent`; `runs.duckdb` `run_events` | prompt, tool_call, tool_result, usage, answer, patch for ahto's own runs; `ListRunEvents` only, no watch. |
 | Streams | `src/protocol/ws.go:22-35, 142-165`; REST SSE | A server stream goes out as SSE over REST and as WS `data`/`end`/`error` frames (64 calls per socket). `broadcast.Signal` is close-and-replace and the emitter blocks: there is no bounded queue or drop policy today. |
 | CLI output | `cli/output.go`, `src/ui` | `-o text|json|jsonl|csv`; Auto, Plain, Fancy and JSON renderers on `golang.org/x/term`. `ahto agent run` and `ahto agent runs` exist; nothing follows live. |
-| Setup | `cli/setup.go` | `ahto setup --agent` for claude, codex, gemini, cursor and vscode. Grok is not covered. |
+| Setup | `cli/setup.go` | `ahto setup --agent` for claude, codex, grok, gemini, cursor and vscode; `--tap` points Claude Code and Codex at the tap (chunk 3c). |
 
 ### Duplicates and what unifies them
 
@@ -57,9 +57,9 @@ installed; its docs were read.
 
 | Provider | Base URL | Own telemetry | Hooks | Transcripts |
 |---|---|---|---|---|
-| Claude Code | `ANTHROPIC_BASE_URL` (Messages API at `/v1/messages`; a subscription sign-in keeps working through it; it sends `x-claude-code-session-id`) | OTel logs with `CLAUDE_CODE_ENABLE_TELEMETRY=1`: `api_request` carries tokens, cost, `skill.name`, `mcp_server.name`, `mcp_tool.name`; bodies only with `OTEL_LOG_RAW_API_BODIES` | PreToolUse, PostToolUse, SessionStart, InstructionsLoaded and more; HTTP hooks | one JSONL per session under the user's Claude folder |
+| Claude Code | `ANTHROPIC_BASE_URL` (Messages API at `/v1/messages`; a subscription sign-in keeps working through it; it sends `x-claude-code-session-id`) | OTel logs with `CLAUDE_CODE_ENABLE_TELEMETRY=1`: `api_request` carries tokens, cost, `skill.name`, `mcp_server.name`, `mcp_tool.name`; bodies only with `OTEL_LOG_RAW_API_BODIES`. Without `OTEL_LOG_TOOL_DETAILS` it reports every MCP tool as `mcp_tool` and every skill as `custom_skill` (checked 2026-12-06), so the wire names them better | PreToolUse, PostToolUse, SessionStart, InstructionsLoaded and more; HTTP hooks | one JSONL per session under the user's Claude folder |
 | Codex | `openai_base_url` or a `[model_providers]` `base_url` (not from a project config); a ChatGPT sign-in uses the `backend-api/codex/responses` path, so the gateway passes paths through | `[otel]` events `codex.api_request`, `sse_event`, `tool_result` | `hooks.json`, `notify` | rollout JSONL per session |
-| Grok Build | `GROK_XAI_API_BASE_URL`, or a per-model `base_url` with `api_backend` `chat_completions`, `responses` or `messages` | `GROK_EXTERNAL_OTEL=1`; events include `skill_activated` and `mcp_server_connection` | its own hooks folder; it also reads Claude's hooks | its own sessions folder |
+| Grok Build | `GROK_XAI_API_BASE_URL`, or a per-model `base_url` with `api_backend` `chat_completions`, `responses` or `messages` | none documented (checked 2026-12-06; an earlier draft of this RFC named an OTel switch its docs do not have) | its own hooks folder; it also reads Claude's hooks | its own sessions folder |
 | Local LLMs (Ollama, llama.cpp, vLLM, LM Studio) | the server's OpenAI-compatible base URL | usually none | none | none |
 
 What the wire carries, decoded incrementally:
@@ -82,8 +82,9 @@ What the wire carries, decoded incrementally:
    proxy sees every model request and every streamed answer, for any provider. It is the only
    source that is the same for all of them and it measures real latency and bytes.
 2. **The agent's own OTel (attribution).** Only the agent knows which skill it loaded and which
-   MCP server a tool belongs to. Claude, Codex and Grok emit it; the OTLP receiver already
-   exists.
+   MCP server a tool belongs to. Claude and Codex emit it; Grok Build documents none. The OTLP
+   receiver already exists. Since 2026-12-06 the wire itself names skill loads (the `Skill`
+   tool's input) and tool outcomes (the results the next request hands back).
 3. **Hooks (truth for skill loads and tool outcomes).** Claude's InstructionsLoaded and
    PostToolUse say what loaded and what a tool returned, at the moment it happens.
 4. **Transcripts (backfill).** For sessions that started before the tap, or with no gateway.
@@ -125,7 +126,11 @@ What the wire carries, decoded incrementally:
     (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` through a one-shot `-c openai_base_url=...` for
     Codex, `GROK_XAI_API_BASE_URL`). It changes no file. This is the first way in.
   - `ahto setup --agent <name> --tap` writes the same setting into the agent's user config
-    and `ahto setup --agent <name> --tap=false` takes it out. Grok joins `ahto setup` here.
+    and `ahto setup --agent <name> --tap=false` takes it out: `env.ANTHROPIC_BASE_URL` in
+    Claude Code's `~/.claude/settings.json`, the top-level `openai_base_url` in Codex's
+    `~/.codex/config.toml`. A base URL of the person's own is left as it is, on and off.
+    Grok Build reads its API address from its environment only, so it is tapped in wrap
+    mode; `ahto setup` gives it the MCP server and the skill.
 - **Streaming stays streaming.** The tee copies bytes through unchanged and decodes them on the
   side; the agent sees the same bytes at the same time. The decoder never blocks the copy.
 
@@ -133,8 +138,8 @@ What the wire carries, decoded incrementally:
 
 - **OTel:** the OTLP receiver maps the agents' own log events into packets: Claude's
   `api_request` (with `skill.name`, `mcp_server.name`, `mcp_tool.name`), Codex's
-  `codex.api_request` and `tool_result`, Grok's `skill_activated` and
-  `mcp_server_connection`. `ahto agent tap -- <command>` sets the OTLP endpoint for the
+  `codex.api_request` and `tool_result`. Grok Build documents no OpenTelemetry export
+  (checked 2026-12-06). `ahto agent tap -- <command>` sets the OTLP endpoint for the
   process too. Content opt-ins (`OTEL_LOG_RAW_API_BODIES` and the like) are never set by ahto.
 - **Hooks:** `ahto setup --agent claude --tap` adds HTTP hooks for SessionStart,
   InstructionsLoaded, PreToolUse and PostToolUse that post to a loopback route on `ahto serve`.
@@ -204,6 +209,13 @@ Per tool, MCP tool and skill, over a window:
 | tool-definition size per turn | bytes of the request's `tools` array, measured; a token figure only where the provider reports one, otherwise labelled an estimate |
 | latency P50, P95, P99 | of `latency_ms` and of `ttft_ms`, per model, tool, MCP server, skill and session, nearest-rank over the packets in the window |
 
+Skills on the wire: a skill load is a call of the agent's `Skill` tool. Since 2026-12-06 the
+tap reads the skill's name from that call's `skill` input, so a `skill_load` packet says which
+skill loaded (`pdf`), and its table row stays the `Skill` tool's, since that is the tool the
+request offered. A request's list of skills is not read, so the table still cannot tell a
+request that offered no skills from a gateway that cannot see them, and adds no marker that
+would claim more.
+
 Percentiles are exact, not sketched: the ring holds at most 4,096 packets, so a sort of a
 copied window costs microseconds and runs only when asked. `ListAgentTraffic` and every
 `WatchAgentTraffic` summary frame carry the same three percentiles for the current filter. A
@@ -224,10 +236,10 @@ RPC is missing from it.
 
 | RPC | REST | What |
 |---|---|---|
-| `WatchAgentTraffic` | `GET /v1/debug/agent-traffic:watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
-| `ListAgentTraffic` | `GET /v1/debug/agent-traffic` | The packets the ring still holds, newest first, with the same filters. |
-| `GetAgentTurn` | `GET /v1/debug/agent-turns/{turn_id}` | A turn's header, packets and spans. |
-| `GetAgentEfficiency` | `GET /v1/debug/agent-efficiency` | The efficiency table for a window and an agent. |
+| `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
+| `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
+| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. |
+| `GetAgentEfficiency` | `GET /v1/debug/agent/efficiency` | The efficiency table over the packets the ring holds, for an agent and a session. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
 ### Live delivery
@@ -248,7 +260,7 @@ RPC is missing from it.
   Plain, Fancy and JSON renderers and `-o jsonl` for scripts. `--follow` is the default when
   the output is a terminal.
 - `ahto agent tap -- <command>` runs one agent through the tap (above).
-- `ahto agent tap turn <turn_id>`, `ahto agent tap efficiency`, `ahto agent tap sources`.
+- `ahto agent tap turn <turn_id>`, `ahto agent tap --efficiency`, `ahto agent tap sources`.
 - The design canvas shows the command as `ahto agents tap --follow`; the command is
   `ahto agent tap`, beside `ahto agent run` and `ahto agent runs`.
 
@@ -380,6 +392,96 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   not mark it. The side-listener server limits are folded into `loopback.Run`, the one server
   the OTLP receiver, the remote intake, the tap and pprof start, each with its write timeout
   (none for the tap and pprof, which stream).
+- 2026-12-06: follow-ups after chunk 2 merged. The agent session log reads
+  (`ListAgentSessions`, `GetAgentSession`) are now admin only when identity is on, the same rule
+  as the agent traffic reads (`adminOnly` in `src/identity/authorize.go`), with member and admin
+  rows in `TestAuthorize`. Three locked test log buffers fold onto `testwait.Buffer`. The bundle
+  fetch already used `loopback.HTTPSOrLocal`, and `agent.Config.Local` is a different rule (any
+  loopback host, no scheme check), so neither needed a change.
+- 2026-12-06: chunk 3a built, `GetAgentTurn`. Asked: one exchange of a session with its
+  span, so a slow or failed turn can be read whole. Found: a turn number is per session, and
+  the tap's session map clears after 4,096 sessions, so a number can come round again; the
+  OTLP receiver (`src/debug/otlp.go`) and the stored-span reader (`service.go`) build spans
+  from OTLP and stored rows, not from tap packets, so neither is a duplicate. Decided: no
+  turn id, the key is session and turn, and the newest exchange with that number wins (the
+  scan runs newest first and stops at the request that opened it). The span follows the
+  OpenTelemetry GenAI semantic conventions (development status): name `chat <model>`, kind
+  client, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.conversation.id`, the
+  usage tokens, `http.response.status_code`, `error.type` on a failed reply, and an event for
+  the first byte and for each call the reply asked for (`gen_ai.tool.name`,
+  `ahto.mcp.server`); the span id is the request's packet sequence. No span until the reply
+  has come. Built: the list and the turn share one backward ring scan; `ahto agent tap
+  --session S --turn N` prints the exchange and a span line. The RPC is admin only and on
+  the Debugger's list, as the list is. Measured on one core, a full ring of 1,024 exchanges
+  over 8 sessions: about 124 µs and 33 allocations a turn (the list page: about 54 µs, 15
+  allocations). Tests: `TestGetAgentTurn` (interleaved sessions, the span, an in-flight
+  turn, a repeated number, not found, the tap off), `TestAgentTapTurn`, the identity and
+  Debugger rows. Next: 3b, the efficiency table.
+- 2026-12-06: chunk 3b built: `GetAgentEfficiency` (`GET /v1/debug/agent/efficiency`) and
+  `ahto agent tap --efficiency`. One pass over the ring, oldest first, up to the newest packet
+  when the call starts, gives per tool, MCP server and skill: offered (replies whose request
+  listed it), called, offered and unused (offering replies none of whose calls used it),
+  definition bytes and bytes offered in all, and the median tokens around a call (its reply's
+  and the next reply's in the session, nearest rank); then each model's summary with the
+  same P50, P95 and P99 as the traffic list. A whole MCP server offered counts as used when
+  any of its tools is called. A request the tap cut at 256 tools is counted in
+  `cut_requests`; past 1,024 tool rows or 32 models the rarest are left out and `rows_cut`
+  says so. It reuses the traffic list's stats and ring reader, is admin only with identity
+  on (rows in `TestAuthorize`) and on the MCP refusal list. Measured on one core over a full
+  ring of 4,096 packets: about 465 µs and 7 allocations a call. Success %, retries, skill
+  loads through OTel and latency per tool stay for later chunks. Next: `ahto setup --tap`
+  and Grok in wrap mode (3c), then turn spans over OTLP (3d).
+- 2026-12-06: chunk 3c, first part: Grok in wrap mode. `ahto agent tap -- grok ...` sets
+  `GROK_XAI_API_BASE_URL` to the tap's xai route for that process, beside
+  `ANTHROPIC_BASE_URL`. The route's upstream already ends in xAI's `/v1` (Grok's default
+  base URL, docs.x.ai settings reference, checked 2026-12-06), so the variable carries no
+  `/v1` and Grok's `/chat/completions` reaches `/v1/chat/completions`
+  (`TestTapCommandGrok`, through a real tap). The efficiency section now says what the tap
+  can and cannot say about skills. Next: `ahto setup --tap` and Grok in `ahto setup`.
+- 2026-12-06: chunk 3c, second part: `ahto setup --tap`. `--tap` sets Claude Code's
+  `env.ANTHROPIC_BASE_URL` and Codex's top-level `openai_base_url` to the tap's routes
+  (Codex's ChatGPT route on a subscription, the OpenAI route on an API key), says so when
+  it already does, and `--tap=false` takes out only a tap URL. A base URL of the person's
+  own (a proxy, a gateway) is never changed or printed. Codex's TOML is edited by line, so
+  its comments and order stay, and the result is read back; a file ahto cannot read safely
+  is refused with a "set it there by hand" error. `--tap` with `--tap-listen off` is an
+  error. Grok Build joins `ahto setup`: `grok mcp add --transport http ahto ...` (no scope
+  flag; the server lands under `[mcp_servers.ahto]` in `~/.grok/config.toml`, which is how
+  setup sees it is there) and the skill in `~/.grok/skills/`. Its base URL comes from
+  `GROK_XAI_API_BASE_URL` in the environment only (docs.x.ai settings and settings
+  reference, checked 2026-12-06), so `--tap` tells the person to run it as
+  `ahto agent tap -- grok`. Known cost: rewriting Claude Code's settings re-sorts its keys,
+  the same as setup already does for Cursor. Tests: `cli/setup_tap_test.go`. Next: turn
+  spans over OTLP (3d), then Claude HTTP hooks.
+- 2026-12-06: chunk 3c, third part: tool results and skill names from the wire. Found: every
+  request repeats the whole conversation, so the results new in a request are the ones after
+  the model's last turn (the whole input when there is none). The tap now reads them from the
+  three request formats (Messages `tool_result` blocks, chat `tool` messages, Responses
+  `function_call_output` and `custom_tool_call_output`) and pushes one `tool_result` packet
+  each, between the request and the reply, named by the call it answers, with its size and
+  error flag; its content is never kept. A `skill_load` now carries the skill's name from the
+  `Skill` call's `skill` input, read whole or as it streams. Claude Code's own OTel says less
+  here without `OTEL_LOG_TOOL_DETAILS` (`mcp_tool`, `custom_skill`; code.claude.com
+  monitoring-usage, checked 2026-12-06), which ahto never sets, so the wire is the better
+  source. Grok Build documents no OTel export (docs.x.ai, checked 2026-12-06); the provider
+  table is corrected. `GetAgentTurn` turns results and skill loads into span events. Proof:
+  `TestRequestRead` (results cases), `TestSkillName`, `TestGetAgentTurn`, the tap's packet order
+  tests. Measured on one core: `ReadRequest` 45.5 µs on the same body as before (45.2 µs),
+  0 allocations; a first version cost 19% more because it walked each message whole to find
+  its role, and stopping at the role or a non-message type removed that. The profile is JSON
+  skipping (`skipValue`, `IndexByte`), as before. Next: turn spans over OTLP (3d), then
+  Claude HTTP hooks.
+- 2026-12-06: review notes on the third part. A skill's name is kept only when it can be one
+  (letters, digits, `-`, `_`, `.`, `:`, at most 128 bytes), so free text from a model never
+  reaches a packet or `ahto.skill.name`; the streamed `Skill` input is cleared once the name
+  is found. Span events are sorted by time: a result carries its request's time, before the
+  first byte. Correction to the entry above: its "same body" was not, since the fixture had
+  gained tool results. `BenchmarkReadRequest` now keeps the old body as `plain` beside
+  `results`: plain 40.4 to 41.6 µs (the reviewer's base was 40.5 µs), results 45.5 µs on its
+  larger body, both 0 allocations, so reading results costs nothing on the same body. Proof:
+  `TestSkillName` (plugin name, not a name, too long, input cleared), `TestRequestRead` (no
+  model turn in both formats, a prompt after answered and after unanswered results),
+  `TestGetAgentTurn` (events in time order).
 
 ## One SSE reader (issue 704, 2026-12-04)
 

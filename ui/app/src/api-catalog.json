@@ -117,10 +117,24 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentEfficiency",
+    "method": "GET",
+    "path": "/v1/debug/agent/efficiency",
+    "description": "Says how well the agents use the tools they are offered, over the packets the tap\nkeeps: per tool, MCP server and skill tool, how often requests offered it, how often\nreplies called it, how often it was offered and not called, what its definition cost\nin bytes, and the tokens around its calls; per model, the summary of its replies. It\nfails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never\nsee this rpc."
+  },
+  {
+    "tag": "debug",
     "name": "GetAgentSession",
     "method": "GET",
     "path": "/v1/debug/agent/sessions/{id}",
     "description": "One MCP session with the tool calls the log still keeps, oldest first. Arguments and\nresults are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys\nmasked; identity tools keep neither. NOT_FOUND for an unknown or dropped session."
+  },
+  {
+    "tag": "debug",
+    "name": "GetAgentTurn",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic/turns/{turn}",
+    "description": "One exchange of an agent's session as the tap saw it: the model request, its reply and\nthe tool, MCP and skill calls the reply asked for, oldest first, with the exchange as\none span in the OpenTelemetry GenAI conventions. When a session's turn number came\nround again, the newest exchange is the one given. NOT_FOUND when the tap keeps none\nof it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see\nthis rpc."
   },
   {
     "tag": "debug",

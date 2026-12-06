@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,8 +97,10 @@ func agentTap() *ucli.Command {
 		ArgsUsage: "[-- command [args...]]",
 		Description: "Lists the newest packets, oldest first, then their summary. --follow keeps printing " +
 			"packets as they come. With a command, runs it with its model calls sent through the tap " +
-			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url) and prints its packets on " +
-			"stderr while it runs, then their summary.",
+			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url, grok by GROK_XAI_API_BASE_URL) and prints its packets on " +
+			"stderr while it runs, then their summary. --turn lists one exchange of a session: its request, " +
+			"reply and the calls the reply asked for, then its span. --efficiency says how well the agents " +
+			"use the tools they are offered.",
 		Flags: []ucli.Flag{
 			&ucli.BoolFlag{Name: "follow", Aliases: []string{"f"}, Usage: "keep printing packets as they come, until interrupted"},
 			&ucli.StringFlag{Name: "agent", Usage: "only this agent's packets"},
@@ -104,6 +108,8 @@ func agentTap() *ucli.Command {
 			&ucli.StringFlag{Name: "name", Usage: "only the packets that name this tool or skill"},
 			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
+			&ucli.Uint64Flag{Name: "turn", Usage: "only this turn of --session, its newest exchange, with its OpenTelemetry span"},
+			&ucli.BoolFlag{Name: "efficiency", Usage: "how well the agents use the tools they are offered: offered, called, unused, definition bytes and the tokens around each call, then each model's summary"},
 			gatewayFlag(""),
 			outputFlag(),
 		},
@@ -116,8 +122,24 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 		Agent: cmd.String("agent"), Session: cmd.String("session"), Name: cmd.String("name"), Kinds: cmd.StringSlice("kind"),
 	}
 	wrap := cmd.Args().Present()
+	if cmd.Bool("efficiency") {
+		if wrap || cmd.Bool("follow") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
+			return errors.New("--efficiency reads the whole tap once: it takes only --agent and --session")
+		}
+		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+			return tapEfficiency(ctx, cmd, c)
+		})
+	}
 	if (wrap || cmd.Bool("follow")) && cmd.String("output") == "json" {
 		return errors.New("a followed tap prints one packet per line: use -o jsonl, csv or text")
+	}
+	if cmd.IsSet("turn") {
+		if wrap || cmd.Bool("follow") {
+			return errors.New("--turn lists one exchange: it takes neither a command nor --follow")
+		}
+		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+			return tapTurn(ctx, cmd, c)
+		})
 	}
 	return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
 		size := int32(min(max(cmd.Int("limit"), 1), tapRing)) //nolint:gosec // bounded
@@ -159,6 +181,79 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 	})
 }
 
+// tapTurn prints one exchange of a session, oldest first, then its span on one line.
+func tapTurn(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient) error {
+	out, err := c.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Session: cmd.String("session"), Turn: cmd.Uint64("turn")})
+	if err != nil {
+		return err
+	}
+	pk := out.GetPackets()
+	t := newTable(len(pk), tapHeader...)
+	for _, p := range pk {
+		t.Add(packetCells(p)...)
+	}
+	if err := printProto(cmd, pk, out, t); err != nil {
+		return err
+	}
+	if cmd.String("output") == "text" {
+		_, err = fmt.Fprintln(cmd.Writer, spanLine(out.GetSpan()))
+	}
+	return err
+}
+
+// spanLine is s on one line: its name, duration and attributes; or why there is none.
+func spanLine(s *debugv1.Span) string {
+	if s == nil {
+		return "no span yet: the reply has not come"
+	}
+	var b strings.Builder
+	b.WriteString("span ")
+	b.WriteString(s.GetSpanId())
+	b.WriteString(" · ")
+	b.WriteString(s.GetName())
+	b.WriteString(" · ")
+	b.WriteString(micros(s.GetDurationUs()))
+	for _, a := range s.GetAttributes() {
+		b.WriteString(" · ")
+		b.WriteString(a.GetKey())
+		b.WriteByte('=')
+		b.WriteString(flat(a.GetValue(), 80))
+	}
+	return b.String()
+}
+
+// tapEfficiency prints a row per tool the agents were offered or called, most offered
+// first, then a line per model and the summary of all.
+func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient) error {
+	out, err := c.GetAgentEfficiency(ctx, &debugv1.GetAgentEfficiencyRequest{Agent: cmd.String("agent"), Session: cmd.String("session")})
+	if err != nil {
+		return err
+	}
+	rows := out.GetTools()
+	t := newTable(len(rows), "NAME", "SERVER", "KIND", "OFFERED", "CALLED", "UNUSED", "DEF BYTES", "TOKENS AROUND")
+	n := func(v int64) string { return strconv.FormatInt(v, 10) }
+	for _, r := range rows {
+		t.Add(records.Dash(r.GetName()), records.Dash(r.GetMcpServer()), r.GetKind(), n(r.GetOffered()), n(r.GetCalled()),
+			n(r.GetOfferedUnused()), n(r.GetDefinitionBytes()), n(r.GetTokensAroundP50()))
+	}
+	if err := printProto(cmd, rows, out, t); err != nil || cmd.String("output") != "text" {
+		return err
+	}
+	var b strings.Builder
+	for _, m := range out.GetModels() {
+		fmt.Fprintf(&b, "%s: %s\n", m.GetModel(), summaryLine(m.GetSummary()))
+	}
+	fmt.Fprintf(&b, "all, seq %d to %d: %s\n", out.GetFromSeq(), out.GetToSeq(), summaryLine(out.GetSummary()))
+	if k := out.GetCutRequests(); k > 0 {
+		fmt.Fprintf(&b, "%d requests offered more tools than the tap keeps: their counts are low\n", k)
+	}
+	if out.GetRowsCut() {
+		b.WriteString("more tools or models than a report gives: the rarest are left out\n")
+	}
+	_, err = io.WriteString(cmd.Writer, b.String())
+	return err
+}
+
 // tapRun runs the command of cmd's arguments with its model calls through the tap that
 // out names, prints its packets on stderr while it runs and their summary after, and
 // exits with its exit code.
@@ -198,21 +293,58 @@ const (
 	tapSummaryWait = 1250 * time.Millisecond // for the summary after them
 )
 
-// tapCommand is args with the model calls of the agent it starts sent through the tap
-// at addr, and the environment to add. claude reads ANTHROPIC_BASE_URL. codex takes
-// openai_base_url on its command line and sends <base>/responses and <base>/models: at
-// the ChatGPT backend when it signs in with a subscription, at the API with a key.
-func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
+// tapURL is the base URL the agent named sends its model calls to through the tap at
+// addr, or "" when the tap has no route for it. claude reads ANTHROPIC_BASE_URL. codex
+// takes openai_base_url and sends <base>/responses and <base>/models: at the ChatGPT
+// backend when it signs in with a subscription, at the API with a key. grok reads
+// GROK_XAI_API_BASE_URL, which stands for xAI's /v1: the tap's xai route ends there.
+func tapURL(addr, name, codexAuth string) string {
 	base := "http://" + addr + "/tap/"
-	env := []string{"ANTHROPIC_BASE_URL=" + base + "anthropic"}
-	if filepath.Base(args[0]) == "codex" {
-		u := base + "codex/codex"
+	switch name {
+	case "claude":
+		return base + "anthropic"
+	case "grok":
+		return base + "xai"
+	case "codex":
 		if codexAuth == agent.AuthAPIKey {
-			u = base + "openai/v1"
+			return base + "openai/v1"
 		}
-		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(u)}, args[1:]...)
+		return base + "codex/codex"
+	}
+	return ""
+}
+
+// isTapURL says whether a base URL is one the tap gives (tapURL) at a loopback address:
+// plain http to this machine, its path under /tap/. A proxy of the person's own, even with
+// /tap/ in its path, is not.
+func isTapURL(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.User != nil || !strings.HasPrefix(u.Path, "/tap/") {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsLoopback()
+}
+
+// tapCommand is args with the model calls of the agent it starts sent through the tap
+// at addr, and the environment to add: codex takes its base URL on its command line, the
+// others from the environment.
+func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
+	env := []string{"ANTHROPIC_BASE_URL=" + tapURL(addr, "claude", ""), "GROK_XAI_API_BASE_URL=" + tapURL(addr, "grok", "")}
+	if filepath.Base(args[0]) == "codex" {
+		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(tapURL(addr, "codex", codexAuth))}, args[1:]...)
 	}
 	return args, env
+}
+
+// tapListenFlag is the tap's address: where ahto serve runs it, and where ahto setup
+// points the agents.
+func tapListenFlag() *ucli.StringFlag {
+	return &ucli.StringFlag{Name: "tap-listen", Value: agenttap.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "TAP_LISTEN"), Usage: "loopback host:port of the agent tap, which passes an agent's model calls through /tap/<provider>/ (anthropic, openai, codex, xai, local/<agent>) and shows them in the debugger; \"off\" turns it off. Never in public mode or with protocol.allow_remote"}
 }
 
 // tapWatch prints the packets from seq from on until ctx ends or the stream does.
