@@ -556,6 +556,28 @@ func TestSplitMCPName(t *testing.T) {
 	}
 }
 
+// TestSetMCPName: the name SetMCPName writes is the one SplitMCPName reads, and it is cut
+// at the field limit.
+func TestSetMCPName(t *testing.T) {
+	var f []byte
+	for _, c := range []struct{ server, tool string }{{"ahto", "source_search"}, {"github", "get_issue"}, {"docs", "a__b"}} {
+		SetMCPName(&f, c.server, c.tool)
+		if want := MCPPrefix + c.server + MCPSep + c.tool; string(f) != want {
+			t.Errorf("SetMCPName(%q, %q) = %q, want %q", c.server, c.tool, f, want)
+		}
+		if s, tool, ok := SplitMCPName(f); !ok || string(s) != c.server || string(tool) != c.tool {
+			t.Errorf("SplitMCPName(%q) = %q, %q, %v", f, s, tool, ok)
+		}
+	}
+	SetMCPName(&f, strings.Repeat("s", maxField), "tool")
+	if len(f) != maxField || !bytes.HasPrefix(f, []byte(MCPPrefix)) {
+		t.Errorf("a long server: %d bytes, want %d", len(f), maxField)
+	}
+	if n := testing.AllocsPerRun(100, func() { SetMCPName(&f, "github", "get_issue") }); n != 0 && !racetest.Enabled {
+		t.Errorf("%.0f allocations", n)
+	}
+}
+
 func TestNumber(t *testing.T) {
 	cases := []struct {
 		in string
