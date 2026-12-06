@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bytes"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -298,7 +299,8 @@ func boolv(b bool) *commonpb.AnyValue {
 	return &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: b}}
 }
 
-// TestCodexToolResult: the event is named by its span event name or its event.name.
+// TestCodexToolResult: the event is named by its span event name, a log record's event
+// name, or its event.name attribute.
 func TestCodexToolResult(t *testing.T) {
 	for _, c := range []struct {
 		e    *tracepb.Span_Event
@@ -310,8 +312,23 @@ func TestCodexToolResult(t *testing.T) {
 		{&tracepb.Span_Event{Name: "x", Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str("codex.api_request")}}}, false},
 		{&tracepb.Span_Event{}, false},
 	} {
-		if got := codexToolResult(c.e); got != c.want {
+		if got := codexToolResult(c.e.GetName(), c.e.GetAttributes()); got != c.want {
 			t.Errorf("%v: %v, want %v", c.e, got, c.want)
+		}
+	}
+	// A log record names the event by its EventName or its event.name.
+	for _, c := range []struct {
+		l    *logspb.LogRecord
+		want bool
+	}{
+		{&logspb.LogRecord{EventName: "codex.tool_result"}, true},
+		{&logspb.LogRecord{Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str("codex.tool_result")}}}, true},
+		{&logspb.LogRecord{EventName: "codex.user_prompt"}, false},
+		{&logspb.LogRecord{Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str("codex.sse_event")}}}, false},
+		{&logspb.LogRecord{}, false},
+	} {
+		if got := codexToolResult(c.l.GetEventName(), c.l.GetAttributes()); got != c.want {
+			t.Errorf("%v: %v, want %v", c.l, got, c.want)
 		}
 	}
 }
@@ -343,7 +360,7 @@ func TestPushCodex(t *testing.T) {
 			"shell", "", "", 0, 0},
 	} {
 		ring := agenttap.NewRing(4)
-		(&Store{}).pushCodex(ring, c.e)
+		(&Store{}).pushCodex(ring, c.e.GetAttributes(), c.e.GetTimeUnixNano())
 		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
 		if len(got) != 1 {
 			t.Fatalf("%s: %d packets", c.name, len(got))
@@ -442,6 +459,88 @@ func TestCodexEventsDivert(t *testing.T) {
 	}
 }
 
+// codexLogExport is an OTLP log export from service with a tool result record, timed only
+// by when it was observed, and an API request record.
+func codexLogExport(t *testing.T, service string) []byte {
+	t.Helper()
+	e := codexEvent("tool_name", "shell", "output_length", intv(64))
+	b, err := proto.Marshal(&logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
+		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str(service)}}},
+		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
+			{EventName: "codex.tool_result", ObservedTimeUnixNano: 1764493200500000000, Attributes: e.GetAttributes(),
+				Body: str("content-marker")},
+			{EventName: "codex.api_request", TimeUnixNano: 1764493200000000000, Attributes: []*commonpb.KeyValue{{Key: "model", Value: str("x")}}},
+		}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestCodexLogsDivert: Codex's log export is held to the trace rule. On the loopback
+// receiver with the tap on, a tool result record becomes a packet and is not stored, and
+// its other records stay log rows. The remote intake, another service and the tap off keep
+// every record as a row.
+func TestCodexLogsDivert(t *testing.T) {
+	st := openStore(t)
+	ring := agenttap.NewRing(16)
+	st.SetTap(ring)
+	loop := httptest.NewServer(st.Handler())
+	t.Cleanup(loop.Close)
+	const token = "s3cret-token-0123456"
+	remote := httptest.NewServer(st.IngestHandler(token, nil))
+	t.Cleanup(remote.Close)
+	s := NewServer(st, nil, nil)
+	rows := func(service string) []*debugv1.LogRecord {
+		t.Helper()
+		resp, err := s.ListLogs(t.Context(), &debugv1.ListLogsRequest{Service: service})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.GetLogs()
+	}
+	send := func(url, service string, h ...string) {
+		t.Helper()
+		if code, body := post(t, url+"/v1/logs", "application/x-protobuf", codexLogExport(t, service), false, h...); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", service, code, body)
+		}
+	}
+
+	send(loop.URL, "codex_cli_rs")
+	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
+	if len(got) != 1 {
+		t.Fatalf("loopback: %d packets %v", len(got), got)
+	}
+	p := &got[0]
+	if p.Kind != agenttap.KindToolResult || string(p.Agent) != "codex" || string(p.Provider) != "otlp" || string(p.Name) != "shell" ||
+		string(p.CallID) != "call_1" || p.Bytes != 64 || !p.Time.Equal(time.Unix(0, 1764493200500000000)) {
+		t.Errorf("packet %v agent %q provider %q name %q call %q bytes %d time %v", p.Kind, p.Agent, p.Provider, p.Name, p.CallID, p.Bytes, p.Time)
+	}
+	for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+		if bytes.Contains(f, []byte("marker")) {
+			t.Errorf("content or identity reached a packet: %q", f)
+		}
+	}
+	if r := rows("codex_cli_rs"); len(r) != 1 || strings.Contains(r[0].String(), "marker") {
+		t.Errorf("loopback: rows %v, want the API request only", r)
+	}
+
+	send(remote.URL, "codex_cli_rs-remote", "Host", "ahto.example:4318", "Authorization", "Bearer "+token)
+	send(loop.URL, "shop")
+	st.SetTap(nil)
+	send(loop.URL, "codex_cli_rs-remote")
+	if last := ring.Last(); last != 1 {
+		t.Errorf("%d packets, want only the loopback codex export's 1", last)
+	}
+	if n := len(rows("codex_cli_rs-remote")); n != 4 {
+		t.Errorf("remote and tap off: %d rows, want 4", n)
+	}
+	if n := len(rows("shop")); n != 2 {
+		t.Errorf("another service: %d rows, want 2", n)
+	}
+}
+
 // TestPushCodexZeroAlloc: once the pool is warm, a tool result event to a packet allocates
 // nothing.
 func TestPushCodexZeroAlloc(t *testing.T) {
@@ -452,9 +551,9 @@ func TestPushCodexZeroAlloc(t *testing.T) {
 	e := codexEvent("tool_name", "get_issue", "tool_namespace", "mcp__github__", "mcp_tool", boolv(true), "duration_ms", intv(12), "output_length", intv(900))
 	st := &Store{}
 	for range 256 {
-		st.pushCodex(ring, e)
+		st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano())
 	}
-	if n := testing.AllocsPerRun(100, func() { st.pushCodex(ring, e) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano()) }); n != 0 {
 		t.Errorf("%.0f allocations an event", n)
 	}
 }
@@ -467,8 +566,8 @@ func BenchmarkPushCodex(b *testing.B) {
 	st := &Store{}
 	b.ReportAllocs()
 	for b.Loop() {
-		if codexToolResult(e) {
-			st.pushCodex(ring, e)
+		if codexToolResult(e.GetName(), e.GetAttributes()) {
+			st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano())
 		}
 	}
 }

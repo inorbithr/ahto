@@ -8,7 +8,6 @@ import (
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
-	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/inorbithr/ahto/src/agenttap"
 )
@@ -20,9 +19,11 @@ import (
 // (user.email, user.account_uuid, organization.id) never reach a packet, and server_name
 // and error come only when the person switched tool details on, which ahto never does.
 //
-// Codex reports each tool run as a codex.tool_result event on its trace export
-// (openai/codex, codex-rs/otel, checked 2026-12-06); `ahto tap codex` points that export
-// at the loopback receiver. The event's trace-safe fields give the tool, its call id, how
+// Codex reports each tool run as a codex.tool_result event on its trace export, and on
+// its log export when one is set (openai/codex, codex-rs/otel, checked 2026-12-06);
+// `ahto tap codex` points the trace export at the loopback receiver. Either way the
+// event goes to the tap and is not stored, since it carries the tool's arguments and
+// output. The event's trace-safe fields give the tool, its call id, how
 // long it ran, whether it failed and the size of what it returned. Its arguments and
 // output, and the identity fields (user.email, user.account_id, auth_mode), are never
 // read.
@@ -156,28 +157,32 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 	pushEvent(r, p)
 }
 
-// codexToolResult reports whether span event e is Codex's codex.tool_result.
-func codexToolResult(e *tracepb.Span_Event) bool {
-	const name = "codex.tool_result"
-	if e.GetName() == name {
+// codexToolResult reports whether an event named name with attributes attrs is Codex's
+// codex.tool_result: a span event or a log record, named by its own name or its
+// event.name attribute.
+func codexToolResult(name string, attrs []*commonpb.KeyValue) bool {
+	const want = "codex.tool_result"
+	if name == want {
 		return true
 	}
-	for _, kv := range e.GetAttributes() {
+	for _, kv := range attrs {
 		if kv.GetKey() == "event.name" {
-			return kv.GetValue().GetStringValue() == name
+			return kv.GetValue().GetStringValue() == want
 		}
 	}
 	return false
 }
 
-// pushCodex pushes Codex's tool result event e to r as a tool result. A tool outside the
-// default namespace is named as Codex shows it, namespace then name (mcp__github__ and
-// get_issue make mcp__github__get_issue). It does not allocate once the pool is warm.
-func (st *Store) pushCodex(r *agenttap.Ring, e *tracepb.Span_Event) {
-	p := st.packet(agenttap.KindToolResult, "codex", e.GetTimeUnixNano())
+// pushCodex pushes Codex's tool result event, at times (the first that is set) with
+// attributes attrs, to r as a tool result. The event comes from a span or a log record.
+// A tool outside the default namespace is named as Codex shows it, namespace then name
+// (mcp__github__ and get_issue make mcp__github__get_issue). It does not allocate once
+// the pool is warm.
+func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times ...uint64) {
+	p := st.packet(agenttap.KindToolResult, "codex", times...)
 	var name, namespace string
 	var mcp bool
-	for _, kv := range e.GetAttributes() {
+	for _, kv := range attrs {
 		v := kv.GetValue()
 		switch kv.GetKey() {
 		case "conversation.id":
