@@ -566,6 +566,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
 		srv := debug.NewServer(nil, err, src)
+		srv.AllowRemote(cfg.Protocol.AllowRemote)
 		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
 			st, err := debug.Open(rctx, cfg.Debug)
 			if err != nil {
@@ -583,6 +584,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		return srv, stop, nil
 	}
 	srv := debug.NewServer(st, nil, src)
+	srv.AllowRemote(cfg.Protocol.AllowRemote)
 	if _, err := run(srv, st); err != nil {
 		stop()
 		return nil, nil, err
