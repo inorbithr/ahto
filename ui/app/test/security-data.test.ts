@@ -18,6 +18,7 @@ import {
   epssBands,
   feedNotice,
   feedsCheck,
+  feedsState,
   underFeeds,
   findingsCheck,
   foldersLine,
@@ -318,4 +319,13 @@ test("feedsCheck: the posture's feeds state is the rule, the rows only add failu
   assert.equal(feedsCheck(ok, now, { feeds: FeedState.SYNCED }).level, "good");
   assert.equal(feedsCheck(ok, now, { feeds: FeedState.UNSPECIFIED }).level, "risk");
   assert.equal(feedsCheck(ok, now).level, "risk");
+});
+
+test("feedsState: one state for many postures, never synced first, none when no posture says", () => {
+  const S = FeedState;
+  assert.equal(feedsState([]), undefined);
+  assert.equal(feedsState([{ feeds: S.UNSPECIFIED }]), undefined);
+  assert.equal(feedsState([{ feeds: S.SYNCED }, { feeds: S.NEVER_SYNCED }, { feeds: S.STALE }])?.feeds, S.NEVER_SYNCED);
+  assert.deepEqual(feedsState([{ feeds: S.SYNCED, synced: 5 }, { feeds: S.STALE, synced: 2 }, { feeds: S.STALE, synced: 3 }]), { feeds: S.STALE, synced: 3 });
+  assert.deepEqual(feedsState([{ feeds: S.SYNCED, synced: 7 }, { feeds: S.UNSPECIFIED }]), { feeds: S.SYNCED, synced: 7 });
 });

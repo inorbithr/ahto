@@ -22,6 +22,7 @@ import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
 import { homeRepos, usePins } from "../pins.ts";
 import {
   feedNotice,
+  feedsState,
   feedsCheck,
   findingsCheck,
   gradeLetter,
@@ -250,7 +251,17 @@ function KCrashes() {
 const GRADES = ["A", "B", "C", "D", "E", "F"];
 
 /** The first posture whose advisory feeds never synced or are stale (the grades beside it cannot be trusted), if any. */
-const feedPosture = (all: readonly RepoPosture[] | null | undefined) => all?.find((x) => x.p && feedNotice(x.p.feeds))?.p ?? null;
+const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
+  const state = feedsState((all ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds }] : [])))?.feeds;
+  return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
+};
+
+/** The repositories' feeds state as one, the same one the Security lens reads (the postures are cached, so no
+ *  new request): what the feeds tiles, Lowest grade and Known exploited agree on. */
+function useFeedState(repos: RepoLake[]) {
+  const all = usePostures(repos);
+  return feedsState((all.data ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds, synced: ms(x.p.feedsSynced) }] : [])));
+}
 
 function KGrades({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
@@ -273,7 +284,8 @@ function KGrades({ repos }: { repos: RepoLake[] }) {
 function KSources({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const check = feeds ? feedsCheck(feeds, now) : null;
+  const state = useFeedState(repos);
+  const check = feeds ? feedsCheck(feeds, now, state) : null;
   const ok = feeds?.filter((f) => f.status !== "failed").length ?? 0;
   return (
     <Kpi
@@ -615,7 +627,8 @@ function PKev({ repos }: { repos: RepoLake[] }) {
 function PSources({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const check = feeds ? feedsCheck(feeds, now) : null;
+  const state = useFeedState(repos);
+  const check = feeds ? feedsCheck(feeds, now, state) : null;
   return (
     <Panel title="Advisory feeds" description={check?.answer} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
       {error && !feeds ? (

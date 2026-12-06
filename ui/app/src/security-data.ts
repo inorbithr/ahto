@@ -253,6 +253,19 @@ export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
   return feeds === FeedState.NEVER_SYNCED ? "unchecked" : feeds === FeedState.STALE ? "watch" : level;
 }
 
+/** The feeds state of a set of postures (one per repository) as one: never synced beats stale beats synced,
+ *  with the latest check the stale or synced ones name; undefined when no posture says (none read, or an older
+ *  gateway that sends no state), so the row-based rule of `feedsCheck` applies. */
+export function feedsState(list: readonly { feeds: FeedState; synced?: number }[]): { feeds: FeedState; synced?: number } | undefined {
+  for (const state of [FeedState.NEVER_SYNCED, FeedState.STALE, FeedState.SYNCED]) {
+    const of = list.filter((x) => x.feeds === state);
+    if (!of.length) continue;
+    const times = of.flatMap((x) => (x.synced === undefined ? [] : [x.synced]));
+    return { feeds: state, synced: times.length ? Math.max(...times) : undefined };
+  }
+  return undefined;
+}
+
 /** One check behind the safety level: its answer in a few words and why. */
 export type Check = { key: string; name: string; level: Level; answer: string; why: string };
 

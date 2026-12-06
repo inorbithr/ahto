@@ -1075,6 +1075,10 @@ under a notice (a first review found the headline and the tiles still green). `f
 posture feeds state as its rule (one row, the server's `feed_max_age`) and keeps the per-feed
 failures as extra text; the old 7 and 30 day row limits remain only for a gateway that sends no
 state. The never-synced text names `lake.security.first_sync: false` (no automatic first sync).
+Home's two feeds tiles read the same state through `feedsState` (one state over the repositories'
+cached postures; the row rule only when no posture says). The server's stale rule uses the newest
+sync, the old row rule used the oldest feed, so one very old feed next to a fresh one now reads good
+when the server says synced.
 One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
 posture list; Home's lowest-grade tile adds the title and loses its green.
 Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.
