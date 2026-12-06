@@ -1731,6 +1731,20 @@ of one per unit (the advisories and speed services had the same gap).
   this-network addresses, placeholder paths, a bare key prefix and masked examples, all
   dismissed.
 
+## Demo 2fed8ea1 (2026-12-06)
+
+- **Demo.** main 2fed8ea1 (`v0.1.8-162-g2fed8ea1`) deployed once main CI on it was green;
+  the deploy started at 12:17:15 UTC and finished at 12:18:06 UTC. Since 5047b618 it carries
+  #987 (`ahto agent tap` keeps a skill name only when it is 1 to 128 bytes of
+  `[A-Za-z0-9-_.:]`, clears the skill input buffer once the name is found, and
+  `GetAgentTurn` sorts span events stably by time) and a docs record (#986).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo (page, bundles, chunks, OpenAPI and llms.txt) and
+  ahto.dev; only loopback, documentation and this-network addresses, a version string that
+  looks like an address, placeholder paths and example repository links, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
