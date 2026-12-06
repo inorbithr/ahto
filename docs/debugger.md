@@ -114,6 +114,24 @@ The turn's span names the provider in `gen_ai.provider.name` (`anthropic`, `open
 `openai` and `codex` routes, `x_ai`; none for a model on this machine) and carries
 `gen_ai.usage.cache_write.input_tokens` when the reply wrote to the prompt cache.
 
+### Backfill from the agents' own session files
+
+`ahto agent tap --backfill` adds sessions that ran without the tap, so `--efficiency` covers
+them. It reads, once and on request (it never watches files), the newest 20 sessions
+(`--sessions N`) of Claude Code in this directory's project (`CLAUDE_CONFIG_DIR` or
+`~/.claude`, `projects/<project>/*.jsonl`) and of Codex (`CODEX_HOME` or `~/.codex`,
+`sessions/**/rollout-*.jsonl`), or one with `--session ID`; `--agent claude|codex` narrows it.
+The CLI reads the files and posts packets to the gateway's tap over loopback; the gateway never
+reads a file in your home directory. A session the tap already holds is skipped.
+
+It keeps the model, the tokens (in, out, cache read and write), each tool, MCP and skill call
+with its `call_id`, name and a hash of its arguments, and each result with its size in bytes
+and whether it failed. It never keeps or sends a prompt, a reply, a tool's input or output or
+an error's text. The packets have provider `transcript`. It prints how many sessions, packets
+and skipped lines (too long, or not JSON) it handled. Claude Code does not document its
+transcript records and may change them; Codex's come from its source. Codex has no Skill tool,
+so a Codex backfill has no skill loads.
+
 `ahto agent tap --efficiency` says how well the agents use the tools they are offered, over the
 calls the tap keeps (`--agent` and `--session` narrow it). A row per tool, MCP server and skill
 tool says how often requests offered it, how often replies called it, how often it was offered

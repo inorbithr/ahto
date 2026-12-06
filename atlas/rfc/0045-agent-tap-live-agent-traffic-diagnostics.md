@@ -746,6 +746,19 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   pre-skill base `PushClaude` 86.5 to 87.6 ns (+1.2%), `PushClaudeToolResult` 109.0 to
   109.1 ns (~), `PushCodex` ~; against the skill change `PushClaude` -5.1%,
   `PushClaudeToolResult` -6.2%; `PushCodexSkill` 60.2 ns, 0 allocs.
+- 2026-12-06: chunk 4a: transcript backfill, `ahto agent tap --backfill`. Found: Claude
+  Code documents where its transcripts are but not their records ("internal ... changes
+  between versions"); Codex's rollout line is `{timestamp, type, payload}` in `main`
+  (`recorder.rs`, `rollout_payload.rs`), its tool outputs carry no success flag, and it has
+  no Skill tool. Decided: the readers live in `agenttap` to reuse its walker and `argHash`;
+  the CLI posts NDJSON of kept fields only to the reserved loopback route `transcript`; a
+  failure is a flag, never text; sessions the tap holds (asked by `session`) are skipped.
+  Proof: `src/agenttap` and `src/debug` tests on synthetic transcripts with
+  `content-marker-4a` in every content position (no packet, wire line or log holds it),
+  efficiency over a backfilled session (calls, results, errors, retries, skill load), the
+  oversized line, the reserved name, the body limit, a 0-allocation line scan,
+  `BenchmarkTranscriptLine` (0 B/op, 0 allocs/op, 350 to 770 ns per line), and a smoke
+  through a real `ahto serve`.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
@@ -795,6 +808,110 @@ oversize case, which is the intended bound change, and passes on the new one. Ra
   `chatAgent.turn` adds input, output and cache-read tokens before it checks for a stream
   error, and `loop` sends one usage event for a failed turn. Test: `TestChatStreamShapes`
   (usage chunk, then a cut chunk).
+
+## Transcript backfill (chunk 4a, 2026-12-06)
+
+Asked: the efficiency table (`--efficiency`) should also cover sessions that ran without the
+tap. `ahto agent tap --backfill [--agent claude|codex] [--session ID]` reads the agent's own
+session files and adds them to the tap.
+
+### The two formats (checked 2026-12-06)
+
+- **Claude Code.** Source: code.claude.com/docs/en/sessions ("Where transcripts are stored")
+  and /claude-directory. Transcripts are JSONL at `<config dir>/projects/<project>/<session-id>.jsonl`,
+  the config dir being `CLAUDE_CONFIG_DIR` or `~/.claude`, `<project>` the working directory
+  with every non-alphanumeric character replaced by `-` (a name over 200 characters is cut and
+  given a suffix). Subagent transcripts are in `<session>/subagents/`. The location is
+  documented. **The record format is not**: the page says each line is "a message, a tool use
+  or result, a record of a request Claude Code sent the model, or a metadata entry", that the
+  format "is internal to Claude Code and changes between versions" and that scripts parsing
+  the files can break on any release. The reader therefore depends only on the members it
+  names and ignores every other, and a line it cannot read is skipped and counted. The members
+  are those of the Messages API inside the record's `message`: top level `type` (`assistant`,
+  `user`), `timestamp`, `isApiErrorMessage`; in `message` `id`, `model`, `usage`
+  (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`)
+  and `content`; in a block `type` (`tool_use`, `server_tool_use`, `mcp_tool_use`,
+  `tool_result`), `id`, `name`, `input`, `tool_use_id`, `is_error` and `content`'s size. The
+  Messages API shapes are documented (docs.anthropic.com, tool use); that Claude Code writes
+  them under `message` and may split one reply into several records with one `message.id` is
+  Claude Code's own behaviour, which this study could not observe (it reads no real
+  transcript), so the reader groups records by `message.id` and takes the last record's
+  `usage` whether a reply is one record or several. Fixtures are synthetic, built from these
+  names.
+- **Codex.** Source: openai/codex `main`, read through the GitHub API on 2026-12-06:
+  `codex-rs/rollout/src/recorder.rs` (`RolloutLineRef`: `timestamp`, optional `ordinal`, then
+  the item flattened; one JSON object per line, appended and flushed per item),
+  `codex-rs/history/src/rollout_payload.rs` (`RolloutItemWire`, `#[serde(tag = "type",
+  rename_all = "snake_case")]` with a `payload`), `codex-rs/protocol/src/models.rs`
+  (`ResponseItem`, `FunctionCallOutputPayload`) and `codex-rs/protocol/src/protocol.rs`
+  (`TokenUsage`, `TokenCountEvent`, `McpToolCallEndEvent`, `ExecCommandEndEvent`,
+  `PatchApplyEndEvent`, `TurnContextItem`, `SessionMeta`). Rollouts are
+  `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<UTC time>-<thread id>.jsonl` (`rollout_file_name.rs`),
+  `CODEX_HOME` defaulting to `~/.codex`. This is source, not a documented contract. The
+  reader names: `type` and `timestamp`; `session_meta` `id`; `turn_context` `model`;
+  `response_item` `function_call` (`name`, `namespace`, `arguments`, `call_id`),
+  `custom_tool_call` (`name`, `input`, `call_id`), `local_shell_call` (`call_id`) and the
+  `function_call_output` and `custom_tool_call_output` items (`call_id`, `output`'s size);
+  `event_msg` `token_count` (`info.last_token_usage`: `input_tokens`, `cached_input_tokens`,
+  `cache_write_input_tokens`, `output_tokens`; `info.total_token_usage.total_tokens`),
+  `mcp_tool_call_end` (`call_id`, `result`: `{"Err": ...}` or `{"Ok": {"is_error"}}`),
+  `exec_command_end` (`call_id`, `exit_code`) and `patch_apply_end` (`call_id`, `success`). A
+  `function_call_output` carries no success flag on the wire (`success` is not serialized),
+  so a failure comes from the matching end event, posted as a second result report of the
+  same `call_id` (the efficiency table merges reports of one call by `call_id`). Codex has no
+  Skill tool: a skill it loads is a file read, and only its OpenTelemetry log reports it
+  (chunk 3), so a rollout makes no skill load.
+
+### Design
+
+- **CLI only reads files.** `agenttap.Backfill` (`src/agenttap/transcript_read.go`) lives in
+  the `agenttap` package, not a subpackage, because it reuses the package's own in-place
+  JSON walker, `ToolCall`, `argHash`, `CallKind` and `SkillName`, none exported; exporting
+  them to a new package would widen the API for one caller. The server never opens a file:
+  the reader is called from `cli/tap_backfill.go` only.
+- **Per line, bounded, no tree.** `Backfill.Read` takes lines with `bufio.Reader.ReadSlice` on a
+  pooled 4 MiB buffer (`MaxTranscriptLine`); a longer line is skipped and counted and the rest
+  of it dropped, then the read goes on. Each line is walked member by member into byte slices
+  of the named members; there is no `map[string]any` and no struct holding content. A line
+  costs 0 allocations once the buffers are grown (`TestBackfillScanAllocs`).
+- **Packets.** A reply (Claude: the records of one `message.id`; Codex: up to a `token_count`
+  that changed the total) gives a `model_response` with the model and the four token counts,
+  then its calls (`tool_call`, `mcp_call`, `skill_load`) with `call_id`, size and `ArgsHash`
+  from the same `argHash` the wire path uses (`raw` over a Claude input, `quoted` over a Codex
+  argument string), then, as they come, `tool_result`s with `call_id`, the size in bytes of
+  the output as written, the failed flag and the name of the call they answer. The response is
+  emitted before its calls, so the efficiency scan finds the turn when it reaches the call. The
+  turn is the reply's number in the session. The packet builder `Packet.setCall` is now shared
+  with the wire path in `tap.go`.
+- **Wire.** The CLI posts NDJSON, one `WireLine` per packet, to `POST /tap/transcript/packets`
+  on the tap's loopback listener, in posts under half of `MaxHook` (1 MiB, the hooks route's
+  bound; the server refuses a longer body, with or without a length, and a line over 64 KiB).
+  `transcript` is reserved beside `hooks` and `otlp`: no route may take it, and the provider of
+  every such packet is `transcript`. The server takes only agents `claude` and `codex`, kinds
+  `model_response`, `tool_call`, `mcp_call`, `skill_load` (name checked by `SkillName`) and
+  `tool_result`, and a post from a page (an `Origin` header) is refused. A failure is a
+  boolean the server turns into the fixed `ToolFailed` text, so the wire has no field that can
+  carry an agent's text. It replies `{"packets":N,"skipped":M}`.
+- **Dedup.** The CLI asks the gateway, through `ListAgentTraffic` filtered by `session` (page
+  size 1), whether the tap already holds the session, from the wire or an earlier backfill,
+  and skips it. A session whose packets left the 4096-packet ring is not seen as held and is
+  read again; a Codex session id from the file name may differ from the one the wire route
+  saw, then both are held.
+- **Which sessions.** The newest 20 by modification time (`--sessions N`): Claude's in the
+  current directory's project, Codex's rollouts anywhere. `--session ID` finds one session,
+  for Claude in any project. It prints sessions read, sessions already in the tap, packets sent
+  and lines skipped, never content. It runs once, on request, and never watches.
+
+### Privacy rule
+
+Kept: the model; tokens in, out, cache read and cache write; tool and MCP calls with `call_id`
+and name (an MCP tool's server comes from its `mcp__server__tool` name, or from a Codex
+namespace); results with the failed flag and the size in bytes; skill loads (a Skill call whose
+skill name `SkillName` accepts). Arguments are kept only as the 64-bit hash. A prompt, a
+reply, a tool's input, a tool's output and an error's text are never read into a field, kept
+or sent. `user.email`, `user.id`, `user.account_id` and `auth_mode` are never read. Proof: every
+fixture line carries `content-marker-4a` in a prompt, reply, input, output or error, and the
+tests find it in no packet field, no wire line and no server log.
 
 ## UI (2026-12-06)
 
