@@ -2470,7 +2470,7 @@ serve paths, so it needs a bench against main before it merges.
 `status` helpers and `StatusOf` cases (src/source/source.go), `AmbiguousError` in
 src/crawl/identity.go and src/query/browse.go (`Expand` now reads two rows to know),
 `requireHistory`/`touched` shared by `AuthorsIn`, `History` and `Activity`
-(src/query/browse.go, find.go). `HoldersOf` has a stable order. Docs: docs/gateway.md.
+(src/query/browse.go, find.go). `HoldersOf` has a stable order. Issue 1023: `headRepoID` (src/query/heads.go) returned a text-only invalid error for an ambiguous name; it now returns the typed `crawl.AmbiguousError` wrapped so it is still `ErrInvalid`, and `TestCommitsOfAmbiguousName` checks the candidates. Docs: docs/gateway.md.
 Tests: `TestMissingPath` (empty rows for a `since` that matches nothing, never-touched path
 refused, deleted path answers), `TestAmbiguousName` (two repositories of one name, an
 ambiguous short commit id), and the match-git tests unchanged.
