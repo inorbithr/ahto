@@ -3,6 +3,7 @@ package agenttap
 import (
 	"bytes"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -42,12 +43,13 @@ func (f Format) String() string {
 
 // ToolCall is one tool the model called in a turn. The arguments are counted, not kept.
 type ToolCall struct {
-	Index    int    // the content block, output item or tool call index the provider gave it
-	ID       []byte // the provider's call id
-	Name     []byte // the tool's name as the model called it
-	Server   []byte // the MCP server, from the provider's field or the mcp__server__tool name
-	Skill    []byte // the skill a call of SkillTool loads, from its input
-	ArgBytes int64  // decoded bytes of the arguments
+	Index    int     // the content block, output item or tool call index the provider gave it
+	ID       []byte  // the provider's call id
+	Name     []byte  // the tool's name as the model called it
+	Server   []byte  // the MCP server, from the provider's field or the mcp__server__tool name
+	Skill    []byte  // the skill a call of SkillTool loads, from its input
+	ArgBytes int64   // decoded bytes of the arguments
+	args     argHash // the arguments' hash
 
 	input []byte // a streamed SkillTool call's input so far, up to skillInput bytes
 }
@@ -69,6 +71,67 @@ func CallKind(name, server []byte) Kind {
 	default:
 		return KindToolCall
 	}
+}
+
+// argHash hashes a call's arguments as decode reads them: FNV-1a 64 over the JSON text
+// without the whitespace outside strings, so the same arguments hash alike however they
+// were spaced or split into deltas. Only the hash is kept, never the arguments.
+type argHash struct {
+	sum      uint64 // 0 until the first byte
+	str, esc bool   // inside a string, after its backslash
+}
+
+const (
+	fnvOffset = 14695981039346656037
+	fnvPrime  = 1099511628211
+)
+
+// raw hashes JSON text as it is.
+func (a *argHash) raw(v []byte) {
+	for _, c := range v {
+		a.byte(c)
+	}
+}
+
+// quoted hashes the JSON text a JSON string value holds, its escapes decoded.
+func (a *argHash) quoted(v []byte) {
+	s, ok := rawString(v)
+	if !ok {
+		return
+	}
+	var buf [utf8.UTFMax]byte
+	for len(s) > 0 {
+		k := bytes.IndexByte(s, '\\')
+		if k < 0 {
+			a.raw(s)
+			return
+		}
+		a.raw(s[:k])
+		r, w := escape(s[k:])
+		if w == 0 {
+			a.raw(s[k:])
+			return
+		}
+		a.raw(buf[:utf8.EncodeRune(buf[:], r)])
+		s = s[k+w:]
+	}
+}
+
+func (a *argHash) byte(c byte) {
+	switch {
+	case a.esc:
+		a.esc = false
+	case a.str:
+		a.esc, a.str = c == '\\', c != '"'
+	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		return
+	case c == '"':
+		a.str = true
+	}
+	if a.sum == 0 {
+		a.sum = fnvOffset
+	}
+	a.sum = (a.sum ^ uint64(c)) * fnvPrime
 }
 
 // skill reads the skill's name from a SkillTool call's full input.

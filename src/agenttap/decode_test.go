@@ -880,3 +880,85 @@ func TestSkillName(t *testing.T) {
 		}
 	}
 }
+
+// hashOf is the arguments hash of JSON text.
+func hashOf(s string) uint64 {
+	var a argHash
+	a.raw([]byte(s))
+	return a.sum
+}
+
+// TestArgsHash checks that a call's arguments hash alike whether they came whole, as raw
+// JSON or a JSON string, or in deltas, however they were spaced; that other arguments
+// hash apart; and that a call without arguments hashes to 0.
+func TestArgsHash(t *testing.T) {
+	want := hashOf(`{"q":"a b"}`)
+	if want == 0 || want != hashOf(" {\"q\" :\n\t\"a b\"} ") {
+		t.Fatalf("spacing outside strings changes the hash")
+	}
+	for _, s := range []string{`{"q":"a  b"}`, `{"q":"ab"}`, `{"q":"a b","n":1}`, `{"q":"a \"b"}`} {
+		if hashOf(s) == want {
+			t.Errorf("%s hashes like %s", s, `{"q":"a b"}`)
+		}
+	}
+	if hashOf("") != 0 || hashOf(" \n") != 0 {
+		t.Error("no arguments should hash to 0")
+	}
+	var q argHash
+	q.quoted([]byte(`"{\"q\":"`))
+	q.quoted([]byte(`"\"a\u0020b\"}"`))
+	if q.sum != want {
+		t.Error("deltas with escapes hash unlike the whole")
+	}
+	q = argHash{}
+	q.quoted([]byte(`"{\"q\":\"\u00e9\ud83d\ude00\"}"`))
+	if q.sum != hashOf(`{"q":"é😀"}`) {
+		t.Error("an escaped rune hashes unlike the rune")
+	}
+
+	d := NewDecoder(0)
+	sums := func() []uint64 {
+		var s []uint64
+		for _, tc := range d.Tools {
+			s = append(s, tc.args.sum)
+		}
+		return s
+	}
+	for _, s := range streams {
+		b, err := os.ReadFile("testdata/" + s.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decode(d, s.format, chunked(b, 7)...)
+		for i, sum := range sums() {
+			if sum == 0 {
+				t.Errorf("%s: call %d has no arguments hash", s.file, i)
+			}
+		}
+	}
+	decode(d, FormatAnthropic, []byte("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"R\",\"input\":{}}}\n\n"),
+		[]byte("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\": \\\"a\"}}\n\n"),
+		[]byte("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" b\\\"}\"}}\n\n"))
+	streamed := sums()
+
+	bodies := []struct {
+		format Format
+		body   string
+	}{
+		{FormatAnthropic, `{"content":[{"type":"tool_use","id":"t","name":"R","input":{ "q" : "a b" }}]}`},
+		{FormatChat, `{"choices":[{"index":0,"message":{"tool_calls":[{"id":"c","function":{"name":"R","arguments":"{\"q\":\"a b\"}"}}]}}]}`},
+		{FormatResponses, `{"output":[{"type":"function_call","call_id":"c","name":"R","arguments":"{\"q\": \"a b\"}"}]}`},
+	}
+	for _, c := range bodies {
+		d.Reset(c.format)
+		d.Body([]byte(c.body))
+		if got := sums(); !reflect.DeepEqual(got, []uint64{want}) || !reflect.DeepEqual(streamed, got) {
+			t.Errorf("%s: sums %v, streamed %v, want %v", c.format, got, streamed, want)
+		}
+	}
+	d.Reset(FormatAnthropic)
+	d.Body([]byte(`{"content":[{"type":"tool_use","id":"t","name":"R","input":{"q":"a b"}},{"type":"tool_use","id":"u","name":"R","input":{"q":"a c"}}]}`))
+	if s := sums(); len(s) != 2 || s[0] != want || s[1] == want {
+		t.Errorf("two calls: sums %v", s)
+	}
+}
