@@ -501,7 +501,7 @@ func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 // prepared statement before it sees the values, so it cannot drop the branch that does not
 // apply, and the container filter cost about 2 CPU-seconds a call on golang/go. A container
 // matches T and *T (no container in the lake starts with two *); a container of only *
-// is no container, as before.
+// matches the symbols with no container, as before.
 func exportedAPISQL(c function.BuiltinCall, exported string) (string, []any) {
 	var where string
 	var args []any
@@ -511,9 +511,12 @@ func exportedAPISQL(c function.BuiltinCall, exported string) (string, []any) {
 	case "no":
 		where += "\n  AND s.doc IS NULL"
 	}
-	if t := strings.TrimLeft(c.Args["container"], "*"); t == "" {
+	switch t := strings.TrimLeft(c.Args["container"], "*"); {
+	case c.Args["container"] == "":
 		where += "\n  AND s.kind <> 'field'"
-	} else {
+	case t == "":
+		where += "\n  AND ltrim(coalesce(s.container, ''), '*') = ''"
+	default:
 		where += "\n  AND s.container IN (?, ?)"
 		args = append(args, t, "*"+t)
 	}
