@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 54
+number: 55
 title: The docs read in the order a reader needs, and the MCP page is checked against the registry
 status: done
 date: 2026-12-06
