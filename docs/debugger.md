@@ -126,7 +126,8 @@ non-blocking error and carries on.
 Codex gives the same from its own OpenTelemetry trace export. Each `codex.tool_result` event a
 `codex` service sends to the OTLP receiver on loopback, with the tap on, becomes a
 `tool_result` packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
-`mcp__<server>__<tool>`), its MCP server, the `call_id`, how long it ran, the size of what it
+`mcp__<server>__<tool>` whether Codex gives the namespace bare or prefixed, a tool in another
+namespace `<namespace>__<tool>`), its MCP server, the `call_id`, how long it ran, the size of what it
 returned and whether it failed. What the tool was given, what it returned, the error text and
 the signed-in identity are never read, and the event is taken off its span, so the trace store
 does not keep it either. A person who points Codex's log export at the receiver as well sends

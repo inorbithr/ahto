@@ -209,8 +209,17 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 			mcp = mcp || v.GetStringValue() == "mcp"
 		}
 	}
-	if namespace != "functions" {
+	switch {
+	case namespace == "functions" || namespace == "":
+	case mcp && !strings.HasPrefix(namespace, "mcp__"): // a bare server name: named as Claude names it
+		agenttap.SetField(&p.Name, "mcp__")
+		agenttap.AppendField(&p.Name, namespace)
+		agenttap.AppendField(&p.Name, "__")
+	case strings.HasSuffix(namespace, "__"):
 		agenttap.SetField(&p.Name, namespace)
+	default: // another namespace: kept apart from the tool by the same separator
+		agenttap.SetField(&p.Name, namespace)
+		agenttap.AppendField(&p.Name, "__")
 	}
 	agenttap.AppendField(&p.Name, name)
 	if mcp {

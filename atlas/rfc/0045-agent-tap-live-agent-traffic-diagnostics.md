@@ -582,6 +582,14 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   the other record; remote intake, another service and the tap off keep both and give no
   packet). The mapper is shared, so `BenchmarkPushCodex` and `TestPushCodexZeroAlloc` cover
   both paths.
+- 2026-12-06: chunk 3i: one name for a Codex MCP tool. Found (review of chunk 3h): an MCP
+  tool whose namespace came bare (`docs`, marked MCP by `tool_origin`) was named `docssearch`,
+  the namespace and tool run together, so the name matched neither Claude's form nor the docs.
+  Decided: an MCP tool is always `mcp__<server>__<tool>`, the namespace bare or prefixed; a
+  tool in another namespace is `<namespace>__<tool>`; `functions` and no namespace leave the
+  tool's own name. Proof: `TestPushCodex` (bare and prefixed MCP namespace, another
+  namespace), `TestPushCodexZeroAlloc`; `BenchmarkPushCodex` about 95 ns on one core, 0
+  allocations.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
