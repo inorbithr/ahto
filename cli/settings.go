@@ -552,6 +552,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		closed   bool
 		stops    []func()
 		stopping = errors.New("the gateway is stopping")
+		tap      *agenttap.Tap
 	)
 	stop := func() {
 		mu.Lock()
@@ -574,6 +575,9 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		ictx, cancel := context.WithCancel(ctx)
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
+		if tap != nil {
+			st.SetTap(tap.Ring()) // Claude Code's hook and MCP events become tap packets
+		}
 		// On a loopback gateway the intake runs beside the loopback receiver.
 		if err := startStore(ictx, st, cfg.Debug.Ingest, tok, snap); err != nil {
 			return "", err
@@ -587,7 +591,6 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 	}
 	// Agent calls are read on a loopback gateway only (debug.Server.agentAllowed), so with
 	// allow_remote the tap stays off: it would keep what nobody may read.
-	var tap *agenttap.Tap
 	if cfg.Protocol.AllowRemote {
 		if namedListen(cmd, "tap-listen") {
 			return nil, nil, errors.New("--tap-listen is off with protocol.allow_remote: agent traffic is read on this machine only")

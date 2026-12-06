@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
@@ -29,6 +31,9 @@ type Store struct {
 
 	// probeMu orders the writes to debug_probes, so a limit checked is a limit kept.
 	probeMu sync.Mutex
+
+	// tap is the agent tap's ring, nil while the tap is off (SetTap).
+	tap atomic.Pointer[agenttap.Ring]
 }
 
 // Open opens (or makes) the store file read-write, brings its schema up to date and drops

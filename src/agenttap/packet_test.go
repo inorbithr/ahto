@@ -9,10 +9,16 @@ import (
 )
 
 func TestKindAndDir(t *testing.T) {
-	for k, want := range map[Kind]string{KindModelRequest: "model_request", KindSkillLoad: "skill_load", KindHook: "hook", 0: "", 99: "unknown"} {
+	for k, want := range map[Kind]string{KindModelRequest: "model_request", KindSkillLoad: "skill_load", KindHook: "hook", KindMCPConnect: "mcp_connect", 0: "", 99: "unknown"} {
 		if got := k.String(); got != want {
 			t.Errorf("Kind(%d) = %q, want %q", k, got, want)
 		}
+		if k != 0 && k != 99 && ParseKind(want) != k {
+			t.Errorf("ParseKind(%q) = %d, want %d", want, ParseKind(want), k)
+		}
+	}
+	if ParseKind("") != 0 || ParseKind("unknown") != 0 || ParseKind("Hook") != 0 {
+		t.Error("ParseKind of a name that is no kind")
 	}
 	if DirOut.String() != "out" || DirIn.String() != "in" || Dir(0).String() != "unknown" {
 		t.Error("Dir names")

@@ -53,6 +53,11 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 	ring := t.Ring()
 	last := ring.Last()
 	resp := &debugv1.ListAgentTrafficResponse{NextSeq: last + 1, Routes: t.Routes(), Enabled: true, Addr: t.Addr()}
+	if s.st.Load() != nil { // the store turns the agent's OTel events into packets
+		s.mu.Lock()
+		resp.OtlpAddress = s.ingest
+		s.mu.Unlock()
+	}
 	hi := last
 	if b := req.GetBeforeSeq(); b > 0 {
 		hi = min(hi, b-1)
@@ -316,22 +321,13 @@ type trafficFilter struct {
 func newTrafficFilter(f *debugv1.AgentTrafficFilter) (trafficFilter, error) {
 	tf := trafficFilter{agent: f.GetAgent(), session: f.GetSession(), name: f.GetName()}
 	for _, k := range f.GetKinds() {
-		kind := kindByName(k)
+		kind := agenttap.ParseKind(k)
 		if kind == 0 {
 			return tf, status.Errorf(codes.InvalidArgument, "unknown packet kind %q", k)
 		}
 		tf.kinds |= 1 << kind
 	}
 	return tf, nil
-}
-
-func kindByName(s string) agenttap.Kind {
-	for k := agenttap.KindModelRequest; k <= agenttap.KindHook; k++ {
-		if k.String() == s {
-			return k
-		}
-	}
-	return 0
 }
 
 func (f *trafficFilter) pass(p *agenttap.Packet) bool {
