@@ -355,11 +355,12 @@ func tapCommand(addr string, args []string, codexAuth string) ([]string, []strin
 }
 
 // claudeOTel is the environment that has the Claude Code that args starts send its own
-// OpenTelemetry log events to the loopback receiver at otlp, which makes its hook runs and
-// MCP server connections tap packets (code.claude.com/docs/en/monitoring-usage, checked
-// 2026-12-06). It is nothing for another command, with the receiver off, or when the
-// person chose a logs exporter or an OTLP endpoint of their own. It sets none of the
-// opt-ins that add prompts, replies, tool details or request bodies to the events.
+// OpenTelemetry log events to the loopback receiver at otlp, which makes its hook runs, MCP
+// server connections and tool results tap packets
+// (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). It is nothing for another
+// command, with the receiver off, or when the person chose a logs exporter or an OTLP
+// endpoint of their own. It sets none of the opt-ins that add prompts, replies, tool
+// details or request bodies to the events.
 func claudeOTel(otlp string, args []string, getenv func(string) string) []string {
 	if otlp == "" || filepath.Base(args[0]) != "claude" {
 		return nil

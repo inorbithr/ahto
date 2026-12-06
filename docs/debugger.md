@@ -131,15 +131,19 @@ and not called, its definition's size in bytes and the tokens around its calls. 
 A result whose `call_id` matches no call the tap still keeps is counted under the table, not
 dropped.
 
-`hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it sends
-to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook (or its
-event), with how long it took and `error`, `cancelled` or `blocked` when it did not pass; an
-`mcp_connect` is an MCP server connecting, named by its status (`connected`, `failed`), with
-the plugin or server name when Claude says it and the error code when it failed. Only these
-two events become calls. Claude's other events stay in the logs (`ahto debug logs`) of the
-local store, with the attributes Claude puts on every event, the signed-in account included,
-for the store's retention. Events that arrive on the remote intake are never turned into
-calls.
+`hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it
+sends to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook
+(or its event), with how long it took and `error`, `cancelled` or `blocked` when it did not
+pass; an `mcp_connect` is an MCP server connecting, named by its status (`connected`,
+`failed`), with the plugin or server name when Claude says it and the error code when it
+failed. A `claude_code.tool_result` event becomes a `tool_result` packet with provider
+`otlp` and agent `claude`: the tool (an MCP tool is already named `mcp__<server>__<tool>`,
+so its server is taken from the name), the run's `tool_use_id` as `call_id`, how long it
+ran, the size of what it returned and whether it failed. What the tool was given and the
+failure's text are never read. Only these three events become packets. Claude's other events
+stay in the logs (`ahto debug logs`) of the local store, with the attributes Claude puts on
+every event, the signed-in account included, for the store's retention. Events that arrive
+on the remote intake are never turned into calls.
 
 Claude Code's HTTP hooks give a second `tool_result` for each tool it runs, posted to
 `/tap/hooks/claude` after the run (`PostToolUse`) or its failure (`PostToolUseFailure`): the
