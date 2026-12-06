@@ -1686,6 +1686,23 @@ of one per unit (the advisories and speed services had the same gap).
   this-network addresses, placeholder paths, a bare key prefix and masked examples, all
   dismissed.
 
+## Demo a82e3ec1 (2026-12-06)
+
+- **Demo.** main a82e3ec1 (`v0.1.8-156-ga82e3ec1`) deployed once main CI on it was green;
+  the deploy started at 11:09:05 UTC and finished at 11:09:58 UTC. Since 8eb9ca5e it carries
+  #979 (`GetAgentTurn`: one agent exchange with its OpenTelemetry span) and #981
+  (`GetAgentEfficiency` and `ahto agent tap --efficiency`), both admin-only debug reads, and
+  a docs record (#980). One deploy covers both, since #981 merged shortly after #979.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+- **CI note.** #981's pull request check failed twice in `TestAgentTools` before a third run
+  passed: the order-dependent probe-cache failure recorded under "Demo 7bb12d0c", not #981's
+  code. The cache-key fix is on #971.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
