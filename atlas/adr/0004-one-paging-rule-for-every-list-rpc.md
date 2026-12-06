@@ -79,3 +79,14 @@ caps a list that has no next page; it is not paging.
 - 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
   `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
   rule, the token codec or the errors.
+- 2026-12-06 (issue 1017): `ListAgentTraffic` (`src/debug/tap.go`) still wrote the negative
+  check, default and clamp by hand and answered "page_size is negative". It now calls
+  `paging.Size("page_size", n, trafficPage, trafficMaxPage)`, so a negative size gets the
+  shared InvalidArgument that names the field. `ListRuns` already used `paging.Size` on
+  main (token and size). Search of `src/` for other hand-rolled size checks found:
+  `ListRunEvents` (a negative-only check on a limit with no default or cap),
+  `selectArgs` in `src/source` and `args` in `src/light` (row limits owned by the query
+  limits package), and `blameAuthors` (a cut, not a page). None is a page-size default and
+  clamp, so they stay. Proof: `TestListAgentTrafficPageSize` (default, in-range, clamp) and
+  the negative-size message check in `src/debug/tap_test.go`; `src/agent/runs_test.go`
+  already checks the same message for ListRuns.

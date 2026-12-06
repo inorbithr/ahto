@@ -12,6 +12,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/agenttap"
+	"github.com/inorbithr/ahto/src/internal/paging"
 )
 
 // SetTap sets the agent tap whose traffic ListAgentTraffic and WatchAgentTraffic read.
@@ -41,14 +42,9 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 	if err != nil {
 		return nil, err
 	}
-	size := int(req.GetPageSize())
-	switch {
-	case size < 0:
-		return nil, status.Error(codes.InvalidArgument, "page_size is negative")
-	case size == 0:
-		size = trafficPage
-	case size > trafficMaxPage:
-		size = trafficMaxPage
+	size, err := paging.Size("page_size", req.GetPageSize(), trafficPage, trafficMaxPage)
+	if err != nil {
+		return nil, err
 	}
 	ring := t.Ring()
 	last := ring.Last()
