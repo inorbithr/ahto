@@ -168,7 +168,7 @@ func (o otlp) traces(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not an OTLP trace export: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := o.st.addTraces(r.Context(), req.GetResourceSpans()); err != nil {
+	if err := o.st.addTraces(r.Context(), req.GetResourceSpans(), !o.remote); err != nil {
 		http.Error(w, "the debug store did not take it: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -326,10 +326,14 @@ var kinds = map[tracepb.Span_SpanKind]string{
 }
 
 // addTraces keeps the spans of an export, and each exception event that carries a Go
-// stack as a crash.
-func (st *Store) addTraces(ctx context.Context, rss []*tracepb.ResourceSpans) error {
+// stack as a crash. With divert (the loopback receiver, not the remote intake) and the
+// agent tap on, Codex's tool result events go to the tap as packets instead of onto their
+// span, which is kept (agentevents.go).
+func (st *Store) addTraces(ctx context.Context, rss []*tracepb.ResourceSpans, divert bool) error {
+	ring := st.tap.Load()
 	for _, rs := range rss {
 		b := resourceBuild(rs.GetResource())
+		codex := divert && ring != nil && strings.HasPrefix(b.Service, codexService)
 		var rows []spanRow
 		type exc struct {
 			traceID, raw string
@@ -352,6 +356,10 @@ func (st *Store) addTraces(ctx context.Context, rss []*tracepb.ResourceSpans) er
 				}
 				row.ErrorText = row.StatusMessage
 				for _, e := range s.GetEvents() {
+					if codex && codexToolResult(e) {
+						st.pushCodex(ring, e)
+						continue
+					}
 					ea := attrMap(e.GetAttributes())
 					row.Events = append(row.Events, event{Name: e.GetName(), TimeUS: us(e.GetTimeUnixNano()), Attributes: attrList(e.GetAttributes())})
 					if e.GetName() != "exception" {

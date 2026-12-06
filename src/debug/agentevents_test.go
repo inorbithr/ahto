@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/agenttap"
+	"github.com/inorbithr/ahto/src/internal/racetest"
 )
 
 func intv(n int64) *commonpb.AnyValue {
@@ -264,6 +267,208 @@ func BenchmarkPushClaude(b *testing.B) {
 	for b.Loop() {
 		if k := claudeEvent(l); k != 0 {
 			st.pushClaude(ring, k, l)
+		}
+	}
+}
+
+// codexEvent is a codex.tool_result span event with attrs as key, value pairs, a string
+// or an *AnyValue each, and the identity, arguments and output attributes Codex sends.
+func codexEvent(attrs ...any) *tracepb.Span_Event {
+	e := &tracepb.Span_Event{TimeUnixNano: 1764493200000000000, Name: "codex.tool_result", Attributes: []*commonpb.KeyValue{
+		{Key: "user.email", Value: str("identity-marker")},
+		{Key: "user.account_id", Value: str("identity-marker")},
+		{Key: "auth_mode", Value: str("identity-marker")},
+		{Key: "arguments", Value: str("content-marker")},
+		{Key: "output", Value: str("content-marker")},
+		{Key: "conversation.id", Value: str("c-1")},
+		{Key: "model", Value: str("gpt-5-codex")},
+		{Key: "call_id", Value: str("call_1")},
+	}}
+	for i := 0; i+1 < len(attrs); i += 2 {
+		v, ok := attrs[i+1].(*commonpb.AnyValue)
+		if !ok {
+			v = str(attrs[i+1].(string)) //nolint:forcetypeassert // test input
+		}
+		e.Attributes = append(e.Attributes, &commonpb.KeyValue{Key: attrs[i].(string), Value: v}) //nolint:forcetypeassert // test input
+	}
+	return e
+}
+
+func boolv(b bool) *commonpb.AnyValue {
+	return &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: b}}
+}
+
+// TestCodexToolResult: the event is named by its span event name or its event.name.
+func TestCodexToolResult(t *testing.T) {
+	for _, c := range []struct {
+		e    *tracepb.Span_Event
+		want bool
+	}{
+		{&tracepb.Span_Event{Name: "codex.tool_result"}, true},
+		{&tracepb.Span_Event{Name: "x", Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str("codex.tool_result")}}}, true},
+		{&tracepb.Span_Event{Name: "codex.tool_decision"}, false},
+		{&tracepb.Span_Event{Name: "x", Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str("codex.api_request")}}}, false},
+		{&tracepb.Span_Event{}, false},
+	} {
+		if got := codexToolResult(c.e); got != c.want {
+			t.Errorf("%v: %v, want %v", c.e, got, c.want)
+		}
+	}
+}
+
+// TestPushCodex: a tool result event becomes a tool result packet with the tool, its MCP
+// server, its call id, how long it ran, the size of its output and whether it failed. What
+// the tool was given and returned, and who ran it, never reach a field.
+func TestPushCodex(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		e                   *tracepb.Span_Event
+		pname, server, perr string
+		bytes               int64
+		latency             time.Duration
+	}{
+		{"builtin", codexEvent("tool_name", "shell", "duration_ms", intv(42), "success", "true", "output_length", intv(1200)),
+			"shell", "", "", 1200, 42 * time.Millisecond},
+		{"functions namespace", codexEvent("tool_name", "apply_patch", "tool_namespace", "functions", "success", boolv(true)),
+			"apply_patch", "", "", 0, 0},
+		{"mcp namespace", codexEvent("tool_name", "get_issue", "tool_namespace", "mcp__github__", "mcp_tool", boolv(true), "output_length", "88"),
+			"mcp__github__get_issue", "github", "", 88, 0},
+		{"mcp origin", codexEvent("tool_name", "search", "tool_namespace", "docs", "tool_origin", "mcp"),
+			"docssearch", "docs", "", 0, 0},
+		{"failed", codexEvent("tool_name", "shell", "success", "false", "duration_ms", dblv(7)),
+			"shell", "", agenttap.ToolFailed, 0, 7 * time.Millisecond},
+		{"failed bool", codexEvent("tool_name", "shell", "success", boolv(false)),
+			"shell", "", agenttap.ToolFailed, 0, 0},
+		{"negative duration", codexEvent("tool_name", "shell", "duration_ms", intv(-5)),
+			"shell", "", "", 0, 0},
+	} {
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushCodex(ring, c.e)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%s: %d packets", c.name, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindToolResult || p.Dir != agenttap.DirOut || string(p.Agent) != "codex" || string(p.Provider) != "otlp" ||
+			string(p.Session) != "c-1" || string(p.Model) != "gpt-5-codex" || string(p.CallID) != "call_1" ||
+			!p.Time.Equal(time.Unix(0, 1764493200000000000)) {
+			t.Errorf("%s: kind %v dir %v agent %q provider %q session %q model %q call %q time %v",
+				c.name, p.Kind, p.Dir, p.Agent, p.Provider, p.Session, p.Model, p.CallID, p.Time)
+		}
+		if string(p.Name) != c.pname || string(p.Server) != c.server || string(p.Error) != c.perr || p.Bytes != c.bytes || p.Latency != c.latency {
+			t.Errorf("%s: name %q server %q error %q bytes %d latency %v; want %q %q %q %d %v",
+				c.name, p.Name, p.Server, p.Error, p.Bytes, p.Latency, c.pname, c.server, c.perr, c.bytes, c.latency)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") || strings.Contains(string(f), "content-marker") {
+				t.Errorf("%s: identity or content in a packet field: %q", c.name, f)
+			}
+		}
+		if len(p.Headers) != 0 || len(p.Body) != 0 {
+			t.Errorf("%s: headers %d, body %d bytes", c.name, len(p.Headers), len(p.Body))
+		}
+	}
+}
+
+// codexExport is an OTLP trace export from service with one span carrying a tool result
+// event and a tool decision event, under trace id id.
+func codexExport(t *testing.T, service string, id byte) []byte {
+	t.Helper()
+	b, err := proto.Marshal(&tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{
+		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str(service)}}},
+		ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{
+			TraceId: []byte{id, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, SpanId: []byte{id, 1, 2, 3, 4, 5, 6, 7},
+			Name: "handle_responses", StartTimeUnixNano: 1764493200000000000, EndTimeUnixNano: 1764493201000000000,
+			Events: []*tracepb.Span_Event{
+				codexEvent("tool_name", "shell"),
+				{Name: "codex.tool_decision", TimeUnixNano: 1764493200000000000},
+			},
+		}}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestCodexEventsDivert: on the loopback receiver with the tap on, Codex's tool result
+// events become packets and leave their span, which keeps its other events. The remote
+// intake, another service and the tap off keep every event on the span.
+func TestCodexEventsDivert(t *testing.T) {
+	st := openStore(t)
+	ring := agenttap.NewRing(16)
+	st.SetTap(ring)
+	loop := httptest.NewServer(st.Handler())
+	t.Cleanup(loop.Close)
+	const token = "s3cret-token-0123456"
+	remote := httptest.NewServer(st.IngestHandler(token, nil))
+	t.Cleanup(remote.Close)
+	s := NewServer(st, nil, nil)
+	events := func(id byte) int {
+		t.Helper()
+		tr, err := s.GetTrace(t.Context(), &debugv1.GetTraceRequest{TraceId: hex.EncodeToString([]byte{id, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})})
+		if err != nil || len(tr.GetSpans()) != 1 {
+			t.Fatalf("trace %d: %v %v", id, tr, err)
+		}
+		return len(tr.GetSpans()[0].GetEvents())
+	}
+	send := func(url, service string, id byte, h ...string) {
+		t.Helper()
+		if code, body := post(t, url+"/v1/traces", "application/x-protobuf", codexExport(t, service, id), false, h...); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", service, code, body)
+		}
+	}
+
+	send(loop.URL, "codex_cli_rs", 1)
+	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
+	if len(got) != 1 || got[0].Kind != agenttap.KindToolResult || string(got[0].Agent) != "codex" {
+		t.Fatalf("loopback: %d packets %v", len(got), got)
+	}
+	if n := events(1); n != 1 {
+		t.Errorf("loopback: %d span events, want the tool decision only", n)
+	}
+
+	send(remote.URL, "codex_cli_rs", 2, "Host", "ahto.example:4318", "Authorization", "Bearer "+token)
+	send(loop.URL, "shop", 3)
+	st.SetTap(nil)
+	send(loop.URL, "codex_cli_rs", 4)
+	if last := ring.Last(); last != 1 {
+		t.Errorf("%d packets, want only the loopback codex export's 1", last)
+	}
+	for _, id := range []byte{2, 3, 4} {
+		if n := events(id); n != 2 {
+			t.Errorf("trace %d: %d span events, want 2", id, n)
+		}
+	}
+}
+
+// TestPushCodexZeroAlloc: once the pool is warm, a tool result event to a packet allocates
+// nothing.
+func TestPushCodexZeroAlloc(t *testing.T) {
+	if racetest.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	ring := agenttap.NewRing(64)
+	e := codexEvent("tool_name", "get_issue", "tool_namespace", "mcp__github__", "mcp_tool", boolv(true), "duration_ms", intv(12), "output_length", intv(900))
+	st := &Store{}
+	for range 256 {
+		st.pushCodex(ring, e)
+	}
+	if n := testing.AllocsPerRun(100, func() { st.pushCodex(ring, e) }); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
+// BenchmarkPushCodex: an MCP tool's result event to a packet, the whole OTLP-to-ring
+// step; 0 allocations.
+func BenchmarkPushCodex(b *testing.B) {
+	ring := agenttap.NewRing(4096)
+	e := codexEvent("tool_name", "get_issue", "tool_namespace", "mcp__github__", "mcp_tool", boolv(true), "duration_ms", intv(12), "output_length", intv(900))
+	st := &Store{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if codexToolResult(e) {
+			st.pushCodex(ring, e)
 		}
 	}
 }

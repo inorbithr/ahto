@@ -123,11 +123,23 @@ which Claude reads as success; a post with an `Origin` header (a browser page) i
 a body over 1 MiB is refused. When `ahto serve` is not running, Claude reports the hook as a
 non-blocking error and carries on.
 
+Codex gives the same from its own OpenTelemetry trace export. Each `codex.tool_result` event a
+`codex` service sends to the OTLP receiver on loopback, with the tap on, becomes a
+`tool_result` packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
+`mcp__<server>__<tool>`), its MCP server, the `call_id`, how long it ran, the size of what it
+returned and whether it failed. What the tool was given, what it returned, the error text and
+the signed-in identity are never read, and the event is taken off its span, so the trace store
+does not keep it either. Events on the remote intake, and from other services, stay as they
+are.
+
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
 input and output through, prints its calls on stderr while it runs and the summary when it
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
 Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
 with an API key, and `grok` (Grok Build) gets `GROK_XAI_API_BASE_URL` on `/tap/xai`.
+`codex` also gets `-c otel.trace_exporter` pointed at the OTLP receiver's `/v1/traces`, so its
+tool results show up, unless you pass your own `otel` override or your `config.toml` already
+sets a trace exporter; ahto sets none of Codex's content options.
 `claude` also gets its OpenTelemetry log export pointed at the OTLP receiver
 (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, the logs endpoint, a one-second
 export interval, and `OTEL_METRICS_EXPORTER=none` unless you set one), so its hook runs and MCP
