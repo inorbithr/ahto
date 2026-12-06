@@ -316,7 +316,8 @@ func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket str
 	}
 	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_key) AS authors,
   arg_min(commit_oid, pos) AS commit, arg_min(author_ts, pos) AS author_ts, arg_max(commit_oid, pos) AS first_commit
-FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release}, nil
+FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release,
+		Empty: func(ctx context.Context) error { return r.requireHistory(ctx, head, path) }}, nil
 }
 
 // bucketed is the query of the commits of the first-parent chain from head that change
@@ -431,6 +432,9 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 	for _, row := range res.Rows {
 		out = append(out, Bucket{Start: row[0].(int64), Commits: row[1].(int64), Authors: row[2].(int64),
 			Commit: row[3].(string), AuthorTime: row[4].(int64), FirstCommit: row[5].(string)})
+	}
+	if len(out) == 0 {
+		return out, n.Empty(ctx)
 	}
 	return out, nil
 }

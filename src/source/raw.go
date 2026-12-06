@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
@@ -134,10 +135,10 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	row, err := st.catalog.Select(repo, "repo")
 	release()
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, repoStatus(err, repo)
 	}
 	if row.RemovedRun != nil {
-		return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+		return nil, removedStatus(row, repo)
 	}
 	dir, err := st.engine.MirrorDir(row.RepoID)
 	if err != nil {
@@ -156,7 +157,7 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	case err == nil:
 		return data, nil
 	case errors.Is(err, errNotBlob), isMissing(err):
-		return nil, status.Errorf(codes.NotFound, "%s is not a blob of %s", oid, row.DisplayName)
+		return nil, notFoundStatus("blob_not_found", fmt.Sprintf("%s is not a blob of %s", oid, row.DisplayName), map[string]string{"repo": repo, "oid": string(oid)})
 	}
 	return nil, StatusOf(err)
 }

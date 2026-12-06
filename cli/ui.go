@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -63,21 +64,23 @@ func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 }
 
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
-// session secret.
+// session secret. It is localSession's sign-in (ownerSignIn) over HTTP, and an error when
+// there is no key or identity is off, since its callers need a session.
 func ownerSession(ctx context.Context, base string) (string, error) {
-	code, err := mintCode(ctx, base)
-	if err != nil {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s, err := ownerSignIn(cfg, mcpURLHost(base), func(k crypto.Signer, self string) (string, error) {
+		return identity.SignInHTTP(ctx, base, k, "", self)
+	})
+	switch {
+	case errors.Is(err, errNoNodeKey):
 		return "", err
+	case s == "" && err == nil:
+		return "", fmt.Errorf("ui: the gateway at %s is not on this machine or has no sign-in", base)
 	}
-	in := &identityv1.VerifySignInRequest{Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: code.GetCode()}}
-	session, err := callProto(ctx, http.MethodPost, base+"/v1/identity/signin", "", in, &identityv1.VerifySignInResponse{})
-	if err != nil {
-		return "", err
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
 	}
-	if session == "" {
-		return "", fmt.Errorf("ui: the gateway signed nobody in")
-	}
-	return session, nil
+	return s, err
 }
 
 // loopbackURL is the gateway at addr as this machine reaches it: a wildcard or empty host

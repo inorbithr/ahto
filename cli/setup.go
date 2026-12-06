@@ -63,9 +63,12 @@ func SetupCommand() *ucli.Command {
 			"(Claude Code only): then it is replaced in the same scope. Run it again after an upgrade to bring the skill up to date.\n" +
 			"With identity on (see --identity) Claude Code gets a headersHelper, ahto mcp-headers, that signs in\n" +
 			"with the node's key on each connection, instead of a fixed header; the session carries the network\n" +
-			"owner's rights. Codex, Grok, Gemini CLI, Cursor and VS Code cannot run a command for headers yet, so\n" +
-			"with identity on they are left out and the output says so. For a gateway in a container the helper\n" +
-			"must run there: --helper-prefix \"docker exec ahto\".\n" +
+			"owner's rights. Codex, Grok, Gemini CLI, Cursor and VS Code cannot run a command for headers, so\n" +
+			"with identity on they get ahto mcp-proxy instead, an MCP server on stdio that forwards to the\n" +
+			"gateway with the same sign-in. --agent-role says whose rights those sessions carry: member (the\n" +
+			"default) is an agent credential of its own, a device key admitted as a member, that reads and cannot\n" +
+			"write; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
+			"--helper-prefix \"docker exec ahto\".\n" +
 			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
 			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
 			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
@@ -79,6 +82,7 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
 			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
 			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it)"},
+			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: member (an agent credential that reads only) or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
@@ -121,8 +125,18 @@ func SetupCommand() *ucli.Command {
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
 			s.probe = probeIdentity
+			switch r := cmd.String("agent-role"); r {
+			case "member":
+				s.member = true
+			case "owner":
+			default:
+				return fmt.Errorf("--agent-role is member or owner, not %q", r)
+			}
 			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
 				return err
+			}
+			if !s.identity && cmd.IsSet("agent-role") {
+				s.say("agent-role: ignored, identity is off on this gateway (the agents use the write token)")
 			}
 			if cmd.IsSet("tap") {
 				on := cmd.Bool("tap")
@@ -158,8 +172,10 @@ type agentSetup struct {
 	capture         func(name string, args ...string) (string, error) // run, answering its output
 	token           func() string
 	tok             *string
-	identity        bool   // the gateway asks every call for a sign-in
-	helper          string // the command that prints the headers when identity is on
+	identity        bool     // the gateway asks every call for a sign-in
+	helper          string   // the command that prints the headers when identity is on
+	proxy           []string // the command and arguments of the stdio proxy, for agents that cannot run a helper
+	member          bool     // the sessions are the agent credential's, not the node key's
 	claudeEntry     claudeEntry
 	cwd             string // the folder a local-scope entry belongs to; "" is the working folder
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
@@ -261,8 +277,7 @@ func (s *agentSetup) register(agent string) (bool, error) {
 		return false, err
 	}
 	if s.identity && agent != "claude" {
-		s.say("%s: not set up: the gateway asks every call for a sign-in and %s cannot run a command for its headers yet; use Claude Code, or sign in by hand", agent, agent)
-		return false, nil
+		return s.registerProxy(agent, has)
 	}
 	if has {
 		return s.refresh(agent)
@@ -285,7 +300,8 @@ func (s *agentSetup) register(agent string) (bool, error) {
 	case "codex":
 		err = s.addCodex(headers)
 	case "cursor":
-		err = editJSON(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers", map[string]any{"url": s.url, "headers": headers})
+		path, key := s.jsonAgent("cursor")
+		err = editJSON(path, key, map[string]any{"url": s.url, "headers": headers})
 	}
 	if err != nil {
 		return false, err
@@ -427,8 +443,17 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	if !s.identity {
 		return nil
 	}
+	role := ""
+	if s.member {
+		role = " --member"
+	}
+	proxy := []string{"mcp-proxy", "--url", s.url}
+	if s.member {
+		proxy = append(proxy, "--member")
+	}
 	if prefix != "" {
-		s.helper = prefix + " ahto mcp-headers"
+		s.helper = prefix + " ahto mcp-headers" + role
+		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)
 		return nil
 	}
 	u, err := url.Parse(s.url)
@@ -439,7 +464,8 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	if err != nil {
 		exe = "ahto"
 	}
-	s.helper = shellQuote(exe) + " mcp-headers --listen " + shellQuote(u.Host)
+	s.helper = shellQuote(exe) + " mcp-headers --listen " + shellQuote(u.Host) + role
+	s.proxy = append([]string{exe}, proxy...)
 	return nil
 }
 
@@ -515,38 +541,61 @@ func (s *agentSetup) has(agent string) (bool, error) {
 		s.claudeEntry = parseClaudeGet(out)
 		return err == nil, nil
 	case "codex", "grok":
-		b, err := readIfAny(filepath.Join(s.home, "."+agent, "config.toml"))
-		return bytes.Contains(b, []byte("[mcp_servers.ahto]")), err
-	case "gemini":
-		return jsonHas(filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers")
-	case "cursor":
-		return jsonHas(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers")
-	case "vscode":
-		if s.configDir == "" {
-			return false, nil
+		b, err := readIfAny(s.tomlPath(agent))
+		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
+		return t != "", err
+	case "gemini", "cursor", "vscode":
+		if path, key := s.jsonAgent(agent); path != "" {
+			return jsonHas(path, key)
 		}
-		return jsonHas(filepath.Join(s.configDir, "Code", "User", "mcp.json"), "servers")
 	}
 	return false, nil
 }
 
 // addCodex appends the server to ~/.codex/config.toml: codex mcp add takes no header.
 func (s *agentSetup) addCodex(headers map[string]string) error {
-	path := filepath.Join(s.home, ".codex", "config.toml")
+	body := fmt.Sprintf("url = %s\n", agent.TOMLString(s.url))
+	if t, ok := headers["Ahto-Write"]; ok {
+		body += fmt.Sprintf("http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
+	}
+	return setTOMLServer(s.tomlPath("codex"), body)
+}
+
+// tomlPath is the config.toml of an agent that keeps its servers in TOML (codex, grok).
+func (s *agentSetup) tomlPath(agent string) string {
+	return filepath.Join(s.home, "."+agent, "config.toml")
+}
+
+// setTOMLServer sets [mcp_servers.ahto] in a codex-style config.toml to body, taking out
+// the table it had (with its sub-tables) and keeping the rest of the file.
+func setTOMLServer(path, body string) error {
 	old, err := readIfAny(path)
 	if err != nil {
 		return err
 	}
-	var b bytes.Buffer
-	b.Write(old)
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		b.WriteByte('\n')
+	_, rest := splitTOMLTable(old, "mcp_servers.ahto")
+	if rest = strings.TrimRight(rest, "\n"); rest != "" {
+		rest += "\n"
 	}
-	fmt.Fprintf(&b, "\n[mcp_servers.ahto]\nurl = %s\n", agent.TOMLString(s.url))
-	if t, ok := headers["Ahto-Write"]; ok {
-		fmt.Fprintf(&b, "http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
+	return writePrivate(path, []byte(rest+"\n[mcp_servers.ahto]\n"+body))
+}
+
+// splitTOMLTable cuts the table [name] and its sub-tables [name.x] out of b: table is those
+// lines ("" when there are none) and rest is everything else.
+func splitTOMLTable(b []byte, name string) (table, rest string) {
+	var in, out strings.Builder
+	skip := false
+	for _, l := range strings.SplitAfter(string(b), "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "[") {
+			skip = t == "["+name+"]" || strings.HasPrefix(t, "["+name+".")
+		}
+		if skip {
+			in.WriteString(l)
+		} else {
+			out.WriteString(l)
+		}
 	}
-	return writePrivate(path, b.Bytes())
+	return in.String(), out.String()
 }
 
 // installSkills copies every shipped skill to dir/<name>, leaving a folder that is a link
@@ -684,4 +733,149 @@ func writePrivate(path string, b []byte) error {
 		path = r // a config linked into a dotfiles folder stays a link
 	}
 	return settings.WriteFile(path, b)
+}
+
+// registerProxy sets up an agent that cannot run a command for headers (every one but Claude
+// Code) when identity is on: its ahto server is ahto mcp-proxy on stdio, which signs in and
+// forwards to the gateway. An entry it has already is kept unless it is the plain HTTP
+// server at s.url, which the gateway refuses, and that is replaced.
+func (s *agentSetup) registerProxy(agent string, has bool) (bool, error) {
+	if len(s.proxy) == 0 {
+		return false, errors.New("no proxy command (chooseAuth was not run with identity on)")
+	}
+	if has {
+		kind, err := s.proxyEntry(agent)
+		if err != nil {
+			return false, err
+		}
+		keep := func(why string) (bool, error) {
+			s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, why)
+			return false, nil
+		}
+		switch {
+		case s.unsure:
+			return keep(" (gateway unreachable, entry kept; use --identity on|off to choose)")
+		case kind == "proxy":
+			return keep(" (it already signs in through ahto mcp-proxy)")
+		case kind != "http":
+			return keep(" (it points elsewhere, or its address could not be read)")
+		case s.dry:
+			s.say("%s: would replace the MCP server ahto at %s with ahto mcp-proxy, which signs in", agent, s.url)
+			return false, nil
+		}
+		if err := s.writeProxy(agent, true); err != nil {
+			return false, err
+		}
+		s.say("%s: replaced the MCP server ahto with ahto mcp-proxy, which signs in (%s)", agent, s.proxyShown())
+		return true, nil
+	}
+	if s.dry {
+		s.say("%s: would add the MCP server ahto as ahto mcp-proxy, which signs in", agent)
+		return false, nil
+	}
+	if err := s.writeProxy(agent, false); err != nil {
+		return false, err
+	}
+	s.say("%s: added the MCP server ahto as ahto mcp-proxy, which signs in (%s)", agent, s.proxyShown())
+	return true, nil
+}
+
+// proxyShown is the proxy command for the output: it holds no secret.
+func (s *agentSetup) proxyShown() string { return strings.Join(s.proxy, " ") }
+
+// proxyServer is the stdio server entry of the proxy, for the agents that keep JSON.
+func (s *agentSetup) proxyServer() map[string]any {
+	args := make([]any, 0, len(s.proxy))
+	for _, a := range s.proxy[1:] {
+		args = append(args, a)
+	}
+	return map[string]any{"command": s.proxy[0], "args": args}
+}
+
+// jsonAgent is where an agent that keeps its servers in a JSON file has them.
+func (s *agentSetup) jsonAgent(agent string) (path, key string) {
+	switch agent {
+	case "cursor":
+		return filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers"
+	case "gemini":
+		return filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers"
+	case "vscode":
+		if s.configDir != "" {
+			return filepath.Join(s.configDir, "Code", "User", "mcp.json"), "servers"
+		}
+	}
+	return "", ""
+}
+
+// writeProxy writes the proxy as the agent's ahto server. replace says one is there to take out.
+func (s *agentSetup) writeProxy(agent string, replace bool) error {
+	switch agent {
+	case "codex", "grok":
+		return s.writeProxyTOML(s.tomlPath(agent))
+	case "vscode":
+		if !replace {
+			srv := s.proxyServer()
+			srv["name"], srv["type"] = "ahto", "stdio"
+			b, _ := json.Marshal(srv)
+			return s.run("code", "--add-mcp", string(b))
+		}
+	}
+	path, key := s.jsonAgent(agent)
+	if path == "" {
+		return fmt.Errorf("%s: cannot find its config folder; add the ahto server by hand: %s", agent, s.proxyShown())
+	}
+	srv := s.proxyServer()
+	if agent == "vscode" {
+		srv["type"] = "stdio"
+	}
+	return editJSON(path, key, srv)
+}
+
+// writeProxyTOML sets [mcp_servers.ahto] in a codex-style config.toml to the stdio proxy.
+func (s *agentSetup) writeProxyTOML(path string) error {
+	args := make([]string, 0, len(s.proxy))
+	for _, a := range s.proxy[1:] {
+		args = append(args, agent.TOMLString(a))
+	}
+	return setTOMLServer(path, fmt.Sprintf("command = %s\nargs = [%s]\n", agent.TOMLString(s.proxy[0]), strings.Join(args, ", ")))
+}
+
+// proxyEntry says what an agent's ahto server is: "proxy" (ahto mcp-proxy on stdio), "http"
+// (the plain server at s.url) or "other".
+func (s *agentSetup) proxyEntry(name string) (string, error) {
+	switch name {
+	case "codex", "grok":
+		b, err := readIfAny(s.tomlPath(name))
+		if err != nil {
+			return "", err
+		}
+		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
+		switch {
+		case strings.Contains(t, "mcp-proxy"):
+			return "proxy", nil
+		case strings.Contains(t, "url = "+agent.TOMLString(s.url)):
+			return "http", nil
+		}
+		return "other", nil
+	}
+	path, key := s.jsonAgent(name)
+	if path == "" {
+		return "other", nil
+	}
+	m, err := readJSON(path)
+	if err != nil {
+		return "", err
+	}
+	servers, _ := m[key].(map[string]any)
+	e, _ := servers["ahto"].(map[string]any)
+	if cmd, _ := e["command"].(string); cmd != "" {
+		if a, _ := e["args"].([]any); slices.Contains(a, any("mcp-proxy")) {
+			return "proxy", nil
+		}
+		return "other", nil
+	}
+	if u, _ := e["url"].(string); u == s.url {
+		return "http", nil
+	}
+	return "other", nil
 }

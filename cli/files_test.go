@@ -81,7 +81,7 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 	}
 
 	paths := strings.Split(gittest.Git(t, w, "-c", "core.quotePath=false", "log", "--all", "--no-renames", "--name-only", "--format="), "\n")
-	paths = append(paths, "sub", "docs", "vendor/x", "dir with space", "nope", "sub/")
+	paths = append(paths, "sub", "docs", "vendor/x", "dir with space", "sub/")
 	slices.Sort(paths)
 	for _, p := range slices.Compact(paths) {
 		if p == "" {
@@ -90,6 +90,11 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 		if got, want := historyOf(t, ahto, p), gittest.Log(t, w, "HEAD", p); !slices.Equal(got, want) {
 			t.Errorf("history %q\n%q\ngit log\n%q", p, got, want)
 		}
+	}
+	// git log answers nothing for a path no commit changed; ahto refuses it (issue 1007), so a typo
+	// is not read as "no history".
+	if _, err := runCLI(t, "", "--lake", lakeDir, "history", "nope"); err == nil || !strings.Contains(err.Error(), `path "nope"`) {
+		t.Errorf("history of a path no commit changed: %v, want a path_not_found error", err)
 	}
 	if out := ahto("history", "a.txt"); !strings.Contains(out, "COMMIT") || !strings.Contains(out, "merge dev") || !strings.Contains(out, "2026-01-02T03:04:05Z") {
 		t.Errorf("history table:\n%s", out)

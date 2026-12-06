@@ -125,6 +125,19 @@ func (c *Catalog) Remotes(repoID string) []lake.RemoteRow {
 // ErrAmbiguousName is the error of Find for a name that more than one repository has.
 var ErrAmbiguousName = errors.New("ambiguous repository name")
 
+// AmbiguousError is the error of Find for a name that more than one repository has: it
+// holds the name and the ids of the repositories it matches (sorted), so a caller answers
+// with them, matched by type and not by message. It is one of ErrAmbiguousName.
+type AmbiguousError struct {
+	Name       string
+	Candidates []string
+}
+
+func (e AmbiguousError) Error() string {
+	return fmt.Sprintf("%v: %d repositories are named %q; name one by its id", ErrAmbiguousName, len(e.Candidates), e.Name)
+}
+func (e AmbiguousError) Unwrap() error { return ErrAmbiguousName }
+
 // Find returns the repository that name names: its id, or its display name when exactly
 // one repository that is not removed has it. A name that is not a whole display name may
 // be its end, as owner/name or a URL is: github.com/owner/name is found by owner/name and
@@ -154,7 +167,12 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	case 1:
 		return found[0], nil
 	}
-	return lake.RepositoryRow{}, fmt.Errorf("%w: %d repositories are named %q; name one by its id", ErrAmbiguousName, len(found), name)
+	ids := make([]string, len(found))
+	for i, r := range found {
+		ids[i] = r.RepoID
+	}
+	sort.Strings(ids)
+	return lake.RepositoryRow{}, AmbiguousError{Name: name, Candidates: ids}
 }
 
 // Select is Find for a name, and for an empty name the one repository that is not

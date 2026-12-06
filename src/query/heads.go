@@ -267,13 +267,20 @@ func (e *Engine) headRepoID(arg string) (string, error) {
 	}
 	r, err := c.Find(arg)
 	if errors.Is(err, crawl.ErrAmbiguousName) {
-		return "", invalid("%v", err)
+		return "", invalidWith{err}
 	}
 	if err != nil {
 		return "", nil //nolint:nilerr // an unknown name has no rows
 	}
 	return r.RepoID, nil
 }
+
+// invalidWith is an invalid argument that keeps its own typed error, so the caller can still
+// match it (crawl.AmbiguousError carries the candidates StatusOf reports).
+type invalidWith struct{ err error }
+
+func (e invalidWith) Error() string   { return e.err.Error() }
+func (e invalidWith) Unwrap() []error { return []error{ErrInvalid, e.err} }
 
 // headOids are the commits the default branch of repository id reaches: none when the
 // lake has no snapshot of it.
