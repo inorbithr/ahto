@@ -95,6 +95,7 @@ func sample(p *Packet, i int) {
 	SetField(&p.Provider, "claude")
 	SetField(&p.Session, "session-1")
 	SetField(&p.Model, "model-x")
+	SetField(&p.CallID, "toolu_1")
 	p.Turn, p.Status, p.InputTokens, p.OutputTokens = uint64(i), 200, 1200, 340
 	p.Latency, p.TTFT, p.Bytes = time.Duration(i)*time.Millisecond, time.Millisecond, 4096
 	p.AddHeader("Content-Type", "text/event-stream")

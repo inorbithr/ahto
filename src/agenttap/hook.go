@@ -31,8 +31,8 @@ type hook struct {
 }
 
 // serveHook records a Claude Code PostToolUse or PostToolUseFailure hook as a tool
-// result: the tool, its MCP server, how long it ran, the size of what it returned and
-// whether it failed. What the tool was given and what it returned are never kept. The
+// result: the tool, its call id, its MCP server, how long it ran, the size of what it
+// returned and whether it failed. What the tool was given and what it returned are never kept. The
 // result belongs to the session's last turn, the one whose reply asked for the tool.
 //
 // Claude Code reads an empty 2xx reply as success and anything else as a non-blocking
@@ -85,6 +85,8 @@ func (t *Tap) serveHook(w http.ResponseWriter, req *http.Request, path string) {
 			}
 		case "tool_name":
 			set(&p.Name, v)
+		case "tool_use_id":
+			set(&p.CallID, v)
 		case "mcp_server":
 			set(&p.Server, member(v, "name"))
 		case "duration_ms":
