@@ -200,7 +200,7 @@ Per tool, MCP tool and skill, over a window:
 | offered | turns whose request listed it in `tools` (or, for a skill, listed it in the skills the agent advertises) |
 | loaded | skill loads seen through OTel or hooks |
 | called | `tool_call` and `mcp_call` packets |
-| success % | calls whose result was not an error |
+| results, errors | results matched to the row's calls by `call_id`, each counted once whichever sources report it; errors are the ones that failed (built 2026-12-06, step 3n) |
 | retries | the same tool with the same arguments hash again in the same session within 3 turns |
 | median tokens around a call | median of the calling turn's and the next turn's `tokens_in + tokens_out` |
 | wasted: offered, unused | turns that offered it and never called it |
@@ -638,6 +638,27 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestGetAgentTurnAllocs` (34 blocks a wire turn, 50 with two pushed results), race tests
   green; `BenchmarkGetAgentTurn` 120.7 to 123.4 us on one core (main 119.6 to 124.4),
   `BenchmarkGetAgentTurnPushed` 131 to 141 us.
+- 2026-12-06: chunk 3n (issue 1036): the four efficiency measures the table lacked. Found:
+  the ring already holds each tool result's `call_id`, error and latency (from the wire,
+  hooks and OTLP), but no packet carried anything to tell two calls' arguments apart.
+  Decided: decode keeps a 64-bit hash of a tool call's arguments on the packet (`ArgsHash`),
+  never the arguments; the hash reads the bytes in place and allocates nothing
+  (`BenchmarkArgHash`, 0 allocations, about 1 us a KiB; `BenchmarkDecoder` unchanged against
+  main). The efficiency read matches each result to its call through one map keyed by a hash
+  of the `call_id`, merges the wire's, a hook's and OTLP's reports of one result into one
+  (failed if any says so, the longest latency), and skips a result whose session differs
+  from its call's. A row now carries `results`, `errors`, `latency_p50_us`, `latency_p95_us`,
+  `latency_p99_us` (nearest rank) and `retries` (the same tool, arguments hash and session
+  within 3 turns of the call before); the response carries `unmatched_results`. The proto
+  change is additive (new field numbers only). The latencies are packed as row and value in
+  one integer and sorted once; the retry candidates are sorted by a hash of session,
+  arguments and row and then compared exactly. Proof: `TestGetAgentEfficiencyResults`
+  (merged sources, a failed result, percentiles, retries inside and outside 3 turns and across
+  sessions, an unmatched result, a reused `call_id` from another session),
+  `TestGetAgentEfficiencyCut`, the allocation test (7 allocations for a full ring);
+  `BenchmarkGetAgentEfficiency` 444 to 456 us on one core against main's 340 to 346 us on the
+  same load, the extra cost being the new per-result work; `TestAgentTapEfficiency` for the
+  CLI's columns. Skill loads reported through OTel stay out of scope.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

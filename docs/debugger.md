@@ -83,6 +83,7 @@ reads them, and with sign-in on only an admin, as with the [agent runs](agents.m
 |---|---|
 | `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99, the routes and the address the tap listens on |
 | `GET /v1/debug/agent/traffic/watch` | each call as it ends; `from_seq` continues a list without a gap |
+| `GET /v1/debug/agent/efficiency` | per tool, MCP server and skill tool: how often it was offered, called and left unused, with its results, errors, latency and retries |
 
 ### Watch it from the command line
 
@@ -112,6 +113,22 @@ they sit after it in the turn.
 The turn's span names the provider in `gen_ai.provider.name` (`anthropic`, `openai` for the
 `openai` and `codex` routes, `x_ai`; none for a model on this machine) and carries
 `gen_ai.usage.cache_write.input_tokens` when the reply wrote to the prompt cache.
+
+`ahto agent tap --efficiency` says how well the agents use the tools they are offered, over the
+calls the tap keeps (`--agent` and `--session` narrow it). A row per tool, MCP server and skill
+tool says how often requests offered it, how often replies called it, how often it was offered
+and not called, its definition's size in bytes and the tokens around its calls. It also says:
+
+- `RESULTS` and `ERRORS`: the results matched to its calls by `call_id`. A result the wire, a
+  hook and OTLP all report counts once, and fails when any of them says it failed.
+- `P50`, `P95` and P99 (in `-o json`): nearest-rank percentiles of the results' latency, from
+  the hook or OTLP report that timed the tool.
+- `RETRIES`: calls of the same tool with the same arguments in the same session, within 3
+  turns of the one before. The tap keeps a 64-bit hash of each call's arguments for this,
+  never the arguments.
+
+A result whose `call_id` matches no call the tap still keeps is counted under the table, not
+dropped.
 
 `hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it sends
 to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook (or its

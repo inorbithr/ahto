@@ -231,11 +231,13 @@ func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServic
 		return err
 	}
 	rows := out.GetTools()
-	t := newTable(len(rows), "NAME", "SERVER", "KIND", "OFFERED", "CALLED", "UNUSED", "DEF BYTES", "TOKENS AROUND")
+	t := newTable(len(rows), "NAME", "SERVER", "KIND", "OFFERED", "CALLED", "UNUSED", "DEF BYTES", "TOKENS AROUND",
+		"RESULTS", "ERRORS", "P50", "P95", "RETRIES")
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	for _, r := range rows {
 		t.Add(records.Dash(r.GetName()), records.Dash(r.GetMcpServer()), r.GetKind(), n(r.GetOffered()), n(r.GetCalled()),
-			n(r.GetOfferedUnused()), n(r.GetDefinitionBytes()), n(r.GetTokensAroundP50()))
+			n(r.GetOfferedUnused()), n(r.GetDefinitionBytes()), n(r.GetTokensAroundP50()),
+			n(r.GetResults()), n(r.GetErrors()), micros(r.GetLatencyP50Us()), micros(r.GetLatencyP95Us()), n(r.GetRetries()))
 	}
 	if err := printProto(cmd, rows, out, t); err != nil || cmd.String("output") != "text" {
 		return err
@@ -247,6 +249,9 @@ func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServic
 	fmt.Fprintf(&b, "all, seq %d to %d: %s\n", out.GetFromSeq(), out.GetToSeq(), summaryLine(out.GetSummary()))
 	if k := out.GetCutRequests(); k > 0 {
 		fmt.Fprintf(&b, "%d requests offered more tools than the tap keeps: their counts are low\n", k)
+	}
+	if k := out.GetUnmatchedResults(); k > 0 {
+		fmt.Fprintf(&b, "%d tool results matched no call in the window\n", k)
 	}
 	if out.GetRowsCut() {
 		b.WriteString("more tools or models than a report gives: the rarest are left out\n")

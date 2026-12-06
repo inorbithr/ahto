@@ -4671,9 +4671,12 @@ type GetAgentEfficiencyResponse struct {
 	// tools past them are missing from offered.
 	CutRequests int64 `protobuf:"varint,6,opt,name=cut_requests,json=cutRequests,proto3" json:"cut_requests,omitempty"`
 	// True when there were more tools or models than rows given.
-	RowsCut       bool `protobuf:"varint,7,opt,name=rows_cut,json=rowsCut,proto3" json:"rows_cut,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RowsCut bool `protobuf:"varint,7,opt,name=rows_cut,json=rowsCut,proto3" json:"rows_cut,omitempty"`
+	// Tool results whose call_id matches no call counted: their call is out of the ring
+	// or the filter, or came from another session. A result with no call_id counts here.
+	UnmatchedResults int64 `protobuf:"varint,8,opt,name=unmatched_results,json=unmatchedResults,proto3" json:"unmatched_results,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetAgentEfficiencyResponse) Reset() {
@@ -4755,6 +4758,13 @@ func (x *GetAgentEfficiencyResponse) GetRowsCut() bool {
 	return false
 }
 
+func (x *GetAgentEfficiencyResponse) GetUnmatchedResults() int64 {
+	if x != nil {
+		return x.UnmatchedResults
+	}
+	return 0
+}
+
 // How the agents used one tool, MCP server or skill tool.
 type AgentToolEfficiency struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4780,8 +4790,22 @@ type AgentToolEfficiency struct {
 	// reply that asked for the call and of the next reply in its session; 0 when it was
 	// never called.
 	TokensAroundP50 int64 `protobuf:"varint,9,opt,name=tokens_around_p50,json=tokensAroundP50,proto3" json:"tokens_around_p50,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Results of its calls, matched by call_id. A result the wire, OTLP and a hook all
+	// report counts once.
+	Results int64 `protobuf:"varint,10,opt,name=results,proto3" json:"results,omitempty"`
+	// Results the agent or the tool marked failed.
+	Errors int64 `protobuf:"varint,11,opt,name=errors,proto3" json:"errors,omitempty"`
+	// Latency percentiles by nearest rank over the results that carry one, in
+	// microseconds; 0 when none did.
+	LatencyP50Us int64 `protobuf:"varint,12,opt,name=latency_p50_us,json=latencyP50Us,proto3" json:"latency_p50_us,omitempty"`
+	LatencyP95Us int64 `protobuf:"varint,13,opt,name=latency_p95_us,json=latencyP95Us,proto3" json:"latency_p95_us,omitempty"`
+	LatencyP99Us int64 `protobuf:"varint,14,opt,name=latency_p99_us,json=latencyP99Us,proto3" json:"latency_p99_us,omitempty"`
+	// Calls that ran it again with the same arguments, in the same session, within 3
+	// turns of an earlier call. Calls are compared by a hash of their arguments; the
+	// arguments are never kept.
+	Retries       int64 `protobuf:"varint,15,opt,name=retries,proto3" json:"retries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentToolEfficiency) Reset() {
@@ -4873,6 +4897,48 @@ func (x *AgentToolEfficiency) GetOfferedBytes() int64 {
 func (x *AgentToolEfficiency) GetTokensAroundP50() int64 {
 	if x != nil {
 		return x.TokensAroundP50
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetResults() int64 {
+	if x != nil {
+		return x.Results
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetErrors() int64 {
+	if x != nil {
+		return x.Errors
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetLatencyP50Us() int64 {
+	if x != nil {
+		return x.LatencyP50Us
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetLatencyP95Us() int64 {
+	if x != nil {
+		return x.LatencyP95Us
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetLatencyP99Us() int64 {
+	if x != nil {
+		return x.LatencyP99Us
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetRetries() int64 {
+	if x != nil {
+		return x.Retries
 	}
 	return 0
 }
@@ -5301,7 +5367,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x05frame\"K\n" +
 	"\x19GetAgentEfficiencyRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x18\n" +
-	"\asession\x18\x02 \x01(\tR\asession\"\xc1\x02\n" +
+	"\asession\x18\x02 \x01(\tR\asession\"\xee\x02\n" +
 	"\x1aGetAgentEfficiencyResponse\x128\n" +
 	"\x05tools\x18\x01 \x03(\v2\".ahto.debug.v1.AgentToolEfficiencyR\x05tools\x12;\n" +
 	"\x06models\x18\x02 \x03(\v2#.ahto.debug.v1.AgentModelEfficiencyR\x06models\x12<\n" +
@@ -5309,7 +5375,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bfrom_seq\x18\x04 \x01(\x04R\afromSeq\x12\x15\n" +
 	"\x06to_seq\x18\x05 \x01(\x04R\x05toSeq\x12!\n" +
 	"\fcut_requests\x18\x06 \x01(\x03R\vcutRequests\x12\x19\n" +
-	"\brows_cut\x18\a \x01(\bR\arowsCut\"\xb1\x02\n" +
+	"\brows_cut\x18\a \x01(\bR\arowsCut\x12+\n" +
+	"\x11unmatched_results\x18\b \x01(\x03R\x10unmatchedResults\"\xef\x03\n" +
 	"\x13AgentToolEfficiency\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -5320,7 +5387,14 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x0eoffered_unused\x18\x06 \x01(\x03R\rofferedUnused\x12)\n" +
 	"\x10definition_bytes\x18\a \x01(\x03R\x0fdefinitionBytes\x12#\n" +
 	"\roffered_bytes\x18\b \x01(\x03R\fofferedBytes\x12*\n" +
-	"\x11tokens_around_p50\x18\t \x01(\x03R\x0ftokensAroundP50\"j\n" +
+	"\x11tokens_around_p50\x18\t \x01(\x03R\x0ftokensAroundP50\x12\x18\n" +
+	"\aresults\x18\n" +
+	" \x01(\x03R\aresults\x12\x16\n" +
+	"\x06errors\x18\v \x01(\x03R\x06errors\x12$\n" +
+	"\x0elatency_p50_us\x18\f \x01(\x03R\flatencyP50Us\x12$\n" +
+	"\x0elatency_p95_us\x18\r \x01(\x03R\flatencyP95Us\x12$\n" +
+	"\x0elatency_p99_us\x18\x0e \x01(\x03R\flatencyP99Us\x12\x18\n" +
+	"\aretries\x18\x0f \x01(\x03R\aretries\"j\n" +
 	"\x14AgentModelEfficiency\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12<\n" +
 	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary2\xee\x12\n" +
