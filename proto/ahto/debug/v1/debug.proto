@@ -984,6 +984,10 @@ message GetAgentEfficiencyRequest {
   string agent = 1;
   // Only this session's packets; empty counts every session.
   string session = 2;
+  // Only the packets that came through this tap route (the provider: anthropic, openai,
+  // codex, xai or local/<agent>); empty counts every route. Packets an agent reported
+  // itself, hooks and transcripts are no route, so a route filter leaves them out.
+  string route = 3;
 }
 
 // GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
@@ -1006,6 +1010,10 @@ message GetAgentEfficiencyResponse {
   // Tool results whose call_id matches no call counted: their call is out of the ring
   // or the filter, or came from another session. A result with no call_id counts here.
   int64 unmatched_results = 8;
+  // One row per tap route, the most replies first, at most 32. The packets agents
+  // reported themselves (otlp), hooks and transcripts are sources, not routes: they make
+  // no row.
+  repeated AgentRouteEfficiency routes = 9;
 }
 
 // How the agents used one tool, MCP server or skill tool.
@@ -1057,6 +1065,14 @@ message AgentToolEfficiency {
 message AgentModelEfficiency {
   // The model the replies named; empty when they named none.
   string model = 1;
+  // Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+  AgentTrafficSummary summary = 2;
+}
+
+// How one tap route answered.
+message AgentRouteEfficiency {
+  // The route's name, the packet's provider: anthropic, openai, codex, xai or local/<agent>.
+  string route = 1;
   // Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
   AgentTrafficSummary summary = 2;
 }

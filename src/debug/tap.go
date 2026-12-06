@@ -311,6 +311,7 @@ func (w *trafficWatch) send() error {
 // trafficFilter is an AgentTrafficFilter ready to match: every field set must match.
 type trafficFilter struct {
 	agent, session, name string
+	route                string // the packet's provider; empty passes every route
 	kinds                uint16 // bit k set: kind k passes; 0 passes every kind
 }
 
@@ -330,7 +331,8 @@ func (f *trafficFilter) pass(p *agenttap.Packet) bool {
 	return (f.kinds == 0 || f.kinds&(1<<p.Kind) != 0) &&
 		(f.agent == "" || string(p.Agent) == f.agent) &&
 		(f.session == "" || string(p.Session) == f.session) &&
-		(f.name == "" || string(p.Name) == f.name)
+		(f.name == "" || string(p.Name) == f.name) &&
+		(f.route == "" || p.OnRoute() && string(p.Provider) == f.route)
 }
 
 // trafficConv turns packets into messages. It interns short strings, which repeat from

@@ -775,15 +775,17 @@ class WatchAgentTrafficResponse(_message.Message):
     def __init__(self, packet: _Optional[_Union[AgentPacket, _Mapping]] = ..., tool_set: _Optional[_Union[AgentToolSet, _Mapping]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., dropped: _Optional[int] = ...) -> None: ...
 
 class GetAgentEfficiencyRequest(_message.Message):
-    __slots__ = ("agent", "session")
+    __slots__ = ("agent", "session", "route")
     AGENT_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
+    ROUTE_FIELD_NUMBER: _ClassVar[int]
     agent: str
     session: str
-    def __init__(self, agent: _Optional[str] = ..., session: _Optional[str] = ...) -> None: ...
+    route: str
+    def __init__(self, agent: _Optional[str] = ..., session: _Optional[str] = ..., route: _Optional[str] = ...) -> None: ...
 
 class GetAgentEfficiencyResponse(_message.Message):
-    __slots__ = ("tools", "models", "summary", "from_seq", "to_seq", "cut_requests", "rows_cut", "unmatched_results")
+    __slots__ = ("tools", "models", "summary", "from_seq", "to_seq", "cut_requests", "rows_cut", "unmatched_results", "routes")
     TOOLS_FIELD_NUMBER: _ClassVar[int]
     MODELS_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -792,6 +794,7 @@ class GetAgentEfficiencyResponse(_message.Message):
     CUT_REQUESTS_FIELD_NUMBER: _ClassVar[int]
     ROWS_CUT_FIELD_NUMBER: _ClassVar[int]
     UNMATCHED_RESULTS_FIELD_NUMBER: _ClassVar[int]
+    ROUTES_FIELD_NUMBER: _ClassVar[int]
     tools: _containers.RepeatedCompositeFieldContainer[AgentToolEfficiency]
     models: _containers.RepeatedCompositeFieldContainer[AgentModelEfficiency]
     summary: AgentTrafficSummary
@@ -800,7 +803,8 @@ class GetAgentEfficiencyResponse(_message.Message):
     cut_requests: int
     rows_cut: bool
     unmatched_results: int
-    def __init__(self, tools: _Optional[_Iterable[_Union[AgentToolEfficiency, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[AgentModelEfficiency, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., from_seq: _Optional[int] = ..., to_seq: _Optional[int] = ..., cut_requests: _Optional[int] = ..., rows_cut: _Optional[bool] = ..., unmatched_results: _Optional[int] = ...) -> None: ...
+    routes: _containers.RepeatedCompositeFieldContainer[AgentRouteEfficiency]
+    def __init__(self, tools: _Optional[_Iterable[_Union[AgentToolEfficiency, _Mapping]]] = ..., models: _Optional[_Iterable[_Union[AgentModelEfficiency, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., from_seq: _Optional[int] = ..., to_seq: _Optional[int] = ..., cut_requests: _Optional[int] = ..., rows_cut: _Optional[bool] = ..., unmatched_results: _Optional[int] = ..., routes: _Optional[_Iterable[_Union[AgentRouteEfficiency, _Mapping]]] = ...) -> None: ...
 
 class AgentToolEfficiency(_message.Message):
     __slots__ = ("name", "mcp_server", "kind", "offered", "called", "offered_unused", "definition_bytes", "offered_bytes", "tokens_around_p50", "results", "errors", "latency_p50_us", "latency_p95_us", "latency_p99_us", "retries", "loaded")
@@ -845,3 +849,11 @@ class AgentModelEfficiency(_message.Message):
     model: str
     summary: AgentTrafficSummary
     def __init__(self, model: _Optional[str] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ...) -> None: ...
+
+class AgentRouteEfficiency(_message.Message):
+    __slots__ = ("route", "summary")
+    ROUTE_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    route: str
+    summary: AgentTrafficSummary
+    def __init__(self, route: _Optional[str] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ...) -> None: ...

@@ -1056,6 +1056,11 @@ pub struct GetAgentEfficiencyRequest {
     /// Only this session's packets; empty counts every session.
     #[prost(string, tag="2")]
     pub session: ::prost::alloc::string::String,
+    /// Only the packets that came through this tap route (the provider: anthropic, openai,
+    /// codex, xai or local/<agent>); empty counts every route. Packets an agent reported
+    /// itself, hooks and transcripts are no route, so a route filter leaves them out.
+    #[prost(string, tag="3")]
+    pub route: ::prost::alloc::string::String,
 }
 /// GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1086,6 +1091,11 @@ pub struct GetAgentEfficiencyResponse {
     /// or the filter, or came from another session. A result with no call_id counts here.
     #[prost(int64, tag="8")]
     pub unmatched_results: i64,
+    /// One row per tap route, the most replies first, at most 32. The packets agents
+    /// reported themselves (otlp), hooks and transcripts are sources, not routes: they make
+    /// no row.
+    #[prost(message, repeated, tag="9")]
+    pub routes: ::prost::alloc::vec::Vec<AgentRouteEfficiency>,
 }
 /// How the agents used one tool, MCP server or skill tool.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1154,6 +1164,16 @@ pub struct AgentModelEfficiency {
     /// The model the replies named; empty when they named none.
     #[prost(string, tag="1")]
     pub model: ::prost::alloc::string::String,
+    /// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+    #[prost(message, optional, tag="2")]
+    pub summary: ::core::option::Option<AgentTrafficSummary>,
+}
+/// How one tap route answered.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentRouteEfficiency {
+    /// The route's name, the packet's provider: anthropic, openai, codex, xai or local/<agent>.
+    #[prost(string, tag="1")]
+    pub route: ::prost::alloc::string::String,
     /// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
     #[prost(message, optional, tag="2")]
     pub summary: ::core::option::Option<AgentTrafficSummary>,

@@ -131,6 +131,21 @@ func (p *Packet) Reset() {
 // the wire showed, so the two are counted apart.
 func (p *Packet) Reported() bool { return string(p.Provider) == OTLPProvider }
 
+// OnRoute reports whether the packet came through a tap route to a model provider
+// (anthropic, openai, codex, xai or local/<agent>), not from a source that is no route:
+// what an agent reported itself, Claude Code's hooks, a transcript read from disk, or a
+// packet with no provider.
+func (p *Packet) OnRoute() bool {
+	if len(p.Provider) == 0 {
+		return false
+	}
+	switch string(p.Provider) {
+	case OTLPProvider, HooksRoute, TranscriptProvider:
+		return false
+	}
+	return true
+}
+
 // AddHeader keeps a header, its value masked when probe.Secret matches its name. A
 // masked value keeps its scheme ("Bearer [masked]"), so the view still says how the
 // agent signed in.

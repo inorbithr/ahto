@@ -107,12 +107,13 @@ func agentTap() *ucli.Command {
 			&ucli.StringFlag{Name: "agent", Usage: "only this agent's packets"},
 			&ucli.StringFlag{Name: "session", Usage: "only this session's packets"},
 			&ucli.StringFlag{Name: "name", Usage: "only the packets that name this tool or skill"},
+			&ucli.StringFlag{Name: "route", Usage: "with --efficiency, only the packets of this tap route: anthropic, openai, codex, xai or local/<agent>"},
 			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
 			&ucli.Uint64Flag{Name: "turn", Usage: "only this turn of --session, its newest exchange, with its OpenTelemetry span"},
 			&ucli.BoolFlag{Name: "backfill", Usage: "read the newest sessions of Claude Code (this directory's project) and Codex from their own files on this machine and add them to the tap, so --efficiency covers sessions that ran without it; takes --agent claude|codex and --session; reads once, never watches"},
 			&ucli.IntFlag{Name: "sessions", Value: backfillSessions, Usage: "with --backfill, how many of the newest sessions of each agent to read"},
-			&ucli.BoolFlag{Name: "efficiency", Usage: "how well the agents use the tools they are offered: offered, called, unused, definition bytes and the tokens around each call, then each model's summary"},
+			&ucli.BoolFlag{Name: "efficiency", Usage: "how well the agents use the tools they are offered: offered, called, unused, definition bytes and the tokens around each call, then each model's and each route's summary"},
 			gatewayFlag(""),
 			outputFlag(),
 		},
@@ -125,6 +126,9 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 		Agent: cmd.String("agent"), Session: cmd.String("session"), Name: cmd.String("name"), Kinds: cmd.StringSlice("kind"),
 	}
 	wrap := cmd.Args().Present()
+	if cmd.IsSet("route") && !cmd.Bool("efficiency") {
+		return errors.New("--route filters the --efficiency report only")
+	}
 	if cmd.Bool("backfill") {
 		if wrap || cmd.Bool("follow") || cmd.Bool("efficiency") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
 			return errors.New("--backfill reads session files once: it takes only --agent, --session and --sessions")
@@ -138,7 +142,7 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 	}
 	if cmd.Bool("efficiency") {
 		if wrap || cmd.Bool("follow") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
-			return errors.New("--efficiency reads the whole tap once: it takes only --agent and --session")
+			return errors.New("--efficiency reads the whole tap once: it takes only --agent, --session and --route")
 		}
 		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
 			return tapEfficiency(ctx, cmd, c)
@@ -237,9 +241,9 @@ func spanLine(s *debugv1.Span) string {
 }
 
 // tapEfficiency prints a row per tool the agents were offered or called, most offered
-// first, then a line per model and the summary of all.
+// first, then a line per model, a line per route and the summary of all.
 func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient) error {
-	out, err := c.GetAgentEfficiency(ctx, &debugv1.GetAgentEfficiencyRequest{Agent: cmd.String("agent"), Session: cmd.String("session")})
+	out, err := c.GetAgentEfficiency(ctx, &debugv1.GetAgentEfficiencyRequest{Agent: cmd.String("agent"), Session: cmd.String("session"), Route: cmd.String("route")})
 	if err != nil {
 		return err
 	}
@@ -259,6 +263,9 @@ func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServic
 	for _, m := range out.GetModels() {
 		fmt.Fprintf(&b, "%s: %s\n", m.GetModel(), summaryLine(m.GetSummary()))
 	}
+	for _, r := range out.GetRoutes() {
+		fmt.Fprintf(&b, "route %s: %s\n", r.GetRoute(), summaryLine(r.GetSummary()))
+	}
 	fmt.Fprintf(&b, "all, seq %d to %d: %s\n", out.GetFromSeq(), out.GetToSeq(), summaryLine(out.GetSummary()))
 	if k := out.GetCutRequests(); k > 0 {
 		fmt.Fprintf(&b, "%d requests offered more tools than the tap keeps: their counts are low\n", k)
@@ -267,7 +274,7 @@ func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServic
 		fmt.Fprintf(&b, "%d tool results matched no call in the window\n", k)
 	}
 	if out.GetRowsCut() {
-		b.WriteString("more tools or models than a report gives: the rarest are left out\n")
+		b.WriteString("more tools, models or routes than a report gives: the rarest are left out\n")
 	}
 	_, err = io.WriteString(cmd.Writer, b.String())
 	return err
