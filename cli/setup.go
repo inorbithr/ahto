@@ -135,6 +135,9 @@ func SetupCommand() *ucli.Command {
 			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
 				return err
 			}
+			if !s.identity && cmd.IsSet("agent-role") {
+				s.say("agent-role: ignored, identity is off on this gateway (the agents use the write token)")
+			}
 			if cmd.IsSet("tap") {
 				on := cmd.Bool("tap")
 				listen := cmd.String("tap-listen")
@@ -297,7 +300,8 @@ func (s *agentSetup) register(agent string) (bool, error) {
 	case "codex":
 		err = s.addCodex(headers)
 	case "cursor":
-		err = editJSON(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers", map[string]any{"url": s.url, "headers": headers})
+		path, key := s.jsonAgent("cursor")
+		err = editJSON(path, key, map[string]any{"url": s.url, "headers": headers})
 	}
 	if err != nil {
 		return false, err
@@ -537,38 +541,61 @@ func (s *agentSetup) has(agent string) (bool, error) {
 		s.claudeEntry = parseClaudeGet(out)
 		return err == nil, nil
 	case "codex", "grok":
-		b, err := readIfAny(filepath.Join(s.home, "."+agent, "config.toml"))
-		return bytes.Contains(b, []byte("[mcp_servers.ahto]")), err
-	case "gemini":
-		return jsonHas(filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers")
-	case "cursor":
-		return jsonHas(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers")
-	case "vscode":
-		if s.configDir == "" {
-			return false, nil
+		b, err := readIfAny(s.tomlPath(agent))
+		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
+		return t != "", err
+	case "gemini", "cursor", "vscode":
+		if path, key := s.jsonAgent(agent); path != "" {
+			return jsonHas(path, key)
 		}
-		return jsonHas(filepath.Join(s.configDir, "Code", "User", "mcp.json"), "servers")
 	}
 	return false, nil
 }
 
 // addCodex appends the server to ~/.codex/config.toml: codex mcp add takes no header.
 func (s *agentSetup) addCodex(headers map[string]string) error {
-	path := filepath.Join(s.home, ".codex", "config.toml")
+	body := fmt.Sprintf("url = %s\n", agent.TOMLString(s.url))
+	if t, ok := headers["Ahto-Write"]; ok {
+		body += fmt.Sprintf("http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
+	}
+	return setTOMLServer(s.tomlPath("codex"), body)
+}
+
+// tomlPath is the config.toml of an agent that keeps its servers in TOML (codex, grok).
+func (s *agentSetup) tomlPath(agent string) string {
+	return filepath.Join(s.home, "."+agent, "config.toml")
+}
+
+// setTOMLServer sets [mcp_servers.ahto] in a codex-style config.toml to body, taking out
+// the table it had (with its sub-tables) and keeping the rest of the file.
+func setTOMLServer(path, body string) error {
 	old, err := readIfAny(path)
 	if err != nil {
 		return err
 	}
-	var b bytes.Buffer
-	b.Write(old)
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		b.WriteByte('\n')
+	_, rest := splitTOMLTable(old, "mcp_servers.ahto")
+	if rest = strings.TrimRight(rest, "\n"); rest != "" {
+		rest += "\n"
 	}
-	fmt.Fprintf(&b, "\n[mcp_servers.ahto]\nurl = %s\n", agent.TOMLString(s.url))
-	if t, ok := headers["Ahto-Write"]; ok {
-		fmt.Fprintf(&b, "http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
+	return writePrivate(path, []byte(rest+"\n[mcp_servers.ahto]\n"+body))
+}
+
+// splitTOMLTable cuts the table [name] and its sub-tables [name.x] out of b: table is those
+// lines ("" when there are none) and rest is everything else.
+func splitTOMLTable(b []byte, name string) (table, rest string) {
+	var in, out strings.Builder
+	skip := false
+	for _, l := range strings.SplitAfter(string(b), "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "[") {
+			skip = t == "["+name+"]" || strings.HasPrefix(t, "["+name+".")
+		}
+		if skip {
+			in.WriteString(l)
+		} else {
+			out.WriteString(l)
+		}
 	}
-	return writePrivate(path, b.Bytes())
+	return in.String(), out.String()
 }
 
 // installSkills copies every shipped skill to dir/<name>, leaving a folder that is a link
@@ -784,7 +811,7 @@ func (s *agentSetup) jsonAgent(agent string) (path, key string) {
 func (s *agentSetup) writeProxy(agent string, replace bool) error {
 	switch agent {
 	case "codex", "grok":
-		return s.writeProxyTOML(filepath.Join(s.home, "."+agent, "config.toml"))
+		return s.writeProxyTOML(s.tomlPath(agent))
 	case "vscode":
 		if !replace {
 			srv := s.proxyServer()
@@ -804,71 +831,34 @@ func (s *agentSetup) writeProxy(agent string, replace bool) error {
 	return editJSON(path, key, srv)
 }
 
-// writeProxyTOML sets [mcp_servers.ahto] in a codex-style config.toml to the stdio proxy,
-// taking out the table it had and keeping the rest of the file.
+// writeProxyTOML sets [mcp_servers.ahto] in a codex-style config.toml to the stdio proxy.
 func (s *agentSetup) writeProxyTOML(path string) error {
-	old, err := readIfAny(path)
-	if err != nil {
-		return err
-	}
-	b := dropTOMLTable(old, "mcp_servers.ahto")
-	if len(b) > 0 && !bytes.HasSuffix(b, []byte("\n")) {
-		b = append(b, '\n')
-	}
-	var w bytes.Buffer
-	w.Write(b)
 	args := make([]string, 0, len(s.proxy))
 	for _, a := range s.proxy[1:] {
 		args = append(args, agent.TOMLString(a))
 	}
-	fmt.Fprintf(&w, "\n[mcp_servers.ahto]\ncommand = %s\nargs = [%s]\n", agent.TOMLString(s.proxy[0]), strings.Join(args, ", "))
-	return writePrivate(path, w.Bytes())
-}
-
-// dropTOMLTable is b without the table [name] and its sub-tables [name.x].
-func dropTOMLTable(b []byte, name string) []byte {
-	var out []string
-	skip := false
-	for _, l := range strings.SplitAfter(string(b), "\n") {
-		if t := strings.TrimSpace(l); strings.HasPrefix(t, "[") {
-			skip = t == "["+name+"]" || strings.HasPrefix(t, "["+name+".")
-		}
-		if !skip {
-			out = append(out, l)
-		}
-	}
-	return []byte(strings.TrimRight(strings.Join(out, ""), "\n") + "\n")
+	return setTOMLServer(path, fmt.Sprintf("command = %s\nargs = [%s]\n", agent.TOMLString(s.proxy[0]), strings.Join(args, ", ")))
 }
 
 // proxyEntry says what an agent's ahto server is: "proxy" (ahto mcp-proxy on stdio), "http"
 // (the plain server at s.url) or "other".
-func (s *agentSetup) proxyEntry(agent string) (string, error) {
-	switch agent {
+func (s *agentSetup) proxyEntry(name string) (string, error) {
+	switch name {
 	case "codex", "grok":
-		b, err := readIfAny(filepath.Join(s.home, "."+agent, "config.toml"))
+		b, err := readIfAny(s.tomlPath(name))
 		if err != nil {
 			return "", err
 		}
-		var tbl strings.Builder
-		in := false
-		for _, l := range strings.Split(string(b), "\n") {
-			if t := strings.TrimSpace(l); strings.HasPrefix(t, "[") {
-				in = t == "[mcp_servers.ahto]" || strings.HasPrefix(t, "[mcp_servers.ahto.")
-			}
-			if in {
-				tbl.WriteString(l + "\n")
-			}
-		}
-		t := tbl.String()
+		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
 		switch {
 		case strings.Contains(t, "mcp-proxy"):
 			return "proxy", nil
-		case strings.Contains(t, "url = "+tomlQuoted(s.url)):
+		case strings.Contains(t, "url = "+agent.TOMLString(s.url)):
 			return "http", nil
 		}
 		return "other", nil
 	}
-	path, key := s.jsonAgent(agent)
+	path, key := s.jsonAgent(name)
 	if path == "" {
 		return "other", nil
 	}
@@ -889,5 +879,3 @@ func (s *agentSetup) proxyEntry(agent string) (string, error) {
 	}
 	return "other", nil
 }
-
-func tomlQuoted(v string) string { return agent.TOMLString(v) }

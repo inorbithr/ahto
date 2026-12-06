@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -79,22 +80,62 @@ func newMCPProxy(mcpURL string, headers func(context.Context) (map[string]string
 	return &mcpProxy{url: mcpURL, headers: headers, client: &http.Client{}}, nil
 }
 
-// serve sends each line of in to the gateway and writes what comes back to out, until in ends.
+// maxProxyLine is the longest message the proxy reads from the agent.
+var maxProxyLine = 64 << 20
+
+// serve sends each line of in to the gateway and writes what comes back to out, until in
+// ends. A line that is not JSON, or longer than maxProxyLine, is answered with a JSON-RPC
+// error (id null) and the next line is read.
 func (p *mcpProxy) serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if err := p.forward(ctx, line, out); err != nil {
-			if reply := rpcError(line, err); reply != nil {
-				_, _ = out.Write(append(reply, '\n'))
+	r := bufio.NewReaderSize(in, 1<<20)
+	for {
+		line, tooLong, err := readLine(r, maxProxyLine)
+		switch {
+		case tooLong:
+			writeNullError(out, -32600, fmt.Sprintf("the message is longer than %d bytes", maxProxyLine))
+		case len(bytes.TrimSpace(line)) == 0:
+		case !json.Valid(line):
+			writeNullError(out, -32700, "parse error: the line is not JSON")
+		default:
+			line = bytes.TrimSpace(line)
+			if ferr := p.forward(ctx, line, out); ferr != nil {
+				if reply := rpcError(line, ferr); reply != nil {
+					_, _ = out.Write(append(reply, '\n'))
+				}
 			}
 		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
 	}
-	return sc.Err()
+}
+
+// readLine reads one line of at most max bytes. A longer line is read to its end and
+// dropped, and tooLong says so. err is io.EOF after the last line (which may come with data).
+func readLine(r *bufio.Reader, max int) (line []byte, tooLong bool, err error) {
+	for {
+		part, perr := r.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(part) > max {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, part...)
+			}
+		}
+		if errors.Is(perr, bufio.ErrBufferFull) {
+			continue
+		}
+		return line, tooLong, perr
+	}
+}
+
+// writeNullError answers a message that has no readable id.
+func writeNullError(out io.Writer, code int, msg string) {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": code, "message": msg}})
+	_, _ = out.Write(append(b, '\n'))
 }
 
 // forward posts one message. A refusal (401, 403) is tried once more with fresh headers,

@@ -367,10 +367,11 @@ func TestSetupProxyEntriesAreKeptOrReplaced(t *testing.T) {
 	}
 }
 
-func TestDropTOMLTable(t *testing.T) {
+func TestSplitTOMLTable(t *testing.T) {
 	in := "a = 1\n[mcp_servers.ahto]\nx = 1\n[mcp_servers.ahto.env]\ny = 2\n[mcp_servers.ahtox]\nz = 3\n"
-	if got := string(dropTOMLTable([]byte(in), "mcp_servers.ahto")); got != "a = 1\n[mcp_servers.ahtox]\nz = 3\n" {
-		t.Errorf("got %q", got)
+	tbl, rest := splitTOMLTable([]byte(in), "mcp_servers.ahto")
+	if rest != "a = 1\n[mcp_servers.ahtox]\nz = 3\n" || tbl != "[mcp_servers.ahto]\nx = 1\n[mcp_servers.ahto.env]\ny = 2\n" {
+		t.Errorf("got %q and %q", tbl, rest)
 	}
 }
 

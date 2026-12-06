@@ -93,6 +93,6 @@ func DefaultMCPSession() string { return datadir.Join("mcp-session") }
 func DefaultMemberSession() string { return datadir.Join("mcp-session-member") }
 
 // DefaultAgentKey is the device key of the member credential coding agents sign in with
-// (0600, made on first use by `ahto setup` or `ahto mcp-headers --member`), "" when there
-// is no data dir.
+// (0600). `ahto setup` does not make it: the first `ahto mcp-headers --member` or
+// `ahto mcp-proxy --member` call does. "" when there is no data dir.
 func DefaultAgentKey() string { return datadir.Join("agent-key") }

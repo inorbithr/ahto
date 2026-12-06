@@ -75,3 +75,33 @@ func TestMCPProxyForwards(t *testing.T) {
 		t.Error("a bad --url was accepted")
 	}
 }
+
+// A line that is not JSON, or is too long, is answered with an error whose id is null, and
+// the lines after it are still read.
+func TestMCPProxyBadLines(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":9,"result":{}}`)
+	}))
+	defer srv.Close()
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	old := maxProxyLine
+	maxProxyLine = 64
+	defer func() { maxProxyLine = old }()
+	in := "not json\n" + `{"jsonrpc":"2.0","id":1,"method":"` + strings.Repeat("x", 5000) + `"}` + "\n" +
+		`{"jsonrpc":"2.0","id":9,"method":"ping"}` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"id":null`) || !strings.Contains(lines[0], "-32700") ||
+		!strings.Contains(lines[1], `"id":null`) || !strings.Contains(lines[1], "-32600") || !strings.Contains(lines[2], `"result"`) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	if calls.Load() != 1 {
+		t.Errorf("the gateway got %d calls, want 1", calls.Load())
+	}
+}

@@ -18,6 +18,7 @@ import (
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -161,6 +162,11 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 	if err != nil {
 		return "", nil //nolint:nilerr // no network key: nothing to sign in with
 	}
+	unlock, err := lockAgentKey(ctx, keyPath)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	k, _, err := p2p.LoadEd25519(keyPath, false)
 	if err != nil {
 		if _, serr := os.Stat(keyPath); serr == nil {
@@ -178,6 +184,26 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		return "", err
 	}
 	return "", fmt.Errorf("the gateway refused the agent credential (%s): an owner may have removed it; delete that file to admit a new one: %w", keyPath, plain(err))
+}
+
+// lockAgentKey takes a lock on a file beside the agent credential, so that several helpers
+// started at once (Claude Code may start more than one) make and admit the key one at a
+// time: the second finds the key the first admitted. The lock is held across the key's
+// whole first-run life, since a key that exists but is not admitted yet is refused. The
+// returned func releases it.
+func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(keyPath+".lock", os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // beside the agent key, in the data folder
+	if err != nil {
+		return nil, err
+	}
+	if err := lake.LockFile(ctx, f, time.Minute); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("another ahto process is admitting the agent credential: %w", err)
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // admitAgentKey makes the agent credential at keyPath and has the owner admit it as a member.

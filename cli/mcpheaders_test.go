@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -187,6 +188,32 @@ func TestMCPHeadersMemberCredential(t *testing.T) {
 		}
 		if key2, _ := os.ReadFile(keyPath); string(key1) != string(key2) {
 			t.Fatal("the agent key was replaced")
+		}
+
+		// Several first calls at once (Claude Code may start more than one helper): one makes and
+		// admits the key, the others find it, and none removes it.
+		racing := filepath.Join(dir, "racing-key")
+		const n = 4
+		got := make(chan error, n)
+		for range n {
+			go func() {
+				s, err := memberSession(ctx, cfg, dial(t, addr), addr, racing)
+				if err == nil && s == "" {
+					err = errors.New("no session")
+				}
+				got <- err
+			}()
+		}
+		for range n {
+			if err := <-got; err != nil {
+				t.Fatalf("a concurrent first call: %v", err)
+			}
+		}
+		if _, err := os.Stat(racing); err != nil {
+			t.Fatalf("the key the winner admitted is gone: %v", err)
+		}
+		if _, err := memberSession(ctx, cfg, dial(t, addr), addr, racing); err != nil {
+			t.Fatalf("the admitted key signs in: %v", err)
 		}
 
 		// A key the gateway does not know is refused, and the file stays (never re-admitted).
