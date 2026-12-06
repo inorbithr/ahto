@@ -1,23 +1,19 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/inorbithr/ahto/sdk/go/probe"
+	"github.com/inorbithr/ahto/src/internal/jsonmask"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
 
@@ -34,14 +30,13 @@ const (
 	maxLogScan = 256 << 10
 	// httpSessionGap ends a stateless HTTP session: its next call starts a new one.
 	httpSessionGap = 30 * time.Minute
-	masked         = "[masked]"
 )
 
 // CallLog keeps the MCP tool calls the gateway served, per session, in memory: the
 // Debugger's Agent session frame reads it. A stdio or SSE session is the MCP session; the
 // calls of a stateless HTTP client (one User-Agent and sign-in session) are one session
 // until httpSessionGap passes with no call. Arguments and results are kept cut, with the
-// values of secret-looking keys (probe.Secret) masked; identity tools keep neither.
+// values of secret-looking keys (probe.Secret, jsonmask) masked; identity tools keep neither.
 type CallLog struct {
 	mu       sync.Mutex
 	now      func() time.Time
@@ -273,7 +268,7 @@ func keep(raw []byte, n int) (string, bool) {
 		return "", true
 	}
 	s := string(raw)
-	if m, err := maskJSON(raw); err == nil {
+	if m, err := jsonmask.Mask(raw); err == nil {
 		s = string(m)
 	}
 	out := words.Cut(s, n)
@@ -290,132 +285,6 @@ func errorText(text string) string {
 		return e.Message
 	}
 	return text
-}
-
-// maskJSON rewrites one JSON value compactly, in its own key order, with the value of
-// every object key that probe.Secret matches replaced by "[masked]".
-func maskJSON(raw []byte) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var out bytes.Buffer
-	type frame struct {
-		obj, key bool // key: the next token of the object is a key
-		n        int
-	}
-	var stack []frame
-	str := func(s string) {
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(s)
-		out.Write(bytes.TrimRight(b.Bytes(), "\n"))
-	}
-	// before writes the comma before an array element.
-	before := func() {
-		if k := len(stack) - 1; k >= 0 && !stack[k].obj {
-			if stack[k].n > 0 {
-				out.WriteByte(',')
-			}
-			stack[k].n++
-		}
-	}
-	// after marks the end of an object member's value.
-	after := func() {
-		if k := len(stack) - 1; k >= 0 && stack[k].obj {
-			stack[k].key = true
-		}
-	}
-	for {
-		t, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(stack) == 0 && out.Len() > 0 {
-			return nil, errors.New("more than one JSON value")
-		}
-		k := len(stack) - 1
-		if k >= 0 && stack[k].obj && stack[k].key {
-			if d, ok := t.(json.Delim); ok && d == '}' {
-				out.WriteByte('}')
-				stack = stack[:k]
-				after()
-				continue
-			}
-			name, _ := t.(string)
-			if stack[k].n > 0 {
-				out.WriteByte(',')
-			}
-			stack[k].n++
-			str(name)
-			out.WriteByte(':')
-			stack[k].key = false
-			if probe.Secret(name) {
-				if err := skipValue(dec); err != nil {
-					return nil, err
-				}
-				str(masked)
-				stack[k].key = true
-			}
-			continue
-		}
-		switch v := t.(type) {
-		case json.Delim:
-			switch v {
-			case '{', '[':
-				before()
-				out.WriteByte(byte(v))
-				stack = append(stack, frame{obj: v == '{', key: v == '{'})
-			case ']':
-				out.WriteByte(']')
-				stack = stack[:k]
-				after()
-			}
-		case string:
-			before()
-			str(v)
-			after()
-		case json.Number:
-			before()
-			out.WriteString(v.String())
-			after()
-		case bool:
-			before()
-			out.WriteString(strconv.FormatBool(v))
-			after()
-		case nil:
-			before()
-			out.WriteString("null")
-			after()
-		}
-	}
-	if len(stack) != 0 || out.Len() == 0 {
-		return nil, errors.New("not one JSON value")
-	}
-	return out.Bytes(), nil
-}
-
-// skipValue reads one whole value from dec.
-func skipValue(dec *json.Decoder) error {
-	depth := 0
-	for {
-		t, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if d, ok := t.(json.Delim); ok {
-			if d == '{' || d == '[' {
-				depth++
-			} else {
-				depth--
-			}
-		}
-		if depth == 0 {
-			return nil
-		}
-	}
 }
 
 func newLogID() string {

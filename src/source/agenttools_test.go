@@ -1736,7 +1736,8 @@ func TestRelevantTestsManifestStage(t *testing.T) {
 }
 
 // TestCommitLangsCache: the probe answers by what the tree holds, and keeps the answer
-// per commit (a commit's tree never changes), so only the first call queries.
+// per lake position and commit, so only the first call queries, and another lake (or the
+// same lake after a write) asks again.
 func TestCommitLangsCache(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	probe := func(files map[string]string) (langs, git.OID, *query.Repo, func()) {
@@ -1769,14 +1770,23 @@ func TestCommitLangsCache(t *testing.T) {
 	if goOnly != (langs{}) {
 		t.Errorf("Go-only tree reported %+v", goOnly)
 	}
-	v, ok := langProbe.Peek(langKey{c: c}.String())
+	v, ok := langProbe.Peek(langKey{pos: r.Position(), c: c}.String())
 	if !ok || v != (langs{}) {
 		t.Errorf("answer not kept for the commit: %v %v", v, ok)
 	}
 	// A kept answer is read back without a query: poison it and see it returned.
-	langProbe.Add(langKey{c: c}.String(), langs{rs: true})
+	langProbe.Add(langKey{pos: r.Position(), c: c}.String(), langs{rs: true})
 	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
 		t.Errorf("second call did not read the kept answer: %v %v", got, err)
+	}
+	// Another lake of the same tree has its own position, so it does not read that answer.
+	again, _, r2, rel1 := probe(map[string]string{"a.go": "package m\n", "a_test.go": "package m\n"})
+	defer rel1()
+	if r2.Position() == r.Position() {
+		t.Errorf("two lakes share the position %q", r.Position())
+	}
+	if again != (langs{}) {
+		t.Errorf("a second lake read the first lake's answer: %+v", again)
 	}
 	rs, _, _, rel2 := probe(map[string]string{"Cargo.toml": "[package]\nname = \"m\"\n", "src/lib.rs": "pub fn add() {}\n"})
 	defer rel2()
@@ -1795,9 +1805,6 @@ func TestCommitLangsCache(t *testing.T) {
 	}
 }
 
-// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
-// queries only for a tree that has files of that language, so a Go tree reads the SQL it
-// read before them. A name is a constant filter of every branch, quoted.
 // TestProbeOnce checks the cache of the probes: an answer is kept, an error is not, and a
 // definition list heavier than the byte bound allows is not kept either.
 func TestProbeOnce(t *testing.T) {
@@ -1840,6 +1847,9 @@ func TestProbeOnce(t *testing.T) {
 	}
 }
 
+// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
+// queries only for a tree that has files of that language, so a Go tree reads the SQL it
+// read before them. A name is a constant filter of every branch, quoted.
 func TestSitesGatedByLanguage(t *testing.T) {
 	for name, site := range map[string]func(langs, string) string{
 		"calls": func(l langs, n string) string { return callSitesSQL(l, n, headBlobs{}) },

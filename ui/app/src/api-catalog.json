@@ -159,6 +159,13 @@
   },
   {
     "tag": "debug",
+    "name": "ListAgentTraffic",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic",
+    "description": "Lists what the agent tap saw pass, newest first: each model request and reply with\nits tokens, latency and the tools it offered, and the tool, MCP and skill calls the\nreply asked for, from every agent sent through the tap. The tap keeps the last 4,096\npackets in memory on a loopback gateway only. Header values that look secret are\nmasked; bodies are kept only when the tap was started with them. The summary gives\nP50, P95 and P99 over the replies listed. MCP clients never see this rpc."
+  },
+  {
+    "tag": "debug",
     "name": "ListCrashes",
     "method": "GET",
     "path": "/v1/debug/crashes",
@@ -198,6 +205,14 @@
     "method": "POST",
     "path": "/v1/debug/crashes",
     "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
+  },
+  {
+    "tag": "debug",
+    "name": "WatchAgentTraffic",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic/watch",
+    "description": "Streams the tap's packets as they pass, oldest first, from from_seq on (0: from\nnow), with a summary frame at most once a second while packets flow. A watcher that\nfalls further behind than the tap keeps is told how many it missed in dropped. It\nfails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never\nsee this rpc.",
+    "stream": true
   },
   {
     "tag": "decide",

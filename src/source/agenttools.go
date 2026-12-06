@@ -908,7 +908,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
     row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
 		"owner": `
-  SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
+  SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || coalesce(strftime(to_timestamp(max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `)), '%Y-%m-%d'), 'unknown'),
     row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
 		"co_change": `
@@ -1276,7 +1276,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
     row_number() OVER (ORDER BY pos, commit_oid) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
   UNION ALL
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
-    count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
+    count(DISTINCT commit_oid) || ' change(s), last ' || coalesce(strftime(to_timestamp(max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `)), '%Y-%m-%d'), 'unknown') ||
     CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
     row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
@@ -1394,21 +1394,26 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 type langs struct{ rs, js, manifest, cs, jvm, uses bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
-// commit (bounded), and only the first query at a commit pays the probe.
+// lake position and commit (bounded), and only the first query at a commit pays the probe.
 func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
-	return probeOnce(langProbe, langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
+	return probeOnce(langProbe, langKey{pos: r.Position(), c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
 }
 
-// langKey names a kept answer: a commit, and for defsOf the snapshot and the call whose
-// definitions it read (two lakes, or two crawls of one, can hold the same commit parsed apart).
+// langKey names a kept answer: the lake position it was read at (Repo.Position), a commit,
+// and for defsOf the snapshot and the call whose definitions it read. The position tells two
+// lakes holding the same commit apart, and one lake before and after a parse, which rewrites
+// the rows without a new snapshot.
 type langKey struct {
+	pos  string
 	c    git.OID
 	snap string
 	call string
 }
 
-// String is the key in the cache. A commit id and a snapshot never hold a NUL byte.
-func (k langKey) String() string { return string(k.c) + "\x00" + k.snap + "\x00" + k.call }
+// String is the key in the cache. A position, a commit id and a snapshot never hold a NUL byte.
+func (k langKey) String() string {
+	return k.pos + "\x00" + string(k.c) + "\x00" + k.snap + "\x00" + k.call
+}
 
 // probeOnce is the answer kept in c for key, or probe's, kept. A commit's tree never
 // changes, nor what a call reads from it, so only the first query pays the probe. An error
@@ -1444,7 +1449,7 @@ func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
   coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
 FROM d GROUP BY path ORDER BY path`)
 	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
-	return probeOnce(defProbe, langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+	return probeOnce(defProbe, langKey{r.Position(), c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
 		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
 		if err != nil {
 			return defFacts{}, err
@@ -1531,7 +1536,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 // a test_macro_use row (an invocation of a macro of another file, issue 932): only then does the
 // stage mx link anything, else it is left empty and costs nothing. Kept per commit, like commitLangs.
 func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses bool, err error) {
-	l, err := probeOnce(langProbe, langKey{c: c, call: "rust-macros"}, func() (langs, error) {
+	l, err := probeOnce(langProbe, langKey{pos: r.Position(), c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return langs{}, err

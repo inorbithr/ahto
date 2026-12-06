@@ -13,7 +13,7 @@ import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useStat
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
 import { READ_ONLY, RPC, serverText } from "../api.ts";
-import { bytesText } from "../format.ts";
+import { bytesText, plural } from "../format.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
 import { useNow } from "../pages.tsx";
 import { setSyncSchedule } from "../source.ts";
@@ -28,7 +28,7 @@ import { PINS_KEY } from "../pins.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
 import { AgentsPane } from "./agents-pane.tsx";
-import { IntervalSelect, openAdd, plural, TOOK_KEY, useLake } from "./lake.tsx";
+import { IntervalSelect, openAdd, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
 /** What Reset layout clears: the keys devmode.ts, theme.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */

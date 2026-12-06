@@ -93,18 +93,13 @@ func (t *Turn) tool(index int) *ToolCall {
 	if tc := t.find(index); tc != nil {
 		return tc
 	}
-	n := len(t.Tools)
-	switch {
-	case n >= maxTools:
+	if len(t.Tools) >= maxTools {
 		return nil
-	case n < cap(t.Tools):
-		t.Tools = t.Tools[:n+1]
-		tc := &t.Tools[n]
-		*tc = ToolCall{Index: index, ID: tc.ID[:0], Name: tc.Name[:0], Server: tc.Server[:0]}
-		return tc
 	}
-	t.Tools = append(t.Tools, ToolCall{Index: index})
-	return &t.Tools[n]
+	var tc *ToolCall
+	t.Tools, tc = grow(t.Tools)
+	*tc = ToolCall{Index: index, ID: tc.ID[:0], Name: tc.Name[:0], Server: tc.Server[:0]}
+	return tc
 }
 
 // set takes the raw JSON values of the call's id, name and server; each is kept only when

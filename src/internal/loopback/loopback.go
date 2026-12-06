@@ -1,6 +1,7 @@
-// Package loopback says whether a host or an address is this machine. It is the one check
-// behind every listener that must stay on loopback (protocol.listen, --pprof-listen,
-// --otlp-listen) and behind the gateway's Host and Origin checks.
+// Package loopback says whether a host or an address is this machine, and serves a
+// handler on one. It is the one check behind every listener that must stay on loopback
+// (protocol.listen, and through Serve --pprof-listen, --otlp-listen and --tap-listen) and
+// behind the gateway's Host and Origin checks.
 package loopback
 
 import (

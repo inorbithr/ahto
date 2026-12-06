@@ -162,3 +162,22 @@ func TestDispatchRecordsPeerModel(t *testing.T) {
 		t.Errorf("peer rows %+v", rs)
 	}
 }
+
+// TestConfigLocal: an agent is local when its base URL's host is loopback, which Ollama's
+// default is; a remote API, an empty URL and a non-HTTP scheme are not.
+func TestConfigLocal(t *testing.T) {
+	for url, want := range map[string]bool{
+		defaults[Ollama].BaseURL:      true,
+		"http://localhost:8080/v1":    true,
+		"https://[::1]:8443":          true,
+		defaults[Grok].BaseURL:        false,
+		defaults[DeepSeek].BaseURL:    false,
+		"":                            false,
+		"unix:///tmp/x.sock":          false,
+		"http://127.0.0.1.example/v1": false,
+	} {
+		if got := (Config{BaseURL: url}).Local(); got != want {
+			t.Errorf("Local(%q) = %v, want %v", url, got, want)
+		}
+	}
+}

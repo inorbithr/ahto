@@ -257,6 +257,22 @@ func (c Config) ResolveModel(job, requested string) (model string, ok bool) {
 	return requested, slices.Contains(c.allowedModels(), requested)
 }
 
+// The providers' API roots: the default base URLs of the agents that speak to them, and
+// the upstreams of the agent tap (package agenttap).
+const (
+	AnthropicAPI = "https://api.anthropic.com"
+	OpenAIAPI    = "https://api.openai.com"
+	ChatGPTAPI   = "https://chatgpt.com/backend-api"
+	XAIAPI       = "https://api.x.ai"
+)
+
+// Local reports whether the agent's model is served on this machine: its base URL's host
+// is loopback (Ollama by default).
+func (c Config) Local() bool {
+	u, err := url.Parse(c.BaseURL)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && loopback.Host(u.Hostname())
+}
+
 // OllamaDefault is the model the ollama agent starts with. It must make structured tool
 // calls through Ollama (qwen2.5-coder writes the call as text, so MCP never runs).
 const OllamaDefault = "qwen3-coder:30b"
@@ -265,7 +281,7 @@ const OllamaDefault = "qwen3-coder:30b"
 var defaults = map[string]Config{
 	Claude:  {Enabled: true, Auth: AuthSubscription, Binary: "claude", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, AskModel: ClaudeHaiku, Models: []string{ClaudeHaiku, ClaudeSonnet, ClaudeOpus}},
 	Codex:   {Enabled: true, Auth: AuthSubscription, Binary: "codex", Sandbox: SandboxReadOnly, Model: CodexDefault, Models: []string{CodexDefault, CodexTerra}},
-	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: "https://api.x.ai/v1"},
+	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: XAIAPI + "/v1"},
 	Mistral: {Auth: AuthAPIKey, Model: "devstral-medium-latest", BaseURL: "https://api.mistral.ai/v1"},
 	Ollama:  {Auth: AuthNone, Model: OllamaDefault, BaseURL: "http://127.0.0.1:11434/v1"},
 	// DeepSeek: its Anthropic-compatible endpoint takes tool use (RFC 0016), so it runs

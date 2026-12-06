@@ -204,7 +204,8 @@ func (t *Turn) parts(v []byte, message bool) {
 	}
 }
 
-// chatEvent reads one event of a Chat Completions stream.
+// chatEvent reads one event of a Chat Completions stream. Some servers pad the closing
+// [DONE] with spaces, so it is matched trimmed.
 func (d *Decoder) chatEvent(data []byte) bool {
 	if string(bytes.TrimSpace(data)) == "[DONE]" {
 		d.Done = true

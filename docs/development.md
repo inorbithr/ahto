@@ -86,7 +86,15 @@ It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S
 repository secrets:
 `AHTO_PUBLISH_R2_API_TOKEN` (a Cloudflare API token with Object Read & Write),
 `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` (the R2 access key the one-hour
-credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file's contents). Without them the job logs that it skipped and ends green.
+credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file as base64, one line). Without them the job logs that it skipped and ends green.
+
+The signing key file is binary, so the secret holds it as base64. To make the pair: run
+`AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
+prints the public half (`ed25519:<base64>`). Put `base64 < <path>` in the secret
+`AHTO_PUBLISH_KEY` (on macOS pipe it to `pbcopy` so it is not printed). Put the public half in
+the repository variable `AHTO_BUNDLE_KEY`; it is not secret. The release builds embed it
+(`scripts/build.sh`), so a released `ahto bundle fetch` trusts the publisher with no `--key`.
+Empty, the builds trust nothing by default.
 
 ### Expire incomplete multipart uploads
 

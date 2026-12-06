@@ -163,6 +163,8 @@ One record per thing that crossed the tap. Fields cover the design canvas's colu
 | `cache_read_tokens`, `cache_write_tokens` | int64 | The provider's cache usage where it reports it. |
 | `latency_ms`, `ttft_ms` | int64 | Request to last byte, and request to first content byte. |
 | `bytes` | int64 | Bytes on the wire for this packet. |
+| `tools_offered` | repeated (`name`, `mcp_server`, `bytes`) | On a `model_response`: the tools its request offered, each with the raw size of its definition. Shared, unchanged, by every turn that offered the same set (below). |
+| `tool_bytes`, `system_bytes`, `message_bytes` | int64 | On a `model_response`: raw bytes of its request's tool definitions, system prompt and instructions, and conversation. |
 | `status` | string | HTTP status, or `ok` and `error` for a tool or hook. |
 | `error` | string | The error, masked. |
 | `headers` | repeated `Attribute` | The request's and response's headers, names and values, with secret values masked (below). Always on; they carry no prompt content. |
@@ -170,6 +172,14 @@ One record per thing that crossed the tap. Fields cover the design canvas's colu
 | `trace_id`, `span_id` | string | Links into the Debugger's trace model. |
 | `body` | string | Only when bodies are on: masked (keys and values, below), then cut to 4 KiB. |
 | `body_cut` | bool | True when the body was cut. |
+
+The request's fields ride on the reply's packet, so one packet says what a turn cost and what
+it spent its context on. Agents resend the same tool list every turn, so the tap interns it: a
+set is keyed by a seeded hash of each tool's name, server and size, checked for equality on a
+hit, and shared by pointer; the table holds at most 256 sets and is cleared when full. The
+request is read by one reader per tap while the model thinks, so the reply never waits for the
+parse; when that reader's queue is full or it has stopped, the request is read when the reply
+ends.
 
 A turn's header (`AgentTurn`) adds the turn's provider, total latency, TTFT, tokens,
 cache reads, the tool-definition size, and the turn's packets. A turn's detail is returned as
@@ -280,6 +290,20 @@ The tap sits between an agent and its model, so it is measured, not assumed:
   model's output rate.
 - Fuzz tests for the three decoders, since they read untrusted bytes.
 
+Measured 2026-12-04 (`BenchmarkTap` against `BenchmarkPassthrough`, the same streamed
+exchange to the same loopback upstream through the tap and through its bare route, 40,000
+exchanges, one core):
+
+| | Through the tap | Bare route |
+|---|---|---|
+| allocs per exchange | 117 | 117 |
+| request p99 | 338 µs | 327 µs |
+| last reply byte to return, p99 | 52 µs | 51 µs |
+
+The tap's only allocations are the ring's first fill (one set of buffers per slot). With the
+reader stopped, so every request is parsed after its reply, the last-byte-to-return p99 is
+about 84 µs: reading off the agent's path saves about 30 µs per turn.
+
 ## Not in scope
 
 - Agents that do not take a base URL and emit no OTel. None of the four installed or researched
@@ -329,6 +353,33 @@ The tap sits between an agent and its model, so it is measured, not assumed:
   same stream, and request reading 2.3× `encoding/json`. Six fuzz targets ran with no
   crashers. Found while building: the chat agent's SSE loop and four per-agent usage structs
   repeat what the package reads; both are follow-ups. Next is chunk 2, the gateway.
+- 2026-12-04: chunk 2 built (the gateway, CLI and API; one pull request after PR 694).
+  `ahto serve` runs the tap on `127.0.0.1:4319` (`--tap-listen off` turns it off,
+  `--tap-bodies` keeps masked bodies) through the one loopback server the OTLP and pprof
+  listeners now share. Its routes are the provider API roots (`/tap/anthropic`, `/tap/openai`,
+  `/tap/codex`) and `local/<name>` for models on this machine, each a passthrough that keeps
+  the agent's own credential. `ListAgentTraffic` and `WatchAgentTraffic` read the ring with
+  P50, P95 and P99 and say where the tap listens; both are on the public deny list and, with
+  sign-in on, admin only, as the agent service's runs are (a member was not refused before
+  this chunk; a test row now fails without it). `ahto agent tap` lists the newest calls, oldest
+  first, with the summary; `--follow` prints each call as it ends (opt-in, not the terminal
+  default the CLI section above planned); `-o jsonl` and `csv` serve scripts; `ahto agent tap
+  -- <command>` sets `ANTHROPIC_BASE_URL` and, for codex, `openai_base_url` by its sign-in, and
+  returns the agent's exit code. Measured on one core: a watched packet goes from ring to wire
+  in about 0.56 µs with 0 allocations; the default list page from a full ring takes about
+  58 µs and 14 allocations; through the tap a streamed exchange allocates exactly what the bare
+  route does (table above). Race tests passed 5 runs. Found while building: `ListAgentSessions`
+  and `GetAgentSession` (the OTLP sessions, which can carry prompts) are not admin only, and
+  three test buffers and a loopback check repeat shared helpers; all are follow-ups. Next is
+  chunk 3: `GetAgentTurn`, the efficiency table, `ahto setup --tap` and Grok in wrap mode.
+- 2026-12-06: main merged into chunk 2's branch. Main opened debug reads under
+  `protocol.allow_remote` once sign-in is on. The debug server is marked remote on that path
+  too, so the agent session log and the tap's traffic stay readable on this machine only. The
+  tap does not start under `allow_remote` (`--tap-listen` set there is an error). The
+  allow_remote sign-in test no longer marks the server itself and fails if the open path does
+  not mark it. The side-listener server limits are folded into `loopback.Run`, the one server
+  the OTLP receiver, the remote intake, the tap and pprof start, each with its write timeout
+  (none for the tap and pprof, which stream).
 
 ## One SSE reader (issue 704, 2026-12-04)
 
