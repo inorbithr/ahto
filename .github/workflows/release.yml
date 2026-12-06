@@ -653,7 +653,7 @@ jobs:
           # The secret is the key file in base64 (one line): the file is binary, which a secret
           # cannot hold. A decode failure names the secret and never its value.
           ( umask 077; printf '%s' "$PUBLISH_KEY" | base64 -d >"$work/publisher.key" ) 2>/dev/null ||
-            { echo "::error::secret AHTO_PUBLISH_KEY is not valid base64 of the publisher key file (docs/development.md)"; exit 1; }
+            { echo "::error::secret AHTO_PUBLISH_KEY is not valid base64 of the publisher key file: use one line of base64, no CRLF or spaces (docs/development.md)"; exit 1; }
           chmod 600 "$work/publisher.key"
           unset PUBLISH_KEY
           export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
