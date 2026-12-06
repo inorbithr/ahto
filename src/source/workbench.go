@@ -576,9 +576,12 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 // has no Server, answers with it too.
 func queryStatus(ctx context.Context, public bool, err error) error {
 	var qe *query.QueryError
+	var pe query.PathError
 	switch {
 	case isStatus(err):
 		return err // from a query worker, or the refusal of one
+	case errors.As(err, &pe):
+		return StatusOf(err) // a path that is not in the snapshot, from Named.Empty
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
 	case errors.As(err, &qe) && public:
