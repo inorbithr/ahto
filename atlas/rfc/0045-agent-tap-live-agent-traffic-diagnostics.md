@@ -759,6 +759,20 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   oversized line, the reserved name, the body limit, a 0-allocation line scan,
   `BenchmarkTranscriptLine` (0 B/op, 0 allocs/op, 350 to 770 ns per line), and a smoke
   through a real `ahto serve`.
+- 2026-12-06: one loopback intake for hooks, transcripts and OTLP. Found: `serveTranscript`
+  copied `serveHook`'s method, Origin and `MaxHook` guard and its pooled body read, and
+  `debug/otlp.go` had its own loopback Host check, `http.MaxBytesReader` and `ReadAll`;
+  `internal/loopback` already held `Host`, `Addr` and `Serve`, the one loopback check.
+  Decided: `loopback.Intake` (`Admit`, `Body`, `Append`) in that package, the one place both
+  `agenttap` and `debug` may import; each route gives its own limit and keeps its parsing.
+  Behaviour kept: hooks and transcripts refuse an Origin and take no Host check beyond the
+  listener's; OTLP checks the Host (not on the remote intake) and still does not refuse an
+  Origin, a difference left as it was. Only the refusal wording is common now, and OTLP's
+  compressed side is bounded by a `LimitReader` where `MaxBytesReader` was. Proof:
+  `src/internal/loopback` table test (method, Origin, Host, over the limit with and without
+  a length, exact limit, 0 allocations on a warm buffer), the hook, transcript and OTLP tests
+  unchanged, the cli tap tests, `BenchmarkHook` 513 to 438 ns (1 B/op, 0 allocs/op) and
+  `BenchmarkTranscriptLine` 0 allocs/op.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

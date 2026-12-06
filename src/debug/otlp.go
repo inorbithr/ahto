@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -30,6 +29,11 @@ import (
 
 // maxBody is the most an OTLP request may carry, uncompressed.
 const maxBody = 8 << 20
+
+// otlpIntake is the guard of the receiver's routes: the Host is checked for the loopback
+// receiver, not the remote intake (read). An Origin header is not refused: the receiver
+// never has, and sharing the intake keeps that.
+var otlpIntake = loopback.Intake{What: "the OTLP receiver", Local: true, Limit: maxBody}
 
 // otlp takes OTLP/HTTP (the OpenTelemetry Protocol 1.x over HTTP): POST /v1/traces and
 // /v1/logs, binary protobuf (application/x-protobuf) or JSON (application/json), plain
@@ -61,8 +65,9 @@ func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
 // Only a loopback Host is taken, so a web page cannot reach the receiver by a DNS name
 // that points at this machine.
 func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) {
-	if !o.remote && !loopback.Addr(r.Host) {
-		http.Error(w, "the OTLP receiver takes loopback hosts only", http.StatusForbidden)
+	in := otlpIntake
+	in.Local = !o.remote
+	if !in.Admit(w, r) {
 		return nil, false, false
 	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -75,7 +80,8 @@ func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) 
 		http.Error(w, "Content-Type must be application/x-protobuf or application/json", http.StatusUnsupportedMediaType)
 		return nil, false, false
 	}
-	var body io.Reader = http.MaxBytesReader(w, r.Body, maxBody)
+	var body io.Reader
+	body = io.LimitReader(r.Body, maxBody+1)
 	switch r.Header.Get("Content-Encoding") {
 	case "", "identity":
 	case "gzip":
@@ -85,15 +91,12 @@ func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) 
 			return nil, false, false
 		}
 		defer func() { _ = zr.Close() }()
-		body = io.LimitReader(zr, maxBody+1)
+		body = zr
 	default:
 		http.Error(w, "Content-Encoding must be gzip or none", http.StatusUnsupportedMediaType)
 		return nil, false, false
 	}
-	b, err := io.ReadAll(body)
-	if err == nil && len(b) > maxBody {
-		err = errors.New("too large")
-	}
+	b, err := in.Append(nil, body)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("the body is not readable or over %d bytes: %v", maxBody, err), http.StatusRequestEntityTooLarge)
 		return nil, false, false
@@ -556,8 +559,7 @@ type polledProbe struct {
 // the probe SDK polls. Like the export routes it takes loopback hosts only, and it sends
 // no CORS header, so a web page cannot read it.
 func (o otlp) probes(w http.ResponseWriter, r *http.Request) {
-	if !loopback.Addr(r.Host) {
-		http.Error(w, "the OTLP receiver takes loopback hosts only", http.StatusForbidden)
+	if !otlpIntake.Admit(w, r) {
 		return
 	}
 	q := r.URL.Query()

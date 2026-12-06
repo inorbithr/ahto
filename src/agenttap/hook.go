@@ -1,10 +1,8 @@
 package agenttap
 
 import (
-	"errors"
-	"io"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"net/http"
-	"slices"
 	"time"
 )
 
@@ -25,7 +23,9 @@ const (
 	hookFailed = "PostToolUseFailure"
 )
 
-var errHookSize = errors.New("agenttap: hook body too large")
+// hookIntake is the guard of a hook post (Claude Code posts it, a page never does) and of
+// a transcript post (serveTranscript), which is bounded the same.
+var hookIntake = loopback.Intake{What: "agenttap: hooks", Method: http.MethodPost, Page: true, Limit: MaxHook}
 
 // hook is one hook post as the tap reads it. It is pooled, so reading a post allocates
 // nothing once the pool is warm.
@@ -43,29 +43,14 @@ type hook struct {
 // error, so the reply never changes what the agent does. A post from a browser page
 // carries an Origin header, which Claude Code never sends, and is refused.
 func (t *Tap) serveHook(w http.ResponseWriter, req *http.Request, path string) {
-	switch {
-	case path != "/claude":
+	if path != "/claude" {
 		http.NotFound(w, req)
-		return
-	case req.Method != http.MethodPost:
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "agenttap: hooks are posted", http.StatusMethodNotAllowed)
-		return
-	case req.Header.Get("Origin") != "":
-		http.Error(w, "agenttap: hooks come from the agent, not a page", http.StatusForbidden)
-		return
-	case req.ContentLength > MaxHook:
-		http.Error(w, "agenttap: hook body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	h := t.hooks.Get().(*hook)
 	defer t.putHook(h)
-	if err := h.read(req.Body); err != nil {
-		code := http.StatusBadRequest
-		if errors.Is(err, errHookSize) {
-			code = http.StatusRequestEntityTooLarge
-		}
-		http.Error(w, "agenttap: hook body unreadable", code)
+	var ok bool
+	if h.body, ok = hookIntake.Body(w, req, h.body); !ok {
 		return
 	}
 	m, ok := object(h.body)
@@ -123,26 +108,6 @@ func (t *Tap) serveHook(w http.ResponseWriter, req *http.Request, path string) {
 	SetField(&p.Provider, HooksRoute)
 	t.ring.Push(p)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// read reads the body into h.body, refusing one longer than MaxHook.
-func (h *hook) read(r io.Reader) error {
-	h.body = h.body[:0]
-	for {
-		if len(h.body) == cap(h.body) {
-			h.body = slices.Grow(h.body, min(max(cap(h.body), 4<<10), MaxHook+1-len(h.body)))
-		}
-		n, err := r.Read(h.body[len(h.body):cap(h.body)])
-		if h.body = h.body[:len(h.body)+n]; len(h.body) > MaxHook {
-			return errHookSize
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 // putHook returns h to the pool, letting go of a large body.
