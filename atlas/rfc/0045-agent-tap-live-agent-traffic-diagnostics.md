@@ -590,6 +590,17 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   tool's own name. Proof: `TestPushCodex` (bare and prefixed MCP namespace, another
   namespace), `TestPushCodexZeroAlloc`; `BenchmarkPushCodex` about 95 ns on one core, 0
   allocations.
+- 2026-12-06: chunk 3j: one writer for the MCP name. Found (follow-up of chunk 3i): the
+  `mcp__<server>__<tool>` form was spelled in `pushCodex` by hand, apart from `SplitMCPName`,
+  which reads it, and the server was then split back out of the name just written. Decided:
+  `agenttap` owns the form (`MCPPrefix`, `MCPSep`, and `SetMCPName`, the writer beside
+  `SplitMCPName`); `pushCodex` takes the server from the namespace once and writes the name
+  with `SetMCPName`. A namespace that is only the prefix (`mcp__`) names no server and leaves
+  the tool's own name; a server whose name holds `__` keeps it whole in the server field.
+  Proof: `TestPushCodex` (a server named `mcp`, the prefix alone, a server with `__` in it,
+  no tool name, another namespace ending in `__`), `TestSetMCPName` (round trip with
+  `SplitMCPName`, the 1 KiB cut, 0 allocations), `TestPushCodexZeroAlloc`;
+  `BenchmarkPushCodex` 85 to 90 ns on one core, 0 allocations.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

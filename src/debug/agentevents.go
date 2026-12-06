@@ -175,9 +175,10 @@ func codexToolResult(name string, attrs []*commonpb.KeyValue) bool {
 
 // pushCodex pushes Codex's tool result event, at times (the first that is set) with
 // attributes attrs, to r as a tool result. The event comes from a span or a log record.
-// A tool outside the default namespace is named as Codex shows it, namespace then name
-// (mcp__github__ and get_issue make mcp__github__get_issue). It does not allocate once
-// the pool is warm.
+// An MCP tool is named as Claude names it, mcp__<server>__<tool>, its server taken from
+// the namespace, bare (docs) or prefixed (mcp__docs__); a namespace that is only the
+// prefix names no server. Another namespace comes before the tool, joined by "__"
+// unless it already ends in it. It does not allocate once the pool is warm.
 func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times ...uint64) {
 	p := st.packet(agenttap.KindToolResult, "codex", times...)
 	var name, namespace string
@@ -209,25 +210,20 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 			mcp = mcp || v.GetStringValue() == "mcp"
 		}
 	}
+	server := strings.TrimSuffix(strings.TrimPrefix(namespace, agenttap.MCPPrefix), agenttap.MCPSep)
 	switch {
-	case namespace == "functions" || namespace == "":
-	case mcp && !strings.HasPrefix(namespace, "mcp__"): // a bare server name: named as Claude names it
-		agenttap.SetField(&p.Name, "mcp__")
-		agenttap.AppendField(&p.Name, namespace)
-		agenttap.AppendField(&p.Name, "__")
-	case strings.HasSuffix(namespace, "__"):
+	case namespace == "functions" || namespace == "" || mcp && server == "":
+		agenttap.SetField(&p.Name, name)
+	case mcp: // bare (docs) or prefixed (mcp__docs, mcp__docs__): named as Claude names it
+		agenttap.SetMCPName(&p.Name, server, name)
+		agenttap.SetField(&p.Server, server)
+	case strings.HasSuffix(namespace, agenttap.MCPSep):
 		agenttap.SetField(&p.Name, namespace)
+		agenttap.AppendField(&p.Name, name)
 	default: // another namespace: kept apart from the tool by the same separator
 		agenttap.SetField(&p.Name, namespace)
-		agenttap.AppendField(&p.Name, "__")
-	}
-	agenttap.AppendField(&p.Name, name)
-	if mcp {
-		if s, _, ok := agenttap.SplitMCPName(p.Name); ok {
-			agenttap.SetField(&p.Server, s)
-		} else {
-			agenttap.SetField(&p.Server, strings.TrimSuffix(strings.TrimPrefix(namespace, "mcp__"), "__"))
-		}
+		agenttap.AppendField(&p.Name, agenttap.MCPSep)
+		agenttap.AppendField(&p.Name, name)
 	}
 	pushEvent(r, p)
 }

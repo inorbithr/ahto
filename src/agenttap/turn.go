@@ -184,10 +184,26 @@ func (tc *ToolCall) set(id, name, server []byte) {
 	}
 }
 
-var (
-	mcpPrefix = []byte("mcp__")
-	mcpSep    = []byte("__")
+// An agent names an MCP tool MCPPrefix, the server, MCPSep, then the tool:
+// mcp__<server>__<tool>. SetMCPName writes that name and SplitMCPName reads it.
+const (
+	MCPPrefix = "mcp__"
+	MCPSep    = "__"
 )
+
+var (
+	mcpPrefix = []byte(MCPPrefix)
+	mcpSep    = []byte(MCPSep)
+)
+
+// SetMCPName sets f to the name agents give tool of MCP server server,
+// mcp__<server>__<tool>, keeping f within maxField. It does not allocate once f has room.
+func SetMCPName(f *[]byte, server, tool string) {
+	SetField(f, MCPPrefix)
+	AppendField(f, server)
+	AppendField(f, MCPSep)
+	AppendField(f, tool)
+}
 
 // SplitMCPName splits a tool name an agent gives an MCP tool, mcp__<server>__<tool>, into
 // the server and the tool; ok is false for any other name.
