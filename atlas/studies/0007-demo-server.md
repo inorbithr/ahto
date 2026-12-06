@@ -1673,6 +1673,19 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
   this-network addresses and a placeholder path, all dismissed.
 
+## Demo 8eb9ca5e (2026-12-06)
+
+- **Demo.** main 8eb9ca5e (`v0.1.8-153-g8eb9ca5e`) deployed once main CI on it was green;
+  the deploy started at 09:50:38 UTC and finished at 09:51:33 UTC. Since 7bb12d0c it carries
+  #977 (the agent session log's list and get reads are admin only, the same rule as agent
+  traffic), a test-only change (#976) and a docs record (#975).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
