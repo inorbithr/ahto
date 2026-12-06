@@ -173,8 +173,56 @@ Found and decided:
   table of JSON agent paths and keys, used by `has`, `register` and the proxy writer. The
   codex TOML edits share `splitTOMLTable` and `setTOMLServer`; `dropTOMLTable`, the hand
   scan in `proxyEntry` and `tomlQuoted` are gone.
-- Left as it is: `mintCode` (`cli/ui.go`) repeats the challenge and proof steps of
-  `identity.SignInHTTP` before asking for a one-time code; it can move into `src/identity`.
+- Left as it is at the time: `mintCode` (`cli/ui.go`) repeated the challenge and proof steps
+  of `identity.SignInHTTP`; folded on 2026-12-06 (see the next entry).
 
 Proof: `cli/mcpheaders_test.go` (concurrent first calls), `cli/mcpproxy_test.go` (bad
 lines), `cli/setup_test.go` (`TestSplitTOMLTable`), plus the existing suites.
+
+### Status log, 2026-12-06: folds from the review (#1031) and the live check (#1005)
+
+Asked: fold `mintCode` into the shared sign-in, share the sign-in status switch between the
+owner and member paths, make `ahto mcp-proxy` answer a line that is JSON but not an object,
+and check live that setup gives the five agents a working signed-in connection.
+
+Built (answers unchanged):
+- `identity.ChallengeProofHTTP` is the challenge-and-proof half of `identity.SignInHTTP`;
+  `SignInHTTP` and `mintCode` both call it, and `SignIn` (gRPC) shares the network and peer
+  checks with it (`proveChallenge`).
+- `signInOutcome` (`cli/agent.go`) is the one reading of a sign-in answer: session on OK,
+  identity off on FAILED_PRECONDITION or UNIMPLEMENTED, the error on UNAVAILABLE, refused for
+  the rest. `ownerSignIn` and `memberSession` both use it.
+- `mcp-proxy` answers `5`, `[]`, `"x"`, `null`, `true` and an array holding a non-object
+  (`[1,2]`) with -32600, id null, without calling the gateway, and reads on. A JSON-RPC
+  batch (a non-empty array of objects) is forwarded as before, since the gateway's go-sdk
+  accepts batches. An object is told by its first byte; only arrays get a second parse.
+  `mintCode` keeps the "is `ahto serve` running?" hint through `serveHint`, shared with
+  `callProto` and `ownerSession`. Tests: `TestMCPProxyNonObjectLines`,
+  `TestMCPProxyForwardsBatch`, `TestSignInOutcome`, the refused-connection check in `TestUICode`; `TestMCPHeadersMemberCredential` and `mintCode` tests still pass.
+
+Live check (scratch gateway, identity on: members network, authority member, one node; HOME,
+config and data folders in a scratch folder; run on 2026-12-06 with this branch's binary).
+Setup ran with `--identity on` against the scratch home:
+
+| Agent | CLI on this Mac | Entry written | Proxy handshake (initialize, tools/list) |
+|---|---|---|---|
+| Claude Code | yes | `headersHelper` with `mcp-headers --member` | not driven here (Claude Code helper path, covered by #1003) |
+| Codex | yes (`codex mcp list` showed `ahto` enabled, command `ahto`, args `mcp-proxy --url ... --member`) | `~/.codex/config.toml` | ok, 17 tools |
+| VS Code | yes (`code`, entry written through `code --add-mcp`, file `Code/User/mcp.json`, type stdio) | `mcp-proxy ... --member` | ok, 17 tools |
+| Cursor | no (folder `~/.cursor` made in the scratch home) | `~/.cursor/mcp.json` | ok, 17 tools |
+| Gemini CLI | no (a stub on PATH) | `~/.gemini/settings.json` | ok, 17 tools |
+| Grok Build | no (a stub on PATH) | `~/.grok/config.toml` | ok, 17 tools |
+
+The proxy was started as each entry says. Each time it reached the gateway signed in as a
+member: the agent key made on the first call, tools listed, and a call of
+`identity_create_invite` answered `permission_denied` ("no grant of yours allows this call"),
+not `unauthenticated`, so the session is a member's, not the owner's and not none. Without the
+agent credential the same call answers "sign in first".
+
+Not proven live: the agents themselves loading the entry and calling a tool (that needs each
+agent's own sign-in and a model); Cursor, Gemini and Grok were not installed, so only their
+written files and the proxy command from them were checked. Note: the entries carry no
+`--config`, so the proxy finds the gateway's settings the way any `ahto` command does (default
+settings or `AHTO_SETTINGS_FILE`); a gateway started with `--config <file>` needs the same
+file for the helper and the proxy.
+
