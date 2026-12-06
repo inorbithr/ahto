@@ -21,6 +21,7 @@ import { useNow } from "../pages.tsx";
 import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
 import { homeRepos, usePins } from "../pins.ts";
 import {
+  feedNotice,
   feedsCheck,
   findingsCheck,
   gradeLetter,
@@ -38,7 +39,7 @@ import { AgentMark, useAgents } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import { GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
 
 // ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
@@ -247,18 +248,22 @@ function KCrashes() {
 
 const GRADES = ["A", "B", "C", "D", "E", "F"];
 
+/** The first posture whose advisory feeds never synced or are stale (the grades beside it cannot be trusted), if any. */
+const feedPosture = (all: readonly RepoPosture[] | null | undefined) => all?.find((x) => x.p && feedNotice(x.p.feeds))?.p ?? null;
+
 function KGrades({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
   const letters = (all.data ?? []).map((x) => (x.p ? gradeLetter(x.p.grade) : "")).filter(Boolean);
   const worst = [...GRADES].reverse().find((g) => letters.includes(g)) ?? "";
-  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) ? "watch" : "good";
+  const notice = feedPosture(all.data);
+  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) || notice ? "watch" : "good";
   const spread = GRADES.map((g) => [g, letters.filter((l) => l === g).length] as const).filter(([, n]) => n);
   return (
     <Kpi
       label="Lowest grade"
       value={all.data ? worst || "—" : "…"}
       level={all.data ? level : undefined}
-      sub={spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures"}
+      sub={[spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -324,32 +329,35 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
       {!all.data ? (
         <Quiet>Reading the postures…</Quiet>
       ) : (
-        <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
-          {rows.map(({ repo, p, error }) => {
-            const n = postureNumbers(p);
-            const check = findingsCheck(n);
-            const letter = p ? gradeLetter(p.grade) : "";
-            return (
-              <li key={repo}>
-                <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
-                  {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                    <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
-                      {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+        <>
+        <FeedsBanner posture={feedPosture(rows)} className="mb-2" />
+          <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
+            {rows.map(({ repo, p, error }) => {
+              const n = postureNumbers(p);
+              const check = findingsCheck(n);
+              const letter = p ? gradeLetter(p.grade) : "";
+              return (
+                <li key={repo}>
+                  <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
+                    {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
+                      <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
+                        {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+                      </span>
                     </span>
-                  </span>
-                  {n && letter ? (
-                    <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
-                      {num(n.findings)}
-                      {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
-                    </span>
-                  ) : null}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
+                    {n && letter ? (
+                      <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
+                        {num(n.findings)}
+                        {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
+                      </span>
+                    ) : null}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </Panel>
   );

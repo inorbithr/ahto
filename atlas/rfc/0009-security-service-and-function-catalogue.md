@@ -1054,3 +1054,22 @@ for `dangerous_call` with aside false and true, and `code.counted` holds
 `rust-unsafe-block=2` and `rust-transmute=1`. It passes on main, as it must: nothing was
 broken. `rust-transmute` had no read-path test before. No parse, index, query or MCP source
 changed, so no bench or smoke applies.
+
+## Update 2026-12-07: the UI states for never synced and stale feeds (issues 756 and 777, UI part)
+
+Asked: the security views must not look green or graded when no advisory feed has synced or the
+sync is stale; show the reason and the command to fix it.
+Found (main 58b34f1d, 2026-12-07): the server already grades unknown and sets `feeds` on the
+posture answer. The UI read only the grade, so an ungraded repository showed a bare "Not graded",
+and a stale answer with findings could still read "Looks safe". Posture is read in three places:
+the Security lens and the code lens summary (both through `Verdict` in
+`views/security-overview.tsx`) and Home (`KGrades` and `PPosture` in `views/home-panels.tsx`).
+All three already share `findingsCheck` and `postureNumbers` in `security-data.ts`.
+Decided: one mapping, `feedNotice` in `security-data.ts`, keyed on the generated `FeedState`:
+never synced is grey with "a first sync may be running" and `ahto security sync`; stale is amber
+with the date of the last check and the same command; synced and unspecified say nothing.
+`findingsCheck` uses it: an ungraded posture names the feed state, and a good grade over stale
+feeds is capped at "Needs attention" (findings are real, the absence of more is not known).
+One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
+posture list; Home's lowest-grade tile adds the title and loses its green.
+Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.

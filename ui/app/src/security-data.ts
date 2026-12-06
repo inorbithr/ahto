@@ -1,7 +1,8 @@
 // The Security posture lens's data (views/security.tsx; atlas/prd/0002-ahto-ui-code-browser.md, chunk 49):
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
-import { Severity } from "./gen/ahto/security/v1/security_pb.ts";
+import { FeedState, Severity } from "./gen/ahto/security/v1/security_pb.ts";
+import { dayText } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -296,6 +297,32 @@ export function feedsCheck(feeds: readonly { name: string; status: string; fetch
 /** A check ahto cannot answer yet: shown in the safety level as not checked, with what it waits for. */
 export const pendingCheck = (key: string, name: string, why: string): Check => ({ key, name, level: "unchecked", answer: "Not checked yet", why });
 
+/** What the security views say when the advisory feeds cannot back a grade: never synced is grey (unchecked),
+ *  stale is amber (watch). SYNCED and UNSPECIFIED (an older gateway that does not say) show nothing. */
+export type FeedNotice = { level: Level; title: string; text: string; command: string };
+
+export function feedNotice(state: FeedState | undefined, synced?: number): FeedNotice | null {
+  const command = "ahto security sync";
+  switch (state) {
+    case FeedState.NEVER_SYNCED:
+      return {
+        level: "unchecked",
+        title: "Advisory feeds never synced",
+        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not graded, not clean. A first sync may be running now (ahto serve starts one); if it does not finish, run",
+        command,
+      };
+    case FeedState.STALE:
+      return {
+        level: "watch",
+        title: "Advisory feeds are stale",
+        text: `The last sync was ${synced ? `on ${dayText(synced)}` : "a while ago"}, so new advisories may be missing and a clean result is not proof. Findings shown are still real. To refresh, run`,
+        command,
+      };
+    default:
+      return null;
+  }
+}
+
 /** GetPosture's grade (the proto enum's number) as its letter; "" when not graded. ahto grades F for any
  *  known-exploited finding, E for a critical, D high, C medium, B the rest, A none. */
 export const gradeLetter = (n: number): string => ["", "A", "B", "C", "D", "E", "F"][n] ?? "";
@@ -331,17 +358,19 @@ export const gradedCount = (p: { findings: bigint | string | number; byKind: rea
 
 /** A posture's numbers for its findings check and Home's tiles (GetPosture), or null while it is read. */
 export const postureNumbers = (
-  p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count } | null,
-) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
+  p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count; feeds?: FeedState } | null,
+) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable), feeds: p.feeds };
 type Count = bigint | string | number;
 
 /** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
  *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
-export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number } | null): Check {
+export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
   const base = { key: "vulns", name: "Graded findings" };
   const g = p ? gradeLetter(p.grade) : "";
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? "Not graded" : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
-  const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good";
+  const notice = feedNotice(p?.feeds);
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (notice ? (p.feeds === FeedState.STALE ? "Feeds stale, not graded" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
+  const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" || (notice && g !== "") ? "watch" : "good";
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
   const why = [`grade ${g}: ${p.gradeReason}`, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
   return { ...base, level, answer, why };

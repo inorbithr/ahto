@@ -2,7 +2,7 @@
 // folders' upkeep in one line; and the one idle-months rule (workbench-data.ts upkeepState).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
+import { FeedState, Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   advisoryDots,
   codeCheck,
@@ -16,6 +16,7 @@ import {
   changeMap,
   ecosystems,
   epssBands,
+  feedNotice,
   feedsCheck,
   findingsCheck,
   foldersLine,
@@ -265,4 +266,29 @@ test("codeCheck: secrets at risk, sensitive files or a stopped scan to watch, da
   assert.equal(codeCheck({ byKind: [], code: code(4, true) }).level, "watch");
   const calls = codeCheck({ byKind: [{ value: "dangerous_call", count: 7706 }], code: code(14683) });
   assert.deepEqual([calls.level, calls.answer], ["good", "No secrets found"]);
+});
+
+test("feedNotice: never synced is grey, stale is amber, synced and unspecified say nothing", () => {
+  const never = feedNotice(FeedState.NEVER_SYNCED);
+  assert.equal(never?.level, "unchecked");
+  assert.equal(never?.command, "ahto security sync");
+  assert.match(never?.text ?? "", /first sync may be running/);
+  const stale = feedNotice(FeedState.STALE, Date.UTC(2026, 10, 20));
+  assert.equal(stale?.level, "watch");
+  assert.equal(stale?.command, "ahto security sync");
+  assert.match(stale?.text ?? "", /Nov 20, 2026/);
+  assert.equal(feedNotice(FeedState.SYNCED), null);
+  assert.equal(feedNotice(FeedState.UNSPECIFIED), null);
+  assert.equal(feedNotice(undefined), null);
+});
+
+test("findingsCheck: stale or never-synced feeds never read as safe", () => {
+  const p = (grade: number, feeds: FeedState) => ({ grade, gradeReason: "why", findings: 0, kev: 0, fixable: 0, feeds });
+  assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).answer, "Feeds never synced");
+  assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).level, "unchecked");
+  assert.equal(findingsCheck(p(0, FeedState.STALE)).answer, "Feeds stale, not graded");
+  assert.equal(findingsCheck(p(0, FeedState.SYNCED)).answer, "Not graded");
+  assert.equal(findingsCheck(p(2, FeedState.STALE)).level, "watch");
+  assert.equal(findingsCheck(p(2, FeedState.SYNCED)).level, "good");
+  assert.equal(findingsCheck(p(6, FeedState.STALE)).level, "risk");
 });
