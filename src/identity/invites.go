@@ -139,7 +139,7 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 	for _, inv := range paging.Slice(all, from, size) {
 		resp.Invites = append(resp.Invites, s.invitePB(inv))
 	}
-	resp.NextPageToken = paging.Next(from, size, len(all))
+	resp.NextPageToken = paging.Next(req, from, size, len(all))
 	return resp, nil
 }
 
@@ -271,7 +271,7 @@ func (s *Service) ListCredentials(ctx context.Context, req *identityv1.ListCrede
 	if err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +292,7 @@ func (s *Service) ListCredentials(ctx context.Context, req *identityv1.ListCrede
 	for _, p := range snap.Passkeys() {
 		aaguid[p.Key] = p.AAGUID[:]
 	}
-	resp := &identityv1.ListCredentialsResponse{TotalSize: int64(len(all)), NextPageToken: paging.Next(from, size, len(all))}
+	resp := &identityv1.ListCredentialsResponse{TotalSize: int64(len(all)), NextPageToken: paging.Next(req, from, size, len(all))}
 	for _, c := range page {
 		resp.Credentials = append(resp.Credentials, credentialPB([]byte(c.key), c.person, aaguid[c.key]))
 	}

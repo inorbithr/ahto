@@ -530,6 +530,22 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   event, beside the person's hook on and off), `TestSetupTapRefusesHooksItCannotRead`.
   `BenchmarkHook` (a 2 KiB MCP tool response to a packet in the ring) is 422 to 429 ns on one
   core, about 5.4 GB/s, 0 B and 0 allocations.
+- 2026-12-06: chunk 3f: the tool call id. Found: with hooks on, one tool run gives two
+  `tool_result` packets, the hook's and the wire's, told apart only by provider, and nothing
+  tied a result to its call. Every provider already names each call: Anthropic's `tool_use.id`
+  and `tool_result.tool_use_id`, OpenAI's `call_id` (Responses) and `tool_calls[].id` with
+  `tool_call_id` (Chat Completions), and the hook's `tool_use_id`, the same id Claude sent the
+  model. Decided: one field, `Packet.CallID`, on tool calls, MCP calls, skill loads and tool
+  results from both sources; `AgentPacket.call_id` (27) on the API, and the
+  `gen_ai.tool.call.id` attribute (OpenTelemetry GenAI semantic conventions) on the tool's span
+  event in a turn's trace. A client joins a call, its wire result and its hook result by it.
+  The id is copied into the packet's own buffer (cut at 1 KiB, as every field), and the debug
+  service interns it like the other strings, so the hot paths stay at 0 allocations. Proof:
+  `TestTapStreams` (the id on Anthropic, Responses and Chat Completions calls, MCP included),
+  `TestRequestRead` (result ids), `TestTapOfferedTools` (the last result's id), `TestHook` (the
+  id from the hook, and none when the hook has none), `TestGetAgentTurn` (the attribute set,
+  and absent for a call with no id), `TestListAgentTrafficToolSetsAndFields`. `BenchmarkHook`
+  is 452 ns on one core, 0 allocations; `BenchmarkReadRequest` 0 allocations.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

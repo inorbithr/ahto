@@ -92,6 +92,11 @@ curl 127.0.0.1:8080/openapi.json
 
 Fields of nested messages are query parameters with dots: `?filter.page.size=5`.
 
+A list that pages takes `page_size` and `page_token` and answers `next_page_token`, empty on the
+last page. Pass the token back as you got it, with the same repository, filters and sort: a token is
+tied to the request that made it, and one sent with another request is refused as `invalid_argument`
+"page_token is not one this server gave". Only `page_size` may change between pages.
+
 When two routes match one path, the one with more literal segments is served:
 `GET /v1/tasks/tree` is `GetTree`, not `GetTask` with the id `tree`. A tie goes to the rpc
 listed first.
