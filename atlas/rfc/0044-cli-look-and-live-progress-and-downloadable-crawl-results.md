@@ -536,9 +536,10 @@ named.
    bucket's jurisdiction (EU, as the company state bucket, or default), one write token for
    the release job and one for the demo server, and where the offline copy of the key lives.
    I will not create or hold any of them.
-2. **Publisher key and RFC 0014.** Open. A plain compiled-in key, or a member of a
-   guardian-quorum network so a rekey has a defined path? The publisher reads a key file, so
-   either works; the reader side (chunk 5) is what needs the answer.
+2. **Publisher key and RFC 0014.** Decided on 2026-12-06: one plain publisher key, compiled
+   in at release through `AHTO_BUNDLE_KEY`. A rekey ships a release with the new public half;
+   readers can still add keys with `--key` or `AHTO_BUNDLE_TRUSTED_KEYS`. A guardian quorum
+   can come later.
 3. **Incremental after a download.** Open. Option 1, 2 or 3 above? Do you want the mirror
    shipped for `ahto/` (small), and is a snapshot-only bundle acceptable for the big ones?
 4. **Which languages first, and how many versions kept.** Open. go, rust and kernel from the
@@ -842,3 +843,5 @@ stays a follow-up.
 2026-12-03, probe key expiry (#613, refs #551, #552): asked, clean up the `objects/probe-<id>/` keys `ahto bundle probe` leaves. Found, `objstore.Probe` writes `prefix + "probe-" + random + "/"` and `cli/bundle_probe.go` passes `objects/`, so the prefix is `objects/probe-` (source read 2026-12-03); the temporary credentials have no delete right, and the #552 rule only aborts multipart uploads. Decision: a second rule in `scripts/r2-lifecycle.json`, `expire-bundle-probe-objects`, `deleteObjectsTransition` with `maxAge` 86400 (one day) on prefix `objects/probe-`; a one-day age because probe objects are throwaway and no real bundle key starts with `probe-`. The prefix is the constant `objstore.ProbeKeyPrefix`, and `TestLifecycleFileExpiresProbeKeys` keeps the file equal to it (and keeps the bucket-wide abort rule `AbortRule` reads). `ahto doctor` still reads the first bucket-wide abort rule, so the new prefixed rule does not disturb it. Built: the rule, the constant, the test, a paragraph in `docs/development.md`. Not proven live: applying the file on the bucket is the owner's step, the same `wrangler r2 bucket lifecycle set` as #552; nothing was applied, and R2's acceptance of a prefixed delete rule next to the abort rule is unobserved.
 
 2026-12-06, publisher key secret (Refs #597): found, the bundle job wrote `AHTO_PUBLISH_KEY` into the key file with `printf '%s\n'`, but the file is binary (`p2p.LoadKey` writes `crypto.MarshalPrivateKey` bytes), which a secret cannot hold and the added newline would corrupt, so the secret could never work as documented. Also, no workflow set `AHTO_BUNDLE_KEY`, so release binaries had no trusted publisher key without `--key`. Decided: the secret holds the key file as base64 and the step decodes it with `base64 -d` into the same 0600 temp file (a decode failure names the secret, never the value); the public half is the repository variable `AHTO_BUNDLE_KEY`, passed to every step that runs `scripts/build.sh` (release build, light build, windows build), and `build.sh` refuses a value without the `ed25519:` prefix. No Go change and no command that prints a private key; `ahto bundle key` already prints the public half. Not proven live: a real tag run with the real secret.
+
+2026-12-06, open question 2 decided: one plain publisher key compiled in at release through `AHTO_BUNDLE_KEY`; a quorum can come later (see the question above).
