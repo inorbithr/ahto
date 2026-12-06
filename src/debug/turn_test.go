@@ -60,12 +60,13 @@ func TestGetAgentTurn(t *testing.T) {
 	})
 	rp := pushTurn(ring, agenttap.KindModelResponse, "a", 1, finished)
 	pushTurn(ring, agenttap.KindModelResponse, "b", 1, nil)
-	tc := pushTurn(ring, agenttap.KindToolCall, "a", 1, func(p *agenttap.Packet) { agenttap.SetField(&p.Name, "Read") })
+	tc := pushTurn(ring, agenttap.KindToolCall, "a", 1, func(p *agenttap.Packet) { p.Time = time.Unix(1, 900e6); agenttap.SetField(&p.Name, "Read") })
 	mc := pushTurn(ring, agenttap.KindMCPCall, "a", 1, func(p *agenttap.Packet) {
+		p.Time = time.Unix(1, 900e6)
 		agenttap.SetField(&p.Name, "source_search")
 		agenttap.SetField(&p.Server, "ahto")
 	})
-	sk := pushTurn(ring, agenttap.KindSkillLoad, "a", 1, func(p *agenttap.Packet) { agenttap.SetField(&p.Name, "pdf") })
+	sk := pushTurn(ring, agenttap.KindSkillLoad, "a", 1, func(p *agenttap.Packet) { p.Time = time.Unix(1, 900e6); agenttap.SetField(&p.Name, "pdf") })
 	pushTurn(ring, agenttap.KindModelRequest, "a", 2, nil)
 
 	got, err := s.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Session: "a", Turn: 1})
@@ -98,11 +99,17 @@ func TestGetAgentTurn(t *testing.T) {
 	for i, e := range ev {
 		names[i] = e.GetName()
 	}
-	// The reply is the span itself, never one of its events.
-	if want := []string{"first_byte", "tool_result", "tool_call", "mcp_call", "skill_load"}; !slices.Equal(names, want) {
+	// The reply is the span itself, never one of its events. Events are in time order: the
+	// result at the request's time, the first byte, then the calls at the reply's end.
+	if want := []string{"tool_result", "first_byte", "tool_call", "mcp_call", "skill_load"}; !slices.Equal(names, want) {
 		t.Fatalf("events %v, want %v", names, want)
 	}
-	if e := attrsByKey(ev[1].GetAttributes()); e["gen_ai.tool.name"] != "Bash" || e["error.type"] != "_OTHER" {
+	for i := 1; i < len(ev); i++ {
+		if ev[i].GetTime().AsTime().Before(ev[i-1].GetTime().AsTime()) {
+			t.Errorf("event %d (%s) before event %d", i, names[i], i-1)
+		}
+	}
+	if e := attrsByKey(ev[0].GetAttributes()); e["gen_ai.tool.name"] != "Bash" || e["error.type"] != "_OTHER" {
 		t.Errorf("tool result event %v", e)
 	}
 	if e := attrsByKey(ev[2].GetAttributes()); e["error.type"] != "" {
@@ -111,7 +118,7 @@ func TestGetAgentTurn(t *testing.T) {
 	if e := attrsByKey(ev[4].GetAttributes()); e["gen_ai.tool.name"] != "Skill" || e["ahto.skill.name"] != "pdf" {
 		t.Errorf("skill event %v", e)
 	}
-	if d := ev[0].GetTime().AsTime().Sub(time.Unix(1, 0)); d != 120*time.Millisecond {
+	if d := ev[1].GetTime().AsTime().Sub(time.Unix(1, 0)); d != 120*time.Millisecond {
 		t.Errorf("first byte at %v", d)
 	}
 	if e := attrsByKey(ev[3].GetAttributes()); e["gen_ai.tool.name"] != "source_search" || e["ahto.mcp.server"] != "ahto" {

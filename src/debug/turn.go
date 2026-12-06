@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -120,6 +121,14 @@ func turnSpan(pkts []*debugv1.AgentPacket) *debugv1.Span {
 		}
 		sp.Events = append(sp.Events, ev)
 	}
+	// A tool result carries its request's time, before the reply's first byte, and a call
+	// its reply's end: events go out in time order, the packets' order where times tie.
+	slices.SortStableFunc(sp.Events, func(a, b *debugv1.SpanEvent) int {
+		if c := cmp.Compare(a.GetTime().GetSeconds(), b.GetTime().GetSeconds()); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.GetTime().GetNanos(), b.GetTime().GetNanos())
+	})
 	return sp
 }
 
