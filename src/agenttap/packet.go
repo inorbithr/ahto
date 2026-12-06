@@ -163,6 +163,13 @@ func scheme(v string) string {
 	return ""
 }
 
+// Millis is ms milliseconds as a duration, held to 0 up to the longest duration, so a
+// negative or huge count from an agent never wraps.
+func Millis(ms int64) time.Duration {
+	const most = int64(1<<63-1) / int64(time.Millisecond)
+	return time.Duration(min(max(ms, 0), most)) * time.Millisecond
+}
+
 // SetField sets f to s cut to maxField, reusing f's buffer.
 func SetField[T string | []byte](f *[]byte, s T) { *f = appendCut((*f)[:0], s, maxField) }
 
