@@ -1717,6 +1717,20 @@ of one per unit (the advisories and speed services had the same gap).
   this-network addresses, placeholder paths, a bare key prefix and masked examples, all
   dismissed.
 
+## Demo 5047b618 (2026-12-06)
+
+- **Demo.** main 5047b618 (`v0.1.8-160-g5047b618`) deployed once main CI on it was green;
+  the deploy started at 11:55:47 UTC and finished at 11:56:37 UTC. Since ad4c00d3 it carries
+  #985 (`ahto agent tap` keeps tool results and skill loads from the wire: size and error
+  flag only, never the content; `GetAgentTurn` shows them as span events) and a docs
+  record (#984).
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
