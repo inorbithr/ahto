@@ -4941,7 +4941,8 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 **Asked:** read every page of the web UI as a person meets it, on the public demo and on a private gateway, desktop
 and 390 px, light and dark; fix wording first, then visible rough edges; one term per concept; empty states say what
 is missing and the next step; errors say what failed and what to do. Out of scope (other open PRs own them): the
-Debugger, the agent tap, the docs pages, `agent-tap.ts`, `debug.ts`, `format.ts`.
+Debugger, the agent tap, the docs pages, `agent-tap.ts`, `debug.ts`. (`format.ts` was named out of scope; one line in
+`bytesText` was then fixed at the coordinator's request, see Built.)
 
 **Found** (private gateway on a small two-repository lake, the demo, both read on 2026-12-06):
 - Error lines that read like debug output and gave no next step: "The Debugger did not answer.", "The feeds did not
@@ -4962,7 +4963,8 @@ Debugger, the agent tap, the docs pages, `agent-tap.ts`, `debug.ts`, `format.ts`
 - Home's "In sync" tile showed the green "good" level while repositories were still syncing.
 - Duplicate: the Security page spelled the safety words ("At risk", "Needs attention", "Looks safe") again in
   `levelWord` beside `LEVEL_TEXT` in `security-data.ts`.
-- Not changed (out of scope, reported): `format.ts` `bytesText` prints "1600.1 MB" for 1.6 GB; on the private gateway Home's
+- `format.ts` `bytesText` printed "1600.1 MB" for 1.6 GB (fixed, see Built).
+- Not changed (reported): on the private gateway Home's
   "Graded findings" tile shows 3 while the severity bars list 44 and 3 (not explained here; to check).
 
 **Decided:** the failure phrase is "Could not read X", then what to do. Full-page and panel failures use
@@ -4973,7 +4975,10 @@ working.
 **Built:** reworded the lines above in `notifications.tsx`, `views/home-panels.tsx`, `views/tasks.tsx` (now
 `ReadFailed`, with retry), `views/lake.tsx`, `views/canvas.tsx`, `views/functions.tsx`, `views/home.tsx`,
 `views/agent-picker.tsx`, `views/settings.tsx`, `views/about.tsx`; `plural` for months; `LEVEL_TEXT` reused in
-`views/security.tsx`.
+`views/security.tsx`. About's failed update check shows the gateway's own reason (`src/base/update.go` also errors
+on a private or missing repository, an unknown commit, a build with no commit and a bad commit id, so it never says
+"could not reach GitHub" for all of them). `format.ts` `bytesText` gains one line that prints GB from 1024 MB up, with
+a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 

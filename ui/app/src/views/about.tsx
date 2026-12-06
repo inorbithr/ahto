@@ -65,8 +65,8 @@ function UpdateLine({ u, error }: { u: Update | null; error: string | null }) {
       {when}
     </span>
   ) : (
-    <span title={u.error || undefined}>
-      Could not compare versions: {u.error ? "the update check could not reach GitHub. Check the connection, then press Check for updates." : (u.current === "dev" ? "this is a development build with no commit stamped in." : "the running commit is not known.")}
+    <span>
+      Could not compare versions: {u.error ? `${u.error}. Press Check for updates to try again.` : (u.current === "dev" ? "this is a development build with no commit stamped in." : "the running commit is not known.")}
       {u.latest && !u.error ?<> The latest commit is {mono(u.latest)}.</> : null}
       {when}
     </span>
