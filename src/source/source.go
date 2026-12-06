@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -516,6 +518,18 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	}
 	wg.Wait()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
+	// The head files are ready: a read waiting on them goes on now. The uses index (which
+	// head blobs call or refer to a name) is built after them, off that wait, since it only
+	// narrows explain_symbol and impact and a read without it scans as before.
+	st.closeIndexed()
+	if st.engine == nil || !st.headIdxDone.Load() {
+		return
+	}
+	start = time.Now()
+	if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head uses warm-up")
+	}
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
 }
 
 // buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
@@ -675,14 +689,14 @@ func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 func (st *state) repo(name string) (*query.Repo, error) {
 	row, err := st.catalog.Select(name, "repo")
 	if err != nil {
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, repoStatus(err, name)
 	}
 	r, ok := st.repos[row.RepoID]
 	if !ok {
 		if row.RemovedRun != nil {
-			return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+			return nil, removedStatus(row, name)
 		}
-		return nil, status.Errorf(codes.NotFound, "%s has no snapshot yet; crawl it first", row.DisplayName)
+		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), map[string]string{"repo": name})
 	}
 	return r, nil
 }
@@ -697,8 +711,11 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 		return r, err
 	}
 	ids, herr := st.engine.HoldersOf(ctx, commit)
-	if herr != nil || len(ids) != 1 {
+	if herr != nil || len(ids) == 0 {
 		return nil, err
+	}
+	if len(ids) > 1 {
+		return nil, ambiguousStatus(fmt.Sprintf("commit %s is in more than one repository; name one with repo", commit), map[string]string{"rev": commit}, ids)
 	}
 	if h, ok := st.repos[ids[0]]; ok {
 		return h, nil
@@ -788,7 +805,16 @@ func StatusOf(err error) error {
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
+	var pe query.PathError
+	var qa query.AmbiguousError
+	var ca crawl.AmbiguousError
 	switch {
+	case errors.As(err, &pe):
+		return notFoundStatus(query.PathNotFound, err.Error(), map[string]string{"path": pe.Path, "commit": string(pe.Commit)})
+	case errors.As(err, &qa):
+		return ambiguousStatus(err.Error(), map[string]string{"rev": qa.Name, "repo": qa.Repo}, qa.Candidates)
+	case errors.As(err, &ca):
+		return ambiguousStatus(err.Error(), map[string]string{"repo": ca.Name}, ca.Candidates)
 	case errors.Is(err, query.ErrNotInLake):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, query.ErrInvalid):
@@ -811,6 +837,50 @@ func StatusOf(err error) error {
 		return status.FromContextError(err).Err()
 	}
 	return status.Error(codes.Internal, err.Error())
+}
+
+// notFoundStatus is a NotFound status that says which part was not found: its details hold
+// an ErrorInfo whose reason is query.PathNotFound or query.RepositoryNotFound and whose
+// metadata names the path or repository asked for. The gateway sends it as details[0] of the
+// error body, so a program tests the reason, not the message.
+func notFoundStatus(reason, msg string, md map[string]string) error {
+	return reasonStatus(codes.NotFound, reason, msg, md)
+}
+
+// reasonStatus is a status of code with an ErrorInfo detail: the reason and the metadata a
+// program tests instead of the message.
+func reasonStatus(code codes.Code, reason, msg string, md map[string]string) error {
+	st := status.New(code, msg)
+	if d, err := st.WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: "ahto", Metadata: md}); err == nil {
+		st = d
+	}
+	return st.Err()
+}
+
+// ambiguousStatus is the InvalidArgument answer for a name that matches more than one
+// repository or revision: reason query.Ambiguous, the metadata naming what was asked for
+// and the candidates (comma separated, in order) so the caller can pick one.
+func ambiguousStatus(msg string, md map[string]string, candidates []string) error {
+	m := map[string]string{"candidates": strings.Join(candidates, ",")}
+	for k, v := range md {
+		m[k] = v
+	}
+	return reasonStatus(codes.InvalidArgument, query.Ambiguous, msg, m)
+}
+
+// repoStatus is the status of a failed repository lookup by name: an ambiguous name is an
+// invalid argument with its candidates, anything else is not_found (repository_not_found).
+func repoStatus(err error, name string) error {
+	var ae crawl.AmbiguousError
+	if errors.As(err, &ae) {
+		return ambiguousStatus(err.Error(), map[string]string{"repo": name}, ae.Candidates)
+	}
+	return notFoundStatus(query.RepositoryNotFound, err.Error(), map[string]string{"repo": name})
+}
+
+// removedStatus is the not_found answer for a repository the lake no longer holds.
+func removedStatus(row lake.RepositoryRow, name string) error {
+	return notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s was removed from the lake", row.DisplayName), map[string]string{"repo": name})
 }
 
 // commitArg is the commit an rpc names, as Resolve takes a rev (query.Repo.At): a full

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,8 +151,10 @@ func score(a *lake.AdvisoryRow, sevs []osvSeverity, spec specific) {
 		switch s := strings.ToLower(named); s {
 		case "moderate":
 			a.Severity = "medium"
-		case "critical", "high", "medium", "low", "none":
-			a.Severity = s
+		default:
+			if slices.Contains(severityOrder, s) {
+				a.Severity = s
+			}
 		}
 	}
 	if a.Severity == "unknown" && a.Score != nil {

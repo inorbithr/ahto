@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -23,9 +24,6 @@ func init() {
 	sortKeys[lake.TableEPSS] = "cve"
 	sortKeys[lake.TableAdvisorySources] = "name"
 }
-
-// Severities are the ratings from the highest down; unknown ranks below low.
-var Severities = []string{"critical", "high", "medium", "low", "none", "unknown"}
 
 // AdvisorySearch is a search of the advisories. The zero value lists every advisory
 // that is not withdrawn, newest first.
@@ -129,16 +127,12 @@ func (s AdvisorySearch) where() (string, []any, error) {
 		args = append(args, s.Package)
 	}
 	if s.SeverityMin != "" {
-		i := slices.Index(Severities, s.SeverityMin)
+		severities := advisory.Severities()
+		i := slices.Index(severities, s.SeverityMin)
 		if i < 0 {
-			return "", nil, fmt.Errorf("%w: severity %q is not one of %s", ErrInvalid, s.SeverityMin, strings.Join(Severities, ", "))
+			return "", nil, fmt.Errorf("%w: severity %q is not one of %s", ErrInvalid, s.SeverityMin, strings.Join(severities, ", "))
 		}
-		keep := Severities[:i+1]
-		if s.SeverityMin == "unknown" {
-			keep = Severities
-		} else if i >= 4 { // none keeps none and above, not unknown
-			keep = Severities[:5]
-		}
+		keep := severities[:i+1] // the list runs highest down, so this and above; none keeps none and above, unknown keeps all
 		conds = append(conds, "severity IN ('"+strings.Join(keep, "','")+"')")
 	}
 	if s.KEVOnly {
@@ -240,7 +234,7 @@ func (e *Engine) SearchAdvisories(ctx context.Context, s AdvisorySearch) (Adviso
 	if err != nil {
 		return AdvisoryPage{}, err
 	}
-	for _, s := range Severities {
+	for _, s := range advisory.Severities() {
 		page.Severities = append(page.Severities, Count{s, sev[s]})
 	}
 	for _, m := range months {
@@ -335,7 +329,7 @@ func (e *Engine) Advisory(ctx context.Context, id string) (AdvisoryDetail, error
 		return AdvisoryDetail{}, err
 	}
 	if len(res.Rows) == 0 {
-		return AdvisoryDetail{}, fmt.Errorf("%w: no advisory %q", ErrNotInLake, id)
+		return AdvisoryDetail{}, notFound("advisory %q %s", id, ErrNotInLake)
 	}
 	r := res.Rows[0]
 	d := AdvisoryDetail{Advisory: advisoryRow(r), Details: str(r[17]), Related: strings.Fields(str(r[18]))}

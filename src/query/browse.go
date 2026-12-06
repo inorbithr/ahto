@@ -43,6 +43,43 @@ func notFound(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrNotInLake}
 }
 
+// PathError is the error of a path that is not in a snapshot: it names the whole path
+// asked for, not its first missing segment. It is one of ErrNotInLake; the gateway
+// answers it with the reason PathNotFound.
+type PathError struct {
+	Path   string
+	Commit git.OID
+}
+
+func (e PathError) Error() string {
+	return fmt.Sprintf("path %q is not in the tree of %s", e.Path, e.Commit)
+}
+func (e PathError) Unwrap() error { return ErrNotInLake }
+
+// PathNotFound is the reason the gateway gives a PathError (an ErrorInfo of the error's
+// details); RepositoryNotFound is the reason of a repository that is not in the lake.
+const (
+	PathNotFound       = "path_not_found"
+	RepositoryNotFound = "repository_not_found"
+)
+
+// Ambiguous is the reason the gateway gives an AmbiguousError.
+const Ambiguous = "ambiguous"
+
+// AmbiguousError is the error of a revision (a short commit id) that more than one commit
+// of a repository starts with. It is one of ErrInvalid: the request is what is wrong, not
+// the lake. Candidates are the full ids it matches (at most two are read).
+type AmbiguousError struct {
+	Name       string
+	Repo       string
+	Candidates []string
+}
+
+func (e AmbiguousError) Error() string {
+	return fmt.Sprintf("%s names more than one commit of %s; give more digits", e.Name, e.Repo)
+}
+func (e AmbiguousError) Unwrap() error { return ErrInvalid }
+
 func invalid(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrInvalid}
 }
@@ -105,6 +142,9 @@ type Repo struct {
 
 	// hf is the files of the default branch head's root tree, once IndexHeads read them.
 	hf atomic.Pointer[headFiles]
+	// hu is the files of the default branch head that call or name each symbol, once
+	// IndexHeadUses read them.
+	hu atomic.Pointer[headUses]
 }
 
 // headFiles is every path under one root tree that is not a tree, from tree_files, and
@@ -309,7 +349,7 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 		return "", invalid("commit %q is not a commit id (at least %d hex digits); Resolve turns a branch, tag or HEAD into one", id, MinPrefix)
 	}
 	p := strings.ToLower(id)
-	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) LIMIT 2", r.Row.RepoID, p)
+	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) ORDER BY commit_oid LIMIT 2", r.Row.RepoID, p)
 	if err != nil {
 		return "", err
 	}
@@ -319,7 +359,11 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 	case 1:
 		return git.OID(res.Rows[0][0].(string)), nil
 	}
-	return "", invalid("%s names more than one commit of %s; give more digits", p, r.Row.DisplayName)
+	ids := make([]string, len(res.Rows))
+	for i, row := range res.Rows {
+		ids[i], _ = row[0].(string)
+	}
+	return "", AmbiguousError{Name: p, Repo: r.Row.DisplayName, Candidates: ids}
 }
 
 // HoldersOf is the ids of the repositories with a commit whose id is or starts with id (at
@@ -329,7 +373,7 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	if _, _, err := git.ParseOID(id); err != nil && !isHexPrefix(id) {
 		return nil, nil
 	}
-	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) LIMIT 2", strings.ToLower(id))
+	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) ORDER BY repo_id LIMIT 2", strings.ToLower(id))
 	if err != nil {
 		return nil, err
 	}
@@ -495,11 +539,149 @@ func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
 	return e, ok
 }
 
+// Use is what HeadUses lists for a name: the files that call it (calls.callee), name it
+// (symbol_refs.name) or declare it (symbols.name).
+type Use uint8
+
+const (
+	UseCalls Use = iota
+	UseRefs
+	UseSymbols
+	nUses
+)
+
+// headUses is, for one root tree, the files of each Use of each name, as indexes into
+// blobs. It never changes once built.
+type headUses struct {
+	tree  string
+	blobs []string
+	by    [nUses]map[string][]int32
+}
+
+func newHeadUses(tree string) *headUses {
+	h := &headUses{tree: tree}
+	for u := range h.by {
+		h.by[u] = map[string][]int32{}
+	}
+	return h
+}
+
+// HeadUsesCap is the most files HeadUses gives for one name. A name used in more files
+// reads the calls or refs whole, as before the index: a longer list costs DuckDB more to
+// match than the scan it saves.
+const HeadUsesCap = 2048
+
+// IndexHeadUses reads, for the head tree of each of repos that IndexHeads indexed, which
+// of its files call each name, name it and declare it, so an answer about one symbol at the
+// head reads the calls, symbol_refs and symbols of those files only. A full scan of calls for one name in
+// golang/go took 338 to 375 ms and of symbol_refs 252 to 310 ms; the same scans limited to
+// the head's files that use the name took 65 to 80 ms (2026-12-06). Building it for
+// golang/go and tokio read 175,582 call pairs and 154,287 ref pairs in about 4.5 s. The
+// symbols of one name in golang/go took 119 to 144 ms, since the table is sorted by blob
+// and not by name; read from a list of 16 to 1,024 blobs they took 31 to 83 ms.
+func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "heads.uses")()
+	byTree := map[string][]*Repo{}
+	var trees []string
+	for _, r := range repos {
+		hf := r.hf.Load()
+		if hf == nil || r.hu.Load() != nil {
+			continue
+		}
+		if _, ok := byTree[hf.tree]; !ok {
+			trees = append(trees, hf.tree)
+		}
+		byTree[hf.tree] = append(byTree[hf.tree], r)
+	}
+	if len(trees) == 0 {
+		return nil
+	}
+	idx := map[string]*headUses{}
+	oids := map[string]int32{}
+	var blobs []string
+	of := func(t string) *headUses {
+		h := idx[t]
+		if h == nil {
+			h = newHeadUses(t)
+			idx[t] = h
+		}
+		return h
+	}
+	for _, q := range []struct {
+		col, table string
+		use        Use
+	}{
+		{"callee", "calls", UseCalls},
+		{"name", "symbol_refs", UseRefs},
+		{"name", "symbols", UseSymbols},
+	} {
+		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.`+q.col+`, x.blob_oid
+FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
+JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{trees}, func(row []any) error {
+			t, name, oid := row[0].(string), row[1].(string), row[2].(string)
+			i, ok := oids[oid]
+			if !ok {
+				i = int32(len(blobs))
+				oids[oid] = i
+				blobs = append(blobs, oid)
+			}
+			m := of(t).by[q.use]
+			m[name] = append(m[name], i)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for t, h := range idx {
+		h.blobs = blobs
+		for _, r := range byTree[t] {
+			r.hu.Store(h)
+		}
+	}
+	// A head tree with no calls, refs or symbols still has an index: every name has no uses.
+	for t, rs := range byTree {
+		if _, ok := idx[t]; ok {
+			continue
+		}
+		h := newHeadUses(t)
+		for _, r := range rs {
+			r.hu.Store(h)
+		}
+	}
+	return ctx.Err()
+}
+
+// HeadUses is the files of the tree at commit that call, name or declare name (use), when
+// commit is the default branch head and IndexHeadUses has its tree. An empty list means no
+// file of the tree uses the name so. ok is false when the index cannot say, or the name is
+// used so in more than HeadUsesCap files.
+func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok bool) {
+	hu, hf := r.hu.Load(), r.hf.Load()
+	if hu == nil || hf == nil || hu.tree != hf.tree {
+		return nil, false
+	}
+	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+		return nil, false
+	}
+	is := hu.by[use][name]
+	if len(is) > HeadUsesCap {
+		return nil, false
+	}
+	oids = make([]string, len(is))
+	for k, i := range is {
+		oids[k] = hu.blobs[i]
+	}
+	return oids, true
+}
+
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
 // old is the same repository at the same snapshot, as on a new manifest of a sync that
 // found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs
 // about five queries of 10 to 25 ms each (#644). hasFiles is not taken: tree_files can
-// gain a root tree after the snapshot.
+// gain a root tree after the snapshot. The uses index (hu) is not taken either: a parse
+// rewrites calls, symbol_refs and symbols without a new snapshot, so the warm-up builds it
+// again for the new state, and a read until then scans as without it.
 func (r *Repo) KeepFrom(old *Repo) {
 	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
 		return
@@ -893,7 +1075,13 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		c.CommitTS = integer(row[6])
 		commits = append(commits, c)
 	}
-	return commits, next, nil
+	if len(commits) == 0 && after == "" {
+		// The first page is empty: a path no commit ever changed is refused, as Stats refuses
+		// one that is not in the snapshot; a deleted path or a window with no commit is a real
+		// empty answer.
+		err = r.requireHistory(ctx, head, path)
+	}
+	return commits, next, err
 }
 
 // ChangeCount is how many files a commit changed against its first parent, as Commit
@@ -1181,20 +1369,73 @@ func (r *Repo) Lookup(ctx context.Context, commit git.OID, path string) (Object,
 		return o, nil
 	}
 	parts := strings.Split(path, "/")
-	for i, name := range parts {
+	for _, name := range parts {
 		if o.Kind != "tree" {
-			return Object{}, notFound("%s at %s is a %s, not a directory", strings.Join(parts[:i], "/"), commit, o.Kind)
+			return Object{}, PathError{Path: path, Commit: commit}
 		}
 		res, err := r.e.SQL(ctx, "SELECT kind, target_oid, mode FROM tree_entries WHERE tree_oid = ? AND name = ? LIMIT 1", o.OID, name)
 		if err != nil {
 			return Object{}, err
 		}
 		if len(res.Rows) == 0 {
-			return Object{}, notFound("%s is not in the tree of %s", strings.Join(parts[:i+1], "/"), commit)
+			return Object{}, PathError{Path: path, Commit: commit}
 		}
 		o.Kind, o.OID, o.Mode = res.Rows[0][0].(string), res.Rows[0][1].(string), res.Rows[0][2].(string)
 	}
 	return o, nil
+}
+
+// RequirePath is nil when path (the root when empty) is in the snapshot of commit, else
+// the PathError Lookup answers. Every query of one snapshot (StatsQuery, Tree, File) refuses
+// a path through it.
+func (r *Repo) RequirePath(ctx context.Context, commit git.OID, path string) error {
+	_, err := r.Lookup(ctx, commit, path)
+	return err
+}
+
+// requireIfEmpty is the Named.Empty of a query of the snapshot of commit under path: the
+// PathError when path is not in it. The root is always in it.
+func (r *Repo) requireIfEmpty(commit git.OID, path string) func(context.Context) error {
+	if path == "" {
+		return func(context.Context) error { return nil }
+	}
+	return func(ctx context.Context) error { return r.RequirePath(ctx, commit, path) }
+}
+
+// requireHistory is the PathError for path when an empty answer of a history read (History,
+// Activity, Authors) has no history to show for it: path is not in the snapshot of commit
+// and no commit of the first-parent chain from it ever changed it. A deleted path has
+// history, so it is not refused; a path whose rows were all cut by a window is not either.
+func (r *Repo) requireHistory(ctx context.Context, commit git.OID, path string) error {
+	cp, err := cleanPath(path)
+	if err != nil || cp == "" {
+		return nil //nolint:nilerr // an invalid path was refused where it was read; the root is always there
+	}
+	err = r.RequirePath(ctx, commit, path)
+	var pe PathError
+	if !errors.As(err, &pe) {
+		return err
+	}
+	if ok, err := r.touched(ctx, commit, cp); err != nil || ok {
+		return err
+	}
+	return pe
+}
+
+// touched is whether any commit of the repository changed path (a file or a directory),
+// whatever its time or branch: the exact "was this path ever there" History and Activity
+// share. It is repository wide, not the chain of head, so a path that is older than the
+// commit, or added later, still answers with its (maybe empty) rows.
+func (r *Repo) touched(ctx context.Context, _ git.OID, path string) (bool, error) {
+	cond, args := pathFilter("x.path", path)
+	q := "SELECT EXISTS (SELECT 1 FROM " + r.changesTable() + " x WHERE x.path IS NOT NULL AND " + cond +
+		" AND x.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?))"
+	res, err := r.e.SQL(ctx, q, append(args, r.Row.RepoID)...)
+	if err != nil {
+		return false, err
+	}
+	ok, _ := res.Rows[0][0].(bool)
+	return ok, nil
 }
 
 // Resolve is rev (a ref of the last snapshot, HEAD or a full object id) peeled to a
@@ -1342,11 +1583,15 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		o, err := r.Lookup(ctx, commit, dir)
 		endLookup()
 		ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
+		var pe PathError
+		if errors.As(err, &pe) {
+			return FileInfo{}, PathError{Path: path, Commit: commit} // the whole path, not its directory
+		}
 		if err != nil {
 			return FileInfo{}, err
 		}
 		if o.Kind != "tree" {
-			return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
+			return FileInfo{}, PathError{Path: path, Commit: commit}
 		}
 		if es, err = r.entries(ctx, commit, o, name); err != nil {
 			return FileInfo{}, err
@@ -1354,7 +1599,7 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 	}
 	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Entries })
 	if len(es) == 0 {
-		return FileInfo{}, notFound("%s is not in the tree of %s", path, commit)
+		return FileInfo{}, PathError{Path: path, Commit: commit}
 	}
 	if es[0].Kind == "tree" {
 		return FileInfo{}, invalid("%s at %s is a directory; GetTree lists it", path, commit)

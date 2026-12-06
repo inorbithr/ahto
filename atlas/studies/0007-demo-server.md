@@ -1757,6 +1757,60 @@ of one per unit (the advisories and speed services had the same gap).
   ahto.dev; only loopback, documentation and this-network addresses, a version string that
   looks like an address, placeholder paths and example repository links, all dismissed.
 
+## Demo 40dfbd0f and 5a8065b7 (2026-12-06)
+
+- **Demo.** main 40dfbd0f deployed from 13:27:19 to 13:29:39 UTC, then main 5a8065b7
+  (`v0.1.8-168-g5a8065b7`) from 13:49:06 to 13:50:05 UTC, each once main CI on it was green.
+  Since 3773b076 they carry #989 (Claude Code hook runs and MCP connections as agent tap
+  packets), #992 (the release bundle key set once per job), #991 (Claude Code tool hooks as tool
+  results) and a docs record (#990).
+- **Checks.** 40dfbd0f: `/api/healthz` 200 in 0.218 to 0.228 s, three times, and `/api/readyz`
+  200. 5a8065b7: `/api/healthz` 200 in 0.212 to 0.226 s, three times, and `/api/readyz` 200.
+  After each deploy demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI
+  document's `info.version`.
+- **Public safety.** Clean after both deploys over the demo (page, bundles, chunks, OpenAPI and
+  llms.txt) and ahto.dev; only loopback, documentation and this-network addresses, a masked
+  key prefix and masked emails in examples, placeholder paths, all dismissed.
+
+## Demo f8621961 (2026-12-06)
+
+- **Demo.** main f8621961 (`v0.1.8-173-gf8621961`) deployed from 14:21:10 to 14:22:23 UTC, once
+  main CI on it was green. Since 5a8065b7 it carries #995 (a `page_token` tied to the request
+  that made it), #974 (explain finds a name's head callers and references from an in-memory
+  index), #1001 (tool call id on agent tap tool packets), #997 (the Homebrew formula passes
+  `brew style` and `brew audit`) and a docs record (#1006).
+- **Checks.** `/api/healthz` 200 in 0.205 to 0.229 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo (page, bundles, chunks, OpenAPI and llms.txt) and
+  ahto.dev; only loopback, documentation and this-network addresses, a masked key prefix and
+  masked emails in examples, placeholder paths, all dismissed.
+
+## Demo 88828466 and cf840f86 (2026-12-06)
+
+- **Demo.** main 88828466 (`v0.1.8-180-g88828466`) deployed, finished at 15:22:36 UTC, then
+  main cf840f86 (`v0.1.8-189-gcf840f86`), finished at 17:43:15 UTC, each once main CI on it was
+  green. Since f8621961, 88828466 carries #999, #1003 and #1014. cf840f86 adds #1013, #1008,
+  #1015, #1018, #1019, #1022, #1026, #1024 and #1028.
+- **Checks.** 88828466: `/api/healthz` 200 in 0.210 to 0.227 s, three times, and `/api/readyz`
+  200. cf840f86: `/api/healthz` 200 in 0.199 to 0.227 s, three times, and `/api/readyz` 200.
+  After each deploy demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI
+  document's `info.version`.
+- **Public safety.** Clean after both deploys over the demo (page, bundles, chunks, OpenAPI and
+  llms.txt) and ahto.dev; only loopback, documentation and this-network addresses and
+  placeholder paths, all dismissed.
+
+## Demo a625d1e5, v0.1.9 (2026-12-06)
+
+- **Demo.** main a625d1e5 deployed, finished at 18:37:02 UTC, once main CI on it was green.
+  The same commit is tagged v0.1.9, so the OpenAPI `info.version` reads `v0.1.9`. Since
+  cf840f86 it carries #1030 and #1032 (tests and docs), #1027 (one severity list and rank),
+  #1033 (sign-in fold, mcp-proxy answers non-object lines) and #1035 (agent turn takes pushed
+  tool results).
+- **Checks.** `/api/healthz` 200 in 0.203 to 0.226 s, three times, and `/api/readyz` 200;
+  demo.ahto.dev `/` and ahto.dev answered 200.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback addresses, dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

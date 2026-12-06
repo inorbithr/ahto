@@ -208,6 +208,9 @@ func TestCommitsOfAmbiguousName(t *testing.T) {
 	} {
 		if _, _, err := e.Select(t.Context(), q, 1); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: error = %v, want ErrInvalid", q, err)
+		} else if ae := new(crawl.AmbiguousError); !errors.As(err, ae) || len(ae.Candidates) != 2 {
+			// The typed error reaches the caller with the candidates, matched by type (issue 1023).
+			t.Errorf("%s: error = %v, want crawl.AmbiguousError with two candidates", q, err)
 		}
 	}
 	res, _, err := e.Select(t.Context(), fmt.Sprintf("SELECT count(*) FROM commits_of('%s', 'head')", ids[0]), 1)

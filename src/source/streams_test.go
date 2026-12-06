@@ -137,7 +137,7 @@ func TestStreams(t *testing.T) {
 	for _, derive := range []bool{false, true} {
 		f := serveLake(t, w, derive)
 		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
-			for _, dir := range []string{"", "src", "nothing"} {
+			for _, dir := range []string{"", "src"} {
 				var want sourcev1.ListFileStatsResponse
 				f.rest(t, "/v1/source/files/stats", url.Values{"commit": {head}, "path": {dir}, "limit": {"1000"}}, &want)
 				for _, chunk := range []string{"2", "0"} {
@@ -489,7 +489,7 @@ func TestStreamTimeLapse(t *testing.T) {
 				t.Errorf("the last day: %s", got)
 			}
 
-			paths := []string{"src", "", "docs/guide.md", "nothing"}
+			paths := []string{"src", "", "docs/guide.md"}
 			body := f.streamRoute(t, "/v1/source/activity/stream", url.Values{"commit": {head}, "paths": paths, "bucket": {"week"}})
 			i := 0
 			end := sse(t, body, func(data []byte) {
@@ -508,9 +508,18 @@ func TestStreamTimeLapse(t *testing.T) {
 			if end != "end" || i != len(paths) {
 				t.Errorf("activity: end %q after %d messages", end, i)
 			}
+			// A path no commit ever changed is refused as GetActivity refuses it (see TestMissingPath):
+			// the stream answers the paths before it, then ends with an error.
+			i = 0
+			gone := f.streamRoute(t, "/v1/source/activity/stream", url.Values{"commit": {head}, "paths": {"src", "nothing"}, "bucket": {"week"}})
+			if end := sse(t, gone, func([]byte) { i++ }); end != "error" || i != 1 {
+				t.Errorf("activity of a path never changed: end %q after %d messages, want error after 1", end, i)
+			}
 
 			// StreamUpkeep equals GetUpkeep per path at the same moment.
 			asOf := "2026-02-01T00:00:00Z"
+			// (a path that never existed is refused by upkeep, so it is left out here)
+			paths = paths[:len(paths)-1]
 			body = f.streamRoute(t, "/v1/source/upkeep/stream", url.Values{"commit": {head}, "paths": paths, "as_of": {asOf}})
 			i = 0
 			end = sse(t, body, func(data []byte) {

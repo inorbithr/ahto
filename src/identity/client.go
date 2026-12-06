@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -42,14 +45,7 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 	if err != nil {
 		return "", err
 	}
-	if network != "" && ch.GetNetworkFingerprint() != network {
-		return "", ErrOtherNetwork
-	}
-	if peer == "" || ch.GetAudience() != peer {
-		return "", ErrOtherPeer
-	}
-	// No Origin header goes out over gRPC, so the challenge is bound to the empty origin.
-	proof, err := SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
+	proof, err := proveChallenge(ch, k, network, peer)
 	if err != nil {
 		return "", err
 	}
@@ -65,27 +61,43 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 	return v[0], nil
 }
 
+// JoinWithKey joins the network behind cc with the invite token and the device key k, which
+// proves it holds the key over a challenge of the gateway (PossessionText). The new person
+// holds the role the invite names. The session the join opens is dropped: sign in with k.
+func JoinWithKey(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, token string) error {
+	c := identityv1.NewIdentityServiceClient(cc)
+	ch, err := c.CreateSignInChallenge(ctx, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		return err
+	}
+	key, err := p2p.KeyV2(k)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(PossessionText(ch.GetNetworkFingerprint(), ch.GetNonce(), key))
+	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		return err
+	}
+	_, err = c.AcceptInvite(ctx, &identityv1.AcceptInviteRequest{
+		Token: token, Nonce: ch.GetNonce(),
+		Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
+			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
+		}}},
+	})
+	return err
+}
+
 // SignInHTTP is SignIn over the gateway's HTTP/JSON routes at base (for example
 // http://127.0.0.1:8080): the same checks of network and peer before k signs, and the
 // session secret from the session cookie the gateway sets. A refusal is an error carrying
 // the HTTP status and the gateway's message.
 func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (string, error) {
-	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
-		return "", err
-	}
-	if network != "" && ch.GetNetworkFingerprint() != network {
-		return "", ErrOtherNetwork
-	}
-	if peer == "" || ch.GetAudience() != peer {
-		return "", ErrOtherPeer
-	}
-	// No Origin header goes out, so the challenge is bound to the empty origin.
-	proof, err := SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
+	nonce, proof, err := ChallengeProofHTTP(ctx, base, k, network, peer)
 	if err != nil {
 		return "", err
 	}
-	req := &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
+	req := &identityv1.VerifySignInRequest{Nonce: nonce, Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
 	session, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
 	if err != nil {
 		return "", err
@@ -94,6 +106,32 @@ func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer
 		return "", fmt.Errorf("identity: the gateway signed in without a session")
 	}
 	return session, nil
+}
+
+// ChallengeProofHTTP is the first half of SignInHTTP: it asks the gateway at base for a
+// sign-in challenge, makes the same checks of network and peer, and answers the nonce and
+// the proof k signs. The caller sends them to the route it wants (the sign-in, or the
+// one-time code of `ahto ui`).
+func ChallengeProofHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) ([]byte, *identityv1.KeySignature, error) {
+	var ch identityv1.CreateSignInChallengeResponse
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+		return nil, nil, err
+	}
+	proof, err := proveChallenge(&ch, k, network, peer)
+	return ch.GetNonce(), proof, err
+}
+
+// proveChallenge checks that ch is for the network and the peer asked for, before k signs
+// anything, and answers k's proof. No Origin header goes out (gRPC, or HTTP from a program),
+// so the challenge is bound to the empty origin.
+func proveChallenge(ch *identityv1.CreateSignInChallengeResponse, k crypto.Signer, network, peer string) (*identityv1.KeySignature, error) {
+	if network != "" && ch.GetNetworkFingerprint() != network {
+		return nil, ErrOtherNetwork
+	}
+	if peer == "" || ch.GetAudience() != peer {
+		return nil, ErrOtherPeer
+	}
+	return SignKeyChallenge(k, ch.GetNetworkFingerprint(), ch.GetNonce(), "", peer)
 }
 
 // StatusError is a gateway's answer other than 200: its HTTP status and what it said.

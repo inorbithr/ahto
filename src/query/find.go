@@ -28,10 +28,15 @@ import (
 
 // Named is a query of one repository with its arguments. Release gives back what the
 // query holds, such as a first-parent chain; call it once the rows are read.
+//
+// Empty, when set, is what an answer with no rows means: nil when it is a real empty
+// answer, else the error to give instead (a path that is not in the snapshot). It runs
+// only for an empty answer, so a non-empty one costs nothing for it.
 type Named struct {
 	SQL     string
 	Args    []any
 	Release func()
+	Empty   func(ctx context.Context) error
 }
 
 func nothing() {}
@@ -311,7 +316,8 @@ func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket str
 	}
 	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_key) AS authors,
   arg_min(commit_oid, pos) AS commit, arg_min(author_ts, pos) AS author_ts, arg_max(commit_oid, pos) AS first_commit
-FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release}, nil
+FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release,
+		Empty: func(ctx context.Context) error { return r.requireHistory(ctx, head, path) }}, nil
 }
 
 // bucketed is the query of the commits of the first-parent chain from head that change
@@ -427,6 +433,9 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 		out = append(out, Bucket{Start: row[0].(int64), Commits: row[1].(int64), Authors: row[2].(int64),
 			Commit: row[3].(string), AuthorTime: row[4].(int64), FirstCommit: row[5].(string)})
 	}
+	if len(out) == 0 {
+		return out, n.Empty(ctx)
+	}
 	return out, nil
 }
 
@@ -539,7 +548,64 @@ func (e *Engine) QueryArrow(ctx context.Context, q string, args ...any) (array.R
 // Arrow runs a Named query of the repository and returns its rows as Arrow record
 // batches, as QueryArrow does. The caller releases the reader, then the Named.
 func (r *Repo) Arrow(ctx context.Context, n Named) (array.RecordReader, error) {
-	return r.e.QueryArrow(ctx, n.SQL, n.Args...)
+	rr, err := r.e.QueryArrow(ctx, n.SQL, n.Args...)
+	if err != nil || n.Empty == nil {
+		return rr, err
+	}
+	// Read to the first row: an answer with none is checked by n.Empty.
+	var head goarrow.RecordBatch
+	for rr.Next() {
+		if b := rr.RecordBatch(); b.NumRows() > 0 {
+			b.Retain()
+			head = b
+			break
+		}
+	}
+	if head == nil {
+		err := rr.Err()
+		if err == nil {
+			err = n.Empty(ctx)
+		}
+		if err != nil {
+			rr.Release()
+			return nil, err
+		}
+	}
+	return &headReader{RecordReader: rr, head: head}, nil
+}
+
+// headReader is a RecordReader whose first batch was read ahead.
+type headReader struct {
+	array.RecordReader
+	head   goarrow.RecordBatch
+	served bool
+	cur    goarrow.RecordBatch
+}
+
+func (h *headReader) Next() bool {
+	if h.head != nil && !h.served {
+		h.served, h.cur = true, h.head
+		return true
+	}
+	h.cur = nil
+	return h.RecordReader.Next()
+}
+
+func (h *headReader) RecordBatch() goarrow.RecordBatch {
+	if h.cur != nil {
+		return h.cur
+	}
+	return h.RecordReader.RecordBatch()
+}
+
+func (h *headReader) Record() goarrow.RecordBatch { return h.RecordBatch() }
+
+func (h *headReader) Release() {
+	if h.head != nil {
+		h.head.Release()
+		h.head = nil
+	}
+	h.RecordReader.Release()
 }
 
 // FormatArrow is the Arrow IPC stream format of Export, next to duckdb.ExportFormats.

@@ -2,6 +2,7 @@ package debug
 
 import (
 	"cmp"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,13 +18,25 @@ import (
 // as packets. Only the known keys below are read: the event's identity attributes
 // (user.email, user.account_uuid, organization.id) never reach a packet, and server_name
 // and error come only when the person switched tool details on, which ahto never does.
+//
+// Codex reports each tool run as a codex.tool_result event on its trace export, and on
+// its log export when one is set (openai/codex, codex-rs/otel, checked 2026-12-06);
+// `ahto tap codex` points the trace export at the loopback receiver. Either way the
+// event goes to the tap and is not stored, since it carries the tool's arguments and
+// output. The event's trace-safe fields give the tool, its call id, how
+// long it ran, whether it failed and the size of what it returned. Its arguments and
+// output, and the identity fields (user.email, user.account_id, auth_mode), are never
+// read.
 
 // claudeService is the service.name prefix of Claude Code's export ("claude-code",
 // "claude-code-desktop").
 const claudeService = "claude-code"
 
-// SetTap makes the store hand Claude Code's hook and MCP connection events to r, the
-// agent tap's ring; nil stops it.
+// codexService is the service.name prefix of Codex's export ("codex_cli_rs" by default).
+const codexService = "codex"
+
+// SetTap makes the store hand Claude Code's hook and MCP connection events and Codex's
+// tool results to r, the agent tap's ring; nil stops it.
 func (st *Store) SetTap(r *agenttap.Ring) { st.tap.Store(r) }
 
 // claudeEvent is the tap kind of a Claude Code log event, 0 for one the tap does not show.
@@ -50,27 +63,42 @@ func claudeEvent(l *logspb.LogRecord) agenttap.Kind {
 	return 0
 }
 
-// packets are scratch packets for pushClaude: the ring copies what it is given.
+// packets are scratch packets for the pushes: the ring copies what it is given.
 var packets = sync.Pool{New: func() any { return new(agenttap.Packet) }}
 
-// pushClaude pushes event l of kind k to r. It does not allocate once the pool is warm.
-func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogRecord) {
+// packet is a reset scratch packet of kind k from agent, at the first nonzero of times
+// (nanoseconds since 1970), else now. push returns it to the pool.
+func (st *Store) packet(k agenttap.Kind, agent string, times ...uint64) *agenttap.Packet {
 	p, _ := packets.Get().(*agenttap.Packet)
 	if p == nil {
 		p = new(agenttap.Packet)
 	}
 	p.Reset()
 	p.Kind, p.Dir = k, agenttap.DirOut
-	agenttap.SetField(&p.Agent, "claude")
+	agenttap.SetField(&p.Agent, agent)
 	agenttap.SetField(&p.Provider, "otlp")
-	switch t := l.GetTimeUnixNano(); {
-	case t != 0:
-		p.Time = time.Unix(0, int64(t)) //nolint:gosec // a time in nanoseconds since 1970 fits
-	case l.GetObservedTimeUnixNano() != 0:
-		p.Time = time.Unix(0, int64(l.GetObservedTimeUnixNano())) //nolint:gosec // as above
-	default:
+	p.Time = time.Time{}
+	for _, t := range times {
+		if t != 0 {
+			p.Time = time.Unix(0, int64(t)) //nolint:gosec // a time in nanoseconds since 1970 fits
+			break
+		}
+	}
+	if p.Time.IsZero() {
 		p.Time = st.now()
 	}
+	return p
+}
+
+// pushEvent pushes p to r and returns it to the pool.
+func pushEvent(r *agenttap.Ring, p *agenttap.Packet) {
+	r.Push(p)
+	packets.Put(p)
+}
+
+// pushClaude pushes event l of kind k to r. It does not allocate once the pool is warm.
+func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogRecord) {
+	p := st.packet(k, "claude", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
 	var hook, event, status, server, plugin, code string
 	var hooks, success, blocking, failed, cancelled int64
 	for _, kv := range l.GetAttributes() {
@@ -93,7 +121,7 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		case "num_cancelled":
 			cancelled = intValue(v)
 		case "total_duration_ms", "duration_ms":
-			p.Latency = time.Duration(intValue(v)) * time.Millisecond
+			p.Latency = agenttap.Millis(intValue(v))
 		case "status":
 			status = v.GetStringValue()
 		case "server_name":
@@ -126,8 +154,84 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 			agenttap.SetField(&p.Error, "failed")
 		}
 	}
-	r.Push(p)
-	packets.Put(p)
+	pushEvent(r, p)
+}
+
+// codexToolResult reports whether an event named name with attributes attrs is Codex's
+// codex.tool_result: a span event or a log record, named by its own name or its
+// event.name attribute.
+func codexToolResult(name string, attrs []*commonpb.KeyValue) bool {
+	const want = "codex.tool_result"
+	if name == want {
+		return true
+	}
+	for _, kv := range attrs {
+		if kv.GetKey() == "event.name" {
+			return kv.GetValue().GetStringValue() == want
+		}
+	}
+	return false
+}
+
+// pushCodex pushes Codex's tool result event, at times (the first that is set) with
+// attributes attrs, to r as a tool result. The event comes from a span or a log record.
+// An MCP tool is named as Claude names it, mcp__<server>__<tool>, its server taken from
+// the namespace, bare (docs) or prefixed (mcp__docs__); a namespace that is only the
+// prefix names no server. Another namespace comes before the tool, joined by "__"
+// unless it already ends in it. It does not allocate once the pool is warm.
+func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times ...uint64) {
+	p := st.packet(agenttap.KindToolResult, "codex", times...)
+	var name, namespace string
+	var mcp bool
+	for _, kv := range attrs {
+		v := kv.GetValue()
+		switch kv.GetKey() {
+		case "conversation.id":
+			agenttap.SetField(&p.Session, v.GetStringValue())
+		case "model":
+			agenttap.SetField(&p.Model, v.GetStringValue())
+		case "tool_name":
+			name = v.GetStringValue()
+		case "tool_namespace":
+			namespace = v.GetStringValue()
+		case "call_id":
+			agenttap.SetField(&p.CallID, v.GetStringValue())
+		case "duration_ms":
+			p.Latency = agenttap.Millis(intValue(v))
+		case "success":
+			if v.GetStringValue() == "false" || isFalse(v) {
+				agenttap.SetField(&p.Error, agenttap.ToolFailed)
+			}
+		case "output_length":
+			p.Bytes = intValue(v)
+		case "mcp_tool":
+			mcp = mcp || v.GetBoolValue()
+		case "tool_origin":
+			mcp = mcp || v.GetStringValue() == "mcp"
+		}
+	}
+	server := agenttap.MCPServer(namespace)
+	switch {
+	case namespace == "functions" || namespace == "" || mcp && server == "":
+		agenttap.SetField(&p.Name, name)
+	case mcp: // bare (docs) or prefixed (mcp__docs, mcp__docs__): named as Claude names it
+		agenttap.SetMCPName(&p.Name, server, name)
+		agenttap.SetField(&p.Server, server)
+	case strings.HasSuffix(namespace, agenttap.MCPSep):
+		agenttap.SetField(&p.Name, namespace)
+		agenttap.AppendField(&p.Name, name)
+	default: // another namespace: kept apart from the tool by the same separator
+		agenttap.SetField(&p.Name, namespace)
+		agenttap.AppendField(&p.Name, agenttap.MCPSep)
+		agenttap.AppendField(&p.Name, name)
+	}
+	pushEvent(r, p)
+}
+
+// isFalse reports whether v is the boolean false.
+func isFalse(v *commonpb.AnyValue) bool {
+	b, ok := v.GetValue().(*commonpb.AnyValue_BoolValue)
+	return ok && !b.BoolValue
 }
 
 // intValue is v as a whole number, from an int, a double or decimal digits; 0 otherwise.

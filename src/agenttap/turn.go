@@ -1,6 +1,9 @@
 package agenttap
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 const (
 	// MaxEvent is the largest server-sent event the decoder reads; a larger one is counted
@@ -184,10 +187,33 @@ func (tc *ToolCall) set(id, name, server []byte) {
 	}
 }
 
-var (
-	mcpPrefix = []byte("mcp__")
-	mcpSep    = []byte("__")
+// An agent names an MCP tool MCPPrefix, the server, MCPSep, then the tool:
+// mcp__<server>__<tool>. SetMCPName writes that name and SplitMCPName reads it.
+const (
+	MCPPrefix = "mcp__"
+	MCPSep    = "__"
 )
+
+var (
+	mcpPrefix = []byte(MCPPrefix)
+	mcpSep    = []byte(MCPSep)
+)
+
+// SetMCPName sets f to the name agents give tool of MCP server server,
+// mcp__<server>__<tool>, keeping f within maxField. It does not allocate once f has room.
+func SetMCPName(f *[]byte, server, tool string) {
+	SetField(f, MCPPrefix)
+	AppendField(f, server)
+	AppendField(f, MCPSep)
+	AppendField(f, tool)
+}
+
+// MCPServer gives the MCP server a tool namespace names, bare (docs) or prefixed
+// (mcp__docs, mcp__docs__): the namespace without MCPPrefix and a trailing MCPSep.
+// It is empty for a namespace that is only the prefix. It does not allocate.
+func MCPServer(namespace string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(namespace, MCPPrefix), MCPSep)
+}
 
 // SplitMCPName splits a tool name an agent gives an MCP tool, mcp__<server>__<tool>, into
 // the server and the tool; ok is false for any other name.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -63,21 +64,20 @@ func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 }
 
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
-// session secret.
+// session secret. It is localSession's sign-in (ownerSignIn) over HTTP, and an error when
+// there is no key or identity is off, since its callers need a session.
 func ownerSession(ctx context.Context, base string) (string, error) {
-	code, err := mintCode(ctx, base)
-	if err != nil {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s, err := ownerSignIn(cfg, mcpURLHost(base), func(k crypto.Signer, self string) (string, error) {
+		return identity.SignInHTTP(ctx, base, k, "", self)
+	})
+	switch {
+	case errors.Is(err, errNoNodeKey):
 		return "", err
+	case s == "" && err == nil:
+		return "", fmt.Errorf("ui: the gateway at %s is not on this machine or has no sign-in", base)
 	}
-	in := &identityv1.VerifySignInRequest{Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: code.GetCode()}}
-	session, err := callProto(ctx, http.MethodPost, base+"/v1/identity/signin", "", in, &identityv1.VerifySignInResponse{})
-	if err != nil {
-		return "", err
-	}
-	if session == "" {
-		return "", fmt.Errorf("ui: the gateway signed nobody in")
-	}
-	return session, nil
+	return s, serveHint(err)
 }
 
 // loopbackURL is the gateway at addr as this machine reaches it: a wildcard or empty host
@@ -100,21 +100,12 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 	if err != nil {
 		return nil, err
 	}
-	var ch identityv1.CreateSignInChallengeResponse
-	if err := postProto(ctx, base+"/v1/identity/signin/challenge", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
-		return nil, err
-	}
-	// No Origin header goes out, so the challenge is bound to the empty origin; the key
-	// signs for this node's own gateway only.
-	if ch.GetAudience() != self {
-		return nil, identity.ErrOtherPeer
-	}
-	proof, err := identity.SignKeyChallenge(nk, ch.GetNetworkFingerprint(), ch.GetNonce(), "", self)
+	nonce, proof, err := identity.ChallengeProofHTTP(ctx, base, nk, "", self)
 	if err != nil {
-		return nil, err
+		return nil, serveHint(err)
 	}
 	var res identityv1.CreateOneTimeCodeResponse
-	req := &identityv1.CreateOneTimeCodeRequest{Nonce: ch.GetNonce(), Key: proof}
+	req := &identityv1.CreateOneTimeCodeRequest{Nonce: nonce, Key: proof}
 	if err := postProto(ctx, base+"/v1/identity/signin/code", req, &res); err != nil {
 		return nil, err
 	}
@@ -142,8 +133,16 @@ func postProto(ctx context.Context, url string, in, out proto.Message) error {
 // callProto is identity.CallJSON with the hint a refused connection needs.
 func callProto(ctx context.Context, method, target, session string, in, out proto.Message) (string, error) {
 	s, err := identity.CallJSON(ctx, method, target, session, in, out)
-	if ue := (*url.Error)(nil); errors.As(err, &ue) {
-		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
+	if err != nil {
+		return "", serveHint(err)
 	}
-	return s, err
+	return s, nil
+}
+
+// serveHint adds the hint a refused connection needs to err, and is err otherwise.
+func serveHint(err error) error {
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		return fmt.Errorf("ui: is `ahto serve` running? %w", err)
+	}
+	return err
 }

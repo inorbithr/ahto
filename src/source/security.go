@@ -160,7 +160,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 }
 
 func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchAdvisoriesRequest) (*securityv1.SearchAdvisoriesResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, offset, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 	for i := range page.Advisories {
 		out.Advisories = append(out.Advisories, advisoryMsg(&page.Advisories[i]))
 	}
-	out.NextPageToken = paging.Next(offset, len(page.Advisories), int(page.Total))
+	out.NextPageToken = paging.Next(req, offset, len(page.Advisories), int(page.Total))
 	return out, nil
 }
 
@@ -278,19 +278,20 @@ func microsOpt(us *int64) *timestamppb.Timestamp {
 	return micros(*us)
 }
 
-// severityEnum and severityName map the lake's severity names, query.Severities, to the
+// severityEnum and severityName map the lake's severity names, advisory.Severities, to the
 // enum, whose values run from unknown (1) up to critical (6).
 func severityEnum(s string) securityv1.Severity {
-	if i := slices.Index(query.Severities, s); i >= 0 {
-		return securityv1.Severity(len(query.Severities) - i)
+	if slices.Contains(advisory.Severities(), s) {
+		return securityv1.Severity(advisory.SeverityRank(s) + 1)
 	}
 	return securityv1.Severity_SEVERITY_UNKNOWN
 }
 
 func severityName(v securityv1.Severity) string {
-	i := len(query.Severities) - int(v)
-	if i < 0 || i >= len(query.Severities) {
+	sevs := advisory.Severities()
+	i := len(sevs) - int(v)
+	if i < 0 || i >= len(sevs) {
 		return "unknown"
 	}
-	return query.Severities[i]
+	return sevs[i]
 }

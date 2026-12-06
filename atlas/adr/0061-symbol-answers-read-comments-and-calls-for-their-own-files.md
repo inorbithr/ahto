@@ -171,3 +171,38 @@ It was a third cache beside `src/source/cache.go` and `Server.kept`, both over
   test package that builds many lakes of the same fixture saw `explain_symbol` lose its
   history, co-change and security rows this way. With the position, a write to the lake
   starts the probes again.
+
+## Amendment, 2026-12-06: callers and references at the head come from an in-memory index
+
+The caller and reference parts (`callSitesSQL`, `refSitesSQL`) scanned `calls` by callee
+and `symbol_refs` by name in full, since both tables are sorted by blob.
+
+- After the heads are indexed, `query.Engine.IndexHeadUses` keeps, per head tree, the
+  blobs that call each callee and that name each name. `query.Repo.HeadUses` answers only
+  for the commit whose tree it was built for.
+- At that commit the two parts add `blob_oid IN (...)` with those blobs as constants, or
+  `false` when there are none. The filter is a subset of the tree join the parts already
+  do, so the rows are the same. Over `query.HeadUsesCap` (2,048) blobs, at another commit,
+  or before the index is built, the parts scan as before.
+- `explain_symbol`, `impact`, `relevant_tests` and `explain_change` all get it, since they
+  build their callers and references through the same two functions.
+- Measured in Study 0042, "The head index of callers and references": the same rows in
+  12 calls on golang/go and tokio, `impact` up to 22% faster, a geometric mean of -10%.
+
+## Amendment, 2026-12-06: the name's symbols at the head come from the files that declare it
+
+`nsym`, the one read of `symbols` by name that the rule, the definitions and the versions
+share, still scanned the whole table, which is sorted by blob and not by name.
+
+- The head uses index also keeps, per head tree, the blobs that declare each name
+  (`query.UseSymbols`, next to `UseCalls` and `UseRefs`). `Repo.HeadUses` takes the use.
+- At the head, `addRule` adds `nsb`, the symbols of those blobs (`blob_oid IN (...)`, a few
+  row groups), and `nsym` filters it by the name. Elsewhere, over the cap or before the
+  index is built, `nsym` scans by name as before.
+- Every part that reads `nsym` joins the commit's own files, so it keeps the same rows.
+  The versions are the exception: they read older blobs. When `nsb` is present they read
+  `symbols` for the changed blobs of the history instead (`s.blob_oid IN (SELECT new_oid
+  FROM h)`), also a few row groups.
+- `explain_symbol`, `impact`, `explain_change`, `relevant_tests`, `symbol_history` and
+  `similar_code` all build their rule through `addRule`, so all of them get it.
+- Measured in Study 0042, "The head symbols of a name".

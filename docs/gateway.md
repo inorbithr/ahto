@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eight backends, all inside the process, and 87 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 120 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a ninth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -91,6 +91,11 @@ curl 127.0.0.1:8080/openapi.json
 ```
 
 Fields of nested messages are query parameters with dots: `?filter.page.size=5`.
+
+A list that pages takes `page_size` and `page_token` and answers `next_page_token`, empty on the
+last page. Pass the token back as you got it, with the same repository, filters and sort: a token is
+tied to the request that made it, and one sent with another request is refused as `invalid_argument`
+"page_token is not one this server gave". Only `page_size` may change between pages.
 
 When two routes match one path, the one with more literal segments is served:
 `GET /v1/tasks/tree` is `GetTree`, not `GetTask` with the id `tree`. A tie goes to the rpc
@@ -372,11 +377,13 @@ ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
 ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
+ahto setup --identity on --helper-prefix "docker exec ahto"   # identity on, gateway in a container
 ```
 
 Each server gets the `Ahto-Write` header with the write token; the token is never printed,
 and the files that hold it are written 0600. An agent that already has a server named `ahto`
-keeps it as it is; remove it there and run `ahto setup` again to replace it. A skill folder
+keeps it as it is, except Claude Code's: that one is replaced, in its own scope, when it points
+at `--mcp-url` and lacks working auth (see below). A skill folder
 that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` runs
 `ahto setup` after the install, and `--claude` runs it for Claude Code only. Run `ahto setup`
 again after an upgrade to bring the skill up to date. Without `--mcp-url` the address is
@@ -385,6 +392,40 @@ again after an upgrade to bring the skill up to date. Without `--mcp-url` the ad
 `--tap` also points Claude Code and Codex at the [agent tap](debugger.md#agent-traffic) in their
 user config, so every run of them shows in it while `ahto serve` runs; `--tap=false` takes
 that out again. See the agent tap for what it writes and what it leaves alone.
+
+#### When the gateway has identity on
+
+With identity on (`authority.member: true`, see [identity](identity.md)) every call needs a
+session, and the write token is ignored, so a fixed header is not enough. `ahto setup`
+asks the gateway at `--mcp-url` whether it wants a sign-in (`--identity auto`, or say `on` or
+`off`). With identity on, Claude Code gets a `headersHelper`: the command
+`ahto mcp-headers`, which Claude Code runs on each connection. It signs in with this node's
+key and prints `{"ahto-session": "..."}`; it keeps the session in `mcp-session` beside the
+write token (0600) and reuses it while the gateway still holds it. Claude Code runs a
+`headersHelper` only in a workspace where you accepted the trust dialog once. Codex, Cursor,
+VS Code, Gemini CLI and Grok Build cannot run a command for their headers, so they get
+`ahto mcp-proxy` instead: an MCP server on stdio that forwards every message to the gateway's
+`/mcp` with the same headers (Codex and Grok in `config.toml`, Cursor and Gemini in their JSON,
+VS Code through `code --add-mcp`). An old plain HTTP entry at the gateway is replaced by it;
+one that points elsewhere is left alone.
+
+`--agent-role member` (the default) gives the agents a credential of their own: a device key
+in `agent-key` (0600, in the data folder), admitted as a member the first time the helper or
+proxy runs (the node key signs in, invites a member, and the new key joins). Its session is
+kept in `mcp-session-member`. A member reads and cannot write or invite, so a coding agent
+cannot change the network. If an owner removes the credential, it is not admitted again; delete
+`agent-key` to make a new one. `--agent-role owner` signs in with the node key as before, with
+the owner's rights, which whoever can run the helper then has too.
+
+For a gateway in a container, the key and config are inside it, so the helper must run there:
+
+```sh
+cd <the project>                  # a local-scope entry belongs to the folder you ran it in
+ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto"
+```
+
+writes `docker exec ahto ahto mcp-headers` as the helper. Without `--helper-prefix` the helper
+is this binary with `--listen` set to the host and port of `--mcp-url`.
 
 #### Register by hand
 
@@ -449,7 +490,7 @@ until one appears.
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
-| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
+| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`hour`, `day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
 | `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
 | `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |
@@ -467,6 +508,36 @@ headers.
 curl '127.0.0.1:8080/v1/source/resolve?repo=github.com/golang/example&rev=master&path=hello'
 curl '127.0.0.1:8080/v1/source/tree?repo=github.com/golang/example&commit=<id>&path=hello'
 ```
+
+#### A repository or a path that is not there
+
+Both answer `404` `not_found`, and the error body says which one failed in `details[0]`, an
+`ErrorInfo` whose `reason` is a value a program can test:
+
+```json
+{"code":"not_found","message":"path \"nope/x\" is not in the tree of <commit>",
+ "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"path_not_found",
+             "domain":"ahto","metadata":{"path":"nope/x","commit":"<commit>"}}]}
+```
+
+- `repository_not_found`: no repository, or none with a snapshot, has the `repo` asked for
+  (`metadata.repo`). The message starts with `repository` or says `no repository`.
+- `path_not_found`: the repository is there, the path is not. The message names the whole
+  path asked for, not its first missing segment.
+
+A call over one snapshot refuses a path that is not in that snapshot, the same way on every
+route: `GetTree`, `GetFile`, `ListFileStats` (and its stream and Arrow `stats`), and the MCP
+tools that read file stats (`hot_files`, `stale_files`, `largest_files` and the others over
+the same query). A call over history keeps answering for a path that was deleted, because it has history:
+`ListHistory`, `GetActivity` (and the Arrow `activity` route and MCP `activity` tool) and the
+history stream answer `path_not_found` only when no commit of the repository ever changed the
+path, a typo. A path that exists but has no rows in the window (a `since` that matches
+nothing) answers `200` with empty rows. `ListAuthors` and `GetUpkeep` answer `path_not_found`
+when the path is not in the snapshot and no commit of the repository ever changed it.
+
+A name that matches more than one repository, or a short commit id that matches more than one
+commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
+`not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.

@@ -95,6 +95,7 @@ func sample(p *Packet, i int) {
 	SetField(&p.Provider, "claude")
 	SetField(&p.Session, "session-1")
 	SetField(&p.Model, "model-x")
+	SetField(&p.CallID, "toolu_1")
 	p.Turn, p.Status, p.InputTokens, p.OutputTokens = uint64(i), 200, 1200, 340
 	p.Latency, p.TTFT, p.Bytes = time.Duration(i)*time.Millisecond, time.Millisecond, 4096
 	p.AddHeader("Content-Type", "text/event-stream")
@@ -131,5 +132,18 @@ func BenchmarkAddHeader(b *testing.B) {
 		p.AddHeader("Authorization", "Bearer sk-live-abc")
 		p.AddHeader("X-Api-Key", "sk-ant-x")
 		p.AddHeader("User-Agent", "claude-cli/2.0 (external, cli)")
+	}
+}
+
+// TestMillis: a count of milliseconds is held to 0 up to the longest duration.
+func TestMillis(t *testing.T) {
+	most := time.Duration(1<<63 - 1).Truncate(time.Millisecond)
+	for _, c := range []struct {
+		ms   int64
+		want time.Duration
+	}{{0, 0}, {40, 40 * time.Millisecond}, {-1, 0}, {-1 << 63, 0}, {1 << 62, most}, {1<<63 - 1, most}} {
+		if got := Millis(c.ms); got != c.want {
+			t.Errorf("Millis(%d) = %v, want %v", c.ms, got, c.want)
+		}
 	}
 }

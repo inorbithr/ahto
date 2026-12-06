@@ -238,7 +238,7 @@ RPC is missing from it.
 |---|---|---|
 | `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
 | `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
-| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. |
+| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. A tool result with no turn number (pushed over OTLP, as Codex's tool events are, or a hook result posted before its session had a turn) joins the turn whose reply asked for its call, when its session is the turn's or none. The span carries `gen_ai.provider.name` for the built-in routes and `gen_ai.usage.cache_write.input_tokens` when non-zero. |
 | `GetAgentEfficiency` | `GET /v1/debug/agent/efficiency` | The efficiency table over the packets the ring holds, for an agent and a session. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
@@ -502,6 +502,142 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestIntValue`, `TestClaudeEventsDivert` (loopback, remote, another service, tap off),
   `TestListAgentTrafficOTLP`, `TestClaudeOTel`. `BenchmarkPushClaude` (an event to a packet in
   the ring) is 78 ns on one core, 0 allocations. Next: Claude HTTP hooks via `ahto setup --tap`.
+- 2026-12-06: chunk 3e: Claude Code HTTP hooks as tool results. Found (code.claude.com/docs/en/hooks,
+  read 2026-12-06): an `http` hook posts the event's JSON to a URL; a 2xx with an empty body is
+  success and anything else a non-blocking error, so the tap's answer never changes what the
+  agent does. `PostToolUse` carries the session, the tool, its input and response, the tool use
+  id, `duration_ms` and, for an MCP tool, `mcp_server` (name and source, plugin servers
+  included); `PostToolUseFailure` carries an error text instead of the response. Decided: the
+  tap serves `/tap/hooks/claude` (no provider route may take the name `hooks`) and turns these
+  two events into a `tool_result` with provider `hooks`: tool, MCP server (from the hook, else
+  from the `mcp__server__tool` name), latency, the response's size and a failure flag. The
+  input, the response and the error text are never kept, the same rule as wire results. The
+  result joins the session's last turn, the one whose reply asked for the tool. Other events
+  get a 204 and no packet. A post with an `Origin` header is refused (Claude never sends one,
+  a browser page does), bodies over 1 MiB are refused, and the body is read into a pooled
+  buffer with the same scanner as the wire, so the path allocates nothing. `ahto setup --tap`
+  adds one hook per event (matcher `*`, timeout 2 s) beside the person's own, and touches only
+  hooks whose URL is the tap's hooks route; a new tap address replaces it; `--tap=false`
+  removes only those and the groups and events they alone filled; a hooks shape Claude would
+  not read is refused before the base URL or anything else is written. The hooks do not need
+  the base URL on the tap: they record tool runs when model traffic goes through a gateway of
+  the person's own. Proof: `TestHook` (a run, a failure, the MCP server from the hook and from
+  the name, a skill, a negative duration, another event, no event; a content marker in the
+  input, response and error reaches no packet), `TestHookRefused` (path, method, Origin, size
+  with and without a length, not an object, cut short, a route named `hooks`), `TestHookTurn`,
+  `TestHookZeroAlloc`, `TestSetupTapClaudeHooks` (on, again, a new address, off restores the
+  person's settings, off again), `TestSetupTapClaudeHooksRepaired` (twice over, under another
+  event, beside the person's hook on and off), `TestSetupTapRefusesHooksItCannotRead`.
+  `BenchmarkHook` (a 2 KiB MCP tool response to a packet in the ring) is 422 to 429 ns on one
+  core, about 5.4 GB/s, 0 B and 0 allocations.
+- 2026-12-06: chunk 3f: the tool call id. Found: with hooks on, one tool run gives two
+  `tool_result` packets, the hook's and the wire's, told apart only by provider, and nothing
+  tied a result to its call. Every provider already names each call: Anthropic's `tool_use.id`
+  and `tool_result.tool_use_id`, OpenAI's `call_id` (Responses) and `tool_calls[].id` with
+  `tool_call_id` (Chat Completions), and the hook's `tool_use_id`, the same id Claude sent the
+  model. Decided: one field, `Packet.CallID`, on tool calls, MCP calls, skill loads and tool
+  results from both sources; `AgentPacket.call_id` (27) on the API, and the
+  `gen_ai.tool.call.id` attribute (OpenTelemetry GenAI semantic conventions) on the tool's span
+  event in a turn's trace. A client joins a call, its wire result and its hook result by it.
+  The id is copied into the packet's own buffer (cut at 1 KiB, as every field), and the debug
+  service interns it like the other strings, so the hot paths stay at 0 allocations. Proof:
+  `TestTapStreams` (the id on Anthropic, Responses and Chat Completions calls, MCP included),
+  `TestRequestRead` (result ids), `TestTapOfferedTools` (the last result's id), `TestHook` (the
+  id from the hook, and none when the hook has none), `TestGetAgentTurn` (the attribute set,
+  and absent for a call with no id), `TestListAgentTrafficToolSetsAndFields`. `BenchmarkHook`
+  is 452 ns on one core, 0 allocations; `BenchmarkReadRequest` 0 allocations.
+- 2026-12-06: chunk 3g: Codex tool results from its own trace export. Found (Codex source,
+  checked 2026-12-06): Codex exports OpenTelemetry traces when `otel.trace_exporter` is set,
+  with service name `codex_cli_rs`, and records each tool run as a `codex.tool_result` event
+  carrying `conversation.id`, `model`, `tool_name`, `tool_namespace`, `call_id`,
+  `duration_ms`, `success`, `output_length`, `tool_origin` and `mcp_tool`, beside the tool's
+  `arguments` and `output` and the signed-in identity. Decided: `ahto agent tap -- codex` adds
+  one `-c otel.trace_exporter` override pointing at the OTLP receiver's `/v1/traces`, unless
+  the person passed their own `otel` override or their config.toml already sets a trace
+  exporter (or cannot be read); no content option is set. On the loopback receiver, with the tap
+  on, each `codex.tool_result` event of a `codex` service becomes a `tool_result` packet
+  (provider `otlp`, agent `codex`): the tool's name (an MCP tool as `mcp__<server>__<tool>`), its
+  MCP server, `call_id`, latency, output size and failure. Only these fields are read;
+  `arguments`, `output`, `error.message` and every identity attribute are never read, and the
+  event leaves the span so the trace store does not keep it either. Remote intake and other
+  services are unchanged. Proof: `TestCodexToolResult`, `TestPushCodex` (7 cases: builtin,
+  function namespace, MCP namespace, MCP origin, failure as string and as bool, negative
+  duration; markers in content and identity reach no field), `TestCodexEventsDivert`
+  (loopback, remote, another service, tap off), `TestPushCodexZeroAlloc`, `TestCodexOTel`
+  (the override, and each case that leaves the args alone). `BenchmarkPushCodex` is about
+  105 ns on one core, 0 allocations; the profile is flat. Not yet proven: a live Codex run, and
+  how long Codex's batch span export holds a result before it arrives. Follow-up: a person who
+  points Codex's log exporter at the receiver sends records that may carry content into the
+  local log store.
+- 2026-12-06: chunk 3h: Codex's log export held to the trace rule. Found (Codex source,
+  checked 2026-12-06): with `otel.exporter` set, Codex sends the same `codex.tool_result` event
+  as a log record, with the tool's `arguments` and `output` on it, so a log export pointed at
+  the receiver put that content in the local log store. Decided: on the loopback receiver with
+  the tap on, a `codex` service's log record named `codex.tool_result` (by its event name or
+  `event.name`) goes through the same matcher and mapper as the span event, becomes the same
+  packet (timed by the record's time, else when it was observed) and is not stored. Codex's
+  other log records are stored as before, as its other span events are. ahto still sets no
+  log exporter and no content option. Proof: `TestCodexToolResult` (log record cases),
+  `TestCodexLogsDivert` (loopback gives one packet with no content or identity and keeps only
+  the other record; remote intake, another service and the tap off keep both and give no
+  packet). The mapper is shared, so `BenchmarkPushCodex` and `TestPushCodexZeroAlloc` cover
+  both paths.
+- 2026-12-06: chunk 3i: one name for a Codex MCP tool. Found (review of chunk 3h): an MCP
+  tool whose namespace came bare (`docs`, marked MCP by `tool_origin`) was named `docssearch`,
+  the namespace and tool run together, so the name matched neither Claude's form nor the docs.
+  Decided: an MCP tool is always `mcp__<server>__<tool>`, the namespace bare or prefixed; a
+  tool in another namespace is `<namespace>__<tool>`; `functions` and no namespace leave the
+  tool's own name. Proof: `TestPushCodex` (bare and prefixed MCP namespace, another
+  namespace), `TestPushCodexZeroAlloc`; `BenchmarkPushCodex` about 95 ns on one core, 0
+  allocations.
+- 2026-12-06: chunk 3j: one writer for the MCP name. Found (follow-up of chunk 3i): the
+  `mcp__<server>__<tool>` form was spelled in `pushCodex` by hand, apart from `SplitMCPName`,
+  which reads it, and the server was then split back out of the name just written. Decided:
+  `agenttap` owns the form (`MCPPrefix`, `MCPSep`, and `SetMCPName`, the writer beside
+  `SplitMCPName`); `pushCodex` takes the server from the namespace once and writes the name
+  with `SetMCPName`. A namespace that is only the prefix (`mcp__`) names no server and leaves
+  the tool's own name; a server whose name holds `__` keeps it whole in the server field.
+  Proof: `TestPushCodex` (a server named `mcp`, the prefix alone, a server with `__` in it,
+  no tool name, another namespace ending in `__`), `TestSetMCPName` (round trip with
+  `SplitMCPName`, the 1 KiB cut, 0 allocations), `TestPushCodexZeroAlloc`;
+  `BenchmarkPushCodex` 85 to 90 ns on one core, 0 allocations.
+- 2026-12-06: chunk 3k: the server from a namespace has one reader. Found (review of chunk
+  3j): `pushCodex` trimmed the prefix and the trailing separator from the namespace by hand,
+  and `TestSetMCPName` held no case for an empty server or a server with `__` in its name.
+  Decided: `agenttap.MCPServer(namespace)` gives the server beside `SetMCPName` and
+  `SplitMCPName`, and `pushCodex` calls it. The test now states the limit of the name form:
+  `SetMCPName` writes an empty server or `a__b` as given, `SplitMCPName` refuses the first
+  and cuts the second at its first `__`, so the packet's server field is the one to trust.
+  Proof: `TestMCPServer` (bare, prefixed, trailing separator, `__` inside, prefix alone,
+  empty; 0 allocations), `TestSetMCPName` (the two new cases), `TestPushCodex` unchanged and
+  green, race tests green; `BenchmarkPushCodex` 82.6 to 83.2 ns on one core, 0 allocations.
+- 2026-12-06: chunk 3l: an MCP-flagged tool in `functions` or in no namespace names no
+  server. Found (review of chunk 3k): before chunk 3j, such a tool got the namespace as its
+  server (`functions`), because the server fell back to the trimmed namespace whenever the
+  name did not split; since 3j it gets none. Decided: keep none, since `functions` is Codex's
+  own namespace, not an MCP server, and an empty namespace names nothing; pin it with a test
+  and say it in `docs/debugger.md`. Proof: `TestPushCodex` rows for both cases.
+- 2026-12-06: chunk 3m (issue 1034): three gaps in `GetAgentTurn`. Found: the span had no
+  `gen_ai.provider.name` (Required in the GenAI client inference span, checked 2026-12-06),
+  no `gen_ai.usage.cache_write.input_tokens` (Recommended) though the packet has the count,
+  and tool results pushed over OTLP never joined a turn, because they carry no turn number.
+  Decided: the route names the provider (`anthropic`; `openai` and `codex` give `openai`;
+  `xai` gives `x_ai`; a model on this machine has no well-known value and names none). A
+  pushed result joins the turn when its `call_id` is one of the calls the turn's reply asked
+  for. The lookup runs only when the scan met a pushed result with an id, reads forward from
+  the reply, since a result follows its call within the exporter's batch delay, and stops
+  once each call has its result. A first version read back from the newest pushed result and
+  cost 186 us a turn in the benchmark; reading forward costs 131 to 141 us. The match takes
+  any tool result with no turn number whose session is the turn's or none, so a `call_id`
+  reused by another conversation stays out; that covers Codex's OTLP results and a Claude
+  Code hook result posted before its session had a turn. Claude Code's own
+  `claude_code.tool_result` OTLP event also carries `tool_use_id`, which is not decoded yet,
+  and is the next step. Proof: `TestGetAgentTurn` (the pushed result in seq
+  order with its span event, a result for another call left out, the two new attributes, and
+  neither on a turn without a route or cache write), `TestProviderName`,
+  `TestGetAgentTurnAllocs` (34 blocks a wire turn, 50 with two pushed results), race tests
+  green; `BenchmarkGetAgentTurn` 120.7 to 123.4 us on one core (main 119.6 to 124.4),
+  `BenchmarkGetAgentTurnPushed` 131 to 141 us.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

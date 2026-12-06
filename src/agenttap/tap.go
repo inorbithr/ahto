@@ -58,6 +58,7 @@ type Tap struct {
 	routes map[string]*egress.Passthrough
 	bodies bool
 	pool   sync.Pool // *exchange
+	hooks  sync.Pool // *hook
 
 	sets *toolSets
 
@@ -80,12 +81,13 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 	t := &Tap{ring: ring, routes: make(map[string]*egress.Passthrough, len(routes)), bodies: o.Bodies, sets: newToolSets(), turns: map[string]*uint64{},
 		jobs: make(chan *exchange, readQueue), quit: make(chan struct{}), gone: make(chan struct{})}
 	t.pool.New = func() any { return &exchange{done: make(chan struct{}, 1)} }
+	t.hooks.New = func() any { return new(hook) }
 	go t.reader(ctx)
 	for _, r := range routes {
-		if r.Name == "" || r.Name == Local || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
+		if r.Name == "" || r.Name == Local || r.Name == HooksRoute || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
 			t.routes[r.Name] != nil {
 			t.Close()
-			return nil, fmt.Errorf("agenttap: route name %q is empty, repeated or not one path segment", r.Name)
+			return nil, fmt.Errorf("agenttap: route name %q is empty, repeated, reserved or not one path segment", r.Name)
 		}
 		p, err := egress.NewPassthrough(ctx, r.Upstream, o.Transport)
 		if err != nil {
@@ -179,10 +181,14 @@ func (t *Tap) Ring() *Ring { return t.ring }
 func (t *Tap) Routes() []string { return slices.Sorted(maps.Keys(t.routes)) }
 
 // ServeHTTP forwards /tap/<route>/<path> to the route's upstream and records the
-// exchange. Any other path is 404.
+// exchange, and records the hooks posted to /tap/hooks/claude. Any other path is 404.
 func (t *Tap) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rest, ok := strings.CutPrefix(req.URL.Path, "/tap/")
 	name := rest[:routeLen(rest)]
+	if ok && name == HooksRoute {
+		t.serveHook(w, req, rest[len(name):])
+		return
+	}
 	p := t.routes[name]
 	if !ok || p == nil {
 		http.NotFound(w, req)
@@ -434,14 +440,15 @@ func (t *Tap) response(x *exchange) {
 		SetField(&p.Model, model)
 		SetField(&p.Name, name)
 		SetField(&p.Server, tc.Server)
+		SetField(&p.CallID, tc.ID)
 		p.Bytes = tc.ArgBytes
 		t.ring.Push(p)
 	}
 }
 
-// toolFailed is the error of a tool result the agent marked failed; what the tool
+// ToolFailed is the error of a tool result the agent marked failed; what the tool
 // returned is never kept.
-const toolFailed = "the tool failed"
+const ToolFailed = "the tool failed"
 
 // results records a packet per tool result the request sent back. They answer the
 // model's last calls, so each result is recorded once though every request repeats the
@@ -454,9 +461,10 @@ func (t *Tap) results(x *exchange) {
 		SetField(&p.Model, x.model)
 		SetField(&p.Name, r.Name)
 		SetField(&p.Server, r.Server)
+		SetField(&p.CallID, r.ID)
 		p.Bytes = int64(r.Bytes)
 		if r.Error {
-			SetField(&p.Error, toolFailed)
+			SetField(&p.Error, ToolFailed)
 		}
 		t.ring.Push(p)
 	}
@@ -512,6 +520,16 @@ func (t *Tap) nextTurn(session []byte) uint64 {
 	*n = 1
 	t.turns[string(session)] = n
 	return 1
+}
+
+// lastTurn is the session's last turn number, 0 before its first exchange.
+func (t *Tap) lastTurn(session []byte) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n := t.turns[string(session)]; n != nil {
+		return *n
+	}
+	return 0
 }
 
 // routeLen is the length of the route name that starts path (after "/tap/"): its first

@@ -139,8 +139,8 @@ func TestAgentTrafficOffAndGated(t *testing.T) {
 	}
 
 	s, _ := newTapServer(t, 8)
-	if _, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{PageSize: -1}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("negative page: %v, want InvalidArgument", err)
+	if _, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{PageSize: -1}); status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "page_size -1 is not 0 or more" {
+		t.Errorf("negative page: %v, want the shared InvalidArgument", err)
 	}
 	bad := &debugv1.AgentTrafficFilter{Kinds: []string{"nope"}}
 	if _, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{Filter: bad}); status.Code(err) != codes.InvalidArgument {
@@ -166,6 +166,20 @@ func TestAgentTrafficOffAndGated(t *testing.T) {
 	}
 	if resp, err := s.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); err != nil || resp.GetAddr() != addr {
 		t.Errorf("after Listen: addr %q, %v; want %q", resp.GetAddr(), err, addr)
+	}
+}
+
+// A list asking for no size gets trafficPage, one asking for too much gets trafficMaxPage.
+func TestListAgentTrafficPageSize(t *testing.T) {
+	s, ring := newTapServer(t, trafficMaxPage+10)
+	pushN(ring, trafficMaxPage+10)
+	for _, tc := range []struct {
+		size int32
+		want int
+	}{{0, trafficPage}, {3, 3}, {trafficMaxPage + 5, trafficMaxPage}, {1 << 30, trafficMaxPage}} {
+		if got := len(list(t, s, &debugv1.ListAgentTrafficRequest{PageSize: tc.size}).GetPackets()); got != tc.want {
+			t.Errorf("page_size %d: %d packets, want %d", tc.size, got, tc.want)
+		}
 	}
 }
 
@@ -238,6 +252,7 @@ func TestListAgentTrafficToolSetsAndFields(t *testing.T) {
 		p.Dir = agenttap.DirOut
 		agenttap.SetField(&p.Model, "m-1")
 		agenttap.SetField(&p.Session, "s-1")
+		agenttap.SetField(&p.CallID, "toolu_1")
 		p.Turn, p.Status, p.Latency, p.TTFT = 3, 200, 1500*time.Microsecond, 250*time.Microsecond
 		p.AddHeader("Authorization", "Bearer sk-secret-value")
 		p.AddHeader("Content-Type", "application/json")
@@ -263,7 +278,7 @@ func TestListAgentTrafficToolSetsAndFields(t *testing.T) {
 	}
 
 	p := resp.GetPackets()[0]
-	if p.GetKind() != "model_response" || p.GetDir() != "out" || p.GetAgent() != "claude" || p.GetModel() != "m-1" || p.GetSession() != "s-1" ||
+	if p.GetKind() != "model_response" || p.GetDir() != "out" || p.GetAgent() != "claude" || p.GetModel() != "m-1" || p.GetSession() != "s-1" || p.GetCallId() != "toolu_1" ||
 		p.GetTurn() != 3 || p.GetStatus() != 200 || p.GetLatencyUs() != 1500 || p.GetTtftUs() != 250 || !p.GetTime().AsTime().Equal(time.Unix(7, 5000)) {
 		t.Errorf("packet fields = %v", p)
 	}

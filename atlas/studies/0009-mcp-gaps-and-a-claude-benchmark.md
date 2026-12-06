@@ -2319,3 +2319,8 @@ Not done:
 - `nsym` runs twice, once in `defsOf` and once in the answer.
 - About 650 ms is still the floor for a name with many definitions and versions; the next
   step is the lake's sort order on `name` and `callee`.
+  Update, 2026-12-06: instead of a new sort order, the callers and references at the head
+  now come from an in-memory index (ADR 0061, amendment of the same date). `impact` gained
+  up to 22%; `explain_symbol` on ServeMux.Handle did not move, since no single section
+  dominates it any more (Study 0042, "The head index of callers and references", has the
+  per-section times).

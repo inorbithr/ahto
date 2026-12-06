@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/codes"
@@ -264,6 +265,7 @@ func tapRun(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient
 	cfg, _ := config.FromContext[Settings](ctx)
 	args, env := tapCommand(out.GetAddr(), cmd.Args().Slice(), cfg.Agents.Codex.Auth)
 	env = append(env, claudeOTel(out.GetOtlpAddress(), args, os.Getenv)...)
+	args = codexOTel(out.GetOtlpAddress(), args, codexConfig)
 	p := newTapPrinter(cmd.ErrWriter, cmd.ErrWriter, cmd.String("output"))
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -313,6 +315,11 @@ func tapURL(addr, name, codexAuth string) string {
 		return base + "codex/codex"
 	}
 	return ""
+}
+
+// tapHookURL is where Claude Code posts its tool hooks to the tap at addr.
+func tapHookURL(addr string) string {
+	return "http://" + addr + "/tap/" + agenttap.HooksRoute + "/claude"
 }
 
 // isTapURL says whether a base URL is one the tap gives (tapURL) at a loopback address:
@@ -368,6 +375,55 @@ func claudeOTel(otlp string, args []string, getenv func(string) string) []string
 		env = append(env, "OTEL_METRICS_EXPORTER=none")
 	}
 	return env
+}
+
+// codexOTel is args with the Codex it starts sending its own trace export to the loopback
+// receiver at otlp, which makes its codex.tool_result events tap packets (openai/codex,
+// docs/config.md "otel", checked 2026-12-06). It is args unchanged for another command,
+// with the receiver off, or when the person set an otel key on the command line or a
+// trace exporter in Codex's config, which config reads. It sets none of Codex's content
+// opt-ins (log_user_prompt and the like) and no log exporter.
+func codexOTel(otlp string, args []string, config func() []byte) []string {
+	if otlp == "" || filepath.Base(args[0]) != "codex" {
+		return args
+	}
+	for i, a := range args[1:] {
+		for _, f := range []string{"-c", "--config"} {
+			v, ok := strings.CutPrefix(a, f+"=")
+			if !ok && a == f && i+2 < len(args) {
+				v, ok = args[i+2], true
+			}
+			if ok && strings.HasPrefix(strings.TrimSpace(v), "otel") {
+				return args
+			}
+		}
+	}
+	var c struct {
+		OTel map[string]any `toml:"otel"`
+	}
+	if b := config(); b != nil && (toml.Unmarshal(b, &c) != nil || c.OTel["trace_exporter"] != nil) {
+		return args // a trace exporter of their own, or a config ahto cannot read: leave it
+	}
+	ex := "otel.trace_exporter={otlp-http={endpoint=" + agent.TOMLString("http://"+otlp+"/v1/traces") + `,protocol="binary"}}`
+	return append([]string{args[0], "-c", ex}, args[1:]...)
+}
+
+// codexConfig is Codex's config.toml, in CODEX_HOME or ~/.codex, or nil when there is
+// none to read.
+func codexConfig() []byte {
+	dir := os.Getenv("CODEX_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		dir = filepath.Join(home, ".codex")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.toml")) //nolint:gosec // the person's own agent config
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // tapListenFlag is the tap's address: where ahto serve runs it, and where ahto setup

@@ -72,7 +72,7 @@ func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit 
 			row = r.Row
 		}
 		if row.RemovedRun != nil {
-			return "", "", status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+			return "", "", removedStatus(row, name)
 		}
 		if commit == "" {
 			return row.RepoID, "", nil

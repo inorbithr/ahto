@@ -1,0 +1,157 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// The proxy sends each line to the gateway with the headers, answers in JSON or event
+// stream alike, says nothing to a notification, keeps the gateway's session id, asks for fresh
+// headers once after a refusal, and answers a request it cannot deliver with a JSON-RPC error.
+func TestMCPProxyForwards(t *testing.T) {
+	var sessions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Ahto-Session") != "good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		sessions = append(sessions, r.Header.Get("Mcp-Session-Id"))
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.Contains(string(b), "notifications/"):
+			w.WriteHeader(http.StatusAccepted)
+		case strings.Contains(string(b), `"initialize"`):
+			w.Header().Set("Mcp-Session-Id", "S1")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{\"jsonrpc\":\"2.0\",\"id\":1,\n \"result\":{}}"))
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n"))
+		}
+	}))
+	defer srv.Close()
+	var calls atomic.Int32
+	p, err := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) {
+		if calls.Add(1) == 1 {
+			return map[string]string{"Ahto-Session": "stale"}, nil
+		}
+		return map[string]string{"Ahto-Session": "good"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"jsonrpc":"2.0","id":1,"result":{}}` + "\n" + `{"jsonrpc":"2.0","id":2,"result":{"ok":true}}` + "\n"
+	if out.String() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if calls.Load() != 2 || strings.Join(sessions, ",") != ",S1,S1" {
+		t.Errorf("header makes %d, session ids %v", calls.Load(), sessions)
+	}
+
+	// A gateway that is gone: a request gets an error reply, a notification none.
+	srv.Close()
+	out.Reset()
+	dead, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	if err := dead.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), `"error"`); n != 2 || !strings.Contains(out.String(), `"id":1`) {
+		t.Errorf("error replies:\n%s", out.String())
+	}
+	if _, err := newMCPProxy("ftp://x", nil); err == nil {
+		t.Error("a bad --url was accepted")
+	}
+}
+
+// A line that is not JSON, or is too long, is answered with an error whose id is null, and
+// the lines after it are still read.
+func TestMCPProxyBadLines(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":9,"result":{}}`)
+	}))
+	defer srv.Close()
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	old := maxProxyLine
+	maxProxyLine = 64
+	defer func() { maxProxyLine = old }()
+	in := "not json\n" + `{"jsonrpc":"2.0","id":1,"method":"` + strings.Repeat("x", 5000) + `"}` + "\n" +
+		`{"jsonrpc":"2.0","id":9,"method":"ping"}` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"id":null`) || !strings.Contains(lines[0], "-32700") ||
+		!strings.Contains(lines[1], `"id":null`) || !strings.Contains(lines[1], "-32600") || !strings.Contains(lines[2], `"result"`) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	if calls.Load() != 1 {
+		t.Errorf("the gateway got %d calls, want 1", calls.Load())
+	}
+}
+
+// A line that is valid JSON but not an object is answered with -32600 and id null by the
+// proxy itself, never sent to the gateway, and the lines after it are still read.
+// A JSON-RPC batch, a non-empty array of objects, goes to the gateway as it did before.
+func TestMCPProxyForwardsBatch(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		_, _ = io.WriteString(w, `[{"jsonrpc":"2.0","id":5,"result":{}}]`)
+	}))
+	defer srv.Close()
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	in := `[{"jsonrpc":"2.0","id":5,"method":"tools/list"}]` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"tools/list"`) || strings.Contains(out.String(), "-32600") {
+		t.Errorf("gateway got %q, answer %s", got, out.String())
+	}
+}
+
+func TestMCPProxyNonObjectLines(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":9,"result":{}}`)
+	}))
+	defer srv.Close()
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	in := "5\n[]\n\"x\"\nnull\ntrue\n[1,2]\n[{\"id\":1},3]\n" + `{"jsonrpc":"2.0","id":9,"method":"ping"}` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 8 {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	for _, l := range lines[:7] {
+		if !strings.Contains(l, `"id":null`) || !strings.Contains(l, "-32600") {
+			t.Errorf("answer %s", l)
+		}
+	}
+	if !strings.Contains(lines[7], `"result"`) || calls.Load() != 1 {
+		t.Errorf("last %s, gateway calls %d", lines[7], calls.Load())
+	}
+}

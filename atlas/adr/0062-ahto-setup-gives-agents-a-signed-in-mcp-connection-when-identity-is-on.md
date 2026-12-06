@@ -1,0 +1,228 @@
+---
+kind: adr
+number: 62
+title: ahto setup gives agents a signed-in MCP connection when identity is on
+status: accepted
+date: 2026-12-06
+public: false
+summary: "With identity on, every MCP call without a live session answers 'sign in first', and ahto setup only ever gave agents the Ahto-Write token, which an identity-on gateway ignores. ahto mcp-headers now signs in with the node's key (the existing sign-in, kept in one session file and reused) and prints the headers as JSON; ahto setup writes it as Claude Code's headersHelper, replaces an ahto entry that points at the gateway and lacks working auth, and says plainly that the other agents are not covered yet. The agent gets the network owner's rights."
+---
+
+## Context
+
+Asked on 2026-12-06: make `ahto setup` give coding agents an MCP connection that works when
+the gateway has identity on, as a pull request, with tests, docs and this record.
+
+Found on 2026-12-06, in the code:
+
+- A gateway whose config has `p2p.networks[].authority.member: true` turns identity on.
+  `Service.Authorize` (`src/identity/authorize.go`) then refuses every call without a live
+  session, `errNoSession` "sign in first" (`src/identity/sessions.go`), MCP `tools/call`
+  from loopback included. The write token (ADR 0027) is ignored with identity on.
+- A session reaches the gateway as the `ahto-session` header or `ahto_session` cookie
+  (`src/protocol/principal.go`).
+- `ahto setup` (`cli/setup.go`) added an MCP server `ahto` with only `Ahto-Write`, and left
+  a server already named `ahto` as it was, so every agent it set up, or had set up, got
+  "sign in first".
+- The CLI already signs in with the node's key: `identity.SignIn` (gRPC) and
+  `identity.SignInHTTP` in `src/identity/client.go`, used by `signInLocal` in `cli/agent.go`
+  for `ahto agent` and `ahto task`.
+- Claude Code's `headersHelper` field on an MCP server runs a command on each connection
+  and reads a JSON object of headers from its stdout (read 2026-12-06 against Claude Code
+  2.1.337: `claude mcp add-json` accepts it). It runs only in a workspace whose trust dialog
+  was accepted once; otherwise Claude Code prints "headersHelper not run" and sends no
+  headers. `claude mcp get` shows scope, URL and fixed headers but not a headersHelper.
+- Codex (`http_headers`, `env_http_headers`, `bearer_token_env_var`), Cursor, VS Code, Gemini
+  CLI and Grok Build take fixed headers or an environment variable; none runs a command. A
+  fixed session would idle out or end (identity.md: 30 days idle for personal, one hour idle
+  and 24 hours for enterprise).
+- The case that raised it: the gateway in a container with host networking, the agent on
+  the host. The node key and config are in the container, so the sign-in has to run there.
+
+Existing pieces reused, none duplicated: `identity.SignIn` through `signInLocal` (now split
+so `localSession` returns the secret and `signInLocal` wraps it), `gatewayConn`,
+`resolveWriteToken`, `writePrivate`, the setup's agent table and `editJSON`. One duplicate
+found and left alone: `ownerSession` in `cli/ui.go` (a one-time-code sign-in over HTTP, used
+by `ahto node` and `ahto p2p guardian`) is a second route to the same session as `SignIn`
+and `SignInHTTP`; `SignInHTTP` has no non-test caller. Folding them is a separate change.
+
+## Decision
+
+1. `ahto mcp-headers` prints the headers an MCP client needs, as JSON. With identity on it
+   signs in with `localSession` (the one sign-in path) and prints `{"ahto-session": ...}`.
+   It keeps the session in `mcp-session` beside the write token (0600, via `writePrivate`),
+   keyed by the gateway address, and on each call asks the gateway `GetSession`; a session
+   the gateway still holds is reused, any other answer signs in again. With identity off it
+   prints `{"ahto-write": ...}` or `{}`. Errors name no secret. It runs where the node key
+   and config are.
+2. `ahto setup` decides whether identity is on (`--identity auto|on|off`; auto asks the
+   gateway at `--mcp-url` for a sign-in challenge, which needs no key). With it on, Claude
+   Code gets `claude mcp add-json` with `headersHelper`. The command is
+   `<ahto path> mcp-headers --listen <host:port of --mcp-url>`, or with `--helper-prefix`
+   (for example `docker exec ahto`) `<prefix> ahto mcp-headers`, which runs in the
+   container with its own config. The other agents are skipped with a plain message.
+3. An existing `ahto` entry in Claude Code is replaced, in its own scope, when its URL is
+   `--mcp-url` and it lacks working auth: with identity on, any such entry (its
+   headersHelper cannot be read back); with identity off, one without the current write
+   token. An entry that points elsewhere, one in the shared project scope, and one whose
+   address cannot be read are left as they are. The other agents' existing entries are
+   still left as they are.
+
+Why not the alternatives: a fixed session in a header (it ends); a long-lived token the
+gateway does not have; signing in over HTTP in the helper (the gRPC path already handles
+identity off, no genesis and no key, and is what `ahto agent` uses).
+
+## Security trade-off
+
+The node's key signs in as the network owner (`ahto ui` does the same), so the session the
+helper prints carries the owner's rights, and so does every agent that runs it. The session
+file is 0600 and the helper prints the secret only to the process that asked, but Claude Code
+holds it in memory and sends it to the gateway, and any process that can run `docker exec`
+in the container can mint it. `docker exec` access is therefore owner access.
+
+A member-only agent credential is feasible as a follow-up, not built here. The gateway
+already has invites and roles (`/v1/identity/invites`, `/roles/grant`), and `SignIn` signs
+with any member's device key. The work: an agent identity (its own key, invited as a
+member), a `--key` flag on `ahto mcp-headers`, and a check which MCP tools the member role
+allows. That last point is untested.
+
+## Built
+
+`cli/mcpheaders.go` (the command), `cli/agent.go` (`localSession`), `cli/setup.go`,
+`src/lake/lakedir/lakedir.go` (`DefaultMCPSession`), tests in `cli/mcpheaders_test.go` (a
+gateway with identity on, over h2c: a call with no session answers "sign in first", the
+helper's session makes `source_list_repositories` succeed, the session is reused, a
+session the gateway does not know is replaced, an unreachable gateway shows no secret) and
+`cli/setup_test.go` (config with identity on and off, update in place, entries left alone,
+the probe). Docs: `docs/gateway.md`, `docs/identity.md`, `docs/commands.md`,
+`ahto setup --help`.
+
+Not done: Codex, Cursor, VS Code, Gemini CLI and Grok Build with identity on; updating
+their existing entries; a member-only credential; a monitor (no route or API was added to
+the gateway).
+
+When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token.
+
+## 2026-12-06: member credential and the other five agents (issues #1004, #1005)
+
+Asked: a member-only credential for coding agents when identity is on (#1004), and a
+signed-in MCP for Codex, Cursor, VS Code, Gemini and Grok (#1005).
+
+Found: only Claude Code can run a command for headers. The other five read headers from
+static config, so a session (which ends) cannot go there. All five start stdio MCP servers.
+`ahto serve --stdio` exists but starts its own gateway. A member passes the read calls
+(`protocol.ChangesNothing`) and is refused invites (`adminOnly`). `SignIn` takes any
+device key, and `AcceptInvite` takes a device key that signs the possession text.
+Duplicate noted: `ownerSession` in `cli/ui.go` repeats `localSession` (`cli/agent.go`); folded on the same day, see the status log below.
+
+Decided:
+- One session path. `liveSession` takes a sign function: `localSession` (node key, owner)
+  or `memberSession` (agent key). The cache, the refresh and the output are shared.
+- The agent credential is a separate ed25519 key (`agent-key`) made on first use. The node
+  key signs in as owner, invites a member (one minute), the new key joins with
+  `identity.JoinWithKey`. A key that exists but is refused is never re-admitted, since that
+  would undo an owner removing it; the error says to delete the file.
+- Other agents get `ahto mcp-proxy`, a stdio server that posts each message to `/mcp` with
+  `mcp-headers` output, retries once with fresh headers on 401 or 403, and keeps the
+  gateway's `Mcp-Session-Id`. A header-less static entry was rejected: sessions end.
+- `ahto setup --agent-role member|owner`, default member. It adds `--member` to the Claude
+  helper and the proxy. The refresh path is shared: a plain HTTP entry at the gateway is
+  replaced, a proxy entry kept, an entry elsewhere left alone.
+
+Built: `cli/mcpheaders.go` (`--member`, `memberSession`, `admitAgentKey`),
+`cli/mcpproxy.go`, `cli/setup.go` (`registerProxy`, `writeProxy`, `splitTOMLTable`,
+`proxyEntry`), `src/identity/client.go` (`JoinWithKey`), `lakedir.DefaultAgentKey` and
+`DefaultMemberSession`. Docs: gateway, identity, commands, `ahto setup --help`.
+
+Proof: tests in `cli/mcpheaders_test.go` (a member's session reads over MCP, is refused
+`CreateInvite`, the key is made once and kept, an unknown key is refused and kept, identity
+off makes nothing), `cli/mcpproxy_test.go` (JSON and event-stream answers, a notification,
+session id, retry, error reply) and `cli/setup_test.go` (all five agents, replace and keep).
+
+Not proven live: Codex, Cursor, VS Code, Gemini and Grok loading the entry and calling a
+tool. The Gemini, Grok and Cursor config shapes follow their documented files and were not
+run here (those CLIs are not installed on this Mac). Not done: removing a member credential
+from the CLI, and a monitor.
+
+### Status log, 2026-12-06: gate HOLD on PR 1024, fixed on the same branch
+
+Asked: the gate held the PR for one overclaim, a race, proxy edge cases, a silent flag
+and four duplicates.
+
+Found and decided:
+- `ahto setup` does not make `agent-key`. The first `ahto mcp-headers --member` or
+  `ahto mcp-proxy --member` call does. The comment on `lakedir.DefaultAgentKey` and the PR
+  body said otherwise; both are fixed.
+- First-run race: Claude Code can start several helpers at once. Two first calls could both
+  invite and join, and the loser removed the key file the winner had admitted. `memberSession`
+  now holds a lock (`lake.LockFile` on `agent-key.lock`) across the load, make and admit of
+  the key, so the second call finds the admitted key. The lock covers the key's whole first
+  run because a key that exists but is not yet admitted is refused. A test runs four first
+  calls at once.
+- Proxy: a line that is not JSON gets a JSON-RPC -32700 error with id null. A line over
+  64 MiB gets -32600 with id null and the proxy reads on, where it used to stop.
+- Limits that stay, by design: the proxy sends requests one at a time (it reads the answer
+  to one line before the next), and it does not relay the server-initiated GET stream, so
+  server-to-client requests and notifications outside a POST answer do not reach the agent.
+  The five agents' tools need neither.
+- `--agent-role` with identity off prints one line saying it is ignored (the agents use the
+  write token).
+- Duplicates folded: `ownerSession` (HTTP) and `localSession` (gRPC) now share `ownerSignIn`
+  in `cli/agent.go` (loopback check, node key, identity-off mapping), and the HTTP side uses
+  `identity.SignInHTTP` instead of its own one-time-code round trip. `jsonAgent` is the one
+  table of JSON agent paths and keys, used by `has`, `register` and the proxy writer. The
+  codex TOML edits share `splitTOMLTable` and `setTOMLServer`; `dropTOMLTable`, the hand
+  scan in `proxyEntry` and `tomlQuoted` are gone.
+- Left as it is at the time: `mintCode` (`cli/ui.go`) repeated the challenge and proof steps
+  of `identity.SignInHTTP`; folded on 2026-12-06 (see the next entry).
+
+Proof: `cli/mcpheaders_test.go` (concurrent first calls), `cli/mcpproxy_test.go` (bad
+lines), `cli/setup_test.go` (`TestSplitTOMLTable`), plus the existing suites.
+
+### Status log, 2026-12-06: folds from the review (#1031) and the live check (#1005)
+
+Asked: fold `mintCode` into the shared sign-in, share the sign-in status switch between the
+owner and member paths, make `ahto mcp-proxy` answer a line that is JSON but not an object,
+and check live that setup gives the five agents a working signed-in connection.
+
+Built (answers unchanged):
+- `identity.ChallengeProofHTTP` is the challenge-and-proof half of `identity.SignInHTTP`;
+  `SignInHTTP` and `mintCode` both call it, and `SignIn` (gRPC) shares the network and peer
+  checks with it (`proveChallenge`).
+- `signInOutcome` (`cli/agent.go`) is the one reading of a sign-in answer: session on OK,
+  identity off on FAILED_PRECONDITION or UNIMPLEMENTED, the error on UNAVAILABLE, refused for
+  the rest. `ownerSignIn` and `memberSession` both use it.
+- `mcp-proxy` answers `5`, `[]`, `"x"`, `null`, `true` and an array holding a non-object
+  (`[1,2]`) with -32600, id null, without calling the gateway, and reads on. A JSON-RPC
+  batch (a non-empty array of objects) is forwarded as before, since the gateway's go-sdk
+  accepts batches. An object is told by its first byte; only arrays get a second parse.
+  `mintCode` keeps the "is `ahto serve` running?" hint through `serveHint`, shared with
+  `callProto` and `ownerSession`. Tests: `TestMCPProxyNonObjectLines`,
+  `TestMCPProxyForwardsBatch`, `TestSignInOutcome`, the refused-connection check in `TestUICode`; `TestMCPHeadersMemberCredential` and `mintCode` tests still pass.
+
+Live check (scratch gateway, identity on: members network, authority member, one node; HOME,
+config and data folders in a scratch folder; run on 2026-12-06 with this branch's binary).
+Setup ran with `--identity on` against the scratch home:
+
+| Agent | CLI on this Mac | Entry written | Proxy handshake (initialize, tools/list) |
+|---|---|---|---|
+| Claude Code | yes | `headersHelper` with `mcp-headers --member` | not driven here (Claude Code helper path, covered by #1003) |
+| Codex | yes (`codex mcp list` showed `ahto` enabled, command `ahto`, args `mcp-proxy --url ... --member`) | `~/.codex/config.toml` | ok, 17 tools |
+| VS Code | yes (`code`, entry written through `code --add-mcp`, file `Code/User/mcp.json`, type stdio) | `mcp-proxy ... --member` | ok, 17 tools |
+| Cursor | no (folder `~/.cursor` made in the scratch home) | `~/.cursor/mcp.json` | ok, 17 tools |
+| Gemini CLI | no (a stub on PATH) | `~/.gemini/settings.json` | ok, 17 tools |
+| Grok Build | no (a stub on PATH) | `~/.grok/config.toml` | ok, 17 tools |
+
+The proxy was started as each entry says. Each time it reached the gateway signed in as a
+member: the agent key made on the first call, tools listed, and a call of
+`identity_create_invite` answered `permission_denied` ("no grant of yours allows this call"),
+not `unauthenticated`, so the session is a member's, not the owner's and not none. Without the
+agent credential the same call answers "sign in first".
+
+Not proven live: the agents themselves loading the entry and calling a tool (that needs each
+agent's own sign-in and a model); Cursor, Gemini and Grok were not installed, so only their
+written files and the proxy command from them were checked. Note: the entries carry no
+`--config`, so the proxy finds the gateway's settings the way any `ahto` command does (default
+settings or `AHTO_SETTINGS_FILE`); a gateway started with `--config <file>` needs the same
+file for the helper and the proxy.
+

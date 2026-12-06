@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/paging"
@@ -322,7 +323,8 @@ func codeMsg(cs *query.CodeScan) *securityv1.CodeScan {
 func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream grpc.ServerStreamingServer[securityv1.StreamFindingsResponse]) error {
 	ctx := stream.Context()
 	ff, err := findingFilter(&securityv1.ListFindingsRequest{SeverityMin: req.GetSeverityMin(), KevOnly: req.GetKevOnly(),
-		FixableOnly: req.GetFixableOnly(), DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Kinds: req.GetKinds()})
+		FixableOnly: req.GetFixableOnly(), DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Kinds: req.GetKinds(),
+		Ecosystem: req.GetEcosystem()})
 	if err != nil {
 		return err
 	}
@@ -467,9 +469,12 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 
 // ListDependencies lists the packages a repository pins at a commit.
 func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDependenciesRequest) (*securityv1.ListDependenciesResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000)
+	size, offset, err := paging.Args(req, 200, 1000)
 	if err != nil {
 		return nil, err
+	}
+	if err := query.CheckEcosystem(req.GetEcosystem()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	a, _, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
 	if err != nil {
@@ -499,13 +504,13 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 		}
 		out.Dependencies = append(out.Dependencies, m)
 	}
-	out.NextPageToken = paging.Next(offset, size, len(match))
+	out.NextPageToken = paging.Next(req, offset, size, len(match))
 	return out, nil
 }
 
 // ListFindings lists what is wrong in a repository at a commit.
 func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFindingsRequest) (*securityv1.ListFindingsResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 500)
+	size, offset, err := paging.Args(req, 100, 500)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +582,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	for _, f := range paging.Slice(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
-	out.NextPageToken = paging.Next(offset, size, len(match))
+	out.NextPageToken = paging.Next(req, offset, size, len(match))
 	return out, nil
 }
 
@@ -654,8 +659,9 @@ func cmpDesc[T cmp.Ordered](a, b *T) int {
 
 // severityFacets counts per severity with every key present, worst first.
 func severityFacets(m map[string]int64) []*securityv1.Facet {
-	out := make([]*securityv1.Facet, len(query.Severities))
-	for i, s := range query.Severities {
+	sevs := advisory.Severities()
+	out := make([]*securityv1.Facet, len(sevs))
+	for i, s := range sevs {
 		out[i] = &securityv1.Facet{Value: s, Count: m[s]}
 	}
 	return out

@@ -3549,7 +3549,11 @@ type AgentPacket struct {
 	// The body, cleaned and cut to 4 KiB, when the tap keeps bodies.
 	Body string `protobuf:"bytes,25,opt,name=body,proto3" json:"body,omitempty"`
 	// True when body was cut.
-	BodyCut       bool `protobuf:"varint,26,opt,name=body_cut,json=bodyCut,proto3" json:"body_cut,omitempty"`
+	BodyCut bool `protobuf:"varint,26,opt,name=body_cut,json=bodyCut,proto3" json:"body_cut,omitempty"`
+	// The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+	// A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+	// request carries share it, so a client can show them as one.
+	CallId        string `protobuf:"bytes,27,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3764,6 +3768,13 @@ func (x *AgentPacket) GetBodyCut() bool {
 		return x.BodyCut
 	}
 	return false
+}
+
+func (x *AgentPacket) GetCallId() string {
+	if x != nil {
+		return x.CallId
+	}
+	return ""
 }
 
 // The tools one model request offered. Requests that offer the same tools share one set.
@@ -5195,7 +5206,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\x80\x01\n" +
 	"\x17GetAgentSessionResponse\x125\n" +
 	"\asession\x18\x01 \x01(\v2\x1b.ahto.debug.v1.AgentSessionR\asession\x12.\n" +
-	"\x05calls\x18\x02 \x03(\v2\x18.ahto.debug.v1.AgentCallR\x05calls\"\x82\x06\n" +
+	"\x05calls\x18\x02 \x03(\v2\x18.ahto.debug.v1.AgentCallR\x05calls\"\x9b\x06\n" +
 	"\vAgentPacket\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x12\n" +
@@ -5225,7 +5236,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\rmessage_bytes\x18\x17 \x01(\x03R\fmessageBytes\x122\n" +
 	"\aheaders\x18\x18 \x03(\v2\x18.ahto.debug.v1.AttributeR\aheaders\x12\x12\n" +
 	"\x04body\x18\x19 \x01(\tR\x04body\x12\x19\n" +
-	"\bbody_cut\x18\x1a \x01(\bR\abodyCut\"d\n" +
+	"\bbody_cut\x18\x1a \x01(\bR\abodyCut\x12\x17\n" +
+	"\acall_id\x18\x1b \x01(\tR\x06callId\"d\n" +
 	"\fAgentToolSet\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x05R\x02id\x12.\n" +
 	"\x05tools\x18\x02 \x03(\v2\x18.ahto.debug.v1.AgentToolR\x05tools\x12\x14\n" +
