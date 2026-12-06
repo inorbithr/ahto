@@ -58,21 +58,22 @@ func (st *Store) SetTap(r *agenttap.Ring) { st.tap.Store(r) }
 // eventName is the name of an event, without the service prefix (claude_code., codex.),
 // read from name (a record's EventName or a span event's name) or from the event.name
 // attribute, whichever carries the prefix; prefixed says one did. Without one it is the
-// first name that is set, as is. It does not allocate.
+// first name that is set, as is. The attributes are scanned only when name has no
+// prefix, so the common case reads no attribute. It does not allocate.
 func eventName(name string, attrs []*commonpb.KeyValue, prefix string) (event string, prefixed bool) {
-	var attr string
+	if rest, ok := strings.CutPrefix(name, prefix); ok && rest != "" {
+		return rest, true
+	}
 	for _, kv := range attrs {
 		if kv.GetKey() == "event.name" {
-			attr = kv.GetValue().GetStringValue()
-			break
+			attr := kv.GetValue().GetStringValue()
+			if rest, ok := strings.CutPrefix(attr, prefix); ok && rest != "" {
+				return rest, true
+			}
+			return cmp.Or(name, attr), false
 		}
 	}
-	for _, n := range [2]string{name, attr} {
-		if rest, ok := strings.CutPrefix(n, prefix); ok && rest != "" {
-			return rest, true
-		}
-	}
-	return cmp.Or(name, attr), false
+	return name, false
 }
 
 // claudeEvent is the tap kind of a Claude Code log event, 0 for one the tap does not show.
