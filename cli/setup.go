@@ -162,6 +162,7 @@ type agentSetup struct {
 	helper          string // the command that prints the headers when identity is on
 	claudeEntry     claudeEntry
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
+	unsure          bool // --identity auto got no answer from the gateway
 	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
 	tapAddr         string       // the tap's address, as the agents reach it
@@ -339,6 +340,9 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if agent != "claude" {
 		return keep(" (if its writes are refused, remove it there and run ahto setup again)")
 	}
+	if s.unsure {
+		return keep(" (gateway unreachable, entry kept; use --identity on|off to choose)")
+	}
 	e := s.claudeEntry
 	if e.url == "" {
 		return keep(" (its address could not be read)")
@@ -382,7 +386,8 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	case "auto", "":
 		on, err := s.probe(ctx, s.url)
 		if err != nil {
-			s.say("identity: could not ask the gateway at %s (%v); treating it as off (use --identity on to say otherwise)", s.url, err)
+			s.say("identity: could not ask the gateway at %s (%v); treating it as off for a new entry (use --identity on to say otherwise)", s.url, err)
+			s.unsure = true
 		}
 		s.identity = on
 	default:

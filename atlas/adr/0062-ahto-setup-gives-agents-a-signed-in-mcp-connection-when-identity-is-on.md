@@ -100,3 +100,5 @@ the probe). Docs: `docs/gateway.md`, `docs/identity.md`, `docs/commands.md`,
 Not done: Codex, Cursor, VS Code, Gemini CLI and Grok Build with identity on; updating
 their existing entries; a member-only credential; a monitor (no route or API was added to
 the gateway).
+
+When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token.

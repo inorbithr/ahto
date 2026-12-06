@@ -382,3 +382,25 @@ func TestSetupUpdatesAnEntryThatLacksAuth(t *testing.T) {
 		})
 	}
 }
+
+// auto with an unreachable gateway keeps an existing signed-in entry as it is.
+func TestSetupAutoKeepsAnEntryWhenTheGatewayIsUnreachable(t *testing.T) {
+	s, out, calls := fakeSetup(t, "claude")
+	s.probe = func(context.Context, string) (bool, error) { return false, errors.New("no answer") }
+	s.capture = func(name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		return claudeGet("User", "http://127.0.0.1:8080/mcp"), nil
+	}
+	if err := s.chooseAuth(t.Context(), "auto", "H"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*calls, "\n"); got != "claude mcp get ahto" {
+		t.Errorf("commands changed the entry:\n%s", got)
+	}
+	if !strings.Contains(out.String(), "entry kept") {
+		t.Errorf("no line says why:\n%s", out)
+	}
+}
