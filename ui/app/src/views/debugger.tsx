@@ -159,6 +159,7 @@ import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
 import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
+import { TapTab, TurnView } from "./agent-tap.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
@@ -166,7 +167,7 @@ const PAGE = 50;
 const EVERY = 15_000;
 
 type Tab = DebugTab;
-const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs", "agents"];
+const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs", "agents", "tap"];
 
 
 /** Milliseconds since the epoch from an RFC 3339 time; NaN when there is none. */
@@ -177,11 +178,11 @@ const clockText = (ts: string | null | undefined) => {
   return Number.isNaN(ms) ? "" : new Date(ms).toISOString().slice(11, 23);
 };
 
-const TABLE = "w-full min-w-[820px] text-left text-[12.5px]";
-const HEAD =
+export const TABLE = "w-full min-w-[820px] text-left text-[12.5px]";
+export const HEAD =
   "bg-muted/40 text-muted-foreground border-b font-mono text-[10.5px] tracking-[0.06em] uppercase [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th:first-child]:pl-3.5";
-const ROW = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5";
-const LINK = "text-[var(--tone-blue)] hover:underline";
+export const ROW = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5";
+export const LINK = "text-[var(--tone-blue)] hover:underline";
 
 /** The lake's repositories by id, as the lake names them: builds and frames carry the id. */
 const RepoNames = createContext<Map<string, string>>(new Map());
@@ -202,7 +203,7 @@ export function DebuggerPage({ rest }: { rest: string }) {
   if (debugOff(info)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
   return (
     <RepoNames.Provider value={names}>
-      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : kind === "run" && id ? <RunView id={id} /> : kind === "probe" && id ? <ProbeView id={id} /> : kind === "agent" && id ? <AgentView id={id} /> : <Lists />}
+      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : kind === "run" && id ? <RunView id={id} /> : kind === "probe" && id ? <ProbeView id={id} /> : kind === "agent" && id ? <AgentView id={id} /> : kind === "turn" && id ? <TurnView id={id} /> : <Lists />}
     </RepoNames.Provider>
   );
 }
@@ -377,7 +378,7 @@ function CodeLink({ code, file = "", line = 0 }: { code: CodeRef | null | undefi
   );
 }
 
-function When({ ts, now, clock }: { ts: string | null | undefined; now: number; clock?: boolean }) {
+export function When({ ts, now, clock }: { ts: string | null | undefined; now: number; clock?: boolean }) {
   const ms = msOf(ts);
   if (Number.isNaN(ms)) return <span className="text-muted-foreground">—</span>;
   return (
@@ -397,9 +398,9 @@ function Lists() {
   const keep = (k: string) => (params.get(k) ? { [k]: params.get(k) as string } : {});
   const tabs = TABS.map((k) => ({
     key: k,
-    href: debuggerAt(k, k === "overview" || k === "runs" || k === "agents" ? {} : keep("service")),
-    text: k[0].toUpperCase() + k.slice(1),
-    count: k === "overview" || k === "probes" || k === "runs" || k === "agents" || !t.data ? undefined : total(ts, k),
+    href: debuggerAt(k, k === "overview" || k === "runs" || k === "agents" || k === "tap" ? {} : keep("service")),
+    text: k === "tap" ? "Agent tap" : k[0].toUpperCase() + k.slice(1),
+    count: k === "overview" || k === "probes" || k === "runs" || k === "agents" || k === "tap" || !t.data ? undefined : total(ts, k),
   }));
   if (tab === "overview")
     return (
@@ -419,15 +420,17 @@ function Lists() {
     return debuggerAt(tab, Object.fromEntries(q));
   };
   const timed = tab === "traces" || tab === "logs" || tab === "crashes";
-  const title = tab === "runs" ? "Agent runs" : tab === "agents" ? "Agent sessions" : `${TAB_TITLES[tab]}${service ? ` from ${service}` : ""}`;
+  const title = tab === "tap" ? "Agent tap" : tab === "runs" ? "Agent runs" : tab === "agents" ? "Agent sessions" : `${TAB_TITLES[tab]}${service ? ` from ${service}` : ""}`;
   return (
     <Workspace
       title={title}
-      sub={tab === "runs" ? "newest first · admins only" : tab === "agents" ? "MCP calls, newest session first · kept in memory until the gateway restarts" : statusText(t.data)}
+      sub={tab === "tap" ? "what your coding agents send to models, tools and MCP · live, on this machine only" : tab === "runs" ? "newest first · admins only" : tab === "agents" ? "MCP calls, newest session first · kept in memory until the gateway restarts" : statusText(t.data)}
       aside={timed ? <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} /> : null}
       tabs={<TabNav label="Debugger" tabs={tabs} current={tab} className="px-4" />}
     >
-      {tab === "agents" ? (
+      {tab === "tap" ? (
+        <TapTab params={params} set={set} />
+      ) : tab === "agents" ? (
         // The call log is the gateway's own memory, not the debug store: it shows even when the store does not answer.
         <>
           <LeftPanel>
@@ -482,7 +485,7 @@ function RunsTab({ params, set, swap }: Pick<ListProps, "params" | "set"> & { sw
   );
 }
 
-const TAB_TITLES: Record<Exclude<Tab, "overview" | "runs" | "agents">, string> = { traces: "Traces", logs: "Logs", crashes: "Crashes", probes: "Probes" };
+const TAB_TITLES: Record<Exclude<Tab, "overview" | "runs" | "agents" | "tap">, string> = { traces: "Traces", logs: "Logs", crashes: "Crashes", probes: "Probes" };
 
 /** The mono line under a list's title: how many services report, where OTLP comes in, how long it is kept. */
 const statusText = (d: Targets | null) =>
@@ -490,7 +493,7 @@ const statusText = (d: Targets | null) =>
 
 /** A list tab as the canvas's boards draw it: a slim head (the title, a mono line of what is true now, the time
  *  range on the right), the tabs, then the view, full width between the side panels. */
-function Workspace({ title, sub, aside, tabs, children }: { title: string; sub?: string; aside?: ReactNode; tabs: ReactNode; children: ReactNode }) {
+export function Workspace({ title, sub, aside, tabs, children }: { title: string; sub?: string; aside?: ReactNode; tabs: ReactNode; children: ReactNode }) {
   return (
     <div className="flex w-full min-w-0 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 pt-3.5 pb-2.5">
@@ -509,7 +512,7 @@ function Workspace({ title, sub, aside, tabs, children }: { title: string; sub?:
 type SideRow = { key: string; text: string; tone?: Tone; aside?: string; title?: string };
 
 /** A list in a side panel: a head, then rows that link to the view they pick, the current one marked. */
-function SideList({ title, aside, rows, current, href, all }: { title: string; aside?: string; rows: SideRow[]; current: string; href: (key: string) => string; all?: string }) {
+export function SideList({ title, aside, rows, current, href, all }: { title: string; aside?: string; rows: SideRow[]; current: string; href: (key: string) => string; all?: string }) {
   return (
     <>
       <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
@@ -1013,7 +1016,7 @@ function Guard({ d }: { d: Targets }) {
   );
 }
 
-type ListProps = { targets: Target[]; params: URLSearchParams; set: (patch: Record<string, string | null>, push?: boolean) => void };
+export type ListProps = { targets: Target[]; params: URLSearchParams; set: (patch: Record<string, string | null>, push?: boolean) => void };
 
 /** The time range a list asks for, from the address. */
 const rangeIn = (params: URLSearchParams): Range => rangeOf(params.get("range"));
@@ -1043,7 +1046,7 @@ function Filters({ targets, params, set, children, placeholder }: ListProps & { 
   );
 }
 
-function SearchBox({ params, set, placeholder }: Pick<ListProps, "params" | "set"> & { placeholder: string }) {
+export function SearchBox({ params, set, placeholder }: Pick<ListProps, "params" | "set"> & { placeholder: string }) {
   const [q, setQ] = useState(params.get("q") ?? "");
   const dq = useDebounced(q.trim(), 250);
   useEffect(() => set({ q: dq || null }), [dq, set]);
@@ -3268,7 +3271,7 @@ function Folded({ text, mono, bad }: { text: string; mono: boolean; bad: boolean
   );
 }
 
-function Back({ href, text }: { href: string; text: string }) {
+export function Back({ href, text }: { href: string; text: string }) {
   return (
     <a href={href} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-[12.5px]">
       <ArrowLeft className="size-3.5" />
@@ -3821,7 +3824,7 @@ const SORT_TEXT: Record<SpanSort, string> = { in: "in the service", db: "databas
 const WATERFALL = "grid grid-cols-[minmax(0,1.5fr)_96px_minmax(0,1.3fr)_64px] items-center gap-x-3 px-3.5";
 
 /** The spans in tree order, each a bar on the trace's time line. A row picks its span. */
-function Waterfall({ bars, length, pick, onPick }: { bars: Bar[]; length: number; pick: string; onPick: (id: string) => void }) {
+export function Waterfall({ bars, length, pick, onPick }: { bars: Bar[]; length: number; pick: string; onPick: (id: string) => void }) {
   return (
     <div className="min-w-[640px] text-[12.5px]">
       <div className={cn(WATERFALL, "text-muted-foreground border-b py-2 text-[11px]")}>
@@ -3862,7 +3865,7 @@ function Waterfall({ bars, length, pick, onPick }: { bars: Bar[]; length: number
 }
 
 /** What the bar colours mean, for the kinds of span this trace has. */
-function Legend({ bars }: { bars: Bar[] }) {
+export function Legend({ bars }: { bars: Bar[] }) {
   const sorts = (["in", "db", "out", "error"] as SpanSort[]).filter((k) => bars.some((b) => spanSort(b.span) === k));
   if (sorts.length < 2) return null;
   return (
@@ -3937,7 +3940,7 @@ function Intake({ d }: { d: Targets | null }) {
 
 /** One span: whether it failed and why, its OpenTelemetry attributes and events, the logs it wrote, and the
  *  line of code that made it, opened at the build that ran. */
-function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs: LogRecord[]; version: string }) {
+export function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs: LogRecord[]; version: string }) {
   const at = usOf(span.start);
   const mine = logs.filter((l) => l.span_id === span.span_id);
   const href = codeHref(span.code);

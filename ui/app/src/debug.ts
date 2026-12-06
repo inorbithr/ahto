@@ -11,7 +11,7 @@ import { escapeRe, oneLine } from "./format.ts";
 import { snake } from "./openapi.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
-export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
+export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents" | "tap";
 export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
   const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
   return `#/debugger${p ? `?${p}` : ""}`;
@@ -20,6 +20,7 @@ export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string>
 /** The address of a trace (and a span in it), of a crash group, or of one agent run. Home links to crashes
  *  and runs too, so they live here beside debuggerAt rather than in the Debugger page. */
 export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
+export const turnAt = (id: string, view?: string) => `#/debugger/turn/${encodeURIComponent(id)}${view ? `?view=${view}` : ""}`;
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
 export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
 export const agentSessionAt = (id: string, call?: number) => `#/debugger/agent/${encodeURIComponent(id)}${call ? `?call=${call}` : ""}`;

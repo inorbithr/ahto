@@ -50,6 +50,16 @@ const MIN_PLAUSIBLE_MS = Date.UTC(1971, 0, 1);
 export const plausibleMs = (ms: number | null | undefined): number | undefined =>
   ms !== null && ms !== undefined && Number.isFinite(ms) && ms >= MIN_PLAUSIBLE_MS ? ms : undefined;
 
+/**
+ * The p-th percentile of values by the nearest-rank method: sort ascending and take the value at rank ceil(p/100 * n), so the
+ * result is always one of the values, never an interpolation. NaN for no values.
+ */
+export function percentile(values: readonly number[], p: number): number {
+  if (!values.length) return NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length, Math.max(1, Math.ceil((p / 100) * sorted.length))) - 1];
+}
+
 /** A date as the design writes it: Jul 28, 2023. */
 export const dayText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
