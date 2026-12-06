@@ -76,8 +76,22 @@ and Debian 12 for Linux, the macOS runner for macOS. A release published before 
 stay published; a new `ahto upgrade --version v0.1.5` (or any release before the archives)
 fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get.sh`.
 
+Two things come before every tag (since 2026-12-06: v0.1.9 was tagged without them, its
+macOS and light builds stamped `-dirty`, and nothing was published):
+
+1. **The overview.** The commit has `docs/releases/<tag>.md`, written as described in
+   [Release highlights](#release-highlights). The release's first job fails without it. Only a
+   pre-release tag, such as `v0.2.0-rc.1`, may go without one.
+2. **A green rehearsal of that commit.** Run the release workflow by hand on `main` with the
+   tag it will get. It runs every job that needs no secret the way the tag push will: the tag
+   and overview check, the web app, every full and light build with its version check and
+   install test, and the Windows build. Publish, the image, the bundle, winget, the tap and apt
+   run only on a tag push, so the rehearsal reaches no secret. Tag only when every job of the
+   rehearsal passed, and only the commit it ran on.
+
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+gh workflow run release.yml --ref main -f tag=v0.2.0   # the rehearsal; wait until it is green
+git tag -a v0.2.0 -m "ahto v0.2.0" && git push origin v0.2.0
 ```
 
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
@@ -162,7 +176,14 @@ GitHub generates from the merged pull requests. The highlights are the file
 `docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
 at. Write it before you push the tag: say in a few plain sentences what a user gains or must
 change, such as a new command or a breaking change. Start it at the text itself, without a
-title, because the release already has one. A tag with no file gets the generated notes only.
+title, because the release already has one. A release tag with no file fails the release's
+first job; a pre-release tag (one with a `-`) may go without it.
+
+The file is an overview, not a list of pull requests (GitHub adds that list below it). Follow
+`docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last
+release, the few changes that matter most as numbered items, each with what a user gains and
+its pull requests, then "Also in this release:" for the smaller ones and "Breaking change" for
+anything a user must change.
 Editing the file after the release is published changes nothing; edit the release on GitHub
 instead. The generated notes start at the last published release, not at the previous tag, so
 the pull requests of a tag whose build failed (and so has no release) are not lost.
