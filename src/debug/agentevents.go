@@ -12,15 +12,18 @@ import (
 	"github.com/inorbithr/ahto/src/agenttap"
 )
 
-// Claude Code reports hook runs, MCP server connections and tool results as OpenTelemetry
-// log events (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). The agent tap
-// cannot see the first two in the traffic, and a result it reads off the next request has
-// no latency, so the loopback OTLP receiver hands all three to the tap's ring as packets.
+// Claude Code reports hook runs, MCP server connections, tool results and skill loads as
+// OpenTelemetry log events (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06).
+// The agent tap cannot see the first two in the traffic, a result it reads off the next
+// request has no latency, and a skill can load without a call of the Skill tool (a slash
+// command), so the loopback OTLP receiver hands all four to the tap's ring as packets.
 // Only the known keys below are read: the event's identity attributes (user.email,
 // user.account_uuid, organization.id) never reach a packet, and server_name and error
 // come only when the person switched tool details on, which ahto never does. Of a tool
 // result only the tool, its tool_use_id, how long it ran, whether it worked and the size
-// of what it returned are read; its input and error text are never read.
+// of what it returned are read; its input and error text are never read. Of a skill load
+// only skill.name is read, and kept only when it is a real name: Claude Code sends
+// "custom_skill" for a user's or a plugin's skill unless tool details are on.
 //
 // Codex reports each tool run as a codex.tool_result event on its trace export, and on
 // its log export when one is set (openai/codex, codex-rs/otel, checked 2026-12-06);
@@ -35,10 +38,14 @@ import (
 // "claude-code-desktop").
 const claudeService = "claude-code"
 
+// claudeSkillPlaceholder is the skill.name Claude Code sends for a user's or a plugin's
+// skill unless tool details are on; it names no skill, so it is not kept.
+const claudeSkillPlaceholder = "custom_skill"
+
 // codexService is the service.name prefix of Codex's export ("codex_cli_rs" by default).
 const codexService = "codex"
 
-// SetTap makes the store hand Claude Code's hook, MCP connection and tool result events
+// SetTap makes the store hand Claude Code's hook, MCP connection, tool result and skill events
 // and Codex's tool results to r, the agent tap's ring; nil stops it.
 func (st *Store) SetTap(r *agenttap.Ring) { st.tap.Store(r) }
 
@@ -64,6 +71,8 @@ func claudeEvent(l *logspb.LogRecord) agenttap.Kind {
 		return agenttap.KindMCPConnect
 	case "tool_result":
 		return agenttap.KindToolResult
+	case "skill_activated":
+		return agenttap.KindSkillLoad
 	}
 	return 0
 }
@@ -81,7 +90,7 @@ func (st *Store) packet(k agenttap.Kind, agent string, times ...uint64) *agentta
 	p.Reset()
 	p.Kind, p.Dir = k, agenttap.DirOut
 	agenttap.SetField(&p.Agent, agent)
-	agenttap.SetField(&p.Provider, "otlp")
+	agenttap.SetField(&p.Provider, agenttap.OTLPProvider)
 	p.Time = time.Time{}
 	for _, t := range times {
 		if t != 0 {
@@ -104,7 +113,7 @@ func pushEvent(r *agenttap.Ring, p *agenttap.Packet) {
 // pushClaude pushes event l of kind k to r. It does not allocate once the pool is warm.
 func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogRecord) {
 	p := st.packet(k, "claude", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
-	var hook, event, status, server, plugin, code, tool string
+	var hook, event, status, server, plugin, code, tool, skill string
 	var hooks, success, blocking, failed, cancelled int64
 	var toolFailed bool
 	for _, kv := range l.GetAttributes() {
@@ -144,6 +153,8 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 			toolFailed = isFalse(v)
 		case "tool_result_size_bytes":
 			p.Bytes = intValue(v)
+		case "skill.name":
+			skill = v.GetStringValue()
 		}
 	}
 	switch k {
@@ -154,6 +165,10 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		}
 		if toolFailed {
 			agenttap.SetField(&p.Error, agenttap.ToolFailed)
+		}
+	case agenttap.KindSkillLoad:
+		if skill != claudeSkillPlaceholder && agenttap.SkillName(skill) {
+			agenttap.SetField(&p.Name, skill)
 		}
 	case agenttap.KindHook:
 		agenttap.SetField(&p.Name, cmp.Or(hook, event))

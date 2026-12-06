@@ -211,7 +211,7 @@ func (tc *ToolCall) skill(input []byte) {
 		return
 	}
 	set(&tc.Skill, member(input, "skill"))
-	if !skillName(tc.Skill) {
+	if !SkillName(tc.Skill) {
 		tc.Skill = tc.Skill[:0]
 	}
 }
@@ -220,14 +220,15 @@ func (tc *ToolCall) skill(input []byte) {
 // plugin's name before it with a colon.
 const maxSkill = 128
 
-// skillName says whether s can be a skill's name: letters, digits, '-', '_', '.' and ':'
-// only, at most maxSkill bytes. Anything else a model puts in the input is not kept.
-func skillName(s []byte) bool {
+// SkillName says whether s can be a skill's name: letters, digits, '-', '_', '.' and ':'
+// only, at most maxSkill bytes. Anything else a model puts in the input, or an agent in
+// its telemetry, is not kept.
+func SkillName[T ~string | ~[]byte](s T) bool {
 	if len(s) == 0 || len(s) > maxSkill {
 		return false
 	}
-	for _, c := range s {
-		switch {
+	for i := range len(s) {
+		switch c := s[i]; {
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '-', c == '_', c == '.', c == ':':
 		default:
 			return false

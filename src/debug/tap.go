@@ -468,6 +468,9 @@ func (s *trafficStats) reset() {
 func (s *trafficStats) add(p *agenttap.Packet) bool {
 	switch p.Kind {
 	case agenttap.KindToolCall, agenttap.KindMCPCall, agenttap.KindSkillLoad:
+		if p.Reported() {
+			return false // the agent's own report of a skill load, maybe one counted already
+		}
 		s.tools++
 	case agenttap.KindModelResponse:
 		s.replies++

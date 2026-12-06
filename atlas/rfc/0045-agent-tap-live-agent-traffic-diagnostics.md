@@ -198,7 +198,7 @@ Per tool, MCP tool and skill, over a window:
 | Measure | How it is measured |
 |---|---|
 | offered | turns whose request listed it in `tools` (or, for a skill, listed it in the skills the agent advertises) |
-| loaded | skill loads seen through OTel or hooks |
+| loaded | skill loads the agent reported itself over OTel, on the `Skill` row only and never added to called, so a load the wire also showed as a Skill call counts once as a call (built 2026-12-06, step 3p, for Claude Code) |
 | called | `tool_call` and `mcp_call` packets |
 | results, errors | results matched to the row's calls by `call_id`, each counted once whichever sources report it; errors are the ones that failed (built 2026-12-06, step 3n) |
 | retries | the same tool with the same arguments hash again in the same session within 3 turns, the same turn included |
@@ -684,6 +684,33 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestPushClaudeToolResultZeroAlloc` (0 allocations), `TestClaudeEventsDivert` (the event is
   a packet and not stored); `BenchmarkPushClaudeToolResult` 109 to 120 ns, 0 allocations, on
   one core; a live smoke where an OTLP result timed a call seen on the wire.
+- 2026-12-06: chunk 3o review: the Claude Code and Codex decoders each tested `success` as
+  a string and as a boolean; one `isFalse` now reads both. The two attribute loops stay
+  apart: their attribute names differ (`session.id` and `conversation.id`, `tool_use_id`
+  and `call_id`, `tool_result_size_bytes` and `output_length`, hook counts only on Claude
+  Code), and a shared key table would add an indirection to a 0-allocation path for no
+  saved line. Both decoders still run at 0 allocations (112 and 83 ns on one core).
+- 2026-12-06: chunk 3p: skill loads Claude Code reports itself (issue 1044). Found: Claude
+  Code logs `claude_code.skill_activated` whenever a skill is invoked, with `skill.name`,
+  but sends the placeholder `custom_skill` for a user's or a plugin's skill unless tool
+  details are on (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). A slash
+  command loads a skill with no call of the Skill tool, so the wire alone undercounts
+  skills. Decided: the loopback receiver turns the event into a `skill_load` packet
+  (provider `otlp`, agent `claude`), keeping the name only when it passes the same check a
+  wire skill name does and is not the placeholder. `otlp` is a reserved route name, so a
+  packet's provider says whether the agent reported it (`Packet.Reported`). A reported load
+  counts in a new additive `loaded` field on the `Skill` row (proto field 16, `LOADED` in
+  the CLI), never in `called` or the summary's tool calls: a load the model asked for shows
+  both on the wire and in the report, and adding them would count it twice. Codex reports
+  skill injection as a metric, not an event; that stays a follow-up. Proof:
+  `TestPushClaudeSkillActivated` (a real name, a plugin name, the placeholder, a bad name and
+  none; no identity in any field; 0 allocations), `TestGetAgentEfficiencyReportedSkills`
+  (a wire Skill call and two reported loads give called 1, loaded 2, one tool call in the
+  summary), the reserved-route test, and `TestAgentTapEfficiency` for the column and the
+  JSON. A live smoke on a binary built from the branch: three `skill_activated` records
+  sent to `/v1/logs` gave `LOADED` 3 and 0 tool calls, only `pdf` kept its name, MCP
+  `tools/list` returned 17 tools as on main, and the server log held no session, skill name
+  or identity.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

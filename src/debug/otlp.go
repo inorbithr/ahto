@@ -442,9 +442,9 @@ func severityNumber(name string) int32 {
 
 // addLogRecords keeps the records of an export, and each one that carries a Go stack in
 // exception.stacktrace as a crash. With divert (the loopback receiver, not the remote
-// intake) and the agent tap on, Claude Code's hook, MCP connection and tool result events
-// and Codex's tool results go to the tap as packets instead, and are not stored
-// (agentevents.go).
+// intake) and the agent tap on, Claude Code's hook, MCP connection, tool result and
+// skill events and Codex's tool results go to the tap as packets instead, and are not
+// stored (agentevents.go).
 func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, divert bool) error {
 	ring := st.tap.Load()
 	for _, rl := range rls {

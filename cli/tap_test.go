@@ -432,13 +432,19 @@ func TestAgentTapEfficiency(t *testing.T) {
 	agenttap.SetField(&orphan.Session, "s1")
 	agenttap.SetField(&orphan.CallID, "call_x")
 	tap.Ring().Push(orphan)
+	// A skill load the agent reported over OTLP: loaded on the Skill row, never called.
+	load := &agenttap.Packet{Time: time.Now(), Kind: agenttap.KindSkillLoad, Dir: agenttap.DirOut}
+	agenttap.SetField(&load.Agent, "claude")
+	agenttap.SetField(&load.Provider, agenttap.OTLPProvider)
+	agenttap.SetField(&load.Name, "pdf")
+	tap.Ring().Push(load)
 
 	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 3: 1 replies") ||
-		!strings.Contains(out, "RESULTS") || !strings.Contains(out, "RETRIES") ||
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 4: 1 replies") ||
+		!strings.Contains(out, "RESULTS") || !strings.Contains(out, "RETRIES") || !strings.Contains(out, "LOADED") ||
 		!strings.Contains(out, "\n1 tool results matched no call in the window\n") {
 		t.Errorf("text:\n%s", out)
 	}
@@ -451,12 +457,29 @@ func TestAgentTapEfficiency(t *testing.T) {
 		Models []struct {
 			Model string `json:"model"`
 		} `json:"models"`
+		Tools []struct {
+			Name   string `json:"name"`
+			Called string `json:"called"`
+			Loaded string `json:"loaded"`
+		} `json:"tools"`
 		ToSeq            string `json:"to_seq"`
 		UnmatchedResults string `json:"unmatched_results"`
 	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" ||
-		doc.ToSeq != "3" || doc.UnmatchedResults != "1" {
+		doc.ToSeq != "4" || doc.UnmatchedResults != "1" {
 		t.Errorf("json %q: %+v %v", out, doc, err)
+	}
+	loaded := 0
+	for _, r := range doc.Tools {
+		if r.Loaded != "0" { // the JSON carries every count, zeros too
+			loaded++
+			if r.Name != agenttap.SkillTool || r.Loaded != "1" || r.Called != "0" {
+				t.Errorf("row %+v: want only the Skill row loaded once and never called", r)
+			}
+		}
+	}
+	if loaded != 1 {
+		t.Errorf("json %q: %d rows loaded, want the Skill row", out, loaded)
 	}
 
 	for _, args := range [][]string{{"-f"}, {"--name", "Read"}, {"--kind", "tool_call"}, {"--session", "s1", "--turn", "1"}, {"--", "true"}} {

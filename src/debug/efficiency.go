@@ -95,7 +95,7 @@ type effRow struct {
 	key                                           toolKey
 	kind                                          agenttap.Kind
 	offered, called, used, defBytes, offeredBytes int64
-	around, results, errors, retries              int64
+	around, results, errors, retries, loaded      int64
 	lat                                           [3]int64 // P50, P95 and P99, in microseconds
 }
 
@@ -220,6 +220,12 @@ func (e *effScan) add(c *trafficConv, p *agenttap.Packet) {
 		}
 		e.sets[p.Tools]++
 	case agenttap.KindToolCall, agenttap.KindMCPCall, agenttap.KindSkillLoad:
+		if p.Reported() { // a skill load the agent reported, maybe the same as a Skill call
+			if r := e.row(c, p.Server, skillTool, p.Kind); r >= 0 {
+				e.rowv[r].loaded++
+			}
+			return
+		}
 		e.model(c, p)
 		name := p.Name // a skill load counts toward the tool that loads skills
 		if p.Kind == agenttap.KindSkillLoad {
@@ -399,7 +405,7 @@ func (e *effScan) finish(c *trafficConv, resp *debugv1.GetAgentEfficiencyRespons
 			m.Name, m.McpServer, m.Kind = r.key.name, r.key.server, r.kind.String()
 			m.Offered, m.Called, m.OfferedUnused = r.offered, r.called, max(r.offered-r.used, 0)
 			m.DefinitionBytes, m.OfferedBytes, m.TokensAroundP50 = r.defBytes, r.offeredBytes, r.around
-			m.Results, m.Errors, m.Retries = r.results, r.errors, r.retries
+			m.Results, m.Errors, m.Retries, m.Loaded = r.results, r.errors, r.retries, r.loaded
 			m.LatencyP50Us, m.LatencyP95Us, m.LatencyP99Us = r.lat[0], r.lat[1], r.lat[2]
 			ptrs[i] = m
 		}

@@ -84,7 +84,7 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 	t.hooks.New = func() any { return new(hook) }
 	go t.reader(ctx)
 	for _, r := range routes {
-		if r.Name == "" || r.Name == Local || r.Name == HooksRoute || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
+		if r.Name == "" || r.Name == Local || r.Name == HooksRoute || r.Name == OTLPProvider || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
 			t.routes[r.Name] != nil {
 			t.Close()
 			return nil, fmt.Errorf("agenttap: route name %q is empty, repeated, reserved or not one path segment", r.Name)

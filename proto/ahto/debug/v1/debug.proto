@@ -1046,6 +1046,11 @@ message AgentToolEfficiency {
   // turns of an earlier call. Calls are compared by a hash of their arguments; the
   // arguments are never kept.
   int64 retries = 15;
+  // Skill loads the agent reported itself over OpenTelemetry, on the skill tool's row
+  // only. They are not added to called: a load the wire also showed as a call of the
+  // skill tool would count twice. A reported load keeps the skill's name only when the
+  // agent sends a real one.
+  int64 loaded = 16;
 }
 
 // How one model answered.

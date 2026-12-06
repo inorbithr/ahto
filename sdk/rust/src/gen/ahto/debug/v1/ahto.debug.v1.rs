@@ -1141,6 +1141,12 @@ pub struct AgentToolEfficiency {
     /// arguments are never kept.
     #[prost(int64, tag="15")]
     pub retries: i64,
+    /// Skill loads the agent reported itself over OpenTelemetry, on the skill tool's row
+    /// only. They are not added to called: a load the wire also showed as a call of the
+    /// skill tool would count twice. A reported load keeps the skill's name only when the
+    /// agent sends a real one.
+    #[prost(int64, tag="16")]
+    pub loaded: i64,
 }
 /// How one model answered.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
