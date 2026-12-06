@@ -17,12 +17,10 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
-	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/internal/redact"
 	"github.com/inorbithr/ahto/src/internal/ulid"
-	"github.com/inorbithr/ahto/src/internal/words"
-	"github.com/inorbithr/ahto/src/secscan"
 )
 
 // Settings say where the node's run table is and how its leases are kept.
@@ -501,18 +499,10 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 // output itself.
 const MaxText = 8 << 10
 
-// clipped is what words.Clip adds to a text it cut; clean leaves room for it.
-const clipped = "..."
-
-// clean is text as the store keeps it: printable only (words.Printable: a peer's text
-// carries no terminal escapes into a query's output), its secrets masked
-// (secscan.Redact), the passwords and query strings of its URLs dropped (git.Redact),
-// and cut to MaxText. A prompt or a tool's output holds what the agent read, keys and
-// tokens too. The text is cut to twice MaxText before the scan, so a long output costs
-// no more than that.
-func clean(text string) string {
-	return words.Clip(git.Redact(secscan.Redact(words.Printable(words.Clip(text, 2*MaxText)))), MaxText-len(clipped))
-}
+// clean is text as the store keeps it (redact.Text): printable only, its secrets and
+// URL passwords masked, and cut to MaxText. A prompt or a tool's output holds what the
+// agent read, keys and tokens too.
+func clean(text string) string { return redact.Text(text, MaxText) }
 
 // insertEvent adds e with its text cleaned, which it writes back into e.
 func insertEvent(ctx context.Context, tx *sql.Tx, e *Event) error {

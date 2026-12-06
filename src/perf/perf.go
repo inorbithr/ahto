@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -26,7 +25,6 @@ import (
 	"runtime/trace"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
 )
@@ -65,8 +63,8 @@ type Session struct {
 	rec      *Recorder
 	cpu      *os.File
 	tr       *os.File
-	srv      *http.Server
-	ln       net.Listener
+	addr     string // the pprof listener's address
+	unlisten func() // closes the pprof listener
 	stopOnce sync.Once
 	err      error
 }
@@ -131,29 +129,20 @@ func Start(ctx context.Context, o Options) (context.Context, *Session, error) {
 
 // Addr is the address the pprof listener is bound to, or "" without one.
 func (s *Session) Addr() string {
-	if s.ln == nil {
-		return ""
-	}
-	return s.ln.Addr().String()
+	return s.addr
 }
 
 // Recorder is the session's span recorder, or nil without a report.
 func (s *Session) Recorder() *Recorder { return s.rec }
 
 func (s *Session) listen(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
+	ctx, cancel := context.WithCancel(context.Background())
+	bound, err := loopback.Serve(ctx, "pprof-listen", addr, Handler(), 0)
 	if err != nil {
-		return fmt.Errorf("perf: --pprof-listen %q: %w", addr, err)
-	}
-	if !loopback.Host(host) {
-		return fmt.Errorf("perf: --pprof-listen %q is not a loopback address; reach a remote one through an SSH tunnel", addr)
-	}
-	s.ln, err = new(net.ListenConfig).Listen(context.Background(), "tcp", addr)
-	if err != nil {
+		cancel()
 		return fmt.Errorf("perf: %w", err)
 	}
-	s.srv = &http.Server{Handler: Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = s.srv.Serve(s.ln) }()
+	s.addr, s.unlisten = bound, cancel
 	return nil
 }
 
@@ -181,8 +170,8 @@ func (s *Session) abort() {
 		_ = s.tr.Close()
 		s.tr = nil
 	}
-	if s.srv != nil {
-		_ = s.srv.Close()
+	if s.unlisten != nil {
+		s.unlisten()
 	}
 }
 
@@ -212,8 +201,8 @@ func (s *Session) stop() error {
 	if s.rec != nil {
 		errs = append(errs, s.rec.WriteReport(s.o.Report))
 	}
-	if s.srv != nil {
-		errs = append(errs, s.srv.Close())
+	if s.unlisten != nil {
+		s.unlisten()
 	}
 	if s.o.Dir != "" || s.o.Listen != "" {
 		runtime.SetMutexProfileFraction(0)

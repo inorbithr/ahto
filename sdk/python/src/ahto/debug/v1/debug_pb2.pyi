@@ -583,3 +583,171 @@ class GetAgentSessionResponse(_message.Message):
     session: AgentSession
     calls: _containers.RepeatedCompositeFieldContainer[AgentCall]
     def __init__(self, session: _Optional[_Union[AgentSession, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[AgentCall, _Mapping]]] = ...) -> None: ...
+
+class AgentPacket(_message.Message):
+    __slots__ = ("seq", "time", "kind", "dir", "agent", "provider", "session", "turn", "model", "name", "mcp_server", "error", "status", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "latency_us", "ttft_us", "bytes", "tool_set", "system_bytes", "message_bytes", "headers", "body", "body_cut")
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    TIME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    DIR_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    TURN_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    INPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    CACHE_READ_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    CACHE_WRITE_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_US_FIELD_NUMBER: _ClassVar[int]
+    TTFT_US_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    TOOL_SET_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_BYTES_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    HEADERS_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    BODY_CUT_FIELD_NUMBER: _ClassVar[int]
+    seq: int
+    time: _timestamp_pb2.Timestamp
+    kind: str
+    dir: str
+    agent: str
+    provider: str
+    session: str
+    turn: int
+    model: str
+    name: str
+    mcp_server: str
+    error: str
+    status: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    latency_us: int
+    ttft_us: int
+    bytes: int
+    tool_set: int
+    system_bytes: int
+    message_bytes: int
+    headers: _containers.RepeatedCompositeFieldContainer[Attribute]
+    body: str
+    body_cut: bool
+    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[str] = ..., dir: _Optional[str] = ..., agent: _Optional[str] = ..., provider: _Optional[str] = ..., session: _Optional[str] = ..., turn: _Optional[int] = ..., model: _Optional[str] = ..., name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., error: _Optional[str] = ..., status: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., latency_us: _Optional[int] = ..., ttft_us: _Optional[int] = ..., bytes: _Optional[int] = ..., tool_set: _Optional[int] = ..., system_bytes: _Optional[int] = ..., message_bytes: _Optional[int] = ..., headers: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., body: _Optional[str] = ..., body_cut: _Optional[bool] = ...) -> None: ...
+
+class AgentToolSet(_message.Message):
+    __slots__ = ("id", "tools", "bytes")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TOOLS_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    tools: _containers.RepeatedCompositeFieldContainer[AgentTool]
+    bytes: int
+    def __init__(self, id: _Optional[int] = ..., tools: _Optional[_Iterable[_Union[AgentTool, _Mapping]]] = ..., bytes: _Optional[int] = ...) -> None: ...
+
+class AgentTool(_message.Message):
+    __slots__ = ("name", "mcp_server", "bytes")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    mcp_server: str
+    bytes: int
+    def __init__(self, name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., bytes: _Optional[int] = ...) -> None: ...
+
+class AgentTrafficSummary(_message.Message):
+    __slots__ = ("replies", "errors", "latency_p50_us", "latency_p95_us", "latency_p99_us", "ttft_p50_us", "ttft_p95_us", "ttft_p99_us", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "tool_calls")
+    REPLIES_FIELD_NUMBER: _ClassVar[int]
+    ERRORS_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P50_US_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P95_US_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_P99_US_FIELD_NUMBER: _ClassVar[int]
+    TTFT_P50_US_FIELD_NUMBER: _ClassVar[int]
+    TTFT_P95_US_FIELD_NUMBER: _ClassVar[int]
+    TTFT_P99_US_FIELD_NUMBER: _ClassVar[int]
+    INPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    CACHE_READ_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    CACHE_WRITE_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    TOOL_CALLS_FIELD_NUMBER: _ClassVar[int]
+    replies: int
+    errors: int
+    latency_p50_us: int
+    latency_p95_us: int
+    latency_p99_us: int
+    ttft_p50_us: int
+    ttft_p95_us: int
+    ttft_p99_us: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    tool_calls: int
+    def __init__(self, replies: _Optional[int] = ..., errors: _Optional[int] = ..., latency_p50_us: _Optional[int] = ..., latency_p95_us: _Optional[int] = ..., latency_p99_us: _Optional[int] = ..., ttft_p50_us: _Optional[int] = ..., ttft_p95_us: _Optional[int] = ..., ttft_p99_us: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., tool_calls: _Optional[int] = ...) -> None: ...
+
+class AgentTrafficFilter(_message.Message):
+    __slots__ = ("agent", "session", "kinds", "name")
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    agent: str
+    session: str
+    kinds: _containers.RepeatedScalarFieldContainer[str]
+    name: str
+    def __init__(self, agent: _Optional[str] = ..., session: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ..., name: _Optional[str] = ...) -> None: ...
+
+class ListAgentTrafficRequest(_message.Message):
+    __slots__ = ("filter", "page_size", "before_seq")
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    BEFORE_SEQ_FIELD_NUMBER: _ClassVar[int]
+    filter: AgentTrafficFilter
+    page_size: int
+    before_seq: int
+    def __init__(self, filter: _Optional[_Union[AgentTrafficFilter, _Mapping]] = ..., page_size: _Optional[int] = ..., before_seq: _Optional[int] = ...) -> None: ...
+
+class ListAgentTrafficResponse(_message.Message):
+    __slots__ = ("packets", "tool_sets", "summary", "next_seq", "older_seq", "routes", "enabled", "addr")
+    PACKETS_FIELD_NUMBER: _ClassVar[int]
+    TOOL_SETS_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    NEXT_SEQ_FIELD_NUMBER: _ClassVar[int]
+    OLDER_SEQ_FIELD_NUMBER: _ClassVar[int]
+    ROUTES_FIELD_NUMBER: _ClassVar[int]
+    ENABLED_FIELD_NUMBER: _ClassVar[int]
+    ADDR_FIELD_NUMBER: _ClassVar[int]
+    packets: _containers.RepeatedCompositeFieldContainer[AgentPacket]
+    tool_sets: _containers.RepeatedCompositeFieldContainer[AgentToolSet]
+    summary: AgentTrafficSummary
+    next_seq: int
+    older_seq: int
+    routes: _containers.RepeatedScalarFieldContainer[str]
+    enabled: bool
+    addr: str
+    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ...) -> None: ...
+
+class WatchAgentTrafficRequest(_message.Message):
+    __slots__ = ("filter", "from_seq")
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    FROM_SEQ_FIELD_NUMBER: _ClassVar[int]
+    filter: AgentTrafficFilter
+    from_seq: int
+    def __init__(self, filter: _Optional[_Union[AgentTrafficFilter, _Mapping]] = ..., from_seq: _Optional[int] = ...) -> None: ...
+
+class WatchAgentTrafficResponse(_message.Message):
+    __slots__ = ("packet", "tool_set", "summary", "dropped")
+    PACKET_FIELD_NUMBER: _ClassVar[int]
+    TOOL_SET_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    DROPPED_FIELD_NUMBER: _ClassVar[int]
+    packet: AgentPacket
+    tool_set: AgentToolSet
+    summary: AgentTrafficSummary
+    dropped: int
+    def __init__(self, packet: _Optional[_Union[AgentPacket, _Mapping]] = ..., tool_set: _Optional[_Union[AgentToolSet, _Mapping]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., dropped: _Optional[int] = ...) -> None: ...

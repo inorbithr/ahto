@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"mime"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,36 +54,7 @@ func (st *Store) Handler() http.Handler {
 // Listen opens the OTLP/HTTP listener on addr, which must be a loopback address, and
 // serves it until ctx ends. It answers the address it listens on.
 func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
-	if !loopback.Addr(addr) {
-		return "", fmt.Errorf("--otlp-listen %s is not a loopback address: the OTLP receiver has no sign-in", addr)
-	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	if err != nil {
-		return "", fmt.Errorf("--otlp-listen: %w", err)
-	}
-	return serve(ctx, ln, st.Handler()), nil
-}
-
-// serve runs handler on ln until ctx ends, then shuts it down. It is the one place the
-// receiver and the remote intake set their server limits (timeouts and header size), so
-// a slow or oversized client holds neither listener. It answers the address.
-func serve(ctx context.Context, ln net.Listener, h http.Handler) string {
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       time.Minute,
-		WriteTimeout:      time.Minute,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-	}
-	go func() { _ = srv.Serve(ln) }()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
-	return ln.Addr().String()
+	return loopback.Serve(ctx, "otlp-listen", addr, st.Handler(), time.Minute)
 }
 
 // read checks a request and answers its body, uncompressed, and whether it is JSON.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/nodestats"
 )
 
@@ -249,5 +250,5 @@ func (st *Store) ListenIngest(ctx context.Context, in Ingest, token string, send
 	intakeStats.mu.Lock()
 	intakeStats.limit = in.Alert401PerMinute
 	intakeStats.mu.Unlock()
-	return serve(ctx, ln, st.IngestHandler(token, sender)), nil
+	return loopback.Run(ctx, ln, st.IngestHandler(token, sender), time.Minute), nil
 }
