@@ -472,7 +472,8 @@ func (e *effScan) matchResults() int64 {
 }
 
 // retries counts, per row, the calls with the arguments of an earlier call in the same
-// session at most retryTurns turns before. Calls whose arguments or turn are unknown
+// session at most retryTurns turns before, the same turn included: an identical call made
+// alongside another does the same work twice. Calls whose arguments or turn are unknown
 // count as none.
 func (e *effScan) retries() {
 	var session string

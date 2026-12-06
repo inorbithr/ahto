@@ -191,12 +191,14 @@ func effResultOf(ring *agenttap.Ring, session, id string, lat time.Duration, fai
 }
 
 // Results join their calls by call_id, each counted once however many sources report
-// it; a call made again with the same arguments within 3 turns is a retry.
+// it; a call made again with the same arguments within 3 turns is a retry, in the same
+// turn too: two identical calls do the work twice.
 func TestGetAgentEfficiencyResults(t *testing.T) {
 	s, ring := newTapServer(t, 64)
 	effReply(ring, "claude", "s1", "m1", 1, 100, 10)
 	effToolCall(ring, agenttap.KindToolCall, "s1", 1, "Read", "", "c1", 7)
 	effToolCall(ring, agenttap.KindToolCall, "s1", 2, "Read", "", "c2", 7)            // a retry of c1
+	effToolCall(ring, agenttap.KindToolCall, "s1", 2, "Read", "", "c9", 7)            // c2 again in its own turn: a retry
 	effToolCall(ring, agenttap.KindToolCall, "s1", 6, "Read", "", "c3", 7)            // 4 turns after c2: not a retry
 	effToolCall(ring, agenttap.KindToolCall, "s1", 6, "Read", "", "c4", 9)            // other arguments
 	effToolCall(ring, agenttap.KindToolCall, "s1", 7, "Read", "", "c7", 0)            // arguments unknown
@@ -218,7 +220,7 @@ func TestGetAgentEfficiencyResults(t *testing.T) {
 	}
 	type res struct{ results, errors, p50, p95, p99, retries int64 }
 	want := map[string]res{
-		"Read":           {3, 1, 10000, 40000, 40000, 1},
+		"Read":           {3, 1, 10000, 40000, 40000, 2},
 		"mcp__gh__issue": {1, 1, 100000, 100000, 100000, 0},
 		"Skill":          {},
 	}

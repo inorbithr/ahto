@@ -201,7 +201,7 @@ Per tool, MCP tool and skill, over a window:
 | loaded | skill loads seen through OTel or hooks |
 | called | `tool_call` and `mcp_call` packets |
 | results, errors | results matched to the row's calls by `call_id`, each counted once whichever sources report it; errors are the ones that failed (built 2026-12-06, step 3n) |
-| retries | the same tool with the same arguments hash again in the same session within 3 turns |
+| retries | the same tool with the same arguments hash again in the same session within 3 turns, the same turn included |
 | median tokens around a call | median of the calling turn's and the next turn's `tokens_in + tokens_out` |
 | wasted: offered, unused | turns that offered it and never called it |
 | wasted: errored | calls that failed |
@@ -643,21 +643,32 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   hooks and OTLP), but no packet carried anything to tell two calls' arguments apart.
   Decided: decode keeps a 64-bit hash of a tool call's arguments on the packet (`ArgsHash`),
   never the arguments; the hash reads the bytes in place and allocates nothing
-  (`BenchmarkArgHash`, 0 allocations, about 1 us a KiB; `BenchmarkDecoder` unchanged against
-  main). The efficiency read matches each result to its call through one map keyed by a hash
-  of the `call_id`, merges the wire's, a hook's and OTLP's reports of one result into one
+  (`BenchmarkArgHash`, 0 allocations). The first version hashed byte by byte (FNV-1a), and
+  the review's bench on the build host (pinned, 6 runs, against main) found the decode path
+  slower for it: `BenchmarkDecoder` Anthropic +2.4%, Responses +4.6%, Chat Completions
+  +1.9%, `ReadRequest` with results +2.1%. The hash now mixes 8 bytes at a time and finds a
+  string's plain run with `bytes.IndexByte`; split anywhere, the same text gives the same
+  hash. `BenchmarkArgHash` fell 78 to 80% against the byte version (raw 2592 to 573 ns,
+  quoted 3209 to 640 ns a call, 10 interleaved runs, p < 0.01), still 0 allocations; the
+  decoder against main is re-measured on the build host. The efficiency read matches each
+  result to its call through one map keyed by a hash of the `call_id`, merges the wire's, a hook's and OTLP's reports of one result into one
   (failed if any says so, the longest latency), and skips a result whose session differs
   from its call's. A row now carries `results`, `errors`, `latency_p50_us`, `latency_p95_us`,
   `latency_p99_us` (nearest rank) and `retries` (the same tool, arguments hash and session
-  within 3 turns of the call before); the response carries `unmatched_results`. The proto
+  within 3 turns of the call before, the same turn included, since two identical calls do the
+  work twice); the response carries `unmatched_results`. The proto
   change is additive (new field numbers only). The latencies are packed as row and value in
   one integer and sorted once; the retry candidates are sorted by a hash of session,
   arguments and row and then compared exactly. Proof: `TestGetAgentEfficiencyResults`
-  (merged sources, a failed result, percentiles, retries inside and outside 3 turns and across
-  sessions, an unmatched result, a reused `call_id` from another session),
-  `TestGetAgentEfficiencyCut`, the allocation test (7 allocations for a full ring);
-  `BenchmarkGetAgentEfficiency` 444 to 456 us on one core against main's 340 to 346 us on the
-  same load, the extra cost being the new per-result work; `TestAgentTapEfficiency` for the
+  (merged sources, a failed result, percentiles, retries inside and outside 3 turns, in the same turn and
+  across sessions, an unmatched result, a reused `call_id` from another session),
+  `TestGetAgentEfficiencyCut`, the allocation test (at most 32 allocations for a full ring and no
+  more than for 256 packets); `BenchmarkGetAgentEfficiency` on the build host 951 to 1062 us
+  against main (+11.6%, 7 to 8 allocations). That bench compares two loads: this change's
+  load adds a call id, arguments and a result to every exchange. On main's load the new code
+  is within noise of main (514 against 532 us, n=8, p=1.0, 10 allocations both, 3.9 to 4.8
+  KiB from the call index), so the 11.6% is the cost of reading results, which runs only
+  when the table is asked for; `TestAgentTapEfficiency` for the
   CLI's columns. Skill loads reported through OTel stay out of scope.
 
 ## One SSE reader (issue 704, 2026-12-04)

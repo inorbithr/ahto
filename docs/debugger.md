@@ -124,7 +124,8 @@ and not called, its definition's size in bytes and the tokens around its calls. 
 - `P50`, `P95` and P99 (in `-o json`): nearest-rank percentiles of the results' latency, from
   the hook or OTLP report that timed the tool.
 - `RETRIES`: calls of the same tool with the same arguments in the same session, within 3
-  turns of the one before. The tap keeps a 64-bit hash of each call's arguments for this,
+  turns of the one before, the same turn included (two identical calls side by side do the
+  work twice). The tap keeps a 64-bit hash of each call's arguments for this,
   never the arguments.
 
 A result whose `call_id` matches no call the tap still keeps is counted under the table, not
