@@ -38,6 +38,9 @@ const remoteOrigin = "https://ahto.example"
 // authorityConfig is the authority block serveIdentity writes; a test sets it before the call.
 var authorityConfig = "{member: true}"
 
+// identityDir is the p2p folder of the last serveIdentity, where the node key is.
+var identityDir string
+
 // serveIdentity runs the command line with the node and the gateway built as `ahto serve`
 // builds them, from a config with p2p on, this node an authority member and
 // protocol.allow_remote as given, and hands the run's context, the member and the
@@ -51,6 +54,7 @@ func serveIdentity(t *testing.T, allowRemote, found bool, check func(ctx context
 	if _, _, err := p2p.LoadKey(filepath.Join(dir, "p2p", "acme.key"), true); err != nil {
 		t.Fatal(err)
 	}
+	identityDir = filepath.Join(dir, "p2p")
 	cfgPath := filepath.Join(dir, "ahto.yaml")
 	writeConfig(t, cfgPath, fmt.Sprintf(`protocol:
   allow_remote: %t

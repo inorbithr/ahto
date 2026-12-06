@@ -24,6 +24,9 @@ const (
 	RubyGems  = "RubyGems"
 )
 
+// Ecosystems are the ecosystems of the manifests Parse reads (the pins are apart).
+var Ecosystems = []string{Go, NPM, Crates, PyPI, Packagist, RubyGems}
+
 // Dependency is one package a manifest pins.
 type Dependency struct {
 	Ecosystem string `json:"ecosystem"`

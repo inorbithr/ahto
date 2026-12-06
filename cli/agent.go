@@ -414,20 +414,30 @@ func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn b
 // off, or no network set up, ctx goes as it is: a gateway that takes no remote clients
 // answers its own machine without a person.
 func signInLocal(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr string) (context.Context, error) {
+	s, err := localSession(ctx, cfg, cc, addr)
+	if err != nil || s == "" {
+		return ctx, err
+	}
+	return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s), nil
+}
+
+// localSession is the session secret signInLocal sends, "" when there is none to send
+// (a gateway elsewhere, no network key, identity off).
+func localSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr string) (string, error) {
 	if !protocol.LoopbackAddr(addr) {
-		return ctx, nil
+		return "", nil
 	}
 	k, self, err := nodeKey(cfg)
 	if err != nil {
-		return ctx, nil //nolint:nilerr // no network key: nothing to sign in with
+		return "", nil //nolint:nilerr // no network key: nothing to sign in with
 	}
 	s, err := identity.SignIn(ctx, cc, k, "", self)
 	switch status.Code(err) {
 	case codes.OK:
-		return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s), nil
+		return s, nil
 	case codes.FailedPrecondition, codes.Unimplemented:
-		return ctx, nil // identity is off
+		return "", nil // identity is off
 	}
 	// Anything else, NOT_FOUND "no genesis yet" included, is shown: identity is on.
-	return ctx, err
+	return "", err
 }
