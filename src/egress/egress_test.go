@@ -209,7 +209,7 @@ func TestRouteRequiresToken(t *testing.T) {
 		_, _ = io.WriteString(w, "ok")
 	}))
 	t.Cleanup(up.Close)
-	logs := &lockedBuf{}
+	logs := &testwait.Buffer{}
 	ctx := zerolog.New(logs).WithContext(t.Context())
 	other := newToken()
 	for _, header := range []string{"x-api-key", "Authorization"} {

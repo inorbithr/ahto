@@ -3,7 +3,6 @@
 package vsock
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/rs/zerolog"
 )
 
@@ -37,28 +37,11 @@ func shortDir(t *testing.T) string {
 }
 
 // logCtx is a context whose zerolog logger writes into the returned buffer.
-func logCtx(t *testing.T) (context.Context, *syncBuffer) {
+func logCtx(t *testing.T) (context.Context, *testwait.Buffer) {
 	t.Helper()
-	buf := &syncBuffer{}
+	buf := &testwait.Buffer{}
 	log := zerolog.New(buf)
 	return log.WithContext(t.Context()), buf
-}
-
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
 }
 
 // echo is a TCP server on 127.0.0.1 that writes back what it reads and half-closes when
@@ -541,7 +524,7 @@ func TestDialUnixChecksTheSocket(t *testing.T) {
 }
 
 // warnings counts the log lines with msg and adds up their suppressed counts.
-func warnings(t *testing.T, logs *syncBuffer, msg string) (lines, suppressed int) {
+func warnings(t *testing.T, logs *testwait.Buffer, msg string) (lines, suppressed int) {
 	t.Helper()
 	for line := range strings.Lines(logs.String()) {
 		var rec struct {

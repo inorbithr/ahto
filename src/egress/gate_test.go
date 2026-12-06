@@ -98,30 +98,12 @@ func echo(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// lockedBuf is a log sink the gate's goroutines may write to at once.
-type lockedBuf struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *lockedBuf) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuf) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
-
 type rig struct {
 	gate *Server
 	dns  *fakeDNS
 	net  *fakeNet
 	up   *httptest.Server
-	logs *lockedBuf
+	logs *testwait.Buffer
 }
 
 // startGate runs a gate for g with the fake resolver and network in front of echo. Names
@@ -133,7 +115,7 @@ func startGate(t *testing.T, ctx context.Context, g Gate, answers map[string][]n
 
 func startGateTo(t *testing.T, ctx context.Context, up *httptest.Server, g Gate, answers map[string][]netip.Addr) *rig {
 	t.Helper()
-	r := &rig{dns: &fakeDNS{answers: answers}, net: &fakeNet{to: up.Listener.Addr().String()}, up: up, logs: &lockedBuf{}}
+	r := &rig{dns: &fakeDNS{answers: answers}, net: &fakeNet{to: up.Listener.Addr().String()}, up: up, logs: &testwait.Buffer{}}
 	g.Resolver, g.Dial, g.refuse = r.dns, r.net.dial, testRefuse
 	log := zerolog.New(r.logs).Level(zerolog.DebugLevel)
 	s, err := StartGate(log.WithContext(ctx), g)
