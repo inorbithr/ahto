@@ -609,6 +609,7 @@ func (s *Server) write(m *Manifest, manifest, module []byte) error {
 		return err
 	}
 	dst := filepath.Join(s.opts.Dir, m.Name)
+	// context.Background(): a cancel must not cut the swap or its rollback short.
 	gone := dst + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if err := retry.Rename(context.Background(), dst, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

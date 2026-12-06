@@ -353,6 +353,7 @@ func removeOld(exe string) {
 // can be, else it stays as target.old until the next upgrade). A virus scanner can hold a
 // file just written, so each rename is retried for a few seconds while Windows says the
 // file is in use (retry.Rename).
+// context.Background() is used because a cancel must not cut the swap or its rollback short.
 func replace(tmp, target string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp, target)

@@ -514,8 +514,13 @@ func verifyStaged(ctx context.Context, dir string) error {
 // fallback path.
 var (
 	swapDirs = exchangeDirs
-	rename   = os.Rename
+	rename   = renameInUse
 )
+
+// renameInUse is os.Rename that waits out a file another process holds for a moment on
+// Windows (retry.Rename). It uses context.Background() so a cancel never cuts a swap or its
+// rollback short.
+func renameInUse(from, to string) error { return retry.Rename(context.Background(), from, to) }
 
 // install puts the staged directory at dest. When dest exists the two are swapped in one
 // step where the system can (so a reader never finds dest missing), else dest is moved
