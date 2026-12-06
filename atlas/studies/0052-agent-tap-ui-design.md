@@ -96,15 +96,15 @@ The owner asked to watch P50, P95 and P99.
 - **Summary mirror:** the backend computes exact nearest-rank p50/p95/p99 over a 4,096-packet ring, in GetAgentEfficiency rows, ListAgentTraffic and every WatchAgentTraffic summary frame. The sample now has `SUMMARY` (`AgentSummary`, p50/p95/p99 for `latency_ms` and `ttft_ms`). `tapStats(packets, summary?)` reads the summary when present and falls back to the shared `percentile` helper otherwise; the stat strip uses the summary for the unfiltered set and the helper once a filter is on. Tests cover both paths.
 - **Duplicates checked:** the no-op `when` was dropped. The provider mapping was folded into one `providerOf`. `pct` (agent-tap.tsx vs city.tsx) and `dash` (agent-tap.tsx vs lenses.tsx) differ in behaviour, so they were not folded. Still standing: the Go percentile in `cmd/tapproto`, `Seg` in `parts.tsx` and `city.tsx`, the unexported `TraceHead` in `debugger.tsx`, `TABLE`'s hard-coded min width, and `attrRows` in `debug.ts`.
 
-## What runs on localhost (2026-12-04)
+## What runs on localhost (2026-12-04, replaced 2026-12-06)
 
-- A real gateway built from this clone: `ahto serve` on `127.0.0.1:8296`, OTLP listener off, a scratch lake of two local repositories and a scratch home folder.
-- The Vite dev server on `127.0.0.1:8295` with `vite.tap.config.ts`: only the Agent Tap paths are answered by the mock (the capture backend, RFC 0045, is not built); every other call goes to the gateway on 8296.
-- Open `http://127.0.0.1:8295/#/debugger?tab=tap`.
+Earlier a Vite config answered the tap paths from a mock because the capture backend was not merged. It is merged
+(RFC 0045), the mock and the sample data are gone, and the dev server proxies every call, tap included, to a real
+gateway (`ahto serve` with its tap listener on).
 
 ## Status
 
-Awaiting the owner's design approval. No UI pull request until then.
+Built on the real API in a draft pull request (2026-12-06).
 
 ## Packets table fit (2026-12-04)
 
