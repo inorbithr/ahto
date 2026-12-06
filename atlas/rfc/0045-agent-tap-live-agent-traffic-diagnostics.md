@@ -601,6 +601,16 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   no tool name, another namespace ending in `__`), `TestSetMCPName` (round trip with
   `SplitMCPName`, the 1 KiB cut, 0 allocations), `TestPushCodexZeroAlloc`;
   `BenchmarkPushCodex` 85 to 90 ns on one core, 0 allocations.
+- 2026-12-06: chunk 3k: the server from a namespace has one reader. Found (review of chunk
+  3j): `pushCodex` trimmed the prefix and the trailing separator from the namespace by hand,
+  and `TestSetMCPName` held no case for an empty server or a server with `__` in its name.
+  Decided: `agenttap.MCPServer(namespace)` gives the server beside `SetMCPName` and
+  `SplitMCPName`, and `pushCodex` calls it. The test now states the limit of the name form:
+  `SetMCPName` writes an empty server or `a__b` as given, `SplitMCPName` refuses the first
+  and cuts the second at its first `__`, so the packet's server field is the one to trust.
+  Proof: `TestMCPServer` (bare, prefixed, trailing separator, `__` inside, prefix alone,
+  empty; 0 allocations), `TestSetMCPName` (the two new cases), `TestPushCodex` unchanged and
+  green, race tests green; `BenchmarkPushCodex` 82.6 to 83.2 ns on one core, 0 allocations.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

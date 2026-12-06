@@ -210,7 +210,7 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 			mcp = mcp || v.GetStringValue() == "mcp"
 		}
 	}
-	server := strings.TrimSuffix(strings.TrimPrefix(namespace, agenttap.MCPPrefix), agenttap.MCPSep)
+	server := agenttap.MCPServer(namespace)
 	switch {
 	case namespace == "functions" || namespace == "" || mcp && server == "":
 		agenttap.SetField(&p.Name, name)
