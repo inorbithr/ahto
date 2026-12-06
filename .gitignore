@@ -39,3 +39,6 @@ deploy/terraform/**/.terraform.lock.hcl
 !deploy/terraform/examples/*/.terraform.lock.hcl
 deploy/ansible/inventory*
 !deploy/ansible/inventory.example.ini
+
+# PR body drafts written next to a checkout (they belong outside it)
+/body-*.md
