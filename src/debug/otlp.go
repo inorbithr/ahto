@@ -82,7 +82,7 @@ func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) 
 		http.Error(w, "Content-Type must be application/x-protobuf or application/json", http.StatusUnsupportedMediaType)
 		return nil, false, false
 	}
-	body := io.Reader(io.LimitReader(r.Body, maxBody+1))
+	body := io.LimitReader(r.Body, maxBody+1)
 	switch r.Header.Get("Content-Encoding") {
 	case "", "identity":
 	case "gzip":
