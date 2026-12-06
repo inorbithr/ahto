@@ -2,6 +2,7 @@
 // folders' upkeep in one line; and the one idle-months rule (workbench-data.ts upkeepState).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Severity } from "../src/gen/ahto/security/v1/security_pb.ts";
 import {
   advisoryDots,
   codeCheck,
@@ -119,6 +120,14 @@ test("osvEcosystems: the OSV names of the project's own manifest ecosystems, fix
     ]),
   );
   assert.deepEqual(got, ["crates.io", "Go", "SwiftURL"]); // ecosystems() order: most own files, then by name
+});
+
+test("severity: every generated Severity value maps to its key", () => {
+  const want: Record<keyof typeof Severity, string> = {
+    UNSPECIFIED: "unknown", UNKNOWN: "unknown", NONE: "none", LOW: "low", MEDIUM: "medium", HIGH: "high", CRITICAL: "critical",
+  };
+  assert.deepEqual(Object.keys(Severity).sort(), Object.keys(want).sort()); // a new enum value must be added here and in security-data.ts
+  for (const [name, n] of Object.entries(Severity)) assert.equal(severityKey(n), want[name as keyof typeof Severity], name);
 });
 
 test("severity: the enum as a key, the facet as counts with every key, int64 strings as numbers", () => {

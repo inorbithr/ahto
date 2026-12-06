@@ -1,6 +1,7 @@
 // The Security posture lens's data (views/security.tsx; atlas/prd/0002-ahto-ui-code-browser.md, chunk 49):
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
+import { Severity } from "./gen/ahto/security/v1/security_pb.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -168,8 +169,15 @@ export const SEVERITY_TEXT: Record<SeverityKey, string> = {
   none: "None",
   unknown: "Not rated",
 };
-const SEVERITY_BY_NUMBER: Record<number, SeverityKey> = { 6: "critical", 5: "high", 4: "medium", 3: "low", 2: "none" };
-/** ahto.security.v1.Severity (UNKNOWN 1 … CRITICAL 6) as a key; UNSPECIFIED and UNKNOWN are "unknown". */
+/** Keyed by the generated enum, so a proto change shows up here instead of drifting. */
+const SEVERITY_BY_NUMBER: Record<number, SeverityKey> = {
+  [Severity.CRITICAL]: "critical",
+  [Severity.HIGH]: "high",
+  [Severity.MEDIUM]: "medium",
+  [Severity.LOW]: "low",
+  [Severity.NONE]: "none",
+};
+/** ahto.security.v1.Severity as a key; UNSPECIFIED and UNKNOWN (and any value this UI does not know) are "unknown". */
 export const severityKey = (n: number): SeverityKey => SEVERITY_BY_NUMBER[n] ?? "unknown";
 
 /** An int64 from the API (bigint after parsing, a string in JSON) as a number. */
