@@ -63,6 +63,23 @@ const (
 	RepositoryNotFound = "repository_not_found"
 )
 
+// Ambiguous is the reason the gateway gives an AmbiguousError.
+const Ambiguous = "ambiguous"
+
+// AmbiguousError is the error of a revision (a short commit id) that more than one commit
+// of a repository starts with. It is one of ErrInvalid: the request is what is wrong, not
+// the lake. Candidates are the full ids it matches (at most two are read).
+type AmbiguousError struct {
+	Name       string
+	Repo       string
+	Candidates []string
+}
+
+func (e AmbiguousError) Error() string {
+	return fmt.Sprintf("%s names more than one commit of %s; give more digits", e.Name, e.Repo)
+}
+func (e AmbiguousError) Unwrap() error { return ErrInvalid }
+
 func invalid(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrInvalid}
 }
@@ -332,7 +349,7 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 		return "", invalid("commit %q is not a commit id (at least %d hex digits); Resolve turns a branch, tag or HEAD into one", id, MinPrefix)
 	}
 	p := strings.ToLower(id)
-	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) LIMIT 2", r.Row.RepoID, p)
+	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) ORDER BY commit_oid LIMIT 2", r.Row.RepoID, p)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +359,11 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 	case 1:
 		return git.OID(res.Rows[0][0].(string)), nil
 	}
-	return "", invalid("%s names more than one commit of %s; give more digits", p, r.Row.DisplayName)
+	ids := make([]string, len(res.Rows))
+	for i, row := range res.Rows {
+		ids[i], _ = row[0].(string)
+	}
+	return "", AmbiguousError{Name: p, Repo: r.Row.DisplayName, Candidates: ids}
 }
 
 // HoldersOf is the ids of the repositories with a commit whose id is or starts with id (at
@@ -352,7 +373,7 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	if _, _, err := git.ParseOID(id); err != nil && !isHexPrefix(id) {
 		return nil, nil
 	}
-	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) LIMIT 2", strings.ToLower(id))
+	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) ORDER BY repo_id LIMIT 2", strings.ToLower(id))
 	if err != nil {
 		return nil, err
 	}
@@ -1054,7 +1075,13 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		c.CommitTS = integer(row[6])
 		commits = append(commits, c)
 	}
-	return commits, next, nil
+	if len(commits) == 0 && after == "" {
+		// The first page is empty: a path no commit ever changed is refused, as Stats refuses
+		// one that is not in the snapshot; a deleted path or a window with no commit is a real
+		// empty answer.
+		err = r.requireHistory(ctx, head, path)
+	}
+	return commits, next, err
 }
 
 // ChangeCount is how many files a commit changed against its first parent, as Commit
@@ -1375,23 +1402,40 @@ func (r *Repo) requireIfEmpty(commit git.OID, path string) func(context.Context)
 	return func(ctx context.Context) error { return r.RequirePath(ctx, commit, path) }
 }
 
-// requireHistory is the PathError for path when an empty answer of the authors query
-// has no history to show for it: path is not in the snapshot of commit and no commit
-// reachable from it ever changed it. A deleted path has history, so it is not refused.
+// requireHistory is the PathError for path when an empty answer of a history read (History,
+// Activity, Authors) has no history to show for it: path is not in the snapshot of commit
+// and no commit of the first-parent chain from it ever changed it. A deleted path has
+// history, so it is not refused; a path whose rows were all cut by a window is not either.
 func (r *Repo) requireHistory(ctx context.Context, commit git.OID, path string) error {
-	err := r.RequirePath(ctx, commit, path)
+	cp, err := cleanPath(path)
+	if err != nil || cp == "" {
+		return nil //nolint:nilerr // an invalid path was refused where it was read; the root is always there
+	}
+	err = r.RequirePath(ctx, commit, path)
 	var pe PathError
 	if !errors.As(err, &pe) {
 		return err
 	}
-	// History reads "." as the root, which is not a missing path.
-	if cp, cerr := cleanPath(path); cerr == nil {
-		if o, err := r.owners(ctx, commit, cp, 1, Range{}); err != nil || len(o) > 0 {
-			return err
-		}
-		return pe
+	if ok, err := r.touched(ctx, commit, cp); err != nil || ok {
+		return err
 	}
-	return nil
+	return pe
+}
+
+// touched is whether any commit of the repository changed path (a file or a directory),
+// whatever its time or branch: the exact "was this path ever there" History and Activity
+// share. It is repository wide, not the chain of head, so a path that is older than the
+// commit, or added later, still answers with its (maybe empty) rows.
+func (r *Repo) touched(ctx context.Context, _ git.OID, path string) (bool, error) {
+	cond, args := pathFilter("x.path", path)
+	q := "SELECT EXISTS (SELECT 1 FROM " + r.changesTable() + " x WHERE x.path IS NOT NULL AND " + cond +
+		" AND x.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?))"
+	res, err := r.e.SQL(ctx, q, append(args, r.Row.RepoID)...)
+	if err != nil {
+		return false, err
+	}
+	ok, _ := res.Rows[0][0].(bool)
+	return ok, nil
 }
 
 // Resolve is rev (a ref of the last snapshot, HEAD or a full object id) peeled to a

@@ -521,10 +521,15 @@ A call over one snapshot refuses a path that is not in that snapshot, the same w
 route: `GetTree`, `GetFile`, `ListFileStats` (and its stream and Arrow `stats`), and the MCP
 tools that read file stats (`hot_files`, `stale_files`, `largest_files` and the others over
 the same query). A call over history keeps answering for a path that was deleted, because it has history:
-`ListHistory` and `GetActivity` (and the Arrow `activity` route and MCP `activity` tool) answer
-empty rows for a path that never existed, and never refuse. `ListAuthors` and `GetUpkeep`
-answer `path_not_found` only when the path is not in the snapshot and no commit reachable from
-it ever changed it, a typo; a deleted path still answers.
+`ListHistory`, `GetActivity` (and the Arrow `activity` route and MCP `activity` tool) and the
+history stream answer `path_not_found` only when no commit of the repository ever changed the
+path, a typo. A path that exists but has no rows in the window (a `since` that matches
+nothing) answers `200` with empty rows. `ListAuthors` and `GetUpkeep` answer `path_not_found`
+when the path is not in the snapshot and no commit of the repository ever changed it.
+
+A name that matches more than one repository, or a short commit id that matches more than one
+commit, answers `400` `invalid_argument` with an `ErrorInfo` reason `ambiguous`, not
+`not_found`. `metadata.candidates` lists the ids to choose from (up to two commit ids).
 
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
