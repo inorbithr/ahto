@@ -467,7 +467,7 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 
 // ListDependencies lists the packages a repository pins at a commit.
 func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDependenciesRequest) (*securityv1.ListDependenciesResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -499,13 +499,13 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 		}
 		out.Dependencies = append(out.Dependencies, m)
 	}
-	out.NextPageToken = paging.Next(offset, size, len(match))
+	out.NextPageToken = paging.Next(offset, size, len(match), paging.Of(req))
 	return out, nil
 }
 
 // ListFindings lists what is wrong in a repository at a commit.
 func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFindingsRequest) (*securityv1.ListFindingsResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 500)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 500, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +577,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	for _, f := range paging.Slice(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
-	out.NextPageToken = paging.Next(offset, size, len(match))
+	out.NextPageToken = paging.Next(offset, size, len(match), paging.Of(req))
 	return out, nil
 }
 

@@ -26,7 +26,7 @@ func (s *Service) ListAuditEvents(ctx context.Context, req *identityv1.ListAudit
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (s *Service) ListAuditEvents(ctx context.Context, req *identityv1.ListAudit
 		}
 	}
 	return &identityv1.ListAuditEventsResponse{
-		Events: events, NextPageToken: paging.Next(from, size, total), TotalSize: int64(total),
+		Events: events, NextPageToken: paging.Next(from, size, total, paging.Of(req)), TotalSize: int64(total),
 	}, nil
 }
 

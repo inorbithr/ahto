@@ -82,6 +82,16 @@ An rpc has three names, and every surface and every allow or deny list takes any
 | Short | `base.Ping` | `<backend>.<Method>`, when it is unique |
 | Tool | `base_ping` | The MCP tool name and the GraphQL field name |
 
+### Paging
+
+A list rpc takes `page_size` and `page_token` and answers `next_page_token`, empty on the
+last page. Pass the token back as you got it; it is opaque. A token belongs to the request
+that made it: it holds a short hash of every field that picks the rows (the repository,
+filters, path, sort), and the same rpc with another value in one of them refuses it with
+`invalid_argument`, "page_token is not one this server gave". Start again without a token
+when you change a filter. `page_size` and `limit` are not part of the hash, so you may
+change the page size between pages.
+
 ### REST
 
 ```sh

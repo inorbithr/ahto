@@ -73,3 +73,21 @@ caps a list that has no next page; it is not paging.
 - 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
   `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
   rule, the token codec or the errors.
+- 2026-12-06 (issue #994): a token is now bound to its request. Asked: a token from one
+  request was accepted by another filter or repository, and the client silently skipped or
+  repeated rows. Found: `paging.Decode` checked only the shape (kind letter and a value);
+  about 28 call sites in `source`, `identity`, `task` and `debug` use `paging.Args` and
+  `paging.Next`, and `ListHistory` builds a commit token through `Encode` and `Decode`.
+  Decided: the token stays opaque base64url, but its value is now `<value>.<hash>`, where
+  the hash is the first 4 bytes (hex) of the SHA-256 of the request with `page_size`,
+  `page_token` and `limit` cleared (`paging.Of`, deterministic proto marshal), so no call
+  site lists fields by hand and a new filter field is bound without a change. `Args`,
+  `Next`, `Encode`, `Decode` and `Offset` take the bind as a required argument so the
+  compiler finds any list that forgets it. A mismatch returns the same `ErrToken`
+  (`invalid_argument`). Commit tokens (`ListHistory`) are bound the same way. Old unbound
+  tokens are refused once, like the 2026-11-25 change. A request field that does not pick
+  rows (a flag that only adds stats) is also in the hash; none of the paged requests has
+  one a client changes mid-walk. Built: `Of` and the bound codec in `src/internal/paging`;
+  every call site passes `paging.Of(req)`. Proof: `TestTokenBoundToRequest` (round trip,
+  mismatch refused, page size change accepted, commit tokens), `TestPageTokenBoundToRequest`
+  (ListTasks with another filter refused) and the existing list tests.

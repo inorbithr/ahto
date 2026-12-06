@@ -167,7 +167,7 @@ func (s *Service) ListPersons(ctx context.Context, req *identityv1.ListPersonsRe
 	if err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (s *Service) ListPersons(ctx context.Context, req *identityv1.ListPersonsRe
 		all = []*identityv1.Person{s.personPB(cur.person)}
 	}
 	return &identityv1.ListPersonsResponse{
-		Persons: paging.Slice(all, from, size), TotalSize: int64(len(all)), NextPageToken: paging.Next(from, size, len(all)),
+		Persons: paging.Slice(all, from, size), TotalSize: int64(len(all)), NextPageToken: paging.Next(from, size, len(all), paging.Of(req)),
 	}, nil
 }
 

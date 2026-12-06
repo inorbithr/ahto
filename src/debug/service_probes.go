@@ -157,7 +157,7 @@ func (s *Server) ListProbes(ctx context.Context, req *debugv1.ListProbesRequest)
 	if err != nil {
 		return nil, err
 	}
-	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500)
+	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Server) ListProbes(ctx context.Context, req *debugv1.ListProbesRequest)
 		return nil, internal(err)
 	}
 	c := s.coder(st)
-	resp := &debugv1.ListProbesResponse{NextPageToken: paging.Next(offset, n, total)}
+	resp := &debugv1.ListProbesResponse{NextPageToken: paging.Next(offset, n, total, paging.Of(req))}
 	for _, r := range rows {
 		resp.Probes = append(resp.Probes, s.probe(ctx, c, r))
 	}

@@ -428,7 +428,7 @@ func (p *plan) misses(lateOnly bool) []*taskv1.Miss {
 
 // PlanTasks plans the open tasks under a root into days.
 func (st *Store) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*taskv1.PlanTasksResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +440,7 @@ func (st *Store) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*
 		Days:          paging.Slice(p.days, offset, size),
 		Planned:       int32(p.planned),
 		Unestimated:   int32(p.unestimated),
-		NextPageToken: paging.Next(offset, size, len(p.days)),
+		NextPageToken: paging.Next(offset, size, len(p.days), paging.Of(req)),
 	}
 	if n := len(p.days); n > 0 {
 		resp.EndsOn = p.days[n-1].GetDay()
@@ -453,7 +453,7 @@ func (st *Store) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*
 
 // GetChain finds the longest chain of open tasks under a root by hours.
 func (st *Store) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*taskv1.GetChainResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -507,13 +507,13 @@ func (st *Store) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*ta
 		}
 	}
 	resp.Tasks = paging.Slice(chain, offset, size)
-	resp.NextPageToken = paging.Next(offset, size, len(chain))
+	resp.NextPageToken = paging.Next(offset, size, len(chain), paging.Of(req))
 	return resp, nil
 }
 
 // ListLate lists the open tasks past their due day or planned to end after it.
 func (st *Store) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*taskv1.ListLateResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -522,5 +522,5 @@ func (st *Store) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*ta
 		return nil, err
 	}
 	late := p.misses(true)
-	return &taskv1.ListLateResponse{Tasks: paging.Slice(late, offset, size), NextPageToken: paging.Next(offset, size, len(late))}, nil
+	return &taskv1.ListLateResponse{Tasks: paging.Slice(late, offset, size), NextPageToken: paging.Next(offset, size, len(late), paging.Of(req))}, nil
 }

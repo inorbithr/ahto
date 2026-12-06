@@ -47,7 +47,7 @@ func checkDepth(d int32) (int, error) {
 
 // ListTasks lists tasks in tree order, filtered and paged.
 func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*taskv1.ListTasksResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 		}
 	}
 	resp.Total = int32(total)
-	resp.NextPageToken = paging.Next(offset, size, total)
+	resp.NextPageToken = paging.Next(offset, size, total, paging.Of(req))
 	return resp, nil
 }
 
@@ -302,7 +302,7 @@ func rollups(nodes []node) map[string]*taskv1.Rollup {
 
 // GetTree reads a subtree in tree order with the rollup of each node, paged.
 func (st *Store) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*taskv1.GetTreeResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 1000, 10000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 1000, 10000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +343,7 @@ func (st *Store) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*task
 		}
 		nodes = kept
 	}
-	resp := &taskv1.GetTreeResponse{Total: int32(len(nodes)), NextPageToken: paging.Next(offset, size, len(nodes))}
+	resp := &taskv1.GetTreeResponse{Total: int32(len(nodes)), NextPageToken: paging.Next(offset, size, len(nodes), paging.Of(req))}
 	for _, n := range paging.Slice(nodes, offset, size) {
 		resp.Nodes = append(resp.Nodes, &taskv1.TreeNode{Task: n.r.proto(), Depth: int32(n.depth), Rollup: ru[n.r.ID]})
 	}
@@ -353,7 +353,7 @@ func (st *Store) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*task
 // ListNext lists what to work on next: ready tasks whose dependencies are all done
 // (or dropped), soonest due first, then by rank.
 func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*taskv1.ListNextResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 20, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 20, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +398,7 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	resp.NextPageToken = paging.Next(offset, size, total)
+	resp.NextPageToken = paging.Next(offset, size, total, paging.Of(req))
 	if total == 0 && offset == 0 {
 		// Nothing is ready: say what is open instead, so an agent knows to set a task ready.
 		hold := append([]string{`t.state = 'backlog'`}, where[1:]...)
@@ -419,7 +419,7 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 
 // ListHistory lists the ops of a task, of its subtree or of every task, newest first.
 func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest) (*taskv1.ListHistoryResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000, paging.Of(req))
 	if err != nil {
 		return nil, err
 	}
@@ -456,7 +456,7 @@ func (st *Store) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest
 	if err != nil {
 		return nil, err
 	}
-	resp := &taskv1.ListHistoryResponse{NextPageToken: paging.Next(offset, size, offset+len(ops))}
+	resp := &taskv1.ListHistoryResponse{NextPageToken: paging.Next(offset, size, offset+len(ops), paging.Of(req))}
 	for _, o := range paging.Slice(ops, 0, size) {
 		resp.Ops = append(resp.Ops, o.proto())
 	}

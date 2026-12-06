@@ -1,6 +1,7 @@
 package task
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -307,7 +308,7 @@ func TestNextAgreesWithPlan(t *testing.T) {
 
 	// A page past the last one is empty too, but the list is not: no hint there.
 	add(t, st, p.GetId(), "c") // a backlog task, so the hint would fire if it were not guarded
-	past := paging.Encode(paging.KindOffset, "5")
+	past := paging.Encode(paging.KindOffset, "5", paging.Of(&taskv1.ListNextRequest{ParentId: p.GetId()}))
 	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId(), PageSize: 1, PageToken: past})
 	if err != nil || len(next.GetTasks()) != 0 || next.GetHint() != "" {
 		t.Fatalf("next past the last page = %v (hint %q), %v; want an empty page and no hint", next.GetTasks(), next.GetHint(), err)
@@ -347,5 +348,29 @@ func TestMissNamesTask(t *testing.T) {
 	m := plan.GetMisses()[0]
 	if got := m.GetTask(); got.GetId() == "" || !proto.Equal(got, &taskv1.Task{Id: got.GetId(), Title: "a"}) || m.GetDueOn() != "2026-11-01" {
 		t.Fatalf("miss = %v, want the task's id and title only, and its due day beside it", m)
+	}
+}
+
+// A page token is made for the request that gave it: with another filter it is refused.
+func TestPageTokenBoundToRequest(t *testing.T) {
+	st := openStore(t)
+	ctx := t.Context()
+	p := add(t, st, "", "project")
+	for _, n := range []string{"a", "b", "c"} {
+		add(t, st, p.GetId(), n)
+	}
+	first, err := st.ListTasks(ctx, &taskv1.ListTasksRequest{ParentId: p.GetId(), PageSize: 1})
+	if err != nil || first.GetNextPageToken() == "" {
+		t.Fatalf("first page %v, %v; want a next token", first, err)
+	}
+	tok := first.GetNextPageToken()
+	// The same filter with another page size takes the token.
+	if _, err := st.ListTasks(ctx, &taskv1.ListTasksRequest{ParentId: p.GetId(), PageSize: 2, PageToken: tok}); err != nil {
+		t.Fatalf("same filter, new size: %v", err)
+	}
+	// Another filter refuses it with the one paging error.
+	_, err = st.ListTasks(ctx, &taskv1.ListTasksRequest{ParentId: p.GetId(), States: []taskv1.State{taskv1.State_STATE_READY}, PageSize: 1, PageToken: tok})
+	if !errors.Is(err, paging.ErrToken) {
+		t.Fatalf("other filter with the old token: %v, want %v", err, paging.ErrToken)
 	}
 }
