@@ -871,7 +871,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
     row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
 		"owner": `
-  SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
+  SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || coalesce(strftime(to_timestamp(max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `)), '%Y-%m-%d'), 'unknown'),
     row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
 		"co_change": `
@@ -1239,7 +1239,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
     row_number() OVER (ORDER BY pos, commit_oid) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
   UNION ALL
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
-    count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
+    count(DISTINCT commit_oid) || ' change(s), last ' || coalesce(strftime(to_timestamp(max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `)), '%Y-%m-%d'), 'unknown') ||
     CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
     row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`

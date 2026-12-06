@@ -2,6 +2,7 @@ package egress
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"io"
@@ -37,6 +38,14 @@ func upstream(t *testing.T, next chan struct{}) *httptest.Server {
 			}
 			return
 		}
+		if r.URL.Path == "/base/v1/gzip" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			z := gzip.NewWriter(w)
+			_, _ = io.WriteString(z, "unzipped")
+			_ = z.Close()
+			return
+		}
+		w.Header().Set("Got-Proxy-Authorization", r.Header.Get("Proxy-Authorization"))
 		w.Header().Set("Got-Key", r.Header.Get("X-Api-Key"))
 		w.Header().Set("Got-Authorization", r.Header.Get("Authorization"))
 		w.Header().Set("Got-Path", r.URL.Path)

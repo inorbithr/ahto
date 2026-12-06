@@ -16,6 +16,7 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -46,6 +47,8 @@ type Server struct {
 	stats atomic.Pointer[nodestats.Collector]
 	// calls is SetCalls: the gateway's MCP call log.
 	calls atomic.Pointer[protocol.CallLog]
+	// tap is SetTap: the agent tap whose traffic ListAgentTraffic and WatchAgentTraffic read.
+	tap atomic.Pointer[agenttap.Tap]
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off

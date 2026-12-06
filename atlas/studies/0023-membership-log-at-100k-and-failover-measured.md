@@ -151,6 +151,43 @@ L/2. It kills the leader three times and polls every millisecond.
 The election stays well inside L/2 = 5 s. The new lease arrives on each survivor's own
 L/2 schedule, so 5 s is by design and not a delay. The old leader's leases cover the gap.
 
+### A starved run is measured again (2026-12-06, issue #968)
+
+**What failed.** On run 47616432626 (2026-12-06, a pull request with no Go change; main
+was green on 1667c318) `TestLeaseFailoverDefaults/0` failed after 15.47 s with
+`a survivor lost its lease 9.969798399s after the leader died`. Its setup took about 5.5 s
+where it takes about 1.4 s, and the other two kills of the same run passed (elected
+1.37 s and 2.38 s, leased from the new leader after 4.74 s and 4.99 s). A rerun passed.
+
+**Cause.** The test bounds real time: an election within L/2 and no survivor unleased
+until the last old lease has run out. The leases run on the monotonic clock, so a runner
+that holds the whole process for seconds (CPU steal, a paused VM) makes a lease run out
+with no renewal sent, and the poll sees it. That is the machine, not the protocol. It was
+not reproduced by load alone on the build host: 36 runs on 4 cores with 6 processes, 32 runs
+on 2 cores with 8 processes and 6 busy loops, and 300 runs of the short-L twin
+(`TestLeaseFailover`) on 2 cores all passed, with elections in 1.1 to 3.3 s. Pausing the
+test process with SIGSTOP for 8 s, 4 s after it starts (in the middle of the first kill),
+gives the same line as CI: `a survivor lost its lease 9.98s after the leader died`.
+It was also checked that the two survivors are already connected before the kill, so a
+dial collision between them is not the cause. This is an inference from the matching
+symptom; the CI log of the failed attempt holds no timing beyond what is quoted above.
+
+**Fix.** Test only, no production change. `failover` became `measureFailover`, which
+returns an error and the longest gap between two looks of its own 1 ms poll (`failover`
+keeps the fatal wrapper for `TestLeaseFailover`). In `TestLeaseFailoverDefaults` a failed
+run whose poll went unscheduled for more than `stallGap` (L/16, 625 ms, the lease's own
+retry period) is measured again on a fresh cluster, up to three times, then skipped. A
+failed run with no such gap still fails, so a slow election or a real lost lease with a
+healthy scheduler is still caught. The wait stays event-shaped (a leader, a lease); the
+kill-to-lease bounds are the thing under test and keep real time, so they cannot be made
+event-driven.
+
+**Proof (the build host, `-race`, taskset).** The stall injection above: before, FAIL
+in `/0` with the CI line; after, `try 1: the poll went unscheduled for 8.0s, so the run is
+the machine's: a survivor lost its lease 9.99s after the leader died`, a fresh cluster
+measured, PASS (elected 1.4, 1.8, 2.5 s; leased from the new leader 5.0 s). Load runs of
+the new test are listed in the pull request.
+
 ### The model
 
 `TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state

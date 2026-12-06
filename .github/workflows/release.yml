@@ -108,14 +108,16 @@ jobs:
       - if: ${{ !matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: mise exec -- scripts/build.sh "$TARGET"
       # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
       # The files are made the runner user's again at the end, so the later steps can read them.
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
-          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
               # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
               apk add --no-cache build-base git mimalloc-dev
@@ -213,6 +215,7 @@ jobs:
       - env:
           TARGETS: ${{ matrix.targets }}
           RUN_TARGET: ${{ matrix.run }}
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
           # shellcheck disable=SC2086 # TARGETS is a list of targets from the matrix
           AHTO_LIGHT=1 mise exec -- scripts/build.sh $TARGETS
@@ -647,7 +650,10 @@ jobs:
         run: |
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
-          ( umask 077; printf '%s\n' "$PUBLISH_KEY" >"$work/publisher.key" )
+          # The secret is the key file in base64 (one line): the file is binary, which a secret
+          # cannot hold. A decode failure names the secret and never its value.
+          ( umask 077; printf '%s' "$PUBLISH_KEY" | base64 -d >"$work/publisher.key" ) 2>/dev/null ||
+            { echo "::error::secret AHTO_PUBLISH_KEY is not valid base64 of the publisher key file: use one line of base64, no CRLF or spaces (docs/development.md)"; exit 1; }
           chmod 600 "$work/publisher.key"
           unset PUBLISH_KEY
           export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"

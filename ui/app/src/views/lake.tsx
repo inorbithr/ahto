@@ -38,7 +38,7 @@ import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
-import { dayText, whenText } from "../format.ts";
+import { dayText, plural, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { Fill, Trend } from "../charts.tsx";
 import {
@@ -143,8 +143,6 @@ import {
   type RailItem,
 } from "./workbench.tsx";
 
-export const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const monthText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", {
     month: "long",

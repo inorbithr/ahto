@@ -35,6 +35,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/retry"
 )
 
 // Name is the server's backend name in the gateway: its tools are function_<method>.
@@ -608,12 +609,13 @@ func (s *Server) write(m *Manifest, manifest, module []byte) error {
 		return err
 	}
 	dst := filepath.Join(s.opts.Dir, m.Name)
+	// context.Background(): a cancel must not cut the swap or its rollback short.
 	gone := dst + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := os.Rename(dst, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := retry.Rename(context.Background(), dst, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Rename(gone, dst)
+	if err := retry.Rename(context.Background(), tmp, dst); err != nil {
+		_ = retry.Rename(context.Background(), gone, dst)
 		return err
 	}
 	return os.RemoveAll(gone)

@@ -39,7 +39,7 @@ func AgentCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			gatewayFlag(""),
 		},
-		Commands: []*ucli.Command{agentRun(), agentRuns()},
+		Commands: []*ucli.Command{agentRun(), agentRuns(), agentTap()},
 	}
 }
 

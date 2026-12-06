@@ -285,7 +285,7 @@ func (r *Repo) SearchPeople(ctx context.Context, head git.OID, words []string, l
 	cond := a.match("lower(author_name)", words)
 	rank := a.rank("author_name", "lower(author_name)", words)
 	q := `SELECT author_name, commits, last_ts, ` + rank + ` AS rank, count(*) OVER (), noreply, emails FROM (
-  SELECT author_name, count(*) AS commits, max(author_ts) AS last_ts,
+  SELECT author_name, count(*) AS commits, max(author_ts) FILTER (WHERE ` + PlausibleSQL("author_ts") + `) AS last_ts,
     max(author_email) FILTER (WHERE author_email LIKE '%@users.noreply.github.com' OR author_email LIKE '%@users.noreply.gitlab.com') AS noreply,
     list(DISTINCT lower(trim(author_email))) FILTER (WHERE author_email IS NOT NULL) AS emails
   FROM (` + commits + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
