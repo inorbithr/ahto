@@ -36,8 +36,7 @@ var (
 	ciPath    = regexp.MustCompile(`(?i)(^|/)(\.github/(workflows|actions)/|\.gitlab-ci\.ya?ml$|\.gitlab/ci/|\.circleci/|` +
 		`\.buildkite/|\.travis\.ya?ml$|jenkinsfile$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.ya?ml$|\.drone\.ya?ml$|` +
 		`\.woodpecker(/|\.ya?ml$)|cloudbuild\.ya?ml$|appveyor\.ya?ml$|\.github/dependabot\.ya?ml$|renovate\.json5?$)`)
-	testPath = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
+	testPath  = regexp.MustCompile(testPathExpr("tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures"))
 	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
 		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
 		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +
@@ -79,6 +78,11 @@ const (
 	RunnerCPP    = "cpp"
 )
 
+// bareTestJS is a JS or TS test file named only test or tests (test.js, src/tests.ts): the
+// folder-less convention of node:test and small packages. testPath and nonProductTest take
+// it too, so there is one copy.
+var bareTestJS = `(^|/)tests?` + JSExtRegexp
+
 // testNames is the one table of test file names: per runner, the conventions that name a
 // test file by its own name (not its folder), as a regexp without its trailing $.
 var testNames = []struct {
@@ -87,18 +91,18 @@ var testNames = []struct {
 }{
 	{runner: RunnerGo, pattern: `_test\.go`},
 	{runner: RunnerPython, pattern: `_test\.py|(^|/)test_[^/]*\.py`},
-	{runner: RunnerJS, pattern: `\.(test|spec)\.[cm]?[jt]sx?`},
-	{runner: RunnerJava, pattern: `Tests?\.java`},
-	{runner: RunnerKotlin, pattern: `Tests?\.kt`},
-	{runner: RunnerCSharp, pattern: `Tests?\.cs`},
-	{runner: RunnerRust, pattern: `_test\.rs`},
+	{runner: RunnerJS, pattern: `\.(test|spec)` + JSExtRegexp + `|` + bareTestJS},
+	{runner: RunnerJava, pattern: `Tests?` + ExtRegexp(JavaExts)},
+	{runner: RunnerKotlin, pattern: `Tests?` + ExtRegexp(KotlinExts)},
+	{runner: RunnerCSharp, pattern: `Tests?` + ExtRegexp(CSharpExts)},
+	{runner: RunnerRust, pattern: `_test` + ExtRegexp(RustExts)},
 	{runner: RunnerC, pattern: `_test\.c`},
 	{runner: RunnerCPP, pattern: `_test\.(cc|cpp)`},
 }
 
 // RustIntegrationTest is the name of a Rust integration test, tests/<file>.rs. It is a test by
 // its folder, so TestFilePattern leaves it out; relevant_tests adds it for Rust trees.
-const RustIntegrationTest = `(^|/)tests/[^/]+\.rs$`
+var RustIntegrationTest = `(^|/)tests/[^/]+` + ExtRegexp(RustExts) + `$`
 
 // TestFilePattern is every runner's file-name convention in one regexp (_test.go, test_x.py,
 // x.test.ts, FooTests.java, _test.rs). The lake's isTest SQL and the self-review use it, so
@@ -127,6 +131,17 @@ func RunnerPattern(runner string) string {
 		}
 	}
 	return ""
+}
+
+// RunnerPatterns is the file-name regexp of the test files of any of the runners, for SQL.
+func RunnerPatterns(runners ...string) string {
+	var all []string
+	for _, r := range runners {
+		if p := RunnerPattern(r); p != "" {
+			all = append(all, p)
+		}
+	}
+	return strings.Join(all, "|")
 }
 
 // TestRunner says which runner the test file p belongs to, by its name, or "" when p is not
@@ -171,8 +186,7 @@ var (
 	// or a test file name. Unlike the role's testPath it leaves out spec/ and fixtures/
 	// folders on their own (app/spec/openapi.go and internal/fixtures/db.go ship); those
 	// count only with a test file name or under a test folder.
-	nonProductTest = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|e2e)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
+	nonProductTest = regexp.MustCompile(testPathExpr("tests?|testdata|__tests__|__mocks__|e2e"))
 	// examplePath: plural examples/ and samples/ folders anywhere, and a top-level
 	// example, sample or demo folder. pkg/example/ and cmd/demo/ are real packages.
 	examplePath = regexp.MustCompile(`(?i)((^|/)(examples|samples)/|^(example|sample|demos?)/)`)
@@ -270,4 +284,71 @@ func Of(p, language string, generated bool) string {
 		return Code
 	}
 	return Other
+}
+
+// JSExts are the extensions of JavaScript and TypeScript source, the one list the SQL rules
+// (relevant_tests imports and tests), the security scan and the parser's language table are
+// held to (a test in src/parse fails when they differ).
+var JSExts = []string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+
+// The other test-bearing languages the relevant_tests SQL names by extension. C# and Kotlin
+// are not parsed, so only the others are checked against the parser's table. PythonExts is
+// .py alone: the SQL runs pytest on a source file, not on a .pyi stub.
+var (
+	CSharpExts = []string{".cs"}
+	JavaExts   = []string{".java"}
+	KotlinExts = []string{".kt"}
+	JVMExts    = append(append([]string{}, JavaExts...), KotlinExts...)
+	GoExts     = []string{".go"}
+	PythonExts = []string{".py"}
+	RustExts   = []string{".rs"}
+)
+
+// ExtsSQL is a language's extensions as the body of an SQL IN list: '.js', '.jsx', ...
+func ExtsSQL(exts []string) string { return "'" + strings.Join(exts, "', '") + "'" }
+
+// EndsWith is the SQL test that a path column ends in one of a language's extensions
+// (RustExts and the others). For one extension it is a plain ends_with.
+func EndsWith(col string, exts []string) string {
+	a := make([]string, len(exts))
+	for i, e := range exts {
+		a[i] = "ends_with(" + col + ", '" + e + "')"
+	}
+	if len(a) == 1 {
+		return a[0]
+	}
+	return "(" + strings.Join(a, " OR ") + ")"
+}
+
+// ExtRegexp is a language's extensions as a regexp alternation with no anchor: \.(js|jsx|...).
+// Every hand-written pattern that names a language by extension is built from it.
+func ExtRegexp(exts []string) string {
+	a := make([]string, len(exts))
+	for i, e := range exts {
+		a[i] = regexp.QuoteMeta(strings.TrimPrefix(e, "."))
+	}
+	return `\.(` + strings.Join(a, "|") + `)`
+}
+
+// JSExtsSQL is JSExts as the body of an SQL IN list.
+var JSExtsSQL = ExtsSQL(JSExts)
+
+// JSExtRegexp is JSExts as a regexp, \.(js|jsx|...), without an anchor.
+var JSExtRegexp = ExtRegexp(JSExts)
+
+// JSConfigExts are the extensions a JavaScript or TypeScript tool config file takes
+// (vitest.config.ts, jest.config.cjs): the script extensions without JSX, which a config
+// never uses. JSONConfigExts adds .json for jest.config.json.
+var (
+	JSConfigExts     = []string{".js", ".ts", ".mjs", ".cjs", ".mts", ".cts"}
+	JSONConfigExts   = append(append([]string{}, JSConfigExts...), ".json")
+	JSConfigRegexp   = ExtRegexp(JSConfigExts)
+	JSONConfigRegexp = ExtRegexp(JSONConfigExts)
+)
+
+// testPathExpr is the one test-path pattern: the folders alternation dirs, then the test file names.
+// testPath and nonProductTest differ only in dirs.
+func testPathExpr(dirs string) string {
+	return `(?i)((^|/)(` + dirs + `)/|` +
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$|` + bareTestJS + `$)`
 }

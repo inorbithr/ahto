@@ -83,7 +83,7 @@ func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit 
 		}
 		o, err := r.At(ctx, commit, "commit")
 		if err != nil {
-			return "", "", grpcError(err)
+			return "", "", StatusOf(err)
 		}
 		return row.RepoID, string(o), nil
 	}
@@ -123,7 +123,7 @@ func (q functionSQL) QueryArrow(ctx context.Context, sql string, args ...any) (a
 		done()
 		return nil, err
 	}
-	r, err := q.s.selectArrow(ctx, st.engine, sql, query.MaxSelectRows)
+	r, err := q.s.workers.selectArrow(ctx, st.engine, sql, query.MaxSelectRows)
 	if err != nil {
 		release()
 		done()

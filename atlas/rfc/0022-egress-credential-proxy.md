@@ -651,3 +651,20 @@ both through-proxy tests fail. `GOOS=windows` and `GOOS=linux` builds of `./src/
   check. Package tests pass with the race detector, codex-cli 0.167.0 was seen honouring
   the provider override over a user `config.toml`, and each new test fails with its check
   removed.
+- 2026-12-04: issue #796 (found in the review of #793). The rule "https, or http to a
+  loopback host" was written three times (egress.UpstreamURL, upgrade, decide). It is now
+  one function, `loopback.HTTPSOrLocal`, next to `loopback.Host`, so upgrade and decide do
+  not import egress; `egress.UpstreamURL` is gone. Each caller keeps its own wording and
+  extra checks (decide still refuses credentials in `parseURL`). One table test covers
+  `http://127.0.0.1@evil`, `127.0.0.1.example.test`, an empty host, ftp and `[::1]`. Known
+  copies left: `bundle/fetch.go` (own `isLoopback`) and `agent/settings.go` peerURL.
+- 2026-12-04: issue #813 (the copies #796 left). `bundle/fetch.go` `checkScheme` and
+  `agent/settings.go` `peerURL` now call `loopback.HTTPSOrLocal`; the bundle `isLoopback`
+  is gone. Each keeps its own error text and extra checks (peerURL still refuses a path,
+  login, query). `agent/dispatch.go` `dialPeer` only picks TLS by scheme after `peerURL`,
+  so it needed no change. Found by search and left alone on purpose: `decide` base_url
+  (any scheme, loopback host only), `function/service.go` download (https, or http while
+  the gateway takes no remote clients, a server-mode flag and not a host rule),
+  `agent/settings.go` mcp url and `decide/settings.go` (http or https, any host, config
+  shape checks). Tests: bundle fetch refuses plain http to a remote host and a redirect to
+  one, peer settings refuse it, and a new `dialPeer` test refuses it before dialling.

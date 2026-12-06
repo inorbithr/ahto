@@ -250,6 +250,10 @@ type tsx struct {
 	// (rustReexport).
 	pubUse    []lake.ImportRow
 	hiddenPub []hiddenItem
+	// testMacros are the macro_rules macros of the file that write tests, by name (issue 924).
+	testMacros map[string]*testMacro
+	// macroTpl are the name templates of the test fns the rule being read writes, in order.
+	macroTpl []nameTpl
 }
 
 func treeSitter(lang string, src []byte, o Options) *Result {
@@ -503,6 +507,9 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 		return -1
 	}
 	nm := t.text(name)
+	if kind == "test" {
+		nm = unquote(nm)
+	}
 	if nm == "" {
 		return -1
 	}
@@ -532,7 +539,7 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 		if _, ok := t.methods[memberKey{container, nm}]; !ok {
 			t.methods[memberKey{container, nm}] = idx
 		}
-	} else if _, ok := t.syms[nm]; !ok {
+	} else if _, ok := t.syms[nm]; !ok && kind != "test" { // a title names no function
 		t.syms[nm] = idx
 	}
 	return idx

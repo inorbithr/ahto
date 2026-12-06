@@ -12,8 +12,8 @@ import (
 // until ctx ends. It answers the address it listens on. flag names the setting in its
 // errors. A request whose Host is not this machine is refused before h sees it, so a
 // web page cannot reach the listener through a DNS name that points here (DNS
-// rebinding). There is no write timeout: the listeners stream.
-func Serve(ctx context.Context, flag, addr string, h http.Handler) (string, error) {
+// rebinding). write is the write timeout; 0 leaves none, for a listener that streams.
+func Serve(ctx context.Context, flag, addr string, h http.Handler, write time.Duration) (string, error) {
 	if !Addr(addr) {
 		return "", fmt.Errorf("--%s %s is not a loopback address: it has no sign-in; reach a remote one through an SSH tunnel", flag, addr)
 	}
@@ -21,7 +21,22 @@ func Serve(ctx context.Context, flag, addr string, h http.Handler) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("--%s: %w", flag, err)
 	}
-	srv := &http.Server{Handler: hosts{h}, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
+	return Run(ctx, ln, hosts{h}, write), nil
+}
+
+// Run serves h on ln until ctx ends, then shuts it down, and answers the address. It is
+// the one place ahto's side listeners (OTLP, the remote intake, the agent tap, pprof) set
+// their server limits, so a slow or oversized client holds none of them. write is the
+// write timeout; 0 leaves none, for a listener that streams.
+func Run(ctx context.Context, ln net.Listener, h http.Handler, write time.Duration) string {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		WriteTimeout:      write,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
 	go func() { _ = srv.Serve(ln) }()
 	go func() {
 		<-ctx.Done()
@@ -29,7 +44,7 @@ func Serve(ctx context.Context, flag, addr string, h http.Handler) (string, erro
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	return ln.Addr().String(), nil
+	return ln.Addr().String()
 }
 
 // hosts refuses a request whose Host is not this machine.

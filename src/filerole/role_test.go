@@ -1,6 +1,8 @@
 package filerole
 
 import (
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/go-enry/go-enry/v2"
@@ -169,6 +171,11 @@ func TestIsTestAndRunner(t *testing.T) {
 		{"web/a.spec.tsx", true, true, RunnerJS},
 		{"src/FooTests.java", true, true, RunnerJava},
 		{"src/Foo.kt", false, false, ""},
+		{"web/test.js", true, true, RunnerJS},
+		{"tests.ts", true, true, RunnerJS},
+		{"pkg/lib/test.mjs", true, true, RunnerJS},
+		{"web/attest.js", false, false, ""},
+		{"web/contest.ts", false, false, ""},
 		{"a/x_test.cc", true, true, RunnerCPP},
 		{"a/tests/helper.go", false, true, ""},
 		{"a/fixtures/data.json", false, true, ""},
@@ -187,5 +194,135 @@ func TestIsTestAndRunner(t *testing.T) {
 	}
 	if RunnerPattern(RunnerGo) != `(_test\.go)$` || RunnerPattern("nope") != "" {
 		t.Errorf("RunnerPattern = %q", RunnerPattern(RunnerGo))
+	}
+}
+
+// TestTestPathPatterns pins what the two test-path patterns (one expression, two folder lists) match:
+// spec/ and fixtures/ folders alone are tests for the role (testPath) but not for NonProduct.
+func TestTestPathPatterns(t *testing.T) {
+	for p, want := range map[string][2]bool{
+		"a/test/x.go":             {true, true},
+		"tests/x.go":              {true, true},
+		"a/testdata/x.go":         {true, true},
+		"a/__tests__/x.js":        {true, true},
+		"a/__mocks__/x.js":        {true, true},
+		"e2e/x.go":                {true, true},
+		"a/spec/openapi.go":       {true, false},
+		"internal/fixtures/db.go": {true, false},
+		"a/b_test.go":             {true, true},
+		"a/b.spec.ts":             {true, true},
+		"a/test_b.py":             {true, true},
+		"a/conftest.py":           {true, true},
+		"src/tests.rs":            {true, true},
+		"a/b.go":                  {false, false},
+		"a/contest/b.go":          {false, false},
+		"a/specs/b.go":            {true, false},
+	} {
+		if got := testPath.MatchString(p); got != want[0] {
+			t.Errorf("testPath(%q) = %v, want %v", p, got, want[0])
+		}
+		if got := nonProductTest.MatchString(p); got != want[1] {
+			t.Errorf("nonProductTest(%q) = %v, want %v", p, got, want[1])
+		}
+	}
+}
+
+// TestExtHelpers (issue 928): the extension helper builds the SQL list and the regexp every
+// hand-written pattern uses, and the folded test-path patterns still match what they did.
+func TestExtHelpers(t *testing.T) {
+	if got, want := ExtsSQL(JVMExts), "'.java', '.kt'"; got != want {
+		t.Errorf("ExtsSQL(JVMExts) = %s, want %s", got, want)
+	}
+	if got, want := ExtRegexp(KotlinExts), `\.(kt)`; got != want {
+		t.Errorf("ExtRegexp(KotlinExts) = %s, want %s", got, want)
+	}
+	if got, want := JSExtRegexp, `\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)`; got != want {
+		t.Errorf("JSExtRegexp = %s, want %s", got, want)
+	}
+	re := regexp.MustCompile("^(" + JSExtRegexp[2:] + ")$")
+	for _, e := range JSExts {
+		if !re.MatchString(e[1:]) {
+			t.Errorf("JSExtRegexp does not match %s", e)
+		}
+	}
+}
+
+// TestJSConfigExts pins the vitest and jest config patterns the relevant_tests npm stage builds
+// from JSConfigExts and JSONConfigExts to what its hand-written forms matched,
+// [cm]?[jt]s and [cm]?[jt]s(on)?, except .tson, .cjson and .mjson, which no tool reads.
+func TestJSConfigExts(t *testing.T) {
+	vitest := regexp.MustCompile(`(^|/)vitest\.config` + JSConfigRegexp + `$`)
+	jest := regexp.MustCompile(`(^|/)jest\.config` + JSONConfigRegexp + `$`)
+	oldVitest := regexp.MustCompile(`(^|/)vitest\.config\.[cm]?[jt]s$`)
+	oldJest := regexp.MustCompile(`(^|/)jest\.config\.[cm]?[jt]s(on)?$`)
+	for _, c := range []struct {
+		path         string
+		vitest, jest bool
+	}{
+		{"vitest.config.ts", true, false},
+		{"vitest.config.js", true, false},
+		{"web/vitest.config.mts", true, false},
+		{"vitest.config.cjs", true, false},
+		{"vitest.config.mjs", true, false},
+		{"vitest.config.cts", true, false},
+		{"vitest.config.json", false, false},
+		{"vitest.config.tsx", false, false},
+		{"vitest.config.jsx", false, false},
+		{"vitest.config.ts.bak", false, false},
+		{"myvitest.config.ts", false, false},
+		{"jest.config.js", false, true},
+		{"jest.config.ts", false, true},
+		{"app/jest.config.cjs", false, true},
+		{"jest.config.mjs", false, true},
+		{"jest.config.mts", false, true},
+		{"jest.config.cts", false, true},
+		{"jest.config.json", false, true},
+		{"jest.config.tsx", false, false},
+		{"jest.config.json5", false, false},
+		{"jest.config", false, false},
+		{"vite.config.ts", false, false},
+	} {
+		if got := vitest.MatchString(c.path); got != c.vitest {
+			t.Errorf("vitest %s = %v", c.path, got)
+		}
+		if got := jest.MatchString(c.path); got != c.jest {
+			t.Errorf("jest %s = %v", c.path, got)
+		}
+		if oldVitest.MatchString(c.path) != c.vitest || oldJest.MatchString(c.path) != c.jest {
+			t.Errorf("%s drifted from the hand-written pattern", c.path)
+		}
+	}
+	for _, p := range []string{"jest.config.tson", "jest.config.cjson", "jest.config.mjson"} {
+		if jest.MatchString(p) || !oldJest.MatchString(p) {
+			t.Errorf("%s: the old pattern matched it by accident and the new one must not", p)
+		}
+	}
+	if JSConfigRegexp != `\.(js|ts|mjs|cjs|mts|cts)` || JSONConfigRegexp != `\.(js|ts|mjs|cjs|mts|cts|json)` {
+		t.Errorf("config regexps drifted: %s %s", JSConfigRegexp, JSONConfigRegexp)
+	}
+	for _, e := range JSConfigExts {
+		if !slices.Contains(JSExts, e) {
+			t.Errorf("%s is not a JS extension", e)
+		}
+	}
+}
+
+// TestRustExtHelpers (issue 943): one extension gives the plain ends_with the hand-written
+// checks were, several give an OR, and the regexps built from RustExts match what the literal
+// ones did.
+func TestRustExtHelpers(t *testing.T) {
+	if got, want := EndsWith("path", RustExts), "ends_with(path, '.rs')"; got != want {
+		t.Errorf("EndsWith(RustExts) = %q, want %q", got, want)
+	}
+	if got, want := EndsWith("p", JVMExts), "(ends_with(p, '.java') OR ends_with(p, '.kt'))"; got != want {
+		t.Errorf("EndsWith(JVMExts) = %q, want %q", got, want)
+	}
+	if got, want := RustIntegrationTest, `(^|/)tests/[^/]+\.(rs)$`; got != want {
+		t.Errorf("RustIntegrationTest = %q, want %q", got, want)
+	}
+	for p, want := range map[string]string{"src/a_test.rs": RunnerRust, "src/a.rs": "", "src/a_test.rss": ""} {
+		if got := TestRunner(p); got != want {
+			t.Errorf("TestRunner(%q) = %q, want %q", p, got, want)
+		}
 	}
 }

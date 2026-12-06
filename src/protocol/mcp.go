@@ -75,6 +75,12 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
+	if v.repo != "" {
+		// Added after the call log, so it runs first and the log has the filled repository.
+		s.AddReceivingMiddleware(g.scopeRepo(v.repo))
+	}
+	// Added last, so it runs first: the alias is the advertised name before scopeRepo and the call log see it.
+	s.AddReceivingMiddleware(g.aliasRepo)
 	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
@@ -87,17 +93,26 @@ func (g *Gateway) hiddenCall(v view, name string) mcp.ToolHandler {
 	if name == DescribeTools || v.has(name) {
 		return nil
 	}
+	e, ok := g.entry(name)
+	if !ok {
+		return nil
+	}
+	if v.brief && !v.schema {
+		return e.call
+	}
+	return e.fullCall
+}
+
+// entry is the tool the gateway serves by that name, listed on a view or not.
+func (g *Gateway) entry(name string) (toolEntry, bool) {
 	g.viewsMu.Lock()
 	defer g.viewsMu.Unlock()
 	for _, e := range g.entries {
 		if e.full.Name == name {
-			if v.brief && !v.schema {
-				return e.call
-			}
-			return e.fullCall
+			return e, true
 		}
 	}
-	return nil
+	return toolEntry{}, false
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
@@ -201,7 +216,8 @@ func (nopWriteCloser) Close() error { return nil }
 func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		paged := linePaged(rpc)
-		args, maxBytes, skip, err := sizeOptions(req.Params.Arguments, paged)
+		a, _ := argsFor(ctx, req.Params.Arguments)
+		args, maxBytes, skip, err := sizeOptions(a, paged)
 		if err != nil {
 			return toolError(invalid(err)), nil
 		}

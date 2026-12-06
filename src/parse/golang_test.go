@@ -308,6 +308,11 @@ func TestVersionOfPerLanguage(t *testing.T) {
 	if int64(TreeSitterVersion) >= int64(versionOf("Rust")) {
 		t.Errorf("a Rust blob at version %d is not stale (Rust is %d)", TreeSitterVersion, versionOf("Rust"))
 	}
+	for _, lang := range []string{"JavaScript"} {
+		if versionOf(lang) != JavaScriptVersion || JavaScriptVersion <= TreeSitterVersion {
+			t.Errorf("versionOf(%s) = %d, want %d above %d", lang, versionOf(lang), JavaScriptVersion, TreeSitterVersion)
+		}
+	}
 	for _, lang := range []string{"TypeScript", "TSX"} {
 		if versionOf(lang) != TypeScriptVersion || TypeScriptVersion <= TreeSitterVersion {
 			t.Errorf("versionOf(%s) = %d, want %d above %d", lang, versionOf(lang), TypeScriptVersion, TreeSitterVersion)

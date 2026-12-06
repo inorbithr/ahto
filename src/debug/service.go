@@ -115,8 +115,8 @@ func (s *Server) store(ctx context.Context) (*Store, error) {
 	switch {
 	case s.public.Load():
 		return nil, status.Error(codes.PermissionDenied, "the debugger reads what the owner's services sent; this gateway is public")
-	case s.remote.Load():
-		return nil, status.Error(codes.PermissionDenied, "the debugger is off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in")
+	case s.remote.Load() && !s.signIn.Load():
+		return nil, status.Error(codes.PermissionDenied, "the debugger is off while the gateway accepts remote clients (protocol.allow_remote) and has no sign-in")
 	}
 	if st := s.st.Load(); st != nil {
 		return st, nil

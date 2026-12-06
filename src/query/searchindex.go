@@ -36,6 +36,7 @@ type idxFile struct {
 
 type idxSymbol struct {
 	name, lowName, lowFull, kind, path string
+	blob                               string // shared by the symbols of one blob
 	container, signature               *string
 	start                              int64 // the declaration line, after any doc comment
 	raw                                int64 // start_line, what the order uses
@@ -141,10 +142,17 @@ func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, s
 	if err != nil {
 		return err
 	}
-	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + exp + `, ` + DeclLineSQL("s") + `
+	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + exp + `, ` + DeclLineSQL("s") + `, f.oid
 FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
+	blobs := map[string]string{}
 	return r.e.Each(ctx, q, args, func(row []any) error {
 		s := idxSymbol{name: row[0].(string), kind: row[1].(string), container: text(row[2]), path: row[3].(string), signature: text(row[5]), exported: 2}
+		blob := row[8].(string)
+		if b, ok := blobs[blob]; ok {
+			s.blob = b
+		} else {
+			s.blob, blobs[blob] = blob, blob
+		}
 		if v := integer(row[4]); v != nil {
 			s.raw = *v
 		}
@@ -161,7 +169,7 @@ FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oi
 			s.lowFull = lowerSQL(*s.container+".") + s.lowName
 		}
 		x.symbols = append(x.symbols, s)
-		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + 160)
+		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + 176)
 	})
 }
 
@@ -282,7 +290,7 @@ func (x *SearchIndex) Symbols(words []string, limit int) ([]SymbolHit, int64) {
 			strings.Compare(a.s.path, b.s.path), cmp.Compare(a.s.raw, b.s.raw))
 	}) {
 		out = append(out, SymbolHit{Name: h.s.name, Kind: h.s.kind, Container: h.s.container, Path: h.s.path, StartLine: h.s.start,
-			Signature: h.s.signature, Rank: h.rank})
+			Signature: h.s.signature, Rank: h.rank, Blob: h.s.blob})
 	}
 	return out, total
 }

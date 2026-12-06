@@ -26,6 +26,7 @@ type fakeChat struct {
 	status   int
 	body     string
 	models   []string
+	caps     map[string][]string // /api/show capabilities by model; nil: the route does not exist
 }
 
 func (f *fakeChat) start(t *testing.T) string {
@@ -40,6 +41,15 @@ func (f *fakeChat) start(t *testing.T) string {
 			return
 		}
 		switch r.URL.Path {
+		case "/api/show":
+			var req struct{ Model string }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			caps, ok := f.caps[req.Model]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": caps})
 		case "/v1/models":
 			var data []map[string]string
 			for _, m := range f.models {
@@ -233,6 +243,19 @@ func TestChatErrorsAndQuirks(t *testing.T) {
 	if s := newChat(Ollama, cfg, nil, true, nil, "").Check(ctx); s.Ready || !strings.Contains(s.Reason, "pull it first") {
 		t.Errorf("ollama missing model %+v", s)
 	}
+	// A model without the tools capability is not ready; one with it, or a server that
+	// lists no capabilities, is.
+	f = &fakeChat{models: []string{"plain", "coder", "old"}, caps: map[string][]string{"plain": {"completion"}, "coder": {"completion", "tools"}}}
+	base = f.start(t)
+	for model, ready := range map[string]bool{"plain": false, "coder": true, "old": true} {
+		s := newChat(Ollama, Config{Auth: AuthNone, Model: model, BaseURL: base}, nil, true, nil, "").Check(ctx)
+		if s.Ready != ready || (!ready && !strings.Contains(s.Reason, "no tool calling")) {
+			t.Errorf("ollama %s: %+v", model, s)
+		}
+	}
+	if OllamaDefault == "qwen2.5-coder:7b" {
+		t.Error("the default ollama model does not call tools")
+	}
 	if f.auth[0] != "" {
 		t.Errorf("ollama sent a key: %q", f.auth[0])
 	}
@@ -274,5 +297,77 @@ func TestToolNames(t *testing.T) {
 	}
 	if got := mergeToolCall(nil, chatToolCall{ID: "a"}); len(got) != 1 {
 		t.Errorf("merge %v", got)
+	}
+}
+
+// TestChatStreamShapes pins how the chat path reads the stream: CRLF lines, comments, a
+// data field without a space, a padded [DONE], a server that keeps the connection open
+// after the reply, usage taken from the stream, and a stream cut by the connection.
+func TestChatStreamShapes(t *testing.T) {
+	ctx := context.Background()
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		for _, s := range []string{
+			": keepalive\r\n\r\n",
+			"data:{\"choices\":[{\"delta\":{\"content\":\"he\"}}]}\r\n\r\n",
+			"event: x\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"llo\"}}]}\r\n\r\n",
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":4}}}\r\n\r\n",
+			"data: [DONE]  \r\n\r\n",
+		} {
+			_, _ = io.WriteString(w, s)
+			fl.Flush()
+		}
+		select { // the connection stays open
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	ch, err := newChat(Grok, chatCfg(srv.URL+"/v1"), nil, true, nil, "").Run(ctx, Task{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(ctx, ch)
+	if err != nil || r.Text != "hello" {
+		t.Fatalf("run %q %v", r.Text, err)
+	}
+	if r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+		t.Errorf("usage %+v", r.Usage)
+	}
+	if got := kinds(r.Events); got != "delta,delta,usage,text,done" {
+		t.Errorf("kinds %s", got)
+	}
+
+	// A chunk that is not JSON fails the run.
+	f := &fakeChat{answer: func(int, map[string]any) []string { return []string{`{"choices":[`} }}
+	base := f.start(t)
+	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "grok: reading the stream") {
+		t.Errorf("bad chunk: %v", err)
+	}
+
+	// A stream that fails after a usage chunk still counts that usage.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{
+			`{"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4}}}`,
+			`{"choices":[`,
+		}
+	}}
+	base = f.start(t)
+	r, err = Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, "")))
+	if err == nil || r.Usage != (Usage{InputTokens: 11, OutputTokens: 2, CachedTokens: 4, Turns: 1}) {
+		t.Errorf("failed stream: usage %+v err %v", r.Usage, err)
+	}
+
+	// An event past the size the reader takes fails the run.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"content":"` + strings.Repeat("x", 5<<20) + `"}}]}`}
+	}}
+	base = f.start(t)
+	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "reading the stream") {
+		t.Errorf("big event: %v", err)
 	}
 }

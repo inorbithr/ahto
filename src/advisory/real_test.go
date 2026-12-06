@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // TestSyncRealFeeds reads real downloads when AHTO_ADVISORY_FIXTURES names a directory
@@ -28,7 +30,7 @@ func TestSyncRealFeeds(t *testing.T) {
 	saved := Feeds
 	Feeds = feeds
 	t.Cleanup(func() { Feeds = saved })
-	l := testLake(t)
+	l := laketest.TempLake(t)
 	start := time.Now()
 	rep, err := Sync(t.Context(), l, Options{Feeds: feeds, Client: srv.Client()})
 	if err != nil {

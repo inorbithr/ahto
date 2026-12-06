@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // lakeRig is a real crawled lake, published by the real Publisher to the fake bucket, and
@@ -71,10 +72,7 @@ func newLakeRig(t *testing.T) *lakeRig {
 
 func crawlInto(t *testing.T, s lake.Settings, src string) crawl.Result {
 	t.Helper()
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {

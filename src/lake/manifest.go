@@ -101,6 +101,17 @@ func (m Manifest) Derived() []string {
 	return out
 }
 
+// DerivedOf is the derived tables of every manifest in ms, sorted, each once. It is the one
+// union of the derived tables of several lakes (query.Engine.Derived and query.Tables).
+func DerivedOf(ms ...Manifest) []string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.Derived()...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // DerivedPrefix starts the name of every table a function writes.
 const DerivedPrefix = "fn_"
 

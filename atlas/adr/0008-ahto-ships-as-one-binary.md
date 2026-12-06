@@ -663,3 +663,129 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   so the Docker section sits in a private block (the public site does not show it).
   `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
 - **Not proven.** The publish job (tag runs only) and the amd64 image.
+
+## Follow-up: actionlint runs in CI (#792, 2026-12-04)
+
+- **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
+  `replace()` to `release.yml`, GitHub Actions has no such function, and every check stayed green;
+  actionlint run by hand caught it. A grep of `.github/`, `mise.toml` and `scripts/` found no
+  actionlint step (and no earlier pin).
+- **Decided.** A pinned actionlint run over `.github/workflows/*.yml` as the mise task `actionlint`
+  (`scripts/actionlint.sh`), listed in `ci/checks.json` like `deploy:ansible`: the tool is pinned per
+  task (actionlint 1.7.12, latest release, 2026-03-30) and the entry sets `MISE_DISABLE_TOOLS=`. It
+  needs no `.github/` change, because CI runs every entry of `ci/checks.json`. Only the `$/`
+  reusable call of `windows.yml` (the finding in the note of 2026-12-03, #641) is suppressed, by a
+  message pattern that names that path; the comment in the script says why. Any other finding
+  fails. shellcheck and pyflakes are off so the verdict does not depend on the machine.
+- **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
+  step of `release.yml`: `undefined function "replace"`, exit 1.
+- **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
+
+## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
+- **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
+  provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
+- **Found (`gh run list` and `--log-failed`, 2026-12-04).** `release.yml` runs on tags only (and
+  by hand); main never starts it. Three tag runs failed, each for its own cause, all fixed on main
+  except the last:
+  - v0.1.6, run 47311960815: the darwin/amd64 install check, "code object is not signed at all"
+    (fixed by #671, ad-hoc signing).
+  - v0.1.7, run 47316309307: the `bundle` and `apt` jobs, `gate.sh: invalid variable name` from
+    a folded YAML line (fixed by #680); the tap job failed as below.
+  - v0.1.8, run 47347561186: the `apt` job, "apt-ftparchive is missing on this runner" (fixed by
+    #695, installs apt-utils); the tap job failed as below.
+  - v0.1.7 and v0.1.8, `homebrew tap`: `gh: Resource not accessible by personal access token
+    (HTTP 403)` at the first call of `scripts/tap.sh`. The token `AHTO_TAP_TOKEN` is set but does
+    not carry Contents and Pull requests write on the tap repository. Not a code fault; the owner
+    re-issues the token. Still open.
+  - The `image` job (#709) merged after the v0.1.8 tag, so it has not run on any tag yet: the
+    missing ghcr image is that, not a failure. The `publish` job succeeded for v0.1.7 and v0.1.8.
+- **Decided.** `image` gets `environment: release` (no secret of it is used; the gate is for a
+  protection rule or tag rule the owner adds later; the environment has none today). The
+  tarballs are checked with the existing `scripts/verify-release.sh` before the build. The Linux
+  build artifacts are named `ahto-linux-<arch>`, so `image` downloads `ahto-linux-*` only.
+  Provenance is attested once, by `attest-build-provenance`, so BuildKit's `provenance` is off;
+  the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
+  built here.
+- **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
+
+## Follow-up: jactionlint replaces actionlint (#808, 2026-12-04)
+
+- **Asked.** `mise run actionlint` prints a deprecation warning: the mise tool `actionlint` is
+  deprecated in favour of the `jactionlint` fork. Move the task to the supported tool, pin the
+  current release, keep the check failing on a bad expression.
+- **Found (2026-12-04).** The claim holds. `jdx/mise` added `jactionlint` and deprecated
+  `actionlint` in the registry on 2026-10-05 (commit `5b57299ab`, #13960); the deprecation text
+  reads "jactionlint is an actively maintained fork of actionlint ... Run `mise use jactionlint`
+  instead". The registry of the mise build here (2026.9.12, older than that commit) lists
+  `actionlint` without a deprecation and does not know `jactionlint`, so the warning does not show
+  on this machine. `jdx/jactionlint` is a standalone repository (not a GitHub fork), created
+  2026-10-05; its NOTICE says it is a fork of `rhysd/actionlint`, keeps its checks and its parser.
+  Latest release: v2.7.0, published 2026-11-28. The upstream actionlint latest is still 1.7.12
+  (2026-03-30).
+- **Decided.** Use `github:jdx/jactionlint` at 2.7.0, pinned in the task, not the bare `jactionlint`
+  shorthand: the shorthand needs a mise that knows the registry entry, and the aqua backend has no
+  registry for `jdx/jactionlint`. Run `--profile correctness`, which is what actionlint checks; the
+  default profile adds policy and security rules (timeouts, concurrency, pinning) that are not this
+  check's job and that zizmor covers. Ignore the `shellcheck` and `pyflakes` rule IDs, as the old
+  `-shellcheck= -pyflakes=` flags did. The `$/` suppression of #641 is dropped: with jactionlint
+  the `windows.yml` call is not a finding (checked with `--no-ignores`), so the pattern would only
+  hide a future finding of the same text.
+- **Built.** `mise.toml` (the task `actionlint` now pins `github:jdx/jactionlint` 2.7.0) and
+  `scripts/actionlint.sh` (same script, new binary and flags). `ci/checks.json` and `.github/` are
+  unchanged.
+- **Proved (2026-12-04).** On the repo's workflows: `mise run actionlint` exit 0, no output. In a
+  scratch copy with `${{ replace(github.ref_name, 'v', '') }}` in a step: `undefined-function
+  "replace"`, exit 1. Not proven: the warning is gone in a mise that prints it (the local mise is
+  older than the deprecation); the tool no longer uses the deprecated `actionlint` shorthand, so
+  the warning has no tool to attach to. The check inside CI runs with the PR's CI.
+- **Gap, found in review (2026-12-04): no checksum from mise.** The reviewer held #844 because the
+  pin `github:jdx/jactionlint` 2.7.0 has no `mise.lock` entry, so mise checks no checksum.
+  `mise lock` (with the seven platforms of the lock) reports "0 platform entries (7 skipped)": mise
+  2026.9.12 does not lock the github backend. `mise.lock` is unchanged.
+- **Decided (same day).** `scripts/actionlint.sh` checks the binary itself before it runs: the
+  sha256 of the installed `jactionlint` must equal the pinned sha256 of the binary inside the 2.7.0
+  archive for that platform (Darwin arm64 and x86_64, Linux x86_64 and aarch64). The archives were
+  checked against `jactionlint_2.7.0_checksums.txt` (sha256 OK, 2026-12-04); the installed binary
+  equals the Darwin arm64 one. Other platforms fail with a message. The sigstore bundle
+  (`packslip.sigstore.json`) is not checked here: it needs `cosign`/`sigstore` on the runner, which
+  the repo does not install. The pin moves with the version.
+- **Proved.** `mise run actionlint` exits 0 with the check. A fake `jactionlint` first on PATH fails
+  with "does not match the pinned 2.7.0 release", exit 1.
+
+### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
+
+- **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it
+  compiles every `./cli` test file.
+- **Found.** `windows.yml` triggered only on `cli/serve_background*` among the `cli/` files. #798
+  added a `./cli` test that used `syscall.Kill`, which does not build on Windows, and no PR
+  check caught it; #799 fixed it without a Windows run to prove it. The serve `--background`
+  step already runs `go test ... ./cli`, which builds the whole `./cli` test binary, so every
+  `./cli` test file is compiled there.
+- **Decided.** Widen the path filter to `cli/**`; no new step, because the existing `go test`
+  step already compiles all of `./cli` on Windows.
+- **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
+  Windows job (up to 45 minutes) on each PR that touches `cli/`.
+
+### The apt and tap jobs failed on v0.1.6 to v0.1.8 (issue #897, 2026-12-05)
+
+- **Asked.** Find why the apt repository and homebrew tap jobs failed on the last three tags, and
+  whether darwin/amd64 still fails; make the tap job say why.
+- **Found** (runs 47311960815 v0.1.6, 47316309307 v0.1.7, 47347561186 v0.1.8, read 2026-12-05).
+  - apt, v0.1.8: `apt-ftparchive is missing on this runner`. The v0.1.8 tag predates #695, which
+    installs `apt-utils` before that check; main already has it, so no workflow change is needed.
+    `apt-utils` on ubuntu 26.04 (the runner image of that run) ships `/usr/bin/apt-ftparchive`
+    (packages.ubuntu.com filelist, 2026-12-05). v0.1.7: the job failed in the `gate.sh` step in
+    11 seconds, before the apt step; gate.sh has since been hardened (#646).
+  - tap, v0.1.8: `gh: Resource not accessible by personal access token (HTTP 403)` on the first
+    call to the tap (`git/ref/heads/main`), then exit 1 with no label. Cause: the secret
+    `AHTO_TAP_TOKEN` (release environment) is set, so the gate passed, but it cannot read or write
+    `inorbithr/homebrew-tap` (it needs Contents and Pull requests read and write on that
+    repository, and the organization must allow the token). The value is the owner's to fix.
+  - darwin/amd64: failed only on v0.1.6. It passed on v0.1.7 and v0.1.8, after #671 ad-hoc signed
+    the darwin/amd64 binaries. No further change.
+- **Decided.** Make `scripts/tap.sh` label every call to the tap and name the secret on a 401, 403
+  or 404; leave the workflow alone. The workflow's dry run (workflow_dispatch) skips every
+  publish job by design, so it cannot reach these steps; `scripts/tap-test.sh` proves the tap
+  script against a stub `gh` instead.
+- **Built.** `step` in `scripts/tap.sh`, `scripts/tap-test.sh` in `mise run release:test` and in
+  the `release:test` inputs of `ci/checks.json`.

@@ -1321,6 +1321,58 @@ nothing on this lake (the spill directory stayed empty); there is no setting for
 - The first read of a file after the warm-up: 37 to 43 ms, most of it the `path_changes`
   query behind the file's stats (#644).
 
+## The lines of a file that match (2026-12-05)
+
+### Asked
+
+Why ahto alone was the slowest and dearest arm on `lookup-tokio-04` (how many `pub fn` the
+type `Notify` declares in its inherent impls; the truth is 7).
+
+### Found
+
+In every ahto-alone run on main `d68bd941` the model read `tokio/src/sync/notify.rs` whole
+with `source_get_file` (1,413 lines, about 50 KB) and counted. The files arms answered with
+one `grep -n`. The whole read is 15,000 to 21,000 input tokens a run.
+
+### Decided and built
+
+ADR 0057, amended 2026-12-05: `source_get_file` takes `match`, a regular expression; the text
+holds only the matching lines, numbered as `grep -n` prints them, and the answer has no owners
+or co-changes, like a ranged read. The core MCP description names it.
+
+### Proof
+
+- On a laptop gateway built from the change, `source_get_file` on `notify.rs` with
+  `match: "^\\s*pub fn"` answers 8 numbered lines (six on `Notify`, and `enable` on
+  `Notified` and `OwnedNotified`), with `total_lines` 1,413 and no owners. With
+  `match: "^impl|^\\s*pub (const )?fn"` it answers 25 lines, the `impl` headers among them, from
+  which the 7 `pub fn` of `impl Notify` (lines 480 to 740, `const_new` included) can be read.
+- `TestFileText` (numbered lines, a range, `\r\n` endings, no match, the 2,000-line cap
+  counting lines given) and `TestTreeHistoryMatchGit` (a match through `GetFile`, no owners, a
+  broken pattern is `InvalidArgument`) pass; `go test ./src/source/... ./src/protocol/...
+  ./src/light/...` passes. `TestMCPCoreList`: the core descriptions are 2,331 bytes of 2,345.
+- History bench, `lookup-tokio-04` only, 5 seeds x 3 arms, sonnet, laptop gateway, main
+  `d68bd941` against this change (0.38 USD model spend for this change's run):
+
+| Build | Arm | Right | Mean s | Median s | USD a run |
+|---|---|---|---|---|---|
+| main | files and git | 5 of 5 | 7.93 | 7.74 | 0.0281 |
+| main | files, git and ahto | 5 of 5 | 6.94 | 6.22 | 0.0267 |
+| main | ahto alone | 5 of 5 | 7.76 | 7.64 | 0.0374 |
+| match | files and git | 5 of 5 | 7.4 | 6.9 | 0.0278 |
+| match | files, git and ahto | 5 of 5 | 6.8 | 6.6 | 0.0327 |
+| match | ahto alone | 5 of 5 | 6.0 | 6.1 | 0.0149 |
+
+- In all five ahto-alone runs the model called `source_get_file` once, with `match`. ahto alone
+  goes from the dearest arm to the cheapest: 0.0149 USD a run against 0.0278 for files and git
+  (46% less), and 2,321 input tokens a run against 5,190. The files, git and ahto arm used
+  `grep` as before; its cost moved with the model's spread.
+
+### Not done
+
+- The 48-run public rerun on this build, to see what `match` does to the other questions.
+- The demo gateway runs main until this merges and deploys.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -1780,3 +1832,413 @@ Not done:
   `source_search`; the next change looks at what those answers carry, to cut their
   output and cache cost.
 - One run of 3 seeds; the model service's speed on the day moves every arm.
+
+### A repository scope on the MCP URL (2026-12-04, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+In the `hot_files` run above, 54 of the 75 ahto calls named no repository: `explain_symbol`
+with a name alone, `source_search` with text and a limit, `source_list_authors` with a
+path (both ahto arms together). With no repository these read every repository in the
+lake, so the answers are larger and can include the lake's own ahto repository, whose docs
+and fixtures name this bench's answers.
+
+Two steps were tried.
+
+- Steering through the descriptions (run of 12, `lookup-go-07` and `lookup-tokio-07`):
+  the core notes asked for `repo` on every call. The model still left it out, the
+  descriptions grew past their byte budget, and the ahto arms got slower (ahto alone
+  12.99 s, 0.0312 USD a run). Dropped.
+- A scope on the URL, kept: `/mcp?repo=<id or name>` (with `tools=` as before). On
+  `tools/call`, a middleware fills a missing or empty `repo` or `repository` argument with
+  the scope, whichever the tool's input schema has. An argument the model gives wins. The
+  middleware runs before the call log, so the log shows the filled repository. Each scope
+  is its own cached view (`src/protocol/mcpviews.go`). The history bench gives the ahto
+  arms a scoped URL for every question pinned to one repository; questions across
+  repositories keep the unscoped URL.
+
+Same questions, seeds and command as the sections above, on a gateway built from this
+branch. Recorded over 5 min 56 s; model spend 2.84 USD. The `hot_files` run's numbers are
+in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [47] | 10.54 (4.73) [5.96] | 9.46 [5.66] | 2.27 [2.15] | 0.0221 [0.0214] | 353 [325] | 4,109 [4,048] |
+| files, git and ahto | 48 | 47/48 [48] | 9.54 (3.27) [5.65] | 8.96 [5.69] | 2.06 [2.19] | 0.0227 [0.0234] | 314 [320] | 4,264 [4,364] |
+| ahto alone | 48 | 48/48 [48] | 9.76 (3.90) [6.26] | 8.33 [5.84] | 2.08 [2.10] | 0.0143 [0.0163] | 365 [373] | 2,276 [2,770] |
+
+- The model service was much slower on the day: files and git, which this change does not
+  touch, went from 5.96 s to 10.54 s. Compare the gaps. ahto alone is now 0.78 s ahead of
+  files and git in the mean (0.30 s behind before) and 1.13 s ahead in the median (0.18 s
+  behind before). It is ahead on 10 of 16 questions (7 before).
+- ahto alone costs 0.0143 USD a run, 12% less than before and 35% less than files and git.
+  Its uncached input fell 18% (2,770 to 2,276 tokens a run): the scoped answers are
+  smaller.
+- 35 of ahto alone's 52 calls named no repository; the scope filled them.
+- The miss: files, git and ahto on `lookup-tokio-07`, seed 2, counted 15 where the
+  expected answer differs; the other two seeds were right.
+- The slowest ahto runs were `explain_symbol` calls: `lookup-go-01` took 24.3 s and
+  `lookup-tokio-01` 19.8 s, in 2 turns each. The gateway log shows those calls at 12.6 and
+  15.9 s on the server, while four agents ran at once. It is the first-call scan of the
+  calls table by name (study 0042, "explain_symbol's first call"), about 1 s alone and far
+  more when several run together. Without those two questions ahto alone is further ahead.
+
+Decided:
+
+- The MCP URL takes `repo=`; an agent set up for one repository gets one-repository
+  answers without naming it on every call. An explicit argument still wins.
+- Steering the model to name the repository through the descriptions is dropped: it did
+  not change what the model sent, and it cost bytes in every tool list.
+
+Not done:
+
+- The first `explain_symbol` of a name scans the whole calls table (study 0042). An
+  in-memory index of the heads' calls (callee, blob) is the next change.
+- One run of 3 seeds, on a slow day for the model service.
+
+### Public rerun on main 2a94668d (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `2a94668d`. Since the repository scope
+run above, main adds the single scan of a name's symbols in `explain_symbol` (#814, #821),
+a warm-up that carries on past a repository whose head does not resolve (#817, #827), a
+query worker kept warm between statements (#873), call arguments decoded once a call
+(#895) and a fixed order for tied rows (#835, #836). `ahto bench history run -only lookup
+-seeds 3 -parallel 4 -max-usd 3.5`. The runs were recorded over 3 min 53 s; model spend
+2.93 USD. The repository scope run's numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.63 (1.71) [10.54] | 6.07 [9.46] | 2.21 [2.27] | 0.0219 [0.0221] | 340 [353] | 4,112 [4,109] |
+| files, git and ahto | 48 | 48/48 [47] | 6.57 (1.48) [9.54] | 6.25 [8.96] | 2.15 [2.06] | 0.0241 [0.0227] | 362 [314] | 4,458 [4,264] |
+| ahto alone | 48 | 47/48 [48] | 6.27 (1.19) [9.76] | 5.77 [8.33] | 2.08 [2.08] | 0.0151 [0.0143] | 370 [365] | 2,470 [2,276] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.2, 2.0 | 7.9, 2.0 | 8.5, 2.2 |
+| definition | 6.1, 2.2 | 5.7, 2.0 | 5.8, 2.0 |
+| dir author | 5.7, 2.0 | 7.1, 2.3 | 6.2, 2.2 |
+| first added | 6.2, 2.0 | 5.8, 2.0 | 8.4, 2.5 |
+| methods | 7.5, 2.5 | 6.9, 2.0 | 7.3, 2.3 |
+| package size | 5.4, 2.0 | 5.3, 2.0 | 5.0, 2.0 |
+| recent hot | 5.3, 2.0 | 8.3, 2.8 | 6.4, 2.5 |
+| requires | 5.8, 2.0 | 5.7, 2.0 | 5.3, 2.0 |
+
+- The model service was back to its usual speed: files and git took 6.63 s, against
+  10.54 s on the slow day of the scope run and 6.59 s at `f31e78d7`.
+- ahto alone is the fastest arm: 0.36 s ahead of files and git in the mean and 0.30 s in
+  the median, with the smallest spread (sd 1.19 s against 1.71 s). Per question it is
+  ahead on 6 of 16, by up to 2.6 s, and behind on the other 10 by at most 0.6 s.
+- ahto alone costs 0.0151 USD a run, 31% less than files and git (0.0219). Its uncached
+  input is 2,470 tokens a run against 4,112.
+- The `explain_symbol` outliers of the scope run are gone. That run had `lookup-go-01` at
+  24.3 s and `lookup-tokio-01` at 19.8 s; here ahto alone answered them in 5.1 to 7.2 s and
+  4.8 to 6.9 s with one `explain_symbol` call each, and the slowest ahto alone run of the
+  48 took 9.4 s.
+- The miss: ahto alone on `lookup-tokio-07` (call sites of `consume_budget`), seed 3,
+  answered 15 where the expected answer is 14. All three seeds got the same
+  `source_search` answer; on seed 3 the model also counted a call written as a macro
+  argument, and said so. The other two seeds and both other arms answered 14. No call was
+  refused in any arm.
+- Tool calls a run: 1.21 files and git, 1.15 files, git and ahto, 1.08 ahto alone. ahto
+  alone called `source_get_file` 13 times, `source_search` 9, `hot_files` 6,
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6,
+  `explain_symbol` 4 and `source_find_files` 2. 31 of its 52 ahto calls named no repository; the scope filled them.
+
+ahto.dev showed this run until the rerun on main `d68bd941` below.
+
+Not done:
+
+- One run of 3 seeds. The questions where ahto alone is behind are behind by 0.6 s or
+  less, inside the run-to-run spread of the model service.
+
+### Code hits say when they are a comment (2026-12-05)
+
+Found: `lookup-tokio-07` asks how many calls to `consume_budget` tokio's `.rs` files
+make; the truth is 14. The ahto-only arm calls `source_search` with
+`{"text":"consume_budget","kinds":["code"],"limit":100}` and gets 25 code hits at tokio
+`d64421a1`. One is a doc comment, `tokio/src/task/coop/consume_budget.rs:19`
+(`///         tokio::task::consume_budget().await`), and the hit said nothing about it. The
+model counted it and answered 15 in about 1 of 3 runs.
+
+Changed: `CodeHit` has `bool comment = 6`. `inComment` in `src/source/search.go` sets it
+from the line and the file extension, not a parse: true when the first match starts after
+the extension's line-comment marker (`//` for Rust, Go, C-family, Java, JS/TS, Swift,
+Kotlin, PHP, Solidity; `#` for Python, Ruby, shell, YAML, TOML; `--` for SQL, Lua,
+Haskell), or when the trimmed line of a C-like language starts with `/*`, `* `, a lone
+`*` or `*/`. Rust `#[...]` is not a comment, and `*p = x` is a dereference, not a block
+comment line. A marker inside a string literal before the match is misjudged as a
+comment; that is accepted to keep it a one-line check. No comment detector or
+extension-to-marker table existed (`src/parse/languages.go` maps extensions to languages
+and needs cgo for most of them), so this table is the only one. SDKs, descriptor set and
+API catalog are regenerated.
+
+Tested: `TestCodeHitComment` in `src/source/search_test.go` covers a Rust `///` line
+against a real call, a trailing `//` comment, `#[cfg(...)]`, Go `//`, Python `#`, C `*`
+lines and a file with no marker. Before the change the package did not compile
+(`hit.Comment undefined`).
+
+Not done: the History bench run is in the next section.
+
+### Public rerun on main d68bd941 (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `5f9f406b` with #944 merged in; its tree
+is the tree of main `d68bd941`, the squash of #944, so this is a run of `d68bd941`. Since
+the `2a94668d` run, main adds the `comment` flag on code hits (#944, the section above).
+`ahto bench history run -only lookup -seeds 3 -parallel 4 -max-usd 3.5`. The runs were
+recorded over 3 min 57 s, from 15:05:09 to 15:09:06 UTC; model spend 2.85 USD. The `2a94668d` run's numbers are in
+brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.58 (1.97) [6.63] | 6.04 [6.07] | 2.21 [2.21] | 0.0217 [0.0219] | 338 [340] | 4,075 [4,112] |
+| files, git and ahto | 48 | 48/48 [48] | 6.51 (1.90) [6.57] | 5.73 [6.25] | 2.12 [2.15] | 0.0232 [0.0241] | 331 [362] | 4,303 [4,458] |
+| ahto alone | 48 | 48/48 [47] | 6.77 (2.55) [6.27] | 5.85 [5.77] | 2.19 [2.08] | 0.0144 [0.0151] | 383 [370] | 2,259 [2,470] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 7.4, 2.0 | 8.5, 2.2 | 8.6, 2.0 |
+| definition | 4.9, 2.0 | 5.6, 2.0 | 6.3, 2.2 |
+| dir author | 6.4, 2.2 | 6.9, 2.2 | 5.2, 2.0 |
+| first added | 8.8, 2.5 | 6.1, 2.0 | 6.3, 2.0 |
+| methods | 7.6, 2.3 | 7.3, 2.2 | 10.1, 3.3 |
+| package size | 4.8, 2.0 | 5.0, 2.0 | 5.0, 2.0 |
+| recent hot | 7.4, 2.7 | 7.5, 2.5 | 6.9, 2.0 |
+| requires | 5.3, 2.0 | 5.3, 2.0 | 5.7, 2.0 |
+
+- Every arm answered all 48 right. `lookup-tokio-07`, the one miss of the `2a94668d` run,
+  answered 14 in all three seeds of ahto alone; the `///` example hit now says
+  `comment: true`.
+- ahto alone costs 0.0144 USD a run, 34% less than files and git (0.0217). Its uncached
+  input is 2,259 tokens a run against 4,075.
+- Time is a tie. ahto alone's median is 0.19 s shorter than files and git's (5.85 s
+  against 6.04 s) and its mean 0.19 s longer (6.77 s against 6.58 s). Per question
+  it is ahead on 7 of 16, by up to 3.6 s, and behind on 9, by up to 5.2 s.
+- The mean is pulled by `lookup-tokio-04`: ahto alone took 7.4, 18.4 and 14.9 s against
+  7.0, 9.3 and 8.8 s for files and git. On seeds 2 and 3 the model made 5 tool calls
+  (`function_call`, `source_search`, `source_get_file`, and on seed 3 `explain_symbol` and
+  `source_run_query`) where seed 1 answered after one `source_get_file`. That run of 18.4 s
+  is the slowest of the 144. Without that question ahto alone's mean is 6.32 s.
+- Tool calls a run: 1.21 files and git, 1.12 files, git and ahto, 1.19 ahto alone. ahto
+  alone called `source_get_file` 14 times, `source_search` 10, `explain_symbol` 6,
+  `hot_files` 6, `source_list_authors` 6, `source_list_history` 6,
+  `source_get_file_summary` 6, `function_call` 2 and `source_run_query` 1, 57 calls in
+  all. No call was refused in any arm.
+- Against the `2a94668d` run, ahto alone is no longer the fastest arm by mean: 6.77 s
+  against 6.58 s for files and git, where it was 6.27 s against 6.63 s. Its standard
+  deviation went from 1.19 s to 2.55 s, and per question it trails by up to 5.2 s where it
+  trailed by 0.6 s at most. Its cost a run went down, from 0.0151 to 0.0144 USD.
+
+ahto.dev showed this run until the `d2805260` run below.
+
+Not done:
+
+- One run of 3 seeds; the gap in the mean is inside the run-to-run spread of the model
+  service (the `2a94668d` run had ahto alone 0.36 s ahead).
+- Why the model takes five calls on `lookup-tokio-04` in two seeds of three: see
+  "A type's members in `explain_symbol`" below; with five seeds on main, ahto alone made
+  one or two calls a run, so those runs were the model's spread, not a fixed path.
+
+## A type's members in `explain_symbol` (2026-12-05)
+
+Asked: make ahto alone faster and cheaper on `lookup-tokio-04` (how many `pub fn`, not
+`pub(crate)`, `Notify` declares in its inherent impls in the `.rs` files directly in
+`tokio/src/sync`; truth 7), the question that pulled ahto alone's mean in the run above.
+
+Found:
+
+- In that run's seed 3 the model asked `explain_symbol` for `section: "methods"`; main had
+  no such section and answered an error, and the model went on to `source_run_query`.
+- `explain_symbol` had no way to list a type's methods and fields. The member rows
+  (`mb`) already existed for `container` lookups; only the section was missing.
+
+Decided and built:
+
+- `explain_symbol` takes `section: "member"` (also `members`, `method`, `methods`, any
+  case). It answers one row per method and field of the type: `Type.name`, the path and
+  line, and the declaration line as written. A Rust method that is exported only because
+  its impl is a trait impl (`impl Default for Notify`) says `(in a trait impl)`, so a count
+  of `pub fn` does not include it. The default sections do not include it.
+- For `Notify` at tokio's head it answers 13 rows in one call (264 ms on a laptop
+  gateway): the fields `state` and `waiters`, the 7 `pub fn`, 2 private functions,
+  `pub(crate) fn lock_waiter_list` and `default` in a trait impl.
+
+Proof: `TestAgentTools` (`member`, `methods` and `Members` answer the `T.Run` row) and
+`TestExportedAPIRustModuleForms` (an inherent `pub fn` has no marker; `clone` in
+`impl Clone for Outer` says `(in a trait impl)`).
+
+History bench, `lookup-tokio-04` only, 5 seeds x 3 arms, sonnet, laptop gateway, main
+`d68bd941` against this branch:
+
+| Build | Arm | Right | Mean s | Median s | Max s | USD a run | Calls a run |
+|---|---|---|---|---|---|---|---|
+| main | files and git | 5 of 5 | 7.93 | 7.74 | 9.2 | 0.0281 | 1.4 |
+| main | files, git and ahto | 5 of 5 | 6.94 | 6.22 | 9.8 | 0.0267 | 1.2 |
+| main | ahto alone | 5 of 5 | 7.76 | 7.64 | 10.5 | 0.0374 | 1.2 |
+| this branch | files and git | 5 of 5 | 7.95 | 7.52 | 10.4 | 0.0282 | 1.4 |
+| this branch | files, git and ahto | 5 of 5 | 7.88 | 7.62 | 10.6 | 0.0273 | 1.4 |
+| this branch | ahto alone | 5 of 5 | 8.14 | 8.20 | 9.9 | 0.0400 | 1.4 |
+
+- No gain on this question: in all ten ahto-alone runs the model read
+  `tokio/src/sync/notify.rs` whole with `source_get_file` (50 KB, 1,413 lines), in three
+  of them after a `source_search`, and never called `explain_symbol`. The 0.38 s gap
+  between the builds is inside the spread (max 10.5 s and 9.9 s).
+- On main, with five seeds, ahto alone answered in one or two calls and 7.76 s on average;
+  the 18.4 s and 14.9 s runs above were the model's spread.
+- ahto alone costs more than files and git on this question (0.037 to 0.040 USD a run
+  against 0.028) because the whole-file read is about 17,000 to 21,000 input tokens.
+
+Not done:
+
+- `explain_symbol` sections are named only in `function_call`'s answer, not in a tool the
+  model sees first; whether naming `section: "member"` there makes the model use it
+  instead of reading the file is not measured.
+- A cheaper path for questions answered by one large file (an outline, or a read of the
+  lines of one type) is the next cost target.
+
+## Callers and tests of a common name (2026-12-05)
+
+Asked: make the cold symbol answers faster.
+
+Found:
+
+- With the answer cache empty (the first call after a gateway start, or new arguments),
+  `explain_symbol` on a name with many calls in the lake took far longer for one section
+  than for all of them: on a laptop gateway, golang/go's `Notify` with `section: "test"`
+  took 26.0 s, tokio's `Notify` with `section: "test"` 30.9 s and ran past the deadline,
+  `relevant_tests` on tokio's `spawn` 19.1 s. `section: "all"` took 1.1 to 1.7 s.
+- The caller and reference sites join `calls` and `symbol_refs` to the definitions on the
+  name. The lake tables are parquet views, and a join filter does not reach the scan
+  (ADR 0061), so each of these answers read every call and reference of the lake.
+- A constant `c.callee = 'Serve'` in the same query took 450 to 510 ms against 3.5 to
+  4.4 s for the join alone, on the same lake.
+
+Decided and built: when the definitions all have one name (a symbol target), the call and
+reference sites filter on that name as a constant (ADR 0061, amendment of 2026-12-05). A
+diff or path target is unchanged.
+
+Proof: `TestSitesGatedByLanguage` (the constant is in every language branch when a name is
+given, and absent without one); `go test ./src/source/...` passes. 42 cases, one cold call
+each on a fresh laptop gateway (load average 8 to 12 on 14 cores), main, then the branch,
+then main again; the branch's rows equal the second main run's on all 42, and the first
+main run's on 41 (the 42nd ran past the deadline on main).
+
+| Cases | main mean (ms) | main max (ms) | main again mean (ms) | branch mean (ms) | branch max (ms) |
+|---|---|---|---|---|---|
+| all 42 | 6,844 | 30,884 | 5,650 | 800 | 1,672 |
+| `explain_symbol` one section (21) | 6,952 | 30,884 | 5,294 | 639 | 1,315 |
+| `relevant_tests` (7) | 9,496 | 19,087 | 8,565 | 990 | 1,310 |
+| `impact` (7) | 9,430 | 23,804 | 8,103 | 770 | 1,010 |
+| `explain_symbol` all (7) | 1,284 | 1,709 | 1,348 | 1,122 | 1,672 |
+
+Not done:
+
+- `section: "all"` is still about 1 s cold; its time goes to the definition and history
+  parts, not the uses.
+- A diff or path target still joins on many names; a list of the names as constants is the
+  next step if those answers prove slow.
+
+## Public rerun on main d2805260 (2026-12-05, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `d2805260`. Since the `d68bd941` run, main
+adds the member section of `explain_symbol` (#948), `source_get_file` `match` answering only
+the matching lines (#949), callers and references filtered by the explained name (#953) and
+cross-file Rust test macros (#935). `ahto bench history run -only lookup -seeds 3 -parallel 4
+-max-usd 3.5`. The runs started over 3 min 45 s, from 19:10:31 to 19:14:16 UTC; model spend
+2.73 USD. The `d68bd941` run's numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.48 (1.60) [6.58] | 5.88 [6.04] | 2.12 [2.21] | 0.0217 [0.0217] | 343 [338] | 4,094 [4,075] |
+| files, git and ahto | 48 | 48/48 [48] | 6.35 (2.16) [6.51] | 5.63 [5.73] | 2.21 [2.12] | 0.0244 [0.0232] | 350 [331] | 4,557 [4,303] |
+| ahto alone | 48 | 48/48 [48] | 6.16 (1.15) [6.77] | 5.76 [5.85] | 2.17 [2.19] | 0.0107 [0.0144] | 360 [383] | 1,416 [2,259] |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.2, 2.0 | 7.8, 2.0 | 7.9, 2.0 |
+| definition | 6.7, 2.8 | 5.3, 2.0 | 5.4, 2.0 |
+| dir author | 5.5, 2.0 | 5.5, 2.0 | 6.1, 2.0 |
+| first added | 6.0, 2.0 | 5.4, 2.0 | 6.7, 2.3 |
+| methods | 6.7, 2.5 | 7.6, 2.5 | 8.1, 2.2 |
+| package size | 5.3, 2.0 | 5.1, 2.0 | 5.1, 2.0 |
+| recent hot | 5.0, 2.0 | 8.6, 3.2 | 7.0, 2.5 |
+| requires | 5.8, 2.0 | 5.5, 2.0 | 5.4, 2.0 |
+
+- Every arm answered all 48 right.
+- ahto alone costs 0.0107 USD a run, 51% less than files and git (0.0217). Its uncached
+  input is 1,416 tokens a run against 4,094.
+- ahto alone is the fastest arm by mean, 6.16 s against 6.48 s for files and git, with the
+  smallest spread (standard deviation 1.15 s against 1.60 s). Its median is 0.12 s shorter.
+  Per question it is ahead on 8 of 16, by up to 3.5 s (`lookup-go-02`, 5.14 s against
+  8.69 s), and behind on 8, by up to 1.4 s (`lookup-tokio-01`, 6.05 s against 4.62 s).
+- `lookup-tokio-04`, the slowest question of the `d68bd941` run, took 5.7, 6.3 and 6.9 s
+  with ahto alone, one `source_get_file` call with `match` each, against 7.1, 11.4 and 7.6 s
+  for files and git. It costs 0.0143 USD a run against 0.0253.
+- The slowest run of the 144 is `lookup-go-02` with files, git and ahto, 17.8 s.
+- Tool calls a run: 1.13 files and git, 1.21 files, git and ahto, 1.17 ahto alone. ahto
+  alone called `source_get_file` 17 times, `source_search` 12, `hot_files` 6,
+  `source_list_authors` 6, `source_list_history` 6, `source_get_file_summary` 6,
+  `source_find_files` 2 and `explain_symbol` 1, 56 calls in all. No call was refused in
+  any arm.
+- Against the `d68bd941` run, ahto alone's mean went from 6.77 to 6.16 s, its standard
+  deviation from 2.55 to 1.15 s, its cost a run from 0.0144 to 0.0107 USD and its uncached
+  input from 2,259 to 1,416 tokens. Per question it trails by 1.4 s at most, where it
+  trailed by up to 5.2 s.
+
+This run is the one ahto.dev shows on `/benchmarks`, `/proof` and the front page.
+
+Not done:
+
+- One run of 3 seeds.
+- `lookup-tokio-01` and `lookup-go-01` (definition) are where ahto alone trails most: it
+  searches, then reads the file to see the declaration (2.8 turns against 2.0). A symbol
+  hit that carries its declaration line, at the asked commit, is the open change for this.
+- Files, git and ahto costs more a run than files and git (0.0244 against 0.0217 USD): the
+  ahto tool list is input on every turn of that arm.
+
+## Proof rows where ahto alone was slower (2026-12-05)
+
+Asked: on the questions where ahto alone answered slower than files and git, find why and
+make it faster.
+
+Found (History bench, 3 seeds a row, sonnet, laptop gateway, main `8c5909c9`):
+
+- Every prompt says "Answer as of commit X", but `source_search` had no `commit`; it
+  answered from the head, and the model then read the file at the commit to check.
+- On `lookup-tokio-01` (where `interval_at` is declared), files and git did one `Grep` and
+  saw the line as written. ahto alone did `source_search` (path, line 108 and the
+  signature), then still called `source_get_file` to see the declaration: 3 turns, 7.05 s
+  mean, against 2 turns and 5.18 s.
+
+Decided and built:
+
+- `source_search` takes `commit`; a search away from the head answers from the lake rows
+  and `git grep` at that commit (ADR 0045, update of 2026-12-05).
+- A symbol hit carries `line`, the declaration line as written (ADR 0045, same update):
+  at the head from the code index's text, else read once per blob. The first build read
+  the blob from git per hit; the Linux box gate measured `SearchAll/Index` at 4.5 µs
+  against 1.6 µs, so the head path now reads the index instead. The core tool description did not grow
+  (`TestMCPCoreList`).
+
+Proof: `TestSearch` (the `Conn` hit's line is `type Conn struct{ open bool }`), `TestLineOf`
+(trim, past the end, not UTF-8, the cut on a rune boundary); `go test ./src/source/...
+./src/query/...` passes. On the laptop gateway a symbol search for `interval_at` answers
+the line in 42 to 50 ms at the head and at an older commit. Bench, four rows x 3 seeds x 3
+arms, before (search at a commit only) and after (with the line), 0.67 USD:
+
+| Question | Arm | Right | Mean s before | Mean s after | Turns before | Turns after | USD a run after |
+|---|---|---|---|---|---|---|---|
+| `lookup-tokio-01` | files and git | 3 of 3 | 5.18 | 4.95 | 2.0 | 2.0 | 0.0243 |
+| `lookup-tokio-01` | ahto alone | 3 of 3 | 7.05 | 5.23 | 3.0 | 2.0 | 0.0102 |
+| `lookup-go-01` | files and git | 3 of 3 | 6.32 | 6.16 | 2.0 | 2.0 | 0.0220 |
+| `lookup-go-01` | ahto alone | 3 of 3 | 6.19 | 5.87 | 2.0 | 2.0 | 0.0193 |
+| `lookup-go-06` | files and git | 3 of 3 | 6.05 | 5.59 | 2.0 | 2.0 | 0.0218 |
+| `lookup-go-06` | ahto alone | 3 of 3 | 6.63 | 5.73 | 2.0 | 2.0 | 0.0065 |
+| `lookup-go-08` | files and git | 3 of 3 | 5.43 | 5.12 | 2.0 | 2.0 | 0.0205 |
+| `lookup-go-08` | ahto alone | 3 of 3 | 5.48 | 6.02 | 2.0 | 2.0 | 0.0088 |
+
+On `lookup-tokio-01` every ahto-alone run now answers from the search alone, with no file
+read. On `lookup-go-08` both arms make one call (`Read` against `source_get_file`); the gap
+is within the spread of 3 seeds.
+
+Not done:
+
+- `lookup-go-08` and other one-call rows: the time is the model's two turns, not the tool;
+  a gain there needs fewer turns, not a faster call.

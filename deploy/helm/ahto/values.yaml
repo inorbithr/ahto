@@ -35,7 +35,10 @@ args:
 # The ahto.yaml, rendered to a ConfigMap and mounted at /etc/ahto/ahto.yaml. Any key of
 # the ahto config is valid here. The image sets protocol.allow_remote=true by environment
 # (the gateway listens on the pod network). The gateway has no sign-in: keep the Service
-# ClusterIP and put an authenticating proxy in front of any ingress.
+# ClusterIP and put an authenticating proxy in front of any ingress. The image also runs an
+# admin listener on 127.0.0.1:8081 inside the pod (P2PService only) for
+# `kubectl exec ... ahto p2p status`; the chart never publishes it: no containerPort, no
+# Service port.
 config:
   log:
     format: json
@@ -50,6 +53,24 @@ extraEnv: []
 extraEnvFrom: []
 # - secretRef:
 #     name: ahto-secrets
+
+# Remote telemetry intake for the debugger (atlas/rfc/0021). Off by default. The gateway
+# runs with allow_remote, so the debug service is closed; this opens one extra port that
+# takes OTLP/HTTP writes only (/v1/traces, /v1/logs, /v1/sites) from pods and hosts that
+# send the shared token as `Authorization: Bearer <token>`. Nothing can be read back through
+# it, and no other rpc opens. The token is read from a Secret you made; it is never in the
+# chart values or the ConfigMap. Reading the data back needs a loopback gateway (an
+# `kubectl port-forward` is not one) and is a follow-up.
+debugIngest:
+  enabled: false
+  port: 4318
+  tokenSecret:
+    name: ""
+    key: token
+  # A Service for the port. Keep it ClusterIP and put TLS in front for traffic off the cluster.
+  service:
+    type: ClusterIP
+    annotations: {}
 
 # The data dir (/data): the lake, settings and keys. Turn it off only for a throwaway
 # install; the data is then an emptyDir and goes with the pod.
@@ -68,6 +89,18 @@ service:
   type: ClusterIP
   port: 8080
   annotations: {}
+
+# The P2P port, off by default. Turn it on to join or serve a P2P network (docs/p2p.md,
+# docs/networking.md). It opens containerPort `port` on TCP and UDP (QUIC) and adds a
+# second Service, `<fullname>-p2p`, whose type and annotations are set here. Set the same
+# port in config.p2p (listen) and, when peers reach this pod by an outside address, config.p2p
+# announce (the LoadBalancer or node address); 4100 is the ahto default.
+p2p:
+  enabled: false
+  port: 4100
+  service:
+    type: ClusterIP
+    annotations: {}
 
 # Off by default. The gateway has no sign-in, so the host must sit behind your own
 # authenticating proxy before it is reachable from outside.
@@ -135,3 +168,41 @@ priorityClassName: ""
 # Extra volumes and mounts, for a CA bundle or a private-repo credential file.
 extraVolumes: []
 extraVolumeMounts: []
+
+# An optional second Deployment: `ahto query-service`, the lake's SQL over Arrow Flight SQL
+# (a gRPC service on port 8815; atlas/prd/0011, item 4). It runs the same image with the
+# query-service command and reads the same lake (the data volume, read-only). It is off by
+# default and needs a token Secret. The pod writes nothing, so it may share the lake's
+# ReadWriteOnce claim, but only on the same node as the gateway pod; with persistence off or
+# a claim your cluster cannot share, serve a copy of the lake from your own claim
+# (queryService.existingClaim).
+queryService:
+  enabled: false
+  # The image is the gateway's unless set here (the same ahto binary either way).
+  image:
+    repository: ""
+    tag: ""
+    digest: ""
+  # The Secret key that holds the bearer token (sent as `authorization: Bearer <token>`).
+  # Required when enabled: the service listens on the pod network and refuses to start
+  # without a token.
+  tokenSecret:
+    name: ""
+    key: token
+  # A TLS Secret (tls.crt and tls.key, a kubernetes.io/tls Secret) makes the listener TLS.
+  # Empty: plain gRPC, to be reached inside the cluster or behind a TLS proxy.
+  tlsSecretName: ""
+  # The rows one query returns at most (0: 1000, the gateway's default; the most is 100000).
+  rows: 0
+  # A claim of its own for the lake; empty reads the gateway's data claim.
+  existingClaim: ""
+  service:
+    type: ClusterIP
+    port: 8815
+    annotations: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 4Gi

@@ -36,11 +36,24 @@ const TreeSitterVersion = 6
 // (pub_use, mod, pub_mod), 8 mod_item rows and mod x; inside an inline module and #[path],
 // 9 impl_path rows (impl Tr for a::S), so those changes parse Rust blobs again and no other
 // language's (issue 614).
-const RustVersion = TreeSitterVersion + 3
+//
+// 10 adds test_fn rows, the #[test] functions (issue 674), so Rust blobs parse again. 11 adds
+// test_macro rows and reads the calls of a macro_rules body that writes a #[test] (issue 919).
+// 12 adds test_macro_def and test_macro_call rows, the macros that write tests and each of
+// their invocations with the test name it gives (issue 924). 13 reads the names of tests a macro writes in a $(...),* repetition or by
+// paste ([<test_ $name>]) and the calls inside a repetition (issue 927). 14 names no test for a chunk a separator cut inside a closure or a
+// generic list. 15 adds test_macro_tpl and test_macro_use rows, so an invocation in another file than the
+// macro's definition can be given the test names (issue 932).
+const RustVersion = TreeSitterVersion + 9
 
 // TypeScriptVersion is TreeSitterVersion plus 1 for TypeScript and TSX: 7 reads `export type *
-// from` as valid (issue 730), so only those blobs parse again.
-const TypeScriptVersion = TreeSitterVersion + 1
+// from` as valid (issue 730), 8 adds the it() and test() titles as symbols of kind test (issue
+// 674), so only those blobs parse again.
+const TypeScriptVersion = TreeSitterVersion + 2
+
+// JavaScriptVersion is TreeSitterVersion plus 2 for JavaScript: it() and test() titles, as in
+// TypeScriptVersion.
+const JavaScriptVersion = TreeSitterVersion + 2
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
@@ -51,6 +64,8 @@ func versionOf(lang string) int {
 		return RustVersion
 	case "TypeScript", "TSX":
 		return TypeScriptVersion
+	case "JavaScript":
+		return JavaScriptVersion
 	}
 	return TreeSitterVersion
 }

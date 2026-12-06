@@ -101,7 +101,7 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 // answers the address it listens on. The tap forwards the agents' own credentials, so
 // it has no sign-in and never leaves this machine.
 func (t *Tap) Listen(ctx context.Context, addr string) (string, error) {
-	bound, err := loopback.Serve(ctx, "tap-listen", addr, t)
+	bound, err := loopback.Serve(ctx, "tap-listen", addr, t, 0)
 	if err == nil {
 		t.addr.Store(&bound)
 	}

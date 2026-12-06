@@ -3,12 +3,9 @@ package source
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -292,11 +289,10 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 	})
 }
 
-// GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
+// GetSchema lists the tables RunQuery reads with their columns (lake.TableNames order). It needs no
 // lake: the schema is the code's. table names one table, or several separated by commas,
 // so an agent reads every table a query joins in one call; empty lists every table.
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
-	out := &sourcev1.GetSchemaResponse{}
 	var names, derived []string
 	seen := map[string]bool{}
 	for _, n := range strings.Split(req.GetTable(), ",") {
@@ -308,71 +304,77 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		if strings.HasPrefix(n, lake.DerivedPrefix) {
 			derived = append(derived, n)
 		} else {
+			if _, ok := lake.Rows[n]; !ok {
+				return nil, status.Errorf(codes.InvalidArgument, "no table %q; the tables are %s", n, strings.Join(lake.Tables, ", "))
+			}
 			names = append(names, n)
 		}
 	}
 	all := len(names) == 0 && len(derived) == 0
-	if all {
-		names = []string{""}
-	}
-	for _, n := range names {
-		tables, err := lake.Schema(n)
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, err.Error())
-		}
-		for _, t := range tables {
-			st := &sourcev1.SchemaTable{Name: t.Name}
-			for _, c := range t.Columns {
-				st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
-			}
-			out.Tables = append(out.Tables, st)
-		}
-	}
-	if !all && len(derived) == 0 {
-		return out, nil
-	}
-	// The tables the lake's functions wrote (fn_<name>): their columns are what the
-	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
-	// schema left out an fn_ table of 203,153 rows).
-	// The lake's own tables need no open lake, so the whole listing answers without one.
-	st, release, err := s.acquire(ctx)
-	if err != nil {
-		if all {
-			return out, nil
-		}
-		return nil, err
-	}
-	defer release()
-	found := map[string]bool{}
+	var st *state
 	var docs map[string]map[string]string
-	if s.columnDocs != nil {
-		docs = s.columnDocs()
-	}
-	for _, t := range st.engine.Derived() {
-		if !all && !slices.Contains(derived, t) {
-			continue
+	if all || len(derived) > 0 {
+		// The lake's own tables need no open lake, so the whole listing answers without one.
+		// The tables the lake's functions wrote (fn_<name>) are what the function's manifest
+		// made them, so DuckDB says their columns (play retest, 2026-11-29: the schema left
+		// out an fn_ table of 203,153 rows).
+		var release func()
+		var err error
+		if st, release, err = s.acquire(ctx); err != nil {
+			if !all {
+				return nil, err
+			}
+			st = nil
+		} else {
+			defer release()
+			if s.columnDocs != nil {
+				docs = s.columnDocs()
+			}
 		}
-		found[t] = true
-		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
+	}
+	var list []string
+	switch {
+	case all && st == nil:
+		list = lake.TableNames(nil)
+	case all:
+		list = lake.TableNames(st.engine.Derived())
+	default:
+		list = names
+		if st != nil {
+			found := st.engine.Derived()
+			list = append(list, slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return !slices.Contains(found, n) })...)
+			if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return slices.Contains(found, n) }); len(missing) > 0 {
+				return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
+			}
+		}
+	}
+	tables, err := WalkTables(ctx, list, func(ctx context.Context, t string) (*sourcev1.SchemaTable, error) {
+		if _, ok := lake.Rows[t]; ok {
+			cols, err := lake.Columns(t)
+			if err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			return schemaTable(t, cols), nil
+		}
+		fn, err := st.engine.DerivedColumns(ctx, t, docs[t])
 		if err != nil {
 			return nil, s.queryError(ctx, err)
 		}
-		table := &sourcev1.SchemaTable{Name: t}
-		for _, r := range cols.Rows {
-			name, _ := r[0].(string)
-			typ, _ := r[1].(string)
-			desc := docs[t][name]
-			if desc == "" {
-				desc = "written by a function of the lake"
-			}
-			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: desc})
-		}
-		out.Tables = append(out.Tables, table)
+		return schemaTable(t, fn), nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if missing := slices.DeleteFunc(slices.Clone(derived), func(n string) bool { return found[n] }); !all && len(missing) > 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(missing, ","))
+	return &sourcev1.GetSchemaResponse{Tables: tables}, nil
+}
+
+// schemaTable is the response row of a table and its columns.
+func schemaTable(name string, cols []lake.Column) *sourcev1.SchemaTable {
+	st := &sourcev1.SchemaTable{Name: name}
+	for _, c := range cols {
+		st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
 	}
-	return out, nil
+	return st
 }
 
 // RunQuery runs one read-only SELECT over the views of the lake, or over the run views
@@ -406,7 +408,7 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Types: res.Types, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
-		out.Rows = append(out.Rows, listValue(row))
+		out.Rows = append(out.Rows, jsonval.List(row))
 	}
 	return out, nil
 }
@@ -466,7 +468,7 @@ func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, c
 		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
-		msg.Rows = append(msg.Rows, listValue(row))
+		msg.Rows = append(msg.Rows, jsonval.List(row))
 		msg.Sent++
 		if len(msg.Rows) < chunk {
 			return nil
@@ -510,7 +512,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 		return ctx, cancel, nil
 	}
 	l := s.settings.Limits
-	if err := s.takePlace(ctx, s.queries, l.QueryWait); err != nil {
+	if err := takePlace(ctx, s.queries, l.QueryWait); err != nil {
 		return nil, nil, err
 	}
 	most := cmp.Or(l.QueryTime, lake.DefaultQueryTime)
@@ -523,7 +525,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 
 // takePlace takes one of the places of the channel places (the public-mode query places,
 // or the worker slots), waiting at most wait.
-func (s *Server) takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
+func takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
 	select {
 	case places <- struct{}{}:
 		return nil
@@ -556,18 +558,9 @@ func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error)
 	}
 	rows, timeout, err := query.SelectArgs(int(limit), timeout)
 	if err != nil {
-		return 0, 0, grpcError(err)
+		return 0, 0, StatusOf(err)
 	}
 	return rows, timeout, nil
-}
-
-// listValue is one row of a query as a list of JSON values.
-func listValue(row []any) *structpb.ListValue {
-	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
-	for i, v := range row {
-		l.Values[i] = jsonValue(v)
-	}
-	return l
 }
 
 // queryError is the status of a failed query a client sent: the deadline when the
@@ -605,7 +598,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		}
 		return st.Err()
 	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
-		return grpcError(err)
+		return StatusOf(err)
 	case public:
 		return status.Error(codes.InvalidArgument, "the query failed")
 	}
@@ -652,59 +645,6 @@ func unixTime(ts *int64) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(time.Unix(*ts, 0))
-}
-
-// jsonValue is a value DuckDB returned as JSON: a time in RFC 3339, bytes in base64, an
-// integer beyond 2^53 or a float that is not finite as a string, a list or a struct as
-// JSON, and anything else as its text.
-func jsonValue(v any) *structpb.Value {
-	switch x := v.(type) {
-	case nil:
-		return structpb.NewNullValue()
-	case bool:
-		return structpb.NewBoolValue(x)
-	case string:
-		return structpb.NewStringValue(x)
-	case []byte:
-		return structpb.NewStringValue(base64.StdEncoding.EncodeToString(x))
-	case time.Time:
-		return structpb.NewStringValue(x.UTC().Format(time.RFC3339Nano))
-	case float32:
-		return jsonval.Float(float64(x))
-	case float64:
-		return jsonval.Float(x)
-	case *big.Int:
-		if x.IsInt64() {
-			return jsonval.Int(x.Int64())
-		}
-		return structpb.NewStringValue(x.String())
-	case []any:
-		l := &structpb.ListValue{Values: make([]*structpb.Value, len(x))}
-		for i, e := range x {
-			l.Values[i] = jsonValue(e)
-		}
-		return structpb.NewListValue(l)
-	case map[string]any:
-		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, len(x))}
-		for k, e := range x {
-			st.Fields[k] = jsonValue(e)
-		}
-		return structpb.NewStructValue(st)
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return jsonval.Int(rv.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return jsonval.Uint(rv.Uint())
-	case reflect.Map:
-		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, rv.Len())}
-		for it := rv.MapRange(); it.Next(); {
-			st.Fields[fmt.Sprint(it.Key().Interface())] = jsonValue(it.Value().Interface())
-		}
-		return structpb.NewStructValue(st)
-	}
-	return structpb.NewStringValue(fmt.Sprint(v))
 }
 
 // isStatus is whether err is a gRPC status already.

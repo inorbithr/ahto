@@ -372,3 +372,61 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   and `GetAgentSession` (the OTLP sessions, which can carry prompts) are not admin only, and
   three test buffers and a loopback check repeat shared helpers; all are follow-ups. Next is
   chunk 3: `GetAgentTurn`, the efficiency table, `ahto setup --tap` and Grok in wrap mode.
+- 2026-12-06: main merged into chunk 2's branch. Main opened debug reads under
+  `protocol.allow_remote` once sign-in is on, but that path never marked the debug server
+  remote, so the agent session log and the tap's traffic would have been readable from
+  another host. The open path now marks it, as the closed one did, and the tap does not start
+  under `allow_remote` (`--tap-listen` set there is an error): agent traffic is read on this
+  machine only. The allow_remote sign-in test no longer marks the server itself, and it fails
+  when the open path does not mark it. Main's own copy of the side-listener server limits is
+  folded into `loopback.Run`, the one server the OTLP receiver, the remote intake, the tap and
+  pprof start, each with its write timeout (none for the tap and pprof, which stream).
+
+## One SSE reader (issue 704, 2026-12-04)
+
+Asked: the HTTP chat agent (`src/agent/chat.go`) had its own SSE loop (a `bufio.Scanner` with
+`maxLine`, a `data:` cut, a `[DONE]` check) and its own usage struct. The review of chunk 1
+also found two low notes: `[DONE]` was compared untrimmed, and a body with no `data:` lines
+decodes to an empty turn.
+
+Found: `agenttap.Decoder` only counts; it keeps no text and no tool arguments, which the chat
+agent needs. So the chat loop cannot become a pure reader of the `Turn`. The overlap is the
+framing (lines, comments, joined `data:` lines, `\r\n`, the end of the stream) and the usage.
+
+Decided and built:
+
+- `Decoder.Each` is an optional hook called with each event's data after the `Turn` has read
+  it, except the event that ends the reply (`[DONE]`). `Decoder.Stream(r)` reads a body to its
+  end, or until `Each` returns false or the reply ends, so a server that keeps the connection
+  open after `[DONE]` does not hold the caller. The chat agent now reads its stream through
+  these, and takes `InputTokens`, `OutputTokens` and `CacheReadTokens` from the `Turn`
+  instead of its own `usage` struct. `chat.go` has no SSE code left.
+- One line bound: the chat path used `maxLine` (8 MiB), the decoder uses `MaxEvent` (4 MiB).
+  `MaxEvent` wins; an event over it now fails the chat run ("reading the stream") as the
+  oversize line did before, only at the lower bound. `maxLine` stays for the CLI JSONL in
+  `process.go`.
+- Usage: a stream that sends usage twice was summed by the old loop; the `Turn` keeps the
+  last. That is right for a provider that sends usage once, or as running totals; it would be
+  wrong only for one that sends per-chunk deltas, and none is known. Usage is no longer added
+  when the stream fails after a usage chunk (the run fails anyway). *Superseded 2026-12-04 (issue #800).* The `Turn` also reads
+  `input_tokens`, `output_tokens` and `cache_read_input_tokens`, so a chat-compatible server
+  that sends those counts them too. Each event is parsed twice (the `Turn`, then the hook),
+  which is fine at chat volume.
+- `[DONE]` is trimmed before the compare (a test pins a trailing space and a tab).
+- `Turn.NotSSE()` is `Events == 0 && Bytes > 0`. The gateway (chunk 2) reads such a body again
+  with `Body`. The chat agent keeps its old behaviour for this case.
+- `claude.go` and `codex.go` read the CLI's JSONL results; their usage fields (Claude's
+  `cache_creation`, Codex's `cached_input_tokens`) do not line up with a `Turn`, so they are
+  left alone.
+
+Proof: `TestChatStreamShapes` (CRLF, comments, `data:` without a space, padded `[DONE]`, an
+open connection after the reply, bad JSON, oversize event) passes on the old loop except the
+oversize case, which is the intended bound change, and passes on the new one. Race tests of
+`src/agent` and `src/agenttap` ran on the build server.
+
+- 2026-12-04 (issue #800): found, a chat stream that failed after a usage chunk dropped that
+  usage, so a failed run was under-counted. Decided, the tokens were spent, so count them: no
+  new API, the existing `Turn` fields are read right after `Stream` on every path. Built,
+  `chatAgent.turn` adds input, output and cache-read tokens before it checks for a stream
+  error, and `loop` sends one usage event for a failed turn. Test: `TestChatStreamShapes`
+  (usage chunk, then a cut chunk).

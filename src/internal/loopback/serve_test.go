@@ -10,11 +10,11 @@ import (
 )
 
 func TestServe(t *testing.T) {
-	if _, err := Serve(t.Context(), "x-listen", "0.0.0.0:0", http.NotFoundHandler()); err == nil || !strings.Contains(err.Error(), "--x-listen 0.0.0.0:0 is not a loopback") {
+	if _, err := Serve(t.Context(), "x-listen", "0.0.0.0:0", http.NotFoundHandler(), 0); err == nil || !strings.Contains(err.Error(), "--x-listen 0.0.0.0:0 is not a loopback") {
 		t.Fatalf("every address: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	addr, err := Serve(ctx, "x-listen", "127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	addr, err := Serve(ctx, "x-listen", "127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

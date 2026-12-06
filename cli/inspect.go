@@ -11,6 +11,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // InspectCommand returns the "inspect" command: one commit, tree, blob or tag of the
@@ -116,7 +117,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 	out := table{Header: []string{"FIELD", "VALUE"}, Rows: [][]string{{"kind", d.Kind}}}
 	for i, c := range res.Columns {
 		d.Object[c] = res.Rows[0][i]
-		out.Rows = append(out.Rows, []string{c, cell(res.Rows[0][i])})
+		out.Rows = append(out.Rows, []string{c, records.Cell(res.Rows[0][i])})
 	}
 	switch d.Kind {
 	case "commit":
@@ -134,9 +135,9 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 		for _, r := range res.Rows {
 			en := entryDoc{Mode: r[0].(string), Kind: r[1].(string), OID: r[2].(string), Name: optText(r[3])}
 			d.Entries = append(d.Entries, en)
-			name := cell(r[3])
+			name := records.Cell(r[3])
 			if en.Name == nil {
-				name = cell(r[4])
+				name = records.Cell(r[4])
 			}
 			out.Rows = append(out.Rows, []string{"entry", en.Mode + " " + en.Kind + " " + en.OID + " " + name})
 		}

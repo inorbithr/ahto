@@ -11,6 +11,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // commits_of head form lists what git log lists at the default branch, where commits_of also has
@@ -29,11 +30,7 @@ func TestHeadCommits(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -184,11 +181,7 @@ func TestCommitsOfAmbiguousName(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	var ids []string
 	for range 2 {
 		src := gittest.Init(t)
@@ -232,11 +225,7 @@ func TestHeadReachConcurrent(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)

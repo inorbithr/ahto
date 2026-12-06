@@ -3,8 +3,10 @@ package agenttap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/inorbithr/ahto/src/internal/racetest"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -245,6 +247,8 @@ func TestStreamCases(t *testing.T) {
 			turnView{Content: true, Text: 3, Events: 1}},
 		{"too many tools", FormatChat, many.String(),
 			turnView{Tools: kept, Content: true, Events: 1}},
+		{"done padded", FormatChat, "data: [DONE] \n\ndata:\t[DONE]\n\n",
+			turnView{Events: 2, Done: true}},
 	}
 	d := NewDecoder(0)
 	for _, c := range cases {
@@ -589,4 +593,94 @@ func requestBody(n int) string {
 	}
 	b.WriteString("]}")
 	return b.String()
+}
+
+// slowReader hands out its chunks one Read at a time and then blocks the test if read
+// again, as a server that keeps the connection open after the reply would.
+type slowReader struct {
+	chunks []string
+	t      *testing.T
+}
+
+func (r *slowReader) Read(p []byte) (int, error) {
+	if len(r.chunks) == 0 {
+		r.t.Error("read after the reply ended")
+		return 0, io.EOF
+	}
+	n := copy(p, r.chunks[0])
+	r.chunks = r.chunks[1:]
+	return n, nil
+}
+
+func TestStream(t *testing.T) {
+	const a = `{"choices":[{"index":0,"delta":{"content":"ab"}}]}`
+	const u = `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":2}}}`
+	d := NewDecoder(FormatChat)
+	var seen []string
+	d.Each = func(data []byte) bool {
+		seen = append(seen, string(data))
+		return true
+	}
+	// Each sees every event but [DONE]; reading stops there, and what follows is not read.
+	r := &slowReader{t: t, chunks: []string{"data: " + a + "\n\ndata: " + u + "\n\ndata: [DONE] \n\n", "data: later\n\n"}}
+	r.chunks = r.chunks[:1]
+	if err := d.Stream(r); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(seen, []string{a, u}) || !d.Done || d.InputTokens != 7 || d.OutputTokens != 3 || d.CacheReadTokens != 2 {
+		t.Errorf("seen %q, turn %+v", seen, view(&d.Turn))
+	}
+
+	// Events after [DONE] in the same read are not passed on.
+	d.Reset(FormatChat)
+	seen = nil
+	if err := d.Stream(strings.NewReader("data: " + a + "\n\ndata: [DONE]\n\ndata: " + a + "\n\n")); err != nil || len(seen) != 1 {
+		t.Errorf("after done: %v %q", err, seen)
+	}
+
+	// Each returning false stops the stream; a reply with no blank line at its end is read.
+	d.Reset(FormatChat)
+	seen = nil
+	d.Each = func(data []byte) bool { seen = append(seen, string(data)); return false }
+	r = &slowReader{t: t, chunks: []string{"data: " + a + "\n\n"}}
+	if err := d.Stream(r); err != nil || len(seen) != 1 {
+		t.Errorf("stop: %v %q", err, seen)
+	}
+	d.Reset(FormatChat)
+	seen = nil
+	d.Each = func(data []byte) bool { seen = append(seen, string(data)); return true }
+	if err := d.Stream(strings.NewReader("data: " + a)); err != nil || len(seen) != 1 || d.Events != 1 {
+		t.Errorf("no blank line: %v %q", err, seen)
+	}
+
+	// A failed read comes back.
+	d.Reset(FormatChat)
+	if err := d.Stream(io.MultiReader(strings.NewReader("data: "+a+"\n\n"), errReader{})); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("read error: %v", err)
+	}
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestNotSSE(t *testing.T) {
+	d := NewDecoder(FormatChat)
+	if d.NotSSE() {
+		t.Error("an empty reply is not a non-SSE one")
+	}
+	nd := `{"model":"m","choices":[{"index":0,"message":{"content":"hi"}}]}` + "\n"
+	if err := d.Stream(strings.NewReader(nd)); err != nil {
+		t.Fatal(err)
+	}
+	if !d.NotSSE() || d.Events != 0 || d.Bytes != int64(len(nd)) {
+		t.Errorf("ndjson: %+v", view(&d.Turn))
+	}
+	if !d.Body([]byte(nd)) || d.TextBytes != 2 || string(d.Model) != "m" {
+		t.Errorf("body fallback: %+v", view(&d.Turn))
+	}
+	d.Reset(FormatChat)
+	if err := d.Stream(strings.NewReader(good)); err != nil || d.NotSSE() {
+		t.Errorf("sse: %v %+v", err, view(&d.Turn))
+	}
 }

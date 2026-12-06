@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -282,6 +283,13 @@ func printNodeStats(w io.Writer, d *nodestats.Document, b *nodestats.Body) error
 	}
 	bytesRow("filesystem", b.Disk.FilesystemBytes)
 	bytesRow("filesystem free", b.Disk.FilesystemFreeB)
+	if in := b.Ingest; in != nil {
+		for _, r := range slices.Sorted(maps.Keys(in.Routes)) {
+			c := in.Routes[r]
+			row("ingest "+r, fmt.Sprintf("%d accepted (%d shared token, %d sender token), %d unauthorized, %d failed", c.Accepted, c.AcceptedShared, c.AcceptedSender, c.Unauthorized, c.Failed))
+		}
+		row("ingest 401 last minute", fmt.Sprintf("%d (alert above %d, alerting: %t)", in.Unauthorized1m, in.AlertPerMinute, in.Alerting))
+	}
 	row("fingerprint", orNone(d.Fingerprint))
 	row("signature", "ok")
 	return tw.Flush()

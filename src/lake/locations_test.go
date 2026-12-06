@@ -1,7 +1,12 @@
 package lake
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -95,5 +100,85 @@ func TestOwnersOf(t *testing.T) {
 	rs := LatestRepos([]RepositoryRow{{RepoID: "a", RowSeq: 2}, {RepoID: "a", RowSeq: 1, RemovedRun: &gone}})
 	if rs["a"].RemovedRun != nil {
 		t.Errorf("LatestRepos kept row_seq 1, want 2")
+	}
+}
+
+// CurrentPosition is the Position OpenAll gives, read without opening a lake: before a
+// first publish (sequence 0), after each publish, and across two lakes; with no lake it
+// says it cannot tell.
+func TestCurrentPosition(t *testing.T) {
+	s := settings(t)
+	if _, ok := CurrentPosition(s); ok {
+		t.Error("CurrentPosition of a missing lake is ok")
+	}
+	l := OpenWrite(t, s)
+	other := settings(t)
+	s.Locations = []Location{{Dir: other.Dir, Orgs: []string{"example.com/o"}}}
+	o := OpenWrite(t, other)
+	_ = o.Close()
+	check := func() {
+		t.Helper()
+		ls, err := OpenAll(context.Background(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Position(ls...)
+		_, _ = closeAll(ls, nil)
+		got, ok := CurrentPosition(s)
+		if !ok || got != want {
+			t.Errorf("CurrentPosition = %q, %v; want %q", got, ok, want)
+		}
+	}
+	check()
+	for range 2 {
+		if err := publishRows(t, l, 3); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	_ = l.Close()
+}
+
+// ReadHead is the one reader of the marker and the pointer: a missing marker wraps
+// fs.ErrNotExist, a lake with no manifest is sequence 0, a missing pointer next to
+// manifests is an error, and a published lake gives its sequence and file name.
+func TestReadHead(t *testing.T) {
+	s := settings(t)
+	if _, err := ReadHead(s.Dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadHead of a missing lake = %v, want not-exist", err)
+	}
+	l := OpenWrite(t, s)
+	h, err := ReadHead(s.Dir)
+	if err != nil || h.LakeID != l.ID() || h.Seq != 0 || h.Name != "" {
+		t.Fatalf("ReadHead of a new lake = %+v, %v", h, err)
+	}
+	if err := publishRows(t, l, 3); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	h, err = ReadHead(s.Dir)
+	if err != nil || h.Seq != 1 || h.Name != manifestName(1) {
+		t.Fatalf("ReadHead after a publish = %+v, %v", h, err)
+	}
+	if err := os.Remove(filepath.Join(s.Dir, currentFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHead(s.Dir); err == nil {
+		t.Error("ReadHead with manifests and no pointer is ok")
+	}
+}
+
+func BenchmarkCurrentPosition(b *testing.B) {
+	s := settings(b)
+	l := OpenWrite(b, s)
+	if err := publishRows(b, l, 3); err != nil {
+		b.Fatal(err)
+	}
+	_ = l.Close()
+	b.ResetTimer()
+	for range b.N {
+		if _, ok := CurrentPosition(s); !ok {
+			b.Fatal("not ok")
+		}
 	}
 }

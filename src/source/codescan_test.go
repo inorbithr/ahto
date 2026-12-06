@@ -233,6 +233,9 @@ func TestKeyFixtures(t *testing.T) {
 	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
 	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
 	gittest.Git(t, w, "tag", "v1")
+	// The sync must not reach the real feeds (a 222 MB npm zip among them): a hang, #824.
+	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
+"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/example/other","events":[{"introduced":"0"}]}]}]}`})
 
 	var s lake.Settings
 	s.SetDefaults()
@@ -276,5 +279,50 @@ func TestKeyFixtures(t *testing.T) {
 	}
 	if got, want := ids(true), "web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
 		t.Errorf("aside = %s, want %s", got, want)
+	}
+}
+
+// TestRustAuditCounted crawls a tiny Rust repository with an unsafe block and a transmute
+// and reads it back the way the MCP tools do (REST): the audit rules are counted in the
+// posture (security_get_posture, code.counted), never listed by security_list_findings,
+// with or without aside (issue #955: an empty list is the design, the counts are the answer).
+func TestRustAuditCounted(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/lib.rs", "pub fn f(p: *const u32) -> f32 {\n"+
+		"    let a = unsafe { *p };\n"+
+		"    unsafe { std::mem::transmute::<u32, f32>(a) }\n}\n", "unsafe")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	for _, aside := range []string{"false", "true"} {
+		var fl securityv1.ListFindingsResponse
+		f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"dangerous_call"}, "aside": {aside}}, &fl)
+		if fl.GetTotal() != 0 {
+			t.Errorf("aside=%s: audit hits listed: %v", aside, &fl)
+		}
+	}
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	counted := map[string]int64{}
+	for _, c := range p.GetCode().GetCounted() {
+		counted[c.GetRuleId()] = c.GetCount()
+	}
+	if want := map[string]int64{"rust-unsafe-block": 2, "rust-transmute": 1}; !maps.Equal(counted, want) {
+		t.Errorf("counted = %v, want %v", counted, want)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/testcmd"
 )
 
 // TopLevel is the root of the repository the working directory is in.
@@ -111,6 +112,8 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 	py := map[string][]string{} // a file to its node ids; nil runs it whole
 	var pyOrder []string
 	var noRunner []string
+	cargo := newTestGroups()
+	npx := newTestGroups()
 	gone := map[string]bool{}
 	exists := func(p string) bool {
 		if v, ok := gone[p]; ok {
@@ -157,23 +160,25 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		case h.Path == "":
 		case !exists(h.Path):
 			notes = append(notes, h.Path+": gone from the working tree")
-		case strings.HasPrefix(h.Command, "go test "):
+		case testcmd.Runner(h.Command) == filerole.RunnerGo:
 			test := ""
-			if strings.Contains(h.Command, " -run ") {
+			if strings.Contains(h.Command, testcmd.GoRun) {
 				test = h.Test
 			}
 			addPkg(path.Dir(h.Path), test)
-		case strings.HasPrefix(h.Command, "pytest "):
-			id := strings.TrimPrefix(h.Command, "pytest ")
+		case testcmd.Runner(h.Command) == filerole.RunnerPython:
+			id := strings.TrimPrefix(h.Command, testcmd.Pytest)
 			if id == h.Path {
 				id = ""
 			}
 			addPy(h.Path, id)
 		case h.Command == "":
 			noRunner = append(noRunner, h.Path)
+		case cargo.addCargo(h):
+		case npx.addNpx(h):
 		default:
-			// A command ahto gives but does not run (cargo test, npx vitest or jest): the
-			// command is for a person (it names its crate or package), so the row is a note.
+			// A command ahto gives but does not run (gradle, mvn, dotnet test, ctest or a runner this planner does not know):
+			// the row is a note.
 			noRunner = append(noRunner, h.Path+" (run: "+h.Command+")")
 		}
 	}
@@ -227,12 +232,107 @@ func PlanTests(root string, hits []Hit, changed []string) (jobs []Job, notes []s
 		}
 		jobs = append(jobs, Job{Name: "pytest", Args: args})
 	}
+	jobs = append(jobs, cargo.jobs()...)
+	jobs = append(jobs, npx.jobs()...)
 	slices.SortFunc(jobs, func(a, b Job) int { return strings.Compare(a.Name, b.Name) })
 	slices.Sort(noRunner)
 	for _, p := range slices.Compact(noRunner) {
 		notes = append(notes, "no runner for "+p)
 	}
 	return jobs, notes
+}
+
+// testGroup is the files or test names one cargo or npx job runs, in the folder it runs in.
+type testGroup struct {
+	dir, name string
+	head      []string
+	args      []string // files (npx) or test names (cargo), in order
+	whole     bool     // cargo: a row without a test name runs the whole target
+}
+
+// testGroups groups the cargo and npx rows of relevant_tests into jobs. It reads the
+// command line the lake gave (cargo test [--manifest-path <crate>/Cargo.toml] [--test
+// <stem>] [<name>] and [cd <pkg> && ]npx <runner> <file>), so the crate or package
+// folder is the job's Dir and nothing runs through a shell.
+type testGroups struct {
+	by    map[string]*testGroup
+	order []string
+}
+
+func newTestGroups() *testGroups { return &testGroups{by: map[string]*testGroup{}} }
+
+func (g *testGroups) group(key string, mk func() *testGroup) *testGroup {
+	if t, ok := g.by[key]; ok {
+		return t
+	}
+	t := mk()
+	g.by[key] = t
+	g.order = append(g.order, key)
+	return t
+}
+
+// addCargo takes a hit whose command is a cargo test line; one job per crate and test
+// target, the names after --, a row with no name running the whole target.
+func (g *testGroups) addCargo(h Hit) bool {
+	c, ok := testcmd.ParseCargo(h.Command)
+	if !ok {
+		return false
+	}
+	label := "cargo"
+	if c.Dir != "" {
+		label += " " + c.Dir
+	}
+	head := []string{"cargo", "test"}
+	if c.Stem != "" {
+		label += " --test " + c.Stem
+		head = append(head, "--test", c.Stem)
+	}
+	t := g.group(c.Dir+"\x00"+c.Stem, func() *testGroup { return &testGroup{dir: c.Dir, name: label, head: head} })
+	switch {
+	case t.whole:
+	case c.Name == "":
+		t.whole, t.args = true, nil
+	case !slices.Contains(t.args, c.Name):
+		t.args = append(t.args, c.Name)
+	}
+	return true
+}
+
+// addNpx takes a hit whose command is [cd <pkg> && ]npx <runner> <file>; one job per
+// package and runner, with its files. The job runs `npx --no-install`, so it never downloads a package.
+func (g *testGroups) addNpx(h Hit) bool {
+	n, ok := testcmd.ParseNpx(h.Command)
+	if !ok {
+		return false
+	}
+	label := "npx " + strings.Join(n.Runner, " ")
+	if n.Dir != "" {
+		label += " in " + n.Dir
+	}
+	t := g.group(n.Dir+"\x00"+label, func() *testGroup {
+		return &testGroup{dir: n.Dir, name: label, head: append([]string{"npx", "--no-install"}, n.Runner...)}
+	})
+	if !slices.Contains(t.args, n.File) {
+		t.args = append(t.args, n.File)
+	}
+	return true
+}
+
+func (g *testGroups) jobs() (jobs []Job) {
+	for _, k := range g.order {
+		t := g.by[k]
+		args := slices.Clone(t.head)
+		if t.head[0] == "cargo" {
+			if len(t.args) > 0 {
+				slices.Sort(t.args)
+				args = append(args, "--")
+			}
+		} else {
+			slices.Sort(t.args)
+		}
+		jobs = append(jobs, Job{Name: t.name, Dir: t.dir, Args: append(args, t.args...)})
+	}
+	return jobs
 }
 
 // moduleOf is the nearest directory from dir up to root (".") that holds a go.mod,

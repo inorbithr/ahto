@@ -409,6 +409,19 @@ enum Grade {
   GRADE_F = 6;
 }
 
+// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+enum FeedState {
+  FEED_STATE_UNSPECIFIED = 0;
+  // No feed has ever synced. Nothing was compared against, so a repository with no
+  // finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+  FEED_STATE_NEVER_SYNCED = 1;
+  // At least one feed has synced; no finding means no match in the feeds.
+  FEED_STATE_SYNCED = 2;
+  // The latest sync is older than lake.security.feed_max_age (default 7 days). Like
+  // never synced, a repository with no finding is unknown, not clean; findings still grade.
+  FEED_STATE_STALE = 3;
+}
+
 // GetPostureRequest is the input of GetPosture.
 message GetPostureRequest {
   // The repository, as the source service names it.
@@ -499,6 +512,11 @@ message GetPostureResponse {
   // How many findings were set aside, not counted in findings or the grade, because they
   // are in tests, examples or a generator folder. List them with ListFindings aside.
   int64 aside = 19;
+  // Whether any advisory feed has synced. While never synced, a repository with no
+  // finding has no grade (grade unspecified, with the reason), never GRADE_A.
+  FeedState feeds = 20;
+  // When the most recent feed was last checked; unset when never synced.
+  google.protobuf.Timestamp feeds_synced = 21;
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.

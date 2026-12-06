@@ -81,7 +81,7 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`or uses INTERSECT in one query. Use it, not repo_commits, which holds every branch; in SQL `+
 	`a repository is repo_id IN (SELECT repo_id FROM repositories WHERE display_name LIKE '%%/name'), so a query `+
 	`needs no source_list_repositories first. function_list names the other built-ins. Reading `+
-	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
+	`code is source_find_files or source_search, then source_get_file with start_line and end_line, or match. The `+
 	`Row answers are {columns, rows}: a column that is null in every row is not listed, a row shorter than columns ends in nulls, `+
 	`a field that is false or an unspecified enum is left out, and a number is never left out (a line 0 is 0). A caller or reference detail names its `+
 	`definition ("of Name at path:line") only when the name has several.`+
@@ -118,7 +118,7 @@ var coreDescriptions = map[string]string{
 	"source_list_authors": `Authors of non-merge commits that change a path, most first: who owns it.`,
 	"source_get_blame":    `The last commit per line of a file. authors_only: who last changed most lines.`,
 	"source_get_file": `One file at a commit, with top authors. content=true adds its text; ` +
-		`start_line and end_line read part.`,
+		`start_line and end_line read part; match (a regex): only matching lines, as grep -n.`,
 	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
 		`Page with page_token.`,
 	"source_search":           `Finds files, symbols, commits, people and code lines holding all words of text.`,
@@ -171,19 +171,17 @@ type Cut struct {
 
 // sizeOptions takes max_bytes and skip out of the arguments of a call; a line-paged
 // tool refuses skip.
-func sizeOptions(args []byte, paged bool) (rest []byte, maxBytes, skip int, err error) {
+func sizeOptions(a *argSet, paged bool) (rest []byte, maxBytes, skip int, err error) {
 	maxBytes = DefaultMaxBytes
-	if len(bytes.TrimSpace(args)) == 0 {
-		return args, maxBytes, 0, nil
-	}
-	var m map[string]json.RawMessage
-	if json.Unmarshal(args, &m) != nil {
-		return args, maxBytes, 0, nil //nolint:nilerr // Decode says what is wrong with it
+	m, ok := a.object()
+	if !ok || a.empty {
+		return a.raw, maxBytes, 0, nil // empty, or Decode says what is wrong with it
 	}
 	_, hasMax := m[ArgMaxBytes]
 	_, hasSkip := m[ArgSkip]
 	if !hasMax && !hasSkip {
-		return args, maxBytes, 0, nil
+		rest, err = a.bytes()
+		return rest, maxBytes, 0, err
 	}
 	if hasMax {
 		if !intArg(m[ArgMaxBytes], &maxBytes) || maxBytes < 1024 || maxBytes > MaxMaxBytes {
@@ -198,9 +196,13 @@ func sizeOptions(args []byte, paged bool) (rest []byte, maxBytes, skip int, err 
 			return nil, 0, 0, fmt.Errorf("%s must be an integer of 0 or more", ArgSkip)
 		}
 	}
-	delete(m, ArgMaxBytes)
-	delete(m, ArgSkip)
-	rest, err = json.Marshal(m)
+	left := make(map[string]json.RawMessage, len(m))
+	for k, v := range m {
+		if k != ArgMaxBytes && k != ArgSkip {
+			left[k] = v
+		}
+	}
+	rest, err = json.Marshal(left)
 	return rest, maxBytes, skip, err
 }
 

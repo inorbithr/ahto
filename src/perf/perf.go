@@ -137,7 +137,7 @@ func (s *Session) Recorder() *Recorder { return s.rec }
 
 func (s *Session) listen(addr string) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	bound, err := loopback.Serve(ctx, "pprof-listen", addr, Handler())
+	bound, err := loopback.Serve(ctx, "pprof-listen", addr, Handler(), 0)
 	if err != nil {
 		cancel()
 		return fmt.Errorf("perf: %w", err)

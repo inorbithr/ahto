@@ -1,6 +1,6 @@
 ---
-# Defaults equal the read-only demo that scripts/demo-server.sh sets up. That script is the
-# source of truth until it calls this role; README.md says how the two are kept in step.
+# Defaults equal the read-only demo. scripts/demo-server.sh runs this role against the demo
+# host from the operator machine (README.md).
 
 # --- site ---
 # A domain makes Caddy get a certificate for it and serve it on 443. Empty: plain :80 only.
@@ -63,7 +63,7 @@ ahto_config_base:
 ahto_config_overrides: {}
 
 # --- units ---
-# Every unit the script installs, as templates/<name>.j2. Take one out of the list to skip it.
+# Every unit of the demo, as templates/<name>.j2. Take one out of the list to skip it.
 ahto_units:
   - ahto.service
   - ahto-failed@.service
@@ -77,7 +77,7 @@ ahto_units:
   - ahto-apt-probe.timer
   - ahto-self-review.service
   - ahto-self-review.timer
-# The timers switched on, as the script does. apt-probe and self-review stay off until the owner
+# The timers switched on for the demo. apt-probe and self-review stay off until the owner
 # places the key or the private gateway (see the comments in the unit templates).
 ahto_timers_enabled:
   - ahto-advisories.timer
@@ -89,6 +89,12 @@ ahto_manage_packages: true
 ahto_manage_caddy: true
 ahto_manage_firewall: true
 ahto_manage_services: true  # false: write every file, start nothing (a container without systemd)
+# The Caddyfile uses handle_errors, which Ubuntu 24.04's caddy (2.6.2) rejects. true adds the
+# vendor's APT repository (signed key, deb822) before the packages are installed, so apt
+# installs the vendor's caddy. Off by default: the demo host already has a recent caddy.
+ahto_caddy_repo: false
+ahto_caddy_repo_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+ahto_caddy_repo_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
 ahto_packages:
   - caddy
   - ufw
@@ -96,7 +102,3 @@ ahto_packages:
   - time
   - python3
   - jq
-
-# --- tests ---
-# Prefix for the files the role writes; empty on a server. tests/render.yml sets a scratch directory.
-ahto_root: ""

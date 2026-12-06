@@ -771,7 +771,7 @@ lineage.
 | snapshot_id | VARCHAR | SHA-256 hex of the canonical ref list |
 | object_format | VARCHAR | |
 | head_state | VARCHAR | `normal`, `detached`, `empty`, `dangling` |
-| head_target | VARCHAR | the default branch name, or NULL |
+| head_target | VARCHAR | the default branch name, the commit of a detached HEAD, or NULL |
 | ref_count | INTEGER | |
 
 - The canonical ref list is the sorted lines `name NUL target NUL peeled NUL selected NUL
@@ -4470,3 +4470,96 @@ A sync a person or a push asked for still records its run.
 A bare `/mcp` and stdio list the 9 core tools and `describe_tools`, about 6 KB where every
 tool was about 65 KB. `?tools=all`, or `protocol.mcp.default_tools: all`, lists every tool,
 and every tool the allow and deny settings keep is callable by name from any list.
+
+## A detached HEAD's target is its commit (2026-12-04, issue 731)
+
+Asked: after a local repository's HEAD is detached and crawled again, reads with no commit failed.
+Found: the crawl wrote a NULL `head_target` for a detached HEAD, though the column is documented
+as the commit of a detached HEAD, so `DefaultBranch` was empty and `Head` fell through to
+"not crawled". Decided: the crawl writes `Advertisement.HeadValue()` (the commit when detached,
+else the default branch); `DefaultBranch` ignores a detached snapshot; `Head` peels the detached
+commit when there is no branch. Built: `TestDetachedHeadResolvesAfterRecrawl` (red before, green
+after). Note: a lake whose snapshot already holds a NULL target keeps it until HEAD moves, because
+the snapshot id is unchanged. The `head_tree` macro still joins refs on `head_target`, so it
+returns nothing for a detached HEAD (follow-up).
+
+### head_tree and old detached snapshots (2026-12-04, issues 757 and 758)
+
+Asked: `head_tree` returned nothing for a detached HEAD (757), and a lake crawled before 731 kept a
+NULL target for it (758).
+Found: the macro joined `refs` on `head_target`, which for a detached snapshot is a commit, so the
+join matched no ref. The batched head resolution in `browse.go` (`resolveHeads`) held a second copy
+of the `DefaultBranch` query and cached the commit as the branch name; that copy now ignores a
+detached snapshot as `DefaultBranch` does. For 758, the snapshot id hashes the HEAD state, not the
+column, so the old row has the same id and is never rewritten; the detached commit is not stored
+elsewhere in the lake, so a read cannot repair it.
+Decided: the macro takes the commit from `head_target` when `head_state` is `detached`, else the ref
+as before. The repair runs on the next crawl, not in a migration: the lake has no migration
+pattern for row values, it has `ManifestChange.Replace` (as `RepairIdents` uses), and the crawl is
+the only place that knows the detached commit. `writeSnapshot` fills a NULL target of the same
+snapshot and replaces the (small) snapshots table in that publish. An unchanged crawl does this
+too and `SkipUnchanged` does not skip it; once repaired, an unchanged crawl writes nothing again.
+Limit: a snapshot whose repository never gets crawled again stays NULL, and `head_tree` is NULL for it.
+Built: `TestHeadTreeOfDetachedHead` (src/source), `TestDetachedTargetRepairedOnRecrawl` (src/crawl).
+
+### A hint for a detached snapshot with no target (2026-12-04, issue 801)
+
+Asked: a detached snapshot that is never crawled again keeps a NULL `head_target`, and reads said
+nothing about why.
+Found: the query layer has no warnings channel on `Result` (a SQL macro cannot add one, so `head_tree`
+stays NULL). The places that already carry read-time words are the error of `Repo.head` (a
+`notFound` that names the repository), the `warnings` of the VEX summary (security only), and the
+`warning` of a crawl result. Only the first is on the path that fails for this snapshot: with one
+tip `Head` answers from it, with several it gave up with "was not crawled and the lake has N crawled
+tips". Repo status (`Repository`) has no notice field. No duplicate mechanism was added.
+Decided: `Repo.head` appends one sentence to that error when the snapshot is detached with a NULL
+target: it names the repository and says to crawl it again. The check is one small query on the
+failing path only, so a read that resolves pays nothing. A snapshot with the target set, or any
+non-detached snapshot, gets the old message. The hint reaches the CLI, MCP tools and the web UI
+through the error they already show. A field on `Repository` for status was left out: it would be
+a new proto field and a per-repo query on every list call.
+Built: `TestDetachedNoTargetHint` (src/source) covers NULL (hint) and set (no error).
+Flaky test, fixed (2026-12-04, CI run 47424223204): `TestDetachedNoTargetHint` failed with a nil head
+error, about 1 run in 10 under load (reproduced with 8 test binaries in parallel; not alone, 20 runs
+with `-race` passed). Cause is in the test, not the hint: it rewrote `head_target` to NULL in place
+under a server that was already up. The server warms each repository's head in the background, and
+`Repo.KeepFrom` (#644) hands that cache to a new manifest of the same snapshot id, so a head warmed
+before the rewrite was answered from the cache and the NULL was never read. A real lake never changes
+a snapshot row in place (a crawl writes a new snapshot id). Fix: the test now builds and rewrites the
+lake first and starts the server afterwards. The assertion is unchanged. The helper
+`nullHeadTargets` repeated `nullDetachedTargets` (src/crawl); folding them is issue 848.
+
+One helper for the NULL head target (2026-12-04, issue 848): asked to fold the two copies. Found: no test-support
+package for the lake existed (`src/git/gittest` is git only). Decided: `laketest.NullHeadTargets` in the new
+`src/lake/laketest`, imported only by tests, so it stays out of the binary. It keeps the one-minute lock wait of
+the source copy, which is harmless for the crawl test. Built: both tests call it; what they check is unchanged.
+
+One helper to open a lake for writing in tests (2026-12-05, issue 864): asked to fold `openWrite` (src/source) and
+the hand-written opens in the crawl tests. Found: `openWrite` waited one minute for the writer lock; five other
+`lake.Open(..., lake.Write)` copies sat in src/crawl (`crawlOnce`, `forgetDiffs`) and src/source (logins, schema,
+search tests). Decided: `laketest.OpenWrite(t, s)` in the existing `src/lake/laketest`, with the one-minute lock
+wait and a `t.Cleanup` close (an earlier Close is safe, the lake clears its lock and store). `NullHeadTargets`
+uses it. Test-only, so no bench or MCP smoke. Built: both packages call it, and `openWrite` is gone. What the
+tests check is unchanged. Left alone: about 30 more identical opens in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests (outside the issue; src/query is also being edited for
+issue 822). They are a follow-up.
+
+The rest of the write opens folded into `laketest.OpenWrite` (2026-12-05, issue 868): asked to finish what issue 864
+left. Found: 29 hand-written `lake.Open(..., lake.Write)` plus `t.Fatal` copies in src/query, src/parse, src/bundle,
+src/depwatch, src/function/derive and src/advisory tests. Decided: replace each with `laketest.OpenWrite`; keep a
+`defer Close` only where the lake must be released before the test ends (the helpers `crawlInto` in bundle and query,
+`viewsMatchManifest`, and closures that reopen). Left alone: src/queryservice `metadata_test.go` (checks the Close
+error). `shadow_test.go` closes its writer early before a read open, which OpenWrite allows. Test-only, so no bench or
+MCP smoke. Built: 19 files, what each test checks is unchanged.
+
+One temp lake helper in `laketest` (2026-12-05, issue 879): asked after the review of #875 found `testLake` copied in
+src/advisory and src/depwatch, and the same steps by hand in four query tests. Found: `testLake` byte-identical in
+`advisory_test.go` and `depwatch_test.go` (a third use in `advisory/real_test.go`); `shadow_test.go`,
+`shadow_views_test.go`, `workbench_test.go` and `rustwarm_test.go` each did SetDefaults, temp dir, `OpenWrite`, then
+closed the writer and reopened with `lake.Open(..., lake.Read)`. Decided: `laketest.TempLake(t)` (defaults, a `lake`
+dir under `t.TempDir()`, opened through `OpenWrite`, so no second open path) and `laketest.ReopenRead(t, w)` (closes the
+writer, reopens read-only, closes at test end). The settings come back from `l.Settings()`. Left alone: the same
+SetDefaults plus temp dir plus `OpenWrite` steps in about 60 other test sites (src/source, src/parse, src/bundle,
+src/function/derive, other src/query files) that also set fields on the settings before the open; they are a follow-up.
+`queryservice/metadata_test.go` still checks the Close error and opens by hand. Test-only, so no bench or MCP smoke.
+Built: 8 files, what each test checks is unchanged.

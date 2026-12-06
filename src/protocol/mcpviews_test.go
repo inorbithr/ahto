@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -159,6 +160,23 @@ func TestRequestView(t *testing.T) {
 			t.Errorf("bare /mcp with %q: %+v, %v; want %+v", c.mcp.DefaultTools, got, err, c.want)
 		}
 	}
+	// ?repo= names the repository a call naming none reads, with or without ?tools=.
+	for q, want := range map[string]view{
+		"repo=01ab":               {brief: true, core: true, repo: "01ab"},
+		"tools=full&repo=+go/go+": {repo: "go/go"},
+		"repo=":                   {brief: true, core: true},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?"+q, nil)
+		if got, err := requestView(r, view{brief: true, core: true}); err != nil || got != want {
+			t.Errorf("?%s: %+v, %v; want %+v", q, got, err, want)
+		}
+	}
+	for _, q := range []string{"repo=a,b", "repo=" + strings.Repeat("x", maxRepoArg+1)} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?"+q, nil)
+		if _, err := requestView(r, view{}); err == nil {
+			t.Errorf("?%.20s: no error", q)
+		}
+	}
 	if v := (view{groups: "source,task"}); !v.has("task_get_task") || v.has("security_get_posture") || !(view{}).has("x") {
 		t.Error("has")
 	}
@@ -179,4 +197,100 @@ func sortedWithout(names []string, drop string) []string {
 		}
 	}
 	return out
+}
+
+// A view with ?repo= fills the repository of a call that names none, keeps one a call
+// names, and leaves a tool that takes no repository as it was called.
+func TestScopeRepo(t *testing.T) {
+	schema := func(key string) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{key: map[string]any{"type": "string"}, "q": map[string]any{"type": "string"}}}
+	}
+	g := &Gateway{}
+	g.setEntries([]toolEntry{
+		{full: &mcp.Tool{Name: "search", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "fn", InputSchema: schema("repository")}},
+		{full: &mcp.Tool{Name: "ping", InputSchema: schema("message")}},
+	})
+	var seen string
+	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
+		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
+		return nil, nil
+	}
+	scoped := g.scopeRepo("tokio")(next)
+	for _, c := range []struct{ tool, args, want string }{
+		{"search", `{"q":"x"}`, `{"q":"x","repo":"tokio"}`},
+		{"search", `{"q":"x","repo":"go"}`, `{"q":"x","repo":"go"}`},
+		{"search", `{"repo":" "}`, `{"repo":"tokio"}`},
+		{"search", ``, `{"repo":"tokio"}`},
+		{"search", `null`, `{"repo":"tokio"}`},
+		{"search", `[1]`, `[1]`},
+		{"fn", `{"name":"hot_files"}`, `{"name":"hot_files","repository":"tokio"}`},
+		{"ping", `{"message":"hi"}`, `{"message":"hi"}`},
+		{"unknown", `{}`, `{}`},
+	} {
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
+		if _, err := scoped(t.Context(), "tools/call", req); err != nil || seen != c.want {
+			t.Errorf("%s %s: %s, %v; want %s", c.tool, c.args, seen, err, c.want)
+		}
+	}
+}
+
+// Every tool that reads one repository takes repo and repository alike: the alias is
+// rewritten to the advertised name, both names with one value are fine, and both with
+// different values are refused.
+func TestAliasRepo(t *testing.T) {
+	schema := func(key string) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{key: map[string]any{"type": "string"}, "q": map[string]any{"type": "string"}}}
+	}
+	g := &Gateway{}
+	g.setEntries([]toolEntry{
+		{full: &mcp.Tool{Name: "source_list_history", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "security_get_posture", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "explain_symbol", InputSchema: schema("repository")}},
+		{full: &mcp.Tool{Name: "both", InputSchema: map[string]any{"properties": map[string]any{"repo": 1, "repository": 1}}}},
+		{full: &mcp.Tool{Name: "ping", InputSchema: schema("message")}},
+	})
+	var seen string
+	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
+		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
+		return nil, nil
+	}
+	h := g.aliasRepo(next)
+	for _, c := range []struct{ tool, args, want, fail string }{
+		{"source_list_history", `{"repository":"a","q":"x"}`, `{"q":"x","repo":"a"}`, ""},
+		{"security_get_posture", `{"repository":"a"}`, `{"repo":"a"}`, ""},
+		{"source_list_history", `{"repo":"a"}`, `{"repo":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","q":"x"}`, `{"q":"x","repository":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","repository":"a"}`, `{"repository":"a"}`, ""},
+		{"explain_symbol", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+		{"explain_symbol", `{"repo":"a","repository":"b"}`, "", "differ"},
+		{"source_list_history", `{"repo":"a","repository":"b"}`, "", "differ"},
+		{"both", `{"repo":"a","repository":"b"}`, `{"repo":"a","repository":"b"}`, ""},
+		{"explain_symbol", `[1]`, `[1]`, ""},
+		{"explain_symbol", ``, ``, ""},
+		{"ping", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+		// No alias in the arguments: they pass byte for byte, spacing and order kept.
+		{"source_list_history", `{ "q" : "x",  "repo" : "a" }`, `{ "q" : "x",  "repo" : "a" }`, ""},
+		{"explain_symbol", `{ "q" : "repository" }`, `{ "q" : "repository" }`, ""},
+		// An escaped spelling of the alias is still read as the alias.
+		{"source_list_history", `{"repo\u0073itory":"a"}`, `{"repo":"a"}`, ""},
+		// An escaped alias next to a differing real key is still the conflict error.
+		{"source_list_history", `{"repo":"a","repo\u0073itory":"b"}`, "", "differ"},
+		// A nested "repository" key is not the alias: the arguments pass untouched.
+		{"source_list_history", `{"q":{"repository":"b"},"repo":"a"}`, `{"q":{"repository":"b"},"repo":"a"}`, ""},
+	} {
+		seen = ""
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
+		res, err := h(t.Context(), "tools/call", req)
+		if c.fail != "" {
+			r, _ := res.(*mcp.CallToolResult)
+			if err != nil || r == nil || !r.IsError || !strings.Contains(text(t, r), c.fail) || seen != "" {
+				t.Errorf("%s %s: %v, %v, %q; want a tool error with %q", c.tool, c.args, res, err, seen, c.fail)
+			}
+			continue
+		}
+		if err != nil || seen != c.want {
+			t.Errorf("%s %s: %s, %v; want %s", c.tool, c.args, seen, err, c.want)
+		}
+	}
 }

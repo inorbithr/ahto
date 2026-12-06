@@ -52,6 +52,24 @@ GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 description = "Build dist/ahto for this machine, one binary (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
 
+[tasks."build:light"]
+description = "The light build (tag ahto_light) builds with CGO_ENABLED=0 and has no DuckDB module in its dependencies (a guard against a stray import, atlas/studies/0052)"
+run = """
+set -eu
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+CGO_ENABLED=0 go build -tags ahto_light -o "$out/ahto-light" ./entrypoint
+if CGO_ENABLED=0 go list -deps -tags ahto_light ./entrypoint | grep -i duckdb; then
+	echo "the ahto_light build depends on DuckDB (see above)" >&2
+	exit 1
+fi
+if go version -m "$out/ahto-light" | grep -i duckdb; then
+	echo "the ahto_light binary embeds a DuckDB module (see above)" >&2
+	exit 1
+fi
+echo "ahto_light: static build ok, no duckdb module"
+"""
+
 [tasks."install:global"]
 description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
 run = "scripts/install.sh"
@@ -228,6 +246,11 @@ run = "set -a && . ./.env && set +a && AHTO_TEST_ADAPTERS=1 go test -race -count
 description = "Build the ahto image for this machine's architecture as ahto:dev (the release's build in a container; deploy/docker/Dockerfile). Needs Docker or colima"
 run = "docker build -f deploy/docker/Dockerfile --build-arg AHTO_VERSION=$(scripts/version.sh) -t ahto:dev ."
 
+[tasks."docker:build-query-service"]
+description = "Build the query-service image as ahto-query-service:dev on top of ahto:dev (deploy/docker/Dockerfile.query-service; builds ahto:dev first)"
+depends = ["docker:build"]
+run = "docker build -f deploy/docker/Dockerfile.query-service --build-arg AHTO_IMAGE=ahto:dev -t ahto-query-service:dev ."
+
 # ---- local servers (compose.yaml) ----
 
 [tasks."compose:up"]
@@ -279,6 +302,10 @@ run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3
 description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
 run = "scripts/sandbox-image.sh"
 
+[tasks."sandbox:live"]
+description = "Run the live Firecracker tests (TestLive, TestLiveHost, TestDispatchLive) as root on a Linux host with KVM, after sandbox:image; the test binaries are built as you, so sudo needs no Go"
+run = "scripts/sandbox-live.sh"
+
 # ---- formal specs (RFC 0036) ----
 
 # Opt-in: no gate runs it. It needs Java 11 or newer and caches one pinned tla2tools.jar.
@@ -294,9 +321,23 @@ tools = { terraform = "1.17.3", tflint = "0.66.0" }
 run = "scripts/deploy-check.sh terraform"
 
 [tasks."deploy:ansible"]
-description = "Check deploy/ansible: yamllint, ansible-lint, syntax check, and no drift from scripts/demo-server.sh"
+description = "Check deploy/ansible: yamllint, ansible-lint, syntax check"
 tools = { uv = "0.13.12", "pipx:ansible-core" = "2.22.1", "pipx:ansible-lint" = "26.11.1", "pipx:yamllint" = "1.38.0" }
 run = "scripts/deploy-check.sh ansible"
+
+# The converge runs in the container, so it pins no tools here (ansible-core is installed in the
+# container, 2.21.7). CI runs it in .github/workflows/ansible-converge.yml (#721), path-filtered.
+[tasks."deploy:converge"]
+description = "Converge deploy/ansible in a throwaway Ubuntu 24.04 systemd container: healthz through Caddy, second run changed=0, check mode no change. Needs docker; CI runs it (ansible-converge.yml), not a Mac"
+run = "scripts/deploy-check.sh ansible-docker"
+
+# Type-checks .github/workflows (#792, #808): expressions, workflow syntax, reusable calls. Pinned per task like
+# the deploy helpers (CI disables tools, so its check sets MISE_DISABLE_TOOLS=). No finding is suppressed:
+# jactionlint accepts the self-repository `$/` call that #641 once suppressed.
+[tasks.actionlint]
+description = "Run the pinned jactionlint (the maintained actionlint fork) over .github/workflows: correctness findings fail"
+tools = { "github:jdx/jactionlint" = "2.7.0" }
+run = "scripts/actionlint.sh"
 
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
@@ -309,8 +350,8 @@ run = "scripts/apt-probe-test.sh"
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.
 [tasks."release:test"]
-description = "Prove the release scripts: verify-sums.sh, gate.sh and winget.sh"
-run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh"]
+description = "Prove the release scripts: verify-sums.sh, gate.sh, winget.sh, release-sums.sh and tap.sh"
+run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-test.sh", "scripts/release-sums-test.sh", "scripts/tap-test.sh"]
 
 # The monitor of the loopback write gate (#669): builds dist/ahto, starts it as a throwaway gateway
 # (identity off, its own port and data dir), and fails when a write with no write token is
@@ -320,6 +361,14 @@ run = ["scripts/verify-sums-test.sh", "scripts/gate-test.sh", "scripts/winget-te
 description = "Probe the built gateway: a write without the write token is refused on REST, /ws and /mqtt, a read still works"
 depends = ["build"]
 run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestWriteGateProbe' ./src/protocol"
+
+# The monitor of the remote debug intake (issue #785): starts the built binary with debug.ingest
+# on and fails when a trace with no or a wrong token is accepted, when the right token is not
+# taken, or when the intake answers a read. Run by the ingest-gate:probe entry of ci/checks.json.
+[tasks."ingest-gate:probe"]
+description = "Probe the built gateway: the remote debug intake refuses a missing or wrong token, takes the right one, answers no read"
+depends = ["build"]
+run = "AHTO_PROBE_BIN=\"$PWD/dist/ahto\" go test -count=1 -run '^TestIngestGateProbe' ./src/protocol"
 
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
@@ -392,13 +441,21 @@ run = "buf generate"
 
 # ---- gates ----
 
+# Off CI the gate runs its tasks at most `ahto check jobs` at a time (a quarter of the CPUs, at most 8 like mise, the
+# same cap as `ahto check run`) instead of mise's 8: mise has no per-task or conditional jobs
+# setting, so a wrapper passes -j. In CI nothing changes: mise's own jobs setting applies.
+# MISE_JOBS or `mise run check:all -j N` still picks a number.
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, merge markers, secrets"
+run = 'if [ -n "${CI:-}" ] || [ -n "${MISE_JOBS:-}" ]; then exec mise run check:all; else exec mise run -j "$(go run ./entrypoint/check jobs)" check:all; fi'
+
+[tasks."check:all"]
+description = "The tasks of `check`, started at once with mise's jobs setting (use `check`, which caps the jobs off CI)"
 depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
 
 [tasks.ci]
-description = "What a CI job runs: the check gate, then the build"
-depends = ["check"]
+description = "What a CI job runs: the check gate, the light build guard, then the build"
+depends = ["check", "build:light"]
 run = "scripts/build.sh"
 
 [tasks."check:cached"]

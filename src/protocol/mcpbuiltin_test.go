@@ -44,8 +44,10 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	stub := new(fnStub)
 	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
 	_, url := serveWith(t, Settings{WriteToken: "s3cret-write-token"}, Options{
-		Local:   []Local{fn},
-		Builtin: func(name string) bool { return name == "explain_symbol" || name == "impact" },
+		Local: []Local{fn},
+		Builtin: func(name string) bool {
+			return slices.Contains([]string{"explain_symbol", "impact", "relevant_tests", "explain_change"}, name)
+		},
 	})
 	bare := connectTo(t, url+"/mcp")
 	listed := map[string]*mcp.Tool{}
@@ -107,6 +109,17 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	}
 	if res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": "explain_symbol"}}); err != nil || res.IsError {
 		t.Errorf("function_call of a built-in: %+v, %v", res, err)
+	}
+	// repo is an alias of repository on every direct built-in; both names that differ are refused.
+	for _, name := range []string{"explain_symbol", "impact", "relevant_tests", "explain_change"} {
+		res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"repo": "r2", "name": "Parse"}})
+		if err != nil || res.IsError || stub.last(t).GetRepository() != "r2" || stub.last(t).GetName() != name {
+			t.Errorf("%s with repo: %+v, %v, %v", name, res, err, stub.last(t))
+		}
+		res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"repo": "r2", "repository": "r3", "name": "Parse"}})
+		if err != nil || !res.IsError || !strings.Contains(text(t, res), "differ") {
+			t.Errorf("%s with repo and repository that differ: %+v, %v", name, res, err)
+		}
 	}
 	// Bad input is a tool error, not a call.
 	for _, args := range []map[string]any{{}, {"name": "x", "nope": 1}} {

@@ -21,6 +21,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/config"
@@ -175,7 +176,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ts.SetPublic(cfg.Public)
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
-	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
+	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
 	if err != nil {
 		closeRuns()
 		closeTasks()
@@ -188,7 +189,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// GetNodeStats is the exception (atlas/rfc/0037): with sign-in on an admin may still
 	// read it, so there only the other rpcs are denied, by name; without sign-in it is
 	// denied with the rest.
-	if cfg.Public || cfg.Protocol.AllowRemote {
+	if cfg.Public || (cfg.Protocol.AllowRemote && m == nil) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), debugDeny(m != nil)...)
 	}
 	// The P2PService names this node's peer IDs, addresses and members in each network:
@@ -263,7 +264,16 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
-	start = func() <-chan struct{} { src.Start(); fns.Start(ctx); return src.Warmed() }
+	start = func() <-chan struct{} {
+		src.Start()
+		fns.Start(ctx)
+		if !cmd.Bool("stdio") {
+			// Only `ahto serve` syncs: bench and the other in-process gateways must not
+			// download feeds or hold the lake's write lock.
+			startFeeds(ctx, src.Security(), cmd.Name == "serve")
+		}
+		return src.Warmed()
+	}
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
@@ -500,20 +510,41 @@ func debugDeny(signIn bool) []string {
 // it closed, each call answering UNAVAILABLE with the reason, and the next call tries to
 // open it again, so a freed file heals without a restart. A serve on a port also takes
 // OTLP/HTTP on --otlp-listen and runs the agent tap on --tap-listen (both loopback only,
-// never in public mode or with protocol.allow_remote), and prunes the store to its
-// retention every hour.
-func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
-	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
-		// Closed: with public mode or allow_remote every call is refused, so the store is
-		// not even opened, and a receiver or a tap asked for by name is an error.
+// never in public mode or with protocol.allow_remote without sign-in), and prunes the
+// store to its retention every hour.
+func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source, snap func() *p2p.Snapshot) (*debug.Server, func(), error) {
+	// A token that is missing or too short stops the start, not the first debug call that
+	// opens the store.
+	var tok string
+	if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" && !cfg.Public {
+		var err error
+		if tok, err = in.Token(); err != nil {
+			return nil, nil, err
+		}
+	}
+	// With sign-in on (snap is set: the gateway has identity) allow_remote does not close the
+	// debugger: the gateway's authorizer answers who may read (atlas/rfc/0021, issue #780).
+	remoteClosed := cfg.Protocol.AllowRemote && snap == nil
+	if cmd.Name != "serve" || cfg.Public || remoteClosed {
+		// Closed: with public mode or allow_remote without sign-in every call is refused, so
+		// the store is not even opened, and a receiver or a tap asked for by name is an error.
 		for _, f := range []string{"otlp-listen", "tap-listen"} {
-			if a := cmd.String(f); cmd.Name == "serve" && cmd.IsSet(f) && a != "" && a != "off" {
+			if namedListen(cmd, f) {
 				return nil, nil, fmt.Errorf("--%s is off in public mode and with protocol.allow_remote: it has no sign-in", f)
 			}
 		}
 		srv := debug.NewServer(nil, nil, nil)
 		srv.SetPublic(cfg.Public)
 		srv.AllowRemote(cfg.Protocol.AllowRemote)
+		if in := cfg.Debug.Ingest; in.On() && cmd.Name == "serve" {
+			if cfg.Public {
+				return nil, nil, errors.New("debug.ingest.listen is off in public mode")
+			}
+			// allow_remote: the debug service stays closed (every read refused), but the
+			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
+			stop, err := remoteIngest(ctx, cfg.Debug, tok)
+			return srv, stop, err
+		}
 		return srv, func() {}, nil
 	}
 	var (
@@ -543,7 +574,10 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		ictx, cancel := context.WithCancel(ctx)
 		stops = append(stops, func() { cancel(); _ = st.Close() })
 		mu.Unlock()
-		go st.PruneEvery(ictx, time.Hour)
+		// On a loopback gateway the intake runs beside the loopback receiver.
+		if err := startStore(ictx, st, cfg.Debug.Ingest, tok, snap); err != nil {
+			return "", err
+		}
 		addr, err := otlpListen(ictx, cmd, st)
 		if addr != "" {
 			srv.SetIngest(addr)
@@ -551,16 +585,27 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		}
 		return addr, err
 	}
-	tap, tapStop, err := tapListen(ctx, cmd, &cfg.Agents)
-	if err != nil {
-		return nil, nil, err
+	// Agent calls are read on a loopback gateway only (debug.Server.agentAllowed), so with
+	// allow_remote the tap stays off: it would keep what nobody may read.
+	var tap *agenttap.Tap
+	if cfg.Protocol.AllowRemote {
+		if namedListen(cmd, "tap-listen") {
+			return nil, nil, errors.New("--tap-listen is off with protocol.allow_remote: agent traffic is read on this machine only")
+		}
+	} else {
+		var tapStop func()
+		var err error
+		if tap, tapStop, err = tapListen(ctx, cmd, &cfg.Agents); err != nil {
+			return nil, nil, err
+		}
+		stops = append(stops, tapStop)
 	}
-	stops = append(stops, tapStop)
 	st, err := debug.Open(ctx, cfg.Debug)
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
 		srv := debug.NewServer(nil, err, src)
 		srv.SetTap(tap)
+		srv.AllowRemote(cfg.Protocol.AllowRemote)
 		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
 			st, err := debug.Open(rctx, cfg.Debug)
 			if err != nil {
@@ -579,11 +624,50 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 	}
 	srv := debug.NewServer(st, nil, src)
 	srv.SetTap(tap)
+	srv.AllowRemote(cfg.Protocol.AllowRemote)
 	if _, err := run(srv, st); err != nil {
 		stop()
 		return nil, nil, err
 	}
 	return srv, stop, nil
+}
+
+// namedListen reports whether serve was given listener flag f by name, with an address.
+func namedListen(cmd *ucli.Command, f string) bool {
+	a := cmd.String(f)
+	return cmd.Name == "serve" && cmd.IsSet(f) && a != "" && a != "off"
+}
+
+// startStore runs what an open debug store needs until ctx ends: the hourly prune and,
+// when debug.ingest is on, the token-guarded write-only intake.
+func startStore(ctx context.Context, st *debug.Store, in debug.Ingest, token string, snap func() *p2p.Snapshot) error {
+	go st.PruneEvery(ctx, time.Hour)
+	if !in.On() {
+		return nil
+	}
+	addr, err := st.ListenIngest(ctx, in, token, senderCheck(snap))
+	if err != nil {
+		return err
+	}
+	log.Info().Str("addr", addr).Msg("debug ingest listening (token required, write only)")
+	return nil
+}
+
+// remoteIngest opens the debug store for a gateway that allows remote callers and serves the
+// token-guarded write-only intake from it (startStore). The debug service itself stays
+// closed, so nothing can be read back through the gateway. The returned stop closes both.
+func remoteIngest(ctx context.Context, set debug.Settings, token string) (func(), error) {
+	st, err := debug.Open(ctx, set)
+	if err != nil {
+		return nil, err
+	}
+	ictx, cancel := context.WithCancel(ctx)
+	if err := startStore(ictx, st, set.Ingest, token, nil); err != nil {
+		cancel()
+		_ = st.Close()
+		return nil, err
+	}
+	return func() { cancel(); _ = st.Close() }, nil
 }
 
 // otlpListen starts the OTLP/HTTP receiver --otlp-listen asks for and answers its
@@ -732,6 +816,44 @@ func webApp(cmd *ucli.Command) fs.FS {
 	return ui
 }
 
+// feedSyncer is the part of the security service `ahto serve` needs at startup.
+type feedSyncer interface {
+	FeedNotice(context.Context) string
+	FirstSync(context.Context) (bool, advisory.Report, error)
+}
+
+// startFeeds handles the advisory feeds at startup (#777). When no feed has ever synced and
+// lake.security.first_sync is on, it syncs the default feeds in the background with the same
+// sync `ahto security sync` runs: it never blocks startup, and logs one line when it starts
+// and one when it ends. Otherwise it logs the one startup line that says no feed has synced
+// (or the sync is stale) and names `ahto security sync`.
+func startFeeds(ctx context.Context, sec feedSyncer, first bool) {
+	if !first {
+		logFeedNotice(ctx, sec)
+		return
+	}
+	go func() {
+		// FirstSync checks the state itself; the notice covers every case it skips.
+		ran, rep, err := sec.FirstSync(ctx)
+		switch {
+		case !ran && err == nil:
+			logFeedNotice(ctx, sec)
+		case err != nil:
+			log.Warn().Err(err).Msg("security: the first advisory sync failed; run `ahto security sync` to retry")
+		default:
+			log.Info().Int("advisories", int(rep.Advisories)).Msg("security: the first advisory sync is done")
+		}
+	}()
+}
+
+// logFeedNotice logs the one startup line that says no advisory feed has synced (or the
+// sync is stale) and names `ahto security sync`.
+func logFeedNotice(ctx context.Context, sec interface{ FeedNotice(context.Context) string }) {
+	if msg := sec.FeedNotice(ctx); msg != "" {
+		log.Warn().Msg(msg)
+	}
+}
+
 // awaitWarm holds `ahto serve` until the heads of the first manifest are loaded (warmed
 // closes) or max has passed, so the first calls find every default branch head ready. It answers false when the process is stopped while it
 // waits (a clean stop: the port never opens); max 0 does not wait.
@@ -821,6 +943,9 @@ func ServeCommand() *ucli.Command {
 			if !awaitWarm(ctx, start(), cmd.Duration("warm-wait")) {
 				return nil
 			}
+			actx, stopAdmin := context.WithCancel(ctx)
+			waitAdmin := serveAdmin(actx, cmd, m, net)
+			defer func() { stopAdmin(); waitAdmin() }()
 			return protocol.Serve(ctx, g)
 		},
 	}
@@ -899,5 +1024,49 @@ func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nod
 		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
 		FilesystemDir: cfg.Lake.Dir,
 		Signer:        k, Fingerprint: fp,
+		Ingest: debug.IntakeStats().Snapshot,
+	}
+}
+
+// memberSnapshot is the membership snapshot of m's log, the one the gateway authorizes with,
+// or nil without identity.
+func memberSnapshot(m *member) func() *p2p.Snapshot {
+	if m == nil {
+		return nil
+	}
+	return m.log.Snapshot
+}
+
+// senderCheck is the intake's per-sender credential check over snap (debug.VerifyToken), nil
+// when there is no snapshot: then only the shared token opens the intake.
+func senderCheck(snap func() *p2p.Snapshot) func(string) bool {
+	if snap == nil {
+		return nil
+	}
+	return func(tok string) bool { return debug.VerifyToken(tok, snap, time.Now()) == nil }
+}
+
+// DebugTokenCommand prints a sender token for the intake, signed with this node's key (a
+// workload admitted with AdmitWorkload), to put in an OTel exporter's static header:
+// OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(ahto debug-token)".
+func DebugTokenCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "debug-token",
+		Usage:    "print a short-lived intake token signed with this node's key",
+		Category: "Gateway",
+		Flags:    []ucli.Flag{&ucli.DurationFlag{Name: "ttl", Value: 10 * time.Minute, Usage: "how long the token lives (at most 1h)"}},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[Settings](ctx)
+			k, _, err := nodeKey(cfg)
+			if err != nil {
+				return err
+			}
+			t, err := debug.MintToken(k, cmd.Duration("ttl"), time.Now())
+			if err != nil {
+				return err
+			}
+			_, err = cmd.Root().Writer.Write([]byte(t + "\n"))
+			return err
+		},
 	}
 }

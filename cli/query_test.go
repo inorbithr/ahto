@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,11 +23,17 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/function/derive"
+	"github.com/inorbithr/ahto/src/function/functiontest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
+	"github.com/rs/zerolog"
 )
 
 // lakeCLI crawls the history fixture into a new lake and returns a function that runs
 // ahto on it and fails the test on an error.
-func lakeCLI(t *testing.T) (ahto func(args ...string) string, lakeDir, work string) {
+func lakeCLI(t testing.TB) (ahto func(args ...string) string, lakeDir, work string) {
 	t.Helper()
 	work = historyFixture(t)
 	lakeDir = filepath.Join(t.TempDir(), "lake")
@@ -36,7 +43,7 @@ func lakeCLI(t *testing.T) (ahto func(args ...string) string, lakeDir, work stri
 }
 
 // ahtoOn returns a function that runs ahto on the lake in lakeDir and fails t on an error.
-func ahtoOn(t *testing.T, lakeDir string) func(args ...string) string {
+func ahtoOn(t testing.TB, lakeDir string) func(args ...string) string {
 	return func(args ...string) string {
 		t.Helper()
 		out, err := runCLI(t, "", append([]string{"--lake", lakeDir}, args...)...)
@@ -279,5 +286,109 @@ func TestQuerySQLGateway(t *testing.T) {
 	// Without a gateway the limits have nothing to apply to.
 	if _, err = runCLI(t, "", "--lake", t.TempDir(), "query", "sql", "--limit", "5", sql); err == nil || !strings.Contains(err.Error(), "--gateway or --remote") {
 		t.Errorf("--limit without a gateway: %v", err)
+	}
+}
+
+// query schema lists what query tables lists, in the same order: the lake's tables, then
+// the derived fn_ tables a function wrote (#870), with the columns DuckDB reads from them.
+func TestQuerySchemaListsDerivedTables(t *testing.T) {
+	const example = "../examples/functions/todo_count"
+	ahto, lakeDir, _ := lakeCLI(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = lakeDir
+	l := laketest.OpenWrite(t, s)
+	dir := filepath.Join(function.Dir(l.Dir()), "todo_count")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	m, err := os.ReadFile(filepath.Join(example, function.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A description beside the short type form, as the workbench test has it (#877).
+	m = []byte(strings.Replace(string(m), "todos: int32", "todos: { type: int32, description: TODO comments in the blob }", 1))
+	if err := os.WriteFile(filepath.Join(dir, function.ManifestFile), m, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "todo_count.wasm"), functiontest.Module(t, example), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := derive.Run(t.Context(), l, zerolog.Nop(), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+
+	var cols []columnDoc
+	if err := json.Unmarshal([]byte(ahto("query", "schema", "-o", "json")), &cols); err != nil {
+		t.Fatal(err)
+	}
+	var fromSchema []string
+	for _, c := range cols {
+		if !slices.Contains(fromSchema, c.Table) {
+			fromSchema = append(fromSchema, c.Table)
+		}
+	}
+	var tables []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(ahto("query", "tables", "-o", "json")), &tables); err != nil {
+		t.Fatal(err)
+	}
+	var fromTables []string
+	for _, tb := range tables {
+		fromTables = append(fromTables, tb.Name)
+	}
+	if want := lake.TableNames([]string{"fn_todo_count"}); !slices.Equal(fromSchema, want) || !slices.Equal(fromTables, want) {
+		t.Errorf("query schema lists %v, query tables %v, want %v", fromSchema, fromTables, want)
+	}
+	// The column docs are the ones the workbench gets from the loaded functions.
+	fns, err := function.NewServer(function.ServerOptions{Dir: function.Dir(lakeDir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(context.WithoutCancel(t.Context())) })
+	fns.Start(t.Context())
+	want := fns.ColumnDocs()["fn_todo_count"]
+	got := map[string]string{}
+	for _, c := range cols {
+		if c.Table == "fn_todo_count" && c.Description != "written by a function of the lake" {
+			got[c.Column] = c.Description
+		}
+	}
+	if len(want) != 1 || !maps.Equal(got, want) || got["todos"] != "TODO comments in the blob" {
+		t.Errorf("CLI column docs %v, workbench %v", got, want)
+	}
+	if out := ahto("query", "schema", "fn_todo_count"); !strings.Contains(out, "TODO comments in the blob") || !strings.Contains(out, "written by a function of the lake") {
+		t.Errorf("schema fn_todo_count:\n%s", out)
+	}
+}
+
+// query schema needs no lake (#878): with none it lists the lake's own tables, opens
+// nothing and does not fail; a derived table is then no table.
+func TestQuerySchemaWithoutLake(t *testing.T) {
+	lakeDir := filepath.Join(t.TempDir(), "none")
+	out, err := runCLI(t, "", "--lake", lakeDir, "query", "schema", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols []columnDoc
+	if err := json.Unmarshal([]byte(out), &cols); err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for _, c := range cols {
+		if !slices.Contains(tables, c.Table) {
+			tables = append(tables, c.Table)
+		}
+	}
+	if !slices.Equal(tables, lake.TableNames(nil)) {
+		t.Errorf("no lake: schema lists %v, want %v", tables, lake.TableNames(nil))
+	}
+	if _, err := os.Stat(lakeDir); err == nil {
+		t.Error("query schema created a lake")
+	}
+	if _, err := runCLI(t, "", "--lake", lakeDir, "query", "schema", "fn_todo_count"); err == nil {
+		t.Error("no lake: a derived table named, no error")
 	}
 }

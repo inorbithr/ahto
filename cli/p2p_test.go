@@ -3,15 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -20,6 +21,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -91,6 +93,9 @@ func TestP2PKeyCommands(t *testing.T) {
 // disables c in beta and the process gets SIGHUP, c is cut off and b stays in acme: the
 // reload reaches every network, each with its own list.
 func TestP2PServeReloadsPeers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the reload is a SIGHUP to this process, which Windows cannot send")
+	}
 	p2pEnv(t)
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys")
@@ -281,7 +286,7 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			}
 
 			writeConfig(t, cfgPath, config(false))
-			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			if err := sendReload(); err != nil {
 				return err
 			}
 			testwait.Eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
@@ -449,8 +454,72 @@ func TestP2PStatus(t *testing.T) {
 	if err == nil || !strings.Contains(nsOut, "self store down") || strings.Contains(nsOut, "12D3KooWlaptop") {
 		t.Errorf("GetSelf failure: %q %v", nsOut, err)
 	}
+	// A gateway that leaves P2PService out (allow_remote with no sign-in) is named as the
+	// reason, not "no method".
+	lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := grpc.NewServer()
+	go func() { _ = empty.Serve(lis) }()
+	t.Cleanup(empty.Stop)
+	_, nsErr := runCLI(t, "", "p2p", "status", "--gateway", lis.Addr().String())
+	if nsErr == nil || !strings.Contains(nsErr.Error(), "probably") || !strings.Contains(nsErr.Error(), "protocol.allow_remote") {
+		t.Errorf("a gateway without P2PService: want the likely allow_remote reason, got %v", nsErr)
+	}
+	// The CLI prints the gateway's own text after the hint ...
+	if !strings.Contains(nsErr.Error(), "unknown service") {
+		t.Errorf("the gateway's own text must stay visible, got %v", nsErr)
+	}
+	// ... and the call keeps the original status, so callers can still test it.
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_, callErr := listP2PNetworks(t.Context(), p2pv1.NewP2PServiceClient(conn))
+	if st, ok := status.FromError(callErr); !errors.Is(callErr, errP2PNotServed) || !ok || st.Code() != codes.Unimplemented {
+		t.Errorf("the original status must survive the hint, got %v", callErr)
+	}
 	off, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{}))
 	if err != nil || !strings.Contains(off, "p2p is off") {
 		t.Errorf("p2p off: %q %v", off, err)
+	}
+}
+
+// With protocol.allow_remote the main port leaves P2PService out, so `ahto p2p status`
+// with no --gateway asks the admin listener first (atlas/rfc/0014, note of 2026-12-05);
+// with nothing there it asks the main port.
+func TestP2PStatusUsesAdminListener(t *testing.T) {
+	listen := func() (net.Listener, string) {
+		lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lis, lis.Addr().String()
+	}
+	adminLis, admin := listen()
+	s := grpc.NewServer()
+	p2pv1.RegisterP2PServiceServer(s, &fakeP2P{nets: []*p2pv1.Network{{Id: "acme", PeerId: "12D3KooWacme"}}})
+	go func() { _ = s.Serve(adminLis) }()
+	t.Cleanup(s.Stop)
+	// The main port serves no P2PService, as with allow_remote and no sign-in.
+	mainLis, mainAddr := listen()
+	empty := grpc.NewServer()
+	go func() { _ = empty.Serve(mainLis) }()
+	t.Cleanup(empty.Stop)
+	cfg := "protocol:\n  allow_remote: true\n  listen: " + mainAddr + "\n  admin_listen: " + admin + "\n"
+	out, err := runCLI(t, cfg, "p2p", "status")
+	if err != nil || !strings.Contains(out, "12D3KooWacme") {
+		t.Fatalf("status through the admin listener: %q %v", out, err)
+	}
+	// The admin listener is not used without allow_remote, nor when it is off.
+	for _, body := range []string{
+		"protocol:\n  listen: " + mainAddr + "\n  admin_listen: " + admin + "\n",
+		"protocol:\n  allow_remote: true\n  listen: " + mainAddr + "\n  admin_listen: off\n",
+	} {
+		if _, err := runCLI(t, body, "p2p", "status"); err == nil || !strings.Contains(err.Error(), "probably") {
+			t.Errorf("config %q used the admin listener: %v", body, err)
+		}
 	}
 }

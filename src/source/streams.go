@@ -67,7 +67,7 @@ func (s *Server) StreamFileStats(req *sourcev1.StreamFileStatsRequest, stream gr
 		return s.ctx.Err()
 	})
 	if err != nil {
-		return grpcError(err)
+		return StatusOf(err)
 	}
 	msg.Done = true
 	return stream.Send(msg)
@@ -100,18 +100,18 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 	}
 	lg, err := r.Logins(ctx)
 	if err != nil {
-		return grpcError(err)
+		return StatusOf(err)
 	}
 	hide := s.public.Load()
 	var sent int64
 	after := ""
 	for {
 		if err := s.ctx.Err(); err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		commits, next, err := r.History(ctx, commit, req.GetPath(), after, chunk, rg, false)
 		if err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		ids := make([]string, len(commits))
 		for i := range commits {
@@ -119,7 +119,7 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 		}
 		counts, err := r.ChangeCounts(ctx, ids, req.GetPaths(), req.GetPath())
 		if err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 		msg := &sourcev1.StreamHistoryResponse{Commits: make([]*sourcev1.HistoryCommit, 0, len(commits)), Done: next == ""}
 		for i := range commits {
@@ -178,7 +178,7 @@ func (s *Server) lapseCall(ctx context.Context, req *sourcev1.StreamTimeLapseReq
 	}
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
@@ -195,7 +195,7 @@ func (s *Server) lapseCall(ctx context.Context, req *sourcev1.StreamTimeLapseReq
 	if err == nil && from != "" {
 		var c query.Commit
 		if c, err = r.Commit(ctx, from); err != nil {
-			err = grpcError(err)
+			err = StatusOf(err)
 		} else if c.Author.TS == nil {
 			err = status.Errorf(codes.InvalidArgument, "from_commit %s has no author time", from)
 		} else {
@@ -269,7 +269,7 @@ func (s *Server) StreamTimeLapse(req *sourcev1.StreamTimeLapseRequest, stream gr
 		})
 	}
 	if err := each(query.Frames{Last: lapseFirst}); err != nil {
-		return grpcError(err)
+		return StatusOf(err)
 	}
 	if frames > lapseFirst {
 		// The first window ends at a frame's end, so its last frame goes out now.
@@ -277,7 +277,7 @@ func (s *Server) StreamTimeLapse(req *sourcev1.StreamTimeLapseRequest, stream gr
 			return err
 		}
 		if err := each(query.Frames{First: lapseFirst + 1}); err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 	}
 	if msg == nil {
@@ -327,7 +327,7 @@ func (s *Server) StreamActivity(req *sourcev1.StreamActivityRequest, stream grpc
 			return err
 		}
 		if err := s.ctx.Err(); err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 	}
 	return nil
@@ -355,7 +355,7 @@ func (s *Server) StreamUpkeep(req *sourcev1.StreamUpkeepRequest, stream grpc.Ser
 			return err
 		}
 		if err := s.ctx.Err(); err != nil {
-			return grpcError(err)
+			return StatusOf(err)
 		}
 	}
 	return nil

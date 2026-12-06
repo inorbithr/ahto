@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -701,5 +702,277 @@ func TestTypeScriptExportTypeStar(t *testing.T) {
 		if bad.Status != lake.ParseSyntaxError || !strings.Contains(bad.Error, "line 4") {
 			t.Errorf("%s: broken line: status %s, %q", lang, bad.Status, bad.Error)
 		}
+	}
+}
+
+// TestTestTitlesAndRustTestMarks (issue 674): an it() or test() call is a symbol of kind
+// test named by its title, and the calls in its callback have it as the caller; a Rust
+// #[test] function is marked by a test_fn import row, which other import logic skips.
+func TestTestTitlesAndRustTestMarks(t *testing.T) {
+	for _, lang := range []string{"TypeScript", "JavaScript"} {
+		src := "import { add } from './m';\ndescribe('math', () => {\n  it('adds two', () => { add(1, 2); });\n  test.skip(`not run`, () => { add(3, 4); });\n  it(`has ${x}`, () => { add(5, 6); });\n});\nfunction helper() { add(7, 8); }\n"
+		r := Parse(lang, []byte(src), Options{Tables: true})
+		if r.Status != lake.ParseOK {
+			t.Fatalf("%s status %s: %s", lang, r.Status, r.Error)
+		}
+		titles := map[int32]string{}
+		for _, s := range r.Symbols {
+			if s.Kind == "test" {
+				titles[s.Idx] = s.Name
+			}
+		}
+		if len(titles) != 2 {
+			t.Fatalf("%s test symbols = %v, want 'adds two' and 'not run'", lang, titles)
+		}
+		byCaller := map[string]bool{}
+		for _, c := range r.Calls {
+			if c.Callee == "add" && c.CallerIdx != nil {
+				if n, ok := titles[*c.CallerIdx]; ok {
+					byCaller[n] = true
+				}
+			}
+		}
+		if !byCaller["adds two"] || !byCaller["not run"] || len(byCaller) != 2 {
+			t.Errorf("%s add() callers by title = %v", lang, byCaller)
+		}
+	}
+	r := Parse("Rust", []byte("pub fn add(a: u8) -> u8 { a }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() { super::add(1); }\n    #[tokio::test]\n    async fn later() {}\n    #[rstest]\n    fn cased() {}\n    fn helper() {}\n}\n"), Options{Tables: true})
+	marks := map[string]bool{}
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "test_fn" {
+			marks[i.Name] = true
+		}
+	}
+	if len(marks) != 3 || !marks["adds"] || !marks["later"] || !marks["cased"] {
+		t.Errorf("test_fn rows = %v, want adds, later and cased", marks)
+	}
+}
+
+// TestRustMacroTests (issue 919): a #[test] function written inside a macro_rules body is
+// marked by a test_macro import row, its calls are call rows, and a macro without a test
+// attribute is left alone.
+func TestRustMacroTests(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n    };\n}\nmacro_rules! plain {\n    ($x:expr) => { fn helper() { add($x); } };\n}\n"
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	var marks []string
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "test_macro" {
+			marks = append(marks, i.Name)
+		}
+	}
+	if len(marks) != 1 || marks[0] != "$name" {
+		t.Errorf("test_macro rows = %v, want [$name]", marks)
+	}
+	calls := 0
+	for _, c := range r.Calls {
+		if c.Callee == "add" {
+			calls++
+		}
+	}
+	if calls != 1 {
+		t.Errorf("add calls = %d, want 1 (the test macro's; the plain macro is left alone)", calls)
+	}
+}
+
+// TestRustTestMacroCalls (issue 924): each invocation of a macro that writes tests is a
+// test_macro_call row with the test name the invocation gives (the argument at the place of
+// the $name metavariable), the line of the invocation, and the macro's name in path; the
+// macro's definition is a test_macro_def row over its bytes. A name that is not an identifier,
+// an arm of another shape and a macro written without a test are not named.
+func TestRustTestMacroCalls(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\n" + // 1
+		"macro_rules! add_tests {\n" + // 2
+		"    ($name:ident, $x:expr) => {\n" + // 3
+		"        #[test]\n" + // 4
+		"        fn $name() { assert_eq!(add($x), $x); }\n" + // 5
+		"    };\n" + // 6
+		"}\n" + // 7
+		"add_tests!(adds_one, 1);\n" + // 8
+		"add_tests!(adds_two, add(2));\n" + // 9
+		"add_tests!(a b, 3);\n" + // 10
+		"add_tests!(lonely);\n" + // 11
+		"macro_rules! plain { ($x:expr) => { fn helper() { add($x); } }; }\n" + // 12
+		"plain!(4);\n"
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	type row struct {
+		name string
+		line int32
+	}
+	var calls []row
+	var def *lake.ImportRow
+	for i, im := range r.Imports {
+		switch {
+		case im.Kind != nil && *im.Kind == "test_macro_call":
+			if im.Path != "add_tests" {
+				t.Errorf("call row path = %q, want add_tests", im.Path)
+			}
+			calls = append(calls, row{im.Name, im.StartLine})
+		case im.Kind != nil && *im.Kind == "test_macro_def":
+			def = &r.Imports[i]
+		}
+	}
+	want := []row{{"adds_one", 8}, {"adds_two", 9}, {"", 10}, {"", 11}}
+	if len(calls) != len(want) {
+		t.Fatalf("test_macro_call rows = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Errorf("row %d = %v, want %v", i, calls[i], want[i])
+		}
+	}
+	if def == nil || def.Name != "add_tests" || def.StartLine != 2 {
+		t.Fatalf("test_macro_def = %+v, want add_tests at line 2", def)
+	}
+	// The call of add inside the macro body lies in the definition's bytes; the one in the
+	// invocation on line 9 lies in that invocation's bytes.
+	var inBody, inCall int
+	for _, c := range r.Calls {
+		if c.Callee != "add" {
+			continue
+		}
+		if c.StartByte >= def.StartByte && c.StartByte <= def.EndByte {
+			inBody++
+		}
+		if c.StartLine == 9 {
+			inCall++
+		}
+	}
+	if inBody != 1 || inCall != 1 {
+		t.Errorf("add calls in the body = %d, in the invocation on line 9 = %d, want 1 and 1", inBody, inCall)
+	}
+}
+
+// TestRustTestMacroRepetitionAndPaste (issue 927): the names a macro writes in a $(...),*
+// repetition, by paste ([<test_ $name _ok>]) or from a lead fragment before a repetition
+// are read from the invocation, one row per chunk; a call in the repetition body is a call
+// row; an invocation of another shape stays unnamed.
+func TestRustTestMacroRepetitionAndPaste(t *testing.T) {
+	src := "pub fn add(a: i32) -> i32 { a }\n" + // 1
+		"macro_rules! rep {\n" + // 2
+		"    ($($name:ident: $x:expr),*) => {\n" + // 3
+		"        $( #[test] fn $name() { assert_eq!(add($x), $x); } )*\n" + // 4
+		"    };\n" + // 5
+		"}\n" + // 6
+		"macro_rules! pst {\n" + // 7
+		"    ($name:ident) => { paste::paste! { #[test] fn [<test_ $name _ok>]() { add(1); } } };\n" + // 8
+		"}\n" + // 9
+		"macro_rules! lead {\n" + // 10
+		"    ($pre:ident, $($name:ident),* $(,)?) => {\n" + // 11
+		"        $( #[test] fn [<$pre _ $name>]() { add(2); } )*\n" + // 12
+		"    };\n" + // 13
+		"}\n" + // 14
+		"rep!(a: 1, b: 2);\n" + // 15
+		"rep!(2: 1);\n" + // 16
+		"pst!(c);\n" + // 17
+		"lead!(p, x, y,);\n" // 18
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_call" {
+			got[fmt.Sprintf("%s:%s@%d", im.Path, im.Name, im.StartLine)] = true
+		}
+	}
+	for _, w := range []string{"rep:a@15", "rep:b@15", "rep:@16", "pst:test_c_ok@17", "lead:p_x@18", "lead:p_y@18"} {
+		if !got[w] {
+			t.Errorf("missing call row %s; got %v", w, got)
+		}
+	}
+	// The lead macro: paste of a lead and a repetition name; its template is not a plain
+	// name, so only the fns that read are asserted above. It must not panic and gives rows.
+	var tests, adds int
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro" {
+			tests++
+		}
+	}
+	for _, c := range r.Calls {
+		if c.Callee == "add" {
+			adds++
+		}
+	}
+	if tests != 3 || adds < 3 {
+		t.Errorf("test_macro rows = %d (want 3), add calls = %d (want the repetition body's and the others')", tests, adds)
+	}
+}
+
+// TestRustTestMacroRepetitionStrayChunks (issue 927): a separator inside a closure's
+// parameters or a generic list cuts a chunk the matcher does not describe; it names no test.
+func TestRustTestMacroRepetitionStrayChunks(t *testing.T) {
+	src := "macro_rules! cl {\n" + // 1
+		"    ($($name:ident => $f:expr),*) => {\n" + // 2
+		"        $( #[test] fn $name() { let _ = $f; } )*\n" + // 3
+		"    };\n" + // 4
+		"}\n" + // 5
+		"macro_rules! gen {\n" + // 6
+		"    ($($name:ident: $v:expr),*) => {\n" + // 7
+		"        $( #[test] fn $name() { let _ = $v; } )*\n" + // 8
+		"    };\n" + // 9
+		"}\n" + // 10
+		"cl!(first => |a, b| a + b, second => |a, b| a * b);\n" + // 11
+		"gen!(x: Foo::<1, 2>::new(), y: 3);\n" + // 12
+		"gen!(u: 1, v: -1);\n" + // 13
+		"gen!(p: |a, b: i32| a, q: 3);\n" + // 14
+		"gen!(m: 1 | 2, n: 3);\n" // 15: a bit-or cannot be told from a closure: no name
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_call" {
+			got[fmt.Sprintf("%s:%s@%d", im.Path, im.Name, im.StartLine)] = true
+		}
+	}
+	want := []string{"cl:first@11", "cl:second@11", "gen:x@12", "gen:y@12", "gen:u@13", "gen:v@13", "gen:p@14", "gen:q@14", "gen:@15"}
+	if len(got) != len(want) {
+		t.Errorf("call rows = %v, want exactly %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing call row %s; got %v", w, got)
+		}
+	}
+}
+
+// TestRustMacroTplAndUse (issue 932): a macro that writes tests gives a test_macro_tpl row per
+// test fn (the name with {k} for the k-th argument, empty when it cannot be read in another
+// file), and an item-level invocation of a macro defined elsewhere is a test_macro_use row
+// with its top-level arguments. An invocation inside a function body is not kept.
+func TestRustMacroTplAndUse(t *testing.T) {
+	def := "macro_rules! mk {\n    ($n:ident, $x:expr) => {\n        #[test]\n        fn $n() { f($x); }\n        #[test]\n        fn [<rep_ $n>]() { f($x); }\n    };\n}\n" +
+		"macro_rules! many {\n    ($($n:ident),*) => { $( #[test] fn $n() { f(1); } )* };\n}\n"
+	r := Parse("Rust", []byte(def), Options{Tables: true})
+	var tpls []string
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_tpl" {
+			a := ""
+			if im.Alias != nil {
+				a = *im.Alias
+			}
+			tpls = append(tpls, im.Path+"|"+im.Name+"|"+a)
+		}
+	}
+	if want := []string{"mk|{0}|2", "mk|rep_{0}|2", "many||0"}; !slices.Equal(tpls, want) {
+		t.Errorf("test_macro_tpl rows = %q, want %q", tpls, want)
+	}
+	use := "mk!(from_b, f(1, 2));\nmod tests {\n    mk!(inner, 3);\n}\nfn body() { mk!(inside, 4); }\n"
+	r = Parse("Rust", []byte(use), Options{Tables: true})
+	var uses []string
+	for _, im := range r.Imports {
+		if im.Kind != nil && *im.Kind == "test_macro_use" {
+			uses = append(uses, im.Path+"|"+im.Name)
+		}
+	}
+	if want := []string{"mk|from_b\x1ff(1, 2)", "mk|inner\x1f3"}; !slices.Equal(uses, want) {
+		t.Errorf("test_macro_use rows = %q, want %q", uses, want)
 	}
 }

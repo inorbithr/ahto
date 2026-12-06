@@ -269,3 +269,13 @@ func TestKeyPinned(t *testing.T) {
 		t.Errorf("Key = %s, want %s", got, want)
 	}
 }
+
+func BenchmarkCurrentStamp(b *testing.B) {
+	dir := lakeDir(b, "lake-1", "m-00000003.json")
+	b.ResetTimer()
+	for range b.N {
+		if _, err := CurrentStamp(dir, "v1"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
