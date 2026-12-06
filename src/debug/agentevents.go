@@ -141,7 +141,7 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		case "tool_use_id":
 			agenttap.SetField(&p.CallID, v.GetStringValue())
 		case "success":
-			toolFailed = v.GetStringValue() == "false" || isFalse(v)
+			toolFailed = isFalse(v)
 		case "tool_result_size_bytes":
 			p.Bytes = intValue(v)
 		}
@@ -222,7 +222,7 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 		case "duration_ms":
 			p.Latency = agenttap.Millis(intValue(v))
 		case "success":
-			if v.GetStringValue() == "false" || isFalse(v) {
+			if isFalse(v) {
 				agenttap.SetField(&p.Error, agenttap.ToolFailed)
 			}
 		case "output_length":
@@ -251,10 +251,17 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 	pushEvent(r, p)
 }
 
-// isFalse reports whether v is the boolean false.
+// isFalse reports whether v is false, as a boolean or as the string "false". A tool
+// result's success attribute is documented as true or false, not as a type, so both
+// forms are read, by the Claude Code and the Codex decoders alike.
 func isFalse(v *commonpb.AnyValue) bool {
-	b, ok := v.GetValue().(*commonpb.AnyValue_BoolValue)
-	return ok && !b.BoolValue
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_BoolValue:
+		return !x.BoolValue
+	case *commonpb.AnyValue_StringValue:
+		return x.StringValue == "false"
+	}
+	return false
 }
 
 // intValue is v as a whole number, from an int, a double or decimal digits; 0 otherwise.
