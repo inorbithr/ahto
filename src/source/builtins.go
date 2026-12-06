@@ -496,33 +496,25 @@ func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	})(ctx, r, c, call)
 }
 
-// exportedAPISQL is the select of exported_api over f. The documented and container
-// filters are written for the values asked, not as an OR on bound values: DuckDB plans a
-// prepared statement before it sees the values, so it cannot drop the branch that does not
-// apply, and the container filter cost about 2 CPU-seconds a call on golang/go. A container
-// matches T and *T (no container in the lake starts with two *); a container of only *
-// matches the symbols with no container, as before.
+// exportedAPISQL is the select of exported_api over f, and its args. A named container T is
+// matched as s.container IN (T, *T), since no container in the lake starts with two *. It
+// was the ltrim of every symbol's container compared in an OR on the bound value: DuckDB
+// plans a prepared statement before it sees the value, so that form computed ltrim for
+// every symbol of the files in scope, about 2 CPU-seconds a call on golang/go. With no
+// container, or a container of only *, the filter is as before: written as a literal
+// s.kind <> 'field' it measured slower, not faster.
 func exportedAPISQL(c function.BuiltinCall, exported string) (string, []any) {
-	var where string
-	var args []any
-	switch c.Args["documented"] {
-	case "yes":
-		where += "\n  AND s.doc IS NOT NULL"
-	case "no":
-		where += "\n  AND s.doc IS NULL"
-	}
-	switch t := strings.TrimLeft(c.Args["container"], "*"); {
-	case c.Args["container"] == "":
-		where += "\n  AND s.kind <> 'field'"
-	case t == "":
-		where += "\n  AND ltrim(coalesce(s.container, ''), '*') = ''"
-	default:
-		where += "\n  AND s.container IN (?, ?)"
-		args = append(args, t, "*"+t)
+	doc := c.Args["documented"]
+	cond := `(? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))`
+	args := []any{doc, doc, c.Args["container"], c.Args["container"]}
+	if t := strings.TrimLeft(c.Args["container"], "*"); t != "" {
+		cond = `s.container IN (?, ?)`
+		args = []any{doc, doc, t, "*" + t}
 	}
 	return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE ` + exported + where + `
+WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+  AND ` + cond + `
 ORDER BY f.path, s.start_line LIMIT ` + limit(c), args
 }
 
