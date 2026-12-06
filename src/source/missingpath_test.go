@@ -2,16 +2,21 @@ package source
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // errorInfo is the ErrorInfo detail of a gateway error body.
@@ -67,10 +72,37 @@ func TestMissingPath(t *testing.T) {
 		}
 	}
 
-	// History and activity keep answering for a path that never existed: empty, not refused.
-	for _, route := range []string{"history", "activity"} {
-		if resp, body := f.get(t, "/v1/source/"+route+"?"+url.Values{"commit": {head}, "path": {"nope/x"}}.Encode()); resp.StatusCode != http.StatusOK {
-			t.Errorf("%s of a path that never existed: %d %s, want 200", route, resp.StatusCode, body)
+	// History, activity and the MCP activity tool refuse a path no commit ever changed and
+	// that is not in the snapshot, as the others do (issue 1007).
+	for _, route := range []string{"history", "activity", "authors"} {
+		q := url.Values{"commit": {head}, "path": {"nope/x"}}.Encode()
+		resp, body := f.get(t, "/v1/source/"+route+"?"+q)
+		if _, info := problem(t, body); resp.StatusCode != http.StatusNotFound || info.Reason != "path_not_found" || info.Metadata["path"] != "nope/x" {
+			t.Errorf("%s of a path that never existed: %d %s, want 404 path_not_found", route, resp.StatusCode, body)
+		}
+	}
+	if resp, body := f.get(t, "/v1/source/history/stream?"+url.Values{"commit": {head}, "path": {"nope/x"}}.Encode()); resp.StatusCode == http.StatusOK && !strings.Contains(string(body), "not_found") {
+		t.Errorf("history stream of a path that never existed: %d %s, want not_found", resp.StatusCode, body)
+	}
+	if _, err := callBuiltin(t, f.srv.Builtins(), "", "activity", map[string]string{"path": "nope/x"}); status.Code(err) != codes.NotFound {
+		t.Errorf("activity tool of a path that never existed: %v, want not found", err)
+	}
+
+	// A path that exists but has no rows in the window is a real empty answer, 200.
+	future := "2999-01-01T00:00:00Z"
+	for _, route := range []string{"history", "activity", "authors"} {
+		for _, p := range []string{"keep", "keep/a.txt", "gone/b.txt"} {
+			resp, body := f.get(t, "/v1/source/"+route+"?"+url.Values{"commit": {head}, "path": {p}, "since": {future}}.Encode())
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("%s %q since %s: %d %s, want 200 with no rows", route, p, future, resp.StatusCode, body)
+			}
+		}
+	}
+	for _, p := range []string{"keep", "keep/a.txt"} {
+		for _, tool := range []string{"hot_files", "activity"} {
+			if rows, err := callBuiltin(t, f.srv.Builtins(), "", tool, map[string]string{"path": p, "since": future}); err != nil || len(rows) != 0 {
+				t.Errorf("%s of %q since %s: %v, %v, want no rows and no error", tool, p, future, rows, err)
+			}
 		}
 	}
 
@@ -121,5 +153,29 @@ func TestMissingPath(t *testing.T) {
 	}
 	if _, err := callBuiltin(t, f.srv.Builtins(), "", "hot_files", map[string]string{"path": "keep"}); err != nil {
 		t.Errorf("hot_files of keep: %v", err)
+	}
+}
+
+// A name that matches more than one repository or revision is an invalid argument with the
+// reason ambiguous and the candidates in the details, not a not_found; the test is on the
+// error's type and reason, not its message (issue 1021).
+func TestAmbiguousName(t *testing.T) {
+	t.Parallel()
+	err := repoStatus(crawl.AmbiguousError{Name: "x/y", Candidates: []string{"a", "b"}}, "x/y")
+	st := status.Convert(err)
+	if st.Code() != codes.InvalidArgument {
+		t.Fatalf("ambiguous repository: %v, want InvalidArgument", err)
+	}
+	info := st.Details()[0].(*errdetails.ErrorInfo)
+	if info.GetReason() != query.Ambiguous || info.GetMetadata()["candidates"] != "a,b" || info.GetMetadata()["repo"] != "x/y" {
+		t.Errorf("ambiguous repository detail: %v", info)
+	}
+	err = StatusOf(fmt.Errorf("wrapped: %w", query.AmbiguousError{Name: "abcd", Repo: "r", Candidates: []string{"abcd1", "abcd2"}}))
+	st = status.Convert(err)
+	if st.Code() != codes.InvalidArgument || st.Details()[0].(*errdetails.ErrorInfo).GetMetadata()["candidates"] != "abcd1,abcd2" {
+		t.Errorf("ambiguous revision: %v", err)
+	}
+	if code := status.Code(repoStatus(errors.New("no repository"), "z")); code != codes.NotFound {
+		t.Errorf("unknown repository: %v, want NotFound", code)
 	}
 }
