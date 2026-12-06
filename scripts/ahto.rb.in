@@ -2,8 +2,9 @@
 class Ahto < Formula
   desc "Ask questions of your code with SQL: crawl git repositories into a local lake"
   homepage "https://ahto.dev"
-  version "@VERSION@"
   license "Apache-2.0"
+
+  depends_on "git" # crawl runs git
 
   on_macos do
     on_arm do
@@ -26,8 +27,6 @@ class Ahto < Formula
       sha256 "@SHA_LINUX_AMD64@"
     end
   end
-
-  depends_on "git" # crawl runs git
 
   def install
     bin.install "@ENTRY@"

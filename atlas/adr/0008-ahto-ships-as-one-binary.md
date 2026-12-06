@@ -789,3 +789,24 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   script against a stub `gh` instead.
 - **Built.** `step` in `scripts/tap.sh`, `scripts/tap-test.sh` in `mise run release:test` and in
   the `release:test` inputs of `ci/checks.json`.
+
+### The v0.1.8 formula added to the tap by hand, and two template faults (2026-12-06)
+
+- **Asked.** `brew install inorbithr/tap/ahto` answered "No available formula": the tap had no
+  ahto formula, because the tap job above never reached it.
+- **Done.** `scripts/formula.sh v0.1.8` was run on the v0.1.8 release's `SHA256SUMS` and the
+  output was proposed to the tap as `Formula/ahto.rb` (inorbithr/homebrew-tap#54), while the
+  token fix of #897 waits.
+- **Found.** The tap's CI (`brew style inorbithr/tap` and `brew audit --strict --online`, then an
+  install test on macos-15 and ubuntu-24.04) failed twice on the generated file:
+  - `FormulaAudit/ComponentsOrder`: `depends_on` must come before `on_macos`.
+  - "`version 0.1.8` is redundant with version scanned from URL": the release URLs carry the
+    version, so the `version` line is not allowed.
+  After both fixes the tap CI passed on all four jobs (2026-12-06). `scripts/tap-test.sh` never
+  ran Homebrew's own style and audit, so it could not see either fault.
+- **Decided.** Fix the template, not the generated file only, so the release job's next formula
+  passes the tap's CI as it is.
+- **Built.** `scripts/ahto.rb.in`: `depends_on "git"` right after `license`, no `version` line.
+  `scripts/formula.sh v0.1.8` now writes exactly the file the tap CI accepted.
+- **Still open.** The release job's tap step waits on the `AHTO_TAP_TOKEN` fix (#897); until then
+  each release needs the same hand step. The install on a Mac is proven once #54 is merged.
