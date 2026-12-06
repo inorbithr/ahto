@@ -55,10 +55,14 @@ jobs:
       - if: github.event_name == 'pull_request'
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          # jactionlint: the actionlint check (no_image) runs here when a workflow changes; its
-          # version is the one the actionlint task in mise.toml pins (auto-install is off).
-          install_args: go node pnpm gitleaks github:jdx/jactionlint@2.7.0
+          install_args: go node pnpm gitleaks
           cache: false
+      # The actionlint check (no_image) runs here when only workflows change, and auto-install
+      # is off. mise-action installs with --locked, which refuses a github-backend tool (mise.lock
+      # has no URL for it), so jactionlint is installed on its own, at the version the actionlint
+      # task in mise.toml pins; scripts/actionlint.sh checks the binary's sha256 before running it.
+      - if: github.event_name == 'pull_request'
+        run: mise install github:jdx/jactionlint@2.7.0
       # `ahto check plan` (the same tool and ci/checks.json as the image job) writes misses=
       # and docs_only= to the step outputs. docs_only is true when every missed check is
       # marked "no_image" in ci/checks.json: it needs node, pnpm, gitleaks or nothing.
