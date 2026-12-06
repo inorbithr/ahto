@@ -80,7 +80,8 @@ jobs:
           persist-credentials: false
       - id: tag
         run: |
-          printf '%s\n' "$AHTO_VERSION" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' || {
+          # Bash =~ matches the whole value; grep would pass a multi-line value one line at a time.
+          [[ $AHTO_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
             echo "::error::tag '$AHTO_VERSION' does not look like v1.2.3 or v1.2.3-rc.1"; exit 1; }
           if [ "$GITHUB_EVENT_NAME" != push ] && git ls-remote --exit-code --tags origin "refs/tags/$AHTO_VERSION" >/dev/null; then
             echo "::error::$AHTO_VERSION exists already; rehearse the next tag"; exit 1

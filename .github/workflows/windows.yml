@@ -79,7 +79,9 @@ jobs:
           # test below then wants exactly that version. Empty for a pull request or a hand run.
           AHTO_VERSION: ${{ inputs.version }}
         run: |
-          echo "want=${AHTO_VERSION:-$(bash scripts/version.sh)}" >>"$GITHUB_ENV"
+          want=${AHTO_VERSION:-$(bash scripts/version.sh)}
+          [[ $want =~ ^[0-9A-Za-z.+_-]+$ ]] || { echo "::error::odd version '$want'"; exit 1; }
+          echo "want=$want" >>"$GITHUB_ENV"
           mise exec -- bash scripts/build.sh windows/amd64
           ls -l dist
           cat dist/SHA256SUMS
