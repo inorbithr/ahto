@@ -244,3 +244,28 @@ func TestMemberSessionIdentityOff(t *testing.T) {
 		t.Fatal("an agent key was made with identity off")
 	}
 }
+
+// signInOutcome is the one reading of a sign-in answer, for the owner and the member alike.
+func TestSignInOutcome(t *testing.T) {
+	for _, c := range []struct {
+		err     error
+		session string
+		refused bool
+		fails   bool
+	}{
+		{nil, "s", false, false},
+		{status.Error(codes.FailedPrecondition, "off"), "", false, false},
+		{status.Error(codes.Unimplemented, "off"), "", false, false},
+		{status.Error(codes.Unavailable, "down"), "", false, true},
+		{status.Error(codes.PermissionDenied, "no"), "", true, true},
+	} {
+		s := "s"
+		if c.err != nil {
+			s = ""
+		}
+		got, refused, err := signInOutcome(s, c.err)
+		if got != c.session || refused != c.refused || (err != nil) != c.fails {
+			t.Errorf("%v: %q %v %v", c.err, got, refused, err)
+		}
+	}
+}

@@ -84,8 +84,8 @@ func newMCPProxy(mcpURL string, headers func(context.Context) (map[string]string
 var maxProxyLine = 64 << 20
 
 // serve sends each line of in to the gateway and writes what comes back to out, until in
-// ends. A line that is not JSON, or longer than maxProxyLine, is answered with a JSON-RPC
-// error (id null) and the next line is read.
+// ends. A line that is not JSON, is JSON but not an object, or is longer than maxProxyLine, is
+// answered with a JSON-RPC error (id null) and the next line is read.
 func (p *mcpProxy) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	r := bufio.NewReaderSize(in, 1<<20)
 	for {
@@ -96,6 +96,8 @@ func (p *mcpProxy) serve(ctx context.Context, in io.Reader, out io.Writer) error
 		case len(bytes.TrimSpace(line)) == 0:
 		case !json.Valid(line):
 			writeNullError(out, -32700, "parse error: the line is not JSON")
+		case !isJSONObject(line):
+			writeNullError(out, -32600, "invalid request: the message is not a JSON object")
 		default:
 			line = bytes.TrimSpace(line)
 			if ferr := p.forward(ctx, line, out); ferr != nil {
@@ -111,6 +113,11 @@ func (p *mcpProxy) serve(ctx context.Context, in io.Reader, out io.Writer) error
 			return err
 		}
 	}
+}
+
+// isJSONObject says whether the valid JSON in line is an object (5, [], "x" and null are not).
+func isJSONObject(line []byte) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(line), []byte("{"))
 }
 
 // readLine reads one line of at most max bytes. A longer line is read to its end and

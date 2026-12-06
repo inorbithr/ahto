@@ -449,12 +449,21 @@ func ownerSignIn(cfg Settings, addr string, sign func(k crypto.Signer, self stri
 	if err != nil {
 		return "", errNoNodeKey
 	}
-	s, err := sign(k, self)
+	s, _, err := signInOutcome(sign(k, self))
+	return s, err
+}
+
+// signInOutcome is the one reading of a sign-in answer: the session on OK, "" and no error
+// when identity is off (FAILED_PRECONDITION or UNIMPLEMENTED), the error as it is when the
+// gateway is unavailable, and the error with refused set for any other answer.
+func signInOutcome(s string, err error) (session string, refused bool, _ error) {
 	switch status.Code(err) {
 	case codes.OK:
-		return s, nil
+		return s, false, nil
 	case codes.FailedPrecondition, codes.Unimplemented:
-		return "", nil // identity is off
+		return "", false, nil // identity is off
+	case codes.Unavailable:
+		return "", false, err
 	}
-	return "", err
+	return "", true, err
 }

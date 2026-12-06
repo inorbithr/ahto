@@ -103,21 +103,12 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 	if err != nil {
 		return nil, err
 	}
-	var ch identityv1.CreateSignInChallengeResponse
-	if err := postProto(ctx, base+"/v1/identity/signin/challenge", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
-		return nil, err
-	}
-	// No Origin header goes out, so the challenge is bound to the empty origin; the key
-	// signs for this node's own gateway only.
-	if ch.GetAudience() != self {
-		return nil, identity.ErrOtherPeer
-	}
-	proof, err := identity.SignKeyChallenge(nk, ch.GetNetworkFingerprint(), ch.GetNonce(), "", self)
+	nonce, proof, err := identity.ChallengeProofHTTP(ctx, base, nk, "", self)
 	if err != nil {
 		return nil, err
 	}
 	var res identityv1.CreateOneTimeCodeResponse
-	req := &identityv1.CreateOneTimeCodeRequest{Nonce: ch.GetNonce(), Key: proof}
+	req := &identityv1.CreateOneTimeCodeRequest{Nonce: nonce, Key: proof}
 	if err := postProto(ctx, base+"/v1/identity/signin/code", req, &res); err != nil {
 		return nil, err
 	}

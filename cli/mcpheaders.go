@@ -174,16 +174,11 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		}
 		return admitAgentKey(ctx, cfg, cc, addr, keyPath, self)
 	}
-	s, err := identity.SignIn(ctx, cc, k, "", self)
-	switch status.Code(err) {
-	case codes.OK:
-		return s, nil
-	case codes.FailedPrecondition, codes.Unimplemented:
-		return "", nil // identity is off
-	case codes.Unavailable:
-		return "", err
+	s, refused, err := signInOutcome(identity.SignIn(ctx, cc, k, "", self))
+	if refused {
+		return "", fmt.Errorf("the gateway refused the agent credential (%s): an owner may have removed it; delete that file to admit a new one: %w", keyPath, plain(err))
 	}
-	return "", fmt.Errorf("the gateway refused the agent credential (%s): an owner may have removed it; delete that file to admit a new one: %w", keyPath, plain(err))
+	return s, err
 }
 
 // lockAgentKey takes a lock on a file beside the agent credential, so that several helpers
