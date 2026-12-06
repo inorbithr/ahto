@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/advisory/severity"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 )
@@ -331,12 +332,8 @@ func CompareRisk(a, b Finding) int {
 }
 
 // SeverityRank is the place of s in Severities, 0 for critical; an unknown name ranks last.
-func SeverityRank(s string) int {
-	if i := slices.Index(Severities, s); i >= 0 {
-		return i
-	}
-	return len(Severities) - 1
-}
+// It is the one rank (severity.Rank) turned around, so lower is worse.
+func SeverityRank(s string) int { return len(Severities) - 1 - severity.Rank(s) }
 
 // aliasGroups are advisories folded by shared ids and aliases: each id's root, and per
 // root its members (sorted), the advisory that speaks for them and what any of them says

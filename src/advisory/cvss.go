@@ -3,6 +3,8 @@ package advisory
 import (
 	"math"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/advisory/severity"
 )
 
 // cvss3 is the base score of a CVSS v3.0 or v3.1 vector, such as
@@ -80,11 +82,9 @@ func rating(score float64) string {
 	return "none"
 }
 
-// severityRank orders severities for filters: unknown is lowest.
-var severityRank = map[string]int{"unknown": 0, "none": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+// SeverityRank is a severity's place for "at least" filters, 0 for unknown or anything
+// else (critical is 5). It is severity.Rank, the one rank query and source use too.
+func SeverityRank(s string) int { return severity.Rank(s) }
 
-// SeverityRank is a severity's place for "at least" filters, 0 for unknown or anything else.
-func SeverityRank(s string) int { return severityRank[strings.ToLower(s)] }
-
-// Severities lists the severities from the highest down.
-func Severities() []string { return []string{"critical", "high", "medium", "low", "none", "unknown"} }
+// Severities lists the severities from the highest down (severity.List).
+func Severities() []string { return severity.List() }

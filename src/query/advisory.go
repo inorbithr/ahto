@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory/severity"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -25,7 +26,7 @@ func init() {
 }
 
 // Severities are the ratings from the highest down; unknown ranks below low.
-var Severities = []string{"critical", "high", "medium", "low", "none", "unknown"}
+var Severities = severity.List()
 
 // AdvisorySearch is a search of the advisories. The zero value lists every advisory
 // that is not withdrawn, newest first.

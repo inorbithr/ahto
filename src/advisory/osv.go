@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory/severity"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -147,10 +149,9 @@ func score(a *lake.AdvisoryRow, sevs []osvSeverity, spec specific) {
 	a.Severity = "unknown"
 	var named string
 	if json.Unmarshal(spec.Severity, &named) == nil && named != "" {
-		switch s := strings.ToLower(named); s {
-		case "moderate":
+		if s := strings.ToLower(named); s == "moderate" {
 			a.Severity = "medium"
-		case "critical", "high", "medium", "low", "none":
+		} else if slices.Contains(severity.List(), s) { // "unknown" stays unknown
 			a.Severity = s
 		}
 	}

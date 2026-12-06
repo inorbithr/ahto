@@ -1054,3 +1054,27 @@ for `dangerous_call` with aside false and true, and `code.counted` holds
 `rust-unsafe-block=2` and `rust-transmute=1`. It passes on main, as it must: nothing was
 broken. `rust-transmute` had no read-path test before. No parse, index, query or MCP source
 changed, so no bench or smoke applies.
+
+## Update 2026-12-06: one severity list and one rank (issue 1025)
+
+Asked: write the severity order once. It stood in `advisory.Severities` and
+`advisory.SeverityRank` (critical 5 down to unknown 0), `query.Severities` and
+`query.SeverityRank` (index, critical 0), the SQL `CASE` rank in `advisoryRanked` and Go
+`severityRank` in src/source/builtins.go (critical 4 down to 0, none and unknown both 0), and
+the keys of `severityFacets`.
+Found (2026-12-06): `advisory` cannot be imported by `query`, because advisory's own tests
+open a query engine (an import cycle), and the advisory helpers had no caller. The source rank
+dropped none below low as 0, the advisory rank puts none at 1; as a filter floor
+(`rank >= severity.Rank(arg)`, args any, low, medium, high, critical) both keep the same rows.
+Decided: a leaf package `src/advisory/severity` holds the list (`List`), the rank (`Rank`) and
+`RankSQL(col)`, which builds the SQL `CASE` from the same list. `advisory` re-exports both,
+`query.Severities` is `severity.List()`, `query.SeverityRank` is the same rank turned around
+(`5 - Rank`), and the fix-commit queries use `severity.Rank` and `RankSQL`. Sort order, filters
+and API answers are unchanged for the lowercase names the lake stores. `osv.go` takes its valid
+names from the list too.
+Built: `TestOneSeverityListAndRank` (src/source/severity_test.go) fails if the lists, either
+rank, the facet keys, the enum round trip or the SQL rank (run in DuckDB) drift.
+Left as they are, with a different job: the 0..100 raw of `severityRaw` (src/selfreview), the
+grade ladder on `worst` (src/query/analysis.go), the filter choices any..critical in
+builtins.go, and the severities the scanners write (src/secscan).
+Proof: the advisory, query and source tests with `-race`, go vet, golangci-lint, keel-check.
