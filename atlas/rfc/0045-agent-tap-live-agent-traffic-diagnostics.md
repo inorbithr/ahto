@@ -690,7 +690,7 @@ oversize case, which is the intended bound change, and passes on the new one. Ra
 
 ## UI (2026-12-06)
 
-The UI is a tab of the Debugger, `#/debugger?tab=tap` (study 0052, PRD 0002 chunk 100), on these calls only:
+The UI is a tab of the Debugger, `#/debugger?tab=tap` (study 0054, PRD 0002 chunk 100), on these calls only:
 
 | View | Call |
 | --- | --- |

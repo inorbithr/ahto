@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 52
+number: 54
 title: Agent Tap UI design
 status: built
 date: 2026-12-04
@@ -72,9 +72,9 @@ Checked with grep in `ui/app/src` on 2026-12-04:
 - `TraceHead` (`views/debugger.tsx:3793`, used at `3757`) is not exported, so a turn header cannot reuse it; export it.
 - The name `Frame` means three things: the imported `type Frame` (stack frame) at `views/debugger.tsx:111`, the local layout component `function Frame` at `views/debugger.tsx:219`, and an exported `Frame` at `views/lenses.tsx:164`. Rename the local layout component.
 
-## Latency percentiles (decision, 2026-12-04)
+## Latency percentiles (requirement and method, 2026-12-04)
 
-The owner asked to watch P50, P95 and P99.
+Requirement (2026-12-04): show P50, P95 and P99 for latency.
 
 - **Metrics:** `latency_ms` (every packet that took time) and `ttft_ms` (time to first token, streamed model responses only). Calls with no time are left out, not counted as zero.
 - **Method:** nearest rank. Sort ascending, take the value at rank `ceil(p/100 * n)`. The answer is always a value that was measured, nothing is interpolated, and a small group of two or three calls still gives a number a person can find in the table. A tail percentile over very few calls equals the maximum; the Calls column shows `n` so that is visible.
@@ -128,4 +128,10 @@ tool results (one an error), an MCP tool and a Skill call: packets, sessions, ef
 dark at 1440 px, and at 390 px, with no horizontal overflow at either width. One fit fix came out of it: the
 Kind detail line is capped narrower at wide container sizes so the Status column is not clipped.
 
-Not proven: the OpenAI Responses route (404 from the driver), a real Claude Code session, and the empty state.
+Table fit (2026-12-06): the packets table must fit its card at 1440 and 1280 px, light and dark. Measured table
+scrollWidth against card clientWidth: 1440 px 1094 against 1094, 1280 px 934 against 934 (it was 1049 against 934
+before). Dir, Provider and Bytes hide below 64rem of card width, Session and the token counts below 56rem. The
+`toolLabel` helper shows an MCP call as "server · tool" without the `mcp__<server>__` prefix. The empty state was
+shot on a fresh gateway with an empty tap (shown with the setup commands and routes).
+
+Not proven: the OpenAI Responses route (404 from the driver) and a real Claude Code session.

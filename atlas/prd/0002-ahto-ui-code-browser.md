@@ -4938,7 +4938,7 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 
 ### Chunk 100: the Agent tap tab of the Debugger (2026-12-06)
 
-What was asked: take the Agent tap prototype (study 0052) to a pull request, running on the gateway's own API and
+What was asked: take the Agent tap prototype (study 0054) to a pull request, running on the gateway's own API and
 showing no made-up number.
 
 What was built (`ui/app/src/agent-tap.ts`, `ui/app/src/views/agent-tap.tsx`, wired into `views/debugger.tsx` as the
