@@ -885,7 +885,7 @@ func TestSkillName(t *testing.T) {
 func hashOf(s string) uint64 {
 	var a argHash
 	a.raw([]byte(s))
-	return a.sum
+	return a.Sum()
 }
 
 // TestArgsHash checks that a call's arguments hash alike whether they came whole, as raw
@@ -907,20 +907,40 @@ func TestArgsHash(t *testing.T) {
 	var q argHash
 	q.quoted([]byte(`"{\"q\":"`))
 	q.quoted([]byte(`"\"a\u0020b\"}"`))
-	if q.sum != want {
+	if q.Sum() != want {
 		t.Error("deltas with escapes hash unlike the whole")
 	}
 	q = argHash{}
 	q.quoted([]byte(`"{\"q\":\"\u00e9\ud83d\ude00\"}"`))
-	if q.sum != hashOf(`{"q":"é😀"}`) {
+	if q.Sum() != hashOf(`{"q":"é😀"}`) {
 		t.Error("an escaped rune hashes unlike the rune")
+	}
+	long := []byte(` {"path" : "a/b.go", "old":"func f() {\n\treturn \"x\"\n}", "n": [1, 2 , 3], "s":"é😀 tail text past a word"} `)
+	whole := hashOf(string(long))
+	for i := range long { // whole words and single bytes mix alike wherever the text is split
+		var a argHash
+		a.raw(long[:i])
+		a.raw(long[i:])
+		if a.Sum() != whole {
+			t.Fatalf("split at %d hashes unlike the whole", i)
+		}
+	}
+	var b argHash
+	for i := range long {
+		b.raw(long[i : i+1])
+	}
+	if b.Sum() != whole {
+		t.Error("byte by byte hashes unlike the whole")
+	}
+	if hashOf(`{"q":"abcdefgh"}`) == hashOf(`{"q":"abcdefg"}`+"\x00") {
+		t.Error("a trailing zero byte hashes like the shorter text")
 	}
 
 	d := NewDecoder(0)
 	sums := func() []uint64 {
 		var s []uint64
 		for _, tc := range d.Tools {
-			s = append(s, tc.args.sum)
+			s = append(s, tc.args.Sum())
 		}
 		return s
 	}

@@ -223,7 +223,7 @@ func BenchmarkArgHash(b *testing.B) {
 				a = argHash{}
 				c.f(&a)
 			}
-			if a.sum == 0 {
+			if a.Sum() == 0 {
 				b.Fatal("no hash")
 			}
 		})

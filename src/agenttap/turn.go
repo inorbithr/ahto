@@ -2,6 +2,8 @@ package agenttap
 
 import (
 	"bytes"
+	"encoding/binary"
+	"math/bits"
 	"strings"
 	"unicode/utf8"
 )
@@ -73,23 +75,69 @@ func CallKind(name, server []byte) Kind {
 	}
 }
 
-// argHash hashes a call's arguments as decode reads them: FNV-1a 64 over the JSON text
-// without the whitespace outside strings, so the same arguments hash alike however they
-// were spaced or split into deltas. Only the hash is kept, never the arguments.
+// argHash hashes a call's arguments as decode reads them, over the JSON text without the
+// whitespace outside strings, so the same arguments hash alike however they were spaced or
+// split into deltas. It takes the text 8 bytes at a time: a string's run up to its next
+// quote or backslash is found with bytes.IndexByte and mixed in whole words, and only the
+// bytes outside strings go one at a time. Only the hash is kept, never the arguments.
 type argHash struct {
-	sum      uint64 // 0 until the first byte
-	str, esc bool   // inside a string, after its backslash
+	sum, word uint64 // mixed words, the bytes not yet a whole word (first byte lowest)
+	size      uint64 // bytes hashed
+	str, esc  bool   // inside a string, after its backslash
 }
 
 const (
-	fnvOffset = 14695981039346656037
-	fnvPrime  = 1099511628211
+	argK1 = 0x9e3779b97f4a7c15
+	argK2 = 0xc2b2ae3d27d4eb4f
 )
+
+// argMix mixes one 8-byte word into h.
+func argMix(h, w uint64) uint64 {
+	return bits.RotateLeft64(h^w*argK1, 31) * argK2
+}
+
+// Sum is the hash of the arguments read so far, or 0 when none were.
+func (a *argHash) Sum() uint64 {
+	if a.size == 0 {
+		return 0
+	}
+	h := a.sum
+	if a.size&7 != 0 {
+		h = argMix(h, a.word)
+	}
+	h = argMix(h, a.size)
+	h ^= h >> 33
+	h *= argK2
+	h ^= h >> 29
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
 
 // raw hashes JSON text as it is.
 func (a *argHash) raw(v []byte) {
-	for _, c := range v {
-		a.byte(c)
+	q := -1 // where the next '"' is at or after i, once looked for
+	for i := 0; i < len(v); {
+		if a.str && !a.esc {
+			if q < i {
+				if q = bytes.IndexByte(v[i:], '"'); q < 0 {
+					q = len(v)
+				} else {
+					q += i
+				}
+			}
+			end := q
+			if k := bytes.IndexByte(v[i:end], '\\'); k >= 0 {
+				end = i + k
+			}
+			a.add(v[i:end])
+			if i = end; i == len(v) {
+				return
+			}
+		}
+		a.byte(v[i])
+		i++
 	}
 }
 
@@ -117,6 +165,8 @@ func (a *argHash) quoted(v []byte) {
 	}
 }
 
+// byte hashes one byte of JSON text, keeping track of strings and dropping the whitespace
+// outside them.
 func (a *argHash) byte(c byte) {
 	switch {
 	case a.esc:
@@ -128,10 +178,31 @@ func (a *argHash) byte(c byte) {
 	case c == '"':
 		a.str = true
 	}
-	if a.sum == 0 {
-		a.sum = fnvOffset
+	a.put(c)
+}
+
+// put adds one byte to the pending word, mixing it in once it is whole.
+func (a *argHash) put(c byte) {
+	a.word |= uint64(c) << (8 * (a.size & 7))
+	if a.size++; a.size&7 == 0 {
+		a.sum, a.word = argMix(a.sum, a.word), 0
 	}
-	a.sum = (a.sum ^ uint64(c)) * fnvPrime
+}
+
+// add hashes a run of a string's bytes, whole words at a time once the pending word is
+// full.
+func (a *argHash) add(p []byte) {
+	for len(p) > 0 && a.size&7 != 0 {
+		a.put(p[0])
+		p = p[1:]
+	}
+	for ; len(p) >= 8; p = p[8:] {
+		a.sum = argMix(a.sum, binary.LittleEndian.Uint64(p))
+		a.size += 8
+	}
+	for _, c := range p {
+		a.put(c)
+	}
 }
 
 // skill reads the skill's name from a SkillTool call's full input.
