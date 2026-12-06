@@ -120,7 +120,7 @@ type SourceServiceClient interface {
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
 	FindFiles(ctx context.Context, in *FindFilesRequest, opts ...grpc.CallOption) (*FindFilesResponse, error)
 	// Counts the commits that change a file or a directory along the first-parent history
-	// of a commit, and their distinct authors, per day, week, month or year of author time,
+	// of a commit, and their distinct authors, per hour, day, week, month or year of author time,
 	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
 	GetActivity(ctx context.Context, in *GetActivityRequest, opts ...grpc.CallOption) (*GetActivityResponse, error)
 	// Lists every file of the tree of a commit under a path, by path, with its size, lines
@@ -710,7 +710,7 @@ type SourceServiceServer interface {
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
 	FindFiles(context.Context, *FindFilesRequest) (*FindFilesResponse, error)
 	// Counts the commits that change a file or a directory along the first-parent history
-	// of a commit, and their distinct authors, per day, week, month or year of author time,
+	// of a commit, and their distinct authors, per hour, day, week, month or year of author time,
 	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
 	GetActivity(context.Context, *GetActivityRequest) (*GetActivityResponse, error)
 	// Lists every file of the tree of a commit under a path, by path, with its size, lines

@@ -63,6 +63,8 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 | `dangerous_call` | a call such as a shell or `eval` with a variable, TLS checks turned off or a broken hash (rules after gosec, bandit, flawfinder and eslint-plugin-security) |
 | `sensitive_file` | a file such as a private key or a credentials file |
 
+The `ecosystem` filter of dependencies takes Go, npm, crates.io, PyPI, Packagist or RubyGems (any case); another value is a 400 `invalid_argument` that lists them. The one of findings takes any value the findings hold, such as `Linux` or `GIT` for commit findings, and an unknown one lists nothing.
+
 A finding in a file that is not what the project ships is set aside: a secret or sensitive file
 in a test (a `tests/` or `testdata/` folder, a `_test.go` or `.spec.` file name), in an `examples/` or
 `samples/` folder, in Go's `_asm` and `_gen` folders or a `_`-prefixed folder at the root, or in vendored

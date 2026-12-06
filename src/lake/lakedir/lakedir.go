@@ -83,3 +83,7 @@ func ReadOrMintToken(path string, mint func() string) (token string, minted bool
 
 // ManifestName is the file name of the manifest with sequence number seq.
 func ManifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }
+
+// DefaultMCPSession is the file that keeps the gateway session `ahto mcp-headers` signed in
+// with, so the next call reuses it, "" when there is no data dir.
+func DefaultMCPSession() string { return datadir.Join("mcp-session") }
