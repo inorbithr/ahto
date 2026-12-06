@@ -1,5 +1,5 @@
 // Package retry is the one retry loop: a bounded number of tries, a doubling pause between
-// them, and a stop when the context ends. src/objstore and src/bundle both use it.
+// them, and a stop when the context ends. src/objstore and src/bundle both use it, and Rename (rename.go) builds on it.
 package retry
 
 import (

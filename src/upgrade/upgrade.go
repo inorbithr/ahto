@@ -35,6 +35,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/retry"
 )
 
 // Where the releases are: .github/workflows/release.yml publishes one for each tag v*.
@@ -351,26 +352,22 @@ func removeOld(exe string) {
 // lets it be renamed, so the old file is moved aside first (and removed at once when it
 // can be, else it stays as target.old until the next upgrade). A virus scanner can hold a
 // file just written, so each rename is retried for a few seconds while Windows says the
-// file is in use (renameRetry).
+// file is in use (retry.Rename).
 func replace(tmp, target string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp, target)
 	}
 	old := target + OldSuffix
 	_ = os.Remove(old)
-	if err := moveAside(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := retry.Rename(context.Background(), target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := moveAside(tmp, target); err != nil {
-		_ = moveAside(old, target)
+	if err := retry.Rename(context.Background(), tmp, target); err != nil {
+		_ = retry.Rename(context.Background(), old, target)
 		return err
 	}
 	_ = os.Remove(old)
 	return nil
-}
-
-func moveAside(from, to string) error {
-	return renameRetry(os.Rename, busy, renameLimit, renameFirst, from, to)
 }
 
 // version runs bin --version and returns the version it prints ("ahto version v0.1.2").
