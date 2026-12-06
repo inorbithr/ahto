@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -491,16 +492,35 @@ func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 		return query.Named{}, err
 	}
 	return overFiles(func(c function.BuiltinCall) (string, []any) {
-		return exportedAPISQL(c, exported), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
+		return exportedAPISQL(c, exported)
 	})(ctx, r, c, call)
 }
 
-func exportedAPISQL(c function.BuiltinCall, exported string) string {
+// exportedAPISQL is the select of exported_api over f. The documented and container
+// filters are written for the values asked, not as an OR on bound values: DuckDB plans a
+// prepared statement before it sees the values, so it cannot drop the branch that does not
+// apply, and the container filter cost about 2 CPU-seconds a call on golang/go. A container
+// matches T and *T (no container in the lake starts with two *); a container of only *
+// asks for none.
+func exportedAPISQL(c function.BuiltinCall, exported string) (string, []any) {
+	var where string
+	var args []any
+	switch c.Args["documented"] {
+	case "yes":
+		where += "\n  AND s.doc IS NOT NULL"
+	case "no":
+		where += "\n  AND s.doc IS NULL"
+	}
+	if t := strings.TrimLeft(c.Args["container"], "*"); t == "" {
+		where += "\n  AND s.kind <> 'field'"
+	} else {
+		where += "\n  AND s.container IN (?, ?)"
+		args = append(args, t, "*"+t)
+	}
 	return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
-  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
-ORDER BY f.path, s.start_line LIMIT ` + limit(c)
+WHERE ` + exported + where + `
+ORDER BY f.path, s.start_line LIMIT ` + limit(c), args
 }
 
 // with puts n as the table name in front of the query sel and its args.
