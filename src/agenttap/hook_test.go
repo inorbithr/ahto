@@ -145,9 +145,11 @@ func TestHookRefused(t *testing.T) {
 			t.Errorf("status %d, want 413", w.Code)
 		}
 	})
-	t.Run("a route named hooks", func(t *testing.T) {
-		if _, err := NewTap(t.Context(), NewRing(8), []Route{{HooksRoute, "x"}}, Options{}); err == nil {
-			t.Error("a route took the hooks route's name")
+	t.Run("a route named hooks or otlp", func(t *testing.T) {
+		for _, name := range []string{HooksRoute, OTLPProvider} {
+			if _, err := NewTap(t.Context(), NewRing(8), []Route{{name, "x"}}, Options{}); err == nil {
+				t.Errorf("a route took the reserved name %q", name)
+			}
 		}
 	})
 }

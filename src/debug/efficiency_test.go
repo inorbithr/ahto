@@ -126,6 +126,38 @@ func TestGetAgentEfficiency(t *testing.T) {
 	}
 }
 
+// TestGetAgentEfficiencyReportedSkills: a skill load the agent reported over OTLP counts
+// on the Skill row as loaded, never as called and not among the summary's tool calls, so
+// a load the wire also showed as a Skill call counts once as a call.
+func TestGetAgentEfficiencyReportedSkills(t *testing.T) {
+	s, ring := newTapServer(t, 64)
+	effReply(ring, "claude", "s1", "m1", 1, 100, 10)
+	effCallOf(ring, agenttap.KindSkillLoad, "claude", "s1", "m1", 1, "pdf", "") // the wire's Skill call
+	st := &Store{}
+	for _, name := range []string{"pdf", "custom_skill"} { // the same load over OTLP, then a slash command's
+		l := claudeRecord("claude_code.skill_activated", "skill.name", name)
+		st.pushClaude(ring, claudeEvent(l), l)
+	}
+	resp, err := s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var skill *debugv1.AgentToolEfficiency
+	for _, r := range resp.GetTools() {
+		if r.GetName() == agenttap.SkillTool {
+			skill = r
+		} else if r.GetLoaded() != 0 {
+			t.Errorf("%s loaded %d, want 0: only the Skill row counts loads", r.GetName(), r.GetLoaded())
+		}
+	}
+	if skill == nil || skill.GetCalled() != 1 || skill.GetLoaded() != 2 || skill.GetOfferedUnused() != 0 {
+		t.Errorf("Skill row = %v, want called 1, loaded 2, unused 0", skill)
+	}
+	if n := resp.GetSummary().GetToolCalls(); n != 1 {
+		t.Errorf("summary tool calls = %d, want 1", n)
+	}
+}
+
 // A request at the tap's tool limit may have offered more; a report past its row limit
 // says so.
 func TestGetAgentEfficiencyCut(t *testing.T) {

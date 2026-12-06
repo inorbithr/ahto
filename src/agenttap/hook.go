@@ -12,6 +12,10 @@ import (
 // provider is behind it, so no Route may take its name.
 const HooksRoute = "hooks"
 
+// OTLPProvider is the provider of the packets an agent reports itself over OpenTelemetry,
+// to the OTLP receiver in ahto serve. No route may take its name either.
+const OTLPProvider = "otlp"
+
 // MaxHook is the most of a hook's body the tap reads; a longer body is refused.
 const MaxHook = 1 << 20
 

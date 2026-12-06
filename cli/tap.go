@@ -232,12 +232,12 @@ func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServic
 	}
 	rows := out.GetTools()
 	t := newTable(len(rows), "NAME", "SERVER", "KIND", "OFFERED", "CALLED", "UNUSED", "DEF BYTES", "TOKENS AROUND",
-		"RESULTS", "ERRORS", "P50", "P95", "RETRIES")
+		"RESULTS", "ERRORS", "P50", "P95", "RETRIES", "LOADED")
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	for _, r := range rows {
 		t.Add(records.Dash(r.GetName()), records.Dash(r.GetMcpServer()), r.GetKind(), n(r.GetOffered()), n(r.GetCalled()),
 			n(r.GetOfferedUnused()), n(r.GetDefinitionBytes()), n(r.GetTokensAroundP50()),
-			n(r.GetResults()), n(r.GetErrors()), micros(r.GetLatencyP50Us()), micros(r.GetLatencyP95Us()), n(r.GetRetries()))
+			n(r.GetResults()), n(r.GetErrors()), micros(r.GetLatencyP50Us()), micros(r.GetLatencyP95Us()), n(r.GetRetries()), n(r.GetLoaded()))
 	}
 	if err := printProto(cmd, rows, out, t); err != nil || cmd.String("output") != "text" {
 		return err
@@ -356,7 +356,7 @@ func tapCommand(addr string, args []string, codexAuth string) ([]string, []strin
 
 // claudeOTel is the environment that has the Claude Code that args starts send its own
 // OpenTelemetry log events to the loopback receiver at otlp, which makes its hook runs, MCP
-// server connections and tool results tap packets
+// server connections, tool results and skill loads tap packets
 // (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). It is nothing for another
 // command, with the receiver off, or when the person chose a logs exporter or an OTLP
 // endpoint of their own. It sets none of the opt-ins that add prompts, replies, tool

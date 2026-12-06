@@ -4803,7 +4803,12 @@ type AgentToolEfficiency struct {
 	// Calls that ran it again with the same arguments, in the same session, within 3
 	// turns of an earlier call. Calls are compared by a hash of their arguments; the
 	// arguments are never kept.
-	Retries       int64 `protobuf:"varint,15,opt,name=retries,proto3" json:"retries,omitempty"`
+	Retries int64 `protobuf:"varint,15,opt,name=retries,proto3" json:"retries,omitempty"`
+	// Skill loads the agent reported itself over OpenTelemetry, on the skill tool's row
+	// only. They are not added to called: a load the wire also showed as a call of the
+	// skill tool would count twice. A reported load keeps the skill's name only when the
+	// agent sends a real one.
+	Loaded        int64 `protobuf:"varint,16,opt,name=loaded,proto3" json:"loaded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4939,6 +4944,13 @@ func (x *AgentToolEfficiency) GetLatencyP99Us() int64 {
 func (x *AgentToolEfficiency) GetRetries() int64 {
 	if x != nil {
 		return x.Retries
+	}
+	return 0
+}
+
+func (x *AgentToolEfficiency) GetLoaded() int64 {
+	if x != nil {
+		return x.Loaded
 	}
 	return 0
 }
@@ -5376,7 +5388,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x06to_seq\x18\x05 \x01(\x04R\x05toSeq\x12!\n" +
 	"\fcut_requests\x18\x06 \x01(\x03R\vcutRequests\x12\x19\n" +
 	"\brows_cut\x18\a \x01(\bR\arowsCut\x12+\n" +
-	"\x11unmatched_results\x18\b \x01(\x03R\x10unmatchedResults\"\xef\x03\n" +
+	"\x11unmatched_results\x18\b \x01(\x03R\x10unmatchedResults\"\x87\x04\n" +
 	"\x13AgentToolEfficiency\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -5394,7 +5406,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x0elatency_p50_us\x18\f \x01(\x03R\flatencyP50Us\x12$\n" +
 	"\x0elatency_p95_us\x18\r \x01(\x03R\flatencyP95Us\x12$\n" +
 	"\x0elatency_p99_us\x18\x0e \x01(\x03R\flatencyP99Us\x12\x18\n" +
-	"\aretries\x18\x0f \x01(\x03R\aretries\"j\n" +
+	"\aretries\x18\x0f \x01(\x03R\aretries\x12\x16\n" +
+	"\x06loaded\x18\x10 \x01(\x03R\x06loaded\"j\n" +
 	"\x14AgentModelEfficiency\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12<\n" +
 	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary2\xee\x12\n" +

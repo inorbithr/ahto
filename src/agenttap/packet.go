@@ -126,6 +126,11 @@ func (p *Packet) Reset() {
 	*p = Packet{Agent: agent, Provider: provider, Session: session, Model: model, Name: name, Server: server, CallID: call, Error: errb, Headers: hs, Body: body}
 }
 
+// Reported says whether the agent reported p itself over OpenTelemetry, rather than the
+// tap reading it off the wire. A reported skill load can be the same load as a Skill call
+// the wire showed, so the two are counted apart.
+func (p *Packet) Reported() bool { return string(p.Provider) == OTLPProvider }
+
 // AddHeader keeps a header, its value masked when probe.Secret matches its name. A
 // masked value keeps its scheme ("Bearer [masked]"), so the view still says how the
 // agent signed in.

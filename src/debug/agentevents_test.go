@@ -218,6 +218,49 @@ func TestPushClaudeToolResultZeroAlloc(t *testing.T) {
 	}
 }
 
+// TestPushClaudeSkillActivated: a claude_code.skill_activated event is a skill load the
+// agent reported, with the skill's name only when Claude Code sent a real one, and costs
+// no allocation once the pool is warm.
+func TestPushClaudeSkillActivated(t *testing.T) {
+	for _, c := range []struct{ skill, want string }{
+		{"pdf", "pdf"},
+		{"plugin:review", "plugin:review"},
+		{"custom_skill", ""}, // the placeholder for a user's or a plugin's skill
+		{"rm -rf /", ""},     // not a name
+		{"", ""},
+	} {
+		l := claudeRecord("claude_code.skill_activated", "skill.name", c.skill)
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushClaude(ring, claudeEvent(l), l)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%q: %d packets", c.skill, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindSkillLoad || !p.Reported() || string(p.Agent) != "claude" || string(p.Session) != "s-1" ||
+			string(p.Name) != c.want || len(p.CallID) != 0 || p.Turn != 0 {
+			t.Errorf("%q: kind %v reported %v agent %q session %q name %q call %q turn %d; want name %q",
+				c.skill, p.Kind, p.Reported(), p.Agent, p.Session, p.Name, p.CallID, p.Turn, c.want)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") {
+				t.Errorf("%q: identity in a packet field: %q", c.skill, f)
+			}
+		}
+	}
+	if racetest.Enabled {
+		return // the race detector allocates
+	}
+	ring, st := agenttap.NewRing(64), &Store{}
+	l := claudeRecord("claude_code.skill_activated", "skill.name", "pdf")
+	for range 256 {
+		st.pushClaude(ring, agenttap.KindSkillLoad, l)
+	}
+	if n := testing.AllocsPerRun(100, func() { st.pushClaude(ring, claudeEvent(l), l) }); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
 func TestIntValue(t *testing.T) {
 	for _, c := range []struct {
 		v    *commonpb.AnyValue

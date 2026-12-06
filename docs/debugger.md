@@ -127,6 +127,11 @@ and not called, its definition's size in bytes and the tokens around its calls. 
   turns of the one before, the same turn included (two identical calls side by side do the
   work twice). The tap keeps a 64-bit hash of each call's arguments for this,
   never the arguments.
+- `LOADED`: on the `Skill` row only, the skill loads the agent reported itself over
+  OpenTelemetry. They are kept apart from `CALLED`: a load the model asked for with the Skill
+  tool shows on the wire as a call and in the agent's report as a load, and a skill a slash
+  command loads shows only as a load. Neither is counted twice, and the summary's tool calls
+  leave reported loads out.
 
 A result whose `call_id` matches no call the tap still keeps is counted under the table, not
 dropped.
@@ -140,7 +145,11 @@ failed. A `claude_code.tool_result` event becomes a `tool_result` packet with pr
 `otlp` and agent `claude`: the tool (an MCP tool is already named `mcp__<server>__<tool>`,
 so its server is taken from the name), the run's `tool_use_id` as `call_id`, how long it
 ran, the size of what it returned and whether it failed. What the tool was given and the
-failure's text are never read. Only these three events become packets. Claude's other events
+failure's text are never read. A `claude_code.skill_activated` event becomes a `skill_load`
+packet with provider `otlp`, counted under `LOADED`. Its `skill.name` is kept only when it is
+a real name: Claude Code reports a user's or a plugin's skill as `custom_skill` unless tool
+details are on, and ahto never turns them on, so such a load carries no name. Only these four
+events become packets. Claude's other events
 stay in the logs (`ahto debug logs`) of the local store, with the attributes Claude puts on
 every event, the signed-in account included, for the store's retention. Events that arrive
 on the remote intake are never turned into calls.
