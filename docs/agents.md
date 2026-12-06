@@ -98,7 +98,8 @@ ahto agent runs 01JD...                                # one run and its events
 `ahto agent run` prints the agent's tool calls as they happen and its answer at the end.
 `--model` (a full id from the agent's `models`) and `--max-turns` pass through. `--gateway host:port` calls another gateway than the
 one at `protocol.listen`. On this machine the command signs in with the node's key, so it works
-with identity on.
+with identity on. A coding agent's MCP connection signs in through `ahto mcp-headers`
+([gateway](gateway.md#when-the-gateway-has-identity-on)).
 
 | Call | What it does |
 |---|---|

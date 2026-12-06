@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,11 +36,13 @@ func fakeSetup(t *testing.T, onPath ...string) (*agentSetup, *bytes.Buffer, *[]s
 		},
 		run: func(name string, args ...string) error {
 			calls = append(calls, name+" "+strings.Join(args, " "))
-			if name == "claude" && args[1] == "get" {
-				return errors.New("no server")
-			}
 			return nil
 		},
+		capture: func(name string, args ...string) (string, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return "", errors.New("no server")
+		},
+		probe: func(context.Context, string) (bool, error) { return false, nil },
 		token: func() string { return setupToken },
 	}
 	return s, &out, &calls
@@ -102,6 +107,10 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 	// A second run changes nothing: every agent has ahto, every skill is current.
 	*calls = nil
 	out.Reset()
+	s.capture = func(name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		return "ahto:\n  Scope: User config (available in all your projects)\n  Type: http\n  URL: http://127.0.0.1:8080/mcp\n  Headers:\n    Ahto-Write: " + setupToken + "\n", nil
+	}
 	s.run = func(name string, args ...string) error {
 		*calls = append(*calls, name+" "+strings.Join(args, " "))
 		return nil
@@ -246,5 +255,130 @@ func TestWritePrivateFollowsSymlink(t *testing.T) {
 	fi, _ := os.Stat(target)
 	if string(b) != "new\n" || fi.Mode().Perm() != 0o600 {
 		t.Errorf("target holds %q at %v, want the new content at 0600", b, fi.Mode().Perm())
+	}
+}
+
+// claudeGet is what `claude mcp get ahto` prints for a server in scope at url, with the
+// header lines given.
+func claudeGet(scope, url string, headers ...string) string {
+	out := "ahto:\n  Scope: " + scope + " config (x)\n  Status: connected\n  Type: http\n  URL: " + url + "\n"
+	if len(headers) > 0 {
+		out += "  Headers:\n"
+		for _, h := range headers {
+			out += "    " + h + "\n"
+		}
+	}
+	return out + "\nTo remove this server, run: claude mcp remove ahto -s x\n"
+}
+
+// With identity on, Claude Code gets a headersHelper in place of a fixed header; with it
+// off it gets the write token as before. No secret reaches the output either way.
+func TestSetupWritesAHeadersHelperWhenIdentityIsOn(t *testing.T) {
+	s, out, calls := fakeSetup(t, "claude", "codex", "cursor")
+	s.identity, s.helper = true, "docker exec ahto ahto mcp-headers"
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"claude mcp get ahto",
+		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers","type":"http","url":"http://127.0.0.1:8080/mcp"}`,
+	}
+	if strings.Join(*calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("commands:\n%s\nwant:\n%s", strings.Join(*calls, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(out.String(), setupToken) || strings.Count(out.String(), "cannot run a command for its headers yet") != 2 {
+		t.Errorf("output:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(s.home, ".codex", "config.toml")); err == nil {
+		t.Error("codex was given a server that cannot sign in")
+	}
+}
+
+func TestSetupChoosesAuth(t *testing.T) {
+	s, _, _ := fakeSetup(t, "claude")
+	s.probe = func(context.Context, string) (bool, error) { return true, nil }
+	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers" {
+		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
+	}
+	s.identity = false
+	if err := s.chooseAuth(t.Context(), "auto", ""); err != nil || !strings.HasSuffix(s.helper, " mcp-headers --listen 127.0.0.1:8080") {
+		t.Fatalf("auto on, no prefix: %v %q", err, s.helper)
+	}
+	s.identity, s.helper = false, ""
+	if err := s.chooseAuth(t.Context(), "off", "x"); err != nil || s.identity || s.helper != "" {
+		t.Fatalf("off: %v %v", err, s.identity)
+	}
+	if err := s.chooseAuth(t.Context(), "maybe", ""); err == nil {
+		t.Fatal("a bad --identity was accepted")
+	}
+}
+
+// probeIdentity: a challenge means identity on, FAILED_PRECONDITION (400) means off, no
+// answer is an error.
+func TestProbeIdentity(t *testing.T) {
+	for code, want := range map[int]bool{200: true, 400: false, 404: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/identity/signin/challenge" {
+				t.Errorf("probed %s", r.URL.Path)
+			}
+			w.WriteHeader(code)
+			if code == 200 {
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"message":"identity is off on this node"}`))
+		}))
+		got, err := probeIdentity(t.Context(), srv.URL+"/mcp")
+		srv.Close()
+		if err != nil || got != want {
+			t.Errorf("status %d: on %v err %v, want %v", code, got, err, want)
+		}
+	}
+	if _, err := probeIdentity(t.Context(), "http://127.0.0.1:1/mcp"); err == nil {
+		t.Error("no gateway answered but the probe did not say so")
+	}
+}
+
+// An ahto entry that points at the gateway and lacks working auth is replaced in its own
+// scope; one that points elsewhere, one that has the token, and a shared project file are
+// not touched.
+func TestSetupUpdatesAnEntryThatLacksAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		identity bool
+		get      string
+		want     []string // after "claude mcp get ahto"; nil leaves it alone
+	}{
+		{"identity on, local", true, claudeGet("Local", "http://127.0.0.1:8080/mcp"), []string{
+			"claude mcp remove ahto --scope local",
+			`claude mcp add-json --scope local ahto {"headersHelper":"H","type":"http","url":"http://127.0.0.1:8080/mcp"}`}},
+		{"identity on, user, a stale token", true, claudeGet("User", "http://127.0.0.1:8080/mcp", "Ahto-Write: old"), []string{
+			"claude mcp remove ahto --scope user",
+			`claude mcp add-json --scope user ahto {"headersHelper":"H","type":"http","url":"http://127.0.0.1:8080/mcp"}`}},
+		{"identity off, no header", false, claudeGet("Local", "http://127.0.0.1:8080/mcp"), []string{
+			"claude mcp remove ahto --scope local",
+			"claude mcp add --scope local --transport http ahto http://127.0.0.1:8080/mcp --header Ahto-Write: " + setupToken}},
+		{"identity off, the token is there", false, claudeGet("User", "http://127.0.0.1:8080/mcp", "Ahto-Write: "+setupToken), nil},
+		{"another address", true, claudeGet("Local", "http://10.0.0.5:8088/mcp"), nil},
+		{"a project file", true, claudeGet("Project", "http://127.0.0.1:8080/mcp"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, out, calls := fakeSetup(t, "claude")
+			s.identity, s.helper = tc.identity, "H"
+			s.capture = func(name string, args ...string) (string, error) {
+				*calls = append(*calls, name+" "+strings.Join(args, " "))
+				return tc.get, nil
+			}
+			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+				t.Fatal(err)
+			}
+			want := append([]string{"claude mcp get ahto"}, tc.want...)
+			if strings.Join(*calls, "\n") != strings.Join(want, "\n") {
+				t.Errorf("commands:\n%s\nwant:\n%s\noutput:\n%s", strings.Join(*calls, "\n"), strings.Join(want, "\n"), out)
+			}
+			if strings.Contains(out.String(), setupToken) {
+				t.Errorf("the output shows the token:\n%s", out)
+			}
+		})
 	}
 }

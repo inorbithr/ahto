@@ -99,6 +99,11 @@ How long a session lasts depends on the network's session profile, part of its p
   key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
   way it ends 24 hours after sign-in.
 
+A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key and prints the
+session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
+[the gateway](gateway.md#when-the-gateway-has-identity-on)). The node's key is the owner's, so
+that agent has the owner's rights.
+
 ## Bring someone in
 
 An admin creates an invite; the person accepts it with their own device key or a passkey and

@@ -8,17 +8,22 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/skills"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
@@ -54,7 +59,13 @@ func SetupCommand() *ucli.Command {
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
 			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.grok/skills (Grok Build),\n" +
 			"~/.cursor/skills (Cursor) or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already\n" +
-			"named ahto is left as it is. Run it again after an upgrade to bring the skill up to date.\n" +
+			"named ahto is left as it is, unless it points at --mcp-url and lacks the auth the gateway needs\n" +
+			"(Claude Code only): then it is replaced in the same scope. Run it again after an upgrade to bring the skill up to date.\n" +
+			"With identity on (see --identity) Claude Code gets a headersHelper, ahto mcp-headers, that signs in\n" +
+			"with the node's key on each connection, instead of a fixed header; the session carries the network\n" +
+			"owner's rights. Codex, Grok, Gemini CLI, Cursor and VS Code cannot run a command for headers yet, so\n" +
+			"with identity on they are left out and the output says so. For a gateway in a container the helper\n" +
+			"must run there: --helper-prefix \"docker exec ahto\".\n" +
 			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
 			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
 			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
@@ -66,6 +77,8 @@ func SetupCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
+			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
+			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
@@ -100,7 +113,16 @@ func SetupCommand() *ucli.Command {
 					}
 					return nil
 				},
+				capture: func(name string, args ...string) (string, error) {
+					c := exec.CommandContext(ctx, name, args...) //nolint:gosec // an agent CLI from setupAgents, with ahto's own arguments
+					out, err := c.Output()
+					return string(out), err
+				},
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
+			}
+			s.probe = probeIdentity
+			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
+				return err
 			}
 			if cmd.IsSet("tap") {
 				on := cmd.Bool("tap")
@@ -133,8 +155,13 @@ type agentSetup struct {
 	dry             bool
 	lookPath        func(string) (string, error)
 	run             func(name string, args ...string) error
+	capture         func(name string, args ...string) (string, error) // run, answering its output
 	token           func() string
 	tok             *string
+	identity        bool   // the gateway asks every call for a sign-in
+	helper          string // the command that prints the headers when identity is on
+	claudeEntry     claudeEntry
+	probe           func(ctx context.Context, mcpURL string) (bool, error)
 	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
 	tapAddr         string       // the tap's address, as the agents reach it
@@ -223,37 +250,33 @@ func (s *agentSetup) present(agent string) bool {
 	return false
 }
 
-// register adds the MCP server to one agent unless it already has one named ahto, and
-// says whether it added it.
+// register adds the MCP server to one agent, or brings one it has under the name ahto
+// up to date when it points at s.url and lacks the auth the gateway needs, and says whether
+// it changed the agent. A server that points elsewhere is never touched.
 func (s *agentSetup) register(agent string) (bool, error) {
 	has, err := s.has(agent)
 	if err != nil {
 		return false, err
 	}
-	if has {
-		s.say("%s: already has an MCP server named ahto; left it as it is (if its writes are refused, remove it there and run ahto setup again)", agent)
+	if s.identity && agent != "claude" {
+		s.say("%s: not set up: the gateway asks every call for a sign-in and %s cannot run a command for its headers yet; use Claude Code, or sign in by hand", agent, agent)
 		return false, nil
 	}
+	if has {
+		return s.refresh(agent)
+	}
 	if s.dry {
-		s.say("%s: would add the MCP server ahto at %s with its write token", agent, s.url)
+		s.say("%s: would add the MCP server ahto at %s with %s", agent, s.url, s.authName())
 		return false, nil
 	}
 	tok := s.writeToken()
 	headers := map[string]string{}
-	if tok != "" {
+	if tok != "" && !s.identity {
 		headers["Ahto-Write"] = tok
 	}
 	switch agent {
 	case "claude", "gemini", "grok":
-		args := []string{"mcp", "add"}
-		if agent != "grok" { // grok mcp add writes the user config and has no --scope
-			args = append(args, "--scope", "user")
-		}
-		args = append(args, "--transport", "http", "ahto", s.url)
-		if tok != "" {
-			args = append(args, "--header", "Ahto-Write: "+tok) // variadic: last, or it swallows the name and URL
-		}
-		err = s.run(agent, args...)
+		err = s.run(agent, s.addArgs(agent, tok, "user")...)
 	case "vscode":
 		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.url, "headers": headers})
 		err = s.run("code", "--add-mcp", string(b))
@@ -265,19 +288,196 @@ func (s *agentSetup) register(agent string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if tok == "" {
+	switch {
+	case s.identity:
+		s.say("%s: added the MCP server ahto with a headers helper that signs in (%s)", agent, s.helperShown())
+	case tok == "":
 		s.say("%s: added the MCP server ahto without a write token (the gateway uses none, so writes follow its own rules)", agent)
-	} else {
+	default:
 		s.say("%s: added the MCP server ahto with its write token", agent)
 	}
 	return true, nil
+}
+
+func (s *agentSetup) authName() string {
+	if s.identity {
+		return "a headers helper that signs in"
+	}
+	return "its write token"
+}
+
+// helperShown is the helper command for the output: it holds no secret.
+func (s *agentSetup) helperShown() string { return s.helper }
+
+// addArgs is the claude, gemini or grok command line that adds ahto. With identity on
+// (Claude Code only) the server is JSON with a headersHelper; else it carries the write token.
+func (s *agentSetup) addArgs(agent, tok, scope string) []string {
+	if s.identity {
+		b, _ := json.Marshal(map[string]any{"type": "http", "url": s.url, "headersHelper": s.helper})
+		return []string{"mcp", "add-json", "--scope", scope, "ahto", string(b)}
+	}
+	args := []string{"mcp", "add"}
+	if agent != "grok" { // grok mcp add writes the user config and has no --scope
+		args = append(args, "--scope", scope)
+	}
+	args = append(args, "--transport", "http", "ahto", s.url)
+	if tok != "" {
+		args = append(args, "--header", "Ahto-Write: "+tok) // variadic: last, or it swallows the name and URL
+	}
+	return args
+}
+
+// refresh handles an agent that already has a server named ahto. Only Claude Code's can be
+// read back (claude mcp get), so only it is brought up to date: when it points at s.url and
+// lacks what the gateway needs (with identity on, any entry, since its headersHelper cannot
+// be read back; with identity off, the current write token). It is replaced in its own scope.
+func (s *agentSetup) refresh(agent string) (bool, error) {
+	keep := func(why string) (bool, error) {
+		s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, why)
+		return false, nil
+	}
+	if agent != "claude" {
+		return keep(" (if its writes are refused, remove it there and run ahto setup again)")
+	}
+	e := s.claudeEntry
+	if e.url == "" {
+		return keep(" (its address could not be read)")
+	}
+	if e.url != s.url {
+		return keep(" (it points at " + e.url + ", not " + s.url + ")")
+	}
+	tok := ""
+	if !s.identity {
+		if tok = s.writeToken(); tok == "" || e.headers["Ahto-Write"] == tok {
+			return keep("")
+		}
+	}
+	switch e.scope {
+	case "local", "user":
+	default:
+		return keep(" (it is in the " + e.scope + " scope, a file you share: edit it there)")
+	}
+	if s.dry {
+		s.say("%s: would replace the MCP server ahto in the %s scope with %s", agent, e.scope, s.authName())
+		return false, nil
+	}
+	args := s.addArgs(agent, tok, e.scope)
+	if err := s.run("claude", "mcp", "remove", "ahto", "--scope", e.scope); err != nil {
+		return false, err
+	}
+	if err := s.run("claude", args...); err != nil {
+		return false, fmt.Errorf("removed the old ahto server from the %s scope but could not add the new one; add it again with ahto setup: %w", e.scope, err)
+	}
+	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s", agent, e.scope, s.authName())
+	return true, nil
+}
+
+// chooseAuth decides whether the gateway asks for a sign-in (mode on, off, or auto: ask the
+// gateway) and, if so, what command prints the headers for it.
+func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error {
+	switch mode {
+	case "on":
+		s.identity = true
+	case "off":
+	case "auto", "":
+		on, err := s.probe(ctx, s.url)
+		if err != nil {
+			s.say("identity: could not ask the gateway at %s (%v); treating it as off (use --identity on to say otherwise)", s.url, err)
+		}
+		s.identity = on
+	default:
+		return fmt.Errorf("--identity is auto, on or off, not %q", mode)
+	}
+	if !s.identity {
+		return nil
+	}
+	if prefix != "" {
+		s.helper = prefix + " ahto mcp-headers"
+		return nil
+	}
+	u, err := url.Parse(s.url)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("--mcp-url %q has no host", s.url)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "ahto"
+	}
+	s.helper = shellQuote(exe) + " mcp-headers --listen " + u.Host
+	return nil
+}
+
+// shellQuote leaves a plain word as it is and single-quotes anything else.
+func shellQuote(w string) string {
+	if w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+:@%") == "" {
+		return w
+	}
+	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+}
+
+// probeIdentity asks the gateway whose MCP endpoint is mcpURL for a sign-in challenge,
+// which needs no key: an answer means identity is on, a refusal that identity is off.
+func probeIdentity(ctx context.Context, mcpURL string) (bool, error) {
+	u, err := url.Parse(mcpURL)
+	if err != nil || u.Host == "" {
+		return false, fmt.Errorf("--mcp-url %q has no host", mcpURL)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = identity.CallJSON(ctx, http.MethodPost, u.Scheme+"://"+u.Host+"/v1/identity/signin/challenge", "",
+		&identityv1.CreateSignInChallengeRequest{}, &identityv1.CreateSignInChallengeResponse{})
+	var se *identity.StatusError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &se) && (se.Status == http.StatusBadRequest || se.Status == http.StatusNotFound || se.Status == http.StatusNotImplemented):
+		return false, nil // FAILED_PRECONDITION: identity is off on this node
+	}
+	return false, errors.New("no answer")
+}
+
+// claudeEntry is what `claude mcp get ahto` shows of a server: its scope (local, user,
+// project), its URL and its fixed headers. A headersHelper is not shown.
+type claudeEntry struct {
+	scope, url string
+	headers    map[string]string
+}
+
+func parseClaudeGet(out string) claudeEntry {
+	e := claudeEntry{headers: map[string]string{}}
+	inHeaders := false
+	for _, l := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "Scope:"):
+			f := strings.Fields(strings.TrimPrefix(t, "Scope:"))
+			if len(f) > 0 {
+				e.scope = strings.ToLower(f[0])
+			}
+			inHeaders = false
+		case strings.HasPrefix(t, "URL:"):
+			e.url = strings.TrimSpace(strings.TrimPrefix(t, "URL:"))
+			inHeaders = false
+		case t == "Headers:":
+			inHeaders = true
+		case inHeaders && strings.HasPrefix(l, "    "):
+			if k, v, ok := strings.Cut(t, ": "); ok {
+				e.headers[k] = v
+			}
+		default:
+			inHeaders = false
+		}
+	}
+	return e
 }
 
 // has says whether an agent already has a server named ahto, from its own command or file.
 func (s *agentSetup) has(agent string) (bool, error) {
 	switch agent {
 	case "claude":
-		return s.run("claude", "mcp", "get", "ahto") == nil, nil
+		out, err := s.capture("claude", "mcp", "get", "ahto")
+		s.claudeEntry = parseClaudeGet(out)
+		return err == nil, nil
 	case "codex", "grok":
 		b, err := readIfAny(filepath.Join(s.home, "."+agent, "config.toml"))
 		return bytes.Contains(b, []byte("[mcp_servers.ahto]")), err
