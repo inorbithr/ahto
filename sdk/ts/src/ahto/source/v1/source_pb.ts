@@ -5635,7 +5635,7 @@ export const SourceService: GenService<{
   },
   /**
    * Counts the commits that change a file or a directory along the first-parent history
-   * of a commit, and their distinct authors, per day, week, month or year of author time,
+   * of a commit, and their distinct authors, per hour, day, week, month or year of author time,
    * oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
    *
    * @generated from rpc ahto.source.v1.SourceService.GetActivity

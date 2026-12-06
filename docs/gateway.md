@@ -8,10 +8,10 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eight backends, all inside the process, and 87 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 120 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
-[sign-in](identity.md) on adds a ninth backend, the identity service (`cli/settings.go`). The
+[sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
 debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
 callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
 in `denied_rpcs`. `source` reads the lake: see
@@ -454,7 +454,7 @@ until one appears.
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
-| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
+| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`hour`, `day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
 | `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
 | `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |
