@@ -23,7 +23,7 @@ import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
 import City from "./city.tsx";
 import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
-import { bytesText, dayText, num } from "../format.ts";
+import { bytesText, dayText, num, plural } from "../format.ts";
 import {
   Avatar,
   GRID,
@@ -633,7 +633,6 @@ function KpiSub({ scope, delta, label }: { scope?: string; delta: string; label?
 const MONTH_INITIALS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
 const monthLong = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 /** Commits per month as a years × months grid, the design's "When the work happened". A month shows its
  *  numbers on hover or focus and lists its commits on a click (`onMonth`); a year label picks the year. */

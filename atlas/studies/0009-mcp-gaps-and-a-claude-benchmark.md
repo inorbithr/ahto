@@ -2242,3 +2242,39 @@ Not done:
 
 - `lookup-go-08` and other one-call rows: the time is the model's two turns, not the tool;
   a gain there needs fewer turns, not a faster call.
+
+## Public rerun on main 2c2f9d76 (2026-12-06, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions on a gateway built from main `2c2f9d76`. Since the `d2805260` run,
+main adds `source_search` at a commit and symbol hits that carry their declaration line
+(#958, the change of the section above). `ahto bench history run -only lookup -seeds 3
+-parallel 4 -max-usd 3.5`, laptop gateway. The runs started over 3 min 36 s, from 05:14:34
+to 05:18:10 UTC; model spend 2.68 USD. The `d2805260` run's numbers are in brackets.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Output tokens | Input tokens (uncached) |
+|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 [48] | 6.34 (1.50) [6.48] | 5.75 [5.88] | 2.15 [2.12] | 0.0217 [0.0217] | 350 [343] | 4,071 [4,094] |
+| files, git and ahto | 48 | 48/48 [48] | 6.14 (1.52) [6.35] | 5.50 [5.63] | 2.19 [2.21] | 0.0241 [0.0244] | 344 [350] | 4,496 [4,557] |
+| ahto alone | 48 | 48/48 [48] | 5.75 (1.12) [6.16] | 5.47 [5.76] | 2.06 [2.17] | 0.0099 [0.0107] | 345 [360] | 1,277 [1,416] |
+
+- Every arm answered all 48 right.
+- ahto alone is the fastest arm: mean 5.75 s against 6.34 s for files and git (0.59 s
+  shorter), median 5.47 s against 5.75 s, and the smallest spread (sd 1.12 s against 1.50 s).
+- ahto alone costs 0.0099 USD a run, 54% less than files and git (0.0217). Its uncached
+  input is 1,277 tokens a run against 4,071.
+- Per question ahto alone is ahead on 9 of 16, by up to 3.05 s (`lookup-tokio-05`, 5.71 s
+  against 8.76 s), and behind on 7, by 0.6 s at most (`lookup-tokio-02`, 5.53 s against
+  4.92 s). In the `d2805260` run it trailed by up to 1.4 s.
+- `lookup-tokio-01` (definition), where ahto alone trailed most in the `d2805260` run, now
+  takes 4.66 s against 4.90 s for files and git.
+- The slowest run of the 144 is `lookup-tokio-07` with ahto alone, 9.9 s.
+- Tool calls a run: 1.15 files and git, 1.19 files, git and ahto, 1.06 ahto alone. ahto
+  alone called `source_search` 15 times, `source_get_file` 12, `source_get_file_summary` 6,
+  `source_list_authors` 6, `source_list_history` 6, `hot_files` 3 and `source_run_query` 3,
+  51 calls in all. No tool result in any arm was an error.
+
+Not done:
+
+- One run of 3 seeds; the per-question gaps under 0.6 s are within the spread.
+- ahto.dev still shows the `d2805260` run; moving the site to this run is a site PR.
+- Files, git and ahto still costs more a run than files and git (0.0241 against 0.0217 USD).

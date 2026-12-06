@@ -526,7 +526,7 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
 // The agent session log and the tap's traffic stay refused in every case: debugService
-// itself marks the server remote, so nothing here sets it (atlas/rfc/0045).
+// itself marks the server remote, so nothing here sets it (atlas/prd/0005, atlas/rfc/0045).
 func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 	for _, tc := range []struct {
 		name           string

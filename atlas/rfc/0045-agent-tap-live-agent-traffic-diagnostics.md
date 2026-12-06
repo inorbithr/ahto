@@ -373,14 +373,13 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   three test buffers and a loopback check repeat shared helpers; all are follow-ups. Next is
   chunk 3: `GetAgentTurn`, the efficiency table, `ahto setup --tap` and Grok in wrap mode.
 - 2026-12-06: main merged into chunk 2's branch. Main opened debug reads under
-  `protocol.allow_remote` once sign-in is on, but that path never marked the debug server
-  remote, so the agent session log and the tap's traffic would have been readable from
-  another host. The open path now marks it, as the closed one did, and the tap does not start
-  under `allow_remote` (`--tap-listen` set there is an error): agent traffic is read on this
-  machine only. The allow_remote sign-in test no longer marks the server itself, and it fails
-  when the open path does not mark it. Main's own copy of the side-listener server limits is
-  folded into `loopback.Run`, the one server the OTLP receiver, the remote intake, the tap and
-  pprof start, each with its write timeout (none for the tap and pprof, which stream).
+  `protocol.allow_remote` once sign-in is on. The debug server is marked remote on that path
+  too, so the agent session log and the tap's traffic stay readable on this machine only. The
+  tap does not start under `allow_remote` (`--tap-listen` set there is an error). The
+  allow_remote sign-in test no longer marks the server itself and fails if the open path does
+  not mark it. The side-listener server limits are folded into `loopback.Run`, the one server
+  the OTLP receiver, the remote intake, the tap and pprof start, each with its write timeout
+  (none for the tap and pprof, which stream).
 
 ## One SSE reader (issue 704, 2026-12-04)
 

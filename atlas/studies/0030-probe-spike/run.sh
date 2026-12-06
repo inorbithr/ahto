@@ -6,7 +6,7 @@ export GOFLAGS=-buildvcs=false
 echo "== env"; uname -srm; go version
 apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq bpftrace binutils >/dev/null 2>&1
 bpftrace --version
-go install github.com/go-delve/delve/cmd/dlv@latest >/dev/null 2>&1; dlv version | head -2
+go install github.com/go-delve/delve/cmd/dlv@v1.27.2 >/dev/null 2>&1; dlv version | head -2
 mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; mount -t debugfs nodev /sys/kernel/debug 2>/dev/null
 
 go build -o /tmp/svc . && go build -gcflags='all=-N -l' -o /tmp/svc-nl .

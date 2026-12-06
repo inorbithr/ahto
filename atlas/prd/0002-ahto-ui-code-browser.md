@@ -4875,6 +4875,67 @@ wording and was left for a later chunk.
 headless screenshots of a gateway built from this branch with public mode on and off (Networks, light and dark,
 desktop and 390 px) and of the Debugger off page.
 
+### Chunk 99: Home never says "since Jan 1, 1970" (2026-12-04)
+
+**Asked:** the Home line of the public demo read "7 repositories · 321,654 changes by 47,153 people since Jan 1,
+1970 · last change Dec 4, 2026"; the page must never show 1970.
+
+**Found:**
+- The line is `Heading` in `ui/app/src/views/home-board.tsx`; its "since" is `spanOf(repos).first`
+  (`ui/app/src/lake-data.ts`), the smallest `first` of every person the lake lists.
+- The demo's `GET /api/v1/source/authors?repo=github.com/torvalds/linux` (saved and read on 2026-12-04) holds one
+  author with `"first_time":"1970-01-01T00:00:01Z"` (58 commits, last 2008-12-25): a commit authored one second
+  after the epoch. It is a real value, not a missing Timestamp, which is why the old `t.first ? ...` guard (it
+  only catches 0) let it through. The other six repositories start at 1972 (golang/go, real imported history) or
+  later; no author in any of them has a `first_time` of 0 or missing.
+- The server has the same minimum: `repoStats.firstTS` (`src/source/repositories.go`, the per-author loop) feeds
+  `LakeTotals.first_change_time` and the `repo_summary` built-in's `first_time`; it took 1 for that repository.
+- Review found the first fix too narrow: it filtered an author's first (their minimum), so an author with one epoch
+  commit and real ones dropped out of `first_time`; `last_time` and `source_list_authors` still served 1970.
+- Date helpers: `dayText` and `whenText` (`ui/app/src/format.ts`) are the shared ones and were reused. `plural` was
+  written three times (`views/lake.tsx`, `views/lenses.tsx`, `views/workbench.tsx`); all three are folded into `format.ts`.
+
+**Decided:** a time before 1971-01-01 UTC is a clock that was never set, so it is unknown. The floor is one year
+past the epoch so the genuine 1972 history of golang/go stays. Unknown is left out ("since ..." is dropped, or the
+lake's first month with a commit stands in, as before for a lake with no people); the page does not print 1970.
+The server and the UI each hold the floor (`query.MinPlausibleTS`, `plausibleMs`), named in each other's comment.
+
+**Built:** `query.MinPlausibleTS`, applied per commit where `owners` (`src/query/graph.go`) builds each author's first and last (the commit still counts; an author with only epoch commits has no first or last), and to the repository's `last_time` and the shared-authors `last_time` (`src/source/repositories.go`); `plausibleMs` in `format.ts`, applied in `peopleFrom` (a person's
+first and last), `spanOf` (people and months) and so on every place that shows a person's first date (People
+lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`) so a test can reach it. Tests:
+`TestRepoSummarySkipsEpochCommit` (an author with an epoch and a 2025-01-01 commit beside a later author; a repository with only an epoch commit; both through `repo_summary` and `ListAuthors`; fail before with `first_time:1740816000` and `last_time:1`) and the
+`lake-data.test.ts` case for the line (fails before with "since Jan 1, 1970").
+
+**Review round 2 (2026-12-04), found and fixed:**
+- `readStats` took the repository's `last_time` from the head commit only, so an epoch-dated head over real
+  history gave `last_time` null while `source_list_authors` showed real dates (fixture "beta"). It is now the head's time when plausible, else the newest
+  plausible last change of any author (`max` of the owners' `Last`).
+- 1970 still came out of the other queries that serve a first or last time: the file summary `last_time`
+  (`src/query/workbench.go`, both the live and the derived form; feeds `file_summary`, `stale_files`, the directory
+  `last_time`), the holders of a path (`src/query/history.go`), the people search `last_ts` (`src/query/search.go`,
+  shown as `PersonHit.last_time`), and the "N change(s), last <date>" owner lines of the explain tools
+  (`src/source/agenttools.go`, two places; an author with only epoch commits now reads "last unknown"). They take
+  the newest plausible time with `FILTER (WHERE ...)`; a file with only epoch commits has no `last_time`, so
+  `stale_files` leaves it out (its date is unknown, not 1970).
+- One floor, one helper: `query.Plausible(ts)` (Go) and `query.PlausibleSQL(col)` (SQL), both next to
+  `MinPlausibleTS` in `src/query/graph.go`. The three copies of the comparison (`owners`, `readStats`, the shared
+  authors SQL) and the new queries all use them.
+- The Go and TS floors are tied by `TestPlausibleFloorMatchesUI` (`src/query/plausible_test.go` reads
+  `format.ts`); the `format.ts` comment named the wrong file and is corrected. No shared generated constant exists
+  in the repository, so a test is the tie.
+- Cleanups: the mangled `firstTS` comment in `repositories.go`; the `export { plural }` shim in `views/lake.tsx` is
+  gone and the six views (settings, functions, debugger, search, home-panels, security) import `plural` from
+  `format.ts`.
+- Test: a fourth case of `TestRepoSummarySkipsEpochCommit` (epoch-dated head over two real commits; through
+  `repo_summary` and the repositories list `last_change_time`); it fails before (`last_time` empty) and passes now.
+- Left as decided: genuine commits before 1971 are not counted as a first or last (the floor above).
+
+- Found while smoke-testing: the in-memory people index (`src/query/searchindex.go`) was a fourth copy of the "last time" rule and still returned 1970 for an author with only epoch commits. It now uses `Plausible`; `TestSearchIndexMatchesSQL` has an epoch-only author that fails without the change.
+- Left as is: the per-commit date in the `explain_change` history line (`<oid> at <date>`) is that commit's own date, not an author's first or last, so it is not floored.
+
+**Proof:** see the pull request.
+
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

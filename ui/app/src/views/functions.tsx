@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from "react-dom";
 import { ApiError, READ_ONLY, RPC, useLoad } from "../api.ts";
 import { useWatch } from "../watch.ts";
-import { agoText, bytesText, dayText, whenText } from "../format.ts";
+import { agoText, bytesText, dayText, plural, whenText } from "../format.ts";
 import {
   addFunction,
   addFunctionFolder,
@@ -51,7 +51,7 @@ import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { RequestCode } from "./docs-api.tsx";
 import { DESIGN_NAME, FunctionDesigner } from "./function-designer.tsx";
-import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG } from "./lake.tsx";
 import { useRepos } from "./code.tsx";
 import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 

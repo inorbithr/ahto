@@ -7,7 +7,6 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowDown, ArrowUp, Check, EyeOff, GripVertical, MoveHorizontal, PanelRight, Plus, RotateCcw, Shuffle, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RPC } from "../api.ts";
-import { dayText } from "../format.ts";
 import {
   moved,
   readDefaultView,
@@ -29,13 +28,13 @@ import {
   type Span,
   type View,
 } from "../home-layout.ts";
-import { totalsOf, type RepoLake } from "../lake-data.ts";
+import { lakeLine, totalsOf, type RepoLake } from "../lake-data.ts";
 import { localStore } from "../local.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { EYEBROW, Switch } from "../parts.tsx";
 import { ListPopover } from "./agent-picker.tsx";
 import { BOARDS, BOXES, INTRO, type BoxKind } from "./home-panels.tsx";
-import { BTN, BTN_PRI, openAdd, plural } from "./lake.tsx";
+import { BTN, BTN_PRI, openAdd } from "./lake.tsx";
 
 const ITEM = "relative min-w-0 @container";
 const IB = "text-muted-foreground hover:text-foreground hover:bg-accent ring-ring grid size-6 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2";
@@ -110,14 +109,7 @@ export function HomeBoard({ repos }: { repos: RepoLake[] }) {
 function Heading({ repos, view }: { repos: RepoLake[]; view: View }) {
   // "This machine" only where the gateway is this machine's own (GetInfoResponse.local); the demo is a server.
   const local = useNotifications().gateway.data?.info?.local !== false;
-  const t = totalsOf(repos);
-  const line = [
-    plural(t.repos, "repository", "repositories"),
-    `${plural(t.changes, "change")}${t.people !== null ? ` by ${plural(t.people, "person", "people")}` : ""}${t.first ? ` since ${dayText(t.first)}` : ""}`,
-    t.last ? `last change ${dayText(t.last)}${t.lastBy ? ` by ${t.lastBy}` : ""}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const line = lakeLine(totalsOf(repos));
   return (
     <div className="min-w-0">
       <div className={EYEBROW}>Local lake · kept {local ? "on this machine" : "on this server"}</div>
