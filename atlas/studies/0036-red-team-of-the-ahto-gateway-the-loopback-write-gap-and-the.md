@@ -487,6 +487,26 @@ binary, `//nolint:gosec`, correctly *listed, not graded*); and
 does not catch, and the canonical VEX case: recorded as a concrete example on issue 572.
 No code change: the fixture and the nolint'd calls are correct as written.
 
+### Fix (2026-12-06): the fixture declares itself a fake
+
+Revisited for the smallest concrete fix. VEX (`.ahto/security.vex.yaml`, `src/query/vex.go`)
+is already the central, reviewed, versioned allowlist, but `VEXFile.Apply` matches only
+`KindDependency`/`KindCommit` advisories ("a code finding has no advisory id and is never
+matched"), so it cannot reach this `KindSecret` hit. The `fake.go:32` fixture was un-graded
+anyway (`objstoretest` → `Aside=tests`), so nothing was broken — but it still showed in the
+listing because `placeholderMark` saw no stand-in marker in `s3cr3t-do-not-print-0123456789`
+(verified: `placeholderMark` returns `""` for it). The scanner's own convention is that a
+stand-in value carries a marker; the package doc already says no real credential is involved,
+so the fixture should say so too. Changed the constant to
+`Secret = "s3cr3t-do-not-print-fake-0123456789"` — `placeholderMark` now returns `"fake"` and
+`dismissal` drops the hit before the entropy check. Zero behavioural risk: `Secret` is the
+symmetric SigV4 key both the fake S3 and its callers use through the `objstoretest.Secret`
+constant (callers `src/bundle/publish_test.go`, `src/objstore/multipart_test.go`), never the
+literal. Proven: re-scan of `fake.go` drops to one hit (the md5 dangerous call, still correctly
+listed-not-graded); `go test ./src/objstore/... ./src/bundle/` green; `mise run lint` 0 issues.
+The earlier-sweep `atlas/studies/...:483` generic-secret was stale: the study's rendered
+`s3cr3t-<redacted>…` is already dismissed by `placeholderMark` (the `…` marker).
+
 ## Follow-up (2026-12-04): the write token over `/ws`
 
 Asked: does a write over `/ws` reach the write gate with no Caller, and can the app write over `/ws` at all?

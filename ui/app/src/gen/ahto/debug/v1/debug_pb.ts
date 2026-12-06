@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/debug/v1/debug.proto.
  */
 export const file_ahto_debug_v1_debug: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIuwBCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGdHJhY2VzGAcgASgDEg4KBmVycm9ycxgIIAEoAxIMCgRsb2dzGAkgASgDEg8KB2NyYXNoZXMYCiABKAMirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIoCg9HZXRUcmFjZVJlcXVlc3QSFQoIdHJhY2VfaWQYASABKAlCA+BBAiKMAQoQR2V0VHJhY2VSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5UcmFjZVN1bW1hcnkSIgoFc3BhbnMYAiADKAsyEy5haHRvLmRlYnVnLnYxLlNwYW4SJgoEbG9ncxgDIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkIu8BCglMb2dSZWNvcmQSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHc2VydmljZRgCIAEoCRIQCghzZXZlcml0eRgDIAEoCRIMCgRib2R5GAQgASgJEhAKCHRyYWNlX2lkGAUgASgJEg8KB3NwYW5faWQYBiABKAkSLAoKYXR0cmlidXRlcxgHIAMoCzIYLmFodG8uZGVidWcudjEuQXR0cmlidXRlEiQKBGNvZGUYCCABKAsyFi5haHRvLmRlYnVnLnYxLkNvZGVSZWYSEAoIcHJvYmVfaWQYCSABKAkivQEKD0xpc3RMb2dzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhQKDG1pbl9zZXZlcml0eRgCIAEoCRIQCgh0cmFjZV9pZBgDIAEoCRINCgVxdWVyeRgEIAEoCRIpCgVzaW5jZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkSEAoIcHJvYmVfaWQYCCABKAkiUwoQTGlzdExvZ3NSZXNwb25zZRImCgRsb2dzGAEgAygLMhguYWh0by5kZWJ1Zy52MS5Mb2dSZWNvcmQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlsKBUZyYW1lEhAKCGZ1bmN0aW9uGAEgASgJEgwKBGZpbGUYAiABKAkSDAoEbGluZRgDIAEoBRIkCgRjb2RlGAQgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmInYKCUdvcm91dGluZRIKCgJpZBgBIAEoAxINCgVzdGF0ZRgCIAEoCRIUCgx3YWl0X21pbnV0ZXMYAyABKAUSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZRISCgpjcmVhdGVkX2J5GAUgASgJImEKDkdvcm91dGluZUdyb3VwEg0KBXN0YXRlGAEgASgJEg0KBWNvdW50GAIgASgFEgsKA2lkcxgDIAMoAxIkCgZmcmFtZXMYBCADKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lIuwBCgxDcmFzaFN1bW1hcnkSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg0KBXBhbmljGAQgASgJEiEKA3RvcBgFIAEoCzIULmFodG8uZGVidWcudjEuRnJhbWUSDQoFY291bnQYBiABKAUSLgoKZmlyc3Rfc2VlbhgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF9zZWVuGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZzb3VyY2UYCSABKAkiTgoSUmVwb3J0Q3Jhc2hSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIPCgd2ZXJzaW9uGAIgASgJEhEKBHRleHQYAyABKAlCA+BBAiJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIiCg9HZXRDcmFzaFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiK6AQoQR2V0Q3Jhc2hSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkSKgoIY3Jhc2hpbmcYAiABKAsyGC5haHRvLmRlYnVnLnYxLkdvcm91dGluZRItCgZncm91cHMYAyADKAsyHS5haHRvLmRlYnVnLnYxLkdvcm91dGluZUdyb3VwEhAKCHRyYWNlX2lkGAQgASgJEgsKA3JhdxgFIAEoCSKyAwoFUHJvYmUSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEgwKBGZpbGUYBCABKAkSDAoEbGluZRgFIAEoBRIMCgRraW5kGAYgASgJEg8KB21lc3NhZ2UYByABKAkSDQoFc3RhdGUYCCABKAkSFAoMcmVxdWVzdGVkX2J5GAkgASgJEhMKC2FwcHJvdmVkX2J5GAogASgJEi8KC2NyZWF0ZV90aW1lGAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxhcHByb3ZlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEaGl0cxgPIAEoBRIQCghtYXhfaGl0cxgQIAEoBRIkCgRjb2RlGBEgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmIoUBChJDcmVhdGVQcm9iZVJlcXVlc3QSFAoHc2VydmljZRgBIAEoCUID4EECEg8KB3ZlcnNpb24YAiABKAkSEQoEZmlsZRgDIAEoCUID4EECEhEKBGxpbmUYBCABKAVCA+BBAhIRCgRraW5kGAUgASgJQgPgQQISDwoHbWVzc2FnZRgGIAEoCSI6ChNDcmVhdGVQcm9iZVJlc3BvbnNlEiMKBXByb2JlGAEgASgLMhQuYWh0by5kZWJ1Zy52MS5Qcm9iZSImChNBcHByb3ZlUHJvYmVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIiOwoUQXBwcm92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIloKEUxpc3RQcm9iZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSDQoFc3RhdGUYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkiUwoSTGlzdFByb2Jlc1Jlc3BvbnNlEiQKBnByb2JlcxgBIAMoCzIULmFodG8uZGVidWcudjEuUHJvYmUSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlUKFEdldFByb2JlU2l0ZXNSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIUCgd2ZXJzaW9uGAIgASgJQgPgQQISEQoEZmlsZRgDIAEoCUID4EECIj4KCVByb2JlU2l0ZRIMCgRsaW5lGAEgASgFEhAKCGZ1bmN0aW9uGAIgASgJEhEKCXZhcmlhYmxlcxgDIAMoCSJdChVHZXRQcm9iZVNpdGVzUmVzcG9uc2USDQoFa25vd24YASABKAgSDAoEZmlsZRgCIAEoCRInCgVzaXRlcxgDIAMoCzIYLmFodG8uZGVidWcudjEuUHJvYmVTaXRlIiUKElJlbW92ZVByb2JlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIjoKE1JlbW92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIi0KE0dldE5vZGVTdGF0c1JlcXVlc3QSFgoOd2luZG93X3NlY29uZHMYASABKAUiaQoUR2V0Tm9kZVN0YXRzUmVzcG9uc2USDgoGc2NoZW1hGAEgASgJEgwKBGJvZHkYAiABKAkSEwoLZmluZ2VycHJpbnQYAyABKAkSCwoDa2V5GAQgASgJEhEKCXNpZ25hdHVyZRgFIAEoCSK7AQoMQWdlbnRTZXNzaW9uEgoKAmlkGAEgASgJEhEKCXRyYW5zcG9ydBgCIAEoCRIOCgZjbGllbnQYAyABKAkSLgoKc3RhcnRfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVjYWxscxgGIAEoBRIOCgZlcnJvcnMYByABKAUi2AEKCUFnZW50Q2FsbBILCgNzZXEYASABKAUSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEdG9vbBgDIAEoCRITCgtkdXJhdGlvbl9tcxgEIAEoAxINCgVlcnJvchgFIAEoCRIRCglhcmd1bWVudHMYBiABKAkSFQoNYXJndW1lbnRzX2N1dBgHIAEoCBIOCgZyZXN1bHQYCCABKAkSEgoKcmVzdWx0X2N1dBgJIAEoCBIUCgxyZXN1bHRfYnl0ZXMYCiABKAMiGgoYTGlzdEFnZW50U2Vzc2lvbnNSZXF1ZXN0IlsKGUxpc3RBZ2VudFNlc3Npb25zUmVzcG9uc2USLQoIc2Vzc2lvbnMYASADKAsyGy5haHRvLmRlYnVnLnYxLkFnZW50U2Vzc2lvbhIPCgdlbmFibGVkGAIgASgIIikKFkdldEFnZW50U2Vzc2lvblJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJwChdHZXRBZ2VudFNlc3Npb25SZXNwb25zZRIsCgdzZXNzaW9uGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5BZ2VudFNlc3Npb24SJwoFY2FsbHMYAiADKAsyGC5haHRvLmRlYnVnLnYxLkFnZW50Q2FsbDKxDgoMRGVidWdTZXJ2aWNlEnIKC0xpc3RUYXJnZXRzEiEuYWh0by5kZWJ1Zy52MS5MaXN0VGFyZ2V0c1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RUYXJnZXRzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL3RhcmdldHMSeAoMR2V0Tm9kZVN0YXRzEiIuYWh0by5kZWJ1Zy52MS5HZXROb2RlU3RhdHNSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5HZXROb2RlU3RhdHNSZXNwb25zZSIfkAIBgtPkkwIWEhQvdjEvZGVidWcvbm9kZS9zdGF0cxJuCgpGaW5kVHJhY2VzEiAuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVxdWVzdBohLmFodG8uZGVidWcudjEuRmluZFRyYWNlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy90cmFjZXMScwoIR2V0VHJhY2USHi5haHRvLmRlYnVnLnYxLkdldFRyYWNlUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvZGVidWcvdHJhY2VzL3t0cmFjZV9pZH0SZgoITGlzdExvZ3MSHi5haHRvLmRlYnVnLnYxLkxpc3RMb2dzUmVxdWVzdBofLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvZGVidWcvbG9ncxJ4CgtSZXBvcnRDcmFzaBIhLmFodG8uZGVidWcudjEuUmVwb3J0Q3Jhc2hSZXF1ZXN0GiIuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlc3BvbnNlIiLC8xgCEACC0+STAhY6ASoiES92MS9kZWJ1Zy9jcmFzaGVzEnIKC0xpc3RDcmFzaGVzEiEuYWh0by5kZWJ1Zy52MS5MaXN0Q3Jhc2hlc1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL2NyYXNoZXMSbgoIR2V0Q3Jhc2gSHi5haHRvLmRlYnVnLnYxLkdldENyYXNoUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvY3Jhc2hlcy97aWR9EncKC0NyZWF0ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5DcmVhdGVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkNyZWF0ZVByb2JlUmVzcG9uc2UiIcLzGAIQAILT5JMCFToBKiIQL3YxL2RlYnVnL3Byb2JlcxKHAQoMQXBwcm92ZVByb2JlEiIuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXNwb25zZSIuwvMYAhAAgtPkkwIiOgEqIh0vdjEvZGVidWcvcHJvYmVzL3tpZH06YXBwcm92ZRJuCgpMaXN0UHJvYmVzEiAuYWh0by5kZWJ1Zy52MS5MaXN0UHJvYmVzUmVxdWVzdBohLmFodG8uZGVidWcudjEuTGlzdFByb2Jlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy9wcm9iZXMSfQoNR2V0UHJvYmVTaXRlcxIjLmFodG8uZGVidWcudjEuR2V0UHJvYmVTaXRlc1JlcXVlc3QaJC5haHRvLmRlYnVnLnYxLkdldFByb2JlU2l0ZXNSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvcHJvYmVzL3NpdGVzEnsKC1JlbW92ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5SZW1vdmVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLlJlbW92ZVByb2JlUmVzcG9uc2UiJcLzGAQQABgBgtPkkwIXKhUvdjEvZGVidWcvcHJvYmVzL3tpZH0SiwEKEUxpc3RBZ2VudFNlc3Npb25zEicuYWh0by5kZWJ1Zy52MS5MaXN0QWdlbnRTZXNzaW9uc1JlcXVlc3QaKC5haHRvLmRlYnVnLnYxLkxpc3RBZ2VudFNlc3Npb25zUmVzcG9uc2UiI5ACAYLT5JMCGhIYL3YxL2RlYnVnL2FnZW50L3Nlc3Npb25zEooBCg9HZXRBZ2VudFNlc3Npb24SJS5haHRvLmRlYnVnLnYxLkdldEFnZW50U2Vzc2lvblJlcXVlc3QaJi5haHRvLmRlYnVnLnYxLkdldEFnZW50U2Vzc2lvblJlc3BvbnNlIiiQAgGC0+STAh8SHS92MS9kZWJ1Zy9hZ2VudC9zZXNzaW9ucy97aWR9QjhaNmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vZGVidWcvdjE7ZGVidWd2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIuwBCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGdHJhY2VzGAcgASgDEg4KBmVycm9ycxgIIAEoAxIMCgRsb2dzGAkgASgDEg8KB2NyYXNoZXMYCiABKAMirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIoCg9HZXRUcmFjZVJlcXVlc3QSFQoIdHJhY2VfaWQYASABKAlCA+BBAiKMAQoQR2V0VHJhY2VSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5UcmFjZVN1bW1hcnkSIgoFc3BhbnMYAiADKAsyEy5haHRvLmRlYnVnLnYxLlNwYW4SJgoEbG9ncxgDIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkIu8BCglMb2dSZWNvcmQSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHc2VydmljZRgCIAEoCRIQCghzZXZlcml0eRgDIAEoCRIMCgRib2R5GAQgASgJEhAKCHRyYWNlX2lkGAUgASgJEg8KB3NwYW5faWQYBiABKAkSLAoKYXR0cmlidXRlcxgHIAMoCzIYLmFodG8uZGVidWcudjEuQXR0cmlidXRlEiQKBGNvZGUYCCABKAsyFi5haHRvLmRlYnVnLnYxLkNvZGVSZWYSEAoIcHJvYmVfaWQYCSABKAkivQEKD0xpc3RMb2dzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhQKDG1pbl9zZXZlcml0eRgCIAEoCRIQCgh0cmFjZV9pZBgDIAEoCRINCgVxdWVyeRgEIAEoCRIpCgVzaW5jZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkSEAoIcHJvYmVfaWQYCCABKAkiUwoQTGlzdExvZ3NSZXNwb25zZRImCgRsb2dzGAEgAygLMhguYWh0by5kZWJ1Zy52MS5Mb2dSZWNvcmQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlsKBUZyYW1lEhAKCGZ1bmN0aW9uGAEgASgJEgwKBGZpbGUYAiABKAkSDAoEbGluZRgDIAEoBRIkCgRjb2RlGAQgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmInYKCUdvcm91dGluZRIKCgJpZBgBIAEoAxINCgVzdGF0ZRgCIAEoCRIUCgx3YWl0X21pbnV0ZXMYAyABKAUSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZRISCgpjcmVhdGVkX2J5GAUgASgJImEKDkdvcm91dGluZUdyb3VwEg0KBXN0YXRlGAEgASgJEg0KBWNvdW50GAIgASgFEgsKA2lkcxgDIAMoAxIkCgZmcmFtZXMYBCADKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lIuwBCgxDcmFzaFN1bW1hcnkSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg0KBXBhbmljGAQgASgJEiEKA3RvcBgFIAEoCzIULmFodG8uZGVidWcudjEuRnJhbWUSDQoFY291bnQYBiABKAUSLgoKZmlyc3Rfc2VlbhgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF9zZWVuGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZzb3VyY2UYCSABKAkiTgoSUmVwb3J0Q3Jhc2hSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIPCgd2ZXJzaW9uGAIgASgJEhEKBHRleHQYAyABKAlCA+BBAiJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIiCg9HZXRDcmFzaFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiK6AQoQR2V0Q3Jhc2hSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkSKgoIY3Jhc2hpbmcYAiABKAsyGC5haHRvLmRlYnVnLnYxLkdvcm91dGluZRItCgZncm91cHMYAyADKAsyHS5haHRvLmRlYnVnLnYxLkdvcm91dGluZUdyb3VwEhAKCHRyYWNlX2lkGAQgASgJEgsKA3JhdxgFIAEoCSKyAwoFUHJvYmUSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEgwKBGZpbGUYBCABKAkSDAoEbGluZRgFIAEoBRIMCgRraW5kGAYgASgJEg8KB21lc3NhZ2UYByABKAkSDQoFc3RhdGUYCCABKAkSFAoMcmVxdWVzdGVkX2J5GAkgASgJEhMKC2FwcHJvdmVkX2J5GAogASgJEi8KC2NyZWF0ZV90aW1lGAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxhcHByb3ZlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEaGl0cxgPIAEoBRIQCghtYXhfaGl0cxgQIAEoBRIkCgRjb2RlGBEgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmIoUBChJDcmVhdGVQcm9iZVJlcXVlc3QSFAoHc2VydmljZRgBIAEoCUID4EECEg8KB3ZlcnNpb24YAiABKAkSEQoEZmlsZRgDIAEoCUID4EECEhEKBGxpbmUYBCABKAVCA+BBAhIRCgRraW5kGAUgASgJQgPgQQISDwoHbWVzc2FnZRgGIAEoCSI6ChNDcmVhdGVQcm9iZVJlc3BvbnNlEiMKBXByb2JlGAEgASgLMhQuYWh0by5kZWJ1Zy52MS5Qcm9iZSImChNBcHByb3ZlUHJvYmVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIiOwoUQXBwcm92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIloKEUxpc3RQcm9iZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSDQoFc3RhdGUYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkiUwoSTGlzdFByb2Jlc1Jlc3BvbnNlEiQKBnByb2JlcxgBIAMoCzIULmFodG8uZGVidWcudjEuUHJvYmUSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlUKFEdldFByb2JlU2l0ZXNSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIUCgd2ZXJzaW9uGAIgASgJQgPgQQISEQoEZmlsZRgDIAEoCUID4EECIj4KCVByb2JlU2l0ZRIMCgRsaW5lGAEgASgFEhAKCGZ1bmN0aW9uGAIgASgJEhEKCXZhcmlhYmxlcxgDIAMoCSJdChVHZXRQcm9iZVNpdGVzUmVzcG9uc2USDQoFa25vd24YASABKAgSDAoEZmlsZRgCIAEoCRInCgVzaXRlcxgDIAMoCzIYLmFodG8uZGVidWcudjEuUHJvYmVTaXRlIiUKElJlbW92ZVByb2JlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIjoKE1JlbW92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIi0KE0dldE5vZGVTdGF0c1JlcXVlc3QSFgoOd2luZG93X3NlY29uZHMYASABKAUiaQoUR2V0Tm9kZVN0YXRzUmVzcG9uc2USDgoGc2NoZW1hGAEgASgJEgwKBGJvZHkYAiABKAkSEwoLZmluZ2VycHJpbnQYAyABKAkSCwoDa2V5GAQgASgJEhEKCXNpZ25hdHVyZRgFIAEoCSK7AQoMQWdlbnRTZXNzaW9uEgoKAmlkGAEgASgJEhEKCXRyYW5zcG9ydBgCIAEoCRIOCgZjbGllbnQYAyABKAkSLgoKc3RhcnRfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVjYWxscxgGIAEoBRIOCgZlcnJvcnMYByABKAUi2AEKCUFnZW50Q2FsbBILCgNzZXEYASABKAUSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEdG9vbBgDIAEoCRITCgtkdXJhdGlvbl9tcxgEIAEoAxINCgVlcnJvchgFIAEoCRIRCglhcmd1bWVudHMYBiABKAkSFQoNYXJndW1lbnRzX2N1dBgHIAEoCBIOCgZyZXN1bHQYCCABKAkSEgoKcmVzdWx0X2N1dBgJIAEoCBIUCgxyZXN1bHRfYnl0ZXMYCiABKAMiGgoYTGlzdEFnZW50U2Vzc2lvbnNSZXF1ZXN0IlsKGUxpc3RBZ2VudFNlc3Npb25zUmVzcG9uc2USLQoIc2Vzc2lvbnMYASADKAsyGy5haHRvLmRlYnVnLnYxLkFnZW50U2Vzc2lvbhIPCgdlbmFibGVkGAIgASgIIikKFkdldEFnZW50U2Vzc2lvblJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJwChdHZXRBZ2VudFNlc3Npb25SZXNwb25zZRIsCgdzZXNzaW9uGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5BZ2VudFNlc3Npb24SJwoFY2FsbHMYAiADKAsyGC5haHRvLmRlYnVnLnYxLkFnZW50Q2FsbCKiBAoLQWdlbnRQYWNrZXQSCwoDc2VxGAEgASgEEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYAyABKAkSCwoDZGlyGAQgASgJEg0KBWFnZW50GAUgASgJEhAKCHByb3ZpZGVyGAYgASgJEg8KB3Nlc3Npb24YByABKAkSDAoEdHVybhgIIAEoBBINCgVtb2RlbBgJIAEoCRIMCgRuYW1lGAogASgJEhIKCm1jcF9zZXJ2ZXIYCyABKAkSDQoFZXJyb3IYDCABKAkSDgoGc3RhdHVzGA0gASgFEhQKDGlucHV0X3Rva2VucxgOIAEoAxIVCg1vdXRwdXRfdG9rZW5zGA8gASgDEhkKEWNhY2hlX3JlYWRfdG9rZW5zGBAgASgDEhoKEmNhY2hlX3dyaXRlX3Rva2VucxgRIAEoAxISCgpsYXRlbmN5X3VzGBIgASgDEg8KB3R0ZnRfdXMYEyABKAMSDQoFYnl0ZXMYFCABKAMSEAoIdG9vbF9zZXQYFSABKAUSFAoMc3lzdGVtX2J5dGVzGBYgASgDEhUKDW1lc3NhZ2VfYnl0ZXMYFyABKAMSKQoHaGVhZGVycxgYIAMoCzIYLmFodG8uZGVidWcudjEuQXR0cmlidXRlEgwKBGJvZHkYGSABKAkSEAoIYm9keV9jdXQYGiABKAgSDwoHY2FsbF9pZBgbIAEoCSJSCgxBZ2VudFRvb2xTZXQSCgoCaWQYASABKAUSJwoFdG9vbHMYAiADKAsyGC5haHRvLmRlYnVnLnYxLkFnZW50VG9vbBINCgVieXRlcxgDIAEoAyI8CglBZ2VudFRvb2wSDAoEbmFtZRgBIAEoCRISCgptY3Bfc2VydmVyGAIgASgJEg0KBWJ5dGVzGAMgASgDIrUCChNBZ2VudFRyYWZmaWNTdW1tYXJ5Eg8KB3JlcGxpZXMYASABKAMSDgoGZXJyb3JzGAIgASgDEhYKDmxhdGVuY3lfcDUwX3VzGAMgASgDEhYKDmxhdGVuY3lfcDk1X3VzGAQgASgDEhYKDmxhdGVuY3lfcDk5X3VzGAUgASgDEhMKC3R0ZnRfcDUwX3VzGAYgASgDEhMKC3R0ZnRfcDk1X3VzGAcgASgDEhMKC3R0ZnRfcDk5X3VzGAggASgDEhQKDGlucHV0X3Rva2VucxgJIAEoAxIVCg1vdXRwdXRfdG9rZW5zGAogASgDEhkKEWNhY2hlX3JlYWRfdG9rZW5zGAsgASgDEhoKEmNhY2hlX3dyaXRlX3Rva2VucxgMIAEoAxISCgp0b29sX2NhbGxzGA0gASgDIlEKEkFnZW50VHJhZmZpY0ZpbHRlchINCgVhZ2VudBgBIAEoCRIPCgdzZXNzaW9uGAIgASgJEg0KBWtpbmRzGAMgAygJEgwKBG5hbWUYBCABKAkicwoXTGlzdEFnZW50VHJhZmZpY1JlcXVlc3QSMQoGZmlsdGVyGAEgASgLMiEuYWh0by5kZWJ1Zy52MS5BZ2VudFRyYWZmaWNGaWx0ZXISEQoJcGFnZV9zaXplGAIgASgFEhIKCmJlZm9yZV9zZXEYAyABKAQilgIKGExpc3RBZ2VudFRyYWZmaWNSZXNwb25zZRIrCgdwYWNrZXRzGAEgAygLMhouYWh0by5kZWJ1Zy52MS5BZ2VudFBhY2tldBIuCgl0b29sX3NldHMYAiADKAsyGy5haHRvLmRlYnVnLnYxLkFnZW50VG9vbFNldBIzCgdzdW1tYXJ5GAMgASgLMiIuYWh0by5kZWJ1Zy52MS5BZ2VudFRyYWZmaWNTdW1tYXJ5EhAKCG5leHRfc2VxGAQgASgEEhEKCW9sZGVyX3NlcRgFIAEoBBIOCgZyb3V0ZXMYBiADKAkSDwoHZW5hYmxlZBgHIAEoCBIMCgRhZGRyGAggASgJEhQKDG90bHBfYWRkcmVzcxgJIAEoCSI0ChNHZXRBZ2VudFR1cm5SZXF1ZXN0Eg8KB3Nlc3Npb24YASABKAkSDAoEdHVybhgCIAEoBCKWAQoUR2V0QWdlbnRUdXJuUmVzcG9uc2USKwoHcGFja2V0cxgBIAMoCzIaLmFodG8uZGVidWcudjEuQWdlbnRQYWNrZXQSLgoJdG9vbF9zZXRzGAIgAygLMhsuYWh0by5kZWJ1Zy52MS5BZ2VudFRvb2xTZXQSIQoEc3BhbhgDIAEoCzITLmFodG8uZGVidWcudjEuU3BhbiJfChhXYXRjaEFnZW50VHJhZmZpY1JlcXVlc3QSMQoGZmlsdGVyGAEgASgLMiEuYWh0by5kZWJ1Zy52MS5BZ2VudFRyYWZmaWNGaWx0ZXISEAoIZnJvbV9zZXEYAiABKAQiywEKGVdhdGNoQWdlbnRUcmFmZmljUmVzcG9uc2USLAoGcGFja2V0GAEgASgLMhouYWh0by5kZWJ1Zy52MS5BZ2VudFBhY2tldEgAEi8KCHRvb2xfc2V0GAIgASgLMhsuYWh0by5kZWJ1Zy52MS5BZ2VudFRvb2xTZXRIABI1CgdzdW1tYXJ5GAMgASgLMiIuYWh0by5kZWJ1Zy52MS5BZ2VudFRyYWZmaWNTdW1tYXJ5SAASDwoHZHJvcHBlZBgEIAEoBEIHCgVmcmFtZSI7ChlHZXRBZ2VudEVmZmljaWVuY3lSZXF1ZXN0Eg0KBWFnZW50GAEgASgJEg8KB3Nlc3Npb24YAiABKAkigwIKGkdldEFnZW50RWZmaWNpZW5jeVJlc3BvbnNlEjEKBXRvb2xzGAEgAygLMiIuYWh0by5kZWJ1Zy52MS5BZ2VudFRvb2xFZmZpY2llbmN5EjMKBm1vZGVscxgCIAMoCzIjLmFodG8uZGVidWcudjEuQWdlbnRNb2RlbEVmZmljaWVuY3kSMwoHc3VtbWFyeRgDIAEoCzIiLmFodG8uZGVidWcudjEuQWdlbnRUcmFmZmljU3VtbWFyeRIQCghmcm9tX3NlcRgEIAEoBBIOCgZ0b19zZXEYBSABKAQSFAoMY3V0X3JlcXVlc3RzGAYgASgDEhAKCHJvd3NfY3V0GAcgASgIIsoBChNBZ2VudFRvb2xFZmZpY2llbmN5EgwKBG5hbWUYASABKAkSEgoKbWNwX3NlcnZlchgCIAEoCRIMCgRraW5kGAMgASgJEg8KB29mZmVyZWQYBCABKAMSDgoGY2FsbGVkGAUgASgDEhYKDm9mZmVyZWRfdW51c2VkGAYgASgDEhgKEGRlZmluaXRpb25fYnl0ZXMYByABKAMSFQoNb2ZmZXJlZF9ieXRlcxgIIAEoAxIZChF0b2tlbnNfYXJvdW5kX3A1MBgJIAEoAyJaChRBZ2VudE1vZGVsRWZmaWNpZW5jeRINCgVtb2RlbBgBIAEoCRIzCgdzdW1tYXJ5GAIgASgLMiIuYWh0by5kZWJ1Zy52MS5BZ2VudFRyYWZmaWNTdW1tYXJ5Mu4SCgxEZWJ1Z1NlcnZpY2UScgoLTGlzdFRhcmdldHMSIS5haHRvLmRlYnVnLnYxLkxpc3RUYXJnZXRzUmVxdWVzdBoiLmFodG8uZGVidWcudjEuTGlzdFRhcmdldHNSZXNwb25zZSIckAIBgtPkkwITEhEvdjEvZGVidWcvdGFyZ2V0cxJ4CgxHZXROb2RlU3RhdHMSIi5haHRvLmRlYnVnLnYxLkdldE5vZGVTdGF0c1JlcXVlc3QaIy5haHRvLmRlYnVnLnYxLkdldE5vZGVTdGF0c1Jlc3BvbnNlIh+QAgGC0+STAhYSFC92MS9kZWJ1Zy9ub2RlL3N0YXRzEm4KCkZpbmRUcmFjZXMSIC5haHRvLmRlYnVnLnYxLkZpbmRUcmFjZXNSZXF1ZXN0GiEuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL2RlYnVnL3RyYWNlcxJzCghHZXRUcmFjZRIeLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5HZXRUcmFjZVJlc3BvbnNlIiaQAgGC0+STAh0SGy92MS9kZWJ1Zy90cmFjZXMve3RyYWNlX2lkfRJmCghMaXN0TG9ncxIeLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5MaXN0TG9nc1Jlc3BvbnNlIhmQAgGC0+STAhASDi92MS9kZWJ1Zy9sb2dzEngKC1JlcG9ydENyYXNoEiEuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLlJlcG9ydENyYXNoUmVzcG9uc2UiIsLzGAIQAILT5JMCFjoBKiIRL3YxL2RlYnVnL2NyYXNoZXMScgoLTGlzdENyYXNoZXMSIS5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVxdWVzdBoiLmFodG8uZGVidWcudjEuTGlzdENyYXNoZXNSZXNwb25zZSIckAIBgtPkkwITEhEvdjEvZGVidWcvY3Jhc2hlcxJuCghHZXRDcmFzaBIeLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5HZXRDcmFzaFJlc3BvbnNlIiGQAgGC0+STAhgSFi92MS9kZWJ1Zy9jcmFzaGVzL3tpZH0SdwoLQ3JlYXRlUHJvYmUSIS5haHRvLmRlYnVnLnYxLkNyZWF0ZVByb2JlUmVxdWVzdBoiLmFodG8uZGVidWcudjEuQ3JlYXRlUHJvYmVSZXNwb25zZSIhwvMYAhAAgtPkkwIVOgEqIhAvdjEvZGVidWcvcHJvYmVzEocBCgxBcHByb3ZlUHJvYmUSIi5haHRvLmRlYnVnLnYxLkFwcHJvdmVQcm9iZVJlcXVlc3QaIy5haHRvLmRlYnVnLnYxLkFwcHJvdmVQcm9iZVJlc3BvbnNlIi7C8xgCEACC0+STAiI6ASoiHS92MS9kZWJ1Zy9wcm9iZXMve2lkfTphcHByb3ZlEm4KCkxpc3RQcm9iZXMSIC5haHRvLmRlYnVnLnYxLkxpc3RQcm9iZXNSZXF1ZXN0GiEuYWh0by5kZWJ1Zy52MS5MaXN0UHJvYmVzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL2RlYnVnL3Byb2JlcxJ9Cg1HZXRQcm9iZVNpdGVzEiMuYWh0by5kZWJ1Zy52MS5HZXRQcm9iZVNpdGVzUmVxdWVzdBokLmFodG8uZGVidWcudjEuR2V0UHJvYmVTaXRlc1Jlc3BvbnNlIiGQAgGC0+STAhgSFi92MS9kZWJ1Zy9wcm9iZXMvc2l0ZXMSewoLUmVtb3ZlUHJvYmUSIS5haHRvLmRlYnVnLnYxLlJlbW92ZVByb2JlUmVxdWVzdBoiLmFodG8uZGVidWcudjEuUmVtb3ZlUHJvYmVSZXNwb25zZSIlwvMYBBAAGAGC0+STAhcqFS92MS9kZWJ1Zy9wcm9iZXMve2lkfRKLAQoRTGlzdEFnZW50U2Vzc2lvbnMSJy5haHRvLmRlYnVnLnYxLkxpc3RBZ2VudFNlc3Npb25zUmVxdWVzdBooLmFodG8uZGVidWcudjEuTGlzdEFnZW50U2Vzc2lvbnNSZXNwb25zZSIjkAIBgtPkkwIaEhgvdjEvZGVidWcvYWdlbnQvc2Vzc2lvbnMSigEKD0dldEFnZW50U2Vzc2lvbhIlLmFodG8uZGVidWcudjEuR2V0QWdlbnRTZXNzaW9uUmVxdWVzdBomLmFodG8uZGVidWcudjEuR2V0QWdlbnRTZXNzaW9uUmVzcG9uc2UiKJACAYLT5JMCHxIdL3YxL2RlYnVnL2FnZW50L3Nlc3Npb25zL3tpZH0ShwEKEExpc3RBZ2VudFRyYWZmaWMSJi5haHRvLmRlYnVnLnYxLkxpc3RBZ2VudFRyYWZmaWNSZXF1ZXN0GicuYWh0by5kZWJ1Zy52MS5MaXN0QWdlbnRUcmFmZmljUmVzcG9uc2UiIpACAYLT5JMCGRIXL3YxL2RlYnVnL2FnZW50L3RyYWZmaWMSkgEKEVdhdGNoQWdlbnRUcmFmZmljEicuYWh0by5kZWJ1Zy52MS5XYXRjaEFnZW50VHJhZmZpY1JlcXVlc3QaKC5haHRvLmRlYnVnLnYxLldhdGNoQWdlbnRUcmFmZmljUmVzcG9uc2UiKJACAYLT5JMCHxIdL3YxL2RlYnVnL2FnZW50L3RyYWZmaWMvd2F0Y2gwARKIAQoMR2V0QWdlbnRUdXJuEiIuYWh0by5kZWJ1Zy52MS5HZXRBZ2VudFR1cm5SZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5HZXRBZ2VudFR1cm5SZXNwb25zZSIvkAIBgtPkkwImEiQvdjEvZGVidWcvYWdlbnQvdHJhZmZpYy90dXJucy97dHVybn0SkAEKEkdldEFnZW50RWZmaWNpZW5jeRIoLmFodG8uZGVidWcudjEuR2V0QWdlbnRFZmZpY2llbmN5UmVxdWVzdBopLmFodG8uZGVidWcudjEuR2V0QWdlbnRFZmZpY2llbmN5UmVzcG9uc2UiJZACAYLT5JMCHBIaL3YxL2RlYnVnL2FnZW50L2VmZmljaWVuY3lCOFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9kZWJ1Zy92MTtkZWJ1Z3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -2042,6 +2042,874 @@ export const GetAgentSessionResponseSchema: GenMessage<GetAgentSessionResponse> 
   messageDesc(file_ahto_debug_v1_debug, 45);
 
 /**
+ * One thing an agent sent or received, as the agent tap saw it pass.
+ *
+ * @generated from message ahto.debug.v1.AgentPacket
+ */
+export type AgentPacket = Message<"ahto.debug.v1.AgentPacket"> & {
+  /**
+   * The packet's number in the tap, from 1.
+   *
+   * @generated from field: uint64 seq = 1;
+   */
+  seq: bigint;
+
+  /**
+   * When the tap saw it.
+   *
+   * @generated from field: google.protobuf.Timestamp time = 2;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
+   * mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
+   * log events (provider otlp), not from its traffic.
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * out (from the agent) or in (to the agent).
+   *
+   * @generated from field: string dir = 4;
+   */
+  dir: string;
+
+  /**
+   * claude, codex, grok, or the client's own name.
+   *
+   * @generated from field: string agent = 5;
+   */
+  agent: string;
+
+  /**
+   * The tap route the traffic went through, such as claude or codex.
+   *
+   * @generated from field: string provider = 6;
+   */
+  provider: string;
+
+  /**
+   * The agent's session, from its session header; empty when it sent none.
+   *
+   * @generated from field: string session = 7;
+   */
+  session: string;
+
+  /**
+   * The exchange's number within the session, from 1.
+   *
+   * @generated from field: uint64 turn = 8;
+   */
+  turn: bigint;
+
+  /**
+   * The model asked for, or the one that answered.
+   *
+   * @generated from field: string model = 9;
+   */
+  model: string;
+
+  /**
+   * The tool or skill, for a tool call, MCP call or skill load; the hook, for a hook; the
+   * connection's status (connected, failed or disconnected), for an MCP connection.
+   *
+   * @generated from field: string name = 10;
+   */
+  name: string;
+
+  /**
+   * The MCP server, for an MCP call or connection, when the agent names it.
+   *
+   * @generated from field: string mcp_server = 11;
+   */
+  mcpServer: string;
+
+  /**
+   * The error the provider answered, empty when there was none. For a hook: error,
+   * cancelled or blocked; for an MCP connection: the agent's error code, or failed.
+   *
+   * @generated from field: string error = 12;
+   */
+  error: string;
+
+  /**
+   * The HTTP status of the reply.
+   *
+   * @generated from field: int32 status = 13;
+   */
+  status: number;
+
+  /**
+   * Tokens the reply counted.
+   *
+   * @generated from field: int64 input_tokens = 14;
+   */
+  inputTokens: bigint;
+
+  /**
+   * @generated from field: int64 output_tokens = 15;
+   */
+  outputTokens: bigint;
+
+  /**
+   * @generated from field: int64 cache_read_tokens = 16;
+   */
+  cacheReadTokens: bigint;
+
+  /**
+   * @generated from field: int64 cache_write_tokens = 17;
+   */
+  cacheWriteTokens: bigint;
+
+  /**
+   * From the request leaving to the reply's last byte, in microseconds; for a hook or an
+   * MCP connection, how long it took.
+   *
+   * @generated from field: int64 latency_us = 18;
+   */
+  latencyUs: bigint;
+
+  /**
+   * From the request leaving to the reply's first byte, in microseconds.
+   *
+   * @generated from field: int64 ttft_us = 19;
+   */
+  ttftUs: bigint;
+
+  /**
+   * Bytes of the body that passed.
+   *
+   * @generated from field: int64 bytes = 20;
+   */
+  bytes: bigint;
+
+  /**
+   * On a model reply: the tools its request offered, as an index from 1 into the
+   * response's tool_sets (the stream's, for a watch); 0 when it offered none.
+   *
+   * @generated from field: int32 tool_set = 21;
+   */
+  toolSet: number;
+
+  /**
+   * On a model reply: raw bytes of the system prompt and instructions.
+   *
+   * @generated from field: int64 system_bytes = 22;
+   */
+  systemBytes: bigint;
+
+  /**
+   * On a model reply: raw bytes of the conversation, system messages apart.
+   *
+   * @generated from field: int64 message_bytes = 23;
+   */
+  messageBytes: bigint;
+
+  /**
+   * The headers, secret-looking values masked to their scheme ("Bearer [masked]").
+   *
+   * @generated from field: repeated ahto.debug.v1.Attribute headers = 24;
+   */
+  headers: Attribute[];
+
+  /**
+   * The body, cleaned and cut to 4 KiB, when the tap keeps bodies.
+   *
+   * @generated from field: string body = 25;
+   */
+  body: string;
+
+  /**
+   * True when body was cut.
+   *
+   * @generated from field: bool body_cut = 26;
+   */
+  bodyCut: boolean;
+
+  /**
+   * The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+   * A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+   * request carries share it, so a client can show them as one.
+   *
+   * @generated from field: string call_id = 27;
+   */
+  callId: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentPacket.
+ * Use `create(AgentPacketSchema)` to create a new message.
+ */
+export const AgentPacketSchema: GenMessage<AgentPacket> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 46);
+
+/**
+ * The tools one model request offered. Requests that offer the same tools share one set.
+ *
+ * @generated from message ahto.debug.v1.AgentToolSet
+ */
+export type AgentToolSet = Message<"ahto.debug.v1.AgentToolSet"> & {
+  /**
+   * The set's index, from 1, that packets name in tool_set.
+   *
+   * @generated from field: int32 id = 1;
+   */
+  id: number;
+
+  /**
+   * The tools offered, the first 256.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentTool tools = 2;
+   */
+  tools: AgentTool[];
+
+  /**
+   * Raw bytes of every tool definition offered, schemas included.
+   *
+   * @generated from field: int64 bytes = 3;
+   */
+  bytes: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentToolSet.
+ * Use `create(AgentToolSetSchema)` to create a new message.
+ */
+export const AgentToolSetSchema: GenMessage<AgentToolSet> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 47);
+
+/**
+ * One tool a model request offered.
+ *
+ * @generated from message ahto.debug.v1.AgentTool
+ */
+export type AgentTool = Message<"ahto.debug.v1.AgentTool"> & {
+  /**
+   * The tool's name; empty for a whole MCP server the provider connects to.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * The MCP server the tool belongs to, when it is one.
+   *
+   * @generated from field: string mcp_server = 2;
+   */
+  mcpServer: string;
+
+  /**
+   * Raw bytes of the definition, schema included.
+   *
+   * @generated from field: int64 bytes = 3;
+   */
+  bytes: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentTool.
+ * Use `create(AgentToolSchema)` to create a new message.
+ */
+export const AgentToolSchema: GenMessage<AgentTool> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 48);
+
+/**
+ * What the model replies cost, over the packets it covers.
+ *
+ * @generated from message ahto.debug.v1.AgentTrafficSummary
+ */
+export type AgentTrafficSummary = Message<"ahto.debug.v1.AgentTrafficSummary"> & {
+  /**
+   * Model replies counted.
+   *
+   * @generated from field: int64 replies = 1;
+   */
+  replies: bigint;
+
+  /**
+   * Of those, the replies with an error or an HTTP status of 400 or more.
+   *
+   * @generated from field: int64 errors = 2;
+   */
+  errors: bigint;
+
+  /**
+   * Latency percentiles by nearest rank, in microseconds.
+   *
+   * @generated from field: int64 latency_p50_us = 3;
+   */
+  latencyP50Us: bigint;
+
+  /**
+   * @generated from field: int64 latency_p95_us = 4;
+   */
+  latencyP95Us: bigint;
+
+  /**
+   * @generated from field: int64 latency_p99_us = 5;
+   */
+  latencyP99Us: bigint;
+
+  /**
+   * Time-to-first-byte percentiles by nearest rank, in microseconds.
+   *
+   * @generated from field: int64 ttft_p50_us = 6;
+   */
+  ttftP50Us: bigint;
+
+  /**
+   * @generated from field: int64 ttft_p95_us = 7;
+   */
+  ttftP95Us: bigint;
+
+  /**
+   * @generated from field: int64 ttft_p99_us = 8;
+   */
+  ttftP99Us: bigint;
+
+  /**
+   * Tokens summed over the replies.
+   *
+   * @generated from field: int64 input_tokens = 9;
+   */
+  inputTokens: bigint;
+
+  /**
+   * @generated from field: int64 output_tokens = 10;
+   */
+  outputTokens: bigint;
+
+  /**
+   * @generated from field: int64 cache_read_tokens = 11;
+   */
+  cacheReadTokens: bigint;
+
+  /**
+   * @generated from field: int64 cache_write_tokens = 12;
+   */
+  cacheWriteTokens: bigint;
+
+  /**
+   * Tool, MCP and skill calls the replies asked for.
+   *
+   * @generated from field: int64 tool_calls = 13;
+   */
+  toolCalls: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentTrafficSummary.
+ * Use `create(AgentTrafficSummarySchema)` to create a new message.
+ */
+export const AgentTrafficSummarySchema: GenMessage<AgentTrafficSummary> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 49);
+
+/**
+ * Which packets a list or a watch keeps. Empty fields keep everything.
+ *
+ * @generated from message ahto.debug.v1.AgentTrafficFilter
+ */
+export type AgentTrafficFilter = Message<"ahto.debug.v1.AgentTrafficFilter"> & {
+  /**
+   * Only this agent's packets.
+   *
+   * @generated from field: string agent = 1;
+   */
+  agent: string;
+
+  /**
+   * Only this session's packets.
+   *
+   * @generated from field: string session = 2;
+   */
+  session: string;
+
+  /**
+   * Only these kinds.
+   *
+   * @generated from field: repeated string kinds = 3;
+   */
+  kinds: string[];
+
+  /**
+   * Only the packets that name this tool or skill.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentTrafficFilter.
+ * Use `create(AgentTrafficFilterSchema)` to create a new message.
+ */
+export const AgentTrafficFilterSchema: GenMessage<AgentTrafficFilter> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 50);
+
+/**
+ * ListAgentTrafficRequest is the input of ListAgentTraffic.
+ *
+ * @generated from message ahto.debug.v1.ListAgentTrafficRequest
+ */
+export type ListAgentTrafficRequest = Message<"ahto.debug.v1.ListAgentTrafficRequest"> & {
+  /**
+   * Which packets to list.
+   *
+   * @generated from field: ahto.debug.v1.AgentTrafficFilter filter = 1;
+   */
+  filter?: AgentTrafficFilter | undefined;
+
+  /**
+   * The most packets to list: 200 when 0, at most 4,096.
+   *
+   * @generated from field: int32 page_size = 2;
+   */
+  pageSize: number;
+
+  /**
+   * List only packets older than this seq, to page back; 0 starts at the newest.
+   *
+   * @generated from field: uint64 before_seq = 3;
+   */
+  beforeSeq: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListAgentTrafficRequest.
+ * Use `create(ListAgentTrafficRequestSchema)` to create a new message.
+ */
+export const ListAgentTrafficRequestSchema: GenMessage<ListAgentTrafficRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 51);
+
+/**
+ * ListAgentTrafficResponse is the output of ListAgentTraffic.
+ *
+ * @generated from message ahto.debug.v1.ListAgentTrafficResponse
+ */
+export type ListAgentTrafficResponse = Message<"ahto.debug.v1.ListAgentTrafficResponse"> & {
+  /**
+   * The packets, newest first.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentPacket packets = 1;
+   */
+  packets: AgentPacket[];
+
+  /**
+   * The tool sets the packets name.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentToolSet tool_sets = 2;
+   */
+  toolSets: AgentToolSet[];
+
+  /**
+   * The replies listed.
+   *
+   * @generated from field: ahto.debug.v1.AgentTrafficSummary summary = 3;
+   */
+  summary?: AgentTrafficSummary | undefined;
+
+  /**
+   * The seq to watch from to follow on from this list: from_seq of WatchAgentTraffic.
+   *
+   * @generated from field: uint64 next_seq = 4;
+   */
+  nextSeq: bigint;
+
+  /**
+   * The seq to page back from (before_seq); 0 when nothing older is kept.
+   *
+   * @generated from field: uint64 older_seq = 5;
+   */
+  olderSeq: bigint;
+
+  /**
+   * The routes the tap serves, such as claude, codex and grok.
+   *
+   * @generated from field: repeated string routes = 6;
+   */
+  routes: string[];
+
+  /**
+   * False when this gateway runs no agent tap.
+   *
+   * @generated from field: bool enabled = 7;
+   */
+  enabled: boolean;
+
+  /**
+   * The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
+   * (http://<addr>/tap/<route>); empty when it has no listener of its own.
+   *
+   * @generated from field: string addr = 8;
+   */
+  addr: string;
+
+  /**
+   * The host:port of the loopback OTLP/HTTP receiver, where an agent's own OpenTelemetry
+   * logs become hook and mcp_connect packets; empty when the receiver or the store is off.
+   *
+   * @generated from field: string otlp_address = 9;
+   */
+  otlpAddress: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListAgentTrafficResponse.
+ * Use `create(ListAgentTrafficResponseSchema)` to create a new message.
+ */
+export const ListAgentTrafficResponseSchema: GenMessage<ListAgentTrafficResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 52);
+
+/**
+ * GetAgentTurnRequest is the input of GetAgentTurn.
+ *
+ * @generated from message ahto.debug.v1.GetAgentTurnRequest
+ */
+export type GetAgentTurnRequest = Message<"ahto.debug.v1.GetAgentTurnRequest"> & {
+  /**
+   * The agent's session, as packets give it; empty for an agent that sends none.
+   *
+   * @generated from field: string session = 1;
+   */
+  session: string;
+
+  /**
+   * The exchange's number within the session, from 1, as packets give it.
+   *
+   * @generated from field: uint64 turn = 2;
+   */
+  turn: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentTurnRequest.
+ * Use `create(GetAgentTurnRequestSchema)` to create a new message.
+ */
+export const GetAgentTurnRequestSchema: GenMessage<GetAgentTurnRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 53);
+
+/**
+ * GetAgentTurnResponse is the output of GetAgentTurn.
+ *
+ * @generated from message ahto.debug.v1.GetAgentTurnResponse
+ */
+export type GetAgentTurnResponse = Message<"ahto.debug.v1.GetAgentTurnResponse"> & {
+  /**
+   * The exchange's packets, oldest first: the model request, its reply, then the calls
+   * the reply asked for. A request still waiting for its reply comes alone.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentPacket packets = 1;
+   */
+  packets: AgentPacket[];
+
+  /**
+   * The tool sets the packets name.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentToolSet tool_sets = 2;
+   */
+  toolSets: AgentToolSet[];
+
+  /**
+   * The exchange from the request leaving to the reply's last byte, a client span with
+   * gen_ai.* attributes and an event for its first byte and for each call the reply
+   * asked for. Unset while the reply has not come, or when the tap no longer keeps the
+   * request.
+   *
+   * @generated from field: ahto.debug.v1.Span span = 3;
+   */
+  span?: Span | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentTurnResponse.
+ * Use `create(GetAgentTurnResponseSchema)` to create a new message.
+ */
+export const GetAgentTurnResponseSchema: GenMessage<GetAgentTurnResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 54);
+
+/**
+ * WatchAgentTrafficRequest is the input of WatchAgentTraffic.
+ *
+ * @generated from message ahto.debug.v1.WatchAgentTrafficRequest
+ */
+export type WatchAgentTrafficRequest = Message<"ahto.debug.v1.WatchAgentTrafficRequest"> & {
+  /**
+   * Which packets to stream.
+   *
+   * @generated from field: ahto.debug.v1.AgentTrafficFilter filter = 1;
+   */
+  filter?: AgentTrafficFilter | undefined;
+
+  /**
+   * Stream from this seq on, such as a list's next_seq; 0 streams from now.
+   *
+   * @generated from field: uint64 from_seq = 2;
+   */
+  fromSeq: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.WatchAgentTrafficRequest.
+ * Use `create(WatchAgentTrafficRequestSchema)` to create a new message.
+ */
+export const WatchAgentTrafficRequestSchema: GenMessage<WatchAgentTrafficRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 55);
+
+/**
+ * WatchAgentTrafficResponse is one frame of WatchAgentTraffic.
+ *
+ * @generated from message ahto.debug.v1.WatchAgentTrafficResponse
+ */
+export type WatchAgentTrafficResponse = Message<"ahto.debug.v1.WatchAgentTrafficResponse"> & {
+  /**
+   * @generated from oneof ahto.debug.v1.WatchAgentTrafficResponse.frame
+   */
+  frame: {
+    /**
+     * A packet that passed.
+     *
+     * @generated from field: ahto.debug.v1.AgentPacket packet = 1;
+     */
+    value: AgentPacket;
+    case: "packet";
+  } | {
+    /**
+     * A tool set the next packets name, sent once per stream before the first of them.
+     *
+     * @generated from field: ahto.debug.v1.AgentToolSet tool_set = 2;
+     */
+    value: AgentToolSet;
+    case: "toolSet";
+  } | {
+    /**
+     * The replies streamed so far: counts over all of them, percentiles over the last
+     * 1,024.
+     *
+     * @generated from field: ahto.debug.v1.AgentTrafficSummary summary = 3;
+     */
+    value: AgentTrafficSummary;
+    case: "summary";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * Packets the watcher missed since the last frame because it fell behind the tap.
+   *
+   * @generated from field: uint64 dropped = 4;
+   */
+  dropped: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.WatchAgentTrafficResponse.
+ * Use `create(WatchAgentTrafficResponseSchema)` to create a new message.
+ */
+export const WatchAgentTrafficResponseSchema: GenMessage<WatchAgentTrafficResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 56);
+
+/**
+ * GetAgentEfficiencyRequest is the input of GetAgentEfficiency.
+ *
+ * @generated from message ahto.debug.v1.GetAgentEfficiencyRequest
+ */
+export type GetAgentEfficiencyRequest = Message<"ahto.debug.v1.GetAgentEfficiencyRequest"> & {
+  /**
+   * Only this agent's packets; empty counts every agent.
+   *
+   * @generated from field: string agent = 1;
+   */
+  agent: string;
+
+  /**
+   * Only this session's packets; empty counts every session.
+   *
+   * @generated from field: string session = 2;
+   */
+  session: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentEfficiencyRequest.
+ * Use `create(GetAgentEfficiencyRequestSchema)` to create a new message.
+ */
+export const GetAgentEfficiencyRequestSchema: GenMessage<GetAgentEfficiencyRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 57);
+
+/**
+ * GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
+ *
+ * @generated from message ahto.debug.v1.GetAgentEfficiencyResponse
+ */
+export type GetAgentEfficiencyResponse = Message<"ahto.debug.v1.GetAgentEfficiencyResponse"> & {
+  /**
+   * One row per tool, MCP server and skill tool offered or called, the most offered
+   * first, at most 1,024.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentToolEfficiency tools = 1;
+   */
+  tools: AgentToolEfficiency[];
+
+  /**
+   * One row per model, the most replies first, at most 32.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentModelEfficiency models = 2;
+   */
+  models: AgentModelEfficiency[];
+
+  /**
+   * The replies and calls counted, over every model.
+   *
+   * @generated from field: ahto.debug.v1.AgentTrafficSummary summary = 3;
+   */
+  summary?: AgentTrafficSummary | undefined;
+
+  /**
+   * The oldest and the newest packet counted; 0 when none was.
+   *
+   * @generated from field: uint64 from_seq = 4;
+   */
+  fromSeq: bigint;
+
+  /**
+   * @generated from field: uint64 to_seq = 5;
+   */
+  toSeq: bigint;
+
+  /**
+   * Replies whose request offered 256 tools or more: the tap keeps the first 256, so
+   * tools past them are missing from offered.
+   *
+   * @generated from field: int64 cut_requests = 6;
+   */
+  cutRequests: bigint;
+
+  /**
+   * True when there were more tools or models than rows given.
+   *
+   * @generated from field: bool rows_cut = 7;
+   */
+  rowsCut: boolean;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentEfficiencyResponse.
+ * Use `create(GetAgentEfficiencyResponseSchema)` to create a new message.
+ */
+export const GetAgentEfficiencyResponseSchema: GenMessage<GetAgentEfficiencyResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 58);
+
+/**
+ * How the agents used one tool, MCP server or skill tool.
+ *
+ * @generated from message ahto.debug.v1.AgentToolEfficiency
+ */
+export type AgentToolEfficiency = Message<"ahto.debug.v1.AgentToolEfficiency"> & {
+  /**
+   * The tool's name; empty for a whole MCP server the provider connects to.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * The MCP server the tool belongs to, when it is one.
+   *
+   * @generated from field: string mcp_server = 2;
+   */
+  mcpServer: string;
+
+  /**
+   * The kind its calls have: tool_call, mcp_call or skill_load.
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * Replies to a request that offered it.
+   *
+   * @generated from field: int64 offered = 4;
+   */
+  offered: bigint;
+
+  /**
+   * Calls the replies asked for, offered or not.
+   *
+   * @generated from field: int64 called = 5;
+   */
+  called: bigint;
+
+  /**
+   * Replies to a request that offered it which asked for no call of it. A whole MCP
+   * server counts as called when any of its tools was.
+   *
+   * @generated from field: int64 offered_unused = 6;
+   */
+  offeredUnused: bigint;
+
+  /**
+   * Raw bytes of its definition, schema included, the largest offered; 0 when it was
+   * called but never offered.
+   *
+   * @generated from field: int64 definition_bytes = 7;
+   */
+  definitionBytes: bigint;
+
+  /**
+   * Its definition's bytes summed over every request that offered it.
+   *
+   * @generated from field: int64 offered_bytes = 8;
+   */
+  offeredBytes: bigint;
+
+  /**
+   * The median by nearest rank, over its calls, of the input and output tokens of the
+   * reply that asked for the call and of the next reply in its session; 0 when it was
+   * never called.
+   *
+   * @generated from field: int64 tokens_around_p50 = 9;
+   */
+  tokensAroundP50: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentToolEfficiency.
+ * Use `create(AgentToolEfficiencySchema)` to create a new message.
+ */
+export const AgentToolEfficiencySchema: GenMessage<AgentToolEfficiency> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 59);
+
+/**
+ * How one model answered.
+ *
+ * @generated from message ahto.debug.v1.AgentModelEfficiency
+ */
+export type AgentModelEfficiency = Message<"ahto.debug.v1.AgentModelEfficiency"> & {
+  /**
+   * The model the replies named; empty when they named none.
+   *
+   * @generated from field: string model = 1;
+   */
+  model: string;
+
+  /**
+   * Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+   *
+   * @generated from field: ahto.debug.v1.AgentTrafficSummary summary = 2;
+   */
+  summary?: AgentTrafficSummary | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentModelEfficiency.
+ * Use `create(AgentModelEfficiencySchema)` to create a new message.
+ */
+export const AgentModelEfficiencySchema: GenMessage<AgentModelEfficiency> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 60);
+
+/**
  * DebugService reads the traces, logs and crashes running services sent, mapped to the
  * code in the lake.
  *
@@ -2248,6 +3116,65 @@ export const DebugService: GenService<{
     methodKind: "unary";
     input: typeof GetAgentSessionRequestSchema;
     output: typeof GetAgentSessionResponseSchema;
+  },
+  /**
+   * Lists what the agent tap saw pass, newest first: each model request and reply with
+   * its tokens, latency and the tools it offered, and the tool, MCP and skill calls the
+   * reply asked for, from every agent sent through the tap. The tap keeps the last 4,096
+   * packets in memory on a loopback gateway only. Header values that look secret are
+   * masked; bodies are kept only when the tap was started with them. The summary gives
+   * P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.ListAgentTraffic
+   */
+  listAgentTraffic: {
+    methodKind: "unary";
+    input: typeof ListAgentTrafficRequestSchema;
+    output: typeof ListAgentTrafficResponseSchema;
+  },
+  /**
+   * Streams the tap's packets as they pass, oldest first, from from_seq on (0: from
+   * now), with a summary frame at most once a second while packets flow. A watcher that
+   * falls further behind than the tap keeps is told how many it missed in dropped. It
+   * fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+   * see this rpc.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.WatchAgentTraffic
+   */
+  watchAgentTraffic: {
+    methodKind: "server_streaming";
+    input: typeof WatchAgentTrafficRequestSchema;
+    output: typeof WatchAgentTrafficResponseSchema;
+  },
+  /**
+   * One exchange of an agent's session as the tap saw it: the model request, its reply and
+   * the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+   * one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+   * round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+   * of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+   * this rpc.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.GetAgentTurn
+   */
+  getAgentTurn: {
+    methodKind: "unary";
+    input: typeof GetAgentTurnRequestSchema;
+    output: typeof GetAgentTurnResponseSchema;
+  },
+  /**
+   * Says how well the agents use the tools they are offered, over the packets the tap
+   * keeps: per tool, MCP server and skill tool, how often requests offered it, how often
+   * replies called it, how often it was offered and not called, what its definition cost
+   * in bytes, and the tokens around its calls; per model, the summary of its replies. It
+   * fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+   * see this rpc.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.GetAgentEfficiency
+   */
+  getAgentEfficiency: {
+    methodKind: "unary";
+    input: typeof GetAgentEfficiencyRequestSchema;
+    output: typeof GetAgentEfficiencyResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_debug_v1_debug, 0);
