@@ -371,12 +371,94 @@ average 6 to 18 during the run):
 | Runtime.block_on (tokio) | 574 | 394 | -31% |
 
 spawn's median rose while its minimum fell; with the load rising during the run, that one
-is within noise. The calls scan by callee and the symbol_refs scan by name are still left
-for the head index.
+is within noise. The calls scan by callee and the symbol_refs scan by name are left
+for the head index (the next section).
 
 Sources: `explain_symbol` SQL timed on a laptop against the real lake, read only,
 2026-12-04, on `perf/explain-doc-end` (ae844e02) with the `nsym` form substituted into the
 built SQL; throwaway Go bench, not committed.
+
+### The head index of callers and references
+
+Date: 2026-12-06. Asked: take the calls scan by callee and the symbol_refs scan by name off
+the answer at the head, as this study recommended. Status: built on
+`perf/explain-head-uses`.
+
+`calls` is sorted by blob, not by callee, and `symbol_refs` by blob, not by name, so the
+caller and reference parts of `explain_symbol` and `impact` scanned both tables in full for
+every name. At the head commit only the head tree's blobs can match, since both parts join
+to the tree at the commit.
+
+- `Engine.IndexHeadUses` (`src/query/browse.go`) runs once per head after `IndexHeads`
+  (`src/source/source.go`): one query per table gives, for each callee or name, the head
+  blobs that use it. The index is kept on the `Repo` as `headUses`, with the head tree it
+  was built for, and `KeepFrom` carries it to the next snapshot as it does the heads.
+- `Repo.HeadUses` answers only at the commit whose tree the index was built for. At another
+  commit, or before the index is built, it says it cannot, and the part scans as before.
+- `callSitesSQL` and `refSitesSQL` (`src/source/agenttools.go`) add the blobs as an
+  `IN` list of constants (`headBlobs.in`), so DuckDB reads only their row groups. An empty
+  list gives `AND false`. A name used by more than `HeadUsesCap` (2,048) head files scans,
+  since a long list costs more than the scan.
+- The filter only narrows to rows the join already keeps, so the answer is the same.
+  `TestHeadUsesMatchesScan` (`src/query/head_uses_test.go`) checks every name of a fixture
+  repository against the scan of each table, a dropped file's calls not counting at the
+  head, and no answer for an older commit or before the index is built.
+
+Size on the laptop lake, both heads: 175,582 callee-to-blob pairs over 38,486 names
+(2.7 s to build) and 154,287 name-to-blob pairs over 66,154 names (1.8 s), built in the
+background after the heads.
+
+The two parts alone, `ServeMux.Handle` on golang/go through the gateway: callers 338 to
+375 ms scanning, 65 to 77 ms with the list; references 252 to 310 ms, 67 to 80 ms.
+
+The tools, one uncached call each, the base (`perf/explain-history-cochange`) and the branch
+run one after the other on the same laptop gateway, 150 s after start; the rows are the same
+in all 12:
+
+| Call | before (ms) | after (ms) | change |
+|---|---|---|---|
+| `explain_symbol` ServeMux.Handle | 836 | 860 | +3% |
+| `impact` ServeMux.Handle | 537 | 428 | -20% |
+| `explain_symbol` Server.Close | 933 | 781 | -16% |
+| `impact` Server.Close | 624 | 598 | -4% |
+| `explain_symbol` Client.Do | 663 | 587 | -11% |
+| `impact` Client.Do | 566 | 441 | -22% |
+| `explain_symbol` Reader.Read | 917 | 776 | -15% |
+| `impact` Reader.Read | 668 | 608 | -9% |
+| `explain_symbol` Runtime.block_on (tokio) | 535 | 666 | +24% |
+| `impact` Runtime.block_on (tokio) | 415 | 408 | -2% |
+| `explain_symbol` spawn (tokio) | 858 | 730 | -15% |
+| `impact` spawn (tokio) | 727 | 586 | -19% |
+
+Geometric mean -10%. These are single runs; the two that rose are within the spread a
+single run shows on this laptop.
+
+Why `explain_symbol` on ServeMux.Handle did not move: each section asked alone, uncached, on
+the branch:
+
+| Section | ServeMux.Handle (ms) | Server.Close (ms) | Runtime.block_on (ms) |
+|---|---|---|---|
+| doc | 174 | 168 | 117 |
+| callee | 166 | 188 | 142 |
+| owner | 195 | 197 | 139 |
+| co_change | 203 | 205 | 142 |
+| reference | 244 | 200 | 121 |
+| definition | 585 (first call, with the definitions probe) | 246 | 193 |
+| history | 290 | 281 | 181 |
+| caller | 299 | 416 | 256 |
+| test | 303 | 438 | 246 |
+| security | 312 | 319 | 230 |
+| all sections | 860 | 668 | 376 |
+
+No one section dominates now. Every section pays about 120 to 170 ms that is common to all
+(the rule and the one scan of the name's symbols), and caller, test, history and security
+each add about 120 to 150 ms on top. One statement runs those parts one after another, so
+the whole answer is close to their sum. The next step for the whole answer is to run the
+parts side by side, which costs more CPU per answer, or to make the common part cheaper.
+
+Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from
+`perf/explain-history-cochange` (46d98153), branch from `perf/explain-head-uses`; the part
+timings are the built SQL with and without the list through `source_run_query`.
 
 ## What formal methods add
 

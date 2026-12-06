@@ -164,3 +164,20 @@ It was a third cache beside `src/source/cache.go` and `Server.kept`, both over
   answer, and the definitions of a name found in very many files are not kept at all.
 - `TestProbeOnce` covers the four cases: an error not kept, an answer kept, a new snapshot
   probing again, and a value over the per-value cap neither kept nor flushing the others.
+
+## Amendment, 2026-12-06: callers and references at the head come from an in-memory index
+
+The caller and reference parts (`callSitesSQL`, `refSitesSQL`) scanned `calls` by callee
+and `symbol_refs` by name in full, since both tables are sorted by blob.
+
+- After the heads are indexed, `query.Engine.IndexHeadUses` keeps, per head tree, the
+  blobs that call each callee and that name each name. `query.Repo.HeadUses` answers only
+  for the commit whose tree it was built for.
+- At that commit the two parts add `blob_oid IN (...)` with those blobs as constants, or
+  `false` when there are none. The filter is a subset of the tree join the parts already
+  do, so the rows are the same. Over `query.HeadUsesCap` (2,048) blobs, at another commit,
+  or before the index is built, the parts scan as before.
+- `explain_symbol`, `impact`, `relevant_tests` and `explain_change` all get it, since they
+  build their callers and references through the same two functions.
+- Measured in Study 0042, "The head index of callers and references": the same rows in
+  12 calls on golang/go and tokio, `impact` up to 22% faster, a geometric mean of -10%.
