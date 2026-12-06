@@ -1828,6 +1828,23 @@ of one per unit (the advisories and speed services had the same gap).
   reads 502; a short wait for `/api/readyz` before the live checks would remove the false
   alarm.
 
+## Demo 82cbca66 (2026-12-06)
+
+- **Demo.** main 82cbca66 (`v0.2.0-7-g82cbca66`) deployed, finished at 23:50:04 UTC, once
+  main CI on it was green. Since e1b5efa7 it carries #1051 (docs), #1052 (the tap backfills
+  from agents' own session files), #1053 (one loopback intake for hooks, transcripts and
+  OTLP), #1054 (a line per tap route in the efficiency report) and #1055 (a grey or amber
+  security state when the advisory feeds never synced or are stale).
+- **Checks.** `/api/healthz` answered 200 three times (0.201 to 0.230 s) and `/api/readyz`
+  200, about 20 s after the restart; demo.ahto.dev `/` and `/docs` and ahto.dev answered
+  200. The served version is `v0.2.0-7-g82cbca66`.
+- **Public safety.** Clean over the demo and ahto.dev: only loopback, documentation and
+  this-network addresses, masked emails and placeholder paths, all dismissed.
+- **The early 502, explained.** `scripts/deploy.sh` restarts ahto and checks only
+  `systemctl is-active`; the 502 came from the operator's live check right after it, before
+  the gateway listened. That check now waits up to 60 s for `/api/readyz` first, so the
+  follow-up of the section above is closed without a change to the repository.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
