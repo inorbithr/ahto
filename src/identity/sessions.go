@@ -42,7 +42,7 @@ func (s *Service) ListSessions(ctx context.Context, req *identityv1.ListSessions
 	if err != nil {
 		return nil, err
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, from, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (s *Service) ListSessions(ctx context.Context, req *identityv1.ListSessions
 	for _, one := range paging.Slice(all, from, size) {
 		resp.Sessions = append(resp.Sessions, s.sessionPB(one, one == cur))
 	}
-	resp.NextPageToken = paging.Next(from, size, len(all))
+	resp.NextPageToken = paging.Next(req, from, size, len(all))
 	return resp, nil
 }
 

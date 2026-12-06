@@ -93,6 +93,7 @@ type Packet struct {
 	Model    []byte
 	Name     []byte // the tool or skill
 	Server   []byte // the MCP server, for an MCP call
+	CallID   []byte // the provider's tool call id; a hook's result and the wire's for one call share it
 	Error    []byte
 
 	Status           int
@@ -118,8 +119,8 @@ type Packet struct {
 // Reset empties p, keeping its buffers.
 func (p *Packet) Reset() {
 	hs, body := p.Headers[:0], p.Body[:0]
-	agent, provider, session, model, name, server, errb := p.Agent[:0], p.Provider[:0], p.Session[:0], p.Model[:0], p.Name[:0], p.Server[:0], p.Error[:0]
-	*p = Packet{Agent: agent, Provider: provider, Session: session, Model: model, Name: name, Server: server, Error: errb, Headers: hs, Body: body}
+	agent, provider, session, model, name, server, call, errb := p.Agent[:0], p.Provider[:0], p.Session[:0], p.Model[:0], p.Name[:0], p.Server[:0], p.CallID[:0], p.Error[:0]
+	*p = Packet{Agent: agent, Provider: provider, Session: session, Model: model, Name: name, Server: server, CallID: call, Error: errb, Headers: hs, Body: body}
 }
 
 // AddHeader keeps a header, its value masked when probe.Secret matches its name. A
@@ -187,7 +188,7 @@ func (p *Packet) SetBody(raw []byte) {
 // copyTo copies p into dst, reusing dst's buffers.
 func (p *Packet) copyTo(dst *Packet) {
 	hs := dst.Headers[:0]
-	agent, provider, session, model, name, server, errb, body := dst.Agent, dst.Provider, dst.Session, dst.Model, dst.Name, dst.Server, dst.Error, dst.Body
+	agent, provider, session, model, name, server, call, errb, body := dst.Agent, dst.Provider, dst.Session, dst.Model, dst.Name, dst.Server, dst.CallID, dst.Error, dst.Body
 	*dst = *p
 	dst.Agent = append(agent[:0], p.Agent...)
 	dst.Provider = append(provider[:0], p.Provider...)
@@ -195,6 +196,7 @@ func (p *Packet) copyTo(dst *Packet) {
 	dst.Model = append(model[:0], p.Model...)
 	dst.Name = append(name[:0], p.Name...)
 	dst.Server = append(server[:0], p.Server...)
+	dst.CallID = append(call[:0], p.CallID...)
 	dst.Error = append(errb[:0], p.Error...)
 	dst.Body = append(body[:0], p.Body...)
 	for i := range p.Headers {

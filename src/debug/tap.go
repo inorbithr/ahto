@@ -402,6 +402,7 @@ func (c *trafficConv) packet(p *agenttap.Packet, out *debugv1.AgentPacket, toolS
 	out.Seq, out.Kind, out.Dir = p.Seq, p.Kind.String(), p.Dir.String()
 	out.Agent, out.Provider, out.Session, out.Turn = c.str(p.Agent), c.str(p.Provider), c.str(p.Session), p.Turn
 	out.Model, out.Name, out.McpServer, out.Error = c.str(p.Model), c.str(p.Name), c.str(p.Server), c.str(p.Error)
+	out.CallId = c.str(p.CallID)
 	out.Status = int32(p.Status) //nolint:gosec // an HTTP status fits an int32
 	out.InputTokens, out.OutputTokens = p.InputTokens, p.OutputTokens
 	out.CacheReadTokens, out.CacheWriteTokens = p.CacheReadTokens, p.CacheWriteTokens

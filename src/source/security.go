@@ -160,7 +160,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 }
 
 func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchAdvisoriesRequest) (*securityv1.SearchAdvisoriesResponse, error) {
-	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, offset, err := paging.Args(req, 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 	for i := range page.Advisories {
 		out.Advisories = append(out.Advisories, advisoryMsg(&page.Advisories[i]))
 	}
-	out.NextPageToken = paging.Next(offset, len(page.Advisories), int(page.Total))
+	out.NextPageToken = paging.Next(req, offset, len(page.Advisories), int(page.Total))
 	return out, nil
 }
 

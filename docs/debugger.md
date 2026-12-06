@@ -97,6 +97,12 @@ A `tool_result` comes from the next request the agent sends, the one that hands 
 back to the model: it is named by the call it answers and keeps the result's size and whether
 it failed, never its content. A `skill_load` carries the skill's name.
 
+A `tool_call`, `mcp_call`, `skill_load` and `tool_result` carry `call_id`, the provider's id
+for that tool call (`toolu_...` from Anthropic, `call_...` from OpenAI). A call and its result
+share it, and so do a hook's result and the wire's result for the same run, so a client can
+show them as one row. In a turn's trace the same id is the `gen_ai.tool.call.id` attribute of
+the tool's span event. A call whose provider sends no id has none.
+
 `hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it sends
 to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook (or its
 event), with how long it took and `error`, `cancelled` or `blocked` when it did not pass; an
@@ -112,7 +118,7 @@ Claude Code's HTTP hooks give a second `tool_result` for each tool it runs, post
 tool, its MCP server (plugin servers included), how long it ran, the size of what it returned
 and whether it failed. What the tool was given, what it returned and the failure's text are
 never kept. These results have provider `hooks`, so they can be told from the ones read off
-the agent's next request, and belong to the session's last turn. The tap answers an empty 204,
+the agent's next request, carry the run's `tool_use_id` as `call_id`, and belong to the session's last turn. The tap answers an empty 204,
 which Claude reads as success; a post with an `Origin` header (a browser page) is refused, and
 a body over 1 MiB is refused. When `ahto serve` is not running, Claude reports the hook as a
 non-blocking error and carries on.

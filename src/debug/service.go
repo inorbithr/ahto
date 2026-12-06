@@ -266,7 +266,7 @@ func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest)
 	if err != nil {
 		return nil, err
 	}
-	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500)
+	n, offset, err := paging.Args(req, 50, 500)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest)
 	if err != nil {
 		return nil, internal(err)
 	}
-	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(offset, n, total)}
+	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Traces = append(resp.Traces, summary(r))
 	}
@@ -342,7 +342,7 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 	if err != nil {
 		return nil, err
 	}
-	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	n, offset, err := paging.Args(req, 100, 1000)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +360,7 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 		return nil, internal(err)
 	}
 	c := s.coder(st)
-	resp := &debugv1.ListLogsResponse{NextPageToken: paging.Next(offset, n, total)}
+	resp := &debugv1.ListLogsResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Logs = append(resp.Logs, c.log(ctx, r))
 	}
@@ -406,7 +406,7 @@ func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesReques
 	if err != nil {
 		return nil, err
 	}
-	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500)
+	n, offset, err := paging.Args(req, 50, 500)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +415,7 @@ func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesReques
 		return nil, internal(err)
 	}
 	cd := s.coder(st)
-	resp := &debugv1.ListCrashesResponse{NextPageToken: paging.Next(offset, n, total)}
+	resp := &debugv1.ListCrashesResponse{NextPageToken: paging.Next(req, offset, n, total)}
 	for _, r := range rows {
 		resp.Crashes = append(resp.Crashes, s.crashSummary(ctx, cd, r, parseCrash(r.Raw)))
 	}

@@ -46,7 +46,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	if !slices.Contains(repoStates, state) {
 		return nil, status.Errorf(codes.InvalidArgument, "state %q is not ok or needs_attention", state)
 	}
-	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), maxLimit, maxLimit)
+	size, from, err := paging.Args(req, maxLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 		return nil, paging.ErrToken
 	}
 	to := min(from+size, len(rows))
-	out.NextPageToken = paging.Next(from, size, len(rows))
+	out.NextPageToken = paging.Next(req, from, size, len(rows))
 	page := make([]int, 0, to-from)
 	for i := from; i < to; i++ {
 		page = append(page, i)

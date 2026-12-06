@@ -354,9 +354,9 @@ type requestView struct {
 }
 
 type resultView struct {
-	Name, Server string
-	Bytes        int
-	Error        bool
+	ID, Name, Server string
+	Bytes            int
+	Error            bool
 }
 
 func viewRequest(r *Request) requestView {
@@ -366,7 +366,7 @@ func viewRequest(r *Request) requestView {
 		v.Tools = append(v.Tools, defView{string(d.Name), string(d.Server), d.Bytes})
 	}
 	for _, x := range r.Results {
-		v.Results = append(v.Results, resultView{string(x.Name), string(x.Server), x.Bytes, x.Error})
+		v.Results = append(v.Results, resultView{string(x.ID), string(x.Name), string(x.Server), x.Bytes, x.Error})
 	}
 	return v
 }
@@ -413,7 +413,7 @@ func TestRequestRead(t *testing.T) {
 				Tools:     []defView{{"shell", "", len(t1)}, {"", "ahto", len(t2)}, {"web_search", "", len(t3)}},
 				ToolBytes: len(t1) + len(t2) + len(t3), SystemBytes: len(instr) + len(dev),
 				MessageBytes: len(u) + len(out), Messages: 2,
-				Results: []resultView{{Bytes: len(`"ok"`)}},
+				Results: []resultView{{ID: "c", Bytes: len(`"ok"`)}},
 			}})
 	}
 	{
@@ -460,9 +460,9 @@ func TestRequestRead(t *testing.T) {
 			true, requestView{
 				Model: "m", MessageBytes: len(a1) + len(old) + len(a2) + len(u), Messages: 4,
 				Results: []resultView{
-					{"mcp__ahto__source_search", "ahto", len(`[{"type":"text","text":"found"}]`), false},
-					{"Bash", "", len(`"exit 1"`), true},
-					{"", "", len(`"?"`), false},
+					{"b", "mcp__ahto__source_search", "ahto", len(`[{"type":"text","text":"found"}]`), false},
+					{"c", "Bash", "", len(`"exit 1"`), true},
+					{"z", "", "", len(`"?"`), false},
 				},
 			}})
 	}
@@ -474,7 +474,7 @@ func TestRequestRead(t *testing.T) {
 			`{"model":"grok-4","messages":[` + a + `,` + t1 + `,` + t2 + `]}`,
 			true, requestView{
 				Model: "grok-4", MessageBytes: len(a) + len(t1) + len(t2), Messages: 3,
-				Results: []resultView{{"read_file", "", len(`"abc"`), false}, {"mcp__fs__list", "fs", len(`"de"`), false}},
+				Results: []resultView{{"c1", "read_file", "", len(`"abc"`), false}, {"c2", "mcp__fs__list", "fs", len(`"de"`), false}},
 			}})
 	}
 	{
@@ -487,7 +487,7 @@ func TestRequestRead(t *testing.T) {
 			`{"model":"gpt-5-codex","input":[` + r + `,` + f + `,` + x + `,` + o1 + `,` + o2 + `]}`,
 			true, requestView{
 				Model: "gpt-5-codex", MessageBytes: len(r) + len(f) + len(x) + len(o1) + len(o2), Messages: 5,
-				Results: []resultView{{"shell", "", len(`"ok"`), false}, {"apply_patch", "", len(`"done"`), false}},
+				Results: []resultView{{"k", "shell", "", len(`"ok"`), false}, {"p", "apply_patch", "", len(`"done"`), false}},
 			}})
 	}
 	{
@@ -497,10 +497,10 @@ func TestRequestRead(t *testing.T) {
 		u := `{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"text","text":"hi"}]}`
 		cases = append(cases,
 			c{"no model turn, responses", `{"model":"m","input":[` + o + `]}`, true, requestView{
-				Model: "m", MessageBytes: len(o), Messages: 1, Results: []resultView{{"", "", len(`"ok"`), false}},
+				Model: "m", MessageBytes: len(o), Messages: 1, Results: []resultView{{"k", "", "", len(`"ok"`), false}},
 			}},
 			c{"no model turn, messages", `{"model":"m","messages":[` + u + `]}`, true, requestView{
-				Model: "m", MessageBytes: len(u), Messages: 1, Results: []resultView{{"", "", len(`"x"`), false}},
+				Model: "m", MessageBytes: len(u), Messages: 1, Results: []resultView{{"a", "", "", len(`"x"`), false}},
 			}},
 		)
 	}
@@ -516,7 +516,7 @@ func TestRequestRead(t *testing.T) {
 				Model: "m", MessageBytes: len(a1) + len(u1) + len(a2) + len(u2), Messages: 4,
 			}},
 			c{"prompt after unanswered results", `{"model":"m","messages":[` + a1 + `,` + u1 + `,` + u2 + `]}`, true, requestView{
-				Model: "m", MessageBytes: len(a1) + len(u1) + len(u2), Messages: 3, Results: []resultView{{"Read", "", len(`"abc"`), false}},
+				Model: "m", MessageBytes: len(a1) + len(u1) + len(u2), Messages: 3, Results: []resultView{{"a", "Read", "", len(`"abc"`), false}},
 			}},
 		)
 	}
