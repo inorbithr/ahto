@@ -379,9 +379,16 @@ func (t *Tap) request(x *exchange, req *http.Request) {
 	}
 }
 
-// response records the reply, then a packet per tool call it made.
+// response records the tool results the request sent, the reply, then a packet per tool
+// call the reply made.
 func (t *Tap) response(x *exchange) {
 	end := time.Now()
+	if x.format != 0 {
+		// The whole request, read by now as a rule. A body cut at MaxRequest still gives
+		// what came before the cut.
+		t.settle(x)
+		t.results(x)
+	}
 	if x.sse {
 		x.dec.Close()
 	} else if x.format != 0 && len(x.reply) > 0 {
@@ -406,9 +413,6 @@ func (t *Tap) response(x *exchange) {
 		SetField(&p.Error, http.StatusText(p.Status))
 	}
 	if x.format != 0 {
-		// The whole request, read by now as a rule. A body cut at MaxRequest still gives
-		// what came before the cut.
-		t.settle(x)
 		p.Tools = x.tools
 		p.SystemBytes, p.MessageBytes = int64(x.req.SystemBytes), int64(x.req.MessageBytes)
 	}
@@ -420,19 +424,40 @@ func (t *Tap) response(x *exchange) {
 
 	for i := range d.Tools {
 		tc := &d.Tools[i]
-		kind := KindToolCall
-		switch {
-		case len(tc.Server) > 0:
-			kind = KindMCPCall
-		case string(tc.Name) == "Skill":
-			kind = KindSkillLoad
+		kind := CallKind(tc.Name, tc.Server)
+		name := tc.Name
+		if kind == KindSkillLoad && len(tc.Skill) > 0 {
+			name = tc.Skill
 		}
 		p := x.packet(kind, DirIn)
 		p.Time = end
 		SetField(&p.Model, model)
-		SetField(&p.Name, tc.Name)
+		SetField(&p.Name, name)
 		SetField(&p.Server, tc.Server)
 		p.Bytes = tc.ArgBytes
+		t.ring.Push(p)
+	}
+}
+
+// toolFailed is the error of a tool result the agent marked failed; what the tool
+// returned is never kept.
+const toolFailed = "the tool failed"
+
+// results records a packet per tool result the request sent back. They answer the
+// model's last calls, so each result is recorded once though every request repeats the
+// history.
+func (t *Tap) results(x *exchange) {
+	for i := range x.req.Results {
+		r := &x.req.Results[i]
+		p := x.packet(KindToolResult, DirOut)
+		p.Time = x.begin
+		SetField(&p.Model, x.model)
+		SetField(&p.Name, r.Name)
+		SetField(&p.Server, r.Server)
+		p.Bytes = int64(r.Bytes)
+		if r.Error {
+			SetField(&p.Error, toolFailed)
+		}
 		t.ring.Push(p)
 	}
 }

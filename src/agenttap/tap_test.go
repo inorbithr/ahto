@@ -257,7 +257,7 @@ func TestTapReplies(t *testing.T) {
 		if resp.In != 10 || resp.Out != 20 || resp.Model != "claude-opus-4-1" || ps[1].TTFT <= 0 {
 			t.Errorf("reply %+v ttft %v", resp, ps[1].TTFT)
 		}
-		if skill.Kind != KindSkillLoad || skill.Name != "Skill" {
+		if skill.Kind != KindSkillLoad || skill.Name != "pdf" {
 			t.Errorf("tool packet %+v, want a skill load", skill)
 		}
 		for i, want := range []uint64{1, 1, 1, 2, 2, 2} {
@@ -583,8 +583,12 @@ func TestTapOfferedTools(t *testing.T) {
 			t.Fatalf("status %d", code)
 		}
 	}
-	ps := packets(t, tap, 9)
-	first, same, changed := &ps[1], &ps[4], &ps[7]
+	// Each turn is the request, the result of the call before it, the reply and its call.
+	ps := packets(t, tap, 12)
+	if ps[1].Kind != KindToolResult || string(ps[1].Name) != "Read" || ps[1].Bytes == 0 {
+		t.Fatalf("second packet %+v: want the tool result the request carries", pview(&ps[1]))
+	}
+	first, same, changed := &ps[2], &ps[6], &ps[10]
 	for _, p := range []*Packet{first, same, changed} {
 		if p.Kind != KindModelResponse || p.Tools == nil || p.SystemBytes == 0 || p.MessageBytes == 0 {
 			t.Fatalf("reply %+v: want the offered tools and the context sizes", pview(p))
@@ -633,11 +637,11 @@ func TestTapReadsWithoutReader(t *testing.T) {
 					t.Fatalf("status %d", code)
 				}
 			}
-			ps := packets(t, tap, 6)
-			if p := &ps[1]; p.Tools == nil || len(p.Tools.Tools) != 3 || p.SystemBytes == 0 {
+			ps := packets(t, tap, 8)
+			if p := &ps[2]; p.Tools == nil || len(p.Tools.Tools) != 3 || p.SystemBytes == 0 {
 				t.Fatalf("reply %+v: want the 3 offered tools and the context sizes", pview(p))
 			}
-			if ps[4].Tools != ps[1].Tools {
+			if ps[6].Tools != ps[2].Tools {
 				t.Error("the second turn does not share the first turn's set")
 			}
 		})

@@ -56,13 +56,15 @@ func (s *Server) GetAgentTurn(_ context.Context, req *debugv1.GetAgentTurnReques
 
 // turnSpan is the exchange as an OpenTelemetry GenAI client span (semantic conventions
 // for generative AI, development status): from the request leaving to the reply's last
-// byte, with an event for the first byte and for each call the reply asked for. Nil
-// until both the request and its reply are there.
+// byte, with an event for the first byte, for each tool result the request sent back and
+// for each call the reply asked for. Nil until both the request and its reply are there.
 func turnSpan(pkts []*debugv1.AgentPacket) *debugv1.Span {
-	if len(pkts) < 2 || pkts[0].GetKind() != agenttap.KindModelRequest.String() || pkts[1].GetKind() != agenttap.KindModelResponse.String() {
+	resp := agenttap.KindModelResponse.String()
+	at := slices.IndexFunc(pkts, func(p *debugv1.AgentPacket) bool { return p.GetKind() == resp })
+	if at < 1 || pkts[0].GetKind() != agenttap.KindModelRequest.String() {
 		return nil
 	}
-	rq, rp := pkts[0], pkts[1]
+	rq, rp := pkts[0], pkts[at]
 	start := rq.GetTime().AsTime()
 	model := rp.GetModel()
 	if model == "" {
@@ -97,13 +99,24 @@ func turnSpan(pkts []*debugv1.AgentPacket) *debugv1.Span {
 	if ttft := rp.GetTtftUs(); ttft > 0 {
 		sp.Events = append(sp.Events, &debugv1.SpanEvent{Name: "first_byte", Time: timestamppb.New(start.Add(time.Duration(ttft) * time.Microsecond))})
 	}
-	for _, p := range pkts[2:] {
+	for i, p := range pkts[1:] {
+		if i+1 == at {
+			continue
+		}
 		ev := &debugv1.SpanEvent{Name: p.GetKind(), Time: p.GetTime()}
-		if n := p.GetName(); n != "" {
+		switch n := p.GetName(); {
+		case n == "":
+		case p.GetKind() == agenttap.KindSkillLoad.String():
+			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "gen_ai.tool.name", Value: agenttap.SkillTool},
+				&debugv1.Attribute{Key: "ahto.skill.name", Value: n})
+		default:
 			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "gen_ai.tool.name", Value: n})
 		}
 		if m := p.GetMcpServer(); m != "" {
 			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "ahto.mcp.server", Value: m})
+		}
+		if p.GetKind() == agenttap.KindToolResult.String() && p.GetError() != "" {
+			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "error.type", Value: "_OTHER"})
 		}
 		sp.Events = append(sp.Events, ev)
 	}

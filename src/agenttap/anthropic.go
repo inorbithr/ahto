@@ -80,6 +80,7 @@ func (t *Turn) anthropicDelta(i int, delta []byte) {
 	case "input_json_delta":
 		if tc := t.find(i); tc != nil {
 			tc.ArgBytes += strLen(partial)
+			tc.skillDelta(partial)
 		}
 	}
 }
@@ -167,6 +168,7 @@ func (t *Turn) anthropicBlock(i int, block []byte, full bool) {
 		t.Content = true
 		if full {
 			tc.ArgBytes = int64(len(input))
+			tc.skill(input)
 		}
 	case "text":
 		t.text(strLen(text))

@@ -161,13 +161,17 @@ func (e *effScan) add(c *trafficConv, p *agenttap.Packet) {
 		if e.sets[p.Tools] == 0 { // rows in the order tools are first offered
 			for j := range p.Tools.Tools {
 				d := &p.Tools.Tools[j]
-				e.row(c, d.Server, d.Name, defKind(d))
+				e.row(c, d.Server, d.Name, agenttap.CallKind(d.Name, d.Server))
 			}
 		}
 		e.sets[p.Tools]++
 	case agenttap.KindToolCall, agenttap.KindMCPCall, agenttap.KindSkillLoad:
 		e.model(c, p)
-		r := e.row(c, p.Server, p.Name, p.Kind)
+		name := p.Name // a skill load counts toward the tool that loads skills
+		if p.Kind == agenttap.KindSkillLoad {
+			name = skillTool
+		}
+		r := e.row(c, p.Server, name, p.Kind)
 		if r >= 0 {
 			e.rowv[r].called++
 		}
@@ -184,11 +188,11 @@ func (e *effScan) add(c *trafficConv, p *agenttap.Packet) {
 		}
 		for j := range tn.set.Tools {
 			d := &tn.set.Tools[j]
-			if !covers(d, p) || tn.used[j/64]&(1<<(j%64)) != 0 {
+			if !covers(d, p.Server, name) || tn.used[j/64]&(1<<(j%64)) != 0 {
 				continue
 			}
 			tn.used[j/64] |= 1 << (j % 64)
-			if dr := e.row(c, d.Server, d.Name, defKind(d)); dr >= 0 {
+			if dr := e.row(c, d.Server, d.Name, agenttap.CallKind(d.Name, d.Server)); dr >= 0 {
 				e.rowv[dr].used++
 			}
 		}
@@ -196,28 +200,19 @@ func (e *effScan) add(c *trafficConv, p *agenttap.Packet) {
 	}
 }
 
-// covers reports whether the call p used the offered tool d: the same tool, or any tool
-// of the MCP server d connects as a whole.
-func covers(d *agenttap.ToolDef, p *agenttap.Packet) bool {
-	if !bytes.Equal(d.Server, p.Server) {
+// skillTool is the row key every skill load counts toward.
+var skillTool = []byte(agenttap.SkillTool)
+
+// covers reports whether a call of the tool name on server used the offered tool d: the
+// same tool, or any tool of the MCP server d connects as a whole.
+func covers(d *agenttap.ToolDef, server, name []byte) bool {
+	if !bytes.Equal(d.Server, server) {
 		return false
 	}
 	if len(d.Name) == 0 {
 		return len(d.Server) > 0
 	}
-	return bytes.Equal(d.Name, p.Name)
-}
-
-// defKind is the kind a call of d has.
-func defKind(d *agenttap.ToolDef) agenttap.Kind {
-	switch {
-	case len(d.Server) > 0:
-		return agenttap.KindMCPCall
-	case string(d.Name) == "Skill":
-		return agenttap.KindSkillLoad
-	default:
-		return agenttap.KindToolCall
-	}
+	return bytes.Equal(d.Name, name)
 }
 
 // row is the index of the row of the tool, made on first sight; -1 once the report

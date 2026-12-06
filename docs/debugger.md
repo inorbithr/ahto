@@ -93,6 +93,10 @@ them. `--agent`, `--session`, `--name` and `--kind` (`model_request`, `model_res
 the list, then each call as it ends, until you stop it. `-o jsonl` and `-o csv` print one
 call per line for a script.
 
+A `tool_result` comes from the next request the agent sends, the one that hands the result
+back to the model: it is named by the call it answers and keeps the result's size and whether
+it failed, never its content. A `skill_load` carries the skill's name.
+
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
 input and output through, prints its calls on stderr while it runs and the summary when it
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which

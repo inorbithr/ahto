@@ -43,7 +43,46 @@ type ToolCall struct {
 	ID       []byte // the provider's call id
 	Name     []byte // the tool's name as the model called it
 	Server   []byte // the MCP server, from the provider's field or the mcp__server__tool name
+	Skill    []byte // the skill a call of SkillTool loads, from its input
 	ArgBytes int64  // decoded bytes of the arguments
+
+	input []byte // a streamed SkillTool call's input so far, up to skillInput bytes
+}
+
+// SkillTool is the tool Claude Code loads a skill with; its input names the skill.
+const SkillTool = "Skill"
+
+// skillInput bounds the streamed input kept to find a skill's name.
+const skillInput = 2 * maxValue
+
+// CallKind is the kind of packet a call of the tool name, of the MCP server when it has
+// one, is.
+func CallKind(name, server []byte) Kind {
+	switch {
+	case len(server) > 0:
+		return KindMCPCall
+	case string(name) == SkillTool:
+		return KindSkillLoad
+	default:
+		return KindToolCall
+	}
+}
+
+// skill reads the skill's name from a SkillTool call's full input.
+func (tc *ToolCall) skill(input []byte) {
+	if string(tc.Name) == SkillTool && len(tc.Server) == 0 {
+		set(&tc.Skill, member(input, "skill"))
+	}
+}
+
+// skillDelta adds a streamed piece of a SkillTool call's input and reads the skill's name
+// once the input holds all of it. Nothing is kept after the name is found.
+func (tc *ToolCall) skillDelta(partial []byte) {
+	if len(tc.Skill) > 0 || string(tc.Name) != SkillTool || len(tc.Server) > 0 {
+		return
+	}
+	tc.input = appendString(tc.input, partial, skillInput-len(tc.input))
+	tc.skill(tc.input)
 }
 
 // Turn is what a decoder read from one reply. The byte slices are the decoder's own and
@@ -98,7 +137,7 @@ func (t *Turn) tool(index int) *ToolCall {
 	}
 	var tc *ToolCall
 	t.Tools, tc = grow(t.Tools)
-	*tc = ToolCall{Index: index, ID: tc.ID[:0], Name: tc.Name[:0], Server: tc.Server[:0]}
+	*tc = ToolCall{Index: index, ID: tc.ID[:0], Name: tc.Name[:0], Server: tc.Server[:0], Skill: tc.Skill[:0], input: tc.input[:0]}
 	return tc
 }
 
