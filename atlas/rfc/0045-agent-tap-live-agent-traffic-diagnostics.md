@@ -773,6 +773,19 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   a length, exact limit, 0 allocations on a warm buffer), the hook, transcript and OTLP tests
   unchanged, the cli tap tests, `BenchmarkHook` 513 to 438 ns (1 B/op, 0 allocs/op) and
   `BenchmarkTranscriptLine` 0 allocs/op.
+- 2026-12-07: chunk 3s: a line per route in the efficiency report, to tune ahto's own routes
+  from measured numbers. Found: the scan grouped by model only; every packet carries the route
+  it used as its provider (anthropic, openai, codex, xai, local/<agent>), and `ListAgentTraffic`
+  has no provider filter to reuse, so `route` is new on `GetAgentEfficiencyRequest`. Packets
+  with provider `otlp`, `hooks` or `transcript` (and none) are sources, not routes: they make
+  no route line and `route=` leaves them out. Decided: no new data is kept; the model and
+  route groupings are one `statGroup` (cap 32, most replies first, then name) and one
+  `groupRows`; `AgentRouteEfficiency` mirrors `AgentModelEfficiency`; `--route` is refused
+  without `--efficiency`; no MCP tool (agent-reading RPCs stay off MCP). Proof:
+  `TestGetAgentEfficiencyRoutes` (two routes plus a reported, hook and transcript packet; per-route
+  replies, errors, tokens, calls; the filter), `TestAgentTapEfficiency` (lines, JSON, flag),
+  `TestGetAgentEfficiencyAllocs` unchanged at 7 allocs/op, `BenchmarkGetAgentEfficiency` 444 to
+  449 us before and 457 to 462 us after.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

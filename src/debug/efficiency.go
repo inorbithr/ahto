@@ -20,6 +20,7 @@ import (
 const (
 	effRows   = 1024 // tool rows an efficiency report gives
 	effModels = 32   // model rows an efficiency report gives
+	effRoutes = 32   // route rows an efficiency report gives
 	// effTools is the most tools the tap keeps of one request; a request at it may have
 	// offered more.
 	effTools = 256
@@ -35,7 +36,7 @@ func (s *Server) GetAgentEfficiency(_ context.Context, req *debugv1.GetAgentEffi
 	if t == nil {
 		return nil, status.Error(codes.FailedPrecondition, "the agent tap is off on this gateway")
 	}
-	f := trafficFilter{agent: req.GetAgent(), session: req.GetSession()}
+	f := trafficFilter{agent: req.GetAgent(), session: req.GetSession(), route: req.GetRoute()}
 	sc := scanPool.Get().(*trafficScan) //nolint:forcetypeassert // the pool holds only scans
 	defer sc.put()
 	e := effPool.Get().(*effScan) //nolint:forcetypeassert // the pool holds only scans
@@ -165,17 +166,80 @@ type effScan struct {
 	loose   int64    // results with no call_id
 	vals    []uint64 // rank values, see rankVal
 	tries   []effTry
-	models  map[string]*trafficStats
-	names   []string
-	spare   []*trafficStats
+	models  statGroup
+	routes  statGroup
 	rowsCut bool
+}
+
+// statGroup counts packets in one trafficStats per key, up to a limit of keys. Its stats
+// are kept when it is emptied, so the next report reuses them.
+type statGroup struct {
+	m     map[string]*trafficStats
+	names []string
+	spare []*trafficStats
+}
+
+// add counts p for key and reports whether the group was full, so p was left out.
+func (g *statGroup) add(key string, p *agenttap.Packet, limit int) (cut bool) {
+	st, ok := g.m[key]
+	if !ok {
+		if len(g.m) >= limit {
+			return true
+		}
+		if n := len(g.spare); n > 0 {
+			st, g.spare = g.spare[n-1], g.spare[:n-1]
+		} else {
+			st = newTrafficStats(summaryWindow)
+		}
+		g.m[key] = st
+	}
+	st.add(p)
+	return false
+}
+
+// reset empties g, keeping the stats for the next report.
+func (g *statGroup) reset() {
+	for _, st := range g.m {
+		st.reset()
+		g.spare = append(g.spare, st)
+	}
+	clear(g.m)
+	g.names = g.names[:0]
+}
+
+// sorted is the keys, the most replies first, then by name.
+func (g *statGroup) sorted() []string {
+	for k := range g.m {
+		g.names = append(g.names, k)
+	}
+	slices.SortFunc(g.names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(g.m[b].replies, g.m[a].replies), cmp.Compare(a, b))
+	})
+	return g.names
+}
+
+// groupRows makes one row of type T per key of g, in the order of sorted: set fills the
+// row for key from its summary. The rows and summaries come from one block each.
+func groupRows[T any](g *statGroup, set func(row *T, key string, sum *debugv1.AgentTrafficSummary)) []*T {
+	names := g.sorted()
+	n := len(names)
+	if n == 0 {
+		return nil
+	}
+	block, sums, ptrs := make([]T, n), make([]debugv1.AgentTrafficSummary, n), make([]*T, n)
+	for i, name := range names {
+		g.m[name].summary(&sums[i])
+		set(&block[i], name, &sums[i])
+		ptrs[i] = &block[i]
+	}
+	return ptrs
 }
 
 var effPool = sync.Pool{New: func() any {
 	return &effScan{
 		turns: make(map[turnKey]int32), rows: make(map[toolKey]int32),
-		sets: make(map[*agenttap.ToolSet]int64), models: make(map[string]*trafficStats),
-		ids: make(map[uint64]effID),
+		sets: make(map[*agenttap.ToolSet]int64), ids: make(map[uint64]effID),
+		models: statGroup{m: make(map[string]*trafficStats)}, routes: statGroup{m: make(map[string]*trafficStats)},
 	}
 }}
 
@@ -185,12 +249,9 @@ func (e *effScan) put() {
 	clear(e.rows)
 	clear(e.sets)
 	clear(e.ids)
-	for _, st := range e.models {
-		st.reset()
-		e.spare = append(e.spare, st)
-	}
-	clear(e.models)
-	e.turnv, e.rowv, e.calls, e.vals, e.names = e.turnv[:0], e.rowv[:0], e.calls[:0], e.vals[:0], e.names[:0]
+	e.models.reset()
+	e.routes.reset()
+	e.turnv, e.rowv, e.calls, e.vals = e.turnv[:0], e.rowv[:0], e.calls[:0], e.vals[:0]
 	e.tries = e.tries[:0]
 	e.results, e.loose, e.rowsCut = e.results[:0], 0, false
 	effPool.Put(e)
@@ -337,23 +398,15 @@ func (e *effScan) row(c *trafficConv, server, name []byte, kind agenttap.Kind) i
 	return i
 }
 
-// model counts p for its model, up to effModels models.
+// model counts p for its model, up to effModels models, and for its route when it came
+// through one, up to effRoutes routes.
 func (e *effScan) model(c *trafficConv, p *agenttap.Packet) {
-	m := c.str(p.Model)
-	st, ok := e.models[m]
-	if !ok {
-		if len(e.models) >= effModels {
-			e.rowsCut = true
-			return
-		}
-		if n := len(e.spare); n > 0 {
-			st, e.spare = e.spare[n-1], e.spare[:n-1]
-		} else {
-			st = newTrafficStats(summaryWindow)
-		}
-		e.models[m] = st
+	if e.models.add(c.str(p.Model), p, effModels) {
+		e.rowsCut = true
 	}
-	st.add(p)
+	if p.OnRoute() && e.routes.add(c.str(p.Provider), p, effRoutes) {
+		e.rowsCut = true
+	}
 }
 
 // finish turns the counts into the report's rows.
@@ -411,22 +464,12 @@ func (e *effScan) finish(c *trafficConv, resp *debugv1.GetAgentEfficiencyRespons
 		}
 		resp.Tools = ptrs
 	}
-	for m := range e.models {
-		e.names = append(e.names, m)
-	}
-	slices.SortFunc(e.names, func(a, b string) int {
-		return cmp.Or(cmp.Compare(e.models[b].replies, e.models[a].replies), cmp.Compare(a, b))
+	resp.Models = groupRows(&e.models, func(m *debugv1.AgentModelEfficiency, key string, sum *debugv1.AgentTrafficSummary) {
+		m.Model, m.Summary = key, sum
 	})
-	if n := len(e.names); n > 0 {
-		block, sums, ptrs := make([]debugv1.AgentModelEfficiency, n), make([]debugv1.AgentTrafficSummary, n), make([]*debugv1.AgentModelEfficiency, n)
-		for i, name := range e.names {
-			m := &block[i]
-			m.Model, m.Summary = name, &sums[i]
-			e.models[name].summary(m.Summary)
-			ptrs[i] = m
-		}
-		resp.Models = ptrs
-	}
+	resp.Routes = groupRows(&e.routes, func(r *debugv1.AgentRouteEfficiency, key string, sum *debugv1.AgentTrafficSummary) {
+		r.Route, r.Summary = key, sum
+	})
 	resp.RowsCut = e.rowsCut
 }
 

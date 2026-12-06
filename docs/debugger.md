@@ -133,7 +133,7 @@ transcript records and may change them; Codex's come from its source. Codex has 
 so a Codex backfill has no skill loads.
 
 `ahto agent tap --efficiency` says how well the agents use the tools they are offered, over the
-calls the tap keeps (`--agent` and `--session` narrow it). A row per tool, MCP server and skill
+calls the tap keeps (`--agent`, `--session` and `--route` narrow it). A row per tool, MCP server and skill
 tool says how often requests offered it, how often replies called it, how often it was offered
 and not called, its definition's size in bytes and the tokens around its calls. It also says:
 
@@ -153,6 +153,14 @@ and not called, its definition's size in bytes and the tokens around its calls. 
 
 A result whose `call_id` matches no call the tap still keeps is counted under the table, not
 dropped.
+
+Under the table come a line per model, then a line per route, `route <name>: <summary>`, then
+the summary of all. A route is the tap path the traffic used, the packet's provider:
+`anthropic`, `openai`, `codex`, `xai` or `local/<agent>`, the most replies first. What an agent
+reported itself over OpenTelemetry (`otlp`), Claude Code's hooks and a transcript backfill
+are sources, not routes: they make no route line. `--route <name>` counts only that route's
+packets (it leaves the sources out too), and works with `--efficiency` only. `-o json` carries
+the same lines as `routes`.
 
 `hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it
 sends to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook

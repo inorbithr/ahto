@@ -443,7 +443,8 @@ func TestAgentTapEfficiency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 4: 1 replies") ||
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nroute anthropic: 1 replies, 0 errors") ||
+		strings.Contains(out, "route otlp") || !strings.Contains(out, "\nall, seq 1 to 4: 1 replies") ||
 		!strings.Contains(out, "RESULTS") || !strings.Contains(out, "RETRIES") || !strings.Contains(out, "LOADED") ||
 		!strings.Contains(out, "\n1 tool results matched no call in the window\n") {
 		t.Errorf("text:\n%s", out)
@@ -457,6 +458,9 @@ func TestAgentTapEfficiency(t *testing.T) {
 		Models []struct {
 			Model string `json:"model"`
 		} `json:"models"`
+		Routes []struct {
+			Route string `json:"route"`
+		} `json:"routes"`
 		Tools []struct {
 			Name   string `json:"name"`
 			Called string `json:"called"`
@@ -466,7 +470,7 @@ func TestAgentTapEfficiency(t *testing.T) {
 		UnmatchedResults string `json:"unmatched_results"`
 	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" ||
-		doc.ToSeq != "4" || doc.UnmatchedResults != "1" {
+		doc.ToSeq != "4" || doc.UnmatchedResults != "1" || len(doc.Routes) != 1 || doc.Routes[0].Route != "anthropic" {
 		t.Errorf("json %q: %+v %v", out, doc, err)
 	}
 	loaded := 0
@@ -480,6 +484,14 @@ func TestAgentTapEfficiency(t *testing.T) {
 	}
 	if loaded != 1 {
 		t.Errorf("json %q: %d rows loaded, want the Skill row", out, loaded)
+	}
+
+	out, err = runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency", "--route", "codex")
+	if err != nil || strings.Contains(out, "route anthropic") || !strings.Contains(out, "all, seq 0 to 0: 0 replies") {
+		t.Errorf("--route codex: %q %v", out, err)
+	}
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--route", "codex"); err == nil || !strings.Contains(err.Error(), "--route") {
+		t.Errorf("--route without --efficiency: %v", err)
 	}
 
 	for _, args := range [][]string{{"-f"}, {"--name", "Read"}, {"--kind", "tool_call"}, {"--session", "s1", "--turn", "1"}, {"--", "true"}} {

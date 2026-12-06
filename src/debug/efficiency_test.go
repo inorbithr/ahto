@@ -126,6 +126,66 @@ func TestGetAgentEfficiency(t *testing.T) {
 	}
 }
 
+// TestGetAgentEfficiencyRoutes: a line per tap route, the most replies first; what an
+// agent reported over OTLP, a hook or a transcript is a source and makes no route line;
+// the route filter narrows every count.
+func TestGetAgentEfficiencyRoutes(t *testing.T) {
+	s, ring := newTapServer(t, 64)
+	routed := func(route string, kind agenttap.Kind, agent string, mod func(*agenttap.Packet)) {
+		push(ring, kind, agent, func(p *agenttap.Packet) {
+			agenttap.SetField(&p.Provider, route)
+			agenttap.SetField(&p.Session, "s1")
+			if mod != nil {
+				mod(p)
+			}
+		})
+	}
+	reply := func(route, agent string, turn uint64, in, out int64, status int) {
+		routed(route, agenttap.KindModelResponse, agent, func(p *agenttap.Packet) {
+			p.Turn, p.InputTokens, p.OutputTokens, p.Status = turn, in, out, status
+		})
+	}
+	reply("anthropic", "claude", 1, 100, 10, 200)
+	reply("anthropic", "claude", 2, 200, 20, 529)
+	reply("codex", "codex", 1, 900, 100, 200)
+	routed("codex", agenttap.KindToolCall, "codex", func(p *agenttap.Packet) { agenttap.SetField(&p.Name, "Read") })
+	reply(agenttap.OTLPProvider, "claude", 3, 5000, 500, 200) // the agent's own report
+	routed(agenttap.HooksRoute, agenttap.KindToolCall, "claude", func(p *agenttap.Packet) { agenttap.SetField(&p.Name, "Read") })
+	routed(agenttap.TranscriptProvider, agenttap.KindModelResponse, "claude", func(p *agenttap.Packet) { p.InputTokens = 7000 })
+
+	resp, err := s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := resp.GetRoutes()
+	if len(rs) != 2 || rs[0].GetRoute() != "anthropic" || rs[1].GetRoute() != "codex" {
+		t.Fatalf("routes = %v, want anthropic then codex and no source", rs)
+	}
+	a, c := rs[0].GetSummary(), rs[1].GetSummary()
+	if a.GetReplies() != 2 || a.GetErrors() != 1 || a.GetInputTokens() != 300 || a.GetOutputTokens() != 30 || a.GetToolCalls() != 0 {
+		t.Errorf("anthropic = %v, want 2 replies, 1 error, 300 in, 30 out, no calls", a)
+	}
+	if c.GetReplies() != 1 || c.GetErrors() != 0 || c.GetInputTokens() != 900 || c.GetOutputTokens() != 100 || c.GetToolCalls() != 1 {
+		t.Errorf("codex = %v, want 1 reply, 900 in, 100 out, 1 call", c)
+	}
+
+	resp, err = s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{Route: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs := resp.GetRoutes(); len(rs) != 1 || rs[0].GetRoute() != "codex" || resp.GetSummary().GetReplies() != 1 ||
+		resp.GetFromSeq() != 3 || resp.GetToSeq() != 4 {
+		t.Errorf("route codex: routes %v, summary %v, seq %d..%d; want codex alone over seq 3..4", rs, resp.GetSummary(), resp.GetFromSeq(), resp.GetToSeq())
+	}
+	resp, err = s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{Route: agenttap.OTLPProvider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetRoutes()) != 0 || resp.GetSummary().GetReplies() != 0 {
+		t.Errorf("route otlp: %v, want nothing: a source is no route", resp)
+	}
+}
+
 // TestGetAgentEfficiencyReportedSkills: a skill load the agent reported over OTLP counts
 // on the Skill row as loaded, never as called and not among the summary's tool calls, so
 // a load the wire also showed as a Skill call counts once as a call.
