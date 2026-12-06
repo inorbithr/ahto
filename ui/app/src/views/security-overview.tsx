@@ -17,6 +17,7 @@ import {
   EPSS_BAND_TEXT,
   EPSS_FLOORS,
   epssBands,
+  feedNotice,
   feedsCheck,
   FINDING_KINDS,
   findingsCheck,
@@ -27,6 +28,7 @@ import {
   LEVEL_TEXT,
   monthFacets,
   safety,
+  underFeeds,
   severityCounts,
   severityKey,
   type Check,
@@ -37,7 +39,7 @@ import type { Finding, GetPostureResponse, ListFindingsResponse } from "../sourc
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
 import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
-import { GradeMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, GradeMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
 import { type At } from "./workbench.tsx";
@@ -53,7 +55,7 @@ export function useChecks(posture: GetPostureResponse | null, more: readonly Che
   const sources = useSources();
   const feeds = (sources.data?.sources ?? []).map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched) }));
   const feedCheck: Check = sources.data
-    ? feedsCheck(feeds, now)
+    ? feedsCheck(feeds, now, posture ? { feeds: posture.feeds, synced: ms(posture.feedsSynced) } : undefined)
     : { key: "feeds", name: "Advisory data", level: "unchecked", answer: sources.error ? "Could not ask" : "Reading…", why: sources.error ?? "GetSources" };
   return [findingsCheck(postureNumbers(posture)), ...more, feedCheck];
 }
@@ -299,49 +301,52 @@ export function checkHref(base: string, key: string, byKind: Record<string, numb
 /** The verdict: the grade, the safety level over every check, and each check's answer, each opening its
  *  evidence in the Security lens at `base`. Shared by this tab and the code lens's Security summary. */
 export function Verdict({ posture: p, checks, base }: { posture: GetPostureResponse | null; checks: readonly Check[]; base: string }) {
-  const s = safety(checks);
+  const s = safety(checks, p?.feeds);
   const byKind = kindCounts(p?.byKind ?? []);
   const letter = p ? gradeLetter(p.grade) : "";
   return (
-    <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
-      <div className="flex items-center gap-4">
-        <GradeMark letter={letter} level={checks[0]?.level ?? "unchecked"} size={84} />
-        <SafetyRing checks={checks} level={s.level} size={118} />
-      </div>
-      <div className="flex min-w-0 flex-col justify-center gap-1.5">
-        <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
-          <LevelIcon level={s.level} className="size-5" />
-          {verdict(s.level, s.counts)}
-        </span>
-        <span className="text-[13px] text-pretty">
-          {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
-        </span>
-        <span className="text-muted-foreground text-[12px]">
-          {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
-        </span>
-      </div>
-      <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
-        {checks.map((c) => (
-          <li key={c.key}>
-            <a
-              href={checkHref(base, c.key, byKind)}
-              data-check={c.key}
-              className="group hover:bg-muted/60 focus-visible:ring-ring flex items-start gap-2.5 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
-            >
-              <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-[12.5px] font-medium group-hover:underline">{c.name}</span>
-                  <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+    <>
+    <FeedsBanner posture={p} />
+      <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="flex items-center gap-4">
+          <GradeMark letter={letter} level={checks[0]?.level ?? "unchecked"} size={84} />
+          <SafetyRing checks={checks} level={s.level} size={118} />
+        </div>
+        <div className="flex min-w-0 flex-col justify-center gap-1.5">
+          <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
+            <LevelIcon level={s.level} className="size-5" />
+            {verdict(s.level, s.counts)}
+          </span>
+          <span className="text-[13px] text-pretty">
+            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
+          </span>
+          <span className="text-muted-foreground text-[12px]">
+            {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
+          </span>
+        </div>
+        <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
+          {checks.map((c) => (
+            <li key={c.key}>
+              <a
+                href={checkHref(base, c.key, byKind)}
+                data-check={c.key}
+                className="group hover:bg-muted/60 focus-visible:ring-ring flex items-start gap-2.5 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              >
+                <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="text-[12.5px] font-medium group-hover:underline">{c.name}</span>
+                    <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+                  </span>
+                  <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
                 </span>
-                <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
-              </span>
-              <ArrowRight className="text-muted-foreground mt-0.5 size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
-            </a>
-          </li>
-        ))}
-      </ul>
-    </section>
+                <ArrowRight className="text-muted-foreground mt-0.5 size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
 
@@ -377,7 +382,7 @@ export function PostureKpis({
   const oldest = ms(p?.oldestOpenPublished);
   const severe = counts.critical + counts.high;
   const severeLevel: Level | undefined = !g ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
-  const kevLevel: Level | undefined = !g ? undefined : kev ? "risk" : "good";
+  const kevLevel: Level | undefined = !g ? undefined : underFeeds(kev ? "risk" : "good", p?.feeds);
   return (
     <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
       <Kpi
@@ -400,7 +405,7 @@ export function PostureKpis({
         label="Exploited in the wild"
         value={g ? num(kev) : "…"}
         level={kevLevel}
-        sub={g ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
+        sub={g ? (kev ? "in CISA's KEV catalog: patch these first" : p && feedNotice(p.feeds) ? "none matched, but the advisory feeds are not current" : "none in CISA's KEV catalog") : undefined}
         chart={g ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
         onOpen={go(findingsHref(base, { fkev: "1" }))}
       />

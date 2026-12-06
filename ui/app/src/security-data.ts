@@ -1,7 +1,8 @@
 // The Security posture lens's data (views/security.tsx; atlas/prd/0002-ahto-ui-code-browser.md, chunk 49):
 // which files name dependencies and for which ecosystem, the people still changing a path (names only, never
 // emails), and the folders' upkeep said in one line. Pure, so node --test proves it.
-import { Severity } from "./gen/ahto/security/v1/security_pb.ts";
+import { FeedState, Severity } from "./gen/ahto/security/v1/security_pb.ts";
+import { dayText } from "./format.ts";
 import { add, stepsBetween, UPKEEP_TEXT, type Bucket, type UpkeepState } from "./workbench-data.ts";
 
 /** Files that name a project's dependencies, by file name, with the package ecosystem they belong to. Seen in
@@ -244,15 +245,36 @@ export type Level = "risk" | "watch" | "good" | "unchecked";
 export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
 export const LEVEL_TEXT: Record<Level, string> = { risk: "At risk", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
 
+/** A level over advisory feeds that never synced or are stale is never "good": nothing was matched (never
+ *  synced: not checked) or new advisories may be missing (stale: needs attention). The one cap every verdict,
+ *  tile and check uses; other levels and states pass through. */
+export function underFeeds(level: Level, feeds: FeedState | undefined): Level {
+  if (level !== "good") return level;
+  return feeds === FeedState.NEVER_SYNCED ? "unchecked" : feeds === FeedState.STALE ? "watch" : level;
+}
+
+/** The feeds state of a set of postures (one per repository) as one: never synced beats stale beats synced,
+ *  with the latest check the stale or synced ones name; undefined when no posture says (none read, or an older
+ *  gateway that sends no state), so the row-based rule of `feedsCheck` applies. */
+export function feedsState(list: readonly { feeds: FeedState; synced?: number }[]): { feeds: FeedState; synced?: number } | undefined {
+  for (const state of [FeedState.NEVER_SYNCED, FeedState.STALE, FeedState.SYNCED]) {
+    const of = list.filter((x) => x.feeds === state);
+    if (!of.length) continue;
+    const times = of.flatMap((x) => (x.synced === undefined ? [] : [x.synced]));
+    return { feeds: state, synced: times.length ? Math.max(...times) : undefined };
+  }
+  return undefined;
+}
+
 /** One check behind the safety level: its answer in a few words and why. */
 export type Check = { key: string; name: string; level: Level; answer: string; why: string };
 
 /** The safety level: the worst level among the checks that ran ("unchecked" when none did), how many ran
  *  of how many there are, and how many checks are at each level. */
-export function safety(checks: readonly Check[]): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
+export function safety(checks: readonly Check[], feeds?: FeedState): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
   const counts: Record<Level, number> = { risk: 0, watch: 0, good: 0, unchecked: 0 };
   for (const c of checks) counts[c.level]++;
-  const level = LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked";
+  const level = underFeeds(LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked", feeds);
   return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
 }
 
@@ -278,8 +300,27 @@ export function ownershipCheck(bus: { n: number; total: number; top: number }, a
 const DAY = 86_400_000;
 /** Whether the advisory data can be trusted: every feed synced without an error and none older than 7 days
  *  (older than 30 days is at risk). `fetched` is each feed's last sync, ms. */
-export function feedsCheck(feeds: readonly { name: string; status: string; fetched?: number }[], now: number): Check {
+export function feedsCheck(
+  feeds: readonly { name: string; status: string; fetched?: number }[],
+  now: number,
+  state?: { feeds: FeedState; synced?: number },
+): Check {
   const base = { key: "feeds", name: "Advisory data" };
+  // The server's feeds state (lake.security.feed_max_age) is the rule when the gateway sends it; the rows
+  // only add which feed failed. Without it (an older gateway) the row-based limits below apply.
+  const n = state && feedNotice(state.feeds, state.synced);
+  const failedNames = feeds.filter((f) => f.status !== "ok").map((f) => f.name);
+  if (n) {
+    const answer = state.feeds === FeedState.STALE ? "Stale" : "Never synced";
+    return { ...base, level: n.level, answer, why: [n.title, `run ${n.command}`, failedNames.length ? `failed: ${failedNames.join(", ")}` : ""].filter(Boolean).join(" · ") };
+  }
+  if (state?.feeds === FeedState.SYNCED && feeds.length) {
+    const days = Math.floor((now - Math.min(...feeds.map((f) => f.fetched ?? 0))) / DAY);
+    const ago = days >= 1 ? `${days} days` : "less than a day";
+    return failedNames.length
+      ? { ...base, level: "watch", answer: `${failedNames.length} of ${feeds.length} feeds failed`, why: `failed: ${failedNames.join(", ")}` }
+      : { ...base, level: "good", answer: days >= 1 ? `Oldest feed ${days} d old` : `${feeds.length} feeds fresh`, why: `${feeds.length} feeds synced, the oldest ${ago} ago` };
+  }
   if (!feeds.length) return { ...base, level: "unchecked", answer: "No feeds synced", why: "ahto has not synced OSV, KEV or EPSS yet" };
   const failed = feeds.filter((f) => f.status !== "ok");
   const oldest = Math.min(...feeds.map((f) => f.fetched ?? 0));
@@ -295,6 +336,32 @@ export function feedsCheck(feeds: readonly { name: string; status: string; fetch
 
 /** A check ahto cannot answer yet: shown in the safety level as not checked, with what it waits for. */
 export const pendingCheck = (key: string, name: string, why: string): Check => ({ key, name, level: "unchecked", answer: "Not checked yet", why });
+
+/** What the security views say when the advisory feeds cannot back a grade: never synced is grey (unchecked),
+ *  stale is amber (watch). SYNCED and UNSPECIFIED (an older gateway that does not say) show nothing. */
+export type FeedNotice = { level: Level; title: string; text: string; command: string };
+
+export function feedNotice(state: FeedState | undefined, synced?: number): FeedNotice | null {
+  const command = "ahto security sync";
+  switch (state) {
+    case FeedState.NEVER_SYNCED:
+      return {
+        level: "unchecked",
+        title: "Advisory feeds never synced",
+        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not graded, not clean. A first sync may be running now (ahto serve starts one unless lake.security.first_sync is false, as on an air-gapped host, where none runs). To sync by hand, run",
+        command,
+      };
+    case FeedState.STALE:
+      return {
+        level: "watch",
+        title: "Advisory feeds are stale",
+        text: `The last sync was ${synced ? `on ${dayText(synced)}` : "a while ago"}, so new advisories may be missing and a clean result is not proof. Findings shown are still real. To refresh, run`,
+        command,
+      };
+    default:
+      return null;
+  }
+}
 
 /** GetPosture's grade (the proto enum's number) as its letter; "" when not graded. ahto grades F for any
  *  known-exploited finding, E for a critical, D high, C medium, B the rest, A none. */
@@ -331,17 +398,18 @@ export const gradedCount = (p: { findings: bigint | string | number; byKind: rea
 
 /** A posture's numbers for its findings check and Home's tiles (GetPosture), or null while it is read. */
 export const postureNumbers = (
-  p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count } | null,
-) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
+  p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count; feeds?: FeedState } | null,
+) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable), feeds: p.feeds };
 type Count = bigint | string | number;
 
 /** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
  *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
-export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number } | null): Check {
+export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
   const base = { key: "vulns", name: "Graded findings" };
   const g = p ? gradeLetter(p.grade) : "";
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? "Not graded" : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
-  const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good";
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not graded" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
+  const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
   const why = [`grade ${g}: ${p.gradeReason}`, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
   return { ...base, level, answer, why };
