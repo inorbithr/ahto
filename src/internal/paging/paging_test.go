@@ -69,6 +69,15 @@ func TestTokenBoundToRequest(t *testing.T) {
 	if _, off, err := Args(resized, 50, 200); err != nil || off != 2 {
 		t.Fatalf("other page_size: offset %d, %v; want 2", off, err)
 	}
+	// limit sizes a page like page_size, so it is not part of the scope either.
+	h := &sourcev1.ListHistoryRequest{Path: "a", Limit: 3}
+	htok := Encode(KindCommit, Scope(h), "abc")
+	if v, err := Decode(KindCommit, Scope(&sourcev1.ListHistoryRequest{Path: "a", Limit: 9, PageSize: 2}), htok); err != nil || v != "abc" {
+		t.Errorf("other limit: %q %v, want the token accepted", v, err)
+	}
+	if _, err := Decode(KindCommit, Scope(&sourcev1.ListHistoryRequest{Path: "b", Limit: 3}), htok); !errors.Is(err, ErrToken) {
+		t.Errorf("other path: err = %v, want ErrToken", err)
+	}
 	for name, req := range map[string]*sourcev1.ListRepositoriesRequest{
 		"another filter": {State: "needs_attention", OrderBy: "name", PageSize: 2, PageToken: tok},
 		"another sort":   {State: "ok", OrderBy: "size", PageSize: 2, PageToken: tok},

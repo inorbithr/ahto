@@ -325,10 +325,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if err != nil {
 		return nil, err
 	}
-	// limit is a size here, like page_size, so it is not part of what the token is bound to.
-	hist := proto.CloneOf(req)
-	hist.Limit = 0
-	scope := paging.Scope(hist)
+	scope := paging.Scope(req)
 	after, err := paging.Decode(paging.KindCommit, scope, req.GetPageToken())
 	if err != nil {
 		return nil, err

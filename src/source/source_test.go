@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -34,6 +35,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
@@ -273,6 +275,39 @@ func lsDir(t *testing.T, w, commit, dir string) []string {
 		return strings.Split(out, "\n")
 	}
 	return nil
+}
+
+// A ListHistory token is the shared page_token: it pages the request that made it, in any
+// page size, and any other request refuses it with paging.ErrToken.
+func TestListHistoryTokenBound(t *testing.T) {
+	t.Parallel()
+	w := fixture(t)
+	f := serve(t, w)
+	ctx := t.Context()
+	head := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "main"))
+	prev := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "main~1"))
+	first, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 2})
+	if err != nil || first.GetNextPageToken() == "" {
+		t.Fatalf("first page: %v, token %q", err, first.GetNextPageToken())
+	}
+	tok := first.GetNextPageToken()
+	for _, r := range []*sourcev1.ListHistoryRequest{
+		{Commit: head, Limit: 5, PageToken: tok},
+		{Commit: head, PageSize: 3, PageToken: tok},
+	} {
+		if _, err := f.srv.ListHistory(ctx, r); err != nil {
+			t.Errorf("another page size %v: %v, want the token accepted", r, err)
+		}
+	}
+	for name, r := range map[string]*sourcev1.ListHistoryRequest{
+		"another path":   {Commit: head, Path: "README.md", Limit: 2, PageToken: tok},
+		"oldest first":   {Commit: head, OldestFirst: true, Limit: 2, PageToken: tok},
+		"another commit": {Commit: prev, Limit: 2, PageToken: tok},
+	} {
+		if _, err := f.srv.ListHistory(ctx, r); !errors.Is(err, paging.ErrToken) {
+			t.Errorf("%s: %v, want paging.ErrToken", name, err)
+		}
+	}
 }
 
 // GetTree and ListHistory equal git ls-tree and git log --first-parent --no-renames for
