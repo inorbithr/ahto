@@ -830,12 +830,13 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     bundle key and the build script were not the cause.
 - **Decided.** A tag build stamps the tag itself. `scripts/version.sh` already prefers a
   non-empty `AHTO_VERSION`, so the workflows set it; no script change. The v0.1.9 tag stays as
-  it is (no tag is moved or deleted) and the next release is v0.1.10.
+  it is (no tag is moved or deleted). The next release is v0.2.0: the 0.1 line ends at v0.1.9
+  and the version moves to 0.2 (decided 2026-12-06).
 - **Built.** `.github/workflows/release.yml` sets a workflow-level `AHTO_VERSION` to the tag
   on a `v*` tag ref (empty in the hand-started dry run) and passes it into the Linux container
   build. `.github/workflows/windows.yml` sets the same in its build step.
 - **Still open.** `mise exec` still writes `mise.lock` on CI, so any other job that runs
   `git describe --dirty` sees a dirty tree. Either stop the write on CI or commit every runner
   platform to the lock.
-- **Proof.** `AHTO_VERSION=v0.1.10 scripts/version.sh` prints `v0.1.10`; with it empty the
-  script falls back to `git describe`. The live proof is the v0.1.10 release run.
+- **Proof.** `AHTO_VERSION=v0.2.0 scripts/version.sh` prints `v0.2.0`; with it empty the
+  script falls back to `git describe`. The live proof is the v0.2.0 release run.
