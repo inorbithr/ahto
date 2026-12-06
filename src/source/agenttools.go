@@ -436,10 +436,15 @@ func symbolName(call function.BuiltinCall) (name, container string, fromName boo
 }
 
 // inPath is the condition on path column col of the path param, and its args: the path
-// itself or under it, or anything when empty.
+// itself or under it, or anything when empty. It is written for the path asked, not as an
+// OR on a bound value, so DuckDB plans the statement knowing whether a path filter applies
+// (see exportedAPISQL).
 func inPath(col string, call function.BuiltinCall) (string, []any) {
 	path := call.Args["path"]
-	return `(? = '' OR ` + col + ` = ? OR starts_with(` + col + `, ? || '/'))`, []any{path, path, path}
+	if path == "" {
+		return "true", nil
+	}
+	return `(` + col + ` = ? OR starts_with(` + col + `, ? || '/'))`, []any{path, path}
 }
 
 // addRule adds rule, one row that says how the name param matches, in the tree f at the

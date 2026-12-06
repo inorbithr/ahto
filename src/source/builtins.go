@@ -473,9 +473,9 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 		if err != nil {
 			return query.Named{}, err
 		}
-		p := call.Args["path"]
-		n.SQL = `SELECT * FROM (` + n.SQL + `) WHERE ? = '' OR path = ? OR starts_with(path, ? || '/')`
-		n.Args = append(n.Args, p, p, p)
+		where, pargs := inPath("path", call)
+		n.SQL = `SELECT * FROM (` + n.SQL + `) WHERE ` + where
+		n.Args = append(n.Args, pargs...)
 		sql, args := sel(call)
 		return with("f", n, sql, args), nil
 	}
