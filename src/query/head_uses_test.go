@@ -112,4 +112,19 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	if _, ok := r.HeadUses(first, false, "Handle"); ok {
 		t.Fatal("HeadUses answered for a commit that is not the head")
 	}
+	// A new state of the same snapshot keeps the heads (KeepFrom) but not the uses index:
+	// a parse rewrites calls and symbol_refs without a new snapshot.
+	e2, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e2.Close() }()
+	r2, err := e2.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.KeepFrom(r)
+	if _, ok := r2.HeadUses(head, false, "Handle"); ok {
+		t.Fatal("HeadUses answered from the index of the state before")
+	}
 }

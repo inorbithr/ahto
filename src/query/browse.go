@@ -620,14 +620,15 @@ func (r *Repo) HeadUses(commit git.OID, refs bool, name string) (oids []string, 
 // old is the same repository at the same snapshot, as on a new manifest of a sync that
 // found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs
 // about five queries of 10 to 25 ms each (#644). hasFiles is not taken: tree_files can
-// gain a root tree after the snapshot.
+// gain a root tree after the snapshot. The uses index (hu) is not taken either: a parse
+// rewrites calls, symbol_refs and symbols without a new snapshot, so the warm-up builds it
+// again for the new state, and a read until then scans as without it.
 func (r *Repo) KeepFrom(old *Repo) {
 	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
 		return
 	}
 	r.heads, r.trees = old.heads, old.trees
 	r.hf.Store(old.hf.Load())
-	r.hu.Store(old.hu.Load())
 	r.rustTree, r.rustFull, r.rustMu = old.rustTree, old.rustFull, old.rustMu // fixed by the tree, kept only when ready
 	old.mmMu.Lock()
 	mm, mmRead, ak, akRead := old.mm, old.mmRead, old.ak, old.akRead
