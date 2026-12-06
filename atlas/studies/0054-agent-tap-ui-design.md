@@ -46,7 +46,7 @@ Routes:
 
 Commit 72a79651 on branch `proto/agent-tap` (local, not pushed), four files, 741 insertions and 23 deletions:
 
-- `ui/app/src/agent-tap-sample.ts` (new): sample data shaped like RFC 0045 packets and the Debugger's `Span` and `SpanEvent`.
+- a sample file (removed before merge): sample data shaped like RFC 0045 packets and the Debugger's `Span` and `SpanEvent`.
 - `ui/app/src/views/agent-tap.tsx` (new): `TapTab` and `TurnView`.
 - `ui/app/src/debug.ts`: adds the `"tap"` tab key and `turnAt()`.
 - `ui/app/src/views/debugger.tsx`: now exports `TABLE`, `HEAD`, `ROW`, `LINK`, `Back`, `Workspace`, `SearchBox`, `SideList`, `When`, `Waterfall`, `Legend` and `SpanDetail` instead of copying them.
@@ -78,7 +78,7 @@ Requirement (2026-12-04): show P50, P95 and P99 for latency.
 
 - **Metrics:** `latency_ms` (every packet that took time) and `ttft_ms` (time to first token, streamed model responses only). Calls with no time are left out, not counted as zero.
 - **Method:** nearest rank. Sort ascending, take the value at rank `ceil(p/100 * n)`. The answer is always a value that was measured, nothing is interpolated, and a small group of two or three calls still gives a number a person can find in the table. A tail percentile over very few calls equals the maximum; the Calls column shows `n` so that is visible.
-- **One helper:** `percentile` and `latencyText` in `ui/app/src/format.ts` (no percentile helper existed in the UI). `tapStats` in `ui/app/src/agent-tap-sample.ts` builds every number from the packets. The Go CLI `cmd/tapproto` reads the same packets as JSON and has its own nearest-rank function, the one unavoidable duplicate across languages.
+- **One helper:** `percentile` and `latencyText` in `ui/app/src/format.ts` (no percentile helper existed in the UI). The prototype's `tapStats` built every number from the packets. Its stand-in driver, a small Go CLI removed before merge, read the same packets as JSON and had its own nearest-rank function, the one duplicate across languages.
 - **Views:**
   - Packets: a stat strip above the table (count, latency p50/p95/p99, first token p50/p95/p99) that follows the filter.
   - Efficiency: a table per model, tool, MCP server and skill, with sortable p50/p95/p99 and first-token columns.
@@ -90,11 +90,11 @@ Requirement (2026-12-04): show P50, P95 and P99 for latency.
 
 ## Headers and the backend summary (2026-12-04)
 
-- **Shape:** RFC 0045 adds `AgentPacket.headers`, a repeated Attribute `{name, value}`. The sample gives every packet realistic headers per provider (Anthropic Messages, OpenAI Responses and Chat, xAI, local Ollama and llama.cpp), built by `headersOf` in `ui/app/src/agent-tap-sample.ts`.
+- **Shape:** RFC 0045 adds `AgentPacket.headers`, a repeated Attribute `{name, value}`. The sample gives every packet realistic headers per provider (Anthropic Messages, OpenAI Responses and Chat, xAI, local Ollama and llama.cpp), built by a `headersOf` helper in the sample file.
 - **Masking is in the data, never in the UI:** authorization, x-api-key, cookies and token-like values arrive as `Bearer <masked>`, `<masked>` or `_cfuvid=<masked>; ...`. The UI has no unmask path and no reveal control. `anthropic-beta`, `anthropic-version`, `user-agent` and the session id header are shown as sent. A test asserts no secret-looking value reaches the sample.
 - **Where shown:** the Packet inspector (a "Request headers" section for outbound packets, "Response headers" for inbound, labelled "secrets masked") and the turn's Raw view (request and response cards). Both use the existing `Facts` piece from `parts.tsx` in its `wrap` mode, so long names such as `anthropic-ratelimit-requests-remaining` are not cut; the `keys` mode has a fixed 8rem column that truncated them. No parallel table was added. The Raw view lost its hard-coded "Request headers" entry.
 - **Summary mirror:** the backend computes exact nearest-rank p50/p95/p99 over a 4,096-packet ring, in GetAgentEfficiency rows, ListAgentTraffic and every WatchAgentTraffic summary frame. The sample now has `SUMMARY` (`AgentSummary`, p50/p95/p99 for `latency_ms` and `ttft_ms`). `tapStats(packets, summary?)` reads the summary when present and falls back to the shared `percentile` helper otherwise; the stat strip uses the summary for the unfiltered set and the helper once a filter is on. Tests cover both paths.
-- **Duplicates checked:** the no-op `when` was dropped. The provider mapping was folded into one `providerOf`. `pct` (agent-tap.tsx vs city.tsx) and `dash` (agent-tap.tsx vs lenses.tsx) differ in behaviour, so they were not folded. Still standing: the Go percentile in `cmd/tapproto`, `Seg` in `parts.tsx` and `city.tsx`, the unexported `TraceHead` in `debugger.tsx`, `TABLE`'s hard-coded min width, and `attrRows` in `debug.ts`.
+- **Duplicates checked:** the no-op `when` was dropped. The provider mapping was folded into one `providerOf`. `pct` (agent-tap.tsx vs city.tsx) and `dash` (agent-tap.tsx vs lenses.tsx) differ in behaviour, so they were not folded. Still standing: the Go percentile in the stand-in driver, `Seg` in `parts.tsx` and `city.tsx`, the unexported `TraceHead` in `debugger.tsx`, `TABLE`'s hard-coded min width, and `attrRows` in `debug.ts`.
 
 ## What runs on localhost (2026-12-04, replaced 2026-12-06)
 
