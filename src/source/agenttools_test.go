@@ -22,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
@@ -1768,16 +1769,12 @@ func TestCommitLangsCache(t *testing.T) {
 	if goOnly != (langs{}) {
 		t.Errorf("Go-only tree reported %+v", goOnly)
 	}
-	langProbe.Lock()
-	v, ok := langProbe.seen[langKey{c: c}]
-	langProbe.Unlock()
+	v, ok := langProbe.Peek(langKey{c: c}.String())
 	if !ok || v != (langs{}) {
 		t.Errorf("answer not kept for the commit: %v %v", v, ok)
 	}
 	// A kept answer is read back without a query: poison it and see it returned.
-	langProbe.Lock()
-	langProbe.seen[langKey{c: c}] = langs{rs: true}
-	langProbe.Unlock()
+	langProbe.Add(langKey{c: c}.String(), langs{rs: true})
 	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
 		t.Errorf("second call did not read the kept answer: %v %v", got, err)
 	}
@@ -1801,6 +1798,48 @@ func TestCommitLangsCache(t *testing.T) {
 // TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
 // queries only for a tree that has files of that language, so a Go tree reads the SQL it
 // read before them. A name is a constant filter of every branch, quoted.
+// TestProbeOnce checks the cache of the probes: an answer is kept, an error is not, and a
+// definition list heavier than the byte bound allows is not kept either.
+func TestProbeOnce(t *testing.T) {
+	c := lrucache.NewWith(lrucache.Options[defFacts]{Entries: 4, Bytes: 4096, Size: defFactsSize})
+	calls := 0
+	probe := func(d defFacts, err error) func() (defFacts, error) {
+		return func() (defFacts, error) { calls++; return d, err }
+	}
+	k := langKey{c: "c1", snap: "s", call: "q"}
+	if _, err := probeOnce(c, k, probe(defFacts{}, fmt.Errorf("boom"))); err == nil {
+		t.Fatal("the probe's error was not returned")
+	}
+	if _, ok := c.Peek(k.String()); ok {
+		t.Error("an error was kept")
+	}
+	want := defFacts{rs: true, paths: []string{"a.rs"}}
+	for range 2 {
+		got, err := probeOnce(c, k, probe(want, nil))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("probeOnce = %+v, %v", got, err)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("probe ran %d times, want 2 (the error, then one answer kept)", calls)
+	}
+	// Another snapshot of the same commit is another answer.
+	if _, ok := c.Peek(langKey{c: "c1", snap: "t", call: "q"}.String()); ok {
+		t.Error("the key ignores the snapshot")
+	}
+	big := defFacts{paths: []string{strings.Repeat("p", 2048)}}
+	big2 := langKey{c: "c2", call: "q"}
+	if _, err := probeOnce(c, big2, probe(big, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Peek(big2.String()); ok {
+		t.Error("a value over the byte bound was kept")
+	}
+	if _, ok := c.Peek(k.String()); !ok {
+		t.Error("a heavy value flushed a kept answer")
+	}
+}
+
 func TestSitesGatedByLanguage(t *testing.T) {
 	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
 		q := func(l langs) string { return site(l, "") }
