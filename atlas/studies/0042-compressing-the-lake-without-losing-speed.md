@@ -606,6 +606,61 @@ security).
 Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from main
 (f8621961), branch built from the change above; one serve at a time.
 
+### exported_api's container filter
+
+Date: 2026-12-06. Asked: `exported_api` with a container (the methods of one type) took
+250 to 300 ms on golang/go even inside one package, where the same call without a
+container took about 100 ms. Why, and what makes it cheaper? Status: shipped in the
+change that adds this section.
+
+Cause: the filter was `(? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*')
+= ltrim(?, '*'))`. DuckDB plans a prepared statement before it sees the bound values, so it
+cannot drop the branch that does not apply. It computed `ltrim` for every symbol of the
+files in scope, about 2 CPU-seconds a call on golang/go.
+
+The change (`src/source/builtins.go`, `exportedAPISQL`):
+
+- A named container `T` (with or without leading `*`) is matched as
+  `s.container IN (T, *T)`. This is the same set: no container in the lake starts with two
+  `*`, so stripping the `*` on both sides only ever matched `T` and `*T`.
+- With no container, or a container of only `*`, the filter is as on main. Written as a
+  literal (`s.kind <> 'field'`, and the `documented` filter as a literal too) it measured
+  slower, not faster: `src/strings` with no container went from 107 to 667 and 1,059 ms,
+  `src/net/http` with `documented=no` from about 200 to 321 and 336 ms. That version was
+  not kept. Writing the path filter for the path asked gave no measurable gain either, and
+  was not kept.
+
+`exported_api`, one uncached call each, main (f8621961) against the change on the same
+laptop gateway, 150 s after start. The rows are the same in every call, in both orders.
+
+| Call | main first: main (ms) | branch (ms) | branch first: branch (ms) | main (ms) |
+|---|---|---|---|---|
+| go `Builder` in src/strings, at c58fec1c | 515 | 226 | 190 | 1138 |
+| go `Builder` in src/strings | 248 | 91 | 89 | 254 |
+| go `Reader` in src/strings | 272 | 96 | 90 | 271 |
+| go `Writer` in src/bufio | 277 | 79 | 86 | 390 |
+| go `*Server` in src/net/http | 285 | 268 | 179 | 379 |
+| go `Builder`, no path | 251 | 160 | 168 | 355 |
+| go src/strings, no container | 100 | 113 | 99 | 114 |
+| go src/net/http, `documented=no` | 174 | 204 | 171 | 228 |
+| tokio `Runtime` in tokio/src/runtime | 85 | 110 | 98 | 92 |
+| tokio `Handle` in tokio/src/runtime | 84 | 104 | 92 | 116 |
+| tokio tokio/src/sync, no container | 107 | 104 | 108 | 124 |
+| tokio tokio/src/sync, `documented=yes` | 106 | 106 | 105 | 114 |
+
+Geomean of the 12 calls: -28% with main first, -48% with the branch first. The six golang/go
+calls with a container: -54% and -69%. The calls with no container run the same statement
+as main, so their differences are laptop noise. The two tokio calls with a container are
+within 10 to 25 ms either way; tokio/src/runtime is small, so the `ltrim` cost was small
+there to begin with.
+
+`explain_symbol` and `impact` (six calls each order) do not use this filter, and moved only
+within noise: for example `explain_symbol` ServeMux.Handle 611 and 653 ms main first, 671
+and 718 ms branch first.
+
+Sources: laptop gateway against the real lake, read only, 2026-12-06; base binary from main
+(f8621961), branch built from the change above (4225a9a6); one serve at a time.
+
 ## What formal methods add
 
 Each recommendation adds compaction rewrites, which change the lake's file set while readers and crawls run. ahto already has the tools for checking this:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -491,16 +492,30 @@ func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 		return query.Named{}, err
 	}
 	return overFiles(func(c function.BuiltinCall) (string, []any) {
-		return exportedAPISQL(c, exported), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
+		return exportedAPISQL(c, exported)
 	})(ctx, r, c, call)
 }
 
-func exportedAPISQL(c function.BuiltinCall, exported string) string {
+// exportedAPISQL is the select of exported_api over f, and its args. A named container T is
+// matched as s.container IN (T, *T), since no container in the lake starts with two *. It
+// was the ltrim of every symbol's container compared in an OR on the bound value: DuckDB
+// plans a prepared statement before it sees the value, so that form computed ltrim for
+// every symbol of the files in scope, about 2 CPU-seconds a call on golang/go. With no
+// container, or a container of only *, the filter is as before: written as a literal
+// s.kind <> 'field' it measured slower, not faster.
+func exportedAPISQL(c function.BuiltinCall, exported string) (string, []any) {
+	doc := c.Args["documented"]
+	cond := `(? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))`
+	args := []any{doc, doc, c.Args["container"], c.Args["container"]}
+	if t := strings.TrimLeft(c.Args["container"], "*"); t != "" {
+		cond = `s.container IN (?, ?)`
+		args = []any{doc, doc, t, "*" + t}
+	}
 	return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
 WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
-  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
-ORDER BY f.path, s.start_line LIMIT ` + limit(c)
+  AND ` + cond + `
+ORDER BY f.path, s.start_line LIMIT ` + limit(c), args
 }
 
 // with puts n as the table name in front of the query sel and its args.
