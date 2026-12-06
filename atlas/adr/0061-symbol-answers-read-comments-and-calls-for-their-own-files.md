@@ -111,7 +111,6 @@ read every call and every reference of the lake into the join. On a common name 
 The second run of main was 5,650 ms mean (max 18,850). The 18 cases slower than 3 s on
 both main runs answer in at most 1,315 ms on the branch.
 
-
 ## Amendment, 2026-12-06: the history reads the definitions' own files
 
 `explain_symbol` with the history, owner, co_change or security sections built `h` from
