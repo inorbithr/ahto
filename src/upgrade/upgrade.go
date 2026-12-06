@@ -349,22 +349,28 @@ func removeOld(exe string) {
 
 // replace moves tmp over target. Windows will not overwrite or delete a running .exe but
 // lets it be renamed, so the old file is moved aside first (and removed at once when it
-// can be, else it stays as target.old until the next upgrade).
+// can be, else it stays as target.old until the next upgrade). A virus scanner can hold a
+// file just written, so each rename is retried for a few seconds while Windows says the
+// file is in use (renameRetry).
 func replace(tmp, target string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp, target)
 	}
 	old := target + OldSuffix
 	_ = os.Remove(old)
-	if err := os.Rename(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := moveAside(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Rename(old, target)
+	if err := moveAside(tmp, target); err != nil {
+		_ = moveAside(old, target)
 		return err
 	}
 	_ = os.Remove(old)
 	return nil
+}
+
+func moveAside(from, to string) error {
+	return renameRetry(os.Rename, busy, renameLimit, renameFirst, from, to)
 }
 
 // version runs bin --version and returns the version it prints ("ahto version v0.1.2").
