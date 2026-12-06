@@ -1234,14 +1234,14 @@ func (r *Repo) requireHistory(ctx context.Context, commit git.OID, path string) 
 	if !errors.As(err, &pe) {
 		return err
 	}
-	cp, cerr := cleanPath(path)
-	if cerr != nil {
-		return nil // History reads "." as the root; that is not a missing path
+	// History reads "." as the root, which is not a missing path.
+	if cp, cerr := cleanPath(path); cerr == nil {
+		if o, err := r.owners(ctx, commit, cp, 1, Range{}); err != nil || len(o) > 0 {
+			return err
+		}
+		return pe
 	}
-	if o, err := r.owners(ctx, commit, cp, 1, Range{}); err != nil || len(o) > 0 {
-		return err
-	}
-	return pe
+	return nil
 }
 
 // Resolve is rev (a ref of the last snapshot, HEAD or a full object id) peeled to a
