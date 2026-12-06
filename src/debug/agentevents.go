@@ -127,8 +127,12 @@ func pushEvent(r *agenttap.Ring, p *agenttap.Packet) {
 
 // pushClaude pushes event l of kind k to r. It does not allocate once the pool is warm.
 func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogRecord) {
+	if k == agenttap.KindSkillLoad { // its own decoder keeps the attribute loop below lean
+		st.pushSkill(r, l, "claude", "session.id")
+		return
+	}
 	p := st.packet(k, "claude", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
-	var hook, event, status, server, plugin, code, tool, skill string
+	var hook, event, status, server, plugin, code, tool string
 	var hooks, success, blocking, failed, cancelled int64
 	var toolFailed bool
 	for _, kv := range l.GetAttributes() {
@@ -168,8 +172,6 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 			toolFailed = isFalse(v)
 		case "tool_result_size_bytes":
 			p.Bytes = intValue(v)
-		case "skill.name":
-			skill = v.GetStringValue()
 		}
 	}
 	switch k {
@@ -180,10 +182,6 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		}
 		if toolFailed {
 			agenttap.SetField(&p.Error, agenttap.ToolFailed)
-		}
-	case agenttap.KindSkillLoad:
-		if skill != claudeSkillPlaceholder && agenttap.SkillName(skill) {
-			agenttap.SetField(&p.Name, skill)
 		}
 	case agenttap.KindHook:
 		agenttap.SetField(&p.Name, cmp.Or(hook, event))
@@ -223,18 +221,20 @@ func codexSkillInvocation(l *logspb.LogRecord) bool {
 	return ok && e == "skill_invocation"
 }
 
-// pushCodexSkill pushes Codex's codex.skill_invocation log record l to r as a skill load.
-// Only conversation.id and skill.name are read, and the name is kept only when it is a
-// real one: the record also carries user.id, user.account_id, auth_mode and model, which
-// never reach a packet. It does not allocate once the pool is warm.
-func (st *Store) pushCodexSkill(r *agenttap.Ring, l *logspb.LogRecord) {
-	p := st.packet(agenttap.KindSkillLoad, "codex", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
+// pushSkill pushes skill load log record l of agent ("claude" or "codex") to r. Only the
+// attribute sessionKey (Claude Code's session.id, Codex's conversation.id) and skill.name
+// are read, and the name is kept only when it is a real one: SkillName accepts it and it
+// is not Claude Code's placeholder. The record also carries identity fields (user.email,
+// user.id, user.account_id, auth_mode), which never reach a packet. It does not allocate
+// once the pool is warm.
+func (st *Store) pushSkill(r *agenttap.Ring, l *logspb.LogRecord, agent, sessionKey string) {
+	p := st.packet(agenttap.KindSkillLoad, agent, l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
 	for _, kv := range l.GetAttributes() {
 		switch kv.GetKey() {
-		case "conversation.id":
+		case sessionKey:
 			agenttap.SetField(&p.Session, kv.GetValue().GetStringValue())
 		case "skill.name":
-			if n := kv.GetValue().GetStringValue(); agenttap.SkillName(n) {
+			if n := kv.GetValue().GetStringValue(); n != claudeSkillPlaceholder && agenttap.SkillName(n) {
 				agenttap.SetField(&p.Name, n)
 			}
 		}
