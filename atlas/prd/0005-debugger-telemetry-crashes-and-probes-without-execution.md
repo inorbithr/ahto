@@ -587,3 +587,7 @@ Chunk 1 is done when all of these hold:
     **Not re-measured:** Authorize, SessionGet and SeenHas on a full instrumented gateway build; the microbenchmark is
     the bound to expect, and the first one to rerun when a build with sites is next timed.
 - 2026-12-04: debug reads under `allow_remote` open behind sign-in (issue #780); RFC 0021 has the detail.
+- 2026-12-06: `debugService` marks the debug server with `protocol.allow_remote` on every path (it did on the closed
+  path only), so the agent session log keeps its loopback-only rule there too (Chunk 4).
+  `TestDebugReadsUnderAllowRemoteNeedSignIn` no longer marks the server itself and checks `ListAgentSessions` in all
+  three cases.
