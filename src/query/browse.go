@@ -498,12 +498,31 @@ func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
 	return e, ok
 }
 
-// headUses is, for one root tree, the files that call each name (calls.callee) and the
-// files that name it (symbol_refs.name), as indexes into blobs. It never changes once built.
+// Use is what HeadUses lists for a name: the files that call it (calls.callee), name it
+// (symbol_refs.name) or declare it (symbols.name).
+type Use uint8
+
+const (
+	UseCalls Use = iota
+	UseRefs
+	UseSymbols
+	nUses
+)
+
+// headUses is, for one root tree, the files of each Use of each name, as indexes into
+// blobs. It never changes once built.
 type headUses struct {
-	tree        string
-	blobs       []string
-	calls, refs map[string][]int32
+	tree  string
+	blobs []string
+	by    [nUses]map[string][]int32
+}
+
+func newHeadUses(tree string) *headUses {
+	h := &headUses{tree: tree}
+	for u := range h.by {
+		h.by[u] = map[string][]int32{}
+	}
+	return h
 }
 
 // HeadUsesCap is the most files HeadUses gives for one name. A name used in more files
@@ -512,11 +531,13 @@ type headUses struct {
 const HeadUsesCap = 2048
 
 // IndexHeadUses reads, for the head tree of each of repos that IndexHeads indexed, which
-// of its files call each name and which name it, so an answer about one symbol at the head
-// reads the calls and symbol_refs of those files only. A full scan of calls for one name in
+// of its files call each name, name it and declare it, so an answer about one symbol at the
+// head reads the calls, symbol_refs and symbols of those files only. A full scan of calls for one name in
 // golang/go took 338 to 375 ms and of symbol_refs 252 to 310 ms; the same scans limited to
 // the head's files that use the name took 65 to 80 ms (2026-12-06). Building it for
-// golang/go and tokio read 175,582 call pairs and 154,287 ref pairs in about 4.5 s.
+// golang/go and tokio read 175,582 call pairs and 154,287 ref pairs in about 4.5 s. The
+// symbols of one name in golang/go took 119 to 144 ms, since the table is sorted by blob
+// and not by name; read from a list of 16 to 1,024 blobs they took 31 to 83 ms.
 func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
 	defer perf.Span(ctx, "heads.uses")()
 	byTree := map[string][]*Repo{}
@@ -540,17 +561,18 @@ func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
 	of := func(t string) *headUses {
 		h := idx[t]
 		if h == nil {
-			h = &headUses{tree: t, calls: map[string][]int32{}, refs: map[string][]int32{}}
+			h = newHeadUses(t)
 			idx[t] = h
 		}
 		return h
 	}
 	for _, q := range []struct {
 		col, table string
-		into       func(*headUses) map[string][]int32
+		use        Use
 	}{
-		{"callee", "calls", func(h *headUses) map[string][]int32 { return h.calls }},
-		{"name", "symbol_refs", func(h *headUses) map[string][]int32 { return h.refs }},
+		{"callee", "calls", UseCalls},
+		{"name", "symbol_refs", UseRefs},
+		{"name", "symbols", UseSymbols},
 	} {
 		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.`+q.col+`, x.blob_oid
 FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
@@ -562,7 +584,7 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 				oids[oid] = i
 				blobs = append(blobs, oid)
 			}
-			m := q.into(of(t))
+			m := of(t).by[q.use]
 			m[name] = append(m[name], i)
 			return nil
 		})
@@ -576,12 +598,12 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 			r.hu.Store(h)
 		}
 	}
-	// A head tree with no calls and no refs still has an index: every name has no uses.
+	// A head tree with no calls, refs or symbols still has an index: every name has no uses.
 	for t, rs := range byTree {
 		if _, ok := idx[t]; ok {
 			continue
 		}
-		h := &headUses{tree: t, calls: map[string][]int32{}, refs: map[string][]int32{}}
+		h := newHeadUses(t)
 		for _, r := range rs {
 			r.hu.Store(h)
 		}
@@ -589,11 +611,11 @@ JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{
 	return ctx.Err()
 }
 
-// HeadUses is the files of the tree at commit that call name (refs false) or name it (refs
-// true), when commit is the default branch head and IndexHeadUses has its tree. An empty
-// list means no file of the tree uses the name. ok is false when the index cannot say, or
-// the name is used in more than HeadUsesCap files.
-func (r *Repo) HeadUses(commit git.OID, refs bool, name string) (oids []string, ok bool) {
+// HeadUses is the files of the tree at commit that call, name or declare name (use), when
+// commit is the default branch head and IndexHeadUses has its tree. An empty list means no
+// file of the tree uses the name so. ok is false when the index cannot say, or the name is
+// used so in more than HeadUsesCap files.
+func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok bool) {
 	hu, hf := r.hu.Load(), r.hf.Load()
 	if hu == nil || hf == nil || hu.tree != hf.tree {
 		return nil, false
@@ -601,11 +623,7 @@ func (r *Repo) HeadUses(commit git.OID, refs bool, name string) (oids []string, 
 	if head, ok := r.heads.Get("commit"); !ok || head != commit {
 		return nil, false
 	}
-	m := hu.calls
-	if refs {
-		m = hu.refs
-	}
-	is := m[name]
+	is := hu.by[use][name]
 	if len(is) > HeadUsesCap {
 		return nil, false
 	}
