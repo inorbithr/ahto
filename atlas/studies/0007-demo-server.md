@@ -1800,6 +1800,17 @@ of one per unit (the advisories and speed services had the same gap).
   llms.txt) and ahto.dev; only loopback, documentation and this-network addresses and
   placeholder paths, all dismissed.
 
+## Demo a625d1e5, v0.1.9 (2026-12-06)
+
+- **Demo.** main a625d1e5 deployed, finished at 18:37:02 UTC, once main CI on it was green.
+  The same commit is tagged v0.1.9, so the OpenAPI `info.version` reads `v0.1.9`. Since
+  cf840f86 it carries #1030 and #1032 (tests and docs), #1027 (one severity list and rank),
+  #1033 (sign-in fold, mcp-proxy answers non-object lines) and #1035 (agent turn takes pushed
+  tool results).
+- **Checks.** `/api/healthz` 200 in 0.203 to 0.226 s, three times, and `/api/readyz` 200;
+  demo.ahto.dev `/` and ahto.dev answered 200.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback addresses, dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
