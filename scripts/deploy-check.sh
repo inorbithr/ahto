@@ -62,7 +62,7 @@ ansible_docker() {
   local c=ahto-role-check
   docker rm -f "$c" >/dev/null 2>&1 || true
   trap 'docker rm -f ahto-role-check >/dev/null 2>&1 || true' EXIT
-  docker run -d --name "$c" --privileged --cgroupns=host ubuntu:24.04 bash -c '
+  docker run -d --name "$c" --privileged --cgroupns=host ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 bash -c '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
       gnupg openssh-server apt-transport-https >/dev/null

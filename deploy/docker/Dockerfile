@@ -17,7 +17,7 @@
 # The web app, embedded by scripts/build.sh. README.md and docs/ are read by the docs pages.
 # Pinned by digest, as release.yml pins its images. Node 24 and pnpm 12.9.1 are mise.toml's.
 FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS web
-RUN npm install --global pnpm@12.9.1
+RUN corepack enable && corepack prepare pnpm@12.9.1 --activate
 WORKDIR /src/ui/app
 COPY ui/app/package.json ui/app/pnpm-lock.yaml ui/app/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
