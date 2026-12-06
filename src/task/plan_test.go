@@ -307,8 +307,9 @@ func TestNextAgreesWithPlan(t *testing.T) {
 
 	// A page past the last one is empty too, but the list is not: no hint there.
 	add(t, st, p.GetId(), "c") // a backlog task, so the hint would fire if it were not guarded
-	past := paging.Encode(paging.KindOffset, "5")
-	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId(), PageSize: 1, PageToken: past})
+	pastReq := &taskv1.ListNextRequest{ParentId: p.GetId(), PageSize: 1}
+	pastReq.PageToken = paging.Encode(paging.KindOffset, paging.Scope(pastReq), "5")
+	next, err = st.ListNext(ctx, pastReq)
 	if err != nil || len(next.GetTasks()) != 0 || next.GetHint() != "" {
 		t.Fatalf("next past the last page = %v (hint %q), %v; want an empty page and no hint", next.GetTasks(), next.GetHint(), err)
 	}
