@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -114,25 +113,26 @@ func claudeBase(path string) tapSetting {
 			return v, err
 		},
 		set: func(b []byte, v string) ([]byte, error) {
-			m, e, err := env(b)
-			if err != nil {
+			if _, _, err := env(b); err != nil {
 				return nil, err
 			}
-			if e == nil {
-				e = map[string]any{}
-			}
-			if v == "" {
-				delete(e, key)
-			} else {
-				e[key] = v
-			}
-			if len(e) == 0 {
-				delete(m, "env")
-			} else {
-				m["env"] = e
-			}
-			out, err := json.MarshalIndent(m, "", "  ")
-			return append(out, '\n'), err
+			return rewriteJSON(path, b, func(m map[string]any) error {
+				e, _ := m["env"].(map[string]any)
+				if e == nil {
+					e = map[string]any{}
+				}
+				if v == "" {
+					delete(e, key)
+				} else {
+					e[key] = v
+				}
+				if len(e) == 0 {
+					delete(m, "env")
+				} else {
+					m["env"] = e
+				}
+				return nil
+			})
 		},
 	}
 }

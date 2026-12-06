@@ -103,8 +103,11 @@ the tap on (`--tap-listen off`), it says so and runs nothing.
 `ahto setup --tap` writes the same into the agents' user config, so every run is tapped while
 `ahto serve` runs: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` and the top-level
 `openai_base_url` in `~/.codex/config.toml`, keeping everything else in them. A base URL of
-your own (a proxy, a gateway) is left as it is. `ahto setup --tap=false` takes out only the
-tap's. Grok Build reads its API address from its environment only, so run it as
+your own (a proxy, a gateway) is left as it is: only a plain `http` address on this machine
+under `/tap/` counts as the tap's. `ahto setup --tap=false` takes out only the tap's.
+Claude's `settings.json` is rewritten through JSON: every value stays, numbers exactly, but
+its keys come back sorted and indented by two spaces, and `--tap=false` does not bring the
+old layout back. Both files are written readable by you only (mode 0600). Grok Build reads its API address from its environment only, so run it as
 `ahto agent tap -- grok`.
 
 ## Node stats

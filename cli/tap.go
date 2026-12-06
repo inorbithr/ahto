@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -312,9 +314,20 @@ func tapURL(addr, name, codexAuth string) string {
 	return ""
 }
 
-// isTapURL says whether a base URL is one the tap gives (tapURL), at any address.
+// isTapURL says whether a base URL is one the tap gives (tapURL) at a loopback address:
+// plain http to this machine, its path under /tap/. A proxy of the person's own, even with
+// /tap/ in its path, is not.
 func isTapURL(v string) bool {
-	return strings.HasPrefix(v, "http://") && strings.Contains(v, "/tap/")
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.User != nil || !strings.HasPrefix(u.Path, "/tap/") {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsLoopback()
 }
 
 // tapCommand is args with the model calls of the agent it starts sent through the tap

@@ -387,29 +387,57 @@ func parseJSON(path string, b []byte) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // numbers come back exactly as written
+	if err := d.Decode(&m); err != nil {
 		return nil, fmt.Errorf("%s is not plain JSON (%w); add ahto there by hand", path, err)
+	}
+	if d.More() {
+		return nil, fmt.Errorf("%s is not plain JSON (more than one value); add ahto there by hand", path)
 	}
 	return m, nil
 }
 
 // editJSON sets key.ahto in a JSON config file, keeping everything else in it.
 func editJSON(path, key string, server map[string]any) error {
-	m, err := readJSON(path)
+	b, err := readIfAny(path)
 	if err != nil {
 		return err
 	}
-	servers, _ := m[key].(map[string]any)
-	if servers == nil {
-		servers = map[string]any{}
-	}
-	servers["ahto"] = server
-	m[key] = servers
-	b, err := json.MarshalIndent(m, "", "  ")
+	out, err := rewriteJSON(path, b, func(m map[string]any) error {
+		servers, _ := m[key].(map[string]any)
+		if servers == nil {
+			servers = map[string]any{}
+		}
+		servers["ahto"] = server
+		m[key] = servers
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	return writePrivate(path, append(b, '\n'))
+	return writePrivate(path, out)
+}
+
+// rewriteJSON is the JSON config b read from path with edit applied. Every value stays as
+// it was, numbers exactly, but the file comes back with its keys sorted and indented by two
+// spaces.
+func rewriteJSON(path string, b []byte, edit func(m map[string]any) error) ([]byte, error) {
+	m, err := parseJSON(path, b)
+	if err != nil {
+		return nil, err
+	}
+	if err := edit(m); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if err := e.Encode(m); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // writePrivate writes a config that holds a token: 0600, its folder made if missing, and

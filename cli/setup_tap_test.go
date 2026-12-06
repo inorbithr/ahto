@@ -25,8 +25,20 @@ func TestTapURL(t *testing.T) {
 			t.Errorf("%s %s: %q, want %q", c.name, c.auth, got, c.want)
 		}
 	}
-	if !isTapURL("http://"+tapAt+"/tap/anthropic") || isTapURL("x") || isTapURL("https://x/tap/") {
-		t.Error("isTapURL")
+	for v, want := range map[string]bool{
+		"http://" + tapAt + "/tap/anthropic":  true,
+		"http://[::1]:4319/tap/xai":           true,
+		"http://localhost:4319/tap/openai/v1": true,
+		"x":                                   false,
+		"https://127.0.0.1:4319/tap/x":        false,
+		"http://x/tap/anthropic":              false, // a proxy of the person's own
+		"http://10.0.0.1:80/tap/anthropic":    false,
+		"http://127.0.0.1:4319/v1/tap/x":      false,
+		"http://u@127.0.0.1:4319/tap/x":       false,
+	} {
+		if isTapURL(v) != want {
+			t.Errorf("isTapURL(%q) = %v", v, !want)
+		}
 	}
 }
 
@@ -138,6 +150,23 @@ func TestSetupTapOnAndOff(t *testing.T) {
 	}
 }
 
+// TestSetupTapKeepsNumbersExact: the rest of Claude Code's settings keeps its values, a
+// number past float64's exact range and a 1.50 included.
+func TestSetupTapKeepsNumbersExact(t *testing.T) {
+	s, _, _ := tapSetup(t, true, "claude")
+	claude := filepath.Join(s.home, ".claude", "settings.json")
+	writeFile(t, claude, `{"big":12345678901234567891,"f":1.50,"html":"<a&b>"}`)
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, claude)
+	for _, w := range []string{`"big": 12345678901234567891`, `"f": 1.50`, `"html": "<a&b>"`} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %s in:\n%s", w, got)
+		}
+	}
+}
+
 // TestSetupTapLeavesABaseURLOfTheirOwn: a proxy or gateway of the person's own stays,
 // whether --tap is on or off.
 func TestSetupTapLeavesABaseURLOfTheirOwn(t *testing.T) {
@@ -146,7 +175,7 @@ func TestSetupTapLeavesABaseURLOfTheirOwn(t *testing.T) {
 		claude := filepath.Join(s.home, ".claude", "settings.json")
 		codex := filepath.Join(s.home, ".codex", "config.toml")
 		writeFile(t, claude, `{"env":{"ANTHROPIC_BASE_URL":"x"}}`)
-		writeFile(t, codex, "openai_base_url = \"x\"\n")
+		writeFile(t, codex, "openai_base_url = \"http://x/tap/codex/codex\"\n")
 		if err := s.setup(t.Context(), nil); err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +185,7 @@ func TestSetupTapLeavesABaseURLOfTheirOwn(t *testing.T) {
 		if got := readFile(t, claude); got != `{"env":{"ANTHROPIC_BASE_URL":"x"}}` {
 			t.Errorf("on=%v: claude settings changed:\n%s", on, got)
 		}
-		if got := readFile(t, codex); !strings.HasPrefix(got, "openai_base_url = \"x\"\n") {
+		if got := readFile(t, codex); !strings.HasPrefix(got, "openai_base_url = \"http://x/tap/codex/codex\"\n") {
 			t.Errorf("on=%v: codex config changed:\n%s", on, got)
 		}
 	}
