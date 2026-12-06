@@ -13,8 +13,8 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
-// HeadUses gives, for each name, the head files that call it or name it: the same files a
-// scan of calls or symbol_refs limited to the head tree finds. It cannot say for a commit
+// HeadUses gives, for each name, the head files that call it, name it or declare it: the
+// same files a scan of calls, symbol_refs or symbols limited to the head tree finds. It cannot say for a commit
 // that is not the head, or before IndexHeadUses ran, and a name nothing uses has no files.
 func TestHeadUsesMatchesScan(t *testing.T) {
 	w := laketest.TempLake(t)
@@ -53,7 +53,7 @@ func TestHeadUsesMatchesScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.HeadUses(head, false, "Handle"); ok {
+	if _, ok := r.HeadUses(head, query.UseCalls, "Handle"); ok {
 		t.Fatal("HeadUses answered before the index was built")
 	}
 	if err := e.IndexHeads(t.Context(), []*query.Repo{r}); err != nil {
@@ -77,18 +77,18 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 		slices.Sort(oids)
 		return oids
 	}
-	names := map[string]bool{"Handle": true, "Use": true, "Gone": true, "Lone": true, "Missing": true}
-	for _, table := range []string{"calls", "symbol_refs"} {
-		col, refs := "callee", false
-		if table == "symbol_refs" {
-			col, refs = "name", true
-		}
+	names := map[string]bool{"Handle": true, "Use": true, "Gone": true, "Lone": true, "Old": true, "Missing": true}
+	for _, q := range []struct {
+		table, col string
+		use        query.Use
+	}{{"calls", "callee", query.UseCalls}, {"symbol_refs", "name", query.UseRefs}, {"symbols", "name", query.UseSymbols}} {
+		table, col := q.table, q.col
 		_ = e.Each(t.Context(), `SELECT DISTINCT `+col+` FROM `+table+` WHERE `+col+` IS NOT NULL`, nil, func(row []any) error {
 			names[row[0].(string)] = true
 			return nil
 		})
 		for name := range names {
-			got, ok := r.HeadUses(head, refs, name)
+			got, ok := r.HeadUses(head, q.use, name)
 			if !ok {
 				t.Fatalf("%s %s: HeadUses cannot say at the head", table, name)
 			}
@@ -103,13 +103,35 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	}
 	// The fixture must exercise the index: Handle is called from two head files, and the
 	// dropped file's call to Gone is not the head's.
-	if got, _ := r.HeadUses(head, false, "Handle"); len(got) != 2 {
+	if got, _ := r.HeadUses(head, query.UseCalls, "Handle"); len(got) != 2 {
 		t.Fatalf("Handle: called from %d head files, want 2 (a.go and b.go)", len(got))
 	}
-	if got, _ := r.HeadUses(head, false, "Gone"); len(got) != 0 {
+	if got, _ := r.HeadUses(head, query.UseCalls, "Gone"); len(got) != 0 {
 		t.Fatalf("Gone: called from %v at the head, want none", got)
 	}
-	if _, ok := r.HeadUses(first, false, "Handle"); ok {
+	// Old is declared only in the file the head dropped; Handle only in a.go.
+	if got, _ := r.HeadUses(head, query.UseSymbols, "Old"); len(got) != 0 {
+		t.Fatalf("Old: declared in %v at the head, want none", got)
+	}
+	if got, _ := r.HeadUses(head, query.UseSymbols, "Handle"); len(got) != 1 {
+		t.Fatalf("Handle: declared in %d head files, want 1 (a.go)", len(got))
+	}
+	if _, ok := r.HeadUses(first, query.UseCalls, "Handle"); ok {
 		t.Fatal("HeadUses answered for a commit that is not the head")
+	}
+	// A new state of the same snapshot keeps the heads (KeepFrom) but not the uses index:
+	// a parse rewrites calls, symbol_refs and symbols without a new snapshot.
+	e2, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e2.Close() }()
+	r2, err := e2.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.KeepFrom(r)
+	if _, ok := r2.HeadUses(head, query.UseSymbols, "Handle"); ok {
+		t.Fatal("HeadUses answered from the index of the state before")
 	}
 }
