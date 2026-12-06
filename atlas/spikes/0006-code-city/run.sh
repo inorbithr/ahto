@@ -13,7 +13,7 @@ sh export.sh history                                     # lake -> history.parqu
 ./citylayout -in files.parquet -out city4.arrow -times 4
 ./citylayout -in files.parquet -out city16.arrow -times 16
 ./citylayout -history -in history.parquet -out city2.arrow -events city2-events.arrow -meta city2-meta.json
-(cd web && test -d node_modules || npm i)
+(cd web && test -d node_modules || npm ci)
 python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
 SRV=$!
 trap 'kill $SRV' EXIT
