@@ -814,3 +814,44 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   `brew update && brew install inorbithr/tap/ahto` installed it and `ahto --version` from
   Homebrew's bin prints `ahto version v0.1.8`. Homebrew warns when another `ahto` sits earlier on
   `PATH` (for example a local build in `~/.local/bin`); that one then runs instead.
+
+### The v0.1.9 release stamped `-dirty` and published nothing (2026-12-06)
+
+- **Asked.** Release v0.1.9 with its assets, and the Homebrew formula with it.
+- **Found.** The v0.1.9 release run failed before publish:
+  - The darwin/arm64 full build and all four light builds failed their version check, for
+    example `dist/ahto-darwin-arm64 says 'ahto version v0.1.9-dirty', want 'ahto version v0.1.9'`.
+    Fail-fast cancelled darwin/amd64. Publish, tap and apt were skipped, so v0.1.9 has no assets.
+  - The cause: `mise.toml` sets `lockfile = true` and `mise.lock` is tracked. On a runner,
+    `mise exec` writes that runner's platform into `mise.lock`, the checkout turns dirty, and
+    `scripts/version.sh` (`git describe --tags --always --dirty`) adds `-dirty`.
+  - The Linux full builds run in a container without mise, so they passed.
+  - A local light build at the tag on a clean tree printed `ahto v0.1.9 (light)`, so the
+    bundle key and the build script were not the cause.
+- **Decided.** A tag build stamps the tag itself. `scripts/version.sh` already prefers a
+  non-empty `AHTO_VERSION`, so the workflows set it; no script change. The v0.1.9 tag stays as
+  it is (no tag is moved or deleted). The next release is v0.2.0: the 0.1 line ends at v0.1.9
+  and the version moves to 0.2 (decided 2026-12-06).
+- **Built.** `.github/workflows/release.yml` sets a workflow-level `AHTO_VERSION` to the tag
+  on a `v*` tag ref (empty in the hand-started dry run) and passes it into the Linux container
+  build. `.github/workflows/windows.yml` sets the same in its build step.
+- **Decided (the process).** The fault was caught only after the tag, because nothing ran the
+  macOS and light builds before it. From 2026-12-06 no release tag is pushed without both:
+  - a green rehearsal of the exact commit: release.yml started by hand with the tag it will
+    get, running the tag check, the web app, every full and light build with its version
+    check and install test, and the Windows build;
+  - an overview, `docs/releases/<tag>.md`: what a user gains or must change, not only the
+    list of pull requests. v0.1.8 went out with the generated list only; its overview was
+    written afterwards and added to that release.
+- **Built (the process).** release.yml takes `workflow_dispatch` with a `tag` input. The
+  first job, `tag and highlights`, checks the tag's form, refuses a rehearsal of a tag that
+  exists, and fails a release tag that has no `docs/releases/<tag>.md`. The build, light and
+  Windows jobs run in the rehearsal and stamp the rehearsed tag; publish, image, bundle,
+  winget, tap and apt still run only on a tag push, so the rehearsal reaches no secret.
+  windows.yml takes a `version` input from release.yml in place of its own copy of the
+  expression. `docs/releases/v0.1.8.md` and `docs/releases/v0.2.0.md` are written.
+- **Still open.** `mise exec` still writes `mise.lock` on CI, so any other job that runs
+  `git describe --dirty` sees a dirty tree. Either stop the write on CI or commit every runner
+  platform to the lock.
+- **Proof.** `AHTO_VERSION=v0.2.0 scripts/version.sh` prints `v0.2.0`; with it empty the
+  script falls back to `git describe`. The live proof is the v0.2.0 release run.

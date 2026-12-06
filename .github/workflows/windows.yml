@@ -3,9 +3,10 @@
 # check, and `ahto upgrade` replacing an ahto.exe from that zip. It also builds the installer
 # ahto-windows-amd64.msi (scripts/msi.sh, WiX 5), installs it with msiexec, runs the installed
 # ahto.exe and uninstalls it (issue #624). It is the one definition of
-# the Windows build: release.yml calls it for a tag (job build-windows, web-app true, so the
-# zip embeds the web app) and it runs on its own for a pull request that touches what it
-# proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows and the MSI as ahto-windows-msi (none for a pre-release tag).
+# the Windows build: release.yml calls it for a tag and its rehearsal (job build-windows, web-app true,
+# so the zip embeds the web app, and version, the tag) and it runs on its own for a pull request that touches what it
+# proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows and the MSI as ahto-windows-msi (none for a pre-release:
+# release.yml passes the tag as the input version).
 #
 # Why native: ahto uses cgo for DuckDB (atlas/adr/0003); duckdb-go ships a prebuilt
 # windows-amd64 library for MinGW-w64 (go.duckdb.org/libduckdb/windows-amd64), and the
@@ -35,6 +36,10 @@ on:
         description: "embed the web app from the artifact web-app (built by the calling workflow)"
         type: boolean
         default: false
+      version:
+        description: "the version to stamp and check, v1.2.3 (the release's tag); empty: git describe"
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -69,8 +74,14 @@ jobs:
       - name: build
         env:
           AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
+          # From release.yml, the tag (or the tag its rehearsal checks): `mise exec` writes the
+          # tracked mise.lock, so `git describe --dirty` would add "-dirty" (v0.1.9). The smoke
+          # test below then wants exactly that version. Empty for a pull request or a hand run.
+          AHTO_VERSION: ${{ inputs.version }}
         run: |
-          echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
+          want=${AHTO_VERSION:-$(bash scripts/version.sh)}
+          [[ $want =~ ^[0-9A-Za-z.+_-]+$ ]] || { echo "::error::odd version '$want'"; exit 1; }
+          echo "want=$want" >>"$GITHUB_ENV"
           mise exec -- bash scripts/build.sh windows/amd64
           ls -l dist
           cat dist/SHA256SUMS
@@ -132,7 +143,7 @@ jobs:
       # The MSI (scripts/msi.sh). WiX 5 is pinned: from 6 on, WiX asks for a paid maintenance
       # fee for some uses, and 5 is MS-RL. Version read 2026-12-03 from nuget.org.
       - name: msi, build
-        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+        if: ${{ !contains(inputs.version, '-') }}
         run: |
           dotnet tool install --global wix --version 5.0.2
           export PATH="$PATH:$USERPROFILE/.dotnet/tools"
@@ -149,7 +160,7 @@ jobs:
           echo "AHTO_WINDOWS_SIGNING is set, but no signtool step exists yet (issue 624)" >&2
           exit 1
       - name: smoke, msi installs, runs and uninstalls
-        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+        if: ${{ !contains(inputs.version, '-') }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -171,7 +182,7 @@ jobs:
       # winget.sh on the real MSI: its sum goes into a SHA256SUMS, the script writes the three
       # manifest files for a fixed test tag, and the installer file must carry that sum.
       - name: smoke, winget manifest from the msi
-        if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+        if: ${{ !contains(inputs.version, '-') }}
         run: |
           sum="$(sha256sum dist/ahto-windows-amd64.msi | cut -d' ' -f1)"
           printf '%s  ahto-windows-amd64.msi\n' "$sum" >"$RUNNER_TEMP/SHA256SUMS"
@@ -187,7 +198,7 @@ jobs:
           if-no-files-found: error
       # A pre-release has no MSI (see the ADR): it shares its numeric version, and so its
       # ProductCode, with the release, so MajorUpgrade could not replace it.
-      - if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-')) }}
+      - if: ${{ !contains(inputs.version, '-') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-windows-msi
