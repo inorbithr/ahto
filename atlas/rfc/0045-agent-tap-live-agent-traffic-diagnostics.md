@@ -569,6 +569,19 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   how long Codex's batch span export holds a result before it arrives. Follow-up: a person who
   points Codex's log exporter at the receiver sends records that may carry content into the
   local log store.
+- 2026-12-06: chunk 3h: Codex's log export held to the trace rule. Found (Codex source,
+  checked 2026-12-06): with `otel.exporter` set, Codex sends the same `codex.tool_result` event
+  as a log record, with the tool's `arguments` and `output` on it, so a log export pointed at
+  the receiver put that content in the local log store. Decided: on the loopback receiver with
+  the tap on, a `codex` service's log record named `codex.tool_result` (by its event name or
+  `event.name`) goes through the same matcher and mapper as the span event, becomes the same
+  packet (timed by the record's time, else when it was observed) and is not stored. Codex's
+  other log records are stored as before, as its other span events are. ahto still sets no
+  log exporter and no content option. Proof: `TestCodexToolResult` (log record cases),
+  `TestCodexLogsDivert` (loopback gives one packet with no content or identity and keeps only
+  the other record; remote intake, another service and the tap off keep both and give no
+  packet). The mapper is shared, so `BenchmarkPushCodex` and `TestPushCodexZeroAlloc` cover
+  both paths.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

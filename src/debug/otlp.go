@@ -356,8 +356,8 @@ func (st *Store) addTraces(ctx context.Context, rss []*tracepb.ResourceSpans, di
 				}
 				row.ErrorText = row.StatusMessage
 				for _, e := range s.GetEvents() {
-					if codex && codexToolResult(e) {
-						st.pushCodex(ring, e)
+					if codex && codexToolResult(e.GetName(), e.GetAttributes()) {
+						st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano())
 						continue
 					}
 					ea := attrMap(e.GetAttributes())
@@ -442,13 +442,14 @@ func severityNumber(name string) int32 {
 
 // addLogRecords keeps the records of an export, and each one that carries a Go stack in
 // exception.stacktrace as a crash. With divert (the loopback receiver, not the remote
-// intake) and the agent tap on, Claude Code's hook and MCP connection events go to the
-// tap as packets instead (agentevents.go).
+// intake) and the agent tap on, Claude Code's hook and MCP connection events and Codex's
+// tool results go to the tap as packets instead, and are not stored (agentevents.go).
 func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, divert bool) error {
 	ring := st.tap.Load()
 	for _, rl := range rls {
 		b := resourceBuild(rl.GetResource())
 		claude := divert && ring != nil && strings.HasPrefix(b.Service, claudeService)
+		codex := divert && ring != nil && strings.HasPrefix(b.Service, codexService)
 		var rows []logRow
 		type exc struct {
 			traceID, raw string
@@ -462,6 +463,10 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, 
 						st.pushClaude(ring, k, l)
 						continue
 					}
+				}
+				if codex && codexToolResult(l.GetEventName(), l.GetAttributes()) {
+					st.pushCodex(ring, l.GetAttributes(), l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
+					continue
 				}
 				a := attrMap(l.GetAttributes())
 				n := int32(l.GetSeverityNumber())
