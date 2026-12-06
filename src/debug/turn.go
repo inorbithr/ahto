@@ -40,11 +40,12 @@ func (s *Server) GetAgentTurn(_ context.Context, req *debugv1.GetAgentTurnReques
 	session := req.GetSession()
 	// Newest first, so a turn number that came round again gives its newest exchange: the
 	// scan stops at the request that opened it.
-	// A tool result pushed over OTLP has no turn: it is remembered here, and joins the
-	// turn below when its call id is one the turn's reply asked for.
+	// A tool result with no turn (one pushed over OTLP, or a hook result posted before its
+	// session had a turn) is remembered here, and joins the turn below when it is of this
+	// session or names none, and its call id is one the turn's reply asked for.
 	var pushed uint64
 	scanBack(ring, ring.Last(), sc, func(p *agenttap.Packet) bool {
-		if p.Turn == 0 && pushed == 0 && p.Kind == agenttap.KindToolResult && len(p.CallID) > 0 {
+		if pushed == 0 && unturned(p, session) {
 			pushed = p.Seq
 		}
 		if p.Turn != turn || string(p.Session) != session {
@@ -57,19 +58,26 @@ func (s *Server) GetAgentTurn(_ context.Context, req *debugv1.GetAgentTurnReques
 		return nil, status.Errorf(codes.NotFound, "the agent tap keeps no turn %d of that session", turn)
 	}
 	if pushed != 0 {
-		pushedResults(ring, sc, &sl, resp, pushed)
+		pushedResults(ring, sc, &sl, resp, session, pushed)
 	}
 	slices.SortFunc(resp.Packets, func(a, b *debugv1.AgentPacket) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
 	resp.Span = turnSpan(resp.Packets)
 	return resp, nil
 }
 
-// pushedResults adds to resp the tool results pushed over OTLP whose call id is one of
-// the calls the turn's reply asked for. Codex reports each tool run that way, with its
-// duration and whether it failed. A result comes after the reply, mostly within the
+// unturned reports whether p is a tool result with no turn and a call id that may join
+// a turn of session: one of that session, or one that names no session.
+func unturned(p *agenttap.Packet, session string) bool {
+	return p.Turn == 0 && p.Kind == agenttap.KindToolResult && len(p.CallID) > 0 &&
+		(len(p.Session) == 0 || string(p.Session) == session)
+}
+
+// pushedResults adds to resp the tool results with no turn (see unturned) whose call id
+// is one of the calls the turn's reply asked for. Codex reports each tool run that way
+// over OTLP, with its duration and whether it failed. A result comes after the reply, mostly within the
 // exporter's batch delay, so the scan reads forward from the reply and stops once each
 // call has its result, at hi (the newest pushed result) or when the answer is full.
-func pushedResults(ring *agenttap.Ring, sc *trafficScan, sl *trafficSlab, resp *debugv1.GetAgentTurnResponse, hi uint64) {
+func pushedResults(ring *agenttap.Ring, sc *trafficScan, sl *trafficSlab, resp *debugv1.GetAgentTurnResponse, session string, hi uint64) {
 	var buf [maxPushedCalls]string
 	ids := buf[:0]
 	var reply uint64
@@ -99,7 +107,7 @@ func pushedResults(ring *agenttap.Ring, sc *trafficScan, sl *trafficSlab, resp *
 			if p.Seq > hi || found == all || len(resp.Packets) >= turnMax {
 				return
 			}
-			if p.Turn != 0 || p.Kind != agenttap.KindToolResult {
+			if !unturned(p, session) {
 				continue
 			}
 			for j, id := range ids {

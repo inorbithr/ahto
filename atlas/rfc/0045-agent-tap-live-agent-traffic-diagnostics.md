@@ -238,7 +238,7 @@ RPC is missing from it.
 |---|---|---|
 | `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
 | `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
-| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. A tool result pushed over OTLP (Codex's tool events) joins the turn whose reply asked for its call. The span carries `gen_ai.provider.name` for the built-in routes and `gen_ai.usage.cache_write.input_tokens` when non-zero. |
+| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. A tool result with no turn number (pushed over OTLP, as Codex's tool events are, or a hook result posted before its session had a turn) joins the turn whose reply asked for its call, when its session is the turn's or none. The span carries `gen_ai.provider.name` for the built-in routes and `gen_ai.usage.cache_write.input_tokens` when non-zero. |
 | `GetAgentEfficiency` | `GET /v1/debug/agent/efficiency` | The efficiency table over the packets the ring holds, for an agent and a session. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
@@ -627,9 +627,12 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   for. The lookup runs only when the scan met a pushed result with an id, reads forward from
   the reply, since a result follows its call within the exporter's batch delay, and stops
   once each call has its result. A first version read back from the newest pushed result and
-  cost 186 us a turn in the benchmark; reading forward costs 131 to 141 us. Only Codex's
-  results are decoded today; Claude Code's `claude_code.tool_result` event also carries
-  `tool_use_id` and is the next step. Proof: `TestGetAgentTurn` (the pushed result in seq
+  cost 186 us a turn in the benchmark; reading forward costs 131 to 141 us. The match takes
+  any tool result with no turn number whose session is the turn's or none, so a `call_id`
+  reused by another conversation stays out; that covers Codex's OTLP results and a Claude
+  Code hook result posted before its session had a turn. Claude Code's own
+  `claude_code.tool_result` OTLP event also carries `tool_use_id`, which is not decoded yet,
+  and is the next step. Proof: `TestGetAgentTurn` (the pushed result in seq
   order with its span event, a result for another call left out, the two new attributes, and
   neither on a turn without a route or cache write), `TestProviderName`,
   `TestGetAgentTurnAllocs` (34 blocks a wire turn, 50 with two pushed results), race tests

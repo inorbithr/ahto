@@ -45,7 +45,8 @@ func attrsByKey(as []*debugv1.Attribute) map[string]string {
 
 // TestGetAgentTurn: a turn gives its own exchange oldest first, however its packets
 // interleave with another session's, and its span; a tool result pushed over OTLP joins
-// the turn whose reply asked for its call, and one for another call does not; one in
+// the turn whose reply asked for its call, and one for another call or another session
+// does not; one in
 // flight has no span; a turn number that came round again gives its newest exchange; an
 // unknown turn, turn 0 and a gateway without the tap are refused.
 func TestGetAgentTurn(t *testing.T) {
@@ -82,7 +83,9 @@ func TestGetAgentTurn(t *testing.T) {
 			agenttap.SetField(&p.Error, agenttap.ToolFailed)
 		}
 	}
-	pr := push(ring, agenttap.KindToolResult, "codex", otlp("mcp_1"))
+	// The same call id from another conversation stays out; one of this session joins.
+	push(ring, agenttap.KindToolResult, "codex", func(p *agenttap.Packet) { otlp("mcp_1")(p); agenttap.SetField(&p.Session, "b") })
+	pr := push(ring, agenttap.KindToolResult, "codex", func(p *agenttap.Packet) { otlp("mcp_1")(p); agenttap.SetField(&p.Session, "a") })
 	push(ring, agenttap.KindToolResult, "codex", otlp("mcp_9"))
 
 	got, err := s.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Session: "a", Turn: 1})
