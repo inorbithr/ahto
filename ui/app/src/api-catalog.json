@@ -117,6 +117,13 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentEfficiency",
+    "method": "GET",
+    "path": "/v1/debug/agent/efficiency",
+    "description": "Says how well the agents use the tools they are offered, over the packets the tap\nkeeps: per tool, MCP server and skill tool, how often requests offered it, how often\nreplies called it, how often it was offered and not called, what its definition cost\nin bytes, and the tokens around its calls; per model, the summary of its replies. It\nfails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never\nsee this rpc."
+  },
+  {
+    "tag": "debug",
     "name": "GetAgentSession",
     "method": "GET",
     "path": "/v1/debug/agent/sessions/{id}",
