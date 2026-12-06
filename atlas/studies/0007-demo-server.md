@@ -1772,6 +1772,20 @@ of one per unit (the advisories and speed services had the same gap).
   llms.txt) and ahto.dev; only loopback, documentation and this-network addresses, a masked
   key prefix and masked emails in examples, placeholder paths, all dismissed.
 
+## Demo f8621961 (2026-12-06)
+
+- **Demo.** main f8621961 (`v0.1.8-173-gf8621961`) deployed from 14:21:10 to 14:22:23 UTC, once
+  main CI on it was green. Since 5a8065b7 it carries #995 (a `page_token` tied to the request
+  that made it), #974 (explain finds a name's head callers and references from an in-memory
+  index), #1001 (tool call id on agent tap tool packets), #997 (the Homebrew formula passes
+  `brew style` and `brew audit`) and a docs record (#1006).
+- **Checks.** `/api/healthz` 200 in 0.205 to 0.229 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo (page, bundles, chunks, OpenAPI and llms.txt) and
+  ahto.dev; only loopback, documentation and this-network addresses, a masked key prefix and
+  masked emails in examples, placeholder paths, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
