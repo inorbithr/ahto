@@ -88,7 +88,6 @@ func TestCodeFindings(t *testing.T) {
 		"secret:generic-secret:config/settings.go:4":   securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:generic-secret:.env:2":                 securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:private-key:certs/server.pem:1":        securityv1.Severity_SEVERITY_CRITICAL,
-		"secret:aws-access-key:auth/auth_test.go:3":    securityv1.Severity_SEVERITY_LOW, // a test file's
 		"dangerous_call:go-exec-variable:cmd/run.go:5": securityv1.Severity_SEVERITY_MEDIUM,
 		"sensitive_file:env-file:.env":                 securityv1.Severity_SEVERITY_HIGH,
 		"sensitive_file:pem-file:certs/server.pem":     securityv1.Severity_SEVERITY_MEDIUM,
@@ -107,7 +106,7 @@ func TestCodeFindings(t *testing.T) {
 	if len(byID) != len(want) || fl.GetTotal() != int64(len(want)) {
 		t.Errorf("findings = %d (total %d), want %d", len(byID), fl.GetTotal(), len(want))
 	}
-	if k := fl.GetKinds(); len(k) != 5 || k[2].GetValue() != "secret" || k[2].GetCount() != 5 ||
+	if k := fl.GetKinds(); len(k) != 5 || k[2].GetValue() != "secret" || k[2].GetCount() != 4 ||
 		k[3].GetValue() != "dangerous_call" || k[3].GetCount() != 1 || k[4].GetValue() != "sensitive_file" || k[4].GetCount() != 2 {
 		t.Errorf("kinds = %v", k)
 	}
@@ -117,9 +116,22 @@ func TestCodeFindings(t *testing.T) {
 		}
 		return s
 	}
-	if got := strings.Join(folders(), ","); got != ".=2,certs=2,config=2,auth=1,cmd=1" {
+	if got := strings.Join(folders(), ","); got != ".=2,certs=2,config=2,cmd=1" {
 		t.Errorf("folders = %s", got)
 	}
+	// A secret in a test file is set aside: not listed, not counted, shown with aside=true.
+	if fl.GetAside() != 1 {
+		t.Errorf("aside = %d, want 1", fl.GetAside())
+	}
+	var as securityv1.ListFindingsResponse
+	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "aside": {"true"}}), &as); err != nil {
+		t.Fatal(err)
+	}
+	if as.GetTotal() != 1 || as.GetFindings()[0].GetId() != "secret:aws-access-key:auth/auth_test.go:3" ||
+		as.GetFindings()[0].GetAside() != "tests" || as.GetAside() != 1 {
+		t.Errorf("aside list = %v", &as)
+	}
+
 	// direct_only leaves out only the dependencies that are not direct.
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "direct_only": {"true"}}), &fl); err != nil {
 		t.Fatal(err)
@@ -132,7 +144,7 @@ func TestCodeFindings(t *testing.T) {
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"sensitive_file"}}), &fl); err != nil {
 		t.Fatal(err)
 	}
-	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 5 || strings.Join(folders(), ",") != ".=1,certs=1" {
+	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 4 || strings.Join(folders(), ",") != ".=1,certs=1" {
 		t.Errorf("sensitive files = %v", &fl)
 	}
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "query": {"settings.go"}, "severity_min": {"SEVERITY_HIGH"}}), &fl); err != nil {
@@ -150,6 +162,9 @@ func TestCodeFindings(t *testing.T) {
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != int64(len(want)) || p.GetAdvisories() != 0 ||
 		len(p.GetByKind()) != 5 || p.GetCode().GetFiles() < 6 || p.GetCode().GetSkipped() < 1 || p.GetCode().GetTruncated() {
 		t.Errorf("posture = %v", &p)
+	}
+	if p.GetAside() != 1 {
+		t.Errorf("posture aside = %d, want 1", p.GetAside())
 	}
 	counted := map[string]string{}
 	for _, c := range p.GetCode().GetCounted() {
@@ -196,5 +211,118 @@ func TestCodeFindings(t *testing.T) {
 	}
 	if resp, body := f.get(t, "/v1/security/findings/stream?repo="+url.QueryEscape(repo)+"&kinds=nope"); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("an unknown kind: %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestKeyFixtures: a key file that only a test in its folder reads is set aside (golang/go's
+// crypto/x509/platform_root_key.pem); the same key read by production code, or only
+// resembling a test's file name, stays graded.
+func TestKeyFixtures(t *testing.T) {
+	fake := secscantest.Fake()
+	key := fake["private-key"] + "\n"
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "x509/key.pem", key, "fixture")
+	gittest.Commit(t, w, "x509/x_test.go", "package x509\n\nfunc TestKey() { _ = read(\"key.pem\") }\n", "its test")
+	gittest.Commit(t, w, "app/key.pem", key, "shipped key")
+	gittest.Commit(t, w, "app/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "reader")
+	gittest.Commit(t, w, "app/other_test.go", "package main\n\nfunc TestOther() {}\n", "unrelated test")
+	gittest.Commit(t, w, "both/key.pem", key, "key named by code and a test")
+	gittest.Commit(t, w, "both/main.go", "package main\n\nfunc main() { _ = read(\"key.pem\") }\n", "shipped reader")
+	gittest.Commit(t, w, "both/key_test.go", "package main\n\nfunc TestKey() { _ = read(\"key.pem\") }\n", "test reader")
+	gittest.Commit(t, w, "lib/key.pem", key, "lookalike")
+	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
+	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
+	gittest.Git(t, w, "tag", "v1")
+	// The sync must not reach the real feeds (a 222 MB npm zip among them): a hang, #824.
+	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
+"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/example/other","events":[{"introduced":"0"}]}]}]}`})
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	ids := func(aside bool) string {
+		var fl securityv1.ListFindingsResponse
+		q := url.Values{"repo": {repo}}
+		if aside {
+			q.Set("aside", "true")
+		}
+		resp, body := f.get(t, "/v1/security/findings?"+q.Encode())
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%d %s", resp.StatusCode, body)
+		}
+		if err := protojson.Unmarshal(body, &fl); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range fl.GetFindings() {
+			got = append(got, x.GetPath()+"="+x.GetAside())
+		}
+		slices.Sort(got)
+		return strings.Join(slices.Compact(got), ",")
+	}
+	if got, want := ids(false), "app/key.pem=,both/key.pem=,lib/key.pem="; got != want {
+		t.Errorf("graded = %s, want %s", got, want)
+	}
+	if got, want := ids(true), "web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
+		t.Errorf("aside = %s, want %s", got, want)
+	}
+}
+
+// TestRustAuditCounted crawls a tiny Rust repository with an unsafe block and a transmute
+// and reads it back the way the MCP tools do (REST): the audit rules are counted in the
+// posture (security_get_posture, code.counted), never listed by security_list_findings,
+// with or without aside (issue #955: an empty list is the design, the counts are the answer).
+func TestRustAuditCounted(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/lib.rs", "pub fn f(p: *const u32) -> f32 {\n"+
+		"    let a = unsafe { *p };\n"+
+		"    unsafe { std::mem::transmute::<u32, f32>(a) }\n}\n", "unsafe")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	for _, aside := range []string{"false", "true"} {
+		var fl securityv1.ListFindingsResponse
+		f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"dangerous_call"}, "aside": {aside}}, &fl)
+		if fl.GetTotal() != 0 {
+			t.Errorf("aside=%s: audit hits listed: %v", aside, &fl)
+		}
+	}
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	counted := map[string]int64{}
+	for _, c := range p.GetCode().GetCounted() {
+		counted[c.GetRuleId()] = c.GetCount()
+	}
+	if want := map[string]int64{"rust-unsafe-block": 2, "rust-transmute": 1}; !maps.Equal(counted, want) {
+		t.Errorf("counted = %v, want %v", counted, want)
 	}
 }

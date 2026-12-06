@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -20,7 +22,14 @@ import (
 )
 
 // runCLI runs ahto with a config file holding body and returns stdout.
-func runCLI(t *testing.T, body string, args ...string) (string, error) {
+func runCLI(t testing.TB, body string, args ...string) (string, error) {
+	t.Helper()
+	out, _, err := runCLI2(t, body, args...)
+	return out, err
+}
+
+// runCLI2 is runCLI that also returns stderr.
+func runCLI2(t testing.TB, body string, args ...string) (string, string, error) {
 	t.Helper()
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "LAKE_DIR"} {
 		t.Setenv(EnvPrefix+k, "")
@@ -29,11 +38,11 @@ func runCLI(t *testing.T, body string, args ...string) (string, error) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := New("test")
-	cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
+	cmd.Writer, cmd.ErrWriter = &out, &errOut
 	err := cmd.Run(t.Context(), append([]string{"ahto", "--config", path, "--log-level", "error"}, args...))
-	return out.String(), err
+	return out.String(), errOut.String(), err
 }
 
 // ahto doctor fails on a Git older than 2.42.0, warns on one that may lack the
@@ -45,12 +54,12 @@ func TestDoctor(t *testing.T) {
 		s.SetDefaults()
 		s.Dir = t.TempDir()
 		s.Git.Binary = gittest.FakeVersion(t, v)
-		checks := doctor(ctx, s)
-		if len(checks) != 3 || checks[0].Name != "git" || checks[0].Level != want {
+		checks := doctor(ctx, s, agent.Dispatch{})
+		if len(checks) < 3 || checks[0].Name != "git" || checks[0].Level != want {
 			t.Errorf("git %s: %+v", v, checks)
 		}
 		for _, c := range checks[1:] {
-			if c.Level != git.CheckOK {
+			if c.Level != git.CheckOK && !strings.HasPrefix(c.Name, "sandbox") {
 				t.Errorf("git %s: %+v", v, c)
 			}
 		}
@@ -58,12 +67,23 @@ func TestDoctor(t *testing.T) {
 
 	bin := gittest.FakeVersion(t, "2.41.0")
 	out, err := runCLI(t, "lake:\n  git:\n    binary: "+bin+"\n", "doctor", "-o", "json")
-	if err == nil || !strings.Contains(err.Error(), "1 of 3 checks failed") {
+	if err == nil || !strings.Contains(err.Error(), "1 of ") {
 		t.Errorf("doctor with git 2.41.0: %v", err)
 	}
 	var checks []check
-	if jerr := json.Unmarshal([]byte(out), &checks); jerr != nil || len(checks) != 3 {
+	if jerr := json.Unmarshal([]byte(out), &checks); jerr != nil || len(checks) < 4 {
 		t.Errorf("doctor -o json = %q, %v", out, jerr)
+	}
+
+	// The sandbox group never fails doctor on a peer that does not use the sandbox, and
+	// off Linux it says "not available".
+	for _, c := range checkSandbox(agent.Dispatch{}) {
+		if c.Level == git.CheckError || !strings.HasPrefix(c.Name, "sandbox") {
+			t.Errorf("sandbox check on an unconfigured peer: %+v", c)
+		}
+		if runtime.GOOS != "linux" && !strings.Contains(c.Message, "not available on "+runtime.GOOS) {
+			t.Errorf("sandbox check off Linux: %+v", c)
+		}
 	}
 
 	file := filepath.Join(t.TempDir(), "file")

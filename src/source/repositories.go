@@ -135,7 +135,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	for _, i := range page {
 		repo, err := s.repository(ctx, st, rows[i].RepositoryRow)
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		if req.GetStats() {
 			repo.Stats = rows[i].stats.message(hide)
@@ -193,8 +193,10 @@ type repoStats struct {
 	lastAuthor string
 	// lastSubject is the first line of the head's message, emails not yet hidden.
 	lastSubject string
-	// firstTS is the author time of the earliest change, 0 when unknown; names is every
-	// author's name, one each, and nameless how many authors have none, for LakeTotals.
+	// firstTS is the author time of the earliest change at or after query.MinPlausibleTS (owners skips
+	// earlier ones), 0 when unknown. lastTS is the head's author time, or the newest such change when
+	// the head's is not plausible, 0 when unknown. names is every author's name, one each, and
+	// nameless how many authors have none, for LakeTotals.
 	firstTS  int64
 	names    []string
 	nameless int64
@@ -265,6 +267,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 	}
 	people := query.ByName(authors)
 	out.people = int64(len(people))
+	var newest int64 // the newest plausible change of any author, for a head with no plausible date
 	for _, p := range people {
 		name := strings.TrimSpace(deref(p.Name))
 		if name == "" {
@@ -278,6 +281,9 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		if p.First != nil && (out.firstTS == 0 || *p.First < out.firstTS) {
 			out.firstTS = *p.First
 		}
+		if p.Last != nil {
+			newest = max(newest, *p.Last) // owners sets Last only from plausible times
+		}
 	}
 	fs, err := r.FileSummary(ctx, head, "", 0)
 	if err != nil {
@@ -289,11 +295,14 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 		return nil, err
 	}
 	if len(last) > 0 {
-		if last[0].AuthorTS != nil {
+		if last[0].AuthorTS != nil && query.Plausible(*last[0].AuthorTS) {
 			out.lastTS = *last[0].AuthorTS
 		}
 		out.lastAuthor = deref(last[0].Author)
 		out.lastSubject = deref(last[0].Subject)
+	}
+	if out.lastTS == 0 {
+		out.lastTS = newest
 	}
 	return out, nil
 }
@@ -496,7 +505,7 @@ func (s *Server) sharedAuthors() function.Builtin {
 a AS (SELECT ` + query.AuthorKeySQL("c") + ` AS k, c.author_name, c.author_ts, c.commit_oid, l.repo, l.repo_id
   FROM ` + lake.TableRepoCommits + ` rc JOIN live l ON l.repo_id = rc.repo_id JOIN commits c ON c.commit_oid = rc.commit_oid)
 SELECT ` + query.HideEmailsSQL("arg_max(author_name, author_ts)") + ` AS author, count(DISTINCT repo) AS repo_count,
-  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) AS last_time
+  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) FILTER (WHERE ` + query.PlausibleSQL("author_ts") + `) AS last_time
 FROM a WHERE k IS NOT NULL GROUP BY k
 HAVING count(DISTINCT repo) >= 2 AND (?::VARCHAR IS NULL OR bool_or(repo_id = ?))
 ORDER BY repo_count DESC, commits DESC, author LIMIT ` + limit(call), args, nil

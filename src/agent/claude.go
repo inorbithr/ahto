@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
 // claudeAgent runs `claude -p` with stream-json output.
@@ -27,7 +29,24 @@ func newClaude(cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
 // anthropic runs the claude CLI in API key mode against its base_url (RFC 0016).
 func newClaudeAs(name, kind string, cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
 	return &claudeAgent{cliAgentBase{name: name, kind: kind, cfg: cfg, mcp: mcp, on: on,
-		api: egress.Route{Upstream: cmp.Or(cfg.BaseURL, "https://api.anthropic.com"), Header: "x-api-key", Prefix: "/v1/"}}}
+		api: egress.Route{Upstream: cmp.Or(cfg.BaseURL, AnthropicAPI), Header: "x-api-key", Prefix: "/v1/"}}}
+}
+
+// modelHost is the host of the model API the agent's route sends to (its base_url), and
+// whether that host is this machine. A run's patch names this host, not a fixed one.
+func (a *claudeAgent) modelHost() (host string, local bool) {
+	u, err := url.Parse(a.api.Upstream)
+	if err != nil {
+		return "", false
+	}
+	return u.Hostname(), loopback.Host(u.Hostname())
+}
+
+// anthropicAPI says whether the agent's route goes to the Anthropic API, the only place
+// the CLI's own price (total_cost_usd) is a real one.
+func (a *claudeAgent) anthropicAPI() bool {
+	h, _ := a.modelHost()
+	return strings.EqualFold(h, ModelAPIHost)
 }
 
 // Run starts the CLI. In API key mode it first starts a credential proxy for the run, so
@@ -45,7 +64,7 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
+	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI()}, done)
 }
 
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
@@ -186,6 +205,7 @@ type claudeParser struct {
 	text    string
 	isError bool
 	done    bool
+	noCost  bool // the base URL is not the Anthropic API: the CLI's price is a guess, drop it
 }
 
 type claudeLine struct {
@@ -243,9 +263,18 @@ func (p *claudeParser) line(b []byte) []Event {
 	case "result":
 		p.done, p.text, p.isError = true, l.Result, l.IsError
 		out = append(out, Event{Kind: EventUsage, Usage: &Usage{InputTokens: l.Usage.InputTokens + l.Usage.CacheCreation,
-			OutputTokens: l.Usage.OutputTokens, CachedTokens: l.Usage.CacheRead, CostUSD: l.CostUSD, Turns: l.NumTurns}})
+			OutputTokens: l.Usage.OutputTokens, CachedTokens: l.Usage.CacheRead, CostUSD: p.cost(l.CostUSD), Turns: l.NumTurns}})
 	}
 	return out
+}
+
+// cost is the CLI's total_cost_usd, or 0 when the tokens were not Anthropic's: the CLI
+// prices them as Claude tokens whatever the base URL is.
+func (p *claudeParser) cost(c float64) float64 {
+	if p.noCost {
+		return 0
+	}
+	return c
 }
 
 func (p *claudeParser) result() (string, error) {

@@ -36,7 +36,7 @@ func (f *fnStub) last(t *testing.T) *functionv1.CallRequest {
 	return f.calls[len(f.calls)-1]
 }
 
-// The bare /mcp lists explain_symbol, explain_change, impact and relevant_tests as read-only
+// The bare /mcp lists explain_symbol, explain_change, impact, relevant_tests and hot_files as read-only
 // tools; calling one on a loopback gateway with a write token and no Ahto-Write header
 // works, as a Call of a built-in only reads; the same Call of a function that is not a
 // built-in is still refused.
@@ -44,15 +44,22 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	stub := new(fnStub)
 	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
 	_, url := serveWith(t, Settings{WriteToken: "s3cret-write-token"}, Options{
-		Local:   []Local{fn},
-		Builtin: func(name string) bool { return name == "explain_symbol" || name == "impact" },
+		Local: []Local{fn},
+		Builtin: func(name string) bool {
+			return slices.Contains([]string{"explain_symbol", "impact", "relevant_tests", "explain_change"}, name)
+		},
 	})
 	bare := connectTo(t, url+"/mcp")
 	listed := map[string]*mcp.Tool{}
 	for _, tool := range listTools(t, bare) {
 		listed[tool.Name] = tool
 	}
-	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests"} {
+	// function_call reaches built-ins and sandboxed wasm functions, which only read: its
+	// hints say so, though a wasm Call still needs a write grant.
+	if a := listed["function_call"].Annotations; !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
+		t.Errorf("function_call hints: %+v", a)
+	}
+	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests", "hot_files"} {
 		tool := listed[name]
 		if tool == nil {
 			t.Errorf("bare /mcp lacks %s", name)
@@ -64,7 +71,14 @@ func TestMCPDirectBuiltins(t *testing.T) {
 		}
 		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 		want := []string{"repository", "commit", "name", "path", "limit"}
-		if name != "explain_symbol" {
+		switch name {
+		case "hot_files":
+			want = []string{"repository", "commit", "last", "since", "until", "path", "limit"}
+			if last, _ := props["last"].(map[string]any); last["type"] != "integer" {
+				t.Errorf("hot_files last: %v", last)
+			}
+		case "explain_symbol":
+		default:
 			want = append(want, "paths", "diff")
 		}
 		for _, p := range want {
@@ -95,6 +109,17 @@ func TestMCPDirectBuiltins(t *testing.T) {
 	}
 	if res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": "explain_symbol"}}); err != nil || res.IsError {
 		t.Errorf("function_call of a built-in: %+v, %v", res, err)
+	}
+	// repo is an alias of repository on every direct built-in; both names that differ are refused.
+	for _, name := range []string{"explain_symbol", "impact", "relevant_tests", "explain_change"} {
+		res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"repo": "r2", "name": "Parse"}})
+		if err != nil || res.IsError || stub.last(t).GetRepository() != "r2" || stub.last(t).GetName() != name {
+			t.Errorf("%s with repo: %+v, %v, %v", name, res, err, stub.last(t))
+		}
+		res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{"repo": "r2", "repository": "r3", "name": "Parse"}})
+		if err != nil || !res.IsError || !strings.Contains(text(t, res), "differ") {
+			t.Errorf("%s with repo and repository that differ: %+v, %v", name, res, err)
+		}
 	}
 	// Bad input is a tool error, not a call.
 	for _, args := range []map[string]any{{}, {"name": "x", "nope": 1}} {

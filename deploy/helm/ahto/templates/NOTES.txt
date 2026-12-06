@@ -1,0 +1,23 @@
+ahto {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {{ include "ahto.fullname" . }}.
+
+The gateway has no sign-in. Keep it on the cluster network or behind your own
+authenticating proxy.
+
+{{- if .Values.ingress.enabled }}
+Ingress hosts:
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else }}
+
+Reach it from this machine:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ahto.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://127.0.0.1:8080/healthz
+{{- end }}
+
+Crawl a repository:
+  kubectl --namespace {{ .Release.Namespace }} exec deploy/{{ include "ahto.fullname" . }} -- ahto crawl https://github.com/golang/example
+{{- if not .Values.persistence.enabled }}
+
+persistence.enabled is false: the lake is an emptyDir and goes with the pod.
+{{- end }}

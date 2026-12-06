@@ -1,9 +1,13 @@
-// Package loopback says whether a host or an address is this machine. It is the one check
-// behind every listener that must stay on loopback (protocol.listen, --pprof-listen,
-// --otlp-listen) and behind the gateway's Host and Origin checks.
+// Package loopback says whether a host or an address is this machine, and serves a
+// handler on one. It is the one check behind every listener that must stay on loopback
+// (protocol.listen, and through Serve --pprof-listen, --otlp-listen and --tap-listen) and
+// behind the gateway's Host and Origin checks.
 package loopback
 
-import "net"
+import (
+	"net"
+	"net/url"
+)
 
 // Host reports whether host is this machine: "localhost" or a loopback IP. An empty host
 // (which listens on every address) is not.
@@ -22,4 +26,14 @@ func Addr(addr string) bool {
 		return Host(host)
 	}
 	return Host(addr)
+}
+
+// HTTPSOrLocal reports whether u may be dialled as an upstream: https, or http to a
+// loopback host (a model or release server on this machine). It needs a host. It is the one
+// copy of this rule; a caller adds its own checks (credentials, path) and its own wording.
+func HTTPSOrLocal(u *url.URL) bool {
+	if u.Hostname() == "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && Host(u.Hostname())
 }

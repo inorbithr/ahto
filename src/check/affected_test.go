@@ -41,7 +41,8 @@ func goHit(file, test string) Hit {
 // notes what it cannot run.
 func TestPlanTests(t *testing.T) {
 	root := tree(t, "go.mod", "a/a_test.go", "a/b_test.go", "b/b_test.go", "c/c_test.go",
-		"tools/go.mod", "tools/x/x_test.go", "py/test_m.py", "py/test_n.py", "js/x.test.js")
+		"tools/go.mod", "tools/x/x_test.go", "py/test_m.py", "py/test_n.py", "js/x.test.js", "js/y.test.ts", "rs/tests/api.rs",
+		"web/package.json", "web/src/a.test.ts", "web/src/b.test.ts", "crate/Cargo.toml", "crate/src/lib.rs")
 	hits := []Hit{
 		{Why: notFound + "name: NoSuch"},
 		goHit("a/b_test.go", "TestB"),
@@ -57,14 +58,25 @@ func TestPlanTests(t *testing.T) {
 		{Path: "py/test_n.py", Command: "pytest py/test_n.py"}, // the whole file wins
 		{Path: "js/x.test.js", Why: "in the directory of the change"},
 		{Path: "js/x.test.js", Why: "calls it"},
+		{Path: "js/y.test.ts", Command: "npx jest js/y.test.ts"},
+		{Path: "rs/tests/api.rs", Test: "it_works", Command: "cargo test --test api it_works"},
+		{Path: "web/src/a.test.ts", Command: "cd web && npx vitest run src/a.test.ts"},
+		{Path: "web/src/b.test.ts", Command: "cd web && npx vitest run src/b.test.ts"},
+		{Path: "web/src/a.test.ts", Command: "cd web && npx vitest run src/a.test.ts"}, // a duplicate
+		{Path: "crate/src/lib.rs", Test: "tests::one", Command: "cargo test --manifest-path crate/Cargo.toml tests::one"},
+		{Path: "crate/src/lib.rs", Test: "tests::two", Command: "cargo test --manifest-path crate/Cargo.toml tests::two"},
 		{Path: "a/a_test.go", Command: "go test ./a", Why: "in the directory of the change"},
 	}
 	jobs, notes := PlanTests(root, hits, []string{"c/c.go", "c/c_test.go", "a/a.go"})
 	want := []Job{
+		{Name: "cargo --test api", Args: []string{"cargo", "test", "--test", "api", "--", "it_works"}},
+		{Name: "cargo crate", Dir: "crate", Args: []string{"cargo", "test", "--", "tests::one", "tests::two"}},
 		{Name: "go ./a", Args: []string{"go", "test", "./a"}},
 		{Name: "go ./b", Args: []string{"go", "test", "./b"}},
 		{Name: "go ./c", Args: []string{"go", "test", "./c"}},
 		{Name: "go ./tools/x", Dir: "tools", Args: []string{"go", "test", "./x", "-run", "^(TestX)$"}},
+		{Name: "npx jest", Args: []string{"npx", "--no-install", "jest", "js/y.test.ts"}},
+		{Name: "npx vitest run in web", Dir: "web", Args: []string{"npx", "--no-install", "vitest", "run", "src/a.test.ts", "src/b.test.ts"}},
 		{Name: "pytest", Args: []string{"pytest", "py/test_m.py::test_one", "py/test_n.py"}},
 	}
 	if !reflect.DeepEqual(jobs, want) {

@@ -12,6 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -44,11 +45,7 @@ func newLake(t *testing.T, src string, edit func(*lake.Settings)) (*lake.Lake, l
 	if edit != nil {
 		edit(&s)
 	}
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
+	l := laketest.OpenWrite(t, s)
 	crawlInto(t, l, s, src)
 	return l, s
 }
@@ -323,11 +320,7 @@ func TestRunShallowSnapshot(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
+	l := laketest.OpenWrite(t, s)
 	in, err := crawl.ResolveInputs(s, []string{"file://" + src})
 	if err != nil {
 		t.Fatal(err)

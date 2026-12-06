@@ -28,8 +28,8 @@ import (
 
 // Route is one upstream and the credential added to every request sent to it.
 type Route struct {
-	// Upstream is the base URL requests go to. It must be https. A path in it is
-	// joined in front of the request's path.
+	// Upstream is the base URL requests go to. It must be https, or http to a loopback host. A path in it
+	// is joined in front of the request's path.
 	Upstream string
 	// Header is the header that carries the credential, such as "x-api-key". The client
 	// sends the route's token in the same header: "Bearer <token>" when it is
@@ -87,40 +87,54 @@ type Handler struct {
 // Close it when no request is left.
 func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 	up, err := url.Parse(r.Upstream)
-	if err != nil || up.Scheme != "https" || up.Host == "" {
-		return nil, fmt.Errorf("egress: upstream %q is not an https URL", r.Upstream)
+	if err != nil || !loopback.HTTPSOrLocal(up) {
+		return nil, fmt.Errorf("egress: upstream %q is not an https URL (http only to a loopback host)", r.Upstream)
 	}
 	if http.CanonicalHeaderKey(r.Header) == "" || r.Value == "" {
 		return nil, errors.New("egress: a route needs a header and a value")
 	}
-	rt, stop := r.Transport, func() {}
-	if rt == nil {
-		own := http.DefaultTransport.(*http.Transport).Clone()
-		rt, stop = own, own.CloseIdleConnections
-	}
+	rt, stop := transport(r.Transport)
 	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, stop: stop,
 		log: zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()}
 	h.want = h.token
 	if http.CanonicalHeaderKey(r.Header) == "Authorization" {
 		h.want = "Bearer " + h.token
 	}
-	h.proxy = &httputil.ReverseProxy{
+	h.proxy = newProxy(up, rt, &h.log, func(out http.Header) {
+		for _, k := range dropped {
+			out.Del(k)
+		}
+		out.Del(r.Header)
+		out.Set(r.Header, r.Value)
+	})
+	return h, nil
+}
+
+// transport is rt, or a transport of the caller's own like http.DefaultTransport when rt
+// is nil; stop drops the idle connections of a transport made here.
+func transport(rt http.RoundTripper) (http.RoundTripper, func()) {
+	if rt != nil {
+		return rt, func() {}
+	}
+	own := http.DefaultTransport.(*http.Transport).Clone()
+	return own, own.CloseIdleConnections
+}
+
+// newProxy forwards to up, with headers set by header on the way out. Responses stream:
+// server-sent events flow as they come.
+func newProxy(up *url.URL, rt http.RoundTripper, log *zerolog.Logger, header func(http.Header)) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(up)
-			for _, k := range dropped {
-				pr.Out.Header.Del(k)
-			}
-			pr.Out.Header.Del(r.Header)
-			pr.Out.Header.Set(r.Header, r.Value)
+			header(pr.Out.Header)
 		},
 		Transport:     rt,
-		FlushInterval: -1, // server-sent events flow as they come
+		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-			h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Err(err).Msg("egress: upstream request failed")
+			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Err(err).Msg("egress: upstream request failed")
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
-	return h, nil
 }
 
 // ServeHTTP checks the client token and the path, then forwards with the real credential.

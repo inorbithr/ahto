@@ -1,0 +1,150 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ahto.fullname" . }}
+  labels:
+    {{- include "ahto.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Recreate, not RollingUpdate: two pods must never open the same DuckDB file (values.yaml).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "ahto.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # A changed ahto.yaml restarts the pod.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "ahto.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "ahto.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ahto
+          image: {{ include "ahto.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          args:
+            - --config
+            - /etc/ahto/ahto.yaml
+            {{- toYaml .Values.args | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if .Values.debugIngest.enabled }}
+            - name: otlp-ingest
+              containerPort: {{ .Values.debugIngest.port }}
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.p2p.enabled }}
+            - name: p2p-tcp
+              containerPort: {{ .Values.p2p.port }}
+              protocol: TCP
+            - name: p2p-quic
+              containerPort: {{ .Values.p2p.port }}
+              protocol: UDP
+            {{- end }}
+          env:
+            # So `kubectl exec ... ahto crawl` reads the same ahto.yaml (and so the same lake.dir)
+            # as the gateway; without it the CLI uses its default data dir, not the served lake.
+            # An extraEnv entry named AHTO_CONFIG replaces it (no duplicate key).
+            {{- $hasConfig := false }}
+            {{- range .Values.extraEnv }}{{ if eq .name "AHTO_CONFIG" }}{{ $hasConfig = true }}{{ end }}{{ end }}
+            {{- if not $hasConfig }}
+            - name: AHTO_CONFIG
+              value: /etc/ahto/ahto.yaml
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.debugIngest.enabled }}
+            - name: AHTO_DEBUG_INGEST_LISTEN
+              value: {{ printf "0.0.0.0:%d" (int .Values.debugIngest.port) | quote }}
+            - name: AHTO_DEBUG_INGEST_TOKEN_ENV
+              value: AHTO_DEBUG_INGEST_TOKEN
+            - name: AHTO_DEBUG_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "debugIngest.tokenSecret.name is required when debugIngest.enabled" .Values.debugIngest.tokenSecret.name }}
+                  key: {{ .Values.debugIngest.tokenSecret.key }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /etc/ahto
+              readOnly: true
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "ahto.claimName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "ahto.fullname" . }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

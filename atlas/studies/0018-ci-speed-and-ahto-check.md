@@ -184,3 +184,248 @@ Next steps:
   git-oracle loop is serial per lake. Tests that build a small repository inline still pay for
   git processes. The four lake setups (`crawlInto`, `parsedLake`, `serveLake`,
   `isolateFixture`) repeat the same settings lines and were not folded.
+
+## A docs-only pull request waited for main's verdicts, 2026-12-04
+
+- **Asked** (owner, 2026-12-04): a pull request that only changes docs (README.md) should get a
+  green required `check` in a few minutes, not about 10.
+- **Found** (PR #688, README.md only, job 145058363742, 2026-12-04):
+  - Container init took 1m38s (pull of `ghcr.io/inorbithr/ahto/ci:main`, about 9.4 GB).
+  - `ahto check plan` said "20 of 23 checks would run; caches needed: go lint". Only `mod:verify`,
+    `apt:probe:test` and `release:test` came from cache. `ahto check run` took 7m50s.
+  - Cause: a pull request tests `refs/pull/N/merge`, which was main at 041288fd plus the README.
+    Main had just merged #678 (Go, proto and sdk changes) and its own run was still going, so
+    no verdict existed for those input hashes. The pull request redid main's work: every `@go`
+    check, proto, ui, docs:public, merge-markers and secrets.
+  - The required check is the context `check` (ruleset 28261707). A job skipped through its
+    `if:` still counts as success for it.
+  - `ui` really reads README.md and docs/: `ui/app/vite.config.ts` and `src/docs-data.ts` cut
+    them into the /docs pages at build time and the tests assert on them. So `ui` stays an
+    input-changed check for a README edit. `docs:public` is an awk script (no tools), `secrets`
+    needs gitleaks and `ui` needs node and pnpm, both in the CI image only.
+- **Decided:**
+  1. On a `pull_request` event, a check whose inputs are byte-identical between the base side
+     of the merge (`HEAD^1`, the base branch tip) and `HEAD` did not change in this pull
+     request, so main's own run owns it and the pull request skips it ("unchanged from base;
+     main's CI owns it"). Same pathspecs as the key (`git diff --name-only HEAD^1 HEAD -- specs`),
+     so there is one definition of a check's inputs.
+  2. Checks with `salt: commit` (`merge-markers`, `secrets`) always run, since they read the
+     history. Checks whose inputs changed run.
+  3. Fail safe: the skip is on only when HEAD has exactly two parents and both resolve
+     (`Repo.PullRequestBase`). A plain commit, a shallow fetch or an unreadable parent runs
+     every check as before, with a line on stderr. The checkout is `fetch-depth: 0` so both
+     parents are present.
+  3a. The skip is also off for the whole run when the pull request changes how checks run:
+     anything under `ci/`, `.github/workflows`, `src/check` or `entrypoint/check` differs
+     between `HEAD^1` and `HEAD` (`Repo.SkipBase`). The `go` group excludes `ci/` and
+     `.github`, so equal inputs alone would have skipped every Go check for an edit to
+     `ci/checks.json`, `ci/Dockerfile`, `ci/cache-delta.sh` or the workflow. A git error in that
+     comparison also turns the skip off, with a line on stderr saying why. Only the
+     `pull_request` event gets a base.
+  4. A push to main sets no base: every check runs and saves its verdict as before. Main stays
+     the gate. A skipped check stores nothing.
+  5. No workflow change. `GITHUB_EVENT_NAME` is already set in the job, and `need_go` is false
+     when every Go check is skipped, so the Go cache restore steps skip too.
+  6. The 9.4 GB pull is not skipped. A light plan job that gates `check` on ubuntu-latest could
+     skip the image only when no input of `ui`, `secrets` and `docs:public` changed, but a
+     README edit changes `ui` and `docs:public`, which is the case that matters. Written up as
+     a follow-up: a smaller image for the docs path. Done differently in #691 (last section): the
+     four checks run on the runner with mise.
+- **Built:** `Repo.Base`, `Repo.PullRequestBase`, `State.Skip` in `src/check/check.go`, the
+  "skipped" outcome in `src/check/run.go`, the event switch in `src/check/main.go`, tests in
+  `src/check/pullrequest_test.go` (unchanged inputs skipped, changed inputs run, a salted check
+  runs, a plain commit and a shallow merge run everything).
+- **Proof:** a local merge commit of main plus a README line, `ahto check plan` with
+  `GITHUB_EVENT_NAME=pull_request`: 4 of 23 would run (docs:public, merge-markers, ui, secrets),
+  caches needed: none; before, 23 of 23 with go and lint. Live timings are in the pull request.
+- **Duplicates seen:** `Repo.Change` (src/check/affected.go) also reads the changed files
+  against a merge base. It is for `ahto check affected` and reads the working tree, so it was not
+  folded in; the new skip asks git per check, with that check's own pathspecs.
+- **Note:** the `ahto-ci` skill is not tracked in this repository (it lives in local
+  skill folders), so it is not part of this change.
+- **Limits (review of the pull request, 2026-12-04):**
+  - The skip trusts main. It does not read a verdict: it says "the inputs did not change, so
+    main's run owns this check". Main's run can be cancelled (cancel-in-progress) or red, and
+    then nothing proved that check for the base. The required `check` on main stays the gate.
+    A verdict lookup would not add safety: a stored pass for an unchanged key is already an
+    ordinary cache hit and needs no skip, and a missing one is the case the skip exists for.
+  - `vuln` has `salt: daily` and is skipped on unchanged inputs. A new advisory surfaces on
+    main's daily run, not on a pull request that does not touch the dependencies.
+  - A Go test can read a file outside the `go` group, which excludes `ui`, `.claude`, docs and
+    dotfiles, so a pull request that edits only that file would skip the Go checks. Found by
+    review: `src/protocol/apicatalog_test.go` reads `ui/app/src/api-catalog.json`, and
+    `skills/skills_test.go` reads `.claude/skills` and `.agents/skills`. A git pathspec cannot
+    re-include a path an exclude removed, so the check `test:outside` runs those two tests with
+    those files as inputs. Every other test and `go:embed` was grepped: they read paths inside
+    the group (`scripts/`, `examples/`, `migrations/`, `sdk/`). Rule: a Go test that reads
+    outside the group needs its file listed in `test:outside` (a test in
+    `src/check/pullrequest_test.go` checks the file list).
+
+## A docs-only pull request still pulled the 9.4 GB image, 2026-12-04 (issue #691)
+
+- **Asked** (issue #691): a README edit should finish `check` in under 2 minutes. The image pull
+  was 83 s of a 2m47s job (job 145067441563). Option 1 was a small second image, option 2 was
+  running `ui` and `secrets` on the runner with setup actions.
+- **Found:**
+  - Option 2 needs no second image to build, host or keep warm. `jdx/mise-action` (already
+    pinned in release.yml, sandbox.yml and windows.yml) installs `go node pnpm gitleaks` from
+    mise.toml and mise.lock, so the versions are the image's.
+  - Measured on a throwaway README-only pull request (run 47353251854, 2026-12-04): job `plan`
+    1m35s in all (checkout 2 s, mise install 6 s, build of `ahto-check` 5 s, `ahto check run` 75 s,
+    of which gitleaks 4 s and the UI install, build and tests the rest), then the `check`
+    aggregate 4 s. About 1m41s from start to a green `check`, against 2m47s before. The small
+    image was not built: its pull would add to the same 75 s, and the runner path already meets
+    the target.
+  - A required status that is skipped counts as passed, so a docs job with another name would
+    not gate the pull request. The job that ran has to be, or feed, the context `check`.
+  - This pull request's own run takes the image path: it edits `.github/workflows`, which turns
+    the base skip off (decision 3a), so more than the four docs checks miss. The timing run was
+    a second pull request whose base is this branch, with a one-line README change, closed
+    unmerged.
+- **Decided:**
+  1. New job `plan` on ubuntu-latest, no image, on `pull_request` only. It builds `ahto-check`
+     (the same tool and ci/checks.json) and runs `plan`. When every missed check is one of
+     `docs:public`, `merge-markers`, `ui`, `secrets`, it runs them there with `ahto-check run`
+     and saves the verdicts like the image job.
+  2. The image job is renamed `check-full`, with `needs: plan` and
+     `if: needs.plan.outputs.docs_only != 'true'`. Its steps are unchanged. A push to main
+     skips the plan steps (empty output), so main runs the full path as before.
+  3. A new job `check` (the required context) aggregates: it fails when `plan` or `check-full`
+     failed or was cancelled. `prune-cache` now needs `check-full`, the job that saves caches.
+  4. mise auto-install is off (`MISE_TASK_RUN_AUTO_INSTALL`, `MISE_EXEC_AUTO_INSTALL`), so the
+     docs path downloads only the four named tools.
+  5. Fail safe: if `plan` errors, `check` is red. A code pull request waits for `plan` (a few
+     seconds of checkout and build) before the image job starts; measured in the pull request.
+- **Built:** `.github/workflows/ci.yml` (jobs `plan`, `check-full`, `check`). No Go change.
+- **Duplicates seen:** the four check names are listed in the workflow as the docs allowlist and
+  in ci/checks.json. A `docs` flag on a check in checks.json would hold it once; left as a
+  follow-up so the full path and the plan tool stay untouched here.
+- **Not done:** `mise-action` `cache: true` for node and pnpm; the `ahto-ci` skill is not
+  tracked in this repository, so its timings are not here.
+
+## `ahto check run` overloaded a developer Mac, 2026-12-04
+
+**Asked.** The owner reported that an ahto task "runs go and kills my machine" and asked for a fix.
+
+**Found (2026-12-04, on a 14-CPU, 48 GB Mac).**
+- The one-minute load average reached about 327 while several agent sessions worked in ahto checkouts. The busy processes were `go` builds, vets, lints and tests started by `ahto check run`.
+- `-j` defaulted to `runtime.NumCPU()`, so 14 checks ran at once. Each check is a Go command that uses every CPU on its own (GOMAXPROCS and the build's `-p` both default to the CPU count). One run therefore asked for about 14 x 14 threads of work, and two or three sessions running checks at the same time multiplied that.
+- `ahto check affected` and `ahto deps apply` had the same default.
+- `mise run check` adds its own parallelism on top, because it starts its dependency tasks in parallel. That is not changed here.
+
+**Decided.** CI keeps every CPU, since the runner exists for the checks. Off CI (the `CI` variable empty), a run shares the machine:
+- `-j` defaults to a quarter of the CPUs, at least one.
+- Each check gets `GOMAXPROCS` equal to the CPUs divided by `-j`, at least two, unless the environment already sets it.
+- On macOS the process drops to nice 10, and the checks inherit that. On Linux, Go's `setpriority` applies to one thread, so nothing changes there.
+
+An explicit `-j` still wins for the job count.
+
+**Built.** `src/check/load.go` adds `DefaultJobs` and `Repo.ShareMachine`. The priority code is in `priority_darwin.go` and `priority_other.go`. `Repo.environ` appends `GOMAXPROCS` when `Repo.Procs` is set. All three commands use them. Tests are in `src/check/load_test.go`.
+
+**Not proven live.** Nobody has yet measured the load average of a full local `ahto check run` before and after the change on the same tree.
+
+### Follow-up, 2026-12-04: mise's own jobs off CI (issue #736)
+
+**Asked.** Cap mise's parallel jobs for `mise run check` off CI the way `DefaultJobs()` caps `ahto check run`, and measure the load before and after.
+
+**Found.** mise's `jobs` setting is 8 here (its default) and `check` starts 19 dependency tasks under it, each a Go or pnpm command that uses every CPU. `[settings] jobs` in `mise.toml` is a plain integer: a template in it is refused, and it applies in CI too. mise has no per-task jobs setting. `mise run -j N` and `MISE_JOBS` work, and a `mise run -j 2` called from a task keeps two tasks at a time (checked with a four-task toy file).
+
+**Decided.** `check` is now a thin task and the old dependency list is `check:all`. Off CI, `check` runs `mise run -j "$(go run ./entrypoint/check jobs)" check:all`, where `ahto check jobs` prints `DefaultJobs()` (a quarter of the CPUs, at least one: 3 on 14 CPUs), so there is one source for the number. In CI, or when `MISE_JOBS` is set, it runs `mise run check:all` with mise's own setting, so CI is unchanged. `ci` and `release` still depend on `check`. The CI workflows run each task through `ahto-check`, not `mise run check`, and `.github/` is untouched.
+
+**Built.** `mise.toml` (`check`, `check:all`), `ahto check jobs` in `src/check/main.go`, `TestJobsCommand` in `src/check/load_test.go`.
+
+**Not proven live.** The load average of a full local `mise run check` before and after was not measured: the Mac sat at a load average of 50 to 87 from other sessions on 2026-12-04, so a before and after run on it would say nothing.
+
+### Measured, 2026-12-05 (issue #748)
+
+**Asked.** The load of `mise run check` before and after the jobs cap of #749, without waiting for a quiet machine.
+
+**Method.** The shared build host was never quiet (load 8 to 75 from other work), so wall time and load average are not the main numbers. Each run is one process tree started with `setsid` under `/usr/bin/time -v`, and a sampler reads `ps` once a second for that session:
+
+- CPU time (user plus sys) of the whole tree, and the largest single process (peak RSS).
+- Peak and mean of the running processes (state R) in the tree, peak processes and peak threads. The running count is the load the jobs cap limits; other people's jobs are not in it.
+- The host's one-minute load average beside each run (it includes other work, so it is context only).
+
+Both trees are the same commit (main at 7bb7b9d1, with the #824 fix). The "before" arm runs `mise run check:all` (the old `check`, mise's jobs of 8). The "after" arm runs `mise run check`. A third arm runs `mise run -j 3 check:all`, the number the cap gives on a 14-CPU Mac. Each run starts from an empty GOCACHE of its own; the UI install was warmed before. Runs were interleaved in this order: before, after, before, after, jobs 3, before, jobs 3, on a 48-CPU Linux host with mise 2026.12.3 (the host's 2026.9.3 rejects the lockfile). All seven runs passed.
+
+| run | arm | jobs | CPU s | mean running | peak running | peak procs | peak threads | peak tree RSS | host load before |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | before | 8 | 8758 | 12.4 | 184 | 550 | 12052 | 18.1 GB | 24 |
+| 2 | after | 12 | 8612 | 11.9 | 172 | 553 | 12533 | 16.4 GB | 31 |
+| 3 | before | 8 | 8714 | 10.9 | 150 | 457 | 11230 | 15.9 GB | 22 |
+| 4 | after | 12 | 8520 | 11.6 | 162 | 518 | 13083 | 15.7 GB | 26 |
+| 5 | jobs 3 | 3 | 6694 | 4.1 | 65 | 204 | 11775 | 11.0 GB | 15 |
+| 6 | before | 8 | 8613 | 10.5 | 160 | 532 | 10430 | 17.4 GB | 22 |
+| 7 | jobs 3 | 3 | 6818 | 4.5 | 72 | 230 | 13846 | 11.0 GB | 21 |
+
+The wall times were 409 to 455 s in every arm (runs 1 to 7: 445, 453, 455, 418, 409, 429 and 424 s); they are not a result, the host was shared.
+
+**Found.**
+
+- On this host the cap did nothing. `ahto check jobs` prints `cpus/4`, which is 12 on 48 CPUs and above mise's default of 8. The "after" arm ran 12 tasks at once, the "before" arm 8, and the trees look the same: mean running 11.6 to 11.9 against 10.5 to 12.4, CPU time within 2%.
+- With the jobs at 3 (what a 14-CPU Mac gets), the mean running count drops to about 4 (a 60% cut), peak running processes to 65 to 72 from 150 to 184, peak processes to 204 to 230 from 457 to 553, and the CPU time by about 22% (6700 to 6800 s against 8600 to 8800 s). Peak tree RSS falls by a third. Fewer tasks at once also means fewer duplicated builds started in parallel, which is likely where the CPU time goes. Wall time did not rise.
+- Peak threads stay near 10000 to 14000 in every arm, so the thread count is driven by the Go test binaries, not by the number of mise tasks. The cap limits tasks, not the threads inside one.
+
+**Decided.** The cap is correct for a laptop and wrong above 32 CPUs, where it exceeds mise's own default. No code change in this change; filed as #886: off CI, never allow more than mise's default of 8. The study's earlier "not proven live" lines are settled by this table for a 48-CPU host. A 14-CPU Mac itself was not run (it was never quiet either); the jobs 3 arm stands in for it, because the cap only sets mise's `-j`.
+
+**Built.** Nothing in code. This section only.
+
+**Not proven live.** The real cap on a 14-CPU Mac; the host load average (shared, so not comparable); CI (unchanged by the cap).
+
+### Follow-up, 2026-12-05: the cap never exceeds mise's default of 8 (issue #886)
+
+**Asked.** Off CI, `mise run check` must never allow more tasks than mise's own default of 8. Keep one source for the number.
+
+**Found.** Study #748 (measured the same day) showed `DefaultJobs()` returning cpus/4, which is 12 on 48 CPUs: above mise's 8, so the cap was a no-op there. The cap only helps hosts with fewer than 32 CPUs.
+
+**Decided.** One constant, `maxLocalJobs = 8`, inside `defaultJobs` in `src/check/load.go`. Off CI the answer is `min(8, max(1, cpus/4))`. In CI it is still the CPU count. `ahto check jobs`, the `check` wrapper in `mise.toml` and `ahto check run` all read `DefaultJobs()`, so no second function exists. The `mise.toml` comment says "at most 8 like mise".
+
+**Built.** `maxLocalJobs` in `src/check/load.go`; table cases for 32, 48 and 128 CPUs (all 8) and CI on 48 CPUs (48) in `TestDefaultJobs`; the `mise.toml` comment.
+
+**Measured (a shared build host, 48 CPUs, always loaded, same method as #748).** One `setsid` tree under `/usr/bin/time -v` with a 1 s `ps` sampler, empty GOCACHE per run, same commit in two trees. Order: new, old, new, jobs 3.
+
+| arm | jobs | CPU s | mean running | peak running | peak procs | peak tree RSS |
+|---|---|---|---|---|---|---|
+| new `check` (this fix) | 8 | 8589, 8581 | 10.0, 10.4 | 131, 133 | 422, 428 | 14.9 to 15.2 GB |
+| old `check` (check:all) | 8 | 8807 | 11.1 | 156 | 475 | 17.3 GB |
+| `-j 3` (14-CPU Mac cap) | 3 | 7076 | 3.8 | 53 | 182 | 11.1 GB |
+
+The new `check` prints 8 on this host, the same as mise's default, and sits at or just below the old arm (mean running 10.0 to 10.4 against 11.1; the #748 old arm ranged 10.5 to 12.4, so this is inside the noise). The cap is no longer above mise's default. It cannot go lower on a big host, because 8 is the default. The first acceptance idea, a mean running count at or below the Mac-sized run's, is not reachable with 8 tasks: 3 jobs run about 4. The jobs 3 run exited 1 on one test, `TestDirectMatchesBufconn/deadline_expires` (the error text differs under load; issue #892), unrelated to the cap.
+
+**Not proven live.** A real 14-CPU Mac run (the jobs 3 arm stands in). One old run and one jobs 3 run only; the host load average beside each run (20 to 37) is context, not a result.
+
+## The docs-only list lives in ci/checks.json, 2026-12-04 (#717)
+
+**Asked.** The plan job of ci.yml listed the checks that run without the CI image (docs:public, merge-markers, ui, secrets) in a shell `case`, a second copy of what ci/checks.json already names.
+
+**Found.** `ahto check plan` already wrote `misses=` to the step outputs; the workflow then looped over them. No other code held the list.
+
+**Decided.** A `no_image` flag on a check in ci/checks.json. `Plan.DocsOnly` is true when every missed check has it, and `ahto check plan` writes `docs_only=` next to `misses=`. The workflow reads that output and the `docs` step is gone. A run with nothing missed is docs-only, as before.
+
+**Built.** `Check.NoImage` and `Plan.DocsOnly` in src/check, the flag on the four checks, a unit test (`TestPlanDocsOnly`), docs/checks.md, and the ci.yml plan job (the `docs` step removed, outputs read from `plan`).
+
+**Not proven live.** The workflow change runs for the first time on the PR's own CI.
+
+## TestKeyFixtures hung on the real advisory feeds, 2026-12-04 (#824)
+
+**Asked.** `TestKeyFixtures` crawled its fixtures, called POST `/v1/security/sync` and ran to the go test timeout (9m50s seen on nevio-server).
+
+**Found.** A goroutine dump at `-timeout 3m` (host load 8 to 23) shows the sync handler in `advisory.Sync`, inside `httpcache.Fetch` / `download`, reading an HTTP response body. No lock, no channel, no deadlock: the test had no `osvFeed`, so `advisory.Feeds` was the real list (Go, crates.io, PyPI, Maven, npm 222 MB, Linux, KEV, EPSS) and the sync downloaded it from the internet. The five other tests that sync call `osvFeed` or set their own feeds. The same test passed once on 9f3825a only because the download then finished in time or was cached.
+
+**Decided.** The cause is a missing fake feed, not a lock. `TestKeyFixtures` now serves a local OSV feed with `osvFeed`. `TestMain` in src/source also points `advisory.Feeds` at a refused local port, so a test that syncs without its own feed fails per feed in milliseconds and never waits on the network. `osvFeed` and the other tests restore and replace the list as before.
+
+**Built.** `src/source/codescan_test.go` (`osvFeed` in `TestKeyFixtures`), `src/source/main_test.go` (the default feed guard).
+
+**Proof.** On nevio-server, uncached: 0.43 s, 0.44 s and 0.52 s in three runs (load 14.4, 12.4 and 11.6); the whole `./src/source` package passes in 95 s (load 11 to 14). With the guard alone and no `osvFeed`, the test finishes in 0.44 s instead of hanging.
+
+**Not proven live.** CI was not run before the PR; the test never touched the network on a host with it off, so offline CI runs behave as the guard does.
+
+## One fake advisory feed helper in src/source tests, 2026-12-04 (#826, #824)
+
+**Asked.** #826: `osvFeed` and `TestSecurityRoutes` each built a fake feed server and saved and restored `advisory.Feeds` by hand. #824 was reported with it as a second test issue.
+
+**Found.** #824 was already fixed and merged in #825 (see the section above); nothing is left to do there, so this PR only `Refs` it. The duplicate was exactly the two copies named in #826. Other fake feeds in `src/advisory` (`advisory_test.go`, `real_test.go`) serve the advisory package's own parser tests from a different package and are not reachable from `src/source` tests (test helpers do not cross packages), so they stay.
+
+**Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
+
+**Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.

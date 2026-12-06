@@ -18,6 +18,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -60,13 +61,13 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	// holds twice counts once.
 	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
   count(DISTINCT ` + ckey + `) AS authors,
-  arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
+  arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) FILTER (WHERE ` + PlausibleSQL("c.author_ts") + `) AS last_time
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	if r.e.derived {
 		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
   count(DISTINCT ` + xkey + `) AS authors,
-  arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
+  arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) FILTER (WHERE ` + PlausibleSQL("x.author_ts") + `) AS last_time
 FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	}
@@ -81,7 +82,7 @@ LEFT JOIN blobs b ON f.kind IN ('file', 'exec', 'symlink') AND b.blob_oid = f.oi
 LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
 LEFT JOIN h ON h.path = f.path
 WHERE f.path IS NOT NULL AND ` + fcond + `
-ORDER BY f.path`
+ORDER BY f.path, v.language NULLS LAST, v.role NULLS LAST, b.size NULLS LAST, b.line_count NULLS LAST`
 	args := append(append(files, ch.id, start), xargs...)
 	return Named{SQL: q, Args: append(args, fargs...), Release: release}, nil
 }
@@ -337,12 +338,12 @@ func monthsBetween(a, b time.Time) int {
 	return max(m, 0)
 }
 
-// Row limits and the default timeout of Select, for SQL a client sends.
+// Row limits and the default timeout of Select, for SQL a client sends (selectlimits).
 const (
-	DefaultSelectRows = 1000
-	MaxSelectRows     = 100000
-	DefaultSelectTime = 10 * time.Second
-	MaxSelectTime     = 60 * time.Second
+	DefaultSelectRows = selectlimits.DefaultRows
+	MaxSelectRows     = selectlimits.MaxRows
+	DefaultSelectTime = selectlimits.DefaultTime
+	MaxSelectTime     = selectlimits.MaxTime
 )
 
 // sqlInString is why client SQL may not call query, query_table or
@@ -573,16 +574,9 @@ func utf16Len(s string) int {
 // SelectArgs are the row limit (DefaultSelectRows when 0, at most MaxSelectRows) and the
 // timeout (DefaultSelectTime when 0, at most MaxSelectTime) of Select.
 func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
-	switch {
-	case rows < 0 || rows > MaxSelectRows:
-		return 0, 0, invalid("the row limit is %d; it is between 1 and %d", rows, MaxSelectRows)
-	case timeout < 0 || timeout > MaxSelectTime:
-		return 0, 0, invalid("the timeout is %s; it is at most %s", timeout, MaxSelectTime)
-	case rows == 0:
-		rows = DefaultSelectRows
-	}
-	if timeout == 0 {
-		timeout = DefaultSelectTime
+	rows, timeout, err := selectlimits.Check(rows, timeout)
+	if err != nil {
+		return 0, 0, invalid("%s", err)
 	}
 	return rows, timeout, nil
 }
@@ -782,3 +776,12 @@ func (e *Engine) ReadsRuns(ctx context.Context, sql string) (bool, error) {
 
 // HasLake is whether the engine reads a lake, not the run views alone (OpenRuns).
 func (e *Engine) HasLake() bool { return e.dir != "" }
+
+// Snapshot is the position (lake.Position) of the data the engine reads: it changes when a
+// crawl publishes and the lake is opened again. Empty for the run views alone.
+func (e *Engine) Snapshot() string { return e.snapshot }
+
+// Position is the position (lake.Position) of the data r reads, as its engine's Snapshot: the
+// lake and its manifest's sequence, which every write moves, a parse included. Repo.Snapshot,
+// a hash of the refs, is the same in two lakes of one repository and across a parse.
+func (r *Repo) Position() string { return r.e.snapshot }

@@ -164,6 +164,46 @@ service DebugService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/sessions/{id}"};
   }
+  // Lists what the agent tap saw pass, newest first: each model request and reply with
+  // its tokens, latency and the tools it offered, and the tool, MCP and skill calls the
+  // reply asked for, from every agent sent through the tap. The tap keeps the last 4,096
+  // packets in memory on a loopback gateway only. Header values that look secret are
+  // masked; bodies are kept only when the tap was started with them. The summary gives
+  // P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
+  rpc ListAgentTraffic(ListAgentTrafficRequest) returns (ListAgentTrafficResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/traffic"};
+  }
+  // Streams the tap's packets as they pass, oldest first, from from_seq on (0: from
+  // now), with a summary frame at most once a second while packets flow. A watcher that
+  // falls further behind than the tap keeps is told how many it missed in dropped. It
+  // fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+  // see this rpc.
+  rpc WatchAgentTraffic(WatchAgentTrafficRequest) returns (stream WatchAgentTrafficResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/traffic/watch"};
+  }
+  // One exchange of an agent's session as the tap saw it: the model request, its reply and
+  // the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+  // one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+  // round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+  // of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+  // this rpc.
+  rpc GetAgentTurn(GetAgentTurnRequest) returns (GetAgentTurnResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/traffic/turns/{turn}"};
+  }
+
+  // Says how well the agents use the tools they are offered, over the packets the tap
+  // keeps: per tool, MCP server and skill tool, how often requests offered it, how often
+  // replies called it, how often it was offered and not called, what its definition cost
+  // in bytes, and the tokens around its calls; per model, the summary of its replies. It
+  // fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+  // see this rpc.
+  rpc GetAgentEfficiency(GetAgentEfficiencyRequest) returns (GetAgentEfficiencyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/efficiency"};
+  }
 }
 
 // Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -739,4 +779,258 @@ message GetAgentSessionResponse {
   AgentSession session = 1;
   // The calls the log still keeps, oldest first.
   repeated AgentCall calls = 2;
+}
+
+// One thing an agent sent or received, as the agent tap saw it pass.
+message AgentPacket {
+  // The packet's number in the tap, from 1.
+  uint64 seq = 1;
+  // When the tap saw it.
+  google.protobuf.Timestamp time = 2;
+  // model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
+  // mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
+  // log events (provider otlp), not from its traffic.
+  string kind = 3;
+  // out (from the agent) or in (to the agent).
+  string dir = 4;
+  // claude, codex, grok, or the client's own name.
+  string agent = 5;
+  // The tap route the traffic went through, such as claude or codex.
+  string provider = 6;
+  // The agent's session, from its session header; empty when it sent none.
+  string session = 7;
+  // The exchange's number within the session, from 1.
+  uint64 turn = 8;
+  // The model asked for, or the one that answered.
+  string model = 9;
+  // The tool or skill, for a tool call, MCP call or skill load; the hook, for a hook; the
+  // connection's status (connected, failed or disconnected), for an MCP connection.
+  string name = 10;
+  // The MCP server, for an MCP call or connection, when the agent names it.
+  string mcp_server = 11;
+  // The error the provider answered, empty when there was none. For a hook: error,
+  // cancelled or blocked; for an MCP connection: the agent's error code, or failed.
+  string error = 12;
+  // The HTTP status of the reply.
+  int32 status = 13;
+  // Tokens the reply counted.
+  int64 input_tokens = 14;
+  int64 output_tokens = 15;
+  int64 cache_read_tokens = 16;
+  int64 cache_write_tokens = 17;
+  // From the request leaving to the reply's last byte, in microseconds; for a hook or an
+  // MCP connection, how long it took.
+  int64 latency_us = 18;
+  // From the request leaving to the reply's first byte, in microseconds.
+  int64 ttft_us = 19;
+  // Bytes of the body that passed.
+  int64 bytes = 20;
+  // On a model reply: the tools its request offered, as an index from 1 into the
+  // response's tool_sets (the stream's, for a watch); 0 when it offered none.
+  int32 tool_set = 21;
+  // On a model reply: raw bytes of the system prompt and instructions.
+  int64 system_bytes = 22;
+  // On a model reply: raw bytes of the conversation, system messages apart.
+  int64 message_bytes = 23;
+  // The headers, secret-looking values masked to their scheme ("Bearer [masked]").
+  repeated Attribute headers = 24;
+  // The body, cleaned and cut to 4 KiB, when the tap keeps bodies.
+  string body = 25;
+  // True when body was cut.
+  bool body_cut = 26;
+}
+
+// The tools one model request offered. Requests that offer the same tools share one set.
+message AgentToolSet {
+  // The set's index, from 1, that packets name in tool_set.
+  int32 id = 1;
+  // The tools offered, the first 256.
+  repeated AgentTool tools = 2;
+  // Raw bytes of every tool definition offered, schemas included.
+  int64 bytes = 3;
+}
+
+// One tool a model request offered.
+message AgentTool {
+  // The tool's name; empty for a whole MCP server the provider connects to.
+  string name = 1;
+  // The MCP server the tool belongs to, when it is one.
+  string mcp_server = 2;
+  // Raw bytes of the definition, schema included.
+  int64 bytes = 3;
+}
+
+// What the model replies cost, over the packets it covers.
+message AgentTrafficSummary {
+  // Model replies counted.
+  int64 replies = 1;
+  // Of those, the replies with an error or an HTTP status of 400 or more.
+  int64 errors = 2;
+  // Latency percentiles by nearest rank, in microseconds.
+  int64 latency_p50_us = 3;
+  int64 latency_p95_us = 4;
+  int64 latency_p99_us = 5;
+  // Time-to-first-byte percentiles by nearest rank, in microseconds.
+  int64 ttft_p50_us = 6;
+  int64 ttft_p95_us = 7;
+  int64 ttft_p99_us = 8;
+  // Tokens summed over the replies.
+  int64 input_tokens = 9;
+  int64 output_tokens = 10;
+  int64 cache_read_tokens = 11;
+  int64 cache_write_tokens = 12;
+  // Tool, MCP and skill calls the replies asked for.
+  int64 tool_calls = 13;
+}
+
+// Which packets a list or a watch keeps. Empty fields keep everything.
+message AgentTrafficFilter {
+  // Only this agent's packets.
+  string agent = 1;
+  // Only this session's packets.
+  string session = 2;
+  // Only these kinds.
+  repeated string kinds = 3;
+  // Only the packets that name this tool or skill.
+  string name = 4;
+}
+
+// ListAgentTrafficRequest is the input of ListAgentTraffic.
+message ListAgentTrafficRequest {
+  // Which packets to list.
+  AgentTrafficFilter filter = 1;
+  // The most packets to list: 200 when 0, at most 4,096.
+  int32 page_size = 2;
+  // List only packets older than this seq, to page back; 0 starts at the newest.
+  uint64 before_seq = 3;
+}
+
+// ListAgentTrafficResponse is the output of ListAgentTraffic.
+message ListAgentTrafficResponse {
+  // The packets, newest first.
+  repeated AgentPacket packets = 1;
+  // The tool sets the packets name.
+  repeated AgentToolSet tool_sets = 2;
+  // The replies listed.
+  AgentTrafficSummary summary = 3;
+  // The seq to watch from to follow on from this list: from_seq of WatchAgentTraffic.
+  uint64 next_seq = 4;
+  // The seq to page back from (before_seq); 0 when nothing older is kept.
+  uint64 older_seq = 5;
+  // The routes the tap serves, such as claude, codex and grok.
+  repeated string routes = 6;
+  // False when this gateway runs no agent tap.
+  bool enabled = 7;
+  // The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
+  // (http://<addr>/tap/<route>); empty when it has no listener of its own.
+  string addr = 8;
+  // The host:port of the loopback OTLP/HTTP receiver, where an agent's own OpenTelemetry
+  // logs become hook and mcp_connect packets; empty when the receiver or the store is off.
+  string otlp_address = 9;
+}
+
+// GetAgentTurnRequest is the input of GetAgentTurn.
+message GetAgentTurnRequest {
+  // The agent's session, as packets give it; empty for an agent that sends none.
+  string session = 1;
+  // The exchange's number within the session, from 1, as packets give it.
+  uint64 turn = 2;
+}
+
+// GetAgentTurnResponse is the output of GetAgentTurn.
+message GetAgentTurnResponse {
+  // The exchange's packets, oldest first: the model request, its reply, then the calls
+  // the reply asked for. A request still waiting for its reply comes alone.
+  repeated AgentPacket packets = 1;
+  // The tool sets the packets name.
+  repeated AgentToolSet tool_sets = 2;
+  // The exchange from the request leaving to the reply's last byte, a client span with
+  // gen_ai.* attributes and an event for its first byte and for each call the reply
+  // asked for. Unset while the reply has not come, or when the tap no longer keeps the
+  // request.
+  Span span = 3;
+}
+
+// WatchAgentTrafficRequest is the input of WatchAgentTraffic.
+message WatchAgentTrafficRequest {
+  // Which packets to stream.
+  AgentTrafficFilter filter = 1;
+  // Stream from this seq on, such as a list's next_seq; 0 streams from now.
+  uint64 from_seq = 2;
+}
+
+// WatchAgentTrafficResponse is one frame of WatchAgentTraffic.
+message WatchAgentTrafficResponse {
+  oneof frame {
+    // A packet that passed.
+    AgentPacket packet = 1;
+    // A tool set the next packets name, sent once per stream before the first of them.
+    AgentToolSet tool_set = 2;
+    // The replies streamed so far: counts over all of them, percentiles over the last
+    // 1,024.
+    AgentTrafficSummary summary = 3;
+  }
+  // Packets the watcher missed since the last frame because it fell behind the tap.
+  uint64 dropped = 4;
+}
+
+// GetAgentEfficiencyRequest is the input of GetAgentEfficiency.
+message GetAgentEfficiencyRequest {
+  // Only this agent's packets; empty counts every agent.
+  string agent = 1;
+  // Only this session's packets; empty counts every session.
+  string session = 2;
+}
+
+// GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
+message GetAgentEfficiencyResponse {
+  // One row per tool, MCP server and skill tool offered or called, the most offered
+  // first, at most 1,024.
+  repeated AgentToolEfficiency tools = 1;
+  // One row per model, the most replies first, at most 32.
+  repeated AgentModelEfficiency models = 2;
+  // The replies and calls counted, over every model.
+  AgentTrafficSummary summary = 3;
+  // The oldest and the newest packet counted; 0 when none was.
+  uint64 from_seq = 4;
+  uint64 to_seq = 5;
+  // Replies whose request offered 256 tools or more: the tap keeps the first 256, so
+  // tools past them are missing from offered.
+  int64 cut_requests = 6;
+  // True when there were more tools or models than rows given.
+  bool rows_cut = 7;
+}
+
+// How the agents used one tool, MCP server or skill tool.
+message AgentToolEfficiency {
+  // The tool's name; empty for a whole MCP server the provider connects to.
+  string name = 1;
+  // The MCP server the tool belongs to, when it is one.
+  string mcp_server = 2;
+  // The kind its calls have: tool_call, mcp_call or skill_load.
+  string kind = 3;
+  // Replies to a request that offered it.
+  int64 offered = 4;
+  // Calls the replies asked for, offered or not.
+  int64 called = 5;
+  // Replies to a request that offered it which asked for no call of it. A whole MCP
+  // server counts as called when any of its tools was.
+  int64 offered_unused = 6;
+  // Raw bytes of its definition, schema included, the largest offered; 0 when it was
+  // called but never offered.
+  int64 definition_bytes = 7;
+  // Its definition's bytes summed over every request that offered it.
+  int64 offered_bytes = 8;
+  // The median by nearest rank, over its calls, of the input and output tokens of the
+  // reply that asked for the call and of the next reply in its session; 0 when it was
+  // never called.
+  int64 tokens_around_p50 = 9;
+}
+
+// How one model answered.
+message AgentModelEfficiency {
+  // The model the replies named; empty when they named none.
+  string model = 1;
+  // Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+  AgentTrafficSummary summary = 2;
 }

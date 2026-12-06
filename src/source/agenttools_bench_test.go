@@ -103,6 +103,8 @@ func benchRepo(b testing.TB) string {
 		c := src(f)
 		fmt.Fprintf(&in, "M 100644 inline %s\ndata %d\n%s\n", path(f), len(c), c)
 	}
+	tst := "package p0\n\nimport \"testing\"\n\nfunc TestTarget(t *testing.T) { _ = " + benchTarget + "(1) }\n"
+	fmt.Fprintf(&in, "M 100644 inline p0/f0_test.go\ndata %d\n%s\n", len(tst), tst) // a test for relevant_tests
 	for n := 1; n <= benchCommits; n++ {
 		files := []int{rng.IntN(len(ver))}
 		for range rng.IntN(3) {
@@ -304,5 +306,48 @@ func BenchmarkAgentSince(b *testing.B) {
 	rev := gittest.Git(b, w, "rev-parse", "HEAD~300")
 	benchArmsAt(b, w, "changes_since", map[string]string{"rev": rev, "limit": "1000"}, 100, func(b *testing.B, w string) {
 		benchGit(b, w, "log", "--no-merges", "--name-only", "--format=%H%x00%an%x00%at%x00%B", rev+"..HEAD")
+	})
+}
+
+// BenchmarkAgentTests is relevant_tests on the target against git: the references to
+// the function (grep -w) and the test files among the files of its commits.
+func BenchmarkAgentTests(b *testing.B) {
+	benchArms(b, "relevant_tests", map[string]string{"name": benchTarget}, 1, func(b *testing.B, w string) {
+		benchGit(b, w, "grep", "-n", "-w", benchTarget)
+		benchGit(b, w, "ls-files", "--", "*_test.go")
+	})
+}
+
+// BenchmarkAgentTestsPolyglot is BenchmarkAgentTests on the same repository with a Rust
+// test and a JS test (a jest package in the target's directory), so relevant_tests builds
+// its manifest stages and a JS row is in the answer.
+func BenchmarkAgentTestsPolyglot(b *testing.B) {
+	w := benchRepo(b)
+	gittest.Commit(b, w, "p0/package.json", "{\"name\":\"p0\",\"jest\":{}}\n", "package")
+	gittest.Commit(b, w, "p0/x.test.ts", "export function checkX() { return 1 }\n", "js test")
+	gittest.Commit(b, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(b, w, "tests/api.rs", "#[test]\nfn it_adds() {}\n", "rust test")
+	gittest.Git(b, w, "tag", "v2")
+	benchArmsAt(b, w, "relevant_tests", map[string]string{"name": benchTarget}, 1, func(b *testing.B, w string) {
+		benchGit(b, w, "grep", "-n", "-w", benchTarget)
+	})
+}
+
+// BenchmarkAgentTestsMacros is BenchmarkAgentTestsPolyglot with Rust macros that write tests
+// (one in a repetition, one in paste! form, one nothing names) beside a Kotlin file with no
+// package line, so the crawl has test_macro rows and the macro stages (rmu, mt) run.
+func BenchmarkAgentTestsMacros(b *testing.B) {
+	w := benchRepo(b)
+	gittest.Commit(b, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(b, w, "src/m.rs", "pub fn "+benchTarget+"(a: i32) -> i32 { a }\n"+
+		"macro_rules! rep {\n    ($($name:ident: $x:expr),*) => {\n        $( #[test] fn $name() { assert_eq!("+benchTarget+"($x), $x); } )*\n    };\n}\n"+
+		"macro_rules! pst {\n    ($n:ident) => {\n        paste::paste! { #[test] fn [<test_ $n _ok>]() { "+benchTarget+"(1); } }\n    };\n}\n"+
+		"macro_rules! lonely {\n    ($n:ident) => {\n        #[test]\n        fn $n() { "+benchTarget+"(2); }\n    };\n}\n"+
+		"rep!(a: 1, b: 2);\npst!(c);\n", "macro tests")
+	gittest.Commit(b, w, "app/src/main/kotlin/Plain.kt", "class Plain {\n    fun go() = 1\n}\n", "kotlin class")
+	gittest.Commit(b, w, "app/src/test/kotlin/PlainTest.kt", "class PlainTest {\n    fun t() { Plain().go() }\n}\n", "its test")
+	gittest.Git(b, w, "tag", "v3")
+	benchArmsAt(b, w, "relevant_tests", map[string]string{"name": benchTarget}, 1, func(b *testing.B, w string) {
+		benchGit(b, w, "grep", "-n", "-w", benchTarget)
 	})
 }

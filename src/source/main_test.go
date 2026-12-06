@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/advisory"
 )
 
 // repoTemplates are the fixture repositories built once for the package (sharedRepo), in
@@ -76,6 +78,9 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv("AHTO_TEST_FAKE_PARENT"); path != "" {
 		fakeParent(path)
 	}
+	// No test reaches the real advisory feeds (up to 222 MB each, minutes on a loaded host,
+	// #824): one that syncs without osvFeed gets a refused connection and fails at once.
+	advisory.Feeds = []advisory.Feed{{Name: "osv:none", URL: "http://127.0.0.1:1/feed.zip", Kind: advisory.OSV, Default: true}}
 	root, err := os.MkdirTemp("", "ahto-source-repos-")
 	if err != nil {
 		panic(err)

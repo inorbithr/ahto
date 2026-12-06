@@ -4,21 +4,30 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/source"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // testWriteToken is the write token the package's HTTP helpers send. TestMain pins it
@@ -28,6 +37,12 @@ const testWriteToken = "test-write-token"
 
 // TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
+	if os.Getenv(tapChildEnv) != "" {
+		tapChild()
+	}
+	if source.RunQueryWorker(os.Args) { // query workers of the query service tests
+		return
+	}
 	dir, err := os.MkdirTemp("", "ahto-cli-test-")
 	if err != nil {
 		panic(err)
@@ -216,7 +231,7 @@ func TestSettingsReadOnlyWhenPublic(t *testing.T) {
 	}
 }
 
-// A public gateway serves neither pprof nor the OTLP receiver: neither has a sign-in
+// A public gateway serves neither pprof, the OTLP receiver nor the agent tap: none has a sign-in
 // (atlas/rfc/0021).
 func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
@@ -233,6 +248,85 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--otlp-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "otlp-listen") {
 		t.Errorf("public --otlp-listen: %v", err)
+	}
+	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--tap-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "tap-listen") {
+		t.Errorf("public --tap-listen: %v", err)
+	}
+}
+
+// The remote ingest is off in public mode (a start error), refuses a short token at start
+// on a loopback gateway, and under allow_remote it takes writes while debug.* stays denied.
+func TestDebugIngestSettings(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	dir := t.TempDir()
+	tokFile := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokFile, []byte("ingest-token-0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	short := filepath.Join(dir, "short")
+	if err := os.WriteFile(short, []byte("tiny\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf := func(extra, tok string) string {
+		path := filepath.Join(t.TempDir(), "ahto.yaml")
+		body := "lake:\n  dir: " + filepath.Join(dir, "lake") + "\ntasks:\n  path: " + filepath.Join(dir, "tasks.duckdb") + "\n" + extra +
+			"debug:\n  path: " + filepath.Join(dir, "debug.duckdb") + "\n  ingest:\n    listen: 127.0.0.1:0\n    token_file: " + tok + "\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if _, _, err := run(t, "--config", conf("public: true\n", tokFile), "--log-level", "error", "serve", "--stdio"); err == nil || !strings.Contains(err.Error(), "debug.ingest") {
+		t.Errorf("public with ingest: %v", err)
+	}
+	if _, _, err := run(t, "--config", conf("", short), "--log-level", "error", "serve", "--stdio"); err == nil || !strings.Contains(err.Error(), "shorter than") || strings.Contains(err.Error(), "tiny\n") {
+		t.Errorf("short token on a loopback gateway: %v", err)
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	cfg := Settings{}
+	cfg.Protocol.AllowRemote = true
+	cfg.Debug = debug.Settings{Path: filepath.Join(dir, "remote.duckdb"), RetentionDays: 7,
+		Ingest: debug.Ingest{Listen: addr, TokenFile: tokFile}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve"}, cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	post := func(auth string) int {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/traces", strings.NewReader(`{"resourceSpans":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "ahto.example"
+		req.Header.Set("Content-Type", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if code := post("Bearer ingest-token-0123456789"); code != http.StatusOK {
+		t.Errorf("allow_remote ingest with the token: %d", code)
+	}
+	if code := post(""); code != http.StatusUnauthorized {
+		t.Errorf("allow_remote ingest without a token: %d", code)
+	}
+	if _, err := srv.FindTraces(ctx, &debugv1.FindTracesRequest{}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("debug read under allow_remote with ingest on: %v", err)
 	}
 }
 
@@ -296,10 +390,26 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 }
 
 // TestDebugDenyListCoversStreams: with sign-in on, a public or remote gateway denies
-// DebugService by listing its unary methods; a streaming method would escape that list.
+// DebugService by name; every unary and streaming rpc but GetNodeStats is named, so a
+// new stream (WatchAgentTraffic) cannot escape the list. Without sign-in it is all.
 func TestDebugDenyListCoversStreams(t *testing.T) {
-	if s := debugv1.DebugService_ServiceDesc.Streams; len(s) != 0 {
-		t.Fatalf("DebugService has streaming methods the deny list does not name: %v", s)
+	if got := debugDeny(false); !slices.Equal(got, []string{"debug.*"}) {
+		t.Fatalf("without sign-in: %v", got)
+	}
+	got := debugDeny(true)
+	d := debugv1.DebugService_ServiceDesc
+	if len(d.Streams) == 0 {
+		t.Fatal("DebugService has no stream: the stream case is untested")
+	}
+	for _, m := range d.Methods {
+		if want := m.MethodName != "GetNodeStats"; slices.Contains(got, "debug."+m.MethodName) != want {
+			t.Errorf("%s: denied %v, want %v", m.MethodName, !want, want)
+		}
+	}
+	for _, st := range d.Streams {
+		if !slices.Contains(got, "debug."+st.StreamName) {
+			t.Errorf("stream %s is not denied", st.StreamName)
+		}
 	}
 }
 
@@ -324,5 +434,127 @@ func TestAwaitWarm(t *testing.T) {
 	cancel()
 	if awaitWarm(stopped, open, time.Minute) {
 		t.Fatal("stopped while waiting: should not listen")
+	}
+}
+
+// TestServeLogsFeedNotice: `ahto serve` on a lake that never synced a feed logs one line
+// that names `ahto security sync`, and does not sync by itself.
+func TestServeLogsFeedNotice(t *testing.T) {
+	var buf bytes.Buffer
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	o := Options{EnvPrefix: EnvPrefix}
+	cmd := &ucli.Command{
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
+		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			_, start, closeAll, err := gateway(ctx, cmd, nil, nil)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
+			log.Logger = zerolog.New(&buf) // after the gateway set its own logger up
+			start()
+			return nil
+		},
+	}
+	if err := cmd.Run(t.Context(), []string{"ahto", "--lake", t.TempDir(), "--listen", "127.0.0.1:0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); strings.Count(got, "ahto security sync") != 1 || !strings.Contains(got, "no advisory feed has ever synced") {
+		t.Fatalf("startup log = %q", got)
+	}
+}
+
+type fakeFeeds struct {
+	ran  bool
+	err  error
+	done chan struct{}
+}
+
+func (f *fakeFeeds) FeedNotice(context.Context) string { return "NOTICE ahto security sync" }
+func (f *fakeFeeds) FirstSync(context.Context) (bool, advisory.Report, error) {
+	defer close(f.done)
+	return f.ran, advisory.Report{Advisories: 3}, f.err
+}
+
+// TestStartFeeds: serve starts the first sync in the background and logs its end; when it
+// has nothing to do (switched off, already synced) the notice line is logged instead; any
+// other gateway (bench) only logs the notice and never syncs.
+func TestStartFeeds(t *testing.T) {
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	for _, tc := range []struct {
+		name         string
+		sync, ran    bool
+		err          error
+		want, absent string
+	}{
+		{"synced", true, true, nil, "the first advisory sync is done", "NOTICE"},
+		{"failed", true, true, errors.New("down"), "the first advisory sync failed", "NOTICE"},
+		{"nothing to do", true, false, nil, "NOTICE", "first advisory sync"},
+		{"not serve", false, false, nil, "NOTICE", "first advisory sync"},
+	} {
+		var buf testwait.Buffer
+		log.Logger = zerolog.New(&buf)
+		f := &fakeFeeds{ran: tc.ran, err: tc.err, done: make(chan struct{})}
+		startFeeds(t.Context(), f, tc.sync)
+		if tc.sync {
+			<-f.done
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(buf.String(), tc.want) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := buf.String(); !strings.Contains(got, tc.want) || strings.Contains(got, tc.absent) {
+			t.Errorf("%s: log = %q", tc.name, got)
+		}
+	}
+}
+
+// With sign-in on, allow_remote does not close the debugger: the store opens and reads are
+// left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
+// The agent session log and the tap's traffic stay refused in every case: debugService
+// itself marks the server remote, so nothing here sets it (atlas/prd/0005, atlas/rfc/0045).
+func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		public, signIn bool
+		denied         bool
+	}{
+		{"remote without sign-in", false, false, true},
+		{"remote with sign-in", false, true, false},
+		{"public with sign-in", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Settings{Public: tc.public}
+			cfg.Protocol.AllowRemote = true
+			cfg.Debug = debug.Settings{Path: filepath.Join(t.TempDir(), "d.duckdb"), RetentionDays: 7}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, func() func() *p2p.Snapshot {
+				if !tc.signIn {
+					return nil
+				}
+				return func() *p2p.Snapshot { return nil }
+			}())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			srv.SetPublic(tc.public)
+			srv.RequireSignIn(tc.signIn)
+			_, err = srv.FindTraces(ctx, &debugv1.FindTracesRequest{})
+			if got := status.Code(err) == codes.PermissionDenied; got != tc.denied {
+				t.Errorf("FindTraces: %v, denied want %v", err, tc.denied)
+			}
+			if _, err := srv.ListAgentSessions(ctx, &debugv1.ListAgentSessionsRequest{}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("ListAgentSessions: %v, want denied", err)
+			}
+			if _, err := srv.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("ListAgentTraffic: %v, want denied", err)
+			}
+			if _, err := srv.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Turn: 1}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("GetAgentTurn: %v, want denied", err)
+			}
+		})
 	}
 }

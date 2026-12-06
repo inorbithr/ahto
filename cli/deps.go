@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
 
+	checkrun "github.com/inorbithr/ahto/src/check"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/depwatch"
 	"github.com/inorbithr/ahto/src/git"
@@ -59,7 +59,7 @@ func DepsCommand() *ucli.Command {
 					&ucli.BoolFlag{Name: "keep", Usage: "keep the export and print its path"},
 					&ucli.BoolFlag{Name: "diff", Usage: "print the train's diff"},
 					&ucli.StringFlag{Name: "checks", Usage: "the checks file in the repository", Value: "ci/checks.json"},
-					&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Usage: "checks to run at once", Value: runtime.NumCPU()},
+					&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Usage: "checks to run at once; default the number of CPUs in CI, a quarter of them elsewhere", Value: checkrun.DefaultJobs()},
 				},
 				Action: depsApply,
 			},

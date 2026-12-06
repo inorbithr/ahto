@@ -91,7 +91,8 @@ type Spec struct {
 
 // Egress is the allow list of the gate a sandbox's traffic leaves through.
 type Egress struct {
-	// Hosts are exact names or "*.suffix" patterns (see src/egress Gate.Hosts).
+	// Hosts are exact names or "*.suffix" patterns (see src/egress Gate.Hosts). It may
+	// be empty when Route is set: the guest then reaches only the route.
 	Hosts []string
 	// Ports are the ports a tunnel may go to. Empty means 443 only.
 	Ports []uint16

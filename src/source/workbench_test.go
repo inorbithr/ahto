@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/light"
 )
 
 // gitAuthor is an author as `git log --no-merges --full-history` counts them for a path.
@@ -353,6 +355,14 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 'x' AS s, CAST(1234567890123456 AS BIGINT) AS big, CAST(1e15 AS DOUBLE) AS d, true AS b"})
 			if want := []string{"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN"}; resp.StatusCode != http.StatusOK || !slices.Equal(q.GetTypes(), want) {
 				t.Errorf("RunQuery types: %v, want %v: %s", q.GetTypes(), want, body)
+			}
+			// The light build answers the same timestamp, blob and NULL row in the same
+			// values (one jsonval.List for both).
+			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT NULL AS n, TIMESTAMP '2026-01-02 03:04:05' AS t, 'ab'::BLOB AS b"})
+			lq, err := light.NewService(rowSelector{{nil, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), []byte("ab")}}).
+				RunQuery(t.Context(), &sourcev1.RunQueryRequest{Sql: "SELECT 1"})
+			if err != nil || resp.StatusCode != http.StatusOK || len(q.GetRows()) != 1 || len(lq.GetRows()) != 1 || !proto.Equal(q.GetRows()[0], lq.GetRows()[0]) {
+				t.Errorf("RunQuery full %s, light %v (%v)", body, lq.GetRows(), err)
 			}
 			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1;", Limit: 3})
 			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
@@ -683,3 +693,18 @@ func TestMailmapCountsOneAuthor(t *testing.T) {
 
 // emailHash is an email address as client SQL reads it, in a JSON answer.
 var emailHash = regexp.MustCompile(`"[0-9a-f]{16}"`)
+
+// rowSelector is a light.Selector over fixed rows, as the query service hands them.
+type rowSelector [][]any
+
+func (r rowSelector) SelectEach(_ context.Context, _ string, _ int, head func(cols, types []string) error, fn func([]any) error) (bool, error) {
+	if err := head(nil, nil); err != nil {
+		return false, err
+	}
+	for _, row := range r {
+		if err := fn(row); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}

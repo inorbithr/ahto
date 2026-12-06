@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // The salt file is made once, read back the same at each start, and refused when it
@@ -37,19 +38,8 @@ func TestLoadSalt(t *testing.T) {
 // is, so client SQL reads only the lake's tables through the shadow (ADR 0028). No error
 // carries the salt.
 func TestShadowLocked(t *testing.T) {
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	w := laketest.TempLake(t)
+	l := laketest.ReopenRead(t, w)
 	e, err := Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)

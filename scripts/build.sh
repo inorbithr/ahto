@@ -11,6 +11,12 @@
 #                                             PATH): dist/ahto-windows-amd64.zip holding
 #                                             ahto-windows-amd64/ahto.exe, and dist/SHA256SUMS
 #
+#   AHTO_LIGHT=1 scripts/build.sh [targets]   the light build instead (tag ahto_light, no cgo, no
+#                                             DuckDB: atlas/studies/0052): dist/ahto-light[-<os>-<arch>]
+#                                             archives like the full ones and dist/SHA256SUMS-light.
+#                                             It is static by construction, so any target builds on
+#                                             any machine with no C compiler and no CC.
+#
 # ahto is one binary (atlas/adr/0008). `mise install` runs this script after the tools.
 #
 # The binary is built with cgo (CGO_ENABLED=1), for DuckDB and the native code
@@ -43,6 +49,16 @@ ldflags="-s -w -X main.version=${version}"
 # The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
 # builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half); it is empty otherwise.
 if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
+	# ed25519: then base64 only: the value goes into -ldflags, so no space or flag may pass.
+	case "$AHTO_BUNDLE_KEY" in
+	*[!A-Za-z0-9+/=:]* | ed25519:) bad=1 ;;
+	ed25519:?*) bad=0 ;;
+	*) bad=1 ;;
+	esac
+	if [ "$bad" = 1 ]; then
+		echo "AHTO_BUNDLE_KEY must be ed25519:<base64>, the public half of the publisher key" >&2
+		exit 1
+	fi
 	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.publisherKey=${AHTO_BUNDLE_KEY}"
 fi
 
@@ -86,6 +102,18 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 	echo "built $1 (${version})"
 }
 
+# build_light <output> : the tag ahto_light build (entrypoint/main_light.go), uses GOOS and GOARCH
+# from the environment. CGO_ENABLED=0 makes it static; `mise run build:light` (in the CI gate)
+# keeps DuckDB out of it.
+build_light() {
+	echo "building $1 (${version}, light)"
+	CGO_ENABLED=0 go build -tags ahto_light -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+	if [ "$(go env GOOS)" = darwin ] && command -v codesign >/dev/null 2>&1 && ! codesign --verify "$1" 2>/dev/null; then
+		codesign --force --sign - "$1"
+	fi
+	echo "built $1 (${version}, light)"
+}
+
 # pack_zip <stage> <dir> <out.zip> zips <stage>/<dir> with whatever this machine has: zip, 7z
 # (on GitHub's Windows runners) or Python.
 pack_zip() {
@@ -111,7 +139,21 @@ if [ -f ui/app/dist/index.html ]; then
 	echo "embedded the web app from ui/app/dist"
 fi
 
+if [ "${AHTO_LIGHT:-}" = 1 ]; then
+	build=build_light
+	prefix="$light_prefix"
+	sums="$light_sums_name"
+else
+	build=build
+	prefix="$asset_prefix"
+	sums="$sums_name"
+fi
+
 if [ "$#" -eq 0 ]; then
+	if [ "$build" = build_light ]; then
+		if [ "$(go env GOOS)" = windows ]; then build_light dist/ahto-light.exe; else build_light dist/ahto-light; fi
+		exit 0
+	fi
 	if [ "$(go env GOOS)" = windows ]; then build dist/ahto.exe; else build dist/ahto; fi
 	exit 0
 fi
@@ -120,8 +162,8 @@ names=""
 for target in "$@"; do
 	os="${target%/*}"
 	arch="${target#*/}"
-	name="${asset_prefix}-${os}-${arch}"
-	if [ "$target" != "$host" ] && [ -z "${CC:-}" ]; then
+	name="${prefix}-${os}-${arch}"
+	if [ "$build" = build ] && [ "$target" != "$host" ] && [ -z "${CC:-}" ]; then
 		echo "cross-building ${target} on ${host} needs CC, e.g. CC=\"zig cc -target x86_64-linux-gnu\"" >&2
 		exit 1
 	fi
@@ -135,7 +177,7 @@ for target in "$@"; do
 		ext="$windows_archive_ext"
 		entry="$windows_archive_entry"
 	fi
-	GOOS="$os" GOARCH="$arch" build "dist/${name}${exe}"
+	GOOS="$os" GOARCH="$arch" $build "dist/${name}${exe}"
 	# The release asset is an archive holding one file, <name>/<entry> (scripts/get.sh,
 	# scripts/get.ps1 and `ahto upgrade` read it). The raw binary stays in dist/ and, on Unix,
 	# is published too, for the transition (atlas/adr/0018).
@@ -147,7 +189,9 @@ for target in "$@"; do
 		names="${names} ${name}${ext}"
 	else
 		tar -C "$stage" -czf "dist/${name}${ext}" "$name"
-		names="${names} ${name}${ext} ${name}"
+		names="${names} ${name}${ext}"
+		# the raw binary is for the full build's transition only (atlas/adr/0018)
+		[ "$build" = build ] && names="${names} ${name}"
 	fi
 	rm -rf "$stage"
 	echo "packed dist/${name}${ext}"
@@ -156,9 +200,9 @@ done
 cd dist
 if command -v sha256sum >/dev/null 2>&1; then
 	# shellcheck disable=SC2086
-	sha256sum $names >SHA256SUMS
+	sha256sum $names >"$sums"
 else
 	# shellcheck disable=SC2086
-	shasum -a 256 $names >SHA256SUMS
+	shasum -a 256 $names >"$sums"
 fi
-echo "wrote dist/SHA256SUMS"
+echo "wrote dist/$sums"

@@ -25,6 +25,9 @@ on:
       - scripts/assets.txt
       - src/upgrade/**
       - src/lake/**
+      # any cli/ change (issue #805): the serve --background step below compiles every
+      # ./cli test file, so a test that does not build on Windows fails here.
+      - cli/**
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -64,6 +67,8 @@ jobs:
           gcc --version | head -1
           mise exec -- go version
       - name: build
+        env:
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
           echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
           mise exec -- bash scripts/build.sh windows/amd64
@@ -89,6 +94,12 @@ jobs:
           grep -qE "[1-9]" query.out
       - name: smoke, the lake lock (LockFileEx)
         run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade
+      # serve --background on Windows (issue #707): the detach flags, the process check and
+      # the kill, through the one test that starts a detached child, checks it, stops it.
+      # go test builds the whole ./cli test binary first, so this step also proves that
+      # every ./cli test file compiles on Windows (issue #805).
+      - name: smoke, serve --background (detach, process check, kill)
+        run: mise exec -- go test -tags duckdb_arrow -count=1 -run '^(TestServeBackground|TestServeLiveRecycledPID|TestRotateServeLog|TestWithoutBackground)$' -v ./cli
       # get.ps1 in Windows PowerShell 5.1, the one every Windows has.
       - name: smoke, get.ps1 installs the zip
         shell: powershell

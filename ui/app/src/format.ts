@@ -12,6 +12,9 @@ export const initials = (name: string) =>
 /** A count with thousands separators: "65,304". */
 export const num = (n: number) => n.toLocaleString("en");
 
+/** A count and its noun: "1 change", "2 repositories". */
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
 /** "just now", "12 s ago", "3 min ago", "2 h ago" from epoch milliseconds. */
 export function agoText(at: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
@@ -37,6 +40,15 @@ export function msText(ms: number): string {
   const r = Math.round(s) % 60;
   return r ? `${m} min ${r} s` : `${m} min`;
 }
+
+/** 1971-01-01 UTC in ms. A commit dated at the epoch (torvalds/linux has one at 1970-01-01T00:00:01Z) is a
+ *  clock that was never set, not a date; the gateway's `MinPlausibleTS` (src/query/graph.go) is the same floor, tied by TestPlausibleFloorMatchesUI. */
+const MIN_PLAUSIBLE_MS = Date.UTC(1971, 0, 1);
+
+/** `ms` when it is a date a commit can have, else undefined: a missing, zero or epoch-day time is unknown,
+ *  and the page leaves it out rather than print "Jan 1, 1970". */
+export const plausibleMs = (ms: number | null | undefined): number | undefined =>
+  ms !== null && ms !== undefined && Number.isFinite(ms) && ms >= MIN_PLAUSIBLE_MS ? ms : undefined;
 
 /**
  * The p-th percentile of values by the nearest-rank method: sort ascending and take the value at rank ceil(p/100 * n), so the

@@ -17,7 +17,7 @@ import (
 // Result is what happened to one check in a run.
 type Result struct {
 	Name string
-	// Outcome is "cached", "pass" or "fail".
+	// Outcome is "cached", "skipped" (unchanged from the pull request's base), "pass" or "fail".
 	Outcome string
 	Took    time.Duration
 	// Stored is true when a pass was recorded.
@@ -44,13 +44,18 @@ func (r *Repo) Run(ctx context.Context, f *File, checks []Check, jobs int, out i
 	results := make([]Result, len(checks))
 	done := map[string]chan struct{}{}
 	for _, st := range states {
-		if st.Hit == nil {
+		if st.Hit == nil && st.Skip == "" {
 			done[st.Check.Name] = make(chan struct{})
 		}
 	}
 	slots := make(chan struct{}, jobs)
 	var wg sync.WaitGroup
 	for i, st := range states {
+		if st.Skip != "" {
+			results[i] = Result{Name: st.Check.Name, Outcome: "skipped"}
+			w.line(st.Check.Name, "skipped: "+st.Skip)
+			continue
+		}
 		if st.Hit != nil {
 			results[i] = Result{Name: st.Check.Name, Outcome: "cached"}
 			w.line(st.Check.Name, fmt.Sprintf("cached: passed at %s in %s (%.1fs)",
@@ -101,11 +106,13 @@ type Plan struct {
 	States []State
 	Misses []string
 	Needs  []string
+	// DocsOnly is true when no missed check needs the CI image (Check.NoImage on each).
+	DocsOnly bool
 }
 
 // Plan looks up every check without running any.
 func (r *Repo) Plan(ctx context.Context, f *File, checks []Check) (Plan, error) {
-	var p Plan
+	p := Plan{DocsOnly: true}
 	needs := map[string]bool{}
 	for _, c := range checks {
 		st, err := r.State(ctx, f, c)
@@ -113,8 +120,11 @@ func (r *Repo) Plan(ctx context.Context, f *File, checks []Check) (Plan, error) 
 			return Plan{}, fmt.Errorf("check %s: %w", c.Name, err)
 		}
 		p.States = append(p.States, st)
-		if st.Hit == nil {
+		if st.Hit == nil && st.Skip == "" {
 			p.Misses = append(p.Misses, c.Name)
+			if !c.NoImage {
+				p.DocsOnly = false
+			}
 			for _, n := range c.Needs {
 				needs[n] = true
 			}
@@ -133,6 +143,7 @@ func (p Plan) GitHubOutput(f *File) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "misses=%s\n", strings.Join(p.Misses, " "))
 	fmt.Fprintf(&b, "needs=%s\n", strings.Join(p.Needs, " "))
+	fmt.Fprintf(&b, "docs_only=%t\n", p.DocsOnly)
 	var all []string
 	for _, c := range f.Checks {
 		for _, n := range c.Needs {

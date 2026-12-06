@@ -34,21 +34,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DebugService_ListTargets_FullMethodName       = "/ahto.debug.v1.DebugService/ListTargets"
-	DebugService_GetNodeStats_FullMethodName      = "/ahto.debug.v1.DebugService/GetNodeStats"
-	DebugService_FindTraces_FullMethodName        = "/ahto.debug.v1.DebugService/FindTraces"
-	DebugService_GetTrace_FullMethodName          = "/ahto.debug.v1.DebugService/GetTrace"
-	DebugService_ListLogs_FullMethodName          = "/ahto.debug.v1.DebugService/ListLogs"
-	DebugService_ReportCrash_FullMethodName       = "/ahto.debug.v1.DebugService/ReportCrash"
-	DebugService_ListCrashes_FullMethodName       = "/ahto.debug.v1.DebugService/ListCrashes"
-	DebugService_GetCrash_FullMethodName          = "/ahto.debug.v1.DebugService/GetCrash"
-	DebugService_CreateProbe_FullMethodName       = "/ahto.debug.v1.DebugService/CreateProbe"
-	DebugService_ApproveProbe_FullMethodName      = "/ahto.debug.v1.DebugService/ApproveProbe"
-	DebugService_ListProbes_FullMethodName        = "/ahto.debug.v1.DebugService/ListProbes"
-	DebugService_GetProbeSites_FullMethodName     = "/ahto.debug.v1.DebugService/GetProbeSites"
-	DebugService_RemoveProbe_FullMethodName       = "/ahto.debug.v1.DebugService/RemoveProbe"
-	DebugService_ListAgentSessions_FullMethodName = "/ahto.debug.v1.DebugService/ListAgentSessions"
-	DebugService_GetAgentSession_FullMethodName   = "/ahto.debug.v1.DebugService/GetAgentSession"
+	DebugService_ListTargets_FullMethodName        = "/ahto.debug.v1.DebugService/ListTargets"
+	DebugService_GetNodeStats_FullMethodName       = "/ahto.debug.v1.DebugService/GetNodeStats"
+	DebugService_FindTraces_FullMethodName         = "/ahto.debug.v1.DebugService/FindTraces"
+	DebugService_GetTrace_FullMethodName           = "/ahto.debug.v1.DebugService/GetTrace"
+	DebugService_ListLogs_FullMethodName           = "/ahto.debug.v1.DebugService/ListLogs"
+	DebugService_ReportCrash_FullMethodName        = "/ahto.debug.v1.DebugService/ReportCrash"
+	DebugService_ListCrashes_FullMethodName        = "/ahto.debug.v1.DebugService/ListCrashes"
+	DebugService_GetCrash_FullMethodName           = "/ahto.debug.v1.DebugService/GetCrash"
+	DebugService_CreateProbe_FullMethodName        = "/ahto.debug.v1.DebugService/CreateProbe"
+	DebugService_ApproveProbe_FullMethodName       = "/ahto.debug.v1.DebugService/ApproveProbe"
+	DebugService_ListProbes_FullMethodName         = "/ahto.debug.v1.DebugService/ListProbes"
+	DebugService_GetProbeSites_FullMethodName      = "/ahto.debug.v1.DebugService/GetProbeSites"
+	DebugService_RemoveProbe_FullMethodName        = "/ahto.debug.v1.DebugService/RemoveProbe"
+	DebugService_ListAgentSessions_FullMethodName  = "/ahto.debug.v1.DebugService/ListAgentSessions"
+	DebugService_GetAgentSession_FullMethodName    = "/ahto.debug.v1.DebugService/GetAgentSession"
+	DebugService_ListAgentTraffic_FullMethodName   = "/ahto.debug.v1.DebugService/ListAgentTraffic"
+	DebugService_WatchAgentTraffic_FullMethodName  = "/ahto.debug.v1.DebugService/WatchAgentTraffic"
+	DebugService_GetAgentTurn_FullMethodName       = "/ahto.debug.v1.DebugService/GetAgentTurn"
+	DebugService_GetAgentEfficiency_FullMethodName = "/ahto.debug.v1.DebugService/GetAgentEfficiency"
 )
 
 // DebugServiceClient is the client API for DebugService service.
@@ -139,6 +143,33 @@ type DebugServiceClient interface {
 	// results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
 	// masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
 	GetAgentSession(ctx context.Context, in *GetAgentSessionRequest, opts ...grpc.CallOption) (*GetAgentSessionResponse, error)
+	// Lists what the agent tap saw pass, newest first: each model request and reply with
+	// its tokens, latency and the tools it offered, and the tool, MCP and skill calls the
+	// reply asked for, from every agent sent through the tap. The tap keeps the last 4,096
+	// packets in memory on a loopback gateway only. Header values that look secret are
+	// masked; bodies are kept only when the tap was started with them. The summary gives
+	// P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
+	ListAgentTraffic(ctx context.Context, in *ListAgentTrafficRequest, opts ...grpc.CallOption) (*ListAgentTrafficResponse, error)
+	// Streams the tap's packets as they pass, oldest first, from from_seq on (0: from
+	// now), with a summary frame at most once a second while packets flow. A watcher that
+	// falls further behind than the tap keeps is told how many it missed in dropped. It
+	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+	// see this rpc.
+	WatchAgentTraffic(ctx context.Context, in *WatchAgentTrafficRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchAgentTrafficResponse], error)
+	// One exchange of an agent's session as the tap saw it: the model request, its reply and
+	// the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+	// one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+	// round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+	// of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+	// this rpc.
+	GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*GetAgentTurnResponse, error)
+	// Says how well the agents use the tools they are offered, over the packets the tap
+	// keeps: per tool, MCP server and skill tool, how often requests offered it, how often
+	// replies called it, how often it was offered and not called, what its definition cost
+	// in bytes, and the tokens around its calls; per model, the summary of its replies. It
+	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+	// see this rpc.
+	GetAgentEfficiency(ctx context.Context, in *GetAgentEfficiencyRequest, opts ...grpc.CallOption) (*GetAgentEfficiencyResponse, error)
 }
 
 type debugServiceClient struct {
@@ -299,6 +330,55 @@ func (c *debugServiceClient) GetAgentSession(ctx context.Context, in *GetAgentSe
 	return out, nil
 }
 
+func (c *debugServiceClient) ListAgentTraffic(ctx context.Context, in *ListAgentTrafficRequest, opts ...grpc.CallOption) (*ListAgentTrafficResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAgentTrafficResponse)
+	err := c.cc.Invoke(ctx, DebugService_ListAgentTraffic_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) WatchAgentTraffic(ctx context.Context, in *WatchAgentTrafficRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchAgentTrafficResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DebugService_ServiceDesc.Streams[0], DebugService_WatchAgentTraffic_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchAgentTrafficRequest, WatchAgentTrafficResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DebugService_WatchAgentTrafficClient = grpc.ServerStreamingClient[WatchAgentTrafficResponse]
+
+func (c *debugServiceClient) GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*GetAgentTurnResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAgentTurnResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetAgentTurn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) GetAgentEfficiency(ctx context.Context, in *GetAgentEfficiencyRequest, opts ...grpc.CallOption) (*GetAgentEfficiencyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAgentEfficiencyResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetAgentEfficiency_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DebugServiceServer is the server API for DebugService service.
 // All implementations must embed UnimplementedDebugServiceServer
 // for forward compatibility.
@@ -387,6 +467,33 @@ type DebugServiceServer interface {
 	// results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
 	// masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
 	GetAgentSession(context.Context, *GetAgentSessionRequest) (*GetAgentSessionResponse, error)
+	// Lists what the agent tap saw pass, newest first: each model request and reply with
+	// its tokens, latency and the tools it offered, and the tool, MCP and skill calls the
+	// reply asked for, from every agent sent through the tap. The tap keeps the last 4,096
+	// packets in memory on a loopback gateway only. Header values that look secret are
+	// masked; bodies are kept only when the tap was started with them. The summary gives
+	// P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
+	ListAgentTraffic(context.Context, *ListAgentTrafficRequest) (*ListAgentTrafficResponse, error)
+	// Streams the tap's packets as they pass, oldest first, from from_seq on (0: from
+	// now), with a summary frame at most once a second while packets flow. A watcher that
+	// falls further behind than the tap keeps is told how many it missed in dropped. It
+	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+	// see this rpc.
+	WatchAgentTraffic(*WatchAgentTrafficRequest, grpc.ServerStreamingServer[WatchAgentTrafficResponse]) error
+	// One exchange of an agent's session as the tap saw it: the model request, its reply and
+	// the tool, MCP and skill calls the reply asked for, oldest first, with the exchange as
+	// one span in the OpenTelemetry GenAI conventions. When a session's turn number came
+	// round again, the newest exchange is the one given. NOT_FOUND when the tap keeps none
+	// of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
+	// this rpc.
+	GetAgentTurn(context.Context, *GetAgentTurnRequest) (*GetAgentTurnResponse, error)
+	// Says how well the agents use the tools they are offered, over the packets the tap
+	// keeps: per tool, MCP server and skill tool, how often requests offered it, how often
+	// replies called it, how often it was offered and not called, what its definition cost
+	// in bytes, and the tokens around its calls; per model, the summary of its replies. It
+	// fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+	// see this rpc.
+	GetAgentEfficiency(context.Context, *GetAgentEfficiencyRequest) (*GetAgentEfficiencyResponse, error)
 	mustEmbedUnimplementedDebugServiceServer()
 }
 
@@ -441,6 +548,18 @@ func (UnimplementedDebugServiceServer) ListAgentSessions(context.Context, *ListA
 }
 func (UnimplementedDebugServiceServer) GetAgentSession(context.Context, *GetAgentSessionRequest) (*GetAgentSessionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAgentSession not implemented")
+}
+func (UnimplementedDebugServiceServer) ListAgentTraffic(context.Context, *ListAgentTrafficRequest) (*ListAgentTrafficResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAgentTraffic not implemented")
+}
+func (UnimplementedDebugServiceServer) WatchAgentTraffic(*WatchAgentTrafficRequest, grpc.ServerStreamingServer[WatchAgentTrafficResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchAgentTraffic not implemented")
+}
+func (UnimplementedDebugServiceServer) GetAgentTurn(context.Context, *GetAgentTurnRequest) (*GetAgentTurnResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAgentTurn not implemented")
+}
+func (UnimplementedDebugServiceServer) GetAgentEfficiency(context.Context, *GetAgentEfficiencyRequest) (*GetAgentEfficiencyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAgentEfficiency not implemented")
 }
 func (UnimplementedDebugServiceServer) mustEmbedUnimplementedDebugServiceServer() {}
 func (UnimplementedDebugServiceServer) testEmbeddedByValue()                      {}
@@ -733,6 +852,71 @@ func _DebugService_GetAgentSession_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DebugService_ListAgentTraffic_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAgentTrafficRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).ListAgentTraffic(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_ListAgentTraffic_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).ListAgentTraffic(ctx, req.(*ListAgentTrafficRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_WatchAgentTraffic_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchAgentTrafficRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DebugServiceServer).WatchAgentTraffic(m, &grpc.GenericServerStream[WatchAgentTrafficRequest, WatchAgentTrafficResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DebugService_WatchAgentTrafficServer = grpc.ServerStreamingServer[WatchAgentTrafficResponse]
+
+func _DebugService_GetAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetAgentTurn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetAgentTurn(ctx, req.(*GetAgentTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_GetAgentEfficiency_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentEfficiencyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetAgentEfficiency(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetAgentEfficiency_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetAgentEfficiency(ctx, req.(*GetAgentEfficiencyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DebugService_ServiceDesc is the grpc.ServiceDesc for DebugService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -800,7 +984,25 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetAgentSession",
 			Handler:    _DebugService_GetAgentSession_Handler,
 		},
+		{
+			MethodName: "ListAgentTraffic",
+			Handler:    _DebugService_ListAgentTraffic_Handler,
+		},
+		{
+			MethodName: "GetAgentTurn",
+			Handler:    _DebugService_GetAgentTurn_Handler,
+		},
+		{
+			MethodName: "GetAgentEfficiency",
+			Handler:    _DebugService_GetAgentEfficiency_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchAgentTraffic",
+			Handler:       _DebugService_WatchAgentTraffic_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/debug/v1/debug.proto",
 }

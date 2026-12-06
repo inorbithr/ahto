@@ -55,6 +55,7 @@ How a check is kept:
 | `salt` | `daily` (a new pass each UTC day, for checks against data that changes on its own) or `commit` (a new pass for each commit, for checks that read history) |
 | `after` | checks that start first when both run, because they share a cache |
 | `needs` | the caches the check uses; `plan` reports them for CI |
+| `no_image` | the check runs without the CI image; `plan` writes `docs_only=true` when every missed check has it |
 
 A checks file may also hold a top-level `env` list of variable names, such as
 `"env": ["DEPLOY_TOKEN"]`. A check runs with a cleaned environment: the path, home, locale, temp,
@@ -66,7 +67,10 @@ password in it (`http://user:pass@proxy/`) is never passed, listed or not. The `
 part of a check's key.
 
 Flags go before the names: `-f FILE` for another checks file, `-cache DIR`, `-j N` for how many
-run at once (default the number of CPUs). In CI, `ahto check plan` with `GITHUB_OUTPUT` set writes
+run at once. In CI (the `CI` variable set) the default is the number of CPUs. Elsewhere it is a
+quarter of them (at least one), each check gets `GOMAXPROCS` of its share of the CPUs unless
+your environment sets one, and on macOS the checks run at a lower priority, so a run leaves the
+machine usable. Pass `-j` for more. In CI, `ahto check plan` with `GITHUB_OUTPUT` set writes
 the misses and the caches they need there, so a job can skip setting up what nothing uses.
 `ahto check mtime` sets each tracked file's time to its last commit, so Go's test cache
 keeps its results on a fresh clone (not exercised for this page).
@@ -88,8 +92,8 @@ reach the change, and runs them with the same cleaned environment as a check: on
 per package, in the module that holds it, with `-run` naming the tests, and one `pytest` with
 the test ids. A package with a whole-package answer runs whole, and so does a changed test
 file, since the lake read the merge base and does not know its new tests. A test file the
-change deleted is reported and skipped. `-j N` sets how many commands run at once (default the
-number of CPUs); `-n` prints them. It exits 1 when any command fails.
+change deleted is reported and skipped. `-j N` sets how many commands run at once (same default
+and sharing as `ahto check run`); `-n` prints them. `relevant_tests` also gives `cargo test` and `npx` commands for Rust and JS or TS tests. The command names its crate (`--manifest-path`) or package (`cd <package> &&`); `check affected` runs each in that folder: one `cargo test` per crate and test target, with the test names after `--`, and one `npx --no-install` job per package and runner with its test files (it never downloads a package). `relevant_tests` also gives `gradle`, `mvn`, `dotnet test` and `ctest` commands for Java or Kotlin, C# and C or C++ tests; `check affected` does not run those: it lists each as a note with its command. It exits 1 when any command fails.
 
 Limits:
 

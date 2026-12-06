@@ -3,11 +3,13 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,34 +29,85 @@ func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
 	return cmd
 }
 
-// watchWorker ends the worker when it has used its CPU time (macOS does not always stop a
-// process at RLIMIT_CPU), when its resident memory has passed c.RSS (macOS does not
-// enforce RLIMIT_AS, so the Go heap and the Arrow buffers are otherwise uncapped there),
-// or when its parent is gone (the gateway was killed), checking every 100 ms. onCap is
-// called once with the reason for a cap.
-func watchWorker(c caps, parent int, onCap func(reason string)) {
+// capWatch watches the worker: it ends it when the statement under way has used its CPU
+// time (macOS does not always stop a process at RLIMIT_CPU), when its resident memory has
+// passed the cap (macOS does not enforce RLIMIT_AS, so the Go heap and the Arrow buffers
+// are otherwise uncapped there), or when its parent is gone (the gateway was killed), and
+// ends a warm worker nobody asked for a long time. It checks every 100 ms.
+type capWatch struct {
+	mu    sync.Mutex
+	c     caps
+	start time.Duration // the CPU time the process had when the statement began
+	idle  time.Duration
+	since time.Time // when the last statement ended; zero while one runs or none ran
+	run   bool
+}
+
+// usage is the CPU time and the peak resident memory of this process.
+func usage() (cpu time.Duration, rss uint64, ok bool) {
+	var ru syscall.Rusage
+	if syscall.Getrusage(syscall.RUSAGE_SELF, &ru) != nil {
+		return 0, 0, false
+	}
 	// Maxrss is in bytes on macOS and in KiB elsewhere.
 	unit := uint64(1024)
 	if runtime.GOOS == "darwin" {
 		unit = 1
 	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano()), uint64(ru.Maxrss) * unit, true
+}
+
+// newCapWatch starts the watch. onCap is called once with the reason for a cap.
+func newCapWatch(parent int, onCap func(reason string)) *capWatch {
+	w := &capWatch{}
 	go func() {
 		for range time.Tick(100 * time.Millisecond) {
 			if parent > 0 && os.Getppid() != parent {
 				os.Exit(1)
 			}
-			var ru syscall.Rusage
-			if (c.CPU == 0 && c.RSS == 0) || syscall.Getrusage(syscall.RUSAGE_SELF, &ru) != nil {
+			w.mu.Lock()
+			c, start, run, idle, since := w.c, w.start, w.run, w.idle, w.since
+			w.mu.Unlock()
+			if !run {
+				if idle > 0 && !since.IsZero() && time.Since(since) > idle {
+					os.Exit(0)
+				}
 				continue
 			}
+			cpu, rss, ok := usage()
 			switch {
-			case c.CPU > 0 && time.Duration(ru.Utime.Nano()+ru.Stime.Nano()) >= c.CPU:
+			case !ok:
+			case c.CPU > 0 && cpu-start >= c.CPU:
 				onCap(cpuCapMessage)
-			case c.RSS > 0 && uint64(ru.Maxrss)*unit >= c.RSS:
+			case c.RSS > 0 && rss >= c.RSS:
 				onCap(memoryCapMessage)
 			}
 		}
 	}()
+	return w
+}
+
+// begin starts the watch of a statement under the caps c; idle is how long the worker
+// waits for the next one.
+func (w *capWatch) begin(c caps, idle time.Duration) {
+	cpu, _, _ := usage()
+	w.mu.Lock()
+	w.c, w.start, w.idle, w.since, w.run = c, cpu, idle, time.Time{}, true
+	w.mu.Unlock()
+}
+
+// end ends the watch of the statement that was answered count-th and says whether the
+// worker retires: it answered warmStatements, it has no lifetime cap to keep within, or it
+// used half of its CPU lifetime or of its memory.
+func (w *capWatch) end(count int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.run, w.since = false, time.Now()
+	if count >= warmStatements || w.c.Life == 0 {
+		return true
+	}
+	cpu, rss, ok := usage()
+	return !ok || cpu >= w.c.Life/2 || (w.c.RSS > 0 && rss >= w.c.RSS/2)
 }
 
 func runtimeCPUs() int { return runtime.NumCPU() }
@@ -63,9 +116,9 @@ func runtimeCPUs() int { return runtime.NumCPU() }
 // address space where the system enforces it (Linux; macOS accepts the limit and never
 // applies it, so it is left unset there and watchWorker checks the resident memory).
 func applyCaps(c caps) error {
-	if c.CPU > 0 {
+	if limit := cmp.Or(c.Life, c.CPU); limit > 0 {
 		// Soft and hard limit are equal: the process is stopped at the limit.
-		s := uint64(c.CPU.Seconds())
+		s := uint64(limit.Seconds())
 		if err := syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: s, Max: s}); err != nil {
 			return fmt.Errorf("cpu cap: %w", err)
 		}
@@ -82,10 +135,11 @@ func applyCaps(c caps) error {
 // worker that used its CPU cap with SIGKILL (Go ignores the SIGXCPU before it), so the
 // CPU time it used tells that from a kill for memory.
 func exitMessage(ps *os.ProcessState, waitErr error, c caps) string {
+	limit := cmp.Or(c.Life, c.CPU) // the kernel's limit
 	if ps != nil {
 		if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			switch {
-			case ws.Signal() == syscall.SIGXCPU, ws.Signal() == syscall.SIGKILL && c.CPU > 0 && ps.UserTime()+ps.SystemTime() >= c.CPU-time.Second:
+			case ws.Signal() == syscall.SIGXCPU, ws.Signal() == syscall.SIGKILL && limit > 0 && ps.UserTime()+ps.SystemTime() >= limit-time.Second:
 				return cpuCapMessage
 			case ws.Signal() == syscall.SIGKILL:
 				return "the query's process was killed, most likely for the memory it took (lake.limits.query_memory)"

@@ -294,7 +294,7 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 		return nil, err
 	}
 	if repository == "" {
-		if repository, err = s.pathRepo(ctx, e.builtin, commit, args); err != nil {
+		if repository, err = s.argRepo(ctx, e.builtin, commit, args); err != nil {
 			return nil, err
 		}
 	}

@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"mime"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,7 +34,11 @@ const maxBody = 8 << 20
 // otlp takes OTLP/HTTP (the OpenTelemetry Protocol 1.x over HTTP): POST /v1/traces and
 // /v1/logs, binary protobuf (application/x-protobuf) or JSON (application/json), plain
 // or gzip. Metrics are not kept: POST /v1/metrics answers 404.
-type otlp struct{ st *Store }
+type otlp struct {
+	st *Store
+	// remote is the authenticated ingest (ingest.go): the Host check is the token's job.
+	remote bool
+}
 
 // Handler is the OTLP/HTTP receiver over the store.
 func (st *Store) Handler() http.Handler {
@@ -51,29 +54,14 @@ func (st *Store) Handler() http.Handler {
 // Listen opens the OTLP/HTTP listener on addr, which must be a loopback address, and
 // serves it until ctx ends. It answers the address it listens on.
 func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
-	if !loopback.Addr(addr) {
-		return "", fmt.Errorf("--otlp-listen %s is not a loopback address: the OTLP receiver has no sign-in", addr)
-	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	if err != nil {
-		return "", fmt.Errorf("--otlp-listen: %w", err)
-	}
-	srv := &http.Server{Handler: st.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
-	go func() { _ = srv.Serve(ln) }()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
-	return ln.Addr().String(), nil
+	return loopback.Serve(ctx, "otlp-listen", addr, st.Handler(), time.Minute)
 }
 
 // read checks a request and answers its body, uncompressed, and whether it is JSON.
 // Only a loopback Host is taken, so a web page cannot reach the receiver by a DNS name
 // that points at this machine.
-func read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) {
-	if !loopback.Addr(r.Host) {
+func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) {
+	if !o.remote && !loopback.Addr(r.Host) {
 		http.Error(w, "the OTLP receiver takes loopback hosts only", http.StatusForbidden)
 		return nil, false, false
 	}
@@ -169,7 +157,7 @@ func reply(w http.ResponseWriter, isJSON bool) {
 }
 
 func (o otlp) traces(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}
@@ -188,7 +176,7 @@ func (o otlp) traces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o otlp) logs(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}
@@ -197,7 +185,7 @@ func (o otlp) logs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not an OTLP logs export: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := o.st.addLogRecords(r.Context(), req.GetResourceLogs()); err != nil {
+	if err := o.st.addLogRecords(r.Context(), req.GetResourceLogs(), !o.remote); err != nil {
 		http.Error(w, "the debug store did not take it: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -445,10 +433,14 @@ func severityNumber(name string) int32 {
 }
 
 // addLogRecords keeps the records of an export, and each one that carries a Go stack in
-// exception.stacktrace as a crash.
-func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) error {
+// exception.stacktrace as a crash. With divert (the loopback receiver, not the remote
+// intake) and the agent tap on, Claude Code's hook and MCP connection events go to the
+// tap as packets instead (agentevents.go).
+func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, divert bool) error {
+	ring := st.tap.Load()
 	for _, rl := range rls {
 		b := resourceBuild(rl.GetResource())
+		claude := divert && ring != nil && strings.HasPrefix(b.Service, claudeService)
 		var rows []logRow
 		type exc struct {
 			traceID, raw string
@@ -457,6 +449,12 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) 
 		var crashes []exc
 		for _, sl := range rl.GetScopeLogs() {
 			for _, l := range sl.GetLogRecords() {
+				if claude {
+					if k := claudeEvent(l); k != 0 {
+						st.pushClaude(ring, k, l)
+						continue
+					}
+				}
 				a := attrMap(l.GetAttributes())
 				n := int32(l.GetSeverityNumber())
 				if n == 0 {
@@ -582,7 +580,7 @@ type siteTable struct {
 // sites takes a build's site table (atlas/prd/0005). JSON only, loopback only like the
 // rest of the receiver.
 func (o otlp) sites(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}

@@ -35,6 +35,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/retry"
 )
 
 // Where the releases are: .github/workflows/release.yml publishes one for each tag v*.
@@ -349,18 +350,21 @@ func removeOld(exe string) {
 
 // replace moves tmp over target. Windows will not overwrite or delete a running .exe but
 // lets it be renamed, so the old file is moved aside first (and removed at once when it
-// can be, else it stays as target.old until the next upgrade).
+// can be, else it stays as target.old until the next upgrade). A virus scanner can hold a
+// file just written, so each rename is retried for a few seconds while Windows says the
+// file is in use (retry.Rename).
+// context.Background() is used because a cancel must not cut the swap or its rollback short.
 func replace(tmp, target string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp, target)
 	}
 	old := target + OldSuffix
 	_ = os.Remove(old)
-	if err := os.Rename(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := retry.Rename(context.Background(), target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Rename(old, target)
+	if err := retry.Rename(context.Background(), tmp, target); err != nil {
+		_ = retry.Rename(context.Background(), old, target)
 		return err
 	}
 	_ = os.Remove(old)
@@ -421,7 +425,7 @@ func (c Client) fetch(ctx context.Context, from, name string, w io.Writer, limit
 		defer func() { _ = f.Close() }()
 		return limited(w, f, limit, name)
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !loopback.Host(u.Hostname())) {
+	if !loopback.HTTPSOrLocal(u) {
 		return fmt.Errorf("%s: a release is downloaded over https only", from)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, from+"/"+name, nil)

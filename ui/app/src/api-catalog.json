@@ -117,10 +117,24 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentEfficiency",
+    "method": "GET",
+    "path": "/v1/debug/agent/efficiency",
+    "description": "Says how well the agents use the tools they are offered, over the packets the tap\nkeeps: per tool, MCP server and skill tool, how often requests offered it, how often\nreplies called it, how often it was offered and not called, what its definition cost\nin bytes, and the tokens around its calls; per model, the summary of its replies. It\nfails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never\nsee this rpc."
+  },
+  {
+    "tag": "debug",
     "name": "GetAgentSession",
     "method": "GET",
     "path": "/v1/debug/agent/sessions/{id}",
     "description": "One MCP session with the tool calls the log still keeps, oldest first. Arguments and\nresults are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys\nmasked; identity tools keep neither. NOT_FOUND for an unknown or dropped session."
+  },
+  {
+    "tag": "debug",
+    "name": "GetAgentTurn",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic/turns/{turn}",
+    "description": "One exchange of an agent's session as the tap saw it: the model request, its reply and\nthe tool, MCP and skill calls the reply asked for, oldest first, with the exchange as\none span in the OpenTelemetry GenAI conventions. When a session's turn number came\nround again, the newest exchange is the one given. NOT_FOUND when the tap keeps none\nof it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see\nthis rpc."
   },
   {
     "tag": "debug",
@@ -156,6 +170,13 @@
     "method": "GET",
     "path": "/v1/debug/agent/sessions",
     "description": "Lists the MCP sessions this gateway has served since it started, newest call first,\nwithout their calls. The log is kept in memory on a loopback gateway only: a public\ngateway or one that allows remote callers keeps none. MCP clients never see this rpc.\nSSE and stdio sessions are the MCP session; stateless HTTP calls from one client are\ngrouped into a session until 30 minutes pass with no call."
+  },
+  {
+    "tag": "debug",
+    "name": "ListAgentTraffic",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic",
+    "description": "Lists what the agent tap saw pass, newest first: each model request and reply with\nits tokens, latency and the tools it offered, and the tool, MCP and skill calls the\nreply asked for, from every agent sent through the tap. The tap keeps the last 4,096\npackets in memory on a loopback gateway only. Header values that look secret are\nmasked; bodies are kept only when the tap was started with them. The summary gives\nP50, P95 and P99 over the replies listed. MCP clients never see this rpc."
   },
   {
     "tag": "debug",
@@ -198,6 +219,14 @@
     "method": "POST",
     "path": "/v1/debug/crashes",
     "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
+  },
+  {
+    "tag": "debug",
+    "name": "WatchAgentTraffic",
+    "method": "GET",
+    "path": "/v1/debug/agent/traffic/watch",
+    "description": "Streams the tap's packets as they pass, oldest first, from from_seq on (0: from\nnow), with a summary frame at most once a second while packets flow. A watcher that\nfalls further behind than the tap keeps is told how many it missed in dropped. It\nfails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never\nsee this rpc.",
+    "stream": true
   },
   {
     "tag": "decide",

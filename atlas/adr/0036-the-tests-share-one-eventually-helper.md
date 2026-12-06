@@ -99,3 +99,46 @@ Update 2026-12-03 (`TestGroupAddCert` raced leader election, issue 627):
   `lostLead`, and the first certificate goes through the existing `install`/`propose`, which
   already handle a commit lost with the lead. A resend refused as a bad entry after an
   ambiguous loss counts as done when the log holds the entry's epoch. No new wait helper.
+
+Update 2026-12-04 (data races in `TestSecurityRoutes` and `TestWebSocketOrigin`, issue 850):
+
+- Asked: check-full failed now and then on races in tests the PR did not touch (seen on PRs
+  841 and 781), each green on rerun.
+- `TestSecurityRoutes` (`src/source/security_test.go`, added by 790): the test wrote
+  `lakeSrc.settings.Security.FeedMaxAge` on a running server while the poller's
+  `Server.open` copied `s.settings` (`lake.OpenAll(ctx, s.settings)`). A test-side race, and
+  the product is right: settings are set in `New` and never change on a live server (the
+  only reader of `FeedMaxAge` is `feedState`). It did not reproduce in 12 local `-race` runs;
+  the race detector only reports it when the poll tick lands between the two writes.
+- Fix, test only: the feed age is never changed on a live server. `withAge` serves a second
+  and third server over the same lake with the age in its settings (`serveWith`, the one
+  fixture builder), and `posture` takes the server it asks. No production code, no new lock.
+- `TestWebSocketOrigin` (`src/protocol`): the CI trace was no longer retrievable (the failed
+  log is replaced by the rerun), and the race did not reproduce in 20 runs plus 6 parallel
+  runs of `-count=100 -cpu 1,2,48` on a 48 core host. `broker.start` and `broker.close` hold
+  `broker.mu`, and `Serve` runs before the broker is published, so our start and stop order is
+  sound. mochi-mqtt v2.7.9 is the latest release (proxy, 2026-12-04). Not fixed: without the
+  trace a change would be a guess; the next CI occurrence should be pasted into issue 850.
+
+Update 2026-12-04 (race 2 of issue 850, `TestWebSocketOrigin`, found in the CI trace):
+
+- Seen in check-full run 47432350745 on PR 846: `DATA RACE` between mochi-mqtt
+  `Server.Close()` (the `serveWith` cleanup, `protocol_test.go:41`, through `Gateway.Close` and
+  `broker.close`) and `EstablishConnection` (`mqttHandler`, `mqtt.go:110`).
+- Cause, ours and in product code. The earlier note was right that `broker.mu` orders `start`
+  and `close`, but it guards only the broker pointer. The handler calls `EstablishConnection`
+  after `start` returned, outside the lock. A WebSocket is hijacked, so `httptest.Server.Close`
+  (and a real http server's shutdown) does not wait for its handler. `Close` could therefore
+  run while a handler was still inside `attachClient`, which does `Listeners.ClientsWg.Add(1)`
+  while `Server.Close` waits on the same group (`CloseAll`). That is a WaitGroup Add racing
+  Wait, and `hooks.Stop` runs under it too. A gateway shutdown while a client connects hits
+  the same path in production, so the fix is in product code. mochi-mqtt v2.7.9 is the latest
+  release (Go proxy, 2026-12-04); it documents no safe Close during a connect, so no bump.
+- Fix: `broker.start` counts the caller in a `sync.WaitGroup` (`conns`, added under `mu` while
+  not closed); the handler calls `Done` when `EstablishConnection` returns; `broker.close`
+  marks closed, releases `mu`, waits for `conns`, then closes the server. `Gateway.Close`
+  already cancels `g.ctx` first, and the handler's context is tied to it, so every connection
+  ends and the wait is short. A connection that starts after close is refused by `start`.
+- Test: `TestGatewayCloseWhileMQTTConnects` dials `/mqtt` four times while `Close` runs, 20
+  rounds. Result of the targeted runs is in the PR body.
+

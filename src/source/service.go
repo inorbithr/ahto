@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 	}
 	o, err := r.Resolve(ctx, req.GetRev(), req.GetPath())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, StatusOf(err)
 	}
 	return &sourcev1.ResolveResponse{Repo: r.Row.RepoID, Commit: string(o.Commit), Object: o.OID, Kind: o.Kind, Mode: o.Mode, Path: o.Path, Snapshot: r.Snapshot}, nil
 }
@@ -99,6 +100,13 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	if start < 0 || end < 0 || (end > 0 && start > end) {
 		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
 	}
+	var match *regexp.Regexp
+	if m := req.GetMatch(); m != "" {
+		var err error
+		if match, err = regexp.Compile(m); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "match is not a regular expression: %v", err)
+		}
+	}
 	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
 	defer tr.log(s)
 	// The blob reads below look the repository up by name: one a commit picked (repoAt) is
@@ -130,16 +138,18 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 				return err
 			}
 			data = b
-			if _, binary, total, _ := fileText(b, start, end); !binary && int32(start) > total {
+			if _, binary, total, _ := fileText(b, start, end, nil); !binary && int32(start) > total {
 				return status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, total)
 			}
 			return nil
 		}
 	}
-	out, err := s.file(ctx, req, tr, gate, start > 0 || end > 0)
-	// A range of lines asks for the text even without content: answering the entry alone
-	// gave an agent nothing and no reason (an MCP retest, 2026-11-27).
-	want := req.GetContent() || start > 0 || end > 0
+	// A range of lines or a match asks for the text even without content: answering the
+	// entry alone gave an agent nothing and no reason (an MCP retest, 2026-11-27). A match
+	// answers like a range, without the owners and the co-changes.
+	part := start > 0 || end > 0 || match != nil
+	out, err := s.file(ctx, req, tr, gate, part)
+	want := req.GetContent() || part
 	if err != nil || !want || out.GetRawUrl() == "" {
 		return out, err
 	}
@@ -151,7 +161,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		tr.blob = time.Since(t)
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
-	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end)
+	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end, match)
 	out.Truncated = out.GetNextStartLine() > 0
 	if start > int(out.GetTotalLines()) && !out.GetBinary() {
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
@@ -185,9 +195,15 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 		return name, nil // the lake's only repository
 	}
 	ids, err := s.holdersOfPath(ctx, st, path)
+	return oneHolder(st, name, ids, err, path+" is in")
+}
+
+// oneHolder is the one repository of ids, the holders of what (a path, a symbol), else
+// name: none, or an error finding them, keeps name; several are refused with their names.
+func oneHolder(st *state, name string, ids []string, err error, what string) (string, error) {
 	switch {
 	case err != nil || len(ids) == 0:
-		return name, nil
+		return name, nil //nolint:nilerr // a failed lookup keeps the name; the call then answers for it
 	case len(ids) == 1:
 		return ids[0], nil
 	}
@@ -195,8 +211,8 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 	for i, id := range ids {
 		names[i] = st.repos[id].Row.DisplayName
 	}
-	return "", status.Errorf(codes.InvalidArgument, "%s is in %d repositories (%s); name one with repo",
-		path, len(ids), strings.Join(names, ", "))
+	return "", status.Errorf(codes.InvalidArgument, "%s %d repositories (%s); name one with repo",
+		what, len(ids), strings.Join(names, ", "))
 }
 
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
@@ -525,7 +541,7 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	tr.repo, tr.seq = r.Row.RepoID, st.seq
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
-		return zero, grpcError(err)
+		return zero, StatusOf(err)
 	}
 	// Public mode is in the key: its answers hide what the others show.
 	k := method + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
@@ -535,7 +551,7 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 	}
 	out, err := fn(st, r)
 	if err != nil {
-		return zero, grpcError(err)
+		return zero, StatusOf(err)
 	}
 	st.cache.add(k, out)
 	return out, nil

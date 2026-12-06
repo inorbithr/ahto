@@ -134,6 +134,15 @@ func TestP2PMembersCommands(t *testing.T) {
 	if m, ok := bn.Log().Member(newcomer); !ok || !m.Revoked {
 		t.Errorf("the bootstrap node does not know laptop-1 is revoked: %+v %v", m, ok)
 	}
+	// The CA machine that also runs the bootstrap cannot dial itself: publish says to send
+	// SIGHUP, and skips its own address when another target is given.
+	self := "/ip4/127.0.0.1/tcp/4100/p2p/" + admin.String()
+	if _, err := ahto("publish", "--to", self); err == nil || !strings.Contains(err.Error(), "SIGHUP") {
+		t.Errorf("publish to this node itself: %v", err)
+	}
+	if out, err := ahto("publish", "--to", self, "--to", to); err != nil || !strings.Contains(out, boot.String()+": ok") || strings.Contains(out, admin.String()) {
+		t.Errorf("publish with this node and another target: %q %v", out, err)
+	}
 	if _, err := ahto("publish"); err == nil || !strings.Contains(err.Error(), "--to") {
 		t.Errorf("publish with no bootstrap and no --to: %v", err)
 	}

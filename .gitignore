@@ -28,3 +28,17 @@ __pycache__/
 
 # Local only: the InOrbit tooling memory and space link (2026-12-03).
 /.inorbit/
+
+# Terraform and Ansible (deploy/): state, plugins, variable files and inventories stay local.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+deploy/terraform/**/.terraform.lock.hcl
+!deploy/terraform/examples/*/.terraform.lock.hcl
+deploy/ansible/inventory*
+!deploy/ansible/inventory.example.ini
+
+# PR body drafts written next to a checkout (they belong outside it)
+/body-*.md

@@ -13,8 +13,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,16 +81,8 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
-	// workers holds one token for each query worker running, in every mode (isolate.go).
-	workers chan struct{}
-	// spare holds query workers started ahead of the next queries (isolate.go takeSpare);
-	// spareWake closes when the fill under way adds one or ends.
-	spareMu      sync.Mutex
-	spare        []*spareWorker
-	spareWake    chan struct{}
-	spareFilling bool
-	spareFailed  bool
-	spareOff     bool
+	// workers runs the queries that need caps (isolate.go); it shares public.
+	workers *Workers
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
@@ -193,8 +186,8 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		workers: make(chan struct{}, workerSlots(s.Limits))}
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
 		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
 	}
@@ -236,13 +229,20 @@ func (s *Server) Surfaces() []protocol.Surface {
 // A lake that is missing or fails to open is logged; the calls answer Unavailable until
 // a crawl makes it.
 func (s *Server) Start() {
+	s.StartReader()
+	s.sync.Start()
+}
+
+// StartReader is Start without the syncer: it opens the engine, warms the heads and looks
+// for a new manifest every PollInterval, and never crawls. The query service uses it to
+// answer typed read-only calls (ahto-light, #830).
+func (s *Server) StartReader() {
 	s.started = time.Now()
 	s.warming.Store(true)
 	_ = s.refresh(s.ctx)
 	if cur := s.peek(); cur == nil || cur.engine == nil {
 		s.warmDone(nil) // no lake yet: nothing to warm, nothing to wait for
 	}
-	s.sync.Start()
 	s.poll.Add(1)
 	go func() {
 		defer s.poll.Done()
@@ -273,7 +273,7 @@ func (s *Server) warmDone(st *state) {
 func (s *Server) Close() error {
 	s.sync.Close()
 	s.cancel()
-	s.closeSpare()
+	s.workers.Close()
 	s.warmDone(nil)
 	s.poll.Wait()
 	s.mu.Lock()
@@ -323,30 +323,27 @@ func (s *Server) refresh(ctx context.Context) error {
 // open returns the state of the lake's current manifest, or nil when it is the one the
 // server holds.
 func (s *Server) open(ctx context.Context) (*state, error) {
-	ls, err := lake.OpenAll(ctx, s.settings)
-	if err != nil {
+	held := ""
+	if cur := s.peek(); cur != nil && cur.engine != nil {
+		held = cur.at
+	}
+	ls, ms, at, err := lake.OpenChanged(ctx, s.settings, held)
+	if err != nil || ls == nil {
 		return nil, err
 	}
 	var seq int64
-	var ids, at []string
-	ms := make([]lake.Manifest, len(ls))
-	for i, l := range ls {
-		ms[i] = l.Current()
-		seq += ms[i].Seq
-		ids = append(ids, ms[i].LakeID)
-		at = append(at, fmt.Sprint(ms[i].LakeID, ":", ms[i].Seq))
+	var ids []string
+	for _, m := range ms {
+		seq += m.Seq
+		ids = append(ids, m.LakeID)
 	}
 	closeLakes := func() {
 		for _, l := range ls {
 			_ = l.Close()
 		}
 	}
-	if cur := s.peek(); cur != nil && cur.engine != nil && cur.at == strings.Join(at, " ") {
-		closeLakes()
-		return nil, nil
-	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -457,13 +454,13 @@ func (s *Server) warmHeads(st *state) {
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
-	for _, r := range repos {
-		if ctx.Err() != nil {
-			return
-		}
+	if query.WarmEach(ctx, repos, func(r *query.Repo) error {
 		if err := r.WarmChain(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}
+		return nil
+	}) != nil {
+		return // ctx ended
 	}
 	// The head files are built once the rest of the warm-up is done, off the path the
 	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
@@ -477,8 +474,12 @@ func (s *Server) warmHeads(st *state) {
 	}()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: chain warm-up")
 	start = time.Now()
+	// A repository whose walk fails leaves only its own rows to the first query; the
+	// others and the Rust rows are still warmed.
 	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head_reach warm-up")
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
@@ -628,6 +629,28 @@ func (s *Server) acquire(ctx context.Context) (*state, func(), error) {
 	return st, st.users.Done, nil
 }
 
+// Engine is the SQL engine of the manifest the server holds, for a caller outside the
+// package that runs SQL in Workers (the query service); release gives it back. It is the
+// engine every call of this server reads, so one program keeps one lake position. It fails
+// with Unavailable while there is no lake to read.
+func (s *Server) Engine(ctx context.Context) (*query.Engine, func(), error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st.engine, release, nil
+}
+
+// Workers is the pool that runs this server's queries in worker processes.
+func (s *Server) Workers() *Workers { return s.workers }
+
+// LastError is why the lake is not readable, "" when it is.
+func (s *Server) LastError() string {
+	s.load.Lock()
+	defer s.load.Unlock()
+	return s.lastErr
+}
+
 // ResolveRepo is the id and identity key of the one repository that is not removed which name
 // names, found the way every call of this service finds its repo field (Catalog.Find); false
 // when no repository, or more than one, has it, or the lake is not open. The gateway's
@@ -702,9 +725,63 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 	return ids, err
 }
 
-// grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad
-// argument InvalidArgument, anything else Internal.
-func grpcError(err error) error {
+// holdersOfName is the ids of the repositories whose default branch head defines the
+// symbol name, sorted: of container when it is set (a Type, or the pkg of pkg.Func, which
+// also names a plain function in a directory named pkg when inDir), any container when not.
+// It reads the lake-wide symbol search, so it is as fast as source_search, and it is kept
+// as holdersOfPath is, for the repositories' snapshots.
+func (s *Server) holdersOfName(ctx context.Context, st *state, name, container string, inDir bool) ([]string, error) {
+	key := "names\x00" + st.snaps + "\x00" + container + "\x00" + strconv.FormatBool(inDir) + "\x00" + name
+	if ids, ok := s.kept.get(key); ok {
+		return ids.([]string), nil
+	}
+	repos := st.reposOf()
+	tm := &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}
+	// The search matches container.name, so a container is searched with it: the plain
+	// name of a method (Close) has more definitions in a repository than the limit keeps.
+	// A pkg.Func also reads the plain name, for a function in a directory named pkg.
+	var words [][]string
+	if container != "" {
+		words = append(words, query.Words(container+"."+name))
+	}
+	if container == "" || inDir {
+		words = append(words, query.Words(name))
+	}
+	var ps []part
+	for _, w := range words {
+		got, err := s.searchParts(ctx, st, repos, "", w,
+			[]sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}, 50, grepBudget, tm)
+		if err != nil {
+			return nil, err
+		}
+		ps = append(ps, got...)
+	}
+	var ids []string
+	for _, p := range ps {
+		for _, f := range p.hits {
+			h := f.hit.GetSymbol()
+			if h == nil || h.GetName() != name {
+				continue
+			}
+			c := strings.TrimLeft(h.GetContainer(), "*")
+			dir := path.Dir(h.GetPath())
+			if container == "" || c == container ||
+				(inDir && c == "" && (dir == container || strings.HasSuffix(dir, "/"+container))) {
+				ids = append(ids, repos[p.repo].Row.RepoID)
+			}
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	s.kept.add(key, ids)
+	return ids, nil
+}
+
+// StatusOf is err as a gRPC status: what is not in the lake is NotFound, a bad
+// argument InvalidArgument, anything else Internal with the error's text. It is the one
+// status every call of the gateway answers with; src/queryservice answers with the same
+// codes (PublicStatusOf).
+func StatusOf(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -746,7 +823,19 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 	}
 	o, err := r.At(ctx, commit, "commit")
 	if err != nil {
-		return "", grpcError(err)
+		return "", StatusOf(err)
 	}
 	return o, nil
+}
+
+// PublicStatusOf is StatusOf for a service that answers to clients it does not trust with
+// the engine's text: a status that is Internal, which is every unexpected engine or lake
+// error and can name a lake path, gets a fixed message. The other codes keep their text,
+// which is the engine's own account of a refused query. The caller logs the cause.
+func PublicStatusOf(err error) error {
+	st := StatusOf(err)
+	if status.Code(st) == codes.Internal {
+		return status.Error(codes.Internal, "the query failed inside the service")
+	}
+	return st
 }

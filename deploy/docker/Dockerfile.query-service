@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+# The ahto query service image: `ahto query-service`, SQL over the lake with Arrow Flight
+# SQL (atlas/prd/0011, item 4). It is the ahto image (deploy/docker/Dockerfile, the same
+# binary, the same non-root ahto user 10001, the same /data volume, amd64 and arm64
+# because the base is both) with another entrypoint, port and health check. It builds on
+# top of that image, not from source, so the two never differ in what they run.
+#
+#   mise run docker:build-query-service
+#   docker run --rm -p 127.0.0.1:8815:8815 -v ahto-data:/data:ro \
+#     -e AHTO_QUERY_SERVICE_TOKEN=... ahto-query-service:dev
+#
+# The lake is read from /data/share/ahto/lake (mount the lake there, read-only is fine; the
+# service never writes). It listens on every address of the container, so it needs a token
+# (AHTO_QUERY_SERVICE_TOKEN or AHTO_QUERY_SERVICE_TOKEN_FILE) and refuses to start without
+# one. Add AHTO_QUERY_SERVICE_TLS_CERT and AHTO_QUERY_SERVICE_TLS_KEY for TLS, or put a TLS
+# proxy in front of it.
+ARG AHTO_IMAGE=ghcr.io/inorbithr/ahto:latest
+FROM ${AHTO_IMAGE}
+ENV AHTO_QUERY_SERVICE_LISTEN=0.0.0.0:8815
+EXPOSE 8815
+# The gRPC health service answers without the token; `--check` asks it from inside.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=10s --retries=3 \
+	CMD ["ahto", "query-service", "--check"]
+ENTRYPOINT ["ahto", "query-service"]

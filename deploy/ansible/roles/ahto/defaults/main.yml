@@ -1,0 +1,104 @@
+---
+# Defaults equal the read-only demo. scripts/demo-server.sh runs this role against the demo
+# host from the operator machine (README.md).
+
+# --- site ---
+# A domain makes Caddy get a certificate for it and serve it on 443. Empty: plain :80 only.
+ahto_domain: ""
+# The loopback address ahto listens on. Only Caddy reaches it.
+ahto_listen: 127.0.0.1:8080
+ahto_allow_remote: true
+
+# --- binary ---
+# existing: the binary is already at /usr/local/bin/ahto (scripts/deploy.sh puts it there).
+# apt:      install the ahto package from the APT repository (docs/getting-started.md).
+# release:  download the release archive from GitHub and check it against SHA256SUMS.
+# path:     copy ahto_binary_path from the machine running Ansible.
+ahto_binary_source: existing
+ahto_bin: /usr/local/bin/ahto
+ahto_version: latest  # release only: latest or a tag such as v0.1.8
+ahto_release_url: https://github.com/inorbithr/ahto/releases
+ahto_binary_path: ""  # path only
+ahto_apt_url: https://lake.ahto.dev/apt
+
+# --- read-only demo mode ---
+# Every rpc that changes the lake or runs code is denied, so it does not exist on any surface.
+ahto_read_only: true
+ahto_rpcs_deny:
+  - source.AddRepository
+  - source.SyncRepository
+  - source.RemoveRepository
+  - source.SetSyncSchedule
+  - function.Add
+  - function.Remove
+  - security.SyncAdvisories
+
+# --- limits (the demo's) ---
+ahto_memory_max: 10G
+ahto_cpu_weight: 50
+ahto_query_memory: 4GB  # DuckDB's share of ahto_memory_max
+ahto_advisories_memory_max: 3G
+ahto_speed_memory_max: 5G
+ahto_bundle_memory_max: 3G
+
+# --- ahto.yaml ---
+# The config the demo runs. Do not edit it to change one key: put the key in
+# ahto_config_overrides, which is merged over this (nested dicts merge, lists are replaced).
+ahto_config_base:
+  public: true
+  log:
+    format: json
+  lake:
+    dir: /var/lib/ahto/lake
+    lock_timeout: 6h
+    sync_interval: 1h
+    limits:
+      query_memory: "{{ ahto_query_memory }}"
+    git:
+      allow_local: false
+      local_logins: false
+  protocol:
+    listen: "{{ ahto_listen }}"
+    allow_remote: "{{ ahto_allow_remote }}"
+ahto_config_overrides: {}
+
+# --- units ---
+# Every unit of the demo, as templates/<name>.j2. Take one out of the list to skip it.
+ahto_units:
+  - ahto.service
+  - ahto-failed@.service
+  - ahto-advisories.service
+  - ahto-advisories.timer
+  - ahto-speed.service
+  - ahto-speed.timer
+  - ahto-bundle.service
+  - ahto-bundle.timer
+  - ahto-apt-probe.service
+  - ahto-apt-probe.timer
+  - ahto-self-review.service
+  - ahto-self-review.timer
+# The timers switched on for the demo. apt-probe and self-review stay off until the owner
+# places the key or the private gateway (see the comments in the unit templates).
+ahto_timers_enabled:
+  - ahto-advisories.timer
+  - ahto-speed.timer
+  - ahto-bundle.timer
+
+# --- what the role manages (turn off what you manage elsewhere) ---
+ahto_manage_packages: true
+ahto_manage_caddy: true
+ahto_manage_firewall: true
+ahto_manage_services: true  # false: write every file, start nothing (a container without systemd)
+# The Caddyfile uses handle_errors, which Ubuntu 24.04's caddy (2.6.2) rejects. true adds the
+# vendor's APT repository (signed key, deb822) before the packages are installed, so apt
+# installs the vendor's caddy. Off by default: the demo host already has a recent caddy.
+ahto_caddy_repo: false
+ahto_caddy_repo_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+ahto_caddy_repo_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+ahto_packages:
+  - caddy
+  - ufw
+  - git
+  - time
+  - python3
+  - jq

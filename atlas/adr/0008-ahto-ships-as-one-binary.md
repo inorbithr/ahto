@@ -583,6 +583,20 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   removed (`codesign --remove-signature`) fails verify, then passes after the same signing line.
 - **Not proven.** The Intel runner itself; the next tag run proves it.
 
+## Update 2026-12-04: the README lists every install path (issue #578)
+
+- **Asked.** The owner asked for the README to carry the Homebrew and other install
+  instructions, not only `docs/getting-started.md`.
+- **Found.** The README quick start showed only the one-line `install.sh`. The Homebrew,
+  APT and Windows commands were in `docs/getting-started.md` alone. On 2026-12-04 the tap
+  `inorbithr/homebrew-tap` has no `Formula/ahto.rb` yet and the APT repository is first
+  published by the next tag, so both are written as available from that release.
+- **Built.** The README quick start now has the Homebrew, APT and Windows lines, copied from
+  `docs/getting-started.md` so the two say the same, and the upgrade rule (the package
+  manager upgrades its own install, `ahto upgrade` the one-line install).
+- **Not proven.** `brew install inorbithr/tap/ahto` and `apt install ahto` until the first
+  release that publishes them.
+
 ## Update 2026-12-04: gate names arrive intact in the apt and bundle jobs (issue #578)
 
 - **Asked.** Fix the "apt repository" and "crawl bundle" jobs of release run 47316309307 (tag
@@ -608,3 +622,170 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   at v0.1.6 and listed only #671. `gh release create` now gets `--notes-start-tag` set to the
   current latest published release (`gh release view`), when there is one, so a failed tag drops
   no pull requests. Proven by the next tag run only.
+- **Also (2026-12-04).** The v0.1.8 apt job failed at its `apt-ftparchive` presence check:
+  `ubuntu-latest` has no `apt-utils`. The apt job now installs it (`apt-get install --no-install-recommends apt-utils`) before `scripts/deb.sh`, inside the gated step, and keeps the check. `dpkg-deb`, `gpg`, `gzip`, `tar` and `find` come with the image. Proven by the next tag run only.
+
+## Update 2026-12-04: a container image people run (issue #578)
+
+- **Asked.** A Docker image of ahto for people to run, not the CI image (`ci/Dockerfile`), built
+  from source with the release's script and flags, for linux/amd64 and linux/arm64, with a compose
+  example, a mise task, docs and a publish job.
+- **Found (read 2026-12-04).** `ci/Dockerfile` and the root `.dockerignore` are the CI tool image
+  and keep `.git`; nothing else built an ahto image. `compose.yaml` holds only the adapter test
+  servers. The Linux release binary is static musl (`AHTO_STATIC=1`, mimalloc) built in a pinned
+  Alpine Go image (`release.yml`), so it needs no glibc. `ahto serve` takes `--listen` and needs
+  `protocol.allow_remote` for a non-loopback address; `/healthz` is the health endpoint; crawling
+  runs `git` (2.42.0 or newer). `scripts/demo-server.sh` is a systemd setup, not reusable here
+  beyond its config keys. No duplicates of an image build were found.
+- **Decided.**
+  - `deploy/docker/Dockerfile`, context the repository root, with its own ignore file
+    (`Dockerfile.dockerignore`, which BuildKit prefers over the root one, so the CI image's
+    context is untouched). `deploy/docker/` leaves room for a second image beside it.
+  - Stages: the web app (pnpm 12.9.1, node 24 as in `mise.toml`), then `scripts/build.sh` with the
+    release's environment in the same pinned Alpine Go image, then Alpine 3.22 (the release's
+    clean-machine image) with `git` and CA certificates. Not distroless: `crawl` needs `git`.
+  - Non-root user 10001, data under `/data` (one volume), `HEALTHCHECK` on `/healthz`, OCI labels
+    with Apache-2.0, `ENTRYPOINT ["ahto"]`, `CMD serve --listen 0.0.0.0:8080`.
+  - A second target, `release`, copies the Linux archive of a published release. The publish job
+    uses it for both architectures with no emulated build. The default target, `source`, builds
+    from source; a foreign architecture is built under emulation, which is slow.
+  - Publish: job `image` in `release.yml`, after `publish`, to `ghcr.io/inorbithr/ahto` as `:<tag>`
+    and `:latest` (not for pre-releases), provenance and SBOM, an attestation, with the actions'
+    pins reused from `ci-image.yml` and `release.yml`.
+  - The port is published on 127.0.0.1 in the docs and the compose file: the gateway has no sign-in.
+- **Built.** The files above, `mise run docker:build`, `deploy/docker/compose.yaml`, a Docker
+  section in `docs/getting-started.md` and a link in the README.
+- **Proved 2026-12-04 (host arch, linux/arm64).** The image builds; `version` prints the stamped
+  version, go1.27.4, git 2.49.1, cgo 1; `/healthz` and `/` answer 200; the health check turns
+  healthy; the lake path is under `/data`; the process runs as user 10001. Size: 63.1 MB of
+  content, 248 MB unpacked on disk (Alpine, git, the static binary with the web app).
+- **Found while proving.** The docs build refuses public pages that name the private repository,
+  so the Docker section sits in a private block (the public site does not show it).
+  `go.mod` replaces `xid` with `third_party/xid`, so the build copies it before `go mod download`.
+- **Not proven.** The publish job (tag runs only) and the amd64 image.
+
+## Follow-up: actionlint runs in CI (#792, 2026-12-04)
+
+- **Asked.** CI did not type-check workflow expressions; zizmor is a security audit. PR #787 added
+  `replace()` to `release.yml`, GitHub Actions has no such function, and every check stayed green;
+  actionlint run by hand caught it. A grep of `.github/`, `mise.toml` and `scripts/` found no
+  actionlint step (and no earlier pin).
+- **Decided.** A pinned actionlint run over `.github/workflows/*.yml` as the mise task `actionlint`
+  (`scripts/actionlint.sh`), listed in `ci/checks.json` like `deploy:ansible`: the tool is pinned per
+  task (actionlint 1.7.12, latest release, 2026-03-30) and the entry sets `MISE_DISABLE_TOOLS=`. It
+  needs no `.github/` change, because CI runs every entry of `ci/checks.json`. Only the `$/`
+  reusable call of `windows.yml` (the finding in the note of 2026-12-03, #641) is suppressed, by a
+  message pattern that names that path; the comment in the script says why. Any other finding
+  fails. shellcheck and pyflakes are off so the verdict does not depend on the machine.
+- **Proved.** On main: no output, exit 0. With `${{ replace(github.ref, 'a', 'b') }}` added to a
+  step of `release.yml`: `undefined function "replace"`, exit 1.
+- **Not proven.** The check inside a real CI run (it runs when this PR's CI does).
+
+## Update 2026-12-04: why the releases failed, and the image job hardened (issue #716)
+- **Asked.** Harden the `image` job (environment gate, checksum, narrower download, one
+  provenance) and find why `release.yml` runs failed, so that no ghcr image exists.
+- **Found (`gh run list` and `--log-failed`, 2026-12-04).** `release.yml` runs on tags only (and
+  by hand); main never starts it. Three tag runs failed, each for its own cause, all fixed on main
+  except the last:
+  - v0.1.6, run 47311960815: the darwin/amd64 install check, "code object is not signed at all"
+    (fixed by #671, ad-hoc signing).
+  - v0.1.7, run 47316309307: the `bundle` and `apt` jobs, `gate.sh: invalid variable name` from
+    a folded YAML line (fixed by #680); the tap job failed as below.
+  - v0.1.8, run 47347561186: the `apt` job, "apt-ftparchive is missing on this runner" (fixed by
+    #695, installs apt-utils); the tap job failed as below.
+  - v0.1.7 and v0.1.8, `homebrew tap`: `gh: Resource not accessible by personal access token
+    (HTTP 403)` at the first call of `scripts/tap.sh`. The token `AHTO_TAP_TOKEN` is set but does
+    not carry Contents and Pull requests write on the tap repository. Not a code fault; the owner
+    re-issues the token. Still open.
+  - The `image` job (#709) merged after the v0.1.8 tag, so it has not run on any tag yet: the
+    missing ghcr image is that, not a failure. The `publish` job succeeded for v0.1.7 and v0.1.8.
+- **Decided.** `image` gets `environment: release` (no secret of it is used; the gate is for a
+  protection rule or tag rule the owner adds later; the environment has none today). The
+  tarballs are checked with the existing `scripts/verify-release.sh` before the build. The Linux
+  build artifacts are named `ahto-linux-<arch>`, so `image` downloads `ahto-linux-*` only.
+  Provenance is attested once, by `attest-build-provenance`, so BuildKit's `provenance` is off;
+  the SBOM stays. Permissions stay as they were: all four are used. The lighter image is not
+  built here.
+- **Built.** The edits in `.github/workflows/release.yml`. Not proven: the job runs on a tag only.
+
+## Follow-up: jactionlint replaces actionlint (#808, 2026-12-04)
+
+- **Asked.** `mise run actionlint` prints a deprecation warning: the mise tool `actionlint` is
+  deprecated in favour of the `jactionlint` fork. Move the task to the supported tool, pin the
+  current release, keep the check failing on a bad expression.
+- **Found (2026-12-04).** The claim holds. `jdx/mise` added `jactionlint` and deprecated
+  `actionlint` in the registry on 2026-10-05 (commit `5b57299ab`, #13960); the deprecation text
+  reads "jactionlint is an actively maintained fork of actionlint ... Run `mise use jactionlint`
+  instead". The registry of the mise build here (2026.9.12, older than that commit) lists
+  `actionlint` without a deprecation and does not know `jactionlint`, so the warning does not show
+  on this machine. `jdx/jactionlint` is a standalone repository (not a GitHub fork), created
+  2026-10-05; its NOTICE says it is a fork of `rhysd/actionlint`, keeps its checks and its parser.
+  Latest release: v2.7.0, published 2026-11-28. The upstream actionlint latest is still 1.7.12
+  (2026-03-30).
+- **Decided.** Use `github:jdx/jactionlint` at 2.7.0, pinned in the task, not the bare `jactionlint`
+  shorthand: the shorthand needs a mise that knows the registry entry, and the aqua backend has no
+  registry for `jdx/jactionlint`. Run `--profile correctness`, which is what actionlint checks; the
+  default profile adds policy and security rules (timeouts, concurrency, pinning) that are not this
+  check's job and that zizmor covers. Ignore the `shellcheck` and `pyflakes` rule IDs, as the old
+  `-shellcheck= -pyflakes=` flags did. The `$/` suppression of #641 is dropped: with jactionlint
+  the `windows.yml` call is not a finding (checked with `--no-ignores`), so the pattern would only
+  hide a future finding of the same text.
+- **Built.** `mise.toml` (the task `actionlint` now pins `github:jdx/jactionlint` 2.7.0) and
+  `scripts/actionlint.sh` (same script, new binary and flags). `ci/checks.json` and `.github/` are
+  unchanged.
+- **Proved (2026-12-04).** On the repo's workflows: `mise run actionlint` exit 0, no output. In a
+  scratch copy with `${{ replace(github.ref_name, 'v', '') }}` in a step: `undefined-function
+  "replace"`, exit 1. Not proven: the warning is gone in a mise that prints it (the local mise is
+  older than the deprecation); the tool no longer uses the deprecated `actionlint` shorthand, so
+  the warning has no tool to attach to. The check inside CI runs with the PR's CI.
+- **Gap, found in review (2026-12-04): no checksum from mise.** The reviewer held #844 because the
+  pin `github:jdx/jactionlint` 2.7.0 has no `mise.lock` entry, so mise checks no checksum.
+  `mise lock` (with the seven platforms of the lock) reports "0 platform entries (7 skipped)": mise
+  2026.9.12 does not lock the github backend. `mise.lock` is unchanged.
+- **Decided (same day).** `scripts/actionlint.sh` checks the binary itself before it runs: the
+  sha256 of the installed `jactionlint` must equal the pinned sha256 of the binary inside the 2.7.0
+  archive for that platform (Darwin arm64 and x86_64, Linux x86_64 and aarch64). The archives were
+  checked against `jactionlint_2.7.0_checksums.txt` (sha256 OK, 2026-12-04); the installed binary
+  equals the Darwin arm64 one. Other platforms fail with a message. The sigstore bundle
+  (`packslip.sigstore.json`) is not checked here: it needs `cosign`/`sigstore` on the runner, which
+  the repo does not install. The pin moves with the version.
+- **Proved.** `mise run actionlint` exits 0 with the check. A fake `jactionlint` first on PATH fails
+  with "does not match the pinned 2.7.0 release", exit 1.
+
+### The Windows workflow runs on any cli/ change (issue #805, 2026-12-04)
+
+- **Asked.** Run `windows.yml` on every pull request that touches `cli/`, and make sure it
+  compiles every `./cli` test file.
+- **Found.** `windows.yml` triggered only on `cli/serve_background*` among the `cli/` files. #798
+  added a `./cli` test that used `syscall.Kill`, which does not build on Windows, and no PR
+  check caught it; #799 fixed it without a Windows run to prove it. The serve `--background`
+  step already runs `go test ... ./cli`, which builds the whole `./cli` test binary, so every
+  `./cli` test file is compiled there.
+- **Decided.** Widen the path filter to `cli/**`; no new step, because the existing `go test`
+  step already compiles all of `./cli` on Windows.
+- **Built.** The path filter and two comments in `.github/workflows/windows.yml`. Cost: one
+  Windows job (up to 45 minutes) on each PR that touches `cli/`.
+
+### The apt and tap jobs failed on v0.1.6 to v0.1.8 (issue #897, 2026-12-05)
+
+- **Asked.** Find why the apt repository and homebrew tap jobs failed on the last three tags, and
+  whether darwin/amd64 still fails; make the tap job say why.
+- **Found** (runs 47311960815 v0.1.6, 47316309307 v0.1.7, 47347561186 v0.1.8, read 2026-12-05).
+  - apt, v0.1.8: `apt-ftparchive is missing on this runner`. The v0.1.8 tag predates #695, which
+    installs `apt-utils` before that check; main already has it, so no workflow change is needed.
+    `apt-utils` on ubuntu 26.04 (the runner image of that run) ships `/usr/bin/apt-ftparchive`
+    (packages.ubuntu.com filelist, 2026-12-05). v0.1.7: the job failed in the `gate.sh` step in
+    11 seconds, before the apt step; gate.sh has since been hardened (#646).
+  - tap, v0.1.8: `gh: Resource not accessible by personal access token (HTTP 403)` on the first
+    call to the tap (`git/ref/heads/main`), then exit 1 with no label. Cause: the secret
+    `AHTO_TAP_TOKEN` (release environment) is set, so the gate passed, but it cannot read or write
+    `inorbithr/homebrew-tap` (it needs Contents and Pull requests read and write on that
+    repository, and the organization must allow the token). The value is the owner's to fix.
+  - darwin/amd64: failed only on v0.1.6. It passed on v0.1.7 and v0.1.8, after #671 ad-hoc signed
+    the darwin/amd64 binaries. No further change.
+- **Decided.** Make `scripts/tap.sh` label every call to the tap and name the secret on a 401, 403
+  or 404; leave the workflow alone. The workflow's dry run (workflow_dispatch) skips every
+  publish job by design, so it cannot reach these steps; `scripts/tap-test.sh` proves the tap
+  script against a stub `gh` instead.
+- **Built.** `step` in `scripts/tap.sh`, `scripts/tap-test.sh` in `mise run release:test` and in
+  the `release:test` inputs of `ci/checks.json`.

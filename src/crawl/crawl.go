@@ -141,7 +141,12 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && c.state.Diffed && !git.IsShallow(c.mirror) {
 		res.SnapshotID, res.Status = pre.id, StatusUnchanged
 		c.rep.start(StageWrite, 0, "unchanged since the last crawl")
-		if o.SkipUnchanged {
+		// An unchanged crawl still repairs a detached snapshot that has no target (issue 758).
+		repair, err := c.writeSnapshot(pre)
+		if err != nil {
+			return res, err
+		}
+		if o.SkipUnchanged && len(repair) == 0 {
 			c.w.abort()
 			res.RunID = ""
 			return res, c.run.Abort()
@@ -149,7 +154,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 		if err := c.writeRun(res, &counts{}); err != nil {
 			return res, err
 		}
-		return res, c.publish(ctx, lake.ManifestChange{})
+		return res, c.publish(ctx, lake.ManifestChange{Replace: repair})
 	}
 
 	// Step 5: fetch the selected refs and keep their tips.
@@ -179,7 +184,8 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	res.NewChanges, res.NewFileVersions = n2.changes, n2.fileVersions
 
 	c.rep.start(StageWrite, 0, "snapshot, ref updates and run")
-	if err := c.writeSnapshot(snap); err != nil {
+	repair, err := c.writeSnapshot(snap)
+	if err != nil {
 		return res, err
 	}
 	if _, err := c.w.refUpdates.Write(c.refUpdateRows(updates)...); err != nil {
@@ -190,7 +196,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 
 	// Steps 10 and 11: merge the seen indexes and publish.
-	change := lake.ManifestChange{Seen: map[string]string{}}
+	change := lake.ManifestChange{Seen: map[string]string{}, Replace: repair}
 	if err := seen.merge(c.run, change.Seen); err != nil {
 		return res, err
 	}
@@ -435,29 +441,51 @@ func makeSnapshot(a git.Advertisement, f git.Format, sel Selected, fetched map[s
 	}
 	return snapshot{id: id, refs: refs, row: lake.SnapshotRow{
 		SnapshotID: id, ObjectFormat: f.String(), HeadState: a.Head.String(),
-		HeadTarget: lake.OptString(a.DefaultBranch()), RefCount: lake.Int32(int64(len(a.Refs))),
+		HeadTarget: lake.OptString(a.HeadValue()), RefCount: lake.Int32(int64(len(a.Refs))),
 	}}
 }
 
-// writeSnapshot writes the snapshot and its refs unless the lake has the snapshot.
-func (c *crawler) writeSnapshot(s snapshot) error {
-	type idOnly struct {
-		SnapshotID string `parquet:"snapshot_id"`
+// snapshotRows are the lake's snapshot rows, with the target of a detached HEAD filled in
+// on the row of s when the lake has it as NULL: a crawl before issue 731 stored NULL there,
+// and the snapshot id (which hashes the HEAD state, not that column) did not change, so the
+// row is not written again. stale says it was. found says the lake has the snapshot.
+func (c *crawler) snapshotRows(s snapshot) (rows []lake.SnapshotRow, found, stale bool, err error) {
+	if rows, err = lake.ReadTable[lake.SnapshotRow](c.lake, lake.TableSnapshots); err != nil {
+		return nil, false, false, err
 	}
-	rows, err := lake.ReadTable[idOnly](c.lake, lake.TableSnapshots)
-	if err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if r.SnapshotID == s.id {
-			return nil
+	for i := range rows {
+		r := &rows[i]
+		if r.SnapshotID != s.id {
+			continue
+		}
+		found = true
+		if r.HeadState == git.HeadDetached.String() && r.HeadTarget == nil && s.row.HeadTarget != nil {
+			r.HeadTarget, stale = s.row.HeadTarget, true
 		}
 	}
+	return rows, found, stale, nil
+}
+
+// writeSnapshot writes the snapshot and its refs unless the lake has the snapshot. When
+// the lake has it with a NULL target for a detached HEAD, it rewrites the snapshots table
+// with the target filled in and returns the tables the publish must replace.
+func (c *crawler) writeSnapshot(s snapshot) (replace []string, err error) {
+	rows, found, stale, err := c.snapshotRows(s)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case stale:
+		_, err = c.w.snapshots.Write(rows...)
+		return []string{lake.TableSnapshots}, err
+	case found:
+		return nil, nil
+	}
 	if _, err := c.w.snapshots.Write(s.row); err != nil {
-		return err
+		return nil, err
 	}
 	_, err = c.w.refs.Write(s.refs...)
-	return err
+	return nil, err
 }
 
 // selectionDoc is crawl_runs.selection.

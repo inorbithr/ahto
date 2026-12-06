@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/deps"
@@ -64,29 +65,43 @@ func (a *analysis) cacheSize() int64 {
 // branch head), read once per commit and lake manifest and shared by the calls that ask
 // at the same time (flight.go). seq is that manifest.
 func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, int64, error) {
+	a, seq, _, err := x.analyseFeeds(ctx, repo, rev, false)
+	return a, seq, err
+}
+
+// analyseFeeds is analyse that, when wantFeeds is set, also reads the feed state from the
+// same held lake state, so a posture answer takes the lake once and its grade and feeds
+// come from one snapshot.
+func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds bool) (*analysis, int64, feedInfo, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, feedInfo{}, err
 	}
 	defer release()
+	var fi feedInfo
+	if wantFeeds {
+		if fi, err = x.feedState(ctx, st, time.Now()); err != nil {
+			return nil, 0, fi, err
+		}
+	}
 	r, err := st.repo(repo)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fi, err
 	}
 	commit, err := r.At(ctx, rev, "commit")
 	if err != nil {
-		return nil, 0, grpcError(err)
+		return nil, 0, fi, StatusOf(err)
 	}
 	key := "security.analysis\x00" + r.Row.RepoID + "\x00" + string(commit) + "\x00" + st.feeds
 	if v, ok := x.s.kept.get(key); ok {
-		return v.(*analysis), st.seq, nil
+		return v.(*analysis), st.seq, fi, nil
 	}
 	st.users.Add(1)
 	f, started := x.s.do(fmt.Sprint(key, "\x00", st.seq), func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
 		qa, err := r.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) })
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		return &analysis{Analysis: qa, repo: r.Row.DisplayName}, nil
 	}, func(v any) { x.s.kept.add(key, v) })
@@ -95,9 +110,9 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 	}
 	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fi, err
 	}
-	return v.(*analysis), st.seq, nil
+	return v.(*analysis), st.seq, fi, nil
 }
 
 // codeScan is the code scan of repo at commit (query.Repo.ScanCode). It is kept across
@@ -136,7 +151,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
 			func(q query.Finding) error { return f.emit(q) })
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		return cs, nil
 	}, func(v any) { x.s.kept.add(key, v) })
@@ -344,9 +359,35 @@ func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream 
 var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": securityv1.Grade_GRADE_B,
 	"C": securityv1.Grade_GRADE_C, "D": securityv1.Grade_GRADE_D, "E": securityv1.Grade_GRADE_E, "F": securityv1.Grade_GRADE_F}
 
+// feedInfo is the state of the advisory feeds and when the latest was checked (nil never).
+type feedInfo struct {
+	state securityv1.FeedState
+	at    *timestamppb.Timestamp
+	g     query.FeedState // the same state for query.FeedGrade
+	t     time.Time
+}
+
+// feedState reads the advisory_sources rows GetSources lists from the held state st and says
+// whether any feed has synced, when the latest was checked, and whether that is older than
+// lake.security.feed_max_age at now (stale; 0 turns the check off).
+func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (feedInfo, error) {
+	rows, err := st.engine.AdvisorySources(ctx)
+	if err != nil {
+		return feedInfo{}, StatusOf(err)
+	}
+	state, at := query.FeedStateOf(rows, x.s.settings.Security.FeedMaxAge, now)
+	switch state {
+	case query.FeedNeverSynced:
+		return feedInfo{state: securityv1.FeedState_FEED_STATE_NEVER_SYNCED, g: state, t: at}, nil
+	case query.FeedStale:
+		return feedInfo{state: securityv1.FeedState_FEED_STATE_STALE, at: timestamppb.New(at), g: state, t: at}, nil
+	}
+	return feedInfo{state: securityv1.FeedState_FEED_STATE_SYNCED, at: timestamppb.New(at), g: state, t: at}, nil
+}
+
 // GetPosture is a repository's safety level at a commit.
 func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureRequest) (*securityv1.GetPostureResponse, error) {
-	a, seq, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
+	a, seq, fi, err := x.analyseFeeds(ctx, req.GetRepo(), req.GetCommit(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -359,6 +400,10 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
+	out.Feeds, out.FeedsSynced = fi.state, fi.at
+	if g, reason = query.FeedGrade(g, reason, fi.g, fi.t); g == "unknown" {
+		out.Grade, out.GradeReason = securityv1.Grade_GRADE_UNSPECIFIED, reason
+	}
 	if a.VEX.Source != "" {
 		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
 	}
@@ -370,6 +415,11 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	ids := map[string]bool{}
 	var oldest *int64
 	for _, f := range a.Findings {
+		if f.Aside != "" {
+			out.Aside++ // set aside: not an issue, not in the counts, listed on request
+			out.Findings--
+			continue
+		}
 		bySev[f.Severity]++
 		byKind[f.Kind]++
 		if v := f.VEX; v != nil && out.Vex != nil {
@@ -478,10 +528,18 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
 	for _, f := range a.Findings {
-		if !ff.Keep(&f) {
+		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
+		side := ff
+		side.Aside = f.Aside != "" // the filters apply to either side; Aside says which is listed
+		if !side.Keep(&f) {
 			continue
 		}
-		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
+		if f.Aside != "" && ecoOK && side.KeepKind(&f) {
+			out.Aside++
+		}
+		if side.Aside != ff.Aside {
+			continue
+		}
 		if ff.KeepKind(&f) && f.Ecosystem != "" { // a code finding has none
 			byEco[f.Ecosystem]++
 		}
@@ -526,7 +584,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 // findingFilter reads the filters ListFindings and StreamFindings share, but the ecosystem.
 func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, error) {
 	ff := query.FindingFilter{KEVOnly: req.GetKevOnly(), FixableOnly: req.GetFixableOnly(),
-		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery()}
+		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Aside: req.GetAside()}
 	if v := req.GetSeverityMin(); v != securityv1.Severity_SEVERITY_UNSPECIFIED {
 		ff.SeverityMin = severityName(v)
 	}
@@ -542,7 +600,7 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	m := &securityv1.Finding{Id: f.Key(), Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
 		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
 		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits, Severity: severityEnum(f.Severity),
-		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint}
+		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint, Aside: f.Aside}
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}

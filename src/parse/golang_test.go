@@ -300,13 +300,23 @@ func TestImportName(t *testing.T) {
 // A change to Rust rows bumps the Rust version only: a Rust blob parsed at the shared
 // tree-sitter version is stale, a blob of another language at that version is not.
 func TestVersionOfPerLanguage(t *testing.T) {
-	for _, lang := range []string{"Python", "TypeScript", "Cairo"} {
+	for _, lang := range []string{"Python", "Java", "Cairo"} {
 		if v := versionOf(lang); v != TreeSitterVersion {
 			t.Errorf("versionOf(%s) = %d, want %d", lang, v, TreeSitterVersion)
 		}
 	}
 	if int64(TreeSitterVersion) >= int64(versionOf("Rust")) {
 		t.Errorf("a Rust blob at version %d is not stale (Rust is %d)", TreeSitterVersion, versionOf("Rust"))
+	}
+	for _, lang := range []string{"JavaScript"} {
+		if versionOf(lang) != JavaScriptVersion || JavaScriptVersion <= TreeSitterVersion {
+			t.Errorf("versionOf(%s) = %d, want %d above %d", lang, versionOf(lang), JavaScriptVersion, TreeSitterVersion)
+		}
+	}
+	for _, lang := range []string{"TypeScript", "TSX"} {
+		if versionOf(lang) != TypeScriptVersion || TypeScriptVersion <= TreeSitterVersion {
+			t.Errorf("versionOf(%s) = %d, want %d above %d", lang, versionOf(lang), TypeScriptVersion, TreeSitterVersion)
+		}
 	}
 	if versionOf(Language) != Version {
 		t.Errorf("Go version = %d, want %d", versionOf(Language), Version)

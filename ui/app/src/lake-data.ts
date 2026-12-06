@@ -14,6 +14,7 @@ import {
   type ListAuthorsResponse,
   type Repository,
 } from "./source.ts";
+import { dayText, plausibleMs, plural } from "./format.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
 
@@ -74,8 +75,8 @@ export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
     name: o.name,
     email: o.email,
     commits: Number(o.commits),
-    first: o.firstTime ? timestampMs(o.firstTime) : undefined,
-    last: o.lastTime ? timestampMs(o.lastTime) : undefined,
+    first: o.firstTime ? plausibleMs(timestampMs(o.firstTime)) : undefined,
+    last: o.lastTime ? plausibleMs(timestampMs(o.lastTime)) : undefined,
     profile: o.profile?.login ? { forge: o.profile.forge, login: o.profile.login, url: o.profile.url, bot: o.profile.bot } : undefined,
   }));
 
@@ -446,16 +447,16 @@ export function spanOf(repos: RepoLake[]): {
 } {
   const people = repos.flatMap((r) => r.people ?? []);
   const firsts = people
-    .map((p) => p.first)
+    .map((p) => plausibleMs(p.first))
     .filter((t): t is number => t !== undefined);
-  const months = repos.flatMap((r) => r.months.filter((m) => m.commits > 0));
+  const months = repos.flatMap((r) => r.months.filter((m) => m.commits > 0 && plausibleMs(m.start) !== undefined));
   const newest = latestOf(repos, 1)[0];
   const first = firsts.length
     ? Math.min(...firsts)
     : months.length
       ? Math.min(...months.map((m) => m.start))
       : undefined;
-  return { first, last: newest?.time || undefined, lastBy: newest?.author };
+  return { first, last: plausibleMs(newest?.time), lastBy: newest?.author };
 }
 
 export type LakeTotals = {
@@ -479,6 +480,18 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
     size: repos.reduce((n, r) => n + r.bytes, 0),
     ...spanOf(repos),
   };
+}
+
+/** Home's one line over the lake: its repositories, changes, people, the day it began and its last change. The
+ *  "since" and "last change" parts are left out when the lake does not know the day. */
+export function lakeLine(t: LakeTotals): string {
+  return [
+    plural(t.repos, "repository", "repositories"),
+    `${plural(t.changes, "change")}${t.people !== null ? ` by ${plural(t.people, "person", "people")}` : ""}${t.first ? ` since ${dayText(t.first)}` : ""}`,
+    t.last ? `last change ${dayText(t.last)}${t.lastBy ? ` by ${t.lastBy}` : ""}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Commits per month across the lake: every month from the first with a commit to `until`'s month, 0 where

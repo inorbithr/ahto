@@ -27,7 +27,7 @@ others are off until you set them.
 | `codex` | on, `read_only` | the `codex` program, with your sign-in |
 | `grok` | off | an HTTP API (`base_url`, `model` `grok-4`), needs `api_key` |
 | `mistral` | off | an HTTP API (model `devstral-medium-latest`), needs `api_key` |
-| `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen2.5-coder:7b`), needs no key |
+| `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen3-coder:30b`, or `qwen3:1.7b` on a small machine), needs no key |
 | `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
@@ -48,7 +48,10 @@ lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or
 `command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
-host. The key still never enters the program: ahto's key proxy sets it on the way out.
+host. The key still never enters the program: ahto's key proxy sets it on the way out. The URL
+is https, or plain http to a loopback address (a model on the same machine, such as Ollama).
+For a model that does not bill like Claude, the run's cost stays empty: the CLI's own price
+assumes Claude tokens, so ahto drops it unless the base URL is the Anthropic API.
 
 `protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
 program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
@@ -108,7 +111,7 @@ with identity on.
 
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
-`agents.mcp.servers`; `claude` and `codex` use their own tools.
+`agents.mcp.servers`; `claude` and `codex` use their own tools. The model must make structured tool calls: `qwen2.5-coder` writes the call as text, so MCP never runs. `ollama` is not ready when `/api/show` lists capabilities without `tools`; a model can list `tools` and still not use it, so run `TestLiveOllama` for a model you choose.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
 `agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
@@ -167,6 +170,26 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
 
+To serve dispatched runs from a model on the peer itself, point `claude` at it. Ollama speaks
+the Anthropic Messages API at `/v1/messages`:
+
+```yaml
+agents:
+  claude:
+    enabled: true
+    auth: api_key
+    api_key: ollama          # any value; Ollama ignores it
+    base_url: http://127.0.0.1:11434
+    model: qwen2.5-coder:1.5b
+    models: [qwen2.5-coder:1.5b]
+```
+
+The microVM gets no network for this: the model is reached through the peer's route, which runs
+on the peer and sends the request to the loopback address. The microVM cannot open a tunnel to
+that address (the gate refuses addresses that are not public), and the run's `patch` event
+names the host the route really sent to (`127.0.0.1`), not `api.anthropic.com`. With any other
+`base_url` the gate lists that host, not `api.anthropic.com`.
+
 On the laptop, name the peer:
 
 ```yaml
@@ -185,11 +208,49 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
 
-On the peer (Linux), start the sandbox host once with sudo. It is the only process that runs
-as root, because the jailer needs root, and it serves only the user named by `--user`:
+### Host requirements
+
+Check these on the peer before you build anything. `ahto doctor` checks the first three
+(KVM, the CPU flag, cgroup v2) and `ahto sandbox host` refuses to start without them.
+
+- Linux on x86_64 with hardware virtualization: `grep -cwE 'vmx|svm' /proc/cpuinfo` is not
+  zero and `/dev/kvm` exists (`kvm_intel` or `kvm_amd` is loaded). On Ubuntu, `kvm-ok` from
+  `cpu-checker` says so.
+- In a virtual machine, nested virtualization must be on at the hypervisor, and many cloud
+  instance types do not offer it. Bare metal always works. The quick test is that `/dev/kvm`
+  exists inside the VM.
+- In a container or Kubernetes pod, `/dev/kvm` must be passed in (a device plugin, or a
+  privileged pod), and the sandbox host still needs root. Without the device the provider
+  cannot boot a microVM.
+- cgroup v2 (the jailer runs with `--cgroup-version 2`) and `mkfs.ext4`.
+- Firecracker and jailer 1.17.0 or newer, from one release. `sandbox:image` downloads 1.18.0
+  and pins it by SHA-256.
+- The guest has no network device, only vsock. No tap device, bridge or `/dev/net/tun` is
+  needed, so skip the tap networking steps of generic Firecracker guides.
+- To build the image (`mise run sandbox:image`): Linux, no root, and `curl`, `sha256sum`,
+  `unsquashfs`, `fakeroot`, `dpkg-deb`, `xz`, `tar`, `mkfs.ext4`, plus Go for the guest agent
+  (or `AHTO_GUEST`). Run it as `AHTO_SANDBOX_NPM=scripts/sandbox-npm mise run sandbox:image`
+  to put Claude Code in the rootfs, which a dispatched `claude` run needs.
+
+The script writes to `dist/sandbox`, but the host wants root-owned files (or the `--*-sha256`
+flags), and a root-owned `ahto` on root's `PATH`: `sudo` resets `PATH`, so an `ahto` in
+`~/.local/bin` (the default install) is not found, and `ahto sandbox host` refuses to run
+from a file its user can change. Install all of it once:
 
 ```sh
-sudo ahto sandbox host --user "$USER" \
+sudo install -m 0755 -o root -g root "$(command -v ahto)" /usr/local/bin/ahto
+sudo install -m 0755 -o root -g root dist/sandbox/{firecracker,jailer} /usr/local/bin/
+sudo install -D -m 0644 -o root -g root dist/sandbox/{vmlinux,rootfs.ext4} -t /var/lib/ahto/
+```
+
+### Start the host
+
+On the peer (Linux), start the sandbox host once with sudo, from that root-owned `ahto`. It
+is the only process that runs as root, because the jailer needs root, and it serves only the
+user named by `--user`:
+
+```sh
+sudo /usr/local/bin/ahto sandbox host --user "$USER" \
   --jailer /usr/local/bin/jailer --jailer-sha256 <sha256> \
   --firecracker /usr/local/bin/firecracker --firecracker-sha256 <sha256> \
   --kernel /var/lib/ahto/vmlinux --rootfs /var/lib/ahto/rootfs.ext4

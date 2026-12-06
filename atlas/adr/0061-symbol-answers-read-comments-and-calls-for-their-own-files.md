@@ -65,3 +65,109 @@ before.
   subquery.
 - The order of rows that tie on every sort key is still not fixed; an answer that needs a
   stable order must sort by a key that does not tie.
+
+## Amendment, 2026-12-04: callers and references share one use rule
+
+`callSitesSQL` and `refSitesSQL` each spelled out the same four ways a row names a
+definition: in the same file, through an import of the definition's directory, by a bare
+name in the definition's own directory and language, and through a Rust module path. They
+now share one helper, `useOf(x, col)` in `src/source/agenttools.go`, and the definition's
+directory is computed once in `symbolCols` (`d.dir`) instead of in every comparison. Callers
+keep their one extra rule (a method called through a qualifier in the same language).
+
+- The SQL each answer runs is the same rule as before; the answers do not change.
+- `BenchmarkAgentChange/ahto` before and after, run in turn eight times on a laptop with a
+  load average of 7 to 9: 50.5 ms and 50.2 ms (-0.5%, p=0.38, no significant change).
+- A new way for a row to name a definition is added once, in `useOf`, and reaches callers
+  and references both.
+
+## Amendment, 2026-12-05: callers and references filter by the explained name
+
+Callers (`cc`) joined `calls` to the definitions on `c.callee = d.name`, and references
+(`rc`) joined `symbol_refs` on `x.name = d.name`. Neither join filter reaches the parquet
+scan (see Context), so every caller, test, `relevant_tests` and `impact` answer for a name
+read every call and every reference of the lake into the join. On a common name such as
+`Notify`, `Close` or `spawn` that took 6 to 31 s, and tokio's `Notify` with
+`section: "test"` sometimes ran past the 30 s deadline.
+
+- When `d` holds the definitions of one name (`explain_symbol`, and `impact`,
+  `relevant_tests` and `explain_change` with `args.name`), `callSitesSQL` and
+  `refSitesSQL` also say `c.callee = '<name>'` and `x.name = '<name>'` as a constant
+  (`nameIs` in `src/source/agenttools.go`, quoted with `duckdb.QuoteText`). DuckDB filters
+  the scan by a constant.
+- A diff or path target has many names in `d` and keeps the join alone.
+- The rows are the same: 42 cases (`explain_symbol` with `all`, `caller`, `reference` and
+  `test`, `relevant_tests` and `impact`, for four golang/go and three tokio names) answer
+  the same as a second run of main, one cold call each on a fresh laptop gateway.
+
+| Cases | main mean (ms) | main median (ms) | main max (ms) | branch mean (ms) | branch median (ms) | branch max (ms) |
+|---|---|---|---|---|---|---|
+| all 42 | 6,844 | 1,600 | 30,884 | 800 | 807 | 1,672 |
+| `explain_symbol` caller, reference, test (21) | 6,952 | 3,116 | 30,884 | 639 | 555 | 1,315 |
+| `relevant_tests` (7) | 9,496 | 14,600 | 19,087 | 990 | 1,061 | 1,310 |
+| `impact` (7) | 9,430 | 11,680 | 23,804 | 770 | 788 | 1,010 |
+| `explain_symbol` all (7) | 1,284 | 1,345 | 1,709 | 1,122 | 1,006 | 1,672 |
+
+The second run of main was 5,650 ms mean (max 18,850). The 18 cases slower than 3 s on
+both main runs answer in at most 1,315 ms on the branch.
+
+## Amendment, 2026-12-06: the history reads the definitions' own files
+
+`explain_symbol` with the history, owner, co_change or security sections built `h` from
+the changes of the whole repository (or of `args.path`), then kept the versions of the
+definitions' files with `h.path IN (SELECT path FROM d)`. That join filter does not reach
+the scan (see Context), so every such answer read the change rows of every file. A
+version's declaration line also looked up the comment ends with a subquery over every
+version's blob.
+
+- `explain_symbol` reads `d` first (`defsOf`, the same read that narrows the languages,
+  kept per commit, snapshot and the hash of that query with its arguments: `impact`,
+  `relevant_tests` and `explain_change` build a different `d` from the same arguments,
+  so a key of the arguments alone gave one tool the other's paths) and builds `h` with
+  `query.ChangesOfPathsQuery`: the definitions' paths as bound constants, so DuckDB reads
+  only their row groups. No definition gives `false` and no history.
+- `addHistory` splits `v`: `v_s` joins the versions to the symbols, `v_dc` reads the
+  comment ends (`query.DocEndSQL`) only for versions with no `name_line`, and `v` joins
+  them. `symbol_history` uses the same `addHistory`.
+- co_change counts the paths changed by the symbol's own commits (`sc`), read from the
+  changes table by commit (`query.ChangedPathsSQL`), instead of from `h`; the history
+  bodies are read for `sc`.
+- `query.Repo.changesTable` names `path_changes` on a derived lake and `changes` otherwise;
+  `FileTimed` uses it too.
+- The rows are the same as main's for golang/go's `ServeMux.Handle`,
+  `ServeMux.HandleFunc` and `Server.Shutdown` and tokio's `interval_at`, every section.
+
+Median of 5 calls with the answer cache empty (`args.limit` varied), laptop gateway:
+
+| Name | main (ms) | this change (ms) |
+|---|---|---|
+| `ServeMux.Handle` | 890 | 653 |
+| `ServeMux.HandleFunc` | 827 | 640 |
+| `Server.Shutdown` | 896 | 617 |
+| `interval_at` (tokio) | 757 | 655 |
+
+A repeat of the same call answers from the cache in 1 to 2 ms. Also filtering the callee
+sites by the definitions' blob ids as constants was tried and gave no gain; it is not in.
+
+## Amendment, 2026-12-06: the probe caches use the shared LRU
+
+`defsOf` and the language probe (`commitLangs`, `rustMacros`) kept their answers in
+`kept[T]`, a map that cleared every entry once it held 1,024 and had no bound on bytes.
+It was a third cache beside `src/source/cache.go` and `Server.kept`, both over
+`src/internal/lru`.
+
+- Both now use `internal/lru` through `probeOnce`: a hit returns the kept answer, a miss
+  runs the probe and keeps it, an error is not kept. The key is the commit, the snapshot
+  and the call, as before.
+- `langProbe` is bounded at 1,024 entries. `defProbe` is bounded at 1,024 entries and
+  16 MiB, weighed by its paths, so a full cache drops its oldest answer rather than every
+  answer, and the definitions of a name found in very many files are not kept at all.
+- `TestProbeOnce` covers the four cases: an error not kept, an answer kept, a new snapshot
+  probing again, and a value over the per-value cap neither kept nor flushing the others.
+- The key also carries the lake position (`Repo.Position`, the lake and its manifest's
+  sequence). The snapshot is a hash of the refs, so two lakes of one repository share it,
+  and a parse rewrites `symbols` without a new one. The caches are process-wide, so a key
+  without the position could answer from another lake or from the rows before a parse; a
+  test package that builds many lakes of the same fixture saw `explain_symbol` lose its
+  history, co-change and security rows this way. With the position, a write to the lake
+  starts the probes again.

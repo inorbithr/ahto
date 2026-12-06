@@ -19,7 +19,7 @@ skipped skill.
 
 ## First call
 
-`source_list_repositories` gives the repository ids. Every other tool takes `repo`.
+`source_list_repositories` gives the repository ids. The `source_*` and `security_*` tools take `repo`; `explain_symbol`, `impact`, `relevant_tests`, `explain_change` and `hot_files` take `repository`. Every tool takes either name for the same value (both with different values is an error).
 
 ## ahto first, the shell last
 
@@ -64,7 +64,7 @@ answers the same.
    ```
 
 3. `relevant_tests` with the same target: one row per test, nearest first,
-   with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`). Run
+   with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`, `cargo test --manifest-path crates/x/Cargo.toml --test api name` (a crate's top-level tests/ file), `cd web && npx jest a.test.ts`; empty when the repository does not show the JS runner). Run
    those. For `Server.Close`:
 
    ```json

@@ -2,6 +2,7 @@ package egress
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"io"
@@ -37,6 +38,14 @@ func upstream(t *testing.T, next chan struct{}) *httptest.Server {
 			}
 			return
 		}
+		if r.URL.Path == "/base/v1/gzip" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			z := gzip.NewWriter(w)
+			_, _ = io.WriteString(z, "unzipped")
+			_ = z.Close()
+			return
+		}
+		w.Header().Set("Got-Proxy-Authorization", r.Header.Get("Proxy-Authorization"))
 		w.Header().Set("Got-Key", r.Header.Get("X-Api-Key"))
 		w.Header().Set("Got-Authorization", r.Header.Get("Authorization"))
 		w.Header().Set("Got-Path", r.URL.Path)
@@ -200,7 +209,7 @@ func TestRouteRequiresToken(t *testing.T) {
 		_, _ = io.WriteString(w, "ok")
 	}))
 	t.Cleanup(up.Close)
-	logs := &lockedBuf{}
+	logs := &testwait.Buffer{}
 	ctx := zerolog.New(logs).WithContext(t.Context())
 	other := newToken()
 	for _, header := range []string{"x-api-key", "Authorization"} {
@@ -278,6 +287,24 @@ func TestStartRefusesBadRoutes(t *testing.T) {
 		if s, err := Start(context.Background(), r); err == nil {
 			s.Close()
 			t.Errorf("%+v started", r)
+		}
+	}
+}
+
+// TestRouteLoopbackHTTP: a plain http upstream is a model on this machine (Ollama), so it
+// is allowed for a loopback host only.
+func TestRouteLoopbackHTTP(t *testing.T) {
+	for up, ok := range map[string]bool{
+		"http://127.0.0.1:11434": true, "http://[::1]:11434": true, "http://localhost:11434": true,
+		"http://10.0.0.5:11434": false, "http://example.test": false, "http://127.0.0.1.example.test": false,
+		"ftp://127.0.0.1": false, "https://example.test": true,
+	} {
+		h, err := NewHandler(context.Background(), Route{Upstream: up, Header: "x-api-key", Value: "k"})
+		if (err == nil) != ok {
+			t.Errorf("%s: err %v, want ok %v", up, err, ok)
+		}
+		if h != nil {
+			h.Close()
 		}
 	}
 }

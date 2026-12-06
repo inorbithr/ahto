@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"iter"
 	"math/bits"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -192,6 +194,20 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 		}
 	}
 	return x, nil
+}
+
+// textOf is the text of the file at path, found by a binary search of the files' path
+// order; false when x is nil or holds no such text file.
+func (x *codeIndex) textOf(path string) ([]byte, bool) {
+	if x == nil {
+		return nil, false
+	}
+	i, ok := slices.BinarySearchFunc(x.files, path, func(f indexedFile, p string) int { return strings.Compare(f.path, p) })
+	if !ok {
+		return nil, false
+	}
+	f := x.files[i]
+	return x.text[f.off : f.off+f.size], true
 }
 
 // grep finds the lines that hold every word, ignoring ASCII case, in path and line order:

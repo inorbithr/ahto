@@ -51,6 +51,9 @@ lake:
   locations: []            # other lakes for some repositories; the rest go to dir
   lock_timeout: 0s         # wait this long for another writer; 0 fails at once
   sync_interval: 5m        # the server syncs a repository with no interval of its own this often; 0 is off
+  security:
+    feed_max_age: 168h     # a posture with no finding is unknown when the latest advisory sync is older; 0 turns it off
+    first_sync: true       # serve syncs the default advisory feeds in the background when none has ever synced; false for an air-gapped host
   webhook:
     secret_file: ""        # turns on POST /hooks/v1/github; every delivery must be signed with this secret
   git:
@@ -146,7 +149,7 @@ self_review:
   repo: ""         # the repository the nightly run reviews when the lake holds several
 ```
 
-On the demo server `scripts/demo-server.sh` installs `ahto-self-review.service` and its timer but
+On the demo server the Ansible role (`scripts/demo-server.sh` runs it) installs `ahto-self-review.service` and its timer but
 does not enable the timer. The unit needs a gateway that is not public: a public gateway (the
 demo) refuses the task service to every caller, the write token included, so the run could file
 nothing there. Point `--gateway` at a private loopback gateway, then turn the timer on with

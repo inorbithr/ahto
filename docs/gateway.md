@@ -227,6 +227,15 @@ core list. `protocol.mcp.brief: false` makes every list full unless it says `bri
 list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
 tools of the `source` group.
 
+`/mcp?repo=<repository>` scopes a client to one repository: on `tools/call`, a tool whose
+input has a `repo` or `repository` argument gets the scope when the call leaves that
+argument out or empty. The scope is a repository id or a name as `source_list_repositories`
+gives it (`owner/name`); an argument the call gives wins over it. It names one repository,
+so a comma is refused with 400, as is a value longer than 200 bytes. It combines with
+`tools`, `/mcp?tools=core&repo=golang/go`, and each scope is its own list in the 64 the
+gateway keeps. A repository the lake does not have answers `not_found` on the call, as the
+same argument would.
+
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or
@@ -243,7 +252,9 @@ lake table (what `source_get_schema` answers), and the template
 through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
 `source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
-says `binary` and `raw_url`. Tool answers are JSON text; in the full list (`?tools=full`) and in the brief list of `?tools=schema` every tool also has an `outputSchema`
+says `binary` and `raw_url`. `source_get_file` with `match` (a regular expression) answers
+only the lines that match, numbered as `grep -n` prints them, and like a read of a range it
+answers no owners or co-changes. Tool answers are JSON text; in the full list (`?tools=full`) and in the brief list of `?tools=schema` every tool also has an `outputSchema`
 and sends the answer as `structuredContent` beside the text; the brief default sends text only (its schemas would take it from 64.7 KB to 180 KB and double every answer), and `describe_tools` gives any tool's schema.
 Each answer fits `max_bytes` or says `_truncated`, and the input schema and description say the fields.
 `function_call` and `function_test` answer their rows as `source_run_query` does, `columns`
@@ -350,6 +361,7 @@ already there:
 |---|---|---|---|
 | Claude Code | `claude` on PATH | `claude mcp add --scope user` | `~/.claude/skills/ahto-mcp` |
 | Codex | `codex` on PATH | `[mcp_servers.ahto]` in `~/.codex/config.toml` | `~/.agents/skills/ahto-mcp` |
+| Grok Build | `grok` on PATH | `grok mcp add` | `~/.grok/skills/ahto-mcp` |
 | Gemini CLI | `gemini` on PATH | `gemini mcp add --scope user` | `~/.agents/skills/ahto-mcp` |
 | Cursor | `~/.cursor` | `mcpServers.ahto` in `~/.cursor/mcp.json` | `~/.cursor/skills/ahto-mcp` |
 | VS Code | `code` on PATH | `code --add-mcp` | `~/.agents/skills/ahto-mcp` |
@@ -359,6 +371,7 @@ ahto setup --dry-run              # say what it would do, change nothing
 ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
+ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
 ```
 
 Each server gets the `Ahto-Write` header with the write token; the token is never printed,
@@ -368,6 +381,10 @@ that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` r
 `ahto setup` after the install, and `--claude` runs it for Claude Code only. Run `ahto setup`
 again after an upgrade to bring the skill up to date. Without `--mcp-url` the address is
 `protocol.listen`, `http://127.0.0.1:8080/mcp` by default.
+
+`--tap` also points Claude Code and Codex at the [agent tap](debugger.md#agent-traffic) in their
+user config, so every run of them shows in it while `ahto serve` runs; `--tap=false` takes
+that out again. See the agent tap for what it writes and what it leaves alone.
 
 #### Register by hand
 
@@ -548,6 +565,28 @@ curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
 curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
 ```
 
+### ahto-light
+
+A build with the tag `ahto_light` (`CGO_ENABLED=0 go build -tags ahto_light ./entrypoint`)
+has no cgo and no DuckDB. It reaches the lake through a running `ahto query-service`
+(Arrow Flight SQL) and answers `ahto query sql`, `ahto query file` and `ahto serve`. Its
+gateway offers `source_run_query` (and `source_stream_query` where the surface exposes it),
+the Arrow route `/arrow/v1/<repo>/query`, and the typed calls the service answers as Flight
+actions: `source_get_blame`, `source_get_schema`, `source_list_repositories`,
+`source_list_refs` and `source_resolve`. They run the full build's engine code in the service,
+read-only, behind the same token. Nothing else of the source service. Point it at the
+service with `--service` (or `AHTO_QUERY_SERVICE_ADDR`), `--token-file` (or
+`AHTO_QUERY_SERVICE_TOKEN`), and `--tls` with `--ca`.
+
+It is an option for advanced users and never the default: every statement is a network
+round trip to the service, and the commands that need the lake in process (crawl, blame,
+files and so on) are in the full build only.
+
+`AHTO_LIGHT=1 scripts/build.sh linux/amd64 darwin/arm64 windows/amd64` builds light archives
+(`ahto-light-<os>-<arch>`, static, no C compiler needed) and `dist/SHA256SUMS-light`. The light
+binary is about a fifth of the size of the full one and starts in a few milliseconds. `mise run
+build:light` (part of `mise run ci`) keeps DuckDB out of it.
+
 ## The task service
 
 The task service (`proto/ahto/task/v1/task.proto`, backend `task`) keeps the node's task
@@ -645,6 +684,8 @@ The settings layers are described in [configuration](configuration.md). The gate
 protocol:
   listen: 127.0.0.1:8080
   allow_remote: false           # true: accept a non-loopback address and remote callers
+  admin_listen: ""              # loopback host:port, P2PService only, for allow_remote with no sign-in;
+                                # "" or off: none. The container image sets 127.0.0.1:8081
   origins: []                   # web origins passkeys are used from besides loopback ones,
                                 # e.g. https://ahto.example.com (scheme://host[:port])
 

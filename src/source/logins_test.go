@@ -16,6 +16,7 @@ import (
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -75,10 +76,7 @@ func TestListAuthorsGitHubLogins(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
 	resolve := func() []query.Resolved {
-		l, err := lake.Open(t.Context(), s, lake.Write)
-		if err != nil {
-			t.Fatal(err)
-		}
+		l := laketest.OpenWrite(t, s)
 		defer func() { _ = l.Close() }()
 		res, err := query.ResolveLogins(t.Context(), l, ask)
 		if err != nil {

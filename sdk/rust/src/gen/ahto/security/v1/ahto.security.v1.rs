@@ -489,6 +489,17 @@ pub struct GetPostureResponse {
     /// because a record says they are not affected or accepted, with its evidence.
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
+    /// How many findings were set aside, not counted in findings or the grade, because they
+    /// are in tests, examples or a generator folder. List them with ListFindings aside.
+    #[prost(int64, tag="19")]
+    pub aside: i64,
+    /// Whether any advisory feed has synced. While never synced, a repository with no
+    /// finding has no grade (grade unspecified, with the reason), never GRADE_A.
+    #[prost(enumeration="FeedState", tag="20")]
+    pub feeds: i32,
+    /// When the most recent feed was last checked; unset when never synced.
+    #[prost(message, optional, tag="21")]
+    pub feeds_synced: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// CodeScan is how a scan of a commit's files for code findings went.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -655,6 +666,10 @@ pub struct ListFindingsRequest {
     /// sensitive_file); empty means all. The files are scanned only when a code kind is asked.
     #[prost(string, repeated, tag="12")]
     pub kinds: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// List the findings set aside (in tests, examples, generator folders, vendored
+    /// copies) instead of the product's.
+    #[prost(bool, tag="13")]
+    pub aside: bool,
 }
 /// Finding is one thing wrong in a repository at a commit.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -740,6 +755,10 @@ pub struct Finding {
     /// has not lapsed is not graded. Not set when there is no record.
     #[prost(message, optional, tag="22")]
     pub vex: ::core::option::Option<Vex>,
+    /// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
+    /// code generator's folder) or vendored. Empty for a finding in the product.
+    #[prost(string, tag="23")]
+    pub aside: ::prost::alloc::string::String,
 }
 /// Vex is a justified determination a repository committed about an advisory
 /// (.ahto/security.vex.yaml): it is shown with its evidence and never hides the finding.
@@ -836,6 +855,10 @@ pub struct ListFindingsResponse {
     /// finding has no file and is not counted.
     #[prost(message, repeated, tag="12")]
     pub folders: ::prost::alloc::vec::Vec<Facet>,
+    /// How many findings were set aside (in tests, examples, generator folders), left out
+    /// of total and of every facet, and listed with aside set on the request.
+    #[prost(int64, tag="13")]
+    pub aside: i64,
 }
 /// StreamFindingsRequest is the input of StreamFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1028,6 +1051,44 @@ impl Grade {
             "GRADE_D" => Some(Self::D),
             "GRADE_E" => Some(Self::E),
             "GRADE_F" => Some(Self::F),
+            _ => None,
+        }
+    }
+}
+/// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum FeedState {
+    Unspecified = 0,
+    /// No feed has ever synced. Nothing was compared against, so a repository with no
+    /// finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+    NeverSynced = 1,
+    /// At least one feed has synced; no finding means no match in the feeds.
+    Synced = 2,
+    /// The latest sync is older than lake.security.feed_max_age (default 7 days). Like
+    /// never synced, a repository with no finding is unknown, not clean; findings still grade.
+    Stale = 3,
+}
+impl FeedState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FEED_STATE_UNSPECIFIED",
+            Self::NeverSynced => "FEED_STATE_NEVER_SYNCED",
+            Self::Synced => "FEED_STATE_SYNCED",
+            Self::Stale => "FEED_STATE_STALE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FEED_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "FEED_STATE_NEVER_SYNCED" => Some(Self::NeverSynced),
+            "FEED_STATE_SYNCED" => Some(Self::Synced),
+            "FEED_STATE_STALE" => Some(Self::Stale),
             _ => None,
         }
     }

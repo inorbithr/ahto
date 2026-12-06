@@ -31,7 +31,8 @@ const (
 )
 
 // secrets are the parts of a name that make a variable, field or map key redacted,
-// matched without case.
+// matched without case and with any '-' or '_' inside them ignored (secret). api_key stays
+// listed: the Debugger's form shows this list and a test keeps the two equal.
 var secrets = []string{
 	"password", "passwd", "pwd", "secret", "token", "apikey", "api_key", "authorization",
 	"bearer", "cookie", "session", "private", "credential",
@@ -169,14 +170,49 @@ func (c *capture) secret(name string) bool {
 	return Secret(name) || c.redact != nil && c.redact(name)
 }
 
-// Secret says whether a field or key name looks like it holds a secret: it contains,
-// in any case, one of password, passwd, pwd, secret, token, apikey, api_key,
-// authorization, bearer, cookie, session, private or credential. A hit masks such
-// values, and the gateway's MCP call log masks them the same way.
+// Secret says whether a field, key or header name looks like it holds a secret: it
+// contains, in any case, one of password, passwd, pwd, secret, token, apikey,
+// authorization, bearer, cookie, session, private or credential, with any '-' or '_'
+// inside the word ignored, so api_key, X-Api-Key and Set-Cookie count. A hit masks such
+// values, and the gateway's MCP call log and agent tap mask them the same way. It does
+// not allocate for an ASCII name.
 func Secret(name string) bool {
-	n := strings.ToLower(name)
+	for i := range len(name) {
+		if name[i] >= utf8.RuneSelf {
+			name = strings.ToLower(name)
+			break
+		}
+	}
 	for _, w := range secrets {
-		if strings.Contains(n, w) {
+		if containsWord(name, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsWord reports whether the lower-case word w starts at some letter of name,
+// ASCII case and any '-' or '_' after that letter ignored.
+func containsWord(name, w string) bool {
+	for i := range len(name) {
+		k := 0
+		for j := i; j < len(name) && k < len(w); j++ {
+			c := name[j]
+			if c == '-' || c == '_' {
+				if k == 0 {
+					break
+				}
+				continue
+			}
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != w[k] {
+				break
+			}
+			k++
+		}
+		if k == len(w) {
 			return true
 		}
 	}

@@ -1,0 +1,13 @@
+[Unit]
+Description=alert that %i failed
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+EnvironmentFile=-/etc/ahto/alert.env
+ExecStart=/opt/ahto/src/scripts/unit-failed.sh %i
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

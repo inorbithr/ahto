@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/retry"
 )
@@ -153,18 +153,10 @@ func (f *Fetcher) keyURL(key string) (string, error) {
 // checkScheme is the one rule for every URL a fetch touches, the base and each redirect:
 // https, or http to this machine only.
 func checkScheme(u *url.URL) error {
-	if (u.Scheme != "https" && u.Scheme != "http") || (u.Scheme == "http" && !isLoopback(u.Hostname())) {
+	if !loopback.HTTPSOrLocal(u) {
 		return fmt.Errorf("bundle: the base URL must be https (http is only for 127.0.0.1), got %q", u.Scheme)
 	}
 	return nil
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // get reads one document of at most limit bytes, retrying a network error or a 5xx.
@@ -522,8 +514,13 @@ func verifyStaged(ctx context.Context, dir string) error {
 // fallback path.
 var (
 	swapDirs = exchangeDirs
-	rename   = os.Rename
+	rename   = renameInUse
 )
+
+// renameInUse is os.Rename that waits out a file another process holds for a moment on
+// Windows (retry.Rename). It uses context.Background() so a cancel never cuts a swap or its
+// rollback short.
+func renameInUse(from, to string) error { return retry.Rename(context.Background(), from, to) }
 
 // install puts the staged directory at dest. When dest exists the two are swapped in one
 // step where the system can (so a reader never finds dest missing), else dest is moved

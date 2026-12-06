@@ -491,7 +491,8 @@ for a call.
   they say where to look, not what is wrong. Dangerous calls in tests are counted too: a
   test file (`filerole.Test`, now with `tests.rs` and `tests.py`), a Go `_test.go` file, or
   a Rust test region (`#[cfg(test)]` module, `#[test]` function). Secrets in tests stay
-  listed, at low, because a real key in a test is still a leak.
+  listed, at low, because a real key in a test is still a leak. (Superseded 2026-12-04: see
+  "Findings set aside" below; a secret in a test is now set aside, not graded.)
 - Each count says how many are documented (a `// SAFETY:` comment or a `# Safety` doc
   section above, the Rust convention) and how many are in tests.
 - Calls are read on masked source (comments and strings blanked, offsets kept, per
@@ -823,3 +824,233 @@ match `GHSA-xyz`, `CVE-9` not `CVE-90`). `max_severity` and the package worst se
 count VEX-excluded findings: only the grade leaves them out. The node-based parse is kept
 (instead of `yaml.Load` with known fields) because `file:line` for every fault and unknown-key
 detection need the `yaml.Node` lines, and decode errors carry no file name.
+
+## Findings set aside: tests, examples, generator folders (2026-12-04)
+
+Asked: the Findings tab listed false positives as issues. Looked at on the public demo's
+API (2026-12-04) for `golang/go` and `kstevica/captain-claw`.
+
+Found:
+
+- `golang/go`, 191 findings, 79 on the default tab (every kind but `dangerous_call`). 76 of the
+  79 are not issues: 37 secrets in test data (`testdata` JSON, `_test.go`, `testdata/*.pem`), 29
+  `pem-file` hits on `testdata` certificates, and 10 `golang.org/x/mod` advisories (2 advisories
+  at 5 versions) pinned only by the generator modules `_asm/go.mod` and `_gen/go.mod`, which the
+  toolchain ignores. 3 stay: `src/crypto/x509/platform_root_cert.pem` and
+  `platform_root_key.pem` are fixtures that no path rule can tell from a real key.
+- `kstevica/captain-claw`, 606 findings: 374 `vulnerable_dependency`, 56 `secret`, 176
+  `dangerous_call`. The default tab's 430 is 374 + 56. The 374 are real advisories, but counted
+  per advisory per package version (54 package versions, 338 distinct advisories; pillow 56,
+  electron 46, pypdf 45). Of the 56 secrets, 52 are in test paths and 4 are `generic-secret`
+  noise (a key name such as `"google_oauth:client_secret"`, a prose f-string). So it is not 430
+  independent issues.
+- Cause: `ScanCode` listed a Test-role secret at low (`src/query/codescan.go`); `counted()` only
+  covered dangerous calls and audit rules; dependency findings were kept whatever manifest pinned
+  them (`src/query/analysis.go`); and the grade and the default tab counted all of it.
+
+Decided: a finding in a file that is not what the project ships is set aside. It is tagged
+`Finding.aside` (`tests`, `examples`, `tooling`, `vendored`), left out of the list, the counts,
+the facets and the grade, and listed on request (`ListFindings.aside`, the UI filter "In tests and
+examples"); `ListFindingsResponse.aside` and `GetPostureResponse.aside` say how many. The rule is
+one function, `filerole.NonProduct`: vendored copies (`filerole.VendorDir`), tests (a `tests/`,
+`testdata/`, `__tests__/` or `e2e/` folder, or a test file name), examples (a plural `examples/`
+or `samples/` folder anywhere, or a top-level `example/`, `sample/` or `demo/`) and generator
+folders (Go's `_asm/` and `_gen/` anywhere, any `_`-prefixed folder at the repository root). A
+dependency finding is set aside only when every manifest that pins it is non-product. A real
+key in a test is no longer graded: a leaked key in a fixture is far rarer than a fake one, and the
+set-aside list keeps it one click away. Dangerous calls in tests stay on the `counted` mechanism:
+Rust has thousands of test `unsafe` blocks, which cannot be listed.
+
+Built: `src/filerole/role.go` (`NonProduct`), `Finding.Aside` and `Graded()`, `FindingFilter.Aside`
+and `setAside` in `src/query/analysis.go`, the tag in `ScanCode`, the filter and counts in
+`src/source/posture.go`, the proto fields, regenerated SDKs, and the Findings tab. Tests:
+`TestNonProduct`, `TestSetAside`, `TestAsideIsNotAnIssue` (they do not compile on main) and
+`TestCodeFindings` (a test secret is set aside, listed with `aside=true`).
+
+Review, same day: the first cut held back real code. `examples?/` and `demos?/` at any depth set
+aside `pkg/example/client.go`, `cmd/demo/main.go` and `src/Demo/main.rs`; a `_`-folder at any depth
+set aside pip's `_internal/`, `_pytest/` and Next's `_next/`; and `NonProduct` reused the role's
+test rule, whose `spec/` and `fixtures/` folders caught `app/spec/openapi.go` and
+`internal/fixtures/db.go`. The rules above are the narrower ones: those eight paths are
+negative cases in `TestNonProduct`, and `testdata/`, `_test.go` and the `_asm`/`_gen` modules of
+golang/go stay set aside. `spec/` and `fixtures/` count only with a test file name or under a
+test folder. `NonProduct` no longer calls `Of` (2.3 us a path against 12.3 before). The
+Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: it reads the
+file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
+`filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
+
+Not done: the `generic-secret` rule still reads key names and prose as secrets; `pem-file`
+flags public certificates; `ScanCode` calls `filerole.Of` with `generated=false` because the
+generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
+not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
+skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
+before matching rather than setting their findings aside.
+
+Follow-up, 2026-12-04: key files that only tests read. After the set-aside change golang/go still
+graded E on one critical `secret:private-key:src/crypto/x509/platform_root_key.pem:1`, a fixture
+that `crypto/x509`'s platform test loads from the same folder; no path rule tells it from a real key.
+
+Decided: a key or certificate file (`.pem`, `.key`, `.crt`, `.cer`, `.der`, `.p12`, `.pfx`, `.jks`,
+`id_rsa`-like names; `filerole.KeyFile`) is a test fixture, set aside as `tests`, when (a) its path
+is a test path the role knows (`filerole.KeyFixture`: `testdata/`, `fixtures/`, `spec/`, a test
+folder; only for key files, so `internal/fixtures/db.go` is still graded) or (b) a test file in the
+same folder (`filerole.TestRole`, the role's own test rule) names it and no other file in that folder
+does: its base name appears in the test's text as a whole name (`my-key.pem` does not name
+`key.pem`). (b) is `fixtureKeys` in `src/query/codescan.go`, a pass between the file listing and the
+scan: only the files of a folder that holds an unresolved key file are read (each once, through the
+scan's own blob reader, and not again once every key of the folder is known to be named by that
+kind of file), so a repository without keys pays a path check per file (`BenchmarkKeyFile` 31 ns, a
+regexp version was 707 ns; `BenchmarkFixtureKeys` 7.7 ms for 100,000 files with 100 key files and
+2,000 tests, 7.5 ms before the production check, against `BenchmarkOf` 11 us a file). A key that
+shipped code in its folder also names stays graded: any mention in a file that is not a test (`main.go`,
+a README) keeps it graded, even when a test names it too; a mention in another folder is not seen.
+Both the `private-key` secret and the `pem-file` sensitive-file finding of the fixture are set aside.
+End to end, the code scan of traefik/traefik (2,440 files, 42 key files) took 0.50 s on main and
+0.44 to 0.56 s on this change, five runs each, and set 26 more findings aside; caddyserver/caddy
+(780 files) was 0.15 s on both with no change in findings. Tests: `TestKeyFixture`, `TestKeyFixtures`
+(fails on main; its `both/` case, a key that `main.go` and a test both name, failed before the
+production check and passes after it).
+
+Not done: a test in another folder that reads the key by a relative path (`../keys/a.pem`) is
+not seen unless the key is under a test path; non-key fixtures (a token in a non-test-named file
+that tests read) are not covered.
+
+## Update 2026-12-04: no feed synced is unknown, not clean (issue 756)
+
+Asked: a fresh install has never synced an advisory feed, yet every repository graded A
+(no finding), which reads as "safe". Found: `GetPosture` graded from findings only; the
+`advisory_sources` rows that `GetSources` already lists were never consulted
+(src/source/posture.go, src/query/advisory.go `AdvisorySources`). The UI already shows
+"Not graded" for grade 0 with the grade reason (ui/app/src/security-data.ts `findingsCheck`),
+so the fix is on the API side only.
+Decided: reuse the existing feed table, no new feed concept. `GetPostureResponse` gains
+`feeds` (`FEED_STATE_NEVER_SYNCED` or `FEED_STATE_SYNCED`) and `feeds_synced` (latest feed
+check time). While never synced, a would-be grade A becomes `GRADE_UNSPECIFIED` with the reason
+"advisory feeds never synced ... run `ahto security sync`", followed by the usual grade reason (so dangerous-call and VEX text is kept; review 2026-12-04). Real findings (secrets, code)
+keep their grade. REST and `security_get_posture` carry the same fields.
+Built: proto fields, `Security.feedState`, `TestSecurityRoutes` (posture before and after a sync).
+Not done: a feed banner, a first sync from `serve` and a quick start line (#777).
+
+## Update 2026-12-04: a stale sync is unknown too (issue 776)
+
+Asked: follow-up of 756. A sync from months ago also says "no match" against old data, so an
+old sync should not grade A either. Found: the grade set is A to F plus unspecified; there is
+no amber grade, and the UI already shows unspecified as "Not graded" with the reason, so the
+fitting answer is unknown, the same as never synced. Reviewer notes on the 756 change:
+`feedState` took the store a second time after `analyse` released it (two snapshots could
+differ across a refresh), and "synced, no match gives A" had no test.
+Decided: one setting, `lake.security.feed_max_age` (duration, default 168h because the default
+feeds change daily and a week is a missed sync run; 0 turns the check off; negative is
+rejected), documented in docs/configuration.md and docs/security.md. Past it, `feeds` is the
+new `FEED_STATE_STALE` (3), `feeds_synced` still gives the last check, and only a would-be
+grade A becomes unknown with a reason naming the date; findings still grade since they are
+real. No second reader: `feedState` is the one from 756, now taking the held lake state.
+Built: `lake.Security`, `FEED_STATE_STALE` in the proto (regenerated), `analyseFeeds` so
+`GetPosture` takes the lake once and reads grade and feeds from one snapshot, and
+`TestSecurityRoutes` cases for synced with no match (grade A, using the commit before go.mod),
+stale with no match (unknown), stale with a finding (F) and the check off.
+Not done: the UI wording for `stale` (issue 777, another area).
+
+## Update 2026-12-04: a startup line and the docs name the first sync (issue 777, non-UI part)
+
+Asked: issue 777, follow-up of 756: show a feeds banner, let `serve` run a first sync, add a
+quick start line. This change is the part outside `ui/`; the banner stays with the UI session.
+Found: `docs/security.md` already said a new install has no feeds (776), but the README quick
+start, the Docker section and the `serve` section of docs/getting-started.md did not name
+`ahto security sync`. `serve` logged nothing about feeds.
+Decided: `serve` logs one warning at startup, naming `ahto security sync`, when `feedState`
+(the one from 756, not a second computation) says never synced or stale, through
+`Security.FeedNotice`. A lake that does not exist yet counts as never synced; a lake that
+fails to open is logged by `Start` and gives no feed line. `serve --stdio` stays silent (its
+stderr belongs to the agent client). `serve` does not sync by itself: that is a network call at
+startup and a product decision, left as an open question (sync in the background, opt in by a
+setting, or only the banner).
+Built: `FeedNotice` in src/source/security.go, `logFeedNotice` in the `serve` start path
+(cli/settings.go), tests `TestServeLogsFeedNotice` and notice checks in `TestSecurityRoutes`
+(before sync, synced, stale), and one sync line each in the README quick start, the Docker
+section and the serve section of docs/getting-started.md, and docs/security.md.
+Not done: the banner (UI, issue 777 stays open); an automatic first sync.
+
+## Update 2026-12-05: serve runs the first sync (issue 777, Go and docs part)
+
+Asked: issue 777: `ahto serve` runs a first sync of the default feeds when none has ever
+synced; the quick start and container docs say so. The banner stays with the UI session, so 777
+stays open (`Refs`).
+Found (2026-12-05): the sync has two callers, `securitySync` in cli/security.go and
+`Security.SyncAdvisories` in src/source/security.go, and both end in `advisory.Sync`. The
+server one already waits for the lake write lock (`sync.OpenWrite`) and refreshes the served
+state. No setting or env var for offline or no-network exists at serve level (`--offline` is a
+flag of the sync command only). The 776 notice already reads the one `feedState`.
+Decided: one server-side path. `SyncAdvisories` and the new `Security.FirstSync` both call
+`runSync` (lock, `advisory.Sync`, refresh); the CLI keeps its own call because it holds the lake
+directly with no server. `FirstSync` runs only when `feedState` says never synced (a stale sync is
+left to the notice and the operator), the setting is on, and the server is not public. The
+switch is `lake.security.first_sync` (bool, default true; env `AHTO_LAKE_SECURITY_FIRST_SYNC`),
+next to `feed_max_age`, because no offline setting exists to reuse; an air-gapped host sets it to
+false and gets the notice line instead. It runs in a goroutine from the serve start path, so startup
+and health never wait; `serve --stdio` stays silent and does not sync. Only the `serve` command
+syncs: `ahto bench` and the other in-process gateways share the start path but must not download
+feeds or hold the lake write lock (the first draft synced from the shared path and broke
+`TestBenchRun`, which found it). One info line at the start,
+one at the end (a warning that names `ahto security sync` on failure). A failed first sync is not
+retried until the next start. Default on, because the owner asked for the first-run experience to
+need no extra step; the cost is one download of the default feeds (OSV zips, KEV, EPSS) on the
+first start of a lake with none.
+Built: `FirstSync`, `runSync`, `feedNow` in src/source/security.go; `startFeeds` in
+cli/settings.go; `Security.FirstSync` in src/lake/settings.go; `TestFirstSync` (never synced
+syncs once, already synced does not, switched off and public do not; local feed server, no
+network); `TestStartFeeds` (background start, end line, notice when nothing to do, no sync outside serve); docs: README, getting-started
+(quick start and container), security, configuration.
+Not done: the UI banner (777 stays open).
+
+2026-12-05 (#756, #777, non-UI): a check of main found the gateway side done (#778, #790 unknown and
+feed state, #855 startup line, #915 first sync) but the local `ahto security posture` still printed
+grade A on a lake with no feed, because it grades from `query.Analysis` and never reads the feed
+state. Decided: the same rule as GetPosture, kept small: when the grade is A and
+`AdvisorySources` is empty, the CLI says `unknown` and names `ahto security sync`. Not covered: the
+stale case in the CLI (needs `feed_max_age` from settings; follow-up). Built: `securityPosture` in
+cli/security.go; `TestSecurityPostureNeverSynced` (fails on main); a line in docs/security.md and in
+deploy/helm/ahto/README.md. Still open: the UI banner.
+
+2026-12-05 (#939, non-UI): asked for one feed-state rule for the CLI and the gateway, and the
+stale case on the CLI. Found: the rule "a would-be grade A with no synced feed, or one older than
+`feed_max_age`, is unknown" lived twice (`securityPosture` in cli/security.go, `GetPosture` in
+src/source/posture.go), and the age check (`feedState`) only in the gateway; no other copy of
+either (`DefaultFeedMaxAge` is read only by the settings defaults). Decided: both sit in
+src/query/feeds.go, which the CLI and the gateway already import: `FeedStateOf` (rows, max age, now
+to never, stale or synced plus the last check) and `FeedGrade` (grade, reason, state to the
+downgrade with its reason). The gateway maps `FeedState` to the proto enum and keeps its own
+wording unchanged; the CLI reads `lake.Settings.Security.FeedMaxAge` from its first lake. Built:
+src/query/feeds.go, its use in cli/security.go and `feedState`/`GetPosture`; `TestFeedGrade`
+(never, stale, fresh, off, non-A untouched), `TestSecurityPostureStaleFeed` (fails on main: grade A
+on a stale feed; env `AHTO_LAKE_SECURITY_FEED_MAX_AGE`); the gateway cases of `TestSecurityRoutes`
+still cover never synced and stale through the shared code. Needs the bench vs main and MCP smoke
+gate (source change).
+
+## Update 2026-12-05: Rust unsafe and transmute are counted, not listed (issue 955)
+
+Asked: a live crawl of a tokio-shaped repository gave `security_list_findings` total 0 for
+`dangerous_call`, with and without `aside=true`. Where are the `rust-unsafe-block` and
+`rust-transmute` findings?
+
+Found (code read at main fda3d22a, 2026-12-05): no bug.
+- The scan runs on `.rs` during a crawl: `langOf` and the rules use `filerole.RustExts`
+  (`src/secscan/code.go:29`, `src/secscan/secscan.go:279`).
+- Both rules are on by default and have no setting. They are audit rules (`audit: true`,
+  `src/secscan/secscan.go:319-322`), so `counted` in `src/query/codescan.go:54` sends them to
+  `CodeScan.Counted`, never to `Findings`.
+- They are not written as findings and filtered on read: they are not findings at all. The
+  read path is `security_get_posture` (`GetPostureResponse.code.counted`, from `codeMsg` in
+  `src/source/posture.go`), with the count, how many carry a SAFETY comment and how many are
+  in tests. `aside` lists only findings set aside (tests, examples), so it stays empty here.
+  This is the 2026-12-03 decision above ("counted, not listed"), unchanged.
+
+Decided: keep it. A project like tokio has thousands of unsafe blocks; listing them would bury
+the secrets. Ask `security_get_posture` for them.
+
+Built: `TestRustAuditCounted` (`src/source/codescan_test.go`) crawls a Rust repository with two
+unsafe blocks and one transmute and reads it through REST like the MCP tools: findings total 0
+for `dangerous_call` with aside false and true, and `code.counted` holds
+`rust-unsafe-block=2` and `rust-transmute=1`. It passes on main, as it must: nothing was
+broken. `rust-transmute` had no read-path test before. No parse, index, query or MCP source
+changed, so no bench or smoke applies.

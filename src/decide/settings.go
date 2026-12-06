@@ -129,7 +129,7 @@ func (s Settings) Validate() error {
 	}
 	if u, err := parseURL(s.Jev.BaseURL); err != nil {
 		bad("decide.jev.base_url: %v", err)
-	} else if u.Scheme != "https" && !loopback.Host(u.Hostname()) {
+	} else if !loopback.HTTPSOrLocal(u) {
 		bad("decide.jev.base_url %s must be https", s.Jev.BaseURL)
 	}
 	if s.Jev.Model == "" {

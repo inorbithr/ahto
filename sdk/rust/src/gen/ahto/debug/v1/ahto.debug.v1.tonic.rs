@@ -454,6 +454,108 @@ pub mod debug_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn list_agent_traffic(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListAgentTrafficRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListAgentTrafficResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.debug.v1.DebugService/ListAgentTraffic",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.debug.v1.DebugService", "ListAgentTraffic"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn watch_agent_traffic(
+            &mut self,
+            request: impl tonic::IntoRequest<super::WatchAgentTrafficRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::WatchAgentTrafficResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.debug.v1.DebugService/WatchAgentTraffic",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.debug.v1.DebugService", "WatchAgentTraffic"),
+                );
+            self.inner.server_streaming(req, path, codec).await
+        }
+        pub async fn get_agent_turn(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetAgentTurnRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentTurnResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.debug.v1.DebugService/GetAgentTurn",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.debug.v1.DebugService", "GetAgentTurn"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_agent_efficiency(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetAgentEfficiencyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentEfficiencyResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.debug.v1.DebugService/GetAgentEfficiency",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.debug.v1.DebugService", "GetAgentEfficiency"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -572,6 +674,43 @@ pub mod debug_service_server {
             request: tonic::Request<super::GetAgentSessionRequest>,
         ) -> std::result::Result<
             tonic::Response<super::GetAgentSessionResponse>,
+            tonic::Status,
+        >;
+        async fn list_agent_traffic(
+            &self,
+            request: tonic::Request<super::ListAgentTrafficRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListAgentTrafficResponse>,
+            tonic::Status,
+        >;
+        /// Server streaming response type for the WatchAgentTraffic method.
+        type WatchAgentTrafficStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<
+                    super::WatchAgentTrafficResponse,
+                    tonic::Status,
+                >,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn watch_agent_traffic(
+            &self,
+            request: tonic::Request<super::WatchAgentTrafficRequest>,
+        ) -> std::result::Result<
+            tonic::Response<Self::WatchAgentTrafficStream>,
+            tonic::Status,
+        >;
+        async fn get_agent_turn(
+            &self,
+            request: tonic::Request<super::GetAgentTurnRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentTurnResponse>,
+            tonic::Status,
+        >;
+        async fn get_agent_efficiency(
+            &self,
+            request: tonic::Request<super::GetAgentEfficiencyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetAgentEfficiencyResponse>,
             tonic::Status,
         >;
     }
@@ -1313,6 +1452,191 @@ pub mod debug_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = GetAgentSessionSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.debug.v1.DebugService/ListAgentTraffic" => {
+                    #[allow(non_camel_case_types)]
+                    struct ListAgentTrafficSvc<T: DebugService>(pub Arc<T>);
+                    impl<
+                        T: DebugService,
+                    > tonic::server::UnaryService<super::ListAgentTrafficRequest>
+                    for ListAgentTrafficSvc<T> {
+                        type Response = super::ListAgentTrafficResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::ListAgentTrafficRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as DebugService>::list_agent_traffic(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ListAgentTrafficSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.debug.v1.DebugService/WatchAgentTraffic" => {
+                    #[allow(non_camel_case_types)]
+                    struct WatchAgentTrafficSvc<T: DebugService>(pub Arc<T>);
+                    impl<
+                        T: DebugService,
+                    > tonic::server::ServerStreamingService<
+                        super::WatchAgentTrafficRequest,
+                    > for WatchAgentTrafficSvc<T> {
+                        type Response = super::WatchAgentTrafficResponse;
+                        type ResponseStream = T::WatchAgentTrafficStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::WatchAgentTrafficRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as DebugService>::watch_agent_traffic(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = WatchAgentTrafficSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.debug.v1.DebugService/GetAgentTurn" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetAgentTurnSvc<T: DebugService>(pub Arc<T>);
+                    impl<
+                        T: DebugService,
+                    > tonic::server::UnaryService<super::GetAgentTurnRequest>
+                    for GetAgentTurnSvc<T> {
+                        type Response = super::GetAgentTurnResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetAgentTurnRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as DebugService>::get_agent_turn(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetAgentTurnSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.debug.v1.DebugService/GetAgentEfficiency" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetAgentEfficiencySvc<T: DebugService>(pub Arc<T>);
+                    impl<
+                        T: DebugService,
+                    > tonic::server::UnaryService<super::GetAgentEfficiencyRequest>
+                    for GetAgentEfficiencySvc<T> {
+                        type Response = super::GetAgentEfficiencyResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetAgentEfficiencyRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as DebugService>::get_agent_efficiency(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetAgentEfficiencySvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

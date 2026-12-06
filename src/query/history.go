@@ -160,7 +160,7 @@ func (r *Repo) HotWindowQuery(ctx context.Context, head, not git.OID, path strin
 		return Named{}, err
 	}
 	q := `SELECT ch.path, count(DISTINCT ch.commit_oid) AS commits,
-  count(DISTINCT ` + key + `) AS authors, max(c.author_ts) AS last_time
+  count(DISTINCT ` + key + `) AS authors, max(c.author_ts) FILTER (WHERE ` + PlausibleSQL("c.author_ts") + `) AS last_time
 FROM (SELECT DISTINCT commit_oid, path FROM ` + changes + ` ch
   WHERE commit_oid IN (SELECT unnest(?::VARCHAR[])) AND coalesce(parent_idx, 0) = 0 AND path IS NOT NULL AND ` + cond + `) ch
 JOIN (SELECT DISTINCT commit_oid, author_email, author_name, author_ts FROM ` + commits + ` c
