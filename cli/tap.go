@@ -315,6 +315,11 @@ func tapURL(addr, name, codexAuth string) string {
 	return ""
 }
 
+// tapHookURL is where Claude Code posts its tool hooks to the tap at addr.
+func tapHookURL(addr string) string {
+	return "http://" + addr + "/tap/" + agenttap.HooksRoute + "/claude"
+}
+
 // isTapURL says whether a base URL is one the tap gives (tapURL) at a loopback address:
 // plain http to this machine, its path under /tap/. A proxy of the person's own, even with
 // /tap/ in its path, is not.
