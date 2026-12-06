@@ -49,6 +49,7 @@ ldflags="-s -w -X main.version=${version}"
 # The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
 # builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half); it is empty otherwise.
 if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
+	case "$AHTO_BUNDLE_KEY" in ed25519:?*) ;; *) echo "AHTO_BUNDLE_KEY must be ed25519:<base64>, the public half of the publisher key" >&2; exit 1 ;; esac
 	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.publisherKey=${AHTO_BUNDLE_KEY}"
 fi
 

@@ -67,6 +67,8 @@ jobs:
           gcc --version | head -1
           mise exec -- go version
       - name: build
+        env:
+          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
           echo "want=$(bash scripts/version.sh)" >>"$GITHUB_ENV"
           mise exec -- bash scripts/build.sh windows/amd64
