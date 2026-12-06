@@ -132,12 +132,7 @@ func (s AdvisorySearch) where() (string, []any, error) {
 		if i < 0 {
 			return "", nil, fmt.Errorf("%w: severity %q is not one of %s", ErrInvalid, s.SeverityMin, strings.Join(severities, ", "))
 		}
-		keep := severities[:i+1]
-		if s.SeverityMin == "unknown" {
-			keep = severities
-		} else if i >= 4 { // none keeps none and above, not unknown
-			keep = severities[:5]
-		}
+		keep := severities[:i+1] // the list runs highest down, so this and above; none keeps none and above, unknown keeps all
 		conds = append(conds, "severity IN ('"+strings.Join(keep, "','")+"')")
 	}
 	if s.KEVOnly {

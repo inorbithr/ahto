@@ -1,6 +1,7 @@
 package advisory
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -64,6 +65,13 @@ func TestSeverityOrder(t *testing.T) {
 	for i, s := range want {
 		if r := SeverityRank(s); r != len(want)-1-i {
 			t.Errorf("SeverityRank(%q) = %d, want %d", s, r, len(want)-1-i)
+		}
+	}
+	for _, s := range want {
+		for _, name := range []string{s, strings.ToUpper(s), strings.ToUpper(s[:1]) + s[1:]} {
+			if r := SeverityRank(name); r != len(want)-1-slices.Index(severityOrder, s) {
+				t.Errorf("SeverityRank(%q) = %d disagrees with severityOrder", name, r)
+			}
 		}
 	}
 	if SeverityRank("HIGH") != 4 || SeverityRank("bogus") != 0 || SeverityRank("") != 0 {

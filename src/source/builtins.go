@@ -526,7 +526,7 @@ func securityFixes(name, title, desc string, kevOnly bool) function.Builtin {
 		Name: name, Title: title, Description: desc, Category: function.CategorySecurity, Tags: tags,
 		Params: append(params, limitParam(200)),
 		Columns: []function.Col{{Name: "commit_oid", Type: function.Text, Description: "the fixing commit's full id"}, {Name: "advisory_id", Type: function.Text, Description: "the advisory's id, such as GHSA-xxxx or an OSV id"},
-			{Name: "cve", Type: function.Text, Description: "the CVE id; empty when none"}, {Name: "severity", Type: function.Text, Description: "the advisory's severity: critical, high, moderate or low"},
+			{Name: "cve", Type: function.Text, Description: "the CVE id; empty when none"}, {Name: "severity", Type: function.Text, Description: "the advisory's severity: critical, high, medium or low"},
 			{Name: "score", Type: function.Float, Description: "CVSS base score"},
 			{Name: "kev", Type: function.Bool, Description: "on the CISA KEV list"},
 			{Name: "epss", Type: function.Float, Description: "chance of exploitation in the next 30 days"},
