@@ -222,6 +222,8 @@ func TestAuthorize(t *testing.T) {
 		{"member traces", m, "debug.FindTraces", nil, "p1", codes.OK},
 		{"admin agent traffic", a, "debug.ListAgentTraffic", nil, "p2", codes.OK},
 		{"admin watch agent traffic", a, "debug.WatchAgentTraffic", nil, "p2", codes.OK},
+		{"member agent efficiency", m, "debug.GetAgentEfficiency", nil, "", codes.PermissionDenied},
+		{"admin agent efficiency", a, "debug.GetAgentEfficiency", nil, "p2", codes.OK},
 		// The agent session log keeps every MCP call a local agent made: admins only too.
 		{"member agent sessions", m, "debug.ListAgentSessions", nil, "", codes.PermissionDenied},
 		{"member agent session", m, "debug.GetAgentSession", nil, "", codes.PermissionDenied},

@@ -97,7 +97,8 @@ func agentTap() *ucli.Command {
 			"packets as they come. With a command, runs it with its model calls sent through the tap " +
 			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url) and prints its packets on " +
 			"stderr while it runs, then their summary. --turn lists one exchange of a session: its request, " +
-			"reply and the calls the reply asked for, then its span.",
+			"reply and the calls the reply asked for, then its span. --efficiency says how well the agents " +
+			"use the tools they are offered.",
 		Flags: []ucli.Flag{
 			&ucli.BoolFlag{Name: "follow", Aliases: []string{"f"}, Usage: "keep printing packets as they come, until interrupted"},
 			&ucli.StringFlag{Name: "agent", Usage: "only this agent's packets"},
@@ -106,6 +107,7 @@ func agentTap() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
 			&ucli.Uint64Flag{Name: "turn", Usage: "only this turn of --session, its newest exchange, with its OpenTelemetry span"},
+			&ucli.BoolFlag{Name: "efficiency", Usage: "how well the agents use the tools they are offered: offered, called, unused, definition bytes and the tokens around each call, then each model's summary"},
 			gatewayFlag(""),
 			outputFlag(),
 		},
@@ -118,6 +120,14 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 		Agent: cmd.String("agent"), Session: cmd.String("session"), Name: cmd.String("name"), Kinds: cmd.StringSlice("kind"),
 	}
 	wrap := cmd.Args().Present()
+	if cmd.Bool("efficiency") {
+		if wrap || cmd.Bool("follow") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
+			return errors.New("--efficiency reads the whole tap once: it takes only --agent and --session")
+		}
+		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+			return tapEfficiency(ctx, cmd, c)
+		})
+	}
 	if (wrap || cmd.Bool("follow")) && cmd.String("output") == "json" {
 		return errors.New("a followed tap prints one packet per line: use -o jsonl, csv or text")
 	}
@@ -208,6 +218,38 @@ func spanLine(s *debugv1.Span) string {
 		b.WriteString(flat(a.GetValue(), 80))
 	}
 	return b.String()
+}
+
+// tapEfficiency prints a row per tool the agents were offered or called, most offered
+// first, then a line per model and the summary of all.
+func tapEfficiency(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient) error {
+	out, err := c.GetAgentEfficiency(ctx, &debugv1.GetAgentEfficiencyRequest{Agent: cmd.String("agent"), Session: cmd.String("session")})
+	if err != nil {
+		return err
+	}
+	rows := out.GetTools()
+	t := newTable(len(rows), "NAME", "SERVER", "KIND", "OFFERED", "CALLED", "UNUSED", "DEF BYTES", "TOKENS AROUND")
+	n := func(v int64) string { return strconv.FormatInt(v, 10) }
+	for _, r := range rows {
+		t.Add(records.Dash(r.GetName()), records.Dash(r.GetMcpServer()), r.GetKind(), n(r.GetOffered()), n(r.GetCalled()),
+			n(r.GetOfferedUnused()), n(r.GetDefinitionBytes()), n(r.GetTokensAroundP50()))
+	}
+	if err := printProto(cmd, rows, out, t); err != nil || cmd.String("output") != "text" {
+		return err
+	}
+	var b strings.Builder
+	for _, m := range out.GetModels() {
+		fmt.Fprintf(&b, "%s: %s\n", m.GetModel(), summaryLine(m.GetSummary()))
+	}
+	fmt.Fprintf(&b, "all, seq %d to %d: %s\n", out.GetFromSeq(), out.GetToSeq(), summaryLine(out.GetSummary()))
+	if k := out.GetCutRequests(); k > 0 {
+		fmt.Fprintf(&b, "%d requests offered more tools than the tap keeps: their counts are low\n", k)
+	}
+	if out.GetRowsCut() {
+		b.WriteString("more tools or models than a report gives: the rarest are left out\n")
+	}
+	_, err = io.WriteString(cmd.Writer, b.String())
+	return err
 }
 
 // tapRun runs the command of cmd's arguments with its model calls through the tap that

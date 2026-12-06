@@ -319,6 +319,42 @@ func TestAgentTapTurn(t *testing.T) {
 	}
 }
 
+// TestAgentTapEfficiency: --efficiency prints a line per model and the summary of all
+// in text, the report in JSON, and refuses what it cannot filter by.
+func TestAgentTapEfficiency(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+
+	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 2: 1 replies") {
+		t.Errorf("text:\n%s", out)
+	}
+
+	out, err = runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Models []struct {
+			Model string `json:"model"`
+		} `json:"models"`
+		ToSeq string `json:"to_seq"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" || doc.ToSeq != "2" {
+		t.Errorf("json %q: %+v %v", out, doc, err)
+	}
+
+	for _, args := range [][]string{{"-f"}, {"--name", "Read"}, {"--kind", "tool_call"}, {"--session", "s1", "--turn", "1"}, {"--", "true"}} {
+		a := append([]string{"agent", "tap", "--gateway", gw, "--efficiency"}, args...)
+		if _, err := runCLI(t, "", a...); err == nil || !strings.Contains(err.Error(), "--efficiency") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
 // TestAgentTapFollow: a followed tap prints the backlog, then a call made after it.
 func TestAgentTapFollow(t *testing.T) {
 	gw, tap := tapGateway(t)

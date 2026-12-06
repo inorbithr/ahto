@@ -126,7 +126,7 @@ func (s Settings) Validate() error {
 var debuggerOnly = []string{
 	"debug.ApproveProbe",
 	"debug.ListAgentSessions", "debug.GetAgentSession",
-	"debug.ListAgentTraffic", "debug.WatchAgentTraffic", "debug.GetAgentTurn",
+	"debug.ListAgentTraffic", "debug.WatchAgentTraffic", "debug.GetAgentTurn", "debug.GetAgentEfficiency",
 }
 
 // gateway builds the gateway from the settings in the context, with the source service

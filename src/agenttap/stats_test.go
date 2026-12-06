@@ -35,6 +35,15 @@ func TestPercentiles(t *testing.T) {
 	}
 }
 
+// The median of n values by nearest rank is the ceil(n/2)-th.
+func TestRankMedian(t *testing.T) {
+	for n, want := range []int{0, 0, 0, 1, 1, 2, 2} {
+		if got := Rank(n, 50); got != want {
+			t.Errorf("Rank(%d, 50) = %d, want %d", n, got, want)
+		}
+	}
+}
+
 func BenchmarkPercentiles(b *testing.B) {
 	src := make([]time.Duration, 1024)
 	for i := range src {

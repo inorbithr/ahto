@@ -13,10 +13,11 @@ func Percentiles(ds []time.Duration) (p50, p95, p99 time.Duration) {
 		return 0, 0, 0
 	}
 	slices.Sort(ds)
-	return rank(ds, 50), rank(ds, 95), rank(ds, 99)
+	return ds[Rank(len(ds), 50)], ds[Rank(len(ds), 95)], ds[Rank(len(ds), 99)]
 }
 
-// rank is the nearest-rank p-th percentile of sorted ds: ds[ceil(p*n/100)-1].
-func rank(ds []time.Duration, p int) time.Duration {
-	return ds[max((p*len(ds)+99)/100-1, 0)]
+// Rank is the index of the nearest-rank p-th percentile in n sorted values:
+// ceil(p*n/100)-1, and 0 for n 0.
+func Rank(n, p int) int {
+	return max((p*n+99)/100-1, 0)
 }

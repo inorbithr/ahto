@@ -227,7 +227,7 @@ RPC is missing from it.
 | `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
 | `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
 | `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. |
-| `GetAgentEfficiency` | `GET /v1/debug/agent-efficiency` | The efficiency table for a window and an agent. |
+| `GetAgentEfficiency` | `GET /v1/debug/agent/efficiency` | The efficiency table over the packets the ring holds, for an agent and a session. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
 ### Live delivery
@@ -248,7 +248,7 @@ RPC is missing from it.
   Plain, Fancy and JSON renderers and `-o jsonl` for scripts. `--follow` is the default when
   the output is a terminal.
 - `ahto agent tap -- <command>` runs one agent through the tap (above).
-- `ahto agent tap turn <turn_id>`, `ahto agent tap efficiency`, `ahto agent tap sources`.
+- `ahto agent tap turn <turn_id>`, `ahto agent tap --efficiency`, `ahto agent tap sources`.
 - The design canvas shows the command as `ahto agents tap --follow`; the command is
   `ahto agent tap`, beside `ahto agent run` and `ahto agent runs`.
 
@@ -405,6 +405,20 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   allocations). Tests: `TestGetAgentTurn` (interleaved sessions, the span, an in-flight
   turn, a repeated number, not found, the tap off), `TestAgentTapTurn`, the identity and
   Debugger rows. Next: 3b, the efficiency table.
+- 2026-12-06: chunk 3b built: `GetAgentEfficiency` (`GET /v1/debug/agent/efficiency`) and
+  `ahto agent tap --efficiency`. One pass over the ring, oldest first, up to the newest packet
+  when the call starts, gives per tool, MCP server and skill: offered (replies whose request
+  listed it), called, offered and unused (offering replies none of whose calls used it),
+  definition bytes and bytes offered in all, and the median tokens around a call (its reply's
+  and the next reply's in the session, nearest rank); then each model's summary with the
+  same P50, P95 and P99 as the traffic list. A whole MCP server offered counts as used when
+  any of its tools is called. A request the tap cut at 256 tools is counted in
+  `cut_requests`; past 1,024 tool rows or 32 models the rarest are left out and `rows_cut`
+  says so. It reuses the traffic list's stats and ring reader, is admin only with identity
+  on (rows in `TestAuthorize`) and on the MCP refusal list. Measured on one core over a full
+  ring of 4,096 packets: about 465 µs and 7 allocations a call. Success %, retries, skill
+  loads through OTel and latency per tool stay for later chunks. Next: `ahto setup --tap`
+  and Grok in wrap mode (3c), then turn spans over OTLP (3d).
 
 ## One SSE reader (issue 704, 2026-12-04)
 

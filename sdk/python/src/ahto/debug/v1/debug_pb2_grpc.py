@@ -106,6 +106,11 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.FromString,
                 _registered_method=True)
+        self.GetAgentEfficiency = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/GetAgentEfficiency',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyResponse.FromString,
+                _registered_method=True)
 
 
 class DebugServiceServicer:
@@ -304,6 +309,18 @@ class DebugServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetAgentEfficiency(self, request, context):
+        """Says how well the agents use the tools they are offered, over the packets the tap
+        keeps: per tool, MCP server and skill tool, how often requests offered it, how often
+        replies called it, how often it was offered and not called, what its definition cost
+        in bytes, and the tokens around its calls; per model, the summary of its replies. It
+        fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
+        see this rpc.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DebugServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -396,6 +413,11 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     servicer.GetAgentTurn,
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.SerializeToString,
+            ),
+            'GetAgentEfficiency': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAgentEfficiency,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -886,6 +908,33 @@ class DebugService:
             '/ahto.debug.v1.DebugService/GetAgentTurn',
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAgentEfficiency(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/GetAgentEfficiency',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetAgentEfficiencyResponse.FromString,
             options,
             channel_credentials,
             insecure,
