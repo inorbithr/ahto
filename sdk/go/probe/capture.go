@@ -31,9 +31,10 @@ const (
 )
 
 // secrets are the parts of a name that make a variable, field or map key redacted,
-// matched without case and with any '-' or '_' inside them ignored (secret).
+// matched without case and with any '-' or '_' inside them ignored (secret). api_key stays
+// listed: the Debugger's form shows this list and a test keeps the two equal.
 var secrets = []string{
-	"password", "passwd", "pwd", "secret", "token", "apikey", "authorization",
+	"password", "passwd", "pwd", "secret", "token", "apikey", "api_key", "authorization",
 	"bearer", "cookie", "session", "private", "credential",
 }
 
