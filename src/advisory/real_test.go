@@ -1,4 +1,4 @@
-package advisory
+package advisory_test
 
 import (
 	"net/http"
@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
@@ -20,19 +21,19 @@ func TestSyncRealFeeds(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	t.Cleanup(srv.Close)
-	feeds := []Feed{
-		{Name: "osv:Go", URL: srv.URL + "/Go.zip", Kind: OSV},
-		{Name: "osv:crates.io", URL: srv.URL + "/crates.io.zip", Kind: OSV},
-		{Name: "osv:Linux", URL: srv.URL + "/Linux.zip", Kind: OSV},
-		{Name: "kev", URL: srv.URL + "/kev.json", Kind: KEV},
-		{Name: "epss", URL: srv.URL + "/epss.csv.gz", Kind: EPSS},
+	feeds := []advisory.Feed{
+		{Name: "osv:Go", URL: srv.URL + "/Go.zip", Kind: advisory.OSV},
+		{Name: "osv:crates.io", URL: srv.URL + "/crates.io.zip", Kind: advisory.OSV},
+		{Name: "osv:Linux", URL: srv.URL + "/Linux.zip", Kind: advisory.OSV},
+		{Name: "kev", URL: srv.URL + "/kev.json", Kind: advisory.KEV},
+		{Name: "epss", URL: srv.URL + "/epss.csv.gz", Kind: advisory.EPSS},
 	}
-	saved := Feeds
-	Feeds = feeds
-	t.Cleanup(func() { Feeds = saved })
+	saved := advisory.Feeds
+	advisory.Feeds = feeds
+	t.Cleanup(func() { advisory.Feeds = saved })
 	l := laketest.TempLake(t)
 	start := time.Now()
-	rep, err := Sync(t.Context(), l, Options{Feeds: feeds, Client: srv.Client()})
+	rep, err := advisory.Sync(t.Context(), l, advisory.Options{Feeds: feeds, Client: srv.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}

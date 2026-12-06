@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/paging"
@@ -658,8 +659,9 @@ func cmpDesc[T cmp.Ordered](a, b *T) int {
 
 // severityFacets counts per severity with every key present, worst first.
 func severityFacets(m map[string]int64) []*securityv1.Facet {
-	out := make([]*securityv1.Facet, len(query.Severities))
-	for i, s := range query.Severities {
+	sevs := advisory.Severities()
+	out := make([]*securityv1.Facet, len(sevs))
+	for i, s := range sevs {
 		out[i] = &securityv1.Facet{Value: s, Count: m[s]}
 	}
 	return out

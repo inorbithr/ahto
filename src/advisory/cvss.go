@@ -1,7 +1,9 @@
 package advisory
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -80,11 +82,63 @@ func rating(score float64) string {
 	return "none"
 }
 
-// severityRank orders severities for filters: unknown is lowest.
-var severityRank = map[string]int{"unknown": 0, "none": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+// severityOrder is the one list of severities, from the highest down. Every other
+// package takes the names, their order and their rank from here.
+var severityOrder = []string{"critical", "high", "medium", "low", "none", "unknown"}
 
-// SeverityRank is a severity's place for "at least" filters, 0 for unknown or anything else.
-func SeverityRank(s string) int { return severityRank[strings.ToLower(s)] }
+// rankOf is the rank of an exactly spelled (lowercase) severity name, from the bottom:
+// unknown 0 up to critical 5; ok is false for any other string. It is a switch so the
+// stored case costs no allocation and no map lookup; TestSeverityOrder pins it to
+// severityOrder.
+func rankOf(s string) (rank int, ok bool) {
+	switch s {
+	case "critical":
+		return 5, true
+	case "high":
+		return 4, true
+	case "medium":
+		return 3, true
+	case "low":
+		return 2, true
+	case "none":
+		return 1, true
+	case "unknown":
+		return 0, true
+	}
+	return 0, false
+}
 
-// Severities lists the severities from the highest down.
-func Severities() []string { return []string{"critical", "high", "medium", "low", "none", "unknown"} }
+// SeverityRank is a severity's place for "at least" filters, 0 for unknown or anything
+// else. Stored severities are already lowercase, so only a miss pays for ToLower.
+func SeverityRank(s string) int {
+	if r, ok := rankOf(s); ok {
+		return r
+	}
+	r, _ := rankOf(strings.ToLower(s))
+	return r
+}
+
+// Severities lists the severities from the highest down: critical, high, medium, low,
+// none, unknown. Each call returns its own copy.
+func Severities() []string { return slices.Clone(severityOrder) }
+
+// GradedRank is the rank of a severity that grades a flaw: low 1 up to critical 4, and 0
+// for none, unknown or anything else. It is what the SQL of RankSQL computes.
+func GradedRank(s string) int { return max(SeverityRank(s)-noneRank, 0) }
+
+// noneRank is the rank of "none", the line under which a severity does not grade a flaw.
+var noneRank, _ = rankOf("none")
+
+// RankSQL is a SQL CASE that ranks the severity column col as GradedRank does, so a
+// filter or an order in SQL and one in Go agree.
+func RankSQL(col string) string {
+	var b strings.Builder
+	b.WriteString("CASE " + col)
+	for _, s := range severityOrder {
+		if r := GradedRank(s); r > 0 {
+			fmt.Fprintf(&b, " WHEN '%s' THEN %d", s, r)
+		}
+	}
+	b.WriteString(" ELSE 0 END")
+	return b.String()
+}

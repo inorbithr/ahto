@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 )
@@ -325,17 +326,9 @@ func CompareRisk(a, b Finding) int {
 		}
 		return 0
 	}
-	return cmp.Or(cmp.Compare(kev(b), kev(a)), cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)),
+	return cmp.Or(cmp.Compare(kev(b), kev(a)), cmp.Compare(advisory.SeverityRank(b.Severity), advisory.SeverityRank(a.Severity)),
 		cmp.Compare(ep(b), ep(a)), cmp.Compare(sc(b), sc(a)), strings.Compare(a.Ecosystem, b.Ecosystem),
 		strings.Compare(a.Package, b.Package), strings.Compare(a.Version, b.Version), strings.Compare(a.ID, b.ID), compareCode(a, b))
-}
-
-// SeverityRank is the place of s in Severities, 0 for critical; an unknown name ranks last.
-func SeverityRank(s string) int {
-	if i := slices.Index(Severities, s); i >= 0 {
-		return i
-	}
-	return len(Severities) - 1
 }
 
 // aliasGroups are advisories folded by shared ids and aliases: each id's root, and per
@@ -408,7 +401,7 @@ func foldAliases(facts map[string]Advisory) aliasGroups {
 
 // better says whether a describes a flaw better than b.
 func better(a, b Advisory) bool {
-	if c := cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)); c != 0 {
+	if c := cmp.Compare(advisory.SeverityRank(b.Severity), advisory.SeverityRank(a.Severity)); c != 0 {
 		return c < 0
 	}
 	if (a.Score == nil) != (b.Score == nil) {
@@ -424,7 +417,7 @@ func better(a, b Advisory) bool {
 }
 
 // exposures counts, per ecosystem the dependencies use, the flaws that name one of their
-// packages at any version, with every severity of Severities in order.
+// packages at any version, with every severity of advisory.Severities in order.
 func exposures(names map[[2]string]bool, byAdv map[string]map[int64]*affectedEntry, facts map[string]Advisory, g aliasGroups) []Exposure {
 	pkgs := map[string]int64{}
 	for n := range names {
@@ -459,7 +452,7 @@ func exposures(names map[[2]string]bool, byAdv map[string]map[int64]*affectedEnt
 			}
 			sev[g.best[root].Severity]++
 		}
-		for _, s := range Severities {
+		for _, s := range advisory.Severities() {
 			x.Severities = append(x.Severities, Count{s, sev[s]})
 		}
 		out = append(out, x)

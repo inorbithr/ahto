@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
@@ -147,7 +148,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		}
 		p.Findings++
 		p.KEV = p.KEV || f.KEV
-		if p.Worst == "" || SeverityRank(f.Severity) < SeverityRank(p.Worst) {
+		if p.Worst == "" || advisory.SeverityRank(f.Severity) > advisory.SeverityRank(p.Worst) {
 			p.Worst = f.Severity
 		}
 	}
@@ -253,7 +254,7 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 		if f.KEV {
 			kev++
 		}
-		if worst == "" || SeverityRank(f.Severity) < SeverityRank(worst) {
+		if worst == "" || advisory.SeverityRank(f.Severity) > advisory.SeverityRank(worst) {
 			worst = f.Severity
 		}
 	}
@@ -315,7 +316,7 @@ func (ff FindingFilter) Keep(f *Finding) bool {
 	if (f.Aside != "") != ff.Aside {
 		return false
 	}
-	if ff.SeverityMin != "" && SeverityRank(f.Severity) > SeverityRank(ff.SeverityMin) {
+	if ff.SeverityMin != "" && advisory.SeverityRank(f.Severity) < advisory.SeverityRank(ff.SeverityMin) {
 		return false
 	}
 	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && !f.Fixable()) || (ff.DirectOnly && f.Kind == KindDependency && !f.Direct) {

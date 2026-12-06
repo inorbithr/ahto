@@ -43,7 +43,7 @@ func SecurityCommand() *ucli.Command {
 					outputFlag(),
 					&ucli.StringFlag{Name: "ecosystem", Usage: "only this ecosystem, such as Go, crates.io or Linux"},
 					&ucli.StringFlag{Name: "package", Usage: "only advisories that name this package"},
-					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
+					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(advisory.Severities(), ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
 					&ucli.FloatFlag{Name: "epss", Usage: "only an EPSS score of at least this, 0 to 1"},
 					&ucli.BoolFlag{Name: "withdrawn", Usage: "also withdrawn advisories"},
@@ -75,7 +75,7 @@ func SecurityCommand() *ucli.Command {
 			{
 				Name: "findings", Usage: "list what puts a repository at risk at a commit", Description: "Riskiest first: advisories by its packages and commits, secrets, dangerous calls and sensitive files in its code.", ArgsUsage: "[words]",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
-					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
+					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(advisory.Severities(), ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
 					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a known fix: a fixed version or a fixed commit"},
 					&ucli.BoolFlag{Name: "aside", Usage: "list the findings set aside (in tests, examples, generator folders or vendored code) instead of the others"},
@@ -282,7 +282,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		fs, at := query.FeedStateOf(rows, s.lakes[0].Settings().Security.FeedMaxAge, time.Now())
 		d.Grade, d.Reason = query.FeedGrade(d.Grade, d.Reason, fs, at) // the gateway's rule
-		for _, sev := range query.Severities {
+		for _, sev := range advisory.Severities() {
 			d.BySeverity[sev] = 0
 		}
 		for _, k := range query.Kinds {
@@ -320,7 +320,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
 		}
 		var sev []string
-		for _, s := range query.Severities {
+		for _, s := range advisory.Severities() {
 			sev = append(sev, s+" "+strconv.Itoa(d.BySeverity[s]))
 		}
 		add("findings", strconv.Itoa(d.Findings)+" ("+strings.Join(sev, ", ")+"), kev "+strconv.Itoa(d.KEV)+
@@ -394,8 +394,8 @@ func securityFindings(ctx context.Context, cmd *ucli.Command) error {
 	if err := query.CheckKinds(ff.Kinds); err != nil {
 		return fmt.Errorf("--kind: %w", err)
 	}
-	if ff.SeverityMin != "" && !slices.Contains(query.Severities, ff.SeverityMin) {
-		return fmt.Errorf("--severity %q is not one of %s", ff.SeverityMin, strings.Join(query.Severities, ", "))
+	if ff.SeverityMin != "" && !slices.Contains(advisory.Severities(), ff.SeverityMin) {
+		return fmt.Errorf("--severity %q is not one of %s", ff.SeverityMin, strings.Join(advisory.Severities(), ", "))
 	}
 	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis, scan scanFunc) error {
 		if cmd.Bool("stream") {
