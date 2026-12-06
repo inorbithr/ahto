@@ -111,3 +111,41 @@ read every call and every reference of the lake into the join. On a common name 
 The second run of main was 5,650 ms mean (max 18,850). The 18 cases slower than 3 s on
 both main runs answer in at most 1,315 ms on the branch.
 
+
+## Amendment, 2026-12-06: the history reads the definitions' own files
+
+`explain_symbol` with the history, owner, co_change or security sections built `h` from
+the changes of the whole repository (or of `args.path`), then kept the versions of the
+definitions' files with `h.path IN (SELECT path FROM d)`. That join filter does not reach
+the scan (see Context), so every such answer read the change rows of every file. A
+version's declaration line also looked up the comment ends with a subquery over every
+version's blob.
+
+- `explain_symbol` reads `d` first (`defsOf`, the same read that narrows the languages,
+  kept per commit, snapshot and the hash of that query with its arguments: `impact`,
+  `relevant_tests` and `explain_change` build a different `d` from the same arguments,
+  so a key of the arguments alone gave one tool the other's paths) and builds `h` with
+  `query.ChangesOfPathsQuery`: the definitions' paths as bound constants, so DuckDB reads
+  only their row groups. No definition gives `false` and no history.
+- `addHistory` splits `v`: `v_s` joins the versions to the symbols, `v_dc` reads the
+  comment ends (`query.DocEndSQL`) only for versions with no `name_line`, and `v` joins
+  them. `symbol_history` uses the same `addHistory`.
+- co_change counts the paths changed by the symbol's own commits (`sc`), read from the
+  changes table by commit (`query.ChangedPathsSQL`), instead of from `h`; the history
+  bodies are read for `sc`.
+- `query.Repo.changesTable` names `path_changes` on a derived lake and `changes` otherwise;
+  `FileTimed` uses it too.
+- The rows are the same as main's for golang/go's `ServeMux.Handle`,
+  `ServeMux.HandleFunc` and `Server.Shutdown` and tokio's `interval_at`, every section.
+
+Median of 5 calls with the answer cache empty (`args.limit` varied), laptop gateway:
+
+| Name | main (ms) | this change (ms) |
+|---|---|---|
+| `ServeMux.Handle` | 890 | 653 |
+| `ServeMux.HandleFunc` | 827 | 640 |
+| `Server.Shutdown` | 896 | 617 |
+| `interval_at` (tokio) | 757 | 655 |
+
+A repeat of the same call answers from the cache in 1 to 2 ms. Also filtering the callee
+sites by the definitions' blob ids as constants was tried and gave no gain; it is not in.

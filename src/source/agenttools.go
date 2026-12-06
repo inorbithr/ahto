@@ -1410,12 +1410,14 @@ type defFacts struct {
 // of the snapshot at c and the call alone, so the answer is kept for the three: an agent asks
 // about one name through explain, impact and tests.
 func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (defFacts, error) {
-	h := sha256.Sum256([]byte(fmt.Sprint(call.Args)))
-	return defProbe.get(langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
-		rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT path,
+	// The key is the query and its arguments: tools build d differently from the same args.
+	q := p.with(`SELECT path,
   coalesce(bool_or(container IS NULL AND ` + filerole.EndsWith("path", filerole.RustExts) + `), false),
   coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
-FROM d GROUP BY path ORDER BY path`), Args: p.args})
+FROM d GROUP BY path ORDER BY path`)
+	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
+	return defProbe.get(langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
 		if err != nil {
 			return defFacts{}, err
 		}
