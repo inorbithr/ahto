@@ -688,17 +688,18 @@ func addUses(p *parts, l langs, callers, refs bool, name string) {
 // changes h (at most one per commit, path, kind and container), and x, every commit of
 // the paths they are in with the change it made to each: added, removed, signature,
 // body, moved or touched (the file changed, the symbol did not), or NULL when the symbol
-// was in neither version. paths narrows v to the paths of d.
-func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
+// was in neither version.
+func addHistory(p *parts, call function.BuiltinCall) {
 	cond, args := symbolCond("s", "h.path", call)
-	narrow := ""
-	if onlyD {
-		narrow = ` AND h.path IN (SELECT path FROM d)`
-	}
-	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s", "SELECT new_oid FROM h")+` AS line, s.end_line::BIGINT AS end_line
+	// The line is read as in addSymbols: the comments only for the versions without
+	// name_line (an older parse), joined once, not looked up once a version.
+	p.sql("v_s", `SELECT h.pos, h.path, s.blob_oid, s.idx, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line
 FROM h JOIN nsym s ON s.blob_oid = h.new_oid
-WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
+WHERE `+cond+` AND s.kind <> 'field'
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
+	p.sql("v_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
+	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
+FROM v_s vs LEFT JOIN v_dc dc ON dc.blob_oid = vs.blob_oid AND dc.symbol_idx = vs.idx`)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
 	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
   v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
@@ -742,7 +743,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 		return "", nil, err
 	}
 	addRule(p, call)
-	addHistory(p, call, false)
+	addHistory(p, call)
 	addBodies(p, "x", "change IS NOT NULL", query.BodyCap)
 	// A name whose pkg prefix is neither a type nor a directory answers one not_found row
 	// (change not_found, the hint in subject), as explain_symbol and similar_code do.
@@ -800,40 +801,41 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		return "", nil, err
 	}
 	hist := want("history", "owner", "co_change", "security")
-	if err := files(ctx, r, c, p, hist, call.Args["path"]); err != nil {
+	if err := files(ctx, r, c, p, false, ""); err != nil {
 		return "", nil, err
 	}
 	addRule(p, call)
 	addDefinitions(p, call, 10)
-	if hist {
-		addHistory(p, call, true)
-	}
-	if want("history") {
-		addBodies(p, "h", "true", query.BodyCap)
-	}
 	l, err := commitLangs(ctx, r, c)
 	if err != nil {
 		return "", nil, err
 	}
-	if l, err = defLangs(ctx, r, c, call, p, l); err != nil {
-		return "", nil, err
-	}
-	name, _, _, _ := symbolName(call)
-	addUses(p, l, want("caller", "test"), want("reference", "test"), name)
-	all := "h"
-	if hist {
-		// sc is the commits that changed the symbol; its co-changes are counted over the
-		// whole history, not only the path the definition was looked for under.
-		p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
-		if call.Args["path"] != "" && want("co_change") {
-			ha, err := r.ChangesQuery(ctx, c, "")
+	if l.rs || l.js || hist {
+		d, err := defsOf(ctx, r, c, call, p)
+		if err != nil {
+			return "", nil, err
+		}
+		l.rs, l.js = l.rs && d.rs, l.js && d.js
+		if hist {
+			// h is the history of the definitions' own files, their paths written into the
+			// query as constants, so the scan of the changes reads only their row groups.
+			h, err := r.ChangesOfPathsQuery(ctx, c, d.paths)
 			if err != nil {
 				return "", nil, err
 			}
-			p.add("ha", ha)
-			all = "ha"
+			p.add("h", h)
+			addHistory(p, call)
+			// sc is the commits that changed the symbol; ha is every path those commits
+			// changed, so the co-changes are counted over the whole tree.
+			p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+			p.sql("ha", r.ChangedPathsSQL("SELECT commit_oid FROM sc"))
+			if want("history") {
+				addBodies(p, "sc", "true", query.BodyCap)
+			}
 		}
 	}
+	name, _, _, _ := symbolName(call)
+	addUses(p, l, want("caller", "test"), want("reference", "test"), name)
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	branches := map[string]string{
 		"definition": `
@@ -875,7 +877,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
     row_number() OVER (ORDER BY n DESC, path)
-  FROM (` + query.CoChangeSQL(all, "sc", "SELECT path FROM d") + `)`,
+  FROM (` + query.CoChangeSQL("ha", "sc", "SELECT path FROM d") + `)`,
 		"security": `
   SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
     coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
@@ -1357,74 +1359,106 @@ type langs struct{ rs, js, manifest, cs, jvm, uses bool }
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
 // commit (bounded), and only the first query at a commit pays the probe.
 func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
-	return keptLangs(langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
+	return langProbe.get(langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
 }
 
-// langKey names a kept answer: a commit, and for defLangs the call whose definitions it read.
+// langKey names a kept answer: a commit, and for defsOf the snapshot and the call whose
+// definitions it read (two lakes, or two crawls of one, can hold the same commit parsed apart).
 type langKey struct {
 	c    git.OID
+	snap string
 	call string
 }
 
-// keptLangs is the answer kept for key, or probe's, kept.
-func keptLangs(key langKey, probe func() (langs, error)) (langs, error) {
-	langProbe.Lock()
-	l, ok := langProbe.seen[key]
-	langProbe.Unlock()
+// kept is answers kept per key, bounded: a commit's tree never changes, nor what a call
+// reads from it, so only the first query pays the probe.
+type kept[T any] struct {
+	sync.Mutex
+	seen map[langKey]T
+}
+
+// get is the answer kept for key, or probe's, kept.
+func (k *kept[T]) get(key langKey, probe func() (T, error)) (T, error) {
+	k.Lock()
+	v, ok := k.seen[key]
+	k.Unlock()
 	if ok {
-		return l, nil
+		return v, nil
 	}
-	l, err := probe()
+	v, err := probe()
 	if err != nil {
-		return langs{}, err
+		var zero T
+		return zero, err
 	}
-	langProbe.Lock()
-	if len(langProbe.seen) >= 1024 {
-		clear(langProbe.seen)
+	k.Lock()
+	if len(k.seen) >= 1024 {
+		clear(k.seen)
 	}
-	langProbe.seen[key] = l
-	langProbe.Unlock()
-	return l, nil
+	k.seen[key] = v
+	k.Unlock()
+	return v, nil
+}
+
+// defFacts is what the definitions d of a call hold: whether one that is not a member is in
+// a Rust or a JS file, and the paths of all of them.
+type defFacts struct {
+	rs, js bool
+	paths  []string
+}
+
+// defsOf reads d once, before the uses and the history are added. d is read from the rows
+// of the snapshot at c and the call alone, so the answer is kept for the three: an agent asks
+// about one name through explain, impact and tests.
+func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (defFacts, error) {
+	// The key is the query and its arguments: tools build d differently from the same args.
+	q := p.with(`SELECT path,
+  coalesce(bool_or(container IS NULL AND ` + filerole.EndsWith("path", filerole.RustExts) + `), false),
+  coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
+FROM d GROUP BY path ORDER BY path`)
+	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
+	return defProbe.get(langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
+		if err != nil {
+			return defFacts{}, err
+		}
+		defer rd.Release()
+		var d defFacts
+		for rd.Next() {
+			b := rd.RecordBatch()
+			path, ok := b.Column(0).(interface{ Value(int) string })
+			rs, ok1 := b.Column(1).(*array.Boolean)
+			js, ok2 := b.Column(2).(*array.Boolean)
+			if !ok || !ok1 || !ok2 {
+				return defFacts{}, fmt.Errorf("explain: definitions read as %s", b.Schema())
+			}
+			for i := range int(b.NumRows()) {
+				// Value shares the batch's memory, which the reader frees on Release.
+				d.paths = append(d.paths, strings.Clone(path.Value(i)))
+				d.rs, d.js = d.rs || rs.Value(i), d.js || js.Value(i)
+			}
+		}
+		return d, rd.Err()
+	})
 }
 
 // defLangs narrows l, the languages of the tree, to those of the definitions d the uses are
 // read for: the Rust and the relative import rules only match a definition (not a method) in
 // a file of their language, so a Go target in a tree that also holds Rust and JS needs
-// neither rule. It reads d once, before the uses are added.
+// neither rule.
 func defLangs(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts, l langs) (langs, error) {
 	if !l.rs && !l.js {
 		return l, nil
 	}
-	// d is read from the tree at c and the call alone, so the answer is kept for both: an
-	// agent asks about one name through explain, impact and tests.
-	h := sha256.Sum256([]byte(fmt.Sprint(call.Args)))
-	d, err := keptLangs(langKey{c, string(h[:])}, func() (langs, error) {
-		rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false) FROM d WHERE container IS NULL`), Args: p.args})
-		if err != nil {
-			return langs{}, err
-		}
-		defer rd.Release()
-		var d langs
-		for rd.Next() {
-			b := rd.RecordBatch()
-			if b.NumRows() == 0 {
-				continue
-			}
-			v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-			d.rs, d.js = v(0), v(1)
-		}
-		return d, rd.Err()
-	})
+	d, err := defsOf(ctx, r, c, call, p)
 	l.rs, l.js = l.rs && d.rs, l.js && d.js
 	return l, err
 }
 
-// langProbe keeps the answers of commitLangs per commit.
-var langProbe = struct {
-	sync.Mutex
-	seen map[langKey]langs
-}{seen: map[langKey]langs{}}
+// langProbe keeps the answers of commitLangs per commit, defProbe those of defsOf.
+var (
+	langProbe = &kept[langs]{seen: map[langKey]langs{}}
+	defProbe  = &kept[defFacts]{seen: map[langKey]defFacts{}}
+)
 
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	f, err := r.FindQuery(ctx, c, "", "")
@@ -1457,7 +1491,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 // a test_macro_use row (an invocation of a macro of another file, issue 932): only then does the
 // stage mx link anything, else it is left empty and costs nothing. Kept per commit, like commitLangs.
 func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses bool, err error) {
-	l, err := keptLangs(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
+	l, err := langProbe.get(langKey{c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return langs{}, err

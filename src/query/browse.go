@@ -1373,12 +1373,7 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		return FileInfo{}, err
 	}
 	defer release()
-	// changes is the table of the changes, base or derived; path_changes holds the
-	// commit's author as well and is sorted by path.
-	changes := lake.TableChanges
-	if r.e.derived {
-		changes = lake.TablePathChanges
-	}
+	changes := r.changesTable()
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
 	// The owners read the commit graph and the co-changes read fp_chain, so they run together.

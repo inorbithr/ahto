@@ -2278,3 +2278,44 @@ Not done:
 - One run of 3 seeds; the per-question gaps under 0.6 s are within the spread.
 - ahto.dev still shows the `d2805260` run; moving the site to this run is a site PR.
 - Files, git and ahto still costs more a run than files and git (0.0241 against 0.0217 USD).
+
+## The history part of `explain_symbol` (2026-12-06)
+
+Asked: make the slowest home page question faster: before changing golang/go's
+`ServeMux.Handle`, who owns it, what calls it, why it was last changed and what usually
+changes with it. One `explain_symbol` call answers all four (owner, caller, history and
+co_change rows).
+
+Found:
+
+- With the answer cache empty, that call took 890 ms median on a laptop gateway; the other
+  home page questions take 90 to 150 ms.
+- Its time was in the history, not the uses: `h` read the change rows of the whole
+  repository and kept the definitions' files with a join filter that does not reach the
+  scan (ADR 0061), and each version's declaration line looked up comment ends with a
+  subquery over every version.
+
+Decided and built (ADR 0061, amendment of 2026-12-06): read the definitions first, read the
+changes of their paths only (bound constants), read comment ends only for versions with no
+`name_line`, and count co-changes from the paths the symbol's own commits changed.
+
+Proof: the rows equal main's for four names; `go test ./src/source/... ./src/query/...`
+passes. Median of 5 uncached calls, laptop gateway:
+
+| Name | main (ms) | this change (ms) |
+|---|---|---|
+| `ServeMux.Handle` | 890 | 653 |
+| `ServeMux.HandleFunc` | 827 | 640 |
+| `Server.Shutdown` | 896 | 617 |
+| `interval_at` (tokio) | 757 | 655 |
+
+Tried and left out: filtering the callee sites by the definitions' blob ids as constants
+(no gain at three different limits).
+
+Not done:
+
+- `symbol_history`, `impact` and `explain_change` still read the history of the whole
+  repository; they can use the same paths.
+- `nsym` runs twice, once in `defsOf` and once in the answer.
+- About 650 ms is still the floor for a name with many definitions and versions; the next
+  step is the lake's sort order on `name` and `callee`.
