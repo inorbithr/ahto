@@ -102,3 +102,44 @@ their existing entries; a member-only credential; a monitor (no route or API was
 the gateway).
 
 When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token.
+
+## 2026-12-06: member credential and the other five agents (issues #1004, #1005)
+
+Asked: a member-only credential for coding agents when identity is on (#1004), and a
+signed-in MCP for Codex, Cursor, VS Code, Gemini and Grok (#1005).
+
+Found: only Claude Code can run a command for headers. The other five read headers from
+static config, so a session (which ends) cannot go there. All five start stdio MCP servers.
+`ahto serve --stdio` exists but starts its own gateway. A member passes the read calls
+(`protocol.ChangesNothing`) and is refused invites (`adminOnly`). `SignIn` takes any
+device key, and `AcceptInvite` takes a device key that signs the possession text.
+Duplicate noted: `ownerSession` in `cli/ui.go` repeats `localSession` (`cli/agent.go`).
+
+Decided:
+- One session path. `liveSession` takes a sign function: `localSession` (node key, owner)
+  or `memberSession` (agent key). The cache, the refresh and the output are shared.
+- The agent credential is a separate ed25519 key (`agent-key`) made on first use. The node
+  key signs in as owner, invites a member (one minute), the new key joins with
+  `identity.JoinWithKey`. A key that exists but is refused is never re-admitted, since that
+  would undo an owner removing it; the error says to delete the file.
+- Other agents get `ahto mcp-proxy`, a stdio server that posts each message to `/mcp` with
+  `mcp-headers` output, retries once with fresh headers on 401 or 403, and keeps the
+  gateway's `Mcp-Session-Id`. A header-less static entry was rejected: sessions end.
+- `ahto setup --agent-role member|owner`, default member. It adds `--member` to the Claude
+  helper and the proxy. The refresh path is shared: a plain HTTP entry at the gateway is
+  replaced, a proxy entry kept, an entry elsewhere left alone.
+
+Built: `cli/mcpheaders.go` (`--member`, `memberSession`, `admitAgentKey`),
+`cli/mcpproxy.go`, `cli/setup.go` (`registerProxy`, `writeProxy`, `dropTOMLTable`,
+`proxyEntry`), `src/identity/client.go` (`JoinWithKey`), `lakedir.DefaultAgentKey` and
+`DefaultMemberSession`. Docs: gateway, identity, commands, `ahto setup --help`.
+
+Proof: tests in `cli/mcpheaders_test.go` (a member's session reads over MCP, is refused
+`CreateInvite`, the key is made once and kept, an unknown key is refused and kept, identity
+off makes nothing), `cli/mcpproxy_test.go` (JSON and event-stream answers, a notification,
+session id, retry, error reply) and `cli/setup_test.go` (all five agents, replace and keep).
+
+Not proven live: Codex, Cursor, VS Code, Gemini and Grok loading the entry and calling a
+tool. The Gemini, Grok and Cursor config shapes follow their documented files and were not
+run here (those CLIs are not installed on this Mac). Not done: removing a member credential
+from the CLI, and a monitor.

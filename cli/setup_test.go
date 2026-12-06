@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -271,26 +272,105 @@ func claudeGet(scope, url string, headers ...string) string {
 	return out + "\nTo remove this server, run: claude mcp remove ahto -s x\n"
 }
 
-// With identity on, Claude Code gets a headersHelper in place of a fixed header; with it
-// off it gets the write token as before. No secret reaches the output either way.
+// With identity on, Claude Code gets a headersHelper in place of a fixed header and every
+// other agent gets ahto mcp-proxy as a stdio server; with it off they get the write token as
+// before. No secret reaches the output either way.
 func TestSetupWritesAHeadersHelperWhenIdentityIsOn(t *testing.T) {
-	s, out, calls := fakeSetup(t, "claude", "codex", "cursor")
-	s.identity, s.helper = true, "docker exec ahto ahto mcp-headers"
+	s, out, calls := fakeSetup(t, "claude", "codex", "cursor", "gemini", "grok", "code")
+	s.identity, s.helper = true, "docker exec ahto ahto mcp-headers --member"
+	s.proxy = []string{"docker", "exec", "ahto", "ahto", "mcp-proxy", "--url", s.url, "--member"}
+	if err := os.MkdirAll(filepath.Join(s.home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.home, ".codex", "config.toml"), []byte("model = \"x\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"claude mcp get ahto",
-		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers","type":"http","url":"http://127.0.0.1:8080/mcp"}`,
+		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers --member","type":"http","url":"http://127.0.0.1:8080/mcp"}`,
+		`code --add-mcp {"args":["exec","ahto","ahto","mcp-proxy","--url","http://127.0.0.1:8080/mcp","--member"],"command":"docker","name":"ahto","type":"stdio"}`,
 	}
 	if strings.Join(*calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("commands:\n%s\nwant:\n%s", strings.Join(*calls, "\n"), strings.Join(want, "\n"))
 	}
-	if strings.Contains(out.String(), setupToken) || strings.Count(out.String(), "cannot run a command for its headers yet") != 2 {
+	if strings.Contains(out.String(), setupToken) || strings.Contains(out.String(), "cannot run a command") {
 		t.Errorf("output:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(s.home, ".codex", "config.toml")); err == nil {
-		t.Error("codex was given a server that cannot sign in")
+	toml, _ := os.ReadFile(filepath.Join(s.home, ".codex", "config.toml"))
+	for _, w := range []string{"model = \"x\"", "[mcp_servers.ahto]", `command = "docker"`, `"mcp-proxy"`} {
+		if !strings.Contains(string(toml), w) {
+			t.Errorf("codex config lacks %q:\n%s", w, toml)
+		}
+	}
+	if strings.Contains(string(toml), "url =") {
+		t.Errorf("codex got a plain HTTP server:\n%s", toml)
+	}
+	grok, _ := os.ReadFile(filepath.Join(s.home, ".grok", "config.toml"))
+	if !strings.Contains(string(grok), `"mcp-proxy"`) {
+		t.Errorf("grok config:\n%s", grok)
+	}
+	for _, f := range [][]string{{".cursor", "mcp.json"}, {".gemini", "settings.json"}} {
+		b, _ := os.ReadFile(filepath.Join(append([]string{s.home}, f...)...))
+		var m struct {
+			S map[string]struct {
+				Command string   `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(b, &m); err != nil || m.S["ahto"].Command != "docker" || !slices.Contains(m.S["ahto"].Args, "mcp-proxy") {
+			t.Errorf("%v: %v\n%s", f, err, b)
+		}
+	}
+}
+
+// A second identity-on run changes nothing; an old plain HTTP entry at the gateway is
+// replaced by the proxy and the rest of the file stays; a server that points elsewhere stays.
+func TestSetupProxyEntriesAreKeptOrReplaced(t *testing.T) {
+	s, out, _ := fakeSetup(t, "codex", "cursor")
+	s.identity = true
+	s.proxy = []string{"/bin/ahto", "mcp-proxy", "--url", s.url, "--member"}
+	if err := os.MkdirAll(filepath.Join(s.home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(s.home, ".codex", "config.toml")
+	old := "model = \"x\"\n\n[mcp_servers.ahto]\nurl = \"http://127.0.0.1:8080/mcp\"\nhttp_headers = { \"Ahto-Write\" = \"t\" }\n\n[other]\na = 1\n"
+	if err := os.WriteFile(cfg, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cur := filepath.Join(s.home, ".cursor", "mcp.json")
+	if err := os.WriteFile(cur, []byte(`{"mcpServers":{"ahto":{"url":"http://10.0.0.5:8088/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(cfg)
+	if strings.Contains(string(got), "url =") || strings.Contains(string(got), "Ahto-Write") || !strings.Contains(string(got), "[other]\na = 1") || !strings.Contains(string(got), `"mcp-proxy"`) {
+		t.Errorf("codex config:\n%s", got)
+	}
+	if b, _ := os.ReadFile(cur); !strings.Contains(string(b), "10.0.0.5") || strings.Contains(string(b), "mcp-proxy") {
+		t.Errorf("cursor's server that points elsewhere changed:\n%s", b)
+	}
+	before := string(got)
+	out.Reset()
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(cfg); string(again) != before || !strings.Contains(out.String(), "already signs in through ahto mcp-proxy") {
+		t.Errorf("a second run changed codex:\n%s\noutput:\n%s", again, out)
+	}
+}
+
+func TestDropTOMLTable(t *testing.T) {
+	in := "a = 1\n[mcp_servers.ahto]\nx = 1\n[mcp_servers.ahto.env]\ny = 2\n[mcp_servers.ahtox]\nz = 3\n"
+	if got := string(dropTOMLTable([]byte(in), "mcp_servers.ahto")); got != "a = 1\n[mcp_servers.ahtox]\nz = 3\n" {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -300,10 +380,19 @@ func TestSetupChoosesAuth(t *testing.T) {
 	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers" {
 		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
 	}
+	if got := strings.Join(s.proxy, " "); got != "docker exec ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
+		t.Fatalf("proxy: %q", got)
+	}
 	s.identity = false
 	if err := s.chooseAuth(t.Context(), "auto", ""); err != nil || !strings.HasSuffix(s.helper, " mcp-headers --listen 127.0.0.1:8080") {
 		t.Fatalf("auto on, no prefix: %v %q", err, s.helper)
 	}
+	s.identity, s.member = false, true
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --member" ||
+		!slices.Equal(s.proxy[len(s.proxy)-2:], []string{"http://127.0.0.1:8080/mcp", "--member"}) {
+		t.Fatalf("member: %v %q %v", err, s.helper, s.proxy)
+	}
+	s.member = false
 	s.identity, s.helper = false, ""
 	if err := s.chooseAuth(t.Context(), "off", "x"); err != nil || s.identity || s.helper != "" {
 		t.Fatalf("off: %v %v", err, s.identity)

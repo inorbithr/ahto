@@ -4045,3 +4045,10 @@ Built: `NewAdmin` write token argument, `adminWriteToken` and the token header i
 `cli/p2p_admin.go`, `TestAdminGatewayWriteToken` in `src/p2p/admin_test.go` (write without or with a
 wrong token 403, with it passes, read passes, no token set changes nothing), docs/p2p.md and the chart
 README.
+
+## 2026-12-06: agent credential (ADR 0062, #1004)
+
+A coding agent can sign in as a member of its own: a device key (`agent-key`) admitted
+through the normal invite path (`CreateInvite` by the owner, `AcceptInvite` with a key
+possession proof, `identity.JoinWithKey`). No new role or route. A member reads and is
+refused invites and writes. A removed credential is not admitted again by the helper.
