@@ -2429,3 +2429,60 @@ reasons (src/source/source.go), the test `TestMissingPath` (src/source/missingpa
 and the rule in docs/gateway.md ("A repository or a path that is not there"). The authors
 test no longer reads a path that never existed as an empty answer. This touches query and
 serve paths, so it needs a bench against main before it merges.
+
+## Fixed: one not_found helper, an ambiguous name, and history of a path that never existed (2026-12-06, issues 1020, 1021, 1007)
+
+### Asked
+- 1020: the not_found answers (status, reason, details) were built in six places next to
+  `notFoundStatus`; fold them into one helper, and test that a path that exists but has no
+  rows (stats or hot_files with a `since` that matches nothing) answers 200 with empty rows.
+- 1021: a name that matches more than one repository or revision answered `not_found`, a
+  lie; it needs its own code, matched by error type and not by message suffix.
+- 1007: `ListHistory`, `GetActivity`, the Arrow `activity` route and the MCP `activity`
+  tool answered empty rows for a path that never existed.
+
+### Found (read 2026-12-06, main at `6dae6268`)
+- `raw.go` (blob), `function.go` (FunctionResolve), `repoAt`, `queryStatus` and `source.go`
+  (`repo`) each built a `not_found` status with its own `ErrorInfo`.
+- `crawl.Find` returned `ErrAmbiguousName` wrapped in text, and `query.Expand` picked one
+  commit of an ambiguous short id without saying so. The status mapper matched the
+  sentinel only through `not_found` fallbacks.
+- The first try of 1007 checked the first-parent chain of the commit asked (as `History`
+  reads). The match-git tests (`TestFindActivityMatchGit`, `TestTreeHistoryMatchGit`) ask for
+  paths older than the commit, added later, or vendored, and expect empty rows: a chain
+  check refused them. The check has to be repository wide.
+
+### Decided
+- One helper family in src/source/source.go: `reasonStatus` builds the status and its
+  `ErrorInfo`; `notFoundStatus`, `repoStatus`, `removedStatus` and `ambiguousStatus` call it.
+  No call site builds a status by hand.
+- Typed errors: `crawl.AmbiguousError{Name, Candidates}` (unwraps to `ErrAmbiguousName`) and
+  `query.AmbiguousError{Name, Repo, Candidates}` (unwraps to `ErrInvalid`), matched by
+  `errors.As` in `StatusOf`. They answer `invalid_argument`, reason `ambiguous`,
+  `metadata.candidates` (sorted, so the answer is stable).
+- `Repo.touched` is one exact existence query on the `changes` table (`path_changes` in a
+  derived lake), restricted to the commits of the repository, with `pathFilter` (the path or
+  anything under it). It is read only for an empty answer: `History` with no rows on the
+  first page, and `Named.Empty` of `ActivityQuery`. A path that is in the snapshot is
+  answered by `RequirePath` first. Never touched: `path_not_found`. Deleted: rows.
+
+### Built
+`status` helpers and `StatusOf` cases (src/source/source.go), `AmbiguousError` in
+src/crawl/identity.go and src/query/browse.go (`Expand` now reads two rows to know),
+`requireHistory`/`touched` shared by `AuthorsIn`, `History` and `Activity`
+(src/query/browse.go, find.go). `HoldersOf` has a stable order. Issue 1023: `headRepoID` (src/query/heads.go) returned a text-only invalid error for an ambiguous name; it now returns the typed `crawl.AmbiguousError` wrapped so it is still `ErrInvalid`, and `TestCommitsOfAmbiguousName` checks the candidates. Docs: docs/gateway.md.
+Tests: `TestMissingPath` (empty rows for a `since` that matches nothing, never-touched path
+refused, deleted path answers), `TestAmbiguousName` (two repositories of one name, an
+ambiguous short commit id), and the match-git tests unchanged.
+
+### Proof
+Tests (2026-12-06, Mac, `-race`): src/query, src/crawl, src/protocol pass; src/source passes,
+with `TestStreamTimeLapse` adapted in one place: it asked `StreamActivity` for the path
+`nothing` and expected an empty answer; it now expects the stream to end with an error after
+the paths before it, as `GetActivity` answers 404 (1007 is the decision). The match-git tests
+are unchanged and green, except the CLI one (`TestFilesHistoryMatchGit`, found by CI): it compared `ahto history nope` with `git log -- nope`; the never-changed path is now asserted as an error outside the loop.
+Bench on the build host (`BenchmarkStatsQuery`, `-count=10` interleaved, `taskset` on 4 cores,
+load 3 at start, 22 at the end), main against the branch: `hot_files` on a directory
+20.4 ms to 19.7 ms (~, p=0.11), `ListFileStats` first 20.4 ms to 20.9 ms (~), cached
+544 ns to 550 ns (~); allocs 397 to 390. History and activity with rows never run the new
+check (it reads only for an empty answer), so their cost is the same as main by construction.
