@@ -490,6 +490,36 @@ func TestRequestRead(t *testing.T) {
 				Results: []resultView{{"shell", "", len(`"ok"`), false}, {"apply_patch", "", len(`"done"`), false}},
 			}})
 	}
+	{
+		// With no turn of the model's, the whole input is new: a Responses request that goes
+		// on from previous_response_id sends only the results, named by no call it holds.
+		o := `{"type":"function_call_output","call_id":"k","output":"ok"}`
+		u := `{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"text","text":"hi"}]}`
+		cases = append(cases,
+			c{"no model turn, responses", `{"model":"m","input":[` + o + `]}`, true, requestView{
+				Model: "m", MessageBytes: len(o), Messages: 1, Results: []resultView{{"", "", len(`"ok"`), false}},
+			}},
+			c{"no model turn, messages", `{"model":"m","messages":[` + u + `]}`, true, requestView{
+				Model: "m", MessageBytes: len(u), Messages: 1, Results: []resultView{{"", "", len(`"x"`), false}},
+			}},
+		)
+	}
+	{
+		// A new prompt after the results: when the model answered them, they went with the
+		// request before and nothing here is new; when it did not, they are still read.
+		a1 := `{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Read","input":{}}]}`
+		u1 := `{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"abc"}]}`
+		a2 := `{"role":"assistant","content":[{"type":"text","text":"done"}]}`
+		u2 := `{"role":"user","content":[{"type":"text","text":"next"}]}`
+		cases = append(cases,
+			c{"prompt after answered results", `{"model":"m","messages":[` + a1 + `,` + u1 + `,` + a2 + `,` + u2 + `]}`, true, requestView{
+				Model: "m", MessageBytes: len(a1) + len(u1) + len(a2) + len(u2), Messages: 4,
+			}},
+			c{"prompt after unanswered results", `{"model":"m","messages":[` + a1 + `,` + u1 + `,` + u2 + `]}`, true, requestView{
+				Model: "m", MessageBytes: len(a1) + len(u1) + len(u2), Messages: 3, Results: []resultView{{"Read", "", len(`"abc"`), false}},
+			}},
+		)
+	}
 	cases = append(cases,
 		c{"array", `[]`, false, requestView{}},
 		c{"cut short", `{"model":"m","messages":[`, false, requestView{Model: "m"}},
@@ -624,8 +654,13 @@ func TestZeroAlloc(t *testing.T) {
 	}
 }
 
-// requestBody is an Anthropic request offering n tools, about the size an agent sends.
-func requestBody(n int) string {
+// requestBody is an Anthropic request offering n tools, about the size an agent sends,
+// whose turns hand back tool results.
+func requestBody(n int) string { return anthropicRequest(n, true) }
+
+// anthropicRequest is requestBody, or without results the request the benchmarks read
+// before the tap read tool results, so a change can be measured on the same body.
+func anthropicRequest(n int, results bool) string {
 	var b strings.Builder
 	b.WriteString(`{"model":"claude-sonnet-4-5","max_tokens":32000,"stream":true,"system":[{"type":"text","text":"` +
 		strings.Repeat("You are a coding agent. ", 200) + `"}],"tools":[`)
@@ -641,8 +676,17 @@ func requestBody(n int) string {
 		if i > 0 {
 			b.WriteString(",")
 		}
+		if !results {
+			fmt.Fprintf(&b, `{"role":"user","content":[{"type":"text","text":"%s"}]},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_%d","name":"Read","input":{"file_path":"a.go"}}]}`,
+				strings.Repeat("Please look at this. ", 10), i)
+			continue
+		}
 		fmt.Fprintf(&b, `{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_%d","content":"package a"},{"type":"text","text":"%s"}]},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_%d","name":"Read","input":{"file_path":"a.go"}}]}`,
 			i-1, strings.Repeat("Please look at this. ", 10), i)
+	}
+	if !results {
+		b.WriteString("]}")
+		return b.String()
 	}
 	b.WriteString(`,{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_39","content":"package a"}]}]}`)
 	return b.String()
@@ -759,6 +803,9 @@ func TestSkillName(t *testing.T) {
 		{"too long", block("Skill") + delta(`"{\"a\":\"`+strings.Repeat("x", 2*skillInput)+`\",\"skill\":\"pdf\"}"`) + stop, ""},
 		{"mcp", block("mcp__x__Skill") + delta(`"{\"skill\":\"pdf\"}"`) + stop, ""},
 		{"another tool", block("Read") + delta(`"{\"skill\":\"pdf\"}"`) + stop, ""},
+		{"plugin skill", block("Skill") + delta(`"{\"skill\":\"anthropic-skills:docx\"}"`) + stop, "anthropic-skills:docx"},
+		{"not a name", block("Skill") + delta(`"{\"skill\":\"pdf; rm -rf /\"}"`) + stop, ""},
+		{"name too long", block("Skill") + delta(`"{\"skill\":\"`+strings.Repeat("s", maxSkill+1)+`\"}"`) + stop, ""},
 	} {
 		b := []byte(c.stream)
 		for k := 0; k <= len(b); k++ {
@@ -766,11 +813,15 @@ func TestSkillName(t *testing.T) {
 			if len(d.Tools) != 1 || string(d.Tools[0].Skill) != c.want {
 				t.Fatalf("%s cut at %d: tools %+v, want skill %q", c.name, k, d.Tools, c.want)
 			}
+			if c.want != "" && len(d.Tools[0].input) != 0 {
+				t.Fatalf("%s cut at %d: %d bytes of input kept after the name", c.name, k, len(d.Tools[0].input))
+			}
 		}
 	}
 	for _, c := range []struct{ body, want string }{
 		{`{"content":[{"type":"tool_use","id":"t","name":"Skill","input":{"skill":"pdf"}}]}`, "pdf"},
 		{`{"content":[{"type":"tool_use","id":"t","name":"mcp__x__Skill","input":{"skill":"pdf"}}]}`, ""},
+		{`{"content":[{"type":"tool_use","id":"t","name":"Skill","input":{"skill":"a b"}}]}`, ""},
 	} {
 		d.Reset(FormatAnthropic)
 		if !d.Body([]byte(c.body)) || len(d.Tools) != 1 || string(d.Tools[0].Skill) != c.want {

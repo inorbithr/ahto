@@ -70,19 +70,49 @@ func CallKind(name, server []byte) Kind {
 
 // skill reads the skill's name from a SkillTool call's full input.
 func (tc *ToolCall) skill(input []byte) {
-	if string(tc.Name) == SkillTool && len(tc.Server) == 0 {
-		set(&tc.Skill, member(input, "skill"))
+	if string(tc.Name) != SkillTool || len(tc.Server) > 0 {
+		return
+	}
+	set(&tc.Skill, member(input, "skill"))
+	if !skillName(tc.Skill) {
+		tc.Skill = tc.Skill[:0]
 	}
 }
 
+// maxSkill is the longest skill name kept: a skill's own name is at most 64 bytes, and a
+// plugin's name before it with a colon.
+const maxSkill = 128
+
+// skillName says whether s can be a skill's name: letters, digits, '-', '_', '.' and ':'
+// only, at most maxSkill bytes. Anything else a model puts in the input is not kept.
+func skillName(s []byte) bool {
+	if len(s) == 0 || len(s) > maxSkill {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '-', c == '_', c == '.', c == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // skillDelta adds a streamed piece of a SkillTool call's input and reads the skill's name
-// once the input holds all of it. Nothing is kept after the name is found.
+// once the input holds all of it. The input is cleared once the name is found; one that
+// never gives a name (cut short, or not a skill's name) stays in the buffer, at most
+// skillInput bytes, until the call is reused.
 func (tc *ToolCall) skillDelta(partial []byte) {
 	if len(tc.Skill) > 0 || string(tc.Name) != SkillTool || len(tc.Server) > 0 {
 		return
 	}
 	tc.input = appendString(tc.input, partial, skillInput-len(tc.input))
 	tc.skill(tc.input)
+	if len(tc.Skill) > 0 {
+		clear(tc.input)
+		tc.input = tc.input[:0]
+	}
 }
 
 // Turn is what a decoder read from one reply. The byte slices are the decoder's own and
