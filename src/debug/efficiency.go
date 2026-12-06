@@ -289,7 +289,7 @@ func (e *effScan) finish(c *trafficConv, resp *debugv1.GetAgentEfficiencyRespons
 		for j < len(e.vals) && e.vals[j].row == e.vals[i].row {
 			j++
 		}
-		e.rowv[e.vals[i].row].around = e.vals[i+(j-i+1)/2-1].v // nearest rank
+		e.rowv[e.vals[i].row].around = e.vals[i+agenttap.Rank(j-i, 50)].v
 		i = j
 	}
 	slices.SortFunc(e.rowv, func(a, b effRow) int {
