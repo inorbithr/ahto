@@ -1644,6 +1644,18 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
   placeholder paths, a bare key prefix and masked examples, all dismissed.
 
+## Demo e45b643c (2026-12-06)
+
+- **Demo.** main e45b643c (`v0.1.8-148-ge45b643c`) deployed once main CI on it was green;
+  the deploy started at 07:58:29 UTC and finished at 07:59:21 UTC, with the UI built from a
+  clean export of that commit. Since bbaddec5 it carries #795 (the agent tap's gateway, API
+  and CLI, RFC 0045 chunk 2) plus a test-only change (#970) and a docs record (#972).
+- **Checks.** `/api/healthz` 200 in 0.21 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses and placeholder paths, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
