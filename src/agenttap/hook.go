@@ -23,9 +23,16 @@ const (
 	hookFailed = "PostToolUseFailure"
 )
 
-// hookIntake is the guard of a hook post (Claude Code posts it, a page never does) and of
-// a transcript post (serveTranscript), which is bounded the same.
-var hookIntake = loopback.Intake{What: "agenttap: hooks", Method: http.MethodPost, Page: true, Limit: MaxHook}
+// tapIntake is the guard of a post the tap takes from a local client, never a page: a hook
+// (Claude Code posts it) or a transcript (the CLI does), both bounded by MaxHook. The texts
+// are what each route has always answered.
+func tapIntake(posted, page, large, unreadable string) loopback.Intake {
+	return loopback.Intake{Method: http.MethodPost, Page: true, Limit: MaxHook,
+		Say: loopback.Say{Method: posted, Page: page, Large: large, Unreadable: unreadable}}
+}
+
+var hookIntake = tapIntake("agenttap: hooks are posted", "agenttap: hooks come from the agent, not a page",
+	"agenttap: hook body too large", "agenttap: hook body unreadable")
 
 // hook is one hook post as the tap reads it. It is pooled, so reading a post allocates
 // nothing once the pool is warm.

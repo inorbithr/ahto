@@ -13,7 +13,7 @@ import (
 // read is bounded with or without a declared length and takes exactly Limit.
 func TestIntake(t *testing.T) {
 	const limit = 16
-	in := Intake{What: "x", Method: http.MethodPost, Page: true, Local: true, Limit: limit}
+	in := Intake{Method: http.MethodPost, Page: true, Local: true, Limit: limit, Say: Say{Method: "m", Page: "p", Host: "h", Large: "l", Unreadable: "u"}}
 	body := func(n int) string { return strings.Repeat("a", n) }
 	cases := []struct {
 		name, method, host, body string

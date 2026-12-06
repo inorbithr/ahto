@@ -3,7 +3,6 @@ package agenttap
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/inorbithr/ahto/src/internal/loopback"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,8 +21,8 @@ func TranscriptURL(addr string) string {
 	return "http://" + addr + "/tap/" + TranscriptProvider + transcriptPath
 }
 
-// transcriptIntake is hookIntake with its own wording.
-var transcriptIntake = loopback.Intake{What: "agenttap: transcripts", Method: http.MethodPost, Page: true, Limit: MaxHook}
+var transcriptIntake = tapIntake("agenttap: transcripts are posted", "agenttap: transcripts come from the CLI, not a page",
+	"agenttap: transcript body too large", "agenttap: transcript body unreadable")
 
 // maxWireLine is the longest line of a post the tap reads; the CLI writes lines of a few
 // hundred bytes, so a longer one is not ours and is skipped.
