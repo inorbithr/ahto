@@ -204,6 +204,12 @@ Per tool, MCP tool and skill, over a window:
 | tool-definition size per turn | bytes of the request's `tools` array, measured; a token figure only where the provider reports one, otherwise labelled an estimate |
 | latency P50, P95, P99 | of `latency_ms` and of `ttft_ms`, per model, tool, MCP server, skill and session, nearest-rank over the packets in the window |
 
+Skills on the wire: until skill loads arrive through OTel or hooks, the tap sees a skill only
+as a call of the agent's `Skill` tool, and a request's skill list is not read. So the table
+cannot tell a request that offered no skills from a gateway that cannot see them; the `Skill`
+tool row (kind `skill_load`) is the only skill signal until then, and the report adds no
+marker that would claim more.
+
 Percentiles are exact, not sketched: the ring holds at most 4,096 packets, so a sort of a
 copied window costs microseconds and runs only when asked. `ListAgentTraffic` and every
 `WatchAgentTraffic` summary frame carry the same three percentiles for the current filter. A
@@ -419,6 +425,13 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   ring of 4,096 packets: about 465 µs and 7 allocations a call. Success %, retries, skill
   loads through OTel and latency per tool stay for later chunks. Next: `ahto setup --tap`
   and Grok in wrap mode (3c), then turn spans over OTLP (3d).
+- 2026-12-06: chunk 3c, first part: Grok in wrap mode. `ahto agent tap -- grok ...` sets
+  `GROK_XAI_API_BASE_URL` to the tap's xai route for that process, beside
+  `ANTHROPIC_BASE_URL`. The route's upstream already ends in xAI's `/v1` (Grok's default
+  base URL, docs.x.ai settings reference, checked 2026-12-06), so the variable carries no
+  `/v1` and Grok's `/chat/completions` reaches `/v1/chat/completions`
+  (`TestTapCommandGrok`, through a real tap). The efficiency section now says what the tap
+  can and cannot say about skills. Next: `ahto setup --tap` and Grok in `ahto setup`.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
