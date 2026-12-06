@@ -2,8 +2,10 @@ package query
 
 import (
 	"context"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // ChangesQuery is the changes of the first-parent chain from head: one row per commit of
@@ -20,6 +22,43 @@ func (r *Repo) ChangesQuery(ctx context.Context, head git.OID, path string) (Nam
 	if err != nil {
 		return Named{}, err
 	}
+	cond, args := pathFilter("x.path", path)
+	return r.changesQuery(ctx, head, cond, args)
+}
+
+// ChangesOfPathsQuery is ChangesQuery for exactly the paths given, none when it is empty.
+// The paths are bound values of the filter, so the scan of the changes, sorted by path in
+// the derived lake, reads only their row groups: a join or a subquery on the paths would
+// read every change of the history first (ADR 0061).
+func (r *Repo) ChangesOfPathsQuery(ctx context.Context, head git.OID, paths []string) (Named, error) {
+	cond, args := "false", []any{}
+	if len(paths) > 0 {
+		cond = "x.path IN (?" + strings.Repeat(", ?", len(paths)-1) + ")"
+		for _, p := range paths {
+			args = append(args, p)
+		}
+	}
+	return r.changesQuery(ctx, head, cond, args)
+}
+
+// ChangedPathsSQL is the SQL of the paths each commit of commits (a query of commit_oid)
+// changes, as commit_oid and path, read from the changes of the lake alone: the commits are
+// already known, so no chain is joined.
+func (r *Repo) ChangedPathsSQL(commits string) string {
+	return `SELECT commit_oid, path FROM ` + r.changesTable() + ` WHERE path IS NOT NULL AND commit_oid IN (` + commits + `)`
+}
+
+// changesTable is the table of the changes: path_changes in a derived lake, which holds the
+// commit's author as well and is sorted by path, else changes.
+func (r *Repo) changesTable() string {
+	if r.e.derived {
+		return lake.TablePathChanges
+	}
+	return lake.TableChanges
+}
+
+// changesQuery is ChangesQuery with the path condition cond on x.path and its args.
+func (r *Repo) changesQuery(ctx context.Context, head git.OID, cond string, args []any) (Named, error) {
 	if _, err := r.commitTree(ctx, head); err != nil {
 		return Named{}, err
 	}
@@ -27,7 +66,6 @@ func (r *Repo) ChangesQuery(ctx context.Context, head git.OID, path string) (Nam
 	if err != nil {
 		return Named{}, err
 	}
-	cond, args := pathFilter("x.path", path)
 	q := `SELECT DISTINCT ON (ch.pos, x.path) x.commit_oid, (ch.pos - ?)::BIGINT AS pos, x.path, x.status, x.new_oid,
   c.author_name, c.author_email, c.author_ts, split_part(c.message, chr(10), 1) AS subject
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
