@@ -471,6 +471,17 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   its role, and stopping at the role or a non-message type removed that. The profile is JSON
   skipping (`skipValue`, `IndexByte`), as before. Next: turn spans over OTLP (3d), then
   Claude HTTP hooks.
+- 2026-12-06: review notes on the third part. A skill's name is kept only when it can be one
+  (letters, digits, `-`, `_`, `.`, `:`, at most 128 bytes), so free text from a model never
+  reaches a packet or `ahto.skill.name`; the streamed `Skill` input is cleared once the name
+  is found. Span events are sorted by time: a result carries its request's time, before the
+  first byte. Correction to the entry above: its "same body" was not, since the fixture had
+  gained tool results. `BenchmarkReadRequest` now keeps the old body as `plain` beside
+  `results`: plain 40.4 to 41.6 µs (the reviewer's base was 40.5 µs), results 45.5 µs on its
+  larger body, both 0 allocations, so reading results costs nothing on the same body. Proof:
+  `TestSkillName` (plugin name, not a name, too long, input cleared), `TestRequestRead` (no
+  model turn in both formats, a prompt after answered and after unanswered results),
+  `TestGetAgentTurn` (events in time order).
 
 ## One SSE reader (issue 704, 2026-12-04)
 
