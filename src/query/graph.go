@@ -5,6 +5,7 @@ import (
 	"context"
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -189,6 +190,19 @@ func (r *Repo) changing(ctx context.Context, g *graph, s *reached, path string) 
 	return touched, nil
 }
 
+// MinPlausibleTS is 1971-01-01 UTC, in Unix seconds. A commit whose author time is before it
+// carries a clock that was never set (git's own zero date, or one second after it), not a
+// date: it still counts as a change, but it is no author's first or last change. The UI holds
+// the same floor (plausibleMs in ui/app/src/format.ts).
+const MinPlausibleTS int64 = 365 * 24 * 3600
+
+// Plausible reports whether the author time ts (Unix seconds) is a date a commit can have: at or
+// after MinPlausibleTS. Every Go place that shows a first or last change time asks this.
+func Plausible(ts int64) bool { return ts >= MinPlausibleTS }
+
+// PlausibleSQL is the SQL of Plausible for the column col, for a FILTER (WHERE ...) clause.
+func PlausibleSQL(col string) string { return col + " >= " + strconv.FormatInt(MinPlausibleTS, 10) }
+
 // owners is the authors of the commits reachable from head that change path (a file or
 // a directory; every commit when empty) with an author time in rg, merges left out, as
 // git log --no-merges --full-history counts them: the most commits first, the first limit
@@ -217,6 +231,7 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 	since, until := ceilUnix(rg.Since), ceilUnix(rg.Until)
 	type tally struct {
 		n, first, last int64
+		timed          bool  // a commit at or after MinPlausibleTS set first and last
 		sample         int32 // a commit of the author, for nameless
 	}
 	counts := make([]tally, len(p.authors))
@@ -237,9 +252,15 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 			}
 			c := &counts[a]
 			if c.n == 0 {
-				c.first, c.last, c.sample = ts, ts, id
+				c.sample = id
 			}
 			c.n++
+			if !p.hasAt[id] || !Plausible(ts) {
+				continue // counted, but a clock that was never set is no first or last change
+			}
+			if !c.timed {
+				c.first, c.last, c.timed = ts, ts, true
+			}
 			c.first, c.last = min(c.first, ts), max(c.last, ts)
 		}
 	}
@@ -272,12 +293,18 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 		}
 		a := by[key]
 		if a == nil {
-			first, last := c.first, c.last
-			a = &Owner{Name: name, Email: email, First: &first, Last: &last}
+			a = &Owner{Name: name, Email: email}
 			by[key] = a
 		}
 		a.Commits += c.n
-		*a.First, *a.Last = min(*a.First, c.first), max(*a.Last, c.last)
+		if c.timed {
+			if a.First == nil {
+				first, last := c.first, c.last
+				a.First, a.Last = &first, &last
+			} else {
+				*a.First, *a.Last = min(*a.First, c.first), max(*a.Last, c.last)
+			}
+		}
 		a.Name, a.Email = minText(a.Name, name), minText(a.Email, email)
 		if from != "" {
 			a.NameFrom = from

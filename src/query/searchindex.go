@@ -211,7 +211,7 @@ ORDER BY ch.pos`
 			}
 			p := &x.people[i]
 			p.commits++
-			if c.ts != nil && (p.last == nil || *c.ts > *p.last) {
+			if c.ts != nil && Plausible(*c.ts) && (p.last == nil || *c.ts > *p.last) {
 				p.last = c.ts
 			}
 			if email, ok := row[4].(string); ok {
