@@ -26,7 +26,7 @@ and [querying](querying.md).
 ## Let an agent read your repositories
 
 Run `ahto serve`, then point your agent's MCP settings at `http://127.0.0.1:8080/mcp`. How the
-gateway serves its tools is in [the gateway](gateway.md#mcp). Not run for this page.
+gateway serves its tools is in [the gateway](mcp.md). Not run for this page.
 
 ## Keep track of work with the task tree
 

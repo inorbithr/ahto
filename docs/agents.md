@@ -99,7 +99,7 @@ ahto agent runs 01JD...                                # one run and its events
 `--model` (a full id from the agent's `models`) and `--max-turns` pass through. `--gateway host:port` calls another gateway than the
 one at `protocol.listen`. On this machine the command signs in with the node's key, so it works
 with identity on. A coding agent's MCP connection signs in through `ahto mcp-headers`
-([gateway](gateway.md#when-the-gateway-has-identity-on)).
+([gateway](mcp.md#when-the-gateway-has-sign-in-on)).
 
 | Call | What it does |
 |---|---|
@@ -319,9 +319,9 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
   caller on this machine only.
 - A run on a peer runs `claude` in Firecracker only, on Linux. The jailer needs root, so the
   peer runs `ahto sandbox host` as root and `ahto serve` as its user.
-- The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
+- The proxy that keeps the agent's credentials out of its hands ([design](../atlas/rfc/0022-egress-credential-proxy.md)) is in use when
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
-  no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).
+  no command or API yet: a workspace an agent works in and hands back as a patch ([design](../atlas/rfc/0023-workspace-bundle-in-patch-out.md)).
   Do not rely on it.
 - A run on a peer may declare its edit paths (`--edit-path`, repeatable; `edit_paths` in the
   API): path prefixes or files relative to the repo root. `pkg/a` admits `pkg/a/x.go` and
@@ -333,6 +333,6 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 
 The design is [RFC 0016](../atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
 
-Not to be confused with [agents in this repository](gateway.md#agents-in-this-repository): that is
+Not to be confused with [agents in this repository](mcp.md#agents-in-this-repository): that is
 how an outside agent, such as Claude Code, reaches ahto. This page is the reverse: ahto running
 an agent.

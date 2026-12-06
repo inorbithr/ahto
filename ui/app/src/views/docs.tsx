@@ -11,6 +11,7 @@ import {
   BookMarked,
   Bot,
   Boxes,
+  Cable,
   Braces,
   ChevronRight,
   Lock,
@@ -33,7 +34,6 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Terminal,
   Waypoints,
   Wrench,
@@ -67,11 +67,10 @@ import { ApiIndex, ApiOperation, HeroCard, Method, MethodCounts, rise } from "./
 
 const GROUP_ICON: Record<DocGroup, LucideIcon> = {
   start: Compass,
-  use: BookMarked,
-  tools: Wrench,
   api: Network,
-  security: ShieldCheck,
-  operate: Settings2,
+  use: BookMarked,
+  config: Settings2,
+  operate: Wrench,
   project: Layers,
 };
 const GROUPS: [DocGroup, string, LucideIcon][] = GROUP_ORDER.map((g) => [g, GROUP_NAMES[g], GROUP_ICON[g]]);
@@ -80,7 +79,7 @@ const GROUPS: [DocGroup, string, LucideIcon][] = GROUP_ORDER.map((g) => [g, GROU
 const PAGE_ICON: Record<string, LucideIcon> = {
   "": House,
   "getting-started": Rocket,
-  "quick-start": Sparkles,
+  mcp: Cable,
   install: Download,
   "what-you-get": Boxes,
   languages: Languages,
@@ -126,11 +125,14 @@ type View =
   | { kind: "op"; slug: string }
   | { kind: "missing" };
 
+/** Addresses that moved: the Quick start page is part of Getting started now. */
+const OLD_SLUG: Record<string, string> = { "quick-start": "getting-started" };
+
 function viewOf(path: string): View {
   const rest = path.replace(/^\/docs\/?/, "").replace(/\/+$/, "");
   if (rest === "api") return { kind: "api" };
   if (rest.startsWith("api/")) return { kind: "op", slug: rest.slice(4) };
-  const page = pages.find((p) => p.slug === rest);
+  const page = pages.find((p) => p.slug === (OLD_SLUG[rest] ?? rest));
   return page ? { kind: "page", page } : { kind: "missing" };
 }
 
@@ -625,9 +627,9 @@ function Overview({ api }: { api: Api }) {
       Download,
     ],
     [
-      "Crawl a repository",
+      "Add a repository",
       "Read its history into your own lake.",
-      `${base}#first-crawl`,
+      `${base}#add-a-repository`,
       Waypoints,
     ],
     [

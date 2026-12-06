@@ -1,6 +1,6 @@
 # Getting started
 
-This page takes you from nothing to a first answer by installing ahto, crawling a repository, asking it a question in SQL and opening the web app.
+This is the one path from nothing to a first answer: install ahto, add a repository, open the web app, connect a coding agent and ask a first question. Each step is a section below; do them in order.
 
 ## Install
 
@@ -78,7 +78,7 @@ it somewhere else; it never uses sudo, and it says so when the directory is not 
 `PATH`. `mise run install:global` builds and installs it again after a change; `mise run
 build` only writes `dist/ahto`.
 
-## First crawl
+## Add a repository
 
 ```sh
 ahto crawl https://github.com/golang/example
@@ -103,7 +103,7 @@ crawled lake instead (see [the lake](lake.md#starting-from-a-downloaded-lake)).
 size, and asks `[y/N]` (the default is no). Without a terminal it downloads nothing; pass
 `--bundle` to download without asking.
 
-## Choosing what to crawl
+### Choosing what to crawl
 
 By default ahto crawls the default branch. Flags choose more:
 
@@ -120,6 +120,32 @@ ahto crawl ~/src/my-project                  # a local repository
 `ahto crawl --help` lists every flag. Several URLs in one command are crawled one after
 another. For a repository that needs a login, see [private repositories](private-repositories.md).
 
+## Open the web app
+
+```sh
+ahto serve                        # then open http://127.0.0.1:8080
+```
+
+`ahto serve` runs the [gateway](gateway.md) on one port, on 127.0.0.1 only, with no sign-in (unless the
+node is an authority member; see [when sign-in applies](identity.md#when-it-applies)). It answers the web
+app (code browser, 3D city, SQL workbench, security pages and these docs), MCP for coding agents, and
+REST, gRPC and more for programs. The web app is built into the released binary. `ahto serve -b` runs
+it in the background; `--stop`, `--status`, `--no-ui` and the other flags are in [commands](commands.md#start-here).
+The first time, `serve` also fetches the default advisory feeds in the background; how to turn that
+off is in [security](security.md#the-advisory-feeds).
+
+## Connect a coding agent
+
+```sh
+ahto setup --dry-run    # say what it would do
+ahto setup              # register the gateway as "ahto" with every agent found, and install the skill
+```
+
+This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code
+and copies the skill where each agent reads it. Start `ahto serve` before the agent's session. Which
+agent is found how, what each tool does and how to register by hand are on the
+[MCP page](mcp.md); the agent then answers questions about the repository you crawled.
+
 ## A first question
 
 ```sh
@@ -129,50 +155,8 @@ ahto files                        # the files on the default branch
 ahto history README.md            # the commits that changed a file, newest first
 ```
 
-[Querying](querying.md) has the tables, the macros and the output formats.
-
-## The gateway and the web app
-
-```sh
-ahto serve                        # then open http://127.0.0.1:8080
-ahto serve --no-ui                # the gateway alone
-ahto serve -b                     # the same server in the background; prints the address and the PID
-ahto serve --status               # PID, address and uptime of it
-ahto serve --stop                 # stop it
-mise run dev:all                  # for work on ui/app: the gateway, then the web app on http://127.0.0.1:8081
-```
-
-When no advisory feed has ever synced, `serve` runs the first sync of the default feeds in the
-background (the same sync as `ahto security sync`), logs one line when it starts, and never delays
-startup. Set `lake.security.first_sync: false` (or `AHTO_LAKE_SECURITY_FIRST_SYNC=false`) to turn that
-off, for example on an air-gapped host; then, and when the last sync is older than
-`lake.security.feed_max_age`, `serve` logs one line that names `ahto security sync`. Public mode and
-`--stdio` never sync.
-
-`serve` runs the gateway on one port, on 127.0.0.1 only, with no sign-in (unless
-the node is an authority member; see [when sign-in applies](identity.md#when-it-applies)): MCP for
-coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
-[The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
-tools, see the next section.
-
-The web app (code browser, 3D city, SQL workbench, security pages and these docs) is built
-into the released binary, so `ahto serve` answers it at `http://127.0.0.1:8080`, with every
-API also below `/api` for it ([the web app](gateway.md#the-web-app)). The gateway's own paths
-(`/mcp`, `/healthz`, `/openapi.json`, the `/v1` routes) stay at the root. `--no-ui` leaves the
-web app out. A binary built in the checkout embeds the web app when `ui/app/dist` holds a
-build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`). To work on
-the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
-stops both on Ctrl-C.
-
-`ahto serve -b` (`--background`) starts the same server detached from the terminal, waits until it
-answers `/healthz`, prints the address and the PID, and returns. Its log and pid file are in
-`$XDG_STATE_HOME/ahto` (else `~/.local/state/ahto`), as `serve-<port>.log` and `serve-<port>.pid`.
-A second `-b` on the same port, or on the same lake folder, is refused with the PID of the one
-running. `ahto serve --stop` (with the same `--listen`, if you set one) ends it and waits for it to
-exit. `ahto serve --status` prints the PID, address and uptime of the one on that port, or says there
-is none and exits non-zero. All three need a fixed port; `--listen host:0` is refused. If the server fails to start, `-b`
-prints the end of the log and exits non-zero. A start moves a log over 10 MiB to
-`serve-<port>.log.1` (one old file is kept) and begins a new one.
+[Querying](querying.md) has the tables, the macros and the output formats. A public demo with Linux, Go,
+Rust, PHP and Node runs at <https://demo.ahto.dev>.
 
 <!-- private:start -->
 ## Docker
@@ -205,20 +189,3 @@ A second image, `deploy/docker/Dockerfile.query-service` (`mise run docker:build
 runs `ahto query-service` on the same lake: SQL over Arrow Flight SQL with a token. See
 [querying](querying.md#the-query-service).
 <!-- private:end -->
-
-## Connect a coding agent
-
-```sh
-ahto setup --dry-run    # say what it would do
-ahto setup              # register the gateway as "ahto" with every agent found, and install the skill
-```
-
-This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Gemini CLI, Cursor and VS Code
-with the `Ahto-Write` header (the [write token](gateway.md#mcp) that built-in functions such as
-`function_call` need) and copies the skill where each agent reads it. Start `ahto serve` before
-the agent's session, so the server is up when it connects. If `ahto setup` does not fit, [register
-by hand](gateway.md#register-by-hand); that section also says where the token is kept and how to
-replace it. An agent opened in this repository finds the server already
-(see [Agents in this repository](gateway.md#agents-in-this-repository)).
-
-A public demo with Linux, Go, Rust, PHP and Node runs at <https://demo.ahto.dev>.
