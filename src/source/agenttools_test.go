@@ -1795,9 +1795,6 @@ func TestCommitLangsCache(t *testing.T) {
 	}
 }
 
-// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
-// queries only for a tree that has files of that language, so a Go tree reads the SQL it
-// read before them. A name is a constant filter of every branch, quoted.
 // TestProbeOnce checks the cache of the probes: an answer is kept, an error is not, and a
 // definition list heavier than the byte bound allows is not kept either.
 func TestProbeOnce(t *testing.T) {
@@ -1840,6 +1837,9 @@ func TestProbeOnce(t *testing.T) {
 	}
 }
 
+// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
+// queries only for a tree that has files of that language, so a Go tree reads the SQL it
+// read before them. A name is a constant filter of every branch, quoted.
 func TestSitesGatedByLanguage(t *testing.T) {
 	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
 		q := func(l langs) string { return site(l, "") }
