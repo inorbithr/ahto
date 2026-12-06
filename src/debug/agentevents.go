@@ -12,12 +12,15 @@ import (
 	"github.com/inorbithr/ahto/src/agenttap"
 )
 
-// Claude Code reports hook runs and MCP server connections as OpenTelemetry log events
-// (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). The agent tap cannot
-// see either in the traffic, so the loopback OTLP receiver hands them to the tap's ring
-// as packets. Only the known keys below are read: the event's identity attributes
-// (user.email, user.account_uuid, organization.id) never reach a packet, and server_name
-// and error come only when the person switched tool details on, which ahto never does.
+// Claude Code reports hook runs, MCP server connections and tool results as OpenTelemetry
+// log events (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). The agent tap
+// cannot see the first two in the traffic, and a result it reads off the next request has
+// no latency, so the loopback OTLP receiver hands all three to the tap's ring as packets.
+// Only the known keys below are read: the event's identity attributes (user.email,
+// user.account_uuid, organization.id) never reach a packet, and server_name and error
+// come only when the person switched tool details on, which ahto never does. Of a tool
+// result only the tool, its tool_use_id, how long it ran, whether it worked and the size
+// of what it returned are read; its input and error text are never read.
 //
 // Codex reports each tool run as a codex.tool_result event on its trace export, and on
 // its log export when one is set (openai/codex, codex-rs/otel, checked 2026-12-06);
@@ -35,8 +38,8 @@ const claudeService = "claude-code"
 // codexService is the service.name prefix of Codex's export ("codex_cli_rs" by default).
 const codexService = "codex"
 
-// SetTap makes the store hand Claude Code's hook and MCP connection events and Codex's
-// tool results to r, the agent tap's ring; nil stops it.
+// SetTap makes the store hand Claude Code's hook, MCP connection and tool result events
+// and Codex's tool results to r, the agent tap's ring; nil stops it.
 func (st *Store) SetTap(r *agenttap.Ring) { st.tap.Store(r) }
 
 // claudeEvent is the tap kind of a Claude Code log event, 0 for one the tap does not show.
@@ -59,6 +62,8 @@ func claudeEvent(l *logspb.LogRecord) agenttap.Kind {
 		return agenttap.KindHook
 	case "mcp_server_connection":
 		return agenttap.KindMCPConnect
+	case "tool_result":
+		return agenttap.KindToolResult
 	}
 	return 0
 }
@@ -99,8 +104,9 @@ func pushEvent(r *agenttap.Ring, p *agenttap.Packet) {
 // pushClaude pushes event l of kind k to r. It does not allocate once the pool is warm.
 func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogRecord) {
 	p := st.packet(k, "claude", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
-	var hook, event, status, server, plugin, code string
+	var hook, event, status, server, plugin, code, tool string
 	var hooks, success, blocking, failed, cancelled int64
+	var toolFailed bool
 	for _, kv := range l.GetAttributes() {
 		v := kv.GetValue()
 		switch kv.GetKey() {
@@ -130,9 +136,26 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 			plugin = v.GetStringValue()
 		case "error_code":
 			code = v.GetStringValue()
+		case "tool_name":
+			tool = v.GetStringValue()
+		case "tool_use_id":
+			agenttap.SetField(&p.CallID, v.GetStringValue())
+		case "success":
+			toolFailed = isFalse(v)
+		case "tool_result_size_bytes":
+			p.Bytes = intValue(v)
 		}
 	}
-	if k == agenttap.KindHook {
+	switch k {
+	case agenttap.KindToolResult: // an MCP tool is already named mcp__<server>__<tool>
+		agenttap.SetField(&p.Name, tool)
+		if s, _, ok := agenttap.SplitMCPName(p.Name); ok {
+			p.Server = append(p.Server[:0], s...)
+		}
+		if toolFailed {
+			agenttap.SetField(&p.Error, agenttap.ToolFailed)
+		}
+	case agenttap.KindHook:
 		agenttap.SetField(&p.Name, cmp.Or(hook, event))
 		switch {
 		case failed > 0:
@@ -144,7 +167,7 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 		case success < hooks:
 			agenttap.SetField(&p.Error, "error")
 		}
-	} else {
+	default:
 		agenttap.SetField(&p.Name, status)
 		agenttap.SetField(&p.Server, cmp.Or(server, plugin))
 		switch {
@@ -199,7 +222,7 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 		case "duration_ms":
 			p.Latency = agenttap.Millis(intValue(v))
 		case "success":
-			if v.GetStringValue() == "false" || isFalse(v) {
+			if isFalse(v) {
 				agenttap.SetField(&p.Error, agenttap.ToolFailed)
 			}
 		case "output_length":
@@ -228,10 +251,17 @@ func (st *Store) pushCodex(r *agenttap.Ring, attrs []*commonpb.KeyValue, times .
 	pushEvent(r, p)
 }
 
-// isFalse reports whether v is the boolean false.
+// isFalse reports whether v is false, as a boolean or as the string "false". A tool
+// result's success attribute is documented as true or false, not as a type, so both
+// forms are read, by the Claude Code and the Codex decoders alike.
 func isFalse(v *commonpb.AnyValue) bool {
-	b, ok := v.GetValue().(*commonpb.AnyValue_BoolValue)
-	return ok && !b.BoolValue
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_BoolValue:
+		return !x.BoolValue
+	case *commonpb.AnyValue_StringValue:
+		return x.StringValue == "false"
+	}
+	return false
 }
 
 // intValue is v as a whole number, from an int, a double or decimal digits; 0 otherwise.

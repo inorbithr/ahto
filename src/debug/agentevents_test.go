@@ -48,7 +48,8 @@ func claudeRecord(name string, attrs ...any) *logspb.LogRecord {
 }
 
 // TestClaudeEvent: the event name comes from the record's event_name or its event.name
-// attribute, with or without Claude Code's prefix; only hooks and MCP connections count.
+// attribute, with or without Claude Code's prefix; only hooks, MCP connections and tool
+// results count.
 func TestClaudeEvent(t *testing.T) {
 	attr := func(n string) *logspb.LogRecord {
 		return &logspb.LogRecord{Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str(n)}}}
@@ -61,7 +62,9 @@ func TestClaudeEvent(t *testing.T) {
 		{&logspb.LogRecord{EventName: "hook_execution_complete"}, agenttap.KindHook},
 		{attr("claude_code.mcp_server_connection"), agenttap.KindMCPConnect},
 		{attr("mcp_server_connection"), agenttap.KindMCPConnect},
-		{&logspb.LogRecord{EventName: "claude_code.tool_result"}, 0},
+		{&logspb.LogRecord{EventName: "claude_code.tool_result"}, agenttap.KindToolResult},
+		{attr("tool_result"), agenttap.KindToolResult},
+		{&logspb.LogRecord{EventName: "claude_code.tool_decision"}, 0},
 		{&logspb.LogRecord{EventName: "claude_code."}, 0},
 		{&logspb.LogRecord{}, 0},
 	} {
@@ -139,6 +142,82 @@ func TestPushClaude(t *testing.T) {
 	}
 }
 
+// claudeTool is a claude_code.tool_result event for tool_use_id toolu_1 with attrs, plus
+// the attributes that carry the tool's input and error text, which are never read.
+func claudeTool(attrs ...any) *logspb.LogRecord {
+	return claudeRecord("claude_code.tool_result", append([]any{
+		"tool_use_id", "toolu_1", "error", "content-marker", "tool_input", "content-marker",
+		"tool_parameters", "content-marker", "decision_type", "accept",
+	}, attrs...)...)
+}
+
+// TestPushClaudeToolResult: Claude Code's tool result becomes a tool result packet with
+// its tool_use_id as the call id, the tool, its MCP server, how long it ran, the size of
+// what it returned and whether it failed; its input, error text and identity reach no field.
+func TestPushClaudeToolResult(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		l                   *logspb.LogRecord
+		pname, server, perr string
+		latency             time.Duration
+		bytes               int64
+	}{
+		{"ok", claudeTool("tool_name", "Read", "success", "true", "duration_ms", intv(40), "tool_result_size_bytes", intv(900)),
+			"Read", "", "", 40 * time.Millisecond, 900},
+		{"failed string", claudeTool("tool_name", "Bash", "success", "false", "duration_ms", "12", "tool_result_size_bytes", "31"),
+			"Bash", "", agenttap.ToolFailed, 12 * time.Millisecond, 31},
+		{"failed bool", claudeTool("tool_name", "Bash", "success", boolv(false)),
+			"Bash", "", agenttap.ToolFailed, 0, 0},
+		{"ok bool", claudeTool("tool_name", "Bash", "success", boolv(true)),
+			"Bash", "", "", 0, 0},
+		{"mcp", claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "mcp_server_scope", "user", "duration_ms", dblv(250.6)),
+			"mcp__github__get_issue", "github", "", 250 * time.Millisecond, 0},
+		{"mcp prefix only", claudeTool("tool_name", "mcp__github", "success", "true"),
+			"mcp__github", "", "", 0, 0},
+	} {
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushClaude(ring, claudeEvent(c.l), c.l)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%s: %d packets", c.name, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindToolResult || p.Dir != agenttap.DirOut || string(p.Agent) != "claude" ||
+			string(p.Provider) != "otlp" || string(p.Session) != "s-1" || string(p.CallID) != "toolu_1" {
+			t.Errorf("%s: kind %v dir %v agent %q provider %q session %q call %q", c.name, p.Kind, p.Dir, p.Agent, p.Provider, p.Session, p.CallID)
+		}
+		if string(p.Name) != c.pname || string(p.Server) != c.server || string(p.Error) != c.perr || p.Latency != c.latency || p.Bytes != c.bytes {
+			t.Errorf("%s: name %q server %q error %q latency %v bytes %d; want %q %q %q %v %d",
+				c.name, p.Name, p.Server, p.Error, p.Latency, p.Bytes, c.pname, c.server, c.perr, c.latency, c.bytes)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") || strings.Contains(string(f), "content-marker") {
+				t.Errorf("%s: identity or content in a packet field: %q", c.name, f)
+			}
+		}
+		if p.ArgsHash != 0 {
+			t.Errorf("%s: args hash %x from an event that carries no arguments", c.name, p.ArgsHash)
+		}
+	}
+}
+
+// TestPushClaudeToolResultZeroAlloc: once the pool is warm a tool result event costs no
+// allocation.
+func TestPushClaudeToolResultZeroAlloc(t *testing.T) {
+	if racetest.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	ring := agenttap.NewRing(64)
+	l := claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "duration_ms", intv(12), "tool_result_size_bytes", intv(900))
+	st := &Store{}
+	for range 256 {
+		st.pushClaude(ring, agenttap.KindToolResult, l)
+	}
+	if n := testing.AllocsPerRun(100, func() { st.pushClaude(ring, claudeEvent(l), l) }); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
 func TestIntValue(t *testing.T) {
 	for _, c := range []struct {
 		v    *commonpb.AnyValue
@@ -161,8 +240,8 @@ func TestIntValue(t *testing.T) {
 	}
 }
 
-// claudeExport is an OTLP log export from service with a hook run, an MCP connection and
-// an API request event.
+// claudeExport is an OTLP log export from service with a hook run, an MCP connection, a
+// tool result and an API request event.
 func claudeExport(t *testing.T, service string) []byte {
 	t.Helper()
 	b, err := proto.Marshal(&logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
@@ -170,6 +249,7 @@ func claudeExport(t *testing.T, service string) []byte {
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
 			claudeRecord("claude_code.hook_execution_complete", "hook_event", "Stop", "num_hooks", intv(1), "num_success", intv(1)),
 			claudeRecord("claude_code.mcp_server_connection", "status", "connected"),
+			claudeTool("tool_name", "Read", "success", "true", "duration_ms", intv(40)),
 			claudeRecord("claude_code.api_request", "model", "x"),
 		}}},
 	}}})
@@ -179,8 +259,8 @@ func claudeExport(t *testing.T, service string) []byte {
 	return b
 }
 
-// TestClaudeEventsDivert: on the loopback receiver with the tap on, Claude Code's hook and
-// MCP connection events become packets and its other events stay log rows. The remote
+// TestClaudeEventsDivert: on the loopback receiver with the tap on, Claude Code's hook, MCP
+// connection and tool result events become packets and its other events stay log rows. The remote
 // intake, another service and the tap off keep every event as a row.
 func TestClaudeEventsDivert(t *testing.T) {
 	st := openStore(t)
@@ -209,7 +289,8 @@ func TestClaudeEventsDivert(t *testing.T) {
 
 	send(loop.URL, "claude-code")
 	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
-	if len(got) != 2 || got[0].Kind != agenttap.KindHook || got[1].Kind != agenttap.KindMCPConnect {
+	if len(got) != 3 || got[0].Kind != agenttap.KindHook || got[1].Kind != agenttap.KindMCPConnect ||
+		got[2].Kind != agenttap.KindToolResult || string(got[2].CallID) != "toolu_1" {
 		t.Fatalf("loopback: %d packets %v", len(got), got)
 	}
 	if n := rows("claude-code"); n != 1 {
@@ -220,14 +301,14 @@ func TestClaudeEventsDivert(t *testing.T) {
 	send(loop.URL, "shop")
 	st.SetTap(nil)
 	send(loop.URL, "claude-code-desktop")
-	if last := ring.Last(); last != 2 {
-		t.Errorf("%d packets, want only the loopback claude export's 2", last)
+	if last := ring.Last(); last != 3 {
+		t.Errorf("%d packets, want only the loopback claude export's 3", last)
 	}
-	if n := rows("claude-code-desktop"); n != 6 {
-		t.Errorf("remote and tap off: %d rows, want 6", n)
+	if n := rows("claude-code-desktop"); n != 8 {
+		t.Errorf("remote and tap off: %d rows, want 8", n)
 	}
-	if n := rows("shop"); n != 3 {
-		t.Errorf("another service: %d rows, want 3", n)
+	if n := rows("shop"); n != 4 {
+		t.Errorf("another service: %d rows, want 4", n)
 	}
 }
 
@@ -263,6 +344,20 @@ func BenchmarkPushClaude(b *testing.B) {
 	ring := agenttap.NewRing(4096)
 	l := claudeRecord("claude_code.hook_execution_complete", "hook_event", "PreToolUse", "hook_name", "lint",
 		"num_hooks", intv(2), "num_success", intv(2), "total_duration_ms", intv(40))
+	st := &Store{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if k := claudeEvent(l); k != 0 {
+			st.pushClaude(ring, k, l)
+		}
+	}
+}
+
+// BenchmarkPushClaudeToolResult: an MCP tool's result event to a packet, the whole
+// OTLP-to-ring step; 0 allocations.
+func BenchmarkPushClaudeToolResult(b *testing.B) {
+	ring := agenttap.NewRing(4096)
+	l := claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "duration_ms", intv(12), "tool_result_size_bytes", intv(900))
 	st := &Store{}
 	b.ReportAllocs()
 	for b.Loop() {

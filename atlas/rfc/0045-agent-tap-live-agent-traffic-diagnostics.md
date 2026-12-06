@@ -670,6 +670,20 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   KiB from the call index), so the 11.6% is the cost of reading results, which runs only
   when the table is asked for; `TestAgentTapEfficiency` for the
   CLI's columns. Skill loads reported through OTel stay out of scope.
+- 2026-12-06: chunk 3o: Claude Code's own tool results match their calls. Found: Claude
+  Code's `claude_code.tool_result` log event (code.claude.com/docs/en/monitoring-usage,
+  checked 2026-12-06) carries `tool_use_id`, `tool_name`, `success`, `duration_ms` and
+  `tool_result_size_bytes` without any opt-in, but the receiver stored it as a log, so a
+  Claude result reached the efficiency table only through the wire (no latency) or a hook.
+  Decided: the loopback receiver turns the event into a `tool_result` packet (provider
+  `otlp`, agent `claude`) with the `tool_use_id` as `call_id`, the duration, the size and the
+  failure flag, and takes an MCP tool's server from its `mcp__<server>__<tool>` name. The
+  gated attributes (`tool_input`, `tool_parameters`, `error`) and the identity attributes are
+  never read. Proof: `TestPushClaudeToolResult` (built-in and MCP tools, string and boolean
+  `success`, a float duration, a bare `mcp__` prefix, no content or identity in any field),
+  `TestPushClaudeToolResultZeroAlloc` (0 allocations), `TestClaudeEventsDivert` (the event is
+  a packet and not stored); `BenchmarkPushClaudeToolResult` 109 to 120 ns, 0 allocations, on
+  one core; a live smoke where an OTLP result timed a call seen on the wire.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
