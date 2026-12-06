@@ -1811,6 +1811,23 @@ of one per unit (the advisories and speed services had the same gap).
   demo.ahto.dev `/` and ahto.dev answered 200.
 - **Public safety.** Clean over the demo and ahto.dev; only loopback addresses, dismissed.
 
+## Demo 8c740e64 and e1b5efa7, after v0.2.0 (2026-12-06)
+
+- **Demo.** main 8c740e64 (`v0.1.9-11-g8c740e64`) deployed, finished at 21:21:10 UTC, then
+  main e1b5efa7 (`v0.2.0-2-ge1b5efa7`), finished at 22:17:06 UTC, each once main CI on it was
+  green. Since a625d1e5, 8c740e64 carries #1037, #1002 (Agent tap tab in the Debugger), #1010,
+  #1038, #1039, #1040, #1045, #1043, #1042, #1046 and #1047. e1b5efa7 is v0.2.0 plus #1049
+  (docs), #1048 (Codex skill loads) and #1050 (one skill decoder for both agents).
+- **Checks.** `/api/healthz` answered 502 once at each restart's first probe, then 200 three
+  times (0.199 to 0.223 s after 8c740e64, 0.203 to 0.210 s after e1b5efa7), and `/api/readyz`
+  200. demo.ahto.dev `/` and `/docs` and ahto.dev answered 200.
+- **Public safety.** Clean after both deploys over the demo and ahto.dev: only loopback,
+  documentation and this-network addresses, masked emails and placeholder paths, all
+  dismissed.
+- **Follow-up.** The deploy's own health probe runs before the restarted gateway listens and
+  reads 502; a short wait for `/api/readyz` before the live checks would remove the false
+  alarm.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
