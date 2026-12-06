@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/runs"
@@ -204,6 +205,10 @@ func TestRunsAreRecorded(t *testing.T) {
 		if _, err := c.ListRuns(ctx, req); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "page_token is not one this server gave") {
 			t.Errorf("token %q under %v: %v", req.GetPageToken(), req, err)
 		}
+	}
+	// A negative page_size is the shared InvalidArgument, like every other list rpc.
+	if _, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: -1}); code(err) != codes.InvalidArgument || status.Convert(err).Message() != "page_size -1 is not 0 or more" {
+		t.Errorf("negative page_size: %v", err)
 	}
 	ol, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama})
 	if err != nil || len(ol.GetRuns()) != 3 {
