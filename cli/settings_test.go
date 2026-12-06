@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,9 @@ const testWriteToken = "test-write-token"
 
 // TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
+	if os.Getenv(tapChildEnv) != "" {
+		tapChild()
+	}
 	if source.RunQueryWorker(os.Args) { // query workers of the query service tests
 		return
 	}
@@ -227,7 +231,7 @@ func TestSettingsReadOnlyWhenPublic(t *testing.T) {
 	}
 }
 
-// A public gateway serves neither pprof nor the OTLP receiver: neither has a sign-in
+// A public gateway serves neither pprof, the OTLP receiver nor the agent tap: none has a sign-in
 // (atlas/rfc/0021).
 func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
@@ -244,6 +248,9 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--otlp-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "otlp-listen") {
 		t.Errorf("public --otlp-listen: %v", err)
+	}
+	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--tap-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "tap-listen") {
+		t.Errorf("public --tap-listen: %v", err)
 	}
 }
 
@@ -383,10 +390,26 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 }
 
 // TestDebugDenyListCoversStreams: with sign-in on, a public or remote gateway denies
-// DebugService by listing its unary methods; a streaming method would escape that list.
+// DebugService by name; every unary and streaming rpc but GetNodeStats is named, so a
+// new stream (WatchAgentTraffic) cannot escape the list. Without sign-in it is all.
 func TestDebugDenyListCoversStreams(t *testing.T) {
-	if s := debugv1.DebugService_ServiceDesc.Streams; len(s) != 0 {
-		t.Fatalf("DebugService has streaming methods the deny list does not name: %v", s)
+	if got := debugDeny(false); !slices.Equal(got, []string{"debug.*"}) {
+		t.Fatalf("without sign-in: %v", got)
+	}
+	got := debugDeny(true)
+	d := debugv1.DebugService_ServiceDesc
+	if len(d.Streams) == 0 {
+		t.Fatal("DebugService has no stream: the stream case is untested")
+	}
+	for _, m := range d.Methods {
+		if want := m.MethodName != "GetNodeStats"; slices.Contains(got, "debug."+m.MethodName) != want {
+			t.Errorf("%s: denied %v, want %v", m.MethodName, !want, want)
+		}
+	}
+	for _, st := range d.Streams {
+		if !slices.Contains(got, "debug."+st.StreamName) {
+			t.Errorf("stream %s is not denied", st.StreamName)
+		}
 	}
 }
 
@@ -502,8 +525,8 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 
 // With sign-in on, allow_remote does not close the debugger: the store opens and reads are
 // left to the gateway's authorizer; public mode stays closed (atlas/rfc/0021, issue #780).
-// The agent session log stays loopback only in every case: debugService itself marks the
-// server remote, so the test does not (atlas/prd/0005).
+// The agent session log and the tap's traffic stay refused in every case: debugService
+// itself marks the server remote, so nothing here sets it (atlas/prd/0005, atlas/rfc/0045).
 func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -538,6 +561,9 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 			}
 			if _, err := srv.ListAgentSessions(ctx, &debugv1.ListAgentSessionsRequest{}); status.Code(err) != codes.PermissionDenied {
 				t.Errorf("ListAgentSessions: %v, want denied", err)
+			}
+			if _, err := srv.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("ListAgentTraffic: %v, want denied", err)
 			}
 		})
 	}

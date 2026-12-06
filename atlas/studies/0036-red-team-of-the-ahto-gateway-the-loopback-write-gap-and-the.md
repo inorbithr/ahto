@@ -503,3 +503,41 @@ Decided and built: `/ws` keeps one Caller per connection (`upgradeCaller`, or an
 Origin, now enforced: a WebSocket upgrade (`Upgrade: websocket`, so `/ws` and `/mqtt`) is taken by the guard only with no Origin (a program) or an Origin whose host and port equal the request's Host (`OwnOrigin`, next to `LoopbackOrigin`); an Origin on another loopback port or name gets 403, like any other site. Clients: the built UI is served by the gateway, so its origin is the gateway's; the dev server (`vite.config.ts`) now sends the gateway's origin on a proxied call that came from its own page and leaves any other Origin as it came, so the gateway refuses it; SDKs, the generated snippets and other programs send no Origin. Tests: `TestWebSocketOrigin` (fails before on the other-port cases for both surfaces).
 
 Follow-up, not built here: a monitor that probes a loopback gateway for a write without the token.
+
+## Scorecard code-scanning triage (2026-12-06)
+
+What was asked: go through the 14 open OpenSSF Scorecard alerts on the repository's
+code-scanning page, close the ones a code change can close, and record the rest with the
+reason. Checked on 2026-12-06 against main.
+
+Fixed in this change (the alerts should close on the next Scorecard run):
+- #14 `atlas/studies/0030-probe-spike/run.sh` and #15 `run2.sh`: `go install delve@latest`
+  now pins `dlv@v1.27.2`, the latest tag on the Go proxy on 2026-12-06.
+- #5 `atlas/spikes/0006-code-city/run.sh`: `npm i` is now `npm ci`, with a
+  `web/package-lock.json` generated from the exact versions already in `web/package.json`.
+- #19 `deploy/docker/Dockerfile`: `npm install --global pnpm@12.9.1` is now
+  `corepack enable && corepack prepare pnpm@12.9.1 --activate`, the same exact version
+  (mise.toml's). The web stage was built on the build host and reports pnpm 12.9.1; the
+  frozen-lockfile install and `pnpm build` ran to the end.
+- #20 `scripts/deploy-check.sh`: the `ubuntu:24.04` of the role-check container is pinned
+  by digest (`sha256:168a88cc...`, the index digest of the tag on 2026-12-06). The apt
+  installs inside that throwaway container stay as they are: the distro's own repository,
+  and `ansible-core` is already pinned.
+
+Stays, with the reason:
+- #22 `deploy/docker/Dockerfile.query-service` `FROM ${AHTO_IMAGE}`: the default
+  `ghcr.io/inorbithr/ahto:latest` is an ARG that the build overrides with the image of the
+  same release. That image changes with every release, so a digest in the file would be
+  stale at once; the image is built from this repository.
+- #4 (`ci-image.yml`, `packages: write`), #16 (`ci.yml`, `actions: write`),
+  #18 (`release.yml`, `contents`, `id-token`, `attestations: write`) Token-Permissions: each is
+  a job-level write the job needs (push the CI image, delete caches, publish and attest a
+  release). The top level of each workflow is read-only or empty. Scorecard counts any write.
+- #2 Branch-Protection, #7 Code-Review (one maintainer), #8 Maintained (the repository is
+  under 90 days old; the signal clears with age), #9 CII-Best-Practices (badge): structural,
+  no code change.
+- #13 Vulnerabilities: `GO-2024-3218`, the kad-dht advisory that does not apply (ahto
+  disables providers and values and uses `FindPeer` only); covered by the VEX work in
+  issue #572.
+
+No alert was dismissed; the ones above that stay remain visible on the page.

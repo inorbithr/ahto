@@ -12,7 +12,7 @@ import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
-import { bytesText, dayText } from "../format.ts";
+import { bytesText, dayText, plural } from "../format.ts";
 import { usePlay } from "../playback.ts";
 import { Avatar, Dot, GRID, Note, Panel, PersonName, TabNav, useHashQuery } from "../parts.tsx";
 import {
@@ -35,7 +35,6 @@ import {
 } from "../security-data.ts";
 import { getUpkeep, streamActivity, type ActivityBucket, type GetSourcesResponse } from "../source.ts";
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
-import { plural } from "./lake.tsx";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";

@@ -4,7 +4,7 @@ set -u
 cd /spike/svc
 export GOFLAGS=-buildvcs=false
 apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq bpftrace >/dev/null 2>&1
-go install github.com/go-delve/delve/cmd/dlv@latest >/dev/null 2>&1
+go install github.com/go-delve/delve/cmd/dlv@v1.27.2 >/dev/null 2>&1
 mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; mount -t debugfs nodev /sys/kernel/debug 2>/dev/null
 go build -o /tmp/svc .
 ADDR=$(go tool objdump -s 'main.work$' /tmp/svc | awk '/main.go:28/{print $2; exit}')

@@ -16,8 +16,8 @@ import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
-import { CHIP, plural, useLake } from "./lake.tsx";
-import { dayText } from "../format.ts";
+import { CHIP, useLake } from "./lake.tsx";
+import { dayText, plural } from "../format.ts";
 import { AgentAsk } from "./agent-picker.tsx";
 import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 

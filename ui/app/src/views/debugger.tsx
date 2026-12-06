@@ -148,14 +148,14 @@ import {
 } from "../debug.ts";
 import { localStore, writeSafe } from "../local.ts";
 import { hunkNear, type Row } from "../diff.ts";
-import { bytesText, num, whenText } from "../format.ts";
+import { bytesText, num, plural, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
 import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
-import { BTN, BTN_PRI, CARD, FIELD_LG, plural } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, FIELD_LG } from "./lake.tsx";
 import { useRepos } from "./code.tsx";
 import { Code, COPY_SMALL, Preview, RunHere, Snippet } from "../off.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";

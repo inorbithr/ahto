@@ -32,9 +32,15 @@ const (
 	p2pService    protoreflect.FullName = "ahto.p2p.v1.P2PService"
 )
 
-// nodeStats is the one debug method only an admin may call: it names the machine's size
-// and use, and the key of the node (atlas/rfc/0037).
-const nodeStats protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
+// The debug methods only an admin may call. GetNodeStats names the machine's size and use,
+// and the key of the node (atlas/rfc/0037); the agent traffic carries the headers, tools
+// and, with bodies on, the prompts of every local agent's model calls, as the agent
+// service's run table does.
+const (
+	nodeStats     protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
+	agentTraffic  protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentTraffic"
+	agentWatching protoreflect.FullName = "ahto.debug.v1.DebugService.WatchAgentTraffic"
+)
 
 var (
 	errLease = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
@@ -199,14 +205,19 @@ func adminRead(name protoreflect.Name) bool {
 // service spends the same keys, may send a state to a hosted model and keeps a log of every
 // call, so it is admin only too. The p2p
 // service names this node's peer ID, addresses and peers in every network it is in, which
-// links it across organizations (RFC 0034), so a member may not read it either. So is
-// the debug service's GetNodeStats, the signed snapshot of what this node uses.
+// links it across organizations (RFC 0034), so a member may not read it either. So are
+// the debug service's GetNodeStats, the signed snapshot of what this node uses, and its
+// agent traffic, which keeps what the agent service keeps for runs ahto did not start.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
 	switch m.Parent().FullName() {
 	case agentService, decideService, p2pService:
 		return true
 	}
-	return m.FullName() == nodeStats
+	switch m.FullName() {
+	case nodeStats, agentTraffic, agentWatching:
+		return true
+	}
+	return false
 }
 
 // open is the fixed list of identity methods a caller without a session may call.
