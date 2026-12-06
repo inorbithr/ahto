@@ -786,7 +786,6 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   replies, errors, tokens, calls; the filter), `TestAgentTapEfficiency` (lines, JSON, flag),
   `TestGetAgentEfficiencyAllocs` unchanged at 7 allocs/op, `BenchmarkGetAgentEfficiency` 444 to
   449 us before and 457 to 462 us after.
-||||||| 7701a0aa
 
 ## One SSE reader (issue 704, 2026-12-04)
 
