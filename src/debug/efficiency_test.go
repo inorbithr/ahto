@@ -163,7 +163,7 @@ func TestGetAgentEfficiencyReportedSkills(t *testing.T) {
 func TestGetAgentEfficiencyCodexReportedSkill(t *testing.T) {
 	s, ring := newTapServer(t, 64)
 	effReply(ring, "codex", "c-1", "m1", 1, 100, 10)
-	(&Store{}).pushCodexSkill(ring, codexSkillRecord("skill.name", "pdf"))
+	(&Store{}).pushSkill(ring, codexSkillRecord("skill.name", "pdf"), "codex", "conversation.id")
 	resp, err := s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{Agent: "codex"})
 	if err != nil {
 		t.Fatal(err)

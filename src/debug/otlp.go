@@ -468,7 +468,7 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, 
 				}
 				if codex { // Codex's log export: its skill loads only, the rest is dropped
 					if codexSkillInvocation(l) {
-						st.pushCodexSkill(ring, l)
+						st.pushSkill(ring, l, "codex", "conversation.id")
 					}
 					continue
 				}

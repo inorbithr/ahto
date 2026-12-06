@@ -734,6 +734,18 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `exporter`), `TestGetAgentEfficiencyCodexReportedSkill` (loaded 1, called 0).
   `BenchmarkPushCodexSkill` 63.5 ns/op, 0 B/op, 0 allocs/op (`PushCodex` 88.5 ns, 0 allocs;
   `PushClaude` 97.1 ns, 0 allocs).
+- 2026-12-06: chunk 3r: one `pushSkill` for both agents, off the hot attribute loop. Cause:
+  the `skill.name` case and `skill` variable added to `pushClaude`'s attribute loop cost
+  every Claude event, not only skill loads (benchstat, count 10, one core: `PushClaude`
+  86.5 to 92.3 ns, `PushClaudeToolResult` 109 to 116 ns, both +6.7%). Fix:
+  `pushSkill(r, l, agent, sessionKey)` reads only the session attribute and `skill.name`,
+  keeps a name only when `SkillName` accepts it and it is not `custom_skill` (the one rule
+  now covers Codex too), and replaces `pushCodexSkill`; `pushClaude` hands
+  `KindSkillLoad` to it first, so its loop is as before the skill change. Proof: the
+  `src/debug`, `src/agenttap` and `cli` tap tests pass, 0 allocs. Against the
+  pre-skill base `PushClaude` 86.5 to 87.6 ns (+1.2%), `PushClaudeToolResult` 109.0 to
+  109.1 ns (~), `PushCodex` ~; against the skill change `PushClaude` -5.1%,
+  `PushClaudeToolResult` -6.2%; `PushCodexSkill` 60.2 ns, 0 allocs.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

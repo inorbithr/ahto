@@ -658,7 +658,7 @@ func TestPushCodexSkill(t *testing.T) {
 			t.Errorf("%s: not recognised", c.name)
 		}
 		ring := agenttap.NewRing(4)
-		(&Store{}).pushCodexSkill(ring, c.l)
+		(&Store{}).pushSkill(ring, c.l, "codex", "conversation.id")
 		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
 		if len(got) != 1 {
 			t.Fatalf("%s: %d packets", c.name, len(got))
@@ -681,11 +681,11 @@ func TestPushCodexSkill(t *testing.T) {
 	ring, st := agenttap.NewRing(64), &Store{}
 	l := codexSkillRecord("skill.name", "pdf")
 	for range 256 {
-		st.pushCodexSkill(ring, l)
+		st.pushSkill(ring, l, "codex", "conversation.id")
 	}
 	if n := testing.AllocsPerRun(100, func() {
 		if codexSkillInvocation(l) {
-			st.pushCodexSkill(ring, l)
+			st.pushSkill(ring, l, "codex", "conversation.id")
 		}
 	}); n != 0 {
 		t.Errorf("%.0f allocations an event", n)
@@ -816,7 +816,7 @@ func BenchmarkPushCodexSkill(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if codexSkillInvocation(l) {
-			st.pushCodexSkill(ring, l)
+			st.pushSkill(ring, l, "codex", "conversation.id")
 		}
 	}
 }
