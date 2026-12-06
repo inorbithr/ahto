@@ -185,7 +185,7 @@ func (o otlp) logs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not an OTLP logs export: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := o.st.addLogRecords(r.Context(), req.GetResourceLogs()); err != nil {
+	if err := o.st.addLogRecords(r.Context(), req.GetResourceLogs(), !o.remote); err != nil {
 		http.Error(w, "the debug store did not take it: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -433,10 +433,14 @@ func severityNumber(name string) int32 {
 }
 
 // addLogRecords keeps the records of an export, and each one that carries a Go stack in
-// exception.stacktrace as a crash.
-func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) error {
+// exception.stacktrace as a crash. With divert (the loopback receiver, not the remote
+// intake) and the agent tap on, Claude Code's hook and MCP connection events go to the
+// tap as packets instead (agentevents.go).
+func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, divert bool) error {
+	ring := st.tap.Load()
 	for _, rl := range rls {
 		b := resourceBuild(rl.GetResource())
+		claude := divert && ring != nil && strings.HasPrefix(b.Service, claudeService)
 		var rows []logRow
 		type exc struct {
 			traceID, raw string
@@ -445,6 +449,12 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) 
 		var crashes []exc
 		for _, sl := range rl.GetScopeLogs() {
 			for _, l := range sl.GetLogRecords() {
+				if claude {
+					if k := claudeEvent(l); k != 0 {
+						st.pushClaude(ring, k, l)
+						continue
+					}
+				}
 				a := attrMap(l.GetAttributes())
 				n := int32(l.GetSeverityNumber())
 				if n == 0 {

@@ -263,6 +263,7 @@ func tapRun(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	args, env := tapCommand(out.GetAddr(), cmd.Args().Slice(), cfg.Agents.Codex.Auth)
+	env = append(env, claudeOTel(out.GetOtlpAddress(), args, os.Getenv)...)
 	p := newTapPrinter(cmd.ErrWriter, cmd.ErrWriter, cmd.String("output"))
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -339,6 +340,34 @@ func tapCommand(addr string, args []string, codexAuth string) ([]string, []strin
 		args = append([]string{args[0], "-c", "openai_base_url=" + agent.TOMLString(tapURL(addr, "codex", codexAuth))}, args[1:]...)
 	}
 	return args, env
+}
+
+// claudeOTel is the environment that has the Claude Code that args starts send its own
+// OpenTelemetry log events to the loopback receiver at otlp, which makes its hook runs and
+// MCP server connections tap packets (code.claude.com/docs/en/monitoring-usage, checked
+// 2026-12-06). It is nothing for another command, with the receiver off, or when the
+// person chose a logs exporter or an OTLP endpoint of their own. It sets none of the
+// opt-ins that add prompts, replies, tool details or request bodies to the events.
+func claudeOTel(otlp string, args []string, getenv func(string) string) []string {
+	if otlp == "" || filepath.Base(args[0]) != "claude" {
+		return nil
+	}
+	for _, k := range []string{"OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"} {
+		if getenv(k) != "" {
+			return nil
+		}
+	}
+	env := []string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY=1",
+		"OTEL_LOGS_EXPORTER=otlp",
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/protobuf",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://" + otlp + "/v1/logs",
+		"OTEL_LOGS_EXPORT_INTERVAL=1000", // the default is 5 s: too slow to watch live
+	}
+	if getenv("OTEL_METRICS_EXPORTER") == "" {
+		env = append(env, "OTEL_METRICS_EXPORTER=none")
+	}
+	return env
 }
 
 // tapListenFlag is the tap's address: where ahto serve runs it, and where ahto setup

@@ -12,7 +12,8 @@ import (
 type Kind uint8
 
 // The kinds of packet. A model request and its response are one exchange; the tool
-// calls, MCP calls and skill loads are what the response asked for.
+// calls, MCP calls and skill loads are what the response asked for. A hook run and an
+// MCP server connection come from the agent's own OpenTelemetry events, not its traffic.
 const (
 	KindModelRequest Kind = iota + 1
 	KindModelResponse
@@ -21,15 +22,26 @@ const (
 	KindMCPCall
 	KindSkillLoad
 	KindHook
+	KindMCPConnect
 )
 
-var kindNames = [...]string{"", "model_request", "model_response", "tool_call", "tool_result", "mcp_call", "skill_load", "hook"}
+var kindNames = [...]string{"", "model_request", "model_response", "tool_call", "tool_result", "mcp_call", "skill_load", "hook", "mcp_connect"}
 
 func (k Kind) String() string {
 	if int(k) < len(kindNames) {
 		return kindNames[k]
 	}
 	return "unknown"
+}
+
+// ParseKind is the kind named s, or 0 when no kind has that name.
+func ParseKind(s string) Kind {
+	for k := KindModelRequest; int(k) < len(kindNames); k++ {
+		if kindNames[k] == s {
+			return k
+		}
+	}
+	return 0
 }
 
 // Dir is which way a packet went: out from the agent, or in to it.

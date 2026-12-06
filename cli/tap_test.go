@@ -159,6 +159,64 @@ func TestTapCommand(t *testing.T) {
 	}
 }
 
+// TestClaudeOTel: wrap mode sends Claude Code's own log events to the loopback receiver,
+// only for claude, only with the receiver on, never over an exporter or endpoint the
+// person chose, and never with a content opt-in.
+func TestClaudeOTel(t *testing.T) {
+	none := func(string) string { return "" }
+	env := claudeOTel("127.0.0.1:7", []string{"/usr/local/bin/claude", "-p", "hi"}, none)
+	for _, want := range []string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY=1",
+		"OTEL_LOGS_EXPORTER=otlp",
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/protobuf",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:7/v1/logs",
+		"OTEL_LOGS_EXPORT_INTERVAL=1000",
+		"OTEL_METRICS_EXPORTER=none",
+	} {
+		if !slices.Contains(env, want) {
+			t.Errorf("no %s in %v", want, env)
+		}
+	}
+	for _, e := range env {
+		if strings.Contains(e, "LOG_USER_PROMPTS") || strings.Contains(e, "TOOL_DETAILS") || strings.Contains(e, "RAW_API_BODIES") ||
+			strings.Contains(e, "ASSISTANT_RESPONSES") || strings.Contains(e, "TOOL_CONTENT") {
+			t.Errorf("content opt-in %s", e)
+		}
+	}
+	metrics := func(k string) string {
+		if k == "OTEL_METRICS_EXPORTER" {
+			return "prometheus"
+		}
+		return ""
+	}
+	if env := claudeOTel("127.0.0.1:7", []string{"claude"}, metrics); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "OTEL_METRICS_EXPORTER=") }) {
+		t.Errorf("the person's metrics exporter overridden: %v", env)
+	}
+	for _, c := range []struct {
+		name string
+		otlp string
+		args []string
+		set  string
+	}{
+		{"codex", "127.0.0.1:7", []string{"codex"}, ""},
+		{"grok", "127.0.0.1:7", []string{"grok"}, ""},
+		{"receiver off", "", []string{"claude"}, ""},
+		{"own exporter", "127.0.0.1:7", []string{"claude"}, "OTEL_LOGS_EXPORTER"},
+		{"own endpoint", "127.0.0.1:7", []string{"claude"}, "OTEL_EXPORTER_OTLP_ENDPOINT"},
+		{"own logs endpoint", "127.0.0.1:7", []string{"claude"}, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"},
+	} {
+		getenv := func(k string) string {
+			if k == c.set {
+				return "x"
+			}
+			return ""
+		}
+		if env := claudeOTel(c.otlp, c.args, getenv); env != nil {
+			t.Errorf("%s: %v", c.name, env)
+		}
+	}
+}
+
 // TestTapCommandGrok: the base URL wrap mode gives grok reaches xAI's /v1 through the
 // tap's xai route, the way grok appends its paths to it.
 func TestTapCommandGrok(t *testing.T) {

@@ -482,6 +482,26 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestSkillName` (plugin name, not a name, too long, input cleared), `TestRequestRead` (no
   model turn in both formats, a prompt after answered and after unanswered results),
   `TestGetAgentTurn` (events in time order).
+- 2026-12-06: chunk 3d: Claude Code's own OTel log events as tap packets. Found (code.claude.com
+  monitoring-usage, checked 2026-12-06): Claude sends `hook_execution_complete` (hook event,
+  name, counts of hooks that passed, blocked, failed or were cancelled, total duration) and
+  `mcp_server_connection` (status, duration, error code, plugin name; the server name only with
+  tool details on) as OTLP log records under service `claude-code`; the event name is the
+  record's `event_name` or its `event.name` attribute, with or without the `claude_code.`
+  prefix. Decided: only these two become packets (`hook`, new kind `mcp_connect`), because the
+  wire already gives requests, tool calls, results and skill loads with more detail; Claude's
+  other events stay log rows. Only the loopback receiver diverts them, never the remote intake,
+  and only while the tap is on. Packets read known keys only, so the identity attributes
+  Claude puts on every event (account, email, organization) never reach a packet; the log rows
+  keep them, on this machine, for the store's retention. Wrap mode points `claude`'s log export
+  at the receiver with a one-second interval, sets no content opt-in, turns metrics export off
+  unless the person set one, and adds nothing when the person already exports Claude's logs.
+  `ListAgentTraffic` now carries `otlp_address`, the receiver wrap mode points at, set only
+  while the store that turns events into packets is open. Proof: `TestClaudeEvent`,
+  `TestPushClaude` (outcomes, fallbacks, number formats, identity never in a packet),
+  `TestIntValue`, `TestClaudeEventsDivert` (loopback, remote, another service, tap off),
+  `TestListAgentTrafficOTLP`, `TestClaudeOTel`. `BenchmarkPushClaude` (an event to a packet in
+  the ring) is 78 ns on one core, 0 allocations. Next: Claude HTTP hooks via `ahto setup --tap`.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

@@ -3499,7 +3499,9 @@ type AgentPacket struct {
 	Seq uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
 	// When the tap saw it.
 	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
-	// model_request, model_response, tool_call, tool_result, mcp_call, skill_load or hook.
+	// model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
+	// mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
+	// log events (provider otlp), not from its traffic.
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	// out (from the agent) or in (to the agent).
 	Dir string `protobuf:"bytes,4,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -3513,11 +3515,13 @@ type AgentPacket struct {
 	Turn uint64 `protobuf:"varint,8,opt,name=turn,proto3" json:"turn,omitempty"`
 	// The model asked for, or the one that answered.
 	Model string `protobuf:"bytes,9,opt,name=model,proto3" json:"model,omitempty"`
-	// The tool or skill, for a tool call, MCP call or skill load.
+	// The tool or skill, for a tool call, MCP call or skill load; the hook, for a hook; the
+	// connection's status (connected, failed or disconnected), for an MCP connection.
 	Name string `protobuf:"bytes,10,opt,name=name,proto3" json:"name,omitempty"`
-	// The MCP server, for an MCP call.
+	// The MCP server, for an MCP call or connection, when the agent names it.
 	McpServer string `protobuf:"bytes,11,opt,name=mcp_server,json=mcpServer,proto3" json:"mcp_server,omitempty"`
-	// The error the provider answered, empty when there was none.
+	// The error the provider answered, empty when there was none. For a hook: error,
+	// cancelled or blocked; for an MCP connection: the agent's error code, or failed.
 	Error string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
 	// The HTTP status of the reply.
 	Status int32 `protobuf:"varint,13,opt,name=status,proto3" json:"status,omitempty"`
@@ -3526,7 +3530,8 @@ type AgentPacket struct {
 	OutputTokens     int64 `protobuf:"varint,15,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
 	CacheReadTokens  int64 `protobuf:"varint,16,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int64 `protobuf:"varint,17,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
-	// From the request leaving to the reply's last byte, in microseconds.
+	// From the request leaving to the reply's last byte, in microseconds; for a hook or an
+	// MCP connection, how long it took.
 	LatencyUs int64 `protobuf:"varint,18,opt,name=latency_us,json=latencyUs,proto3" json:"latency_us,omitempty"`
 	// From the request leaving to the reply's first byte, in microseconds.
 	TtftUs int64 `protobuf:"varint,19,opt,name=ttft_us,json=ttftUs,proto3" json:"ttft_us,omitempty"`
@@ -4192,7 +4197,10 @@ type ListAgentTrafficResponse struct {
 	Enabled bool `protobuf:"varint,7,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
 	// (http://<addr>/tap/<route>); empty when it has no listener of its own.
-	Addr          string `protobuf:"bytes,8,opt,name=addr,proto3" json:"addr,omitempty"`
+	Addr string `protobuf:"bytes,8,opt,name=addr,proto3" json:"addr,omitempty"`
+	// The host:port of the loopback OTLP/HTTP receiver, where an agent's own OpenTelemetry
+	// logs become hook and mcp_connect packets; empty when the receiver or the store is off.
+	OtlpAddress   string `protobuf:"bytes,9,opt,name=otlp_address,json=otlpAddress,proto3" json:"otlp_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4279,6 +4287,13 @@ func (x *ListAgentTrafficResponse) GetEnabled() bool {
 func (x *ListAgentTrafficResponse) GetAddr() string {
 	if x != nil {
 		return x.Addr
+	}
+	return ""
+}
+
+func (x *ListAgentTrafficResponse) GetOtlpAddress() string {
+	if x != nil {
+		return x.OtlpAddress
 	}
 	return ""
 }
@@ -5245,7 +5260,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x06filter\x18\x01 \x01(\v2!.ahto.debug.v1.AgentTrafficFilterR\x06filter\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"before_seq\x18\x03 \x01(\x04R\tbeforeSeq\"\xc6\x02\n" +
+	"before_seq\x18\x03 \x01(\x04R\tbeforeSeq\"\xe9\x02\n" +
 	"\x18ListAgentTrafficResponse\x124\n" +
 	"\apackets\x18\x01 \x03(\v2\x1a.ahto.debug.v1.AgentPacketR\apackets\x128\n" +
 	"\ttool_sets\x18\x02 \x03(\v2\x1b.ahto.debug.v1.AgentToolSetR\btoolSets\x12<\n" +
@@ -5254,7 +5269,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\tolder_seq\x18\x05 \x01(\x04R\bolderSeq\x12\x16\n" +
 	"\x06routes\x18\x06 \x03(\tR\x06routes\x12\x18\n" +
 	"\aenabled\x18\a \x01(\bR\aenabled\x12\x12\n" +
-	"\x04addr\x18\b \x01(\tR\x04addr\"C\n" +
+	"\x04addr\x18\b \x01(\tR\x04addr\x12!\n" +
+	"\fotlp_address\x18\t \x01(\tR\votlpAddress\"C\n" +
 	"\x13GetAgentTurnRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04turn\x18\x02 \x01(\x04R\x04turn\"\xaf\x01\n" +
