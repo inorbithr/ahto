@@ -373,6 +373,8 @@ func TestSearchAndDetail(t *testing.T) {
 	}
 	if _, err := e.Advisory(t.Context(), "CVE-1999-0000"); !errors.Is(err, query.ErrNotInLake) {
 		t.Errorf("missing: %v", err)
+	} else if want := `advisory "CVE-1999-0000" is not in the lake`; err.Error() != want {
+		t.Errorf("missing message %q, want %q", err, want)
 	}
 }
 

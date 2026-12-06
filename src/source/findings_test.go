@@ -166,6 +166,16 @@ func TestCommitFindings(t *testing.T) {
 			t.Fatalf("from the start = %v", x)
 		}
 	}
+	// A commit finding's ecosystem is the advisory's or GIT, not a manifest one: it stays
+	// filterable on the list and the stream, and a value no finding holds is empty, not 400.
+	for _, route := range []string{"/v1/security/findings", "/v1/security/findings/stream"} {
+		for eco, want := range map[string]string{"GIT": "GIT-2026-0001", "git": "GIT-2026-0001", "bogus": ""} {
+			resp, body := f.get(t, route+"?repo="+url.QueryEscape(repo)+"&ecosystem="+eco)
+			if resp.StatusCode != http.StatusOK || strings.Contains(string(body), "GIT-2026-0001") != (want != "") {
+				t.Errorf("ecosystem %s on %s: %d %s", eco, route, resp.StatusCode, body)
+			}
+		}
+	}
 	// The kind filter narrows, and its facet counts before it narrows.
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {c1}, "kinds": {"vulnerable_dependency"}}, &fl)
 	if fl.GetTotal() != 0 || fl.GetKinds()[1].GetCount() != 3 {

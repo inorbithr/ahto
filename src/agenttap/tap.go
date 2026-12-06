@@ -446,9 +446,9 @@ func (t *Tap) response(x *exchange) {
 	}
 }
 
-// toolFailed is the error of a tool result the agent marked failed; what the tool
+// ToolFailed is the error of a tool result the agent marked failed; what the tool
 // returned is never kept.
-const toolFailed = "the tool failed"
+const ToolFailed = "the tool failed"
 
 // results records a packet per tool result the request sent back. They answer the
 // model's last calls, so each result is recorded once though every request repeats the
@@ -464,7 +464,7 @@ func (t *Tap) results(x *exchange) {
 		SetField(&p.CallID, r.ID)
 		p.Bytes = int64(r.Bytes)
 		if r.Error {
-			SetField(&p.Error, toolFailed)
+			SetField(&p.Error, ToolFailed)
 		}
 		t.ring.Push(p)
 	}

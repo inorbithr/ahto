@@ -79,6 +79,19 @@ caps a list that has no next page; it is not paging.
 - 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
   `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
   rule, the token codec or the errors.
+- 2026-12-06 (follow-up to #995, carries the parts of #996 that #995 did not): asked: a
+  client must be able to change the page size between pages, and the `ListHistory` commit
+  token must be bound through the one helper. Found: `paging.Scope` cleared `page_size` and
+  `page_token` only, so `limit` (a size too, on `ListHistoryRequest`, `FindFilesRequest`,
+  `ListFileStatsRequest`, `SearchRequest` and others) was in the hash; `ListHistory` worked
+  around it by cloning the request and zeroing `Limit` before calling `Scope`
+  (`src/source/service.go`). The commit token itself was already bound through `Scope`,
+  `Encode` and `Decode`. Decided: `Scope` clears `limit` as well, and `ListHistory` calls
+  `paging.Scope(req)` like every other list, so there is one rule and no clone. No new
+  helper. Built: the one-word change in `Scope` and the removed clone. Proof:
+  `TestTokenBoundToRequest` (another `limit` accepted, another path refused) and
+  `TestListHistoryTokenBound` (another `limit` or `page_size` accepted; another path,
+  order or commit refused with `paging.ErrToken`).
 - 2026-12-06 (issue 1017): `ListAgentTraffic` (`src/debug/tap.go`) still wrote the negative
   check, default and clamp by hand and answered "page_size is negative". It now calls
   `paging.Size("page_size", n, trafficPage, trafficMaxPage)`, so a negative size gets the

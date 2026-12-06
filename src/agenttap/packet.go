@@ -174,6 +174,9 @@ func Millis(ms int64) time.Duration {
 // SetField sets f to s cut to maxField, reusing f's buffer.
 func SetField[T string | []byte](f *[]byte, s T) { *f = appendCut((*f)[:0], s, maxField) }
 
+// AppendField appends s to f, keeping f within maxField.
+func AppendField[T string | []byte](f *[]byte, s T) { *f = appendCut(*f, s, maxField) }
+
 // SetBody keeps raw as the packet's body, cleaned: the values of secret-looking JSON
 // keys masked (jsonmask), then the text cleaned and cut to MaxBody (redact.Text). It is
 // for bodies the person chose to keep, and allocates; the rest of a packet does not.

@@ -44,6 +44,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `mcp-tools` | print the MCP tools the gateway would offer |
 | `write-token` | print the token a client sends in the `Ahto-Write` header to write to a loopback gateway without sign-in ([MCP](gateway.md#mcp)) |
+| `mcp-headers` | print the headers an MCP client needs as JSON: with identity on, a session signed in with this node's key (kept and reused); else the write token. Claude Code's `headersHelper` runs it ([gateway](gateway.md#when-the-gateway-has-identity-on)) |
 | `debug-token` | print a short-lived token, signed with this node's key, for the debug [remote intake](debugger.md#sending-telemetry-from-another-host-or-pod) (`--ttl`, at most 1h) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
