@@ -36,6 +36,12 @@ test("agoText: just now, seconds, minutes, hours", () => {
   assert.equal(agoText(now + 5_000, now), "just now");
 });
 
+test("bytesText: gigabytes from 1024 MB up, not thousands of megabytes", () => {
+  assert.equal(bytesText(1.6 * 2 ** 30), "1.6 GB");
+  assert.equal(bytesText(2 ** 30), "1 GB");
+  assert.equal(bytesText(2 ** 30 - 1024), "1024 MB");
+});
+
 test("bytesText: bytes, kilobytes with one decimal under 10 KB, megabytes", () => {
   assert.equal(bytesText(1425), "1.4 KB");
   assert.equal(bytesText(44), "44 B");

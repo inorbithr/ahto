@@ -28,6 +28,7 @@ export function agoText(at: number, now = Date.now()): string {
 export function bytesText(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1 << 20) return `${(n / 1024).toFixed(n < 10_240 ? 1 : 0)} KB`;
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1).replace(/\.0$/, "")} GB`;
   return `${(n / (1 << 20)).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 

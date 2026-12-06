@@ -4936,7 +4936,7 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 **Proof:** see the pull request.
 
 
-### Chunk 100: production-readiness pass over the pages' wording (2026-12-06)
+### Chunk 101: production-readiness pass over the pages' wording (2026-12-06)
 
 **Asked:** read every page of the web UI as a person meets it, on the public demo and on a private gateway, desktop
 and 390 px, light and dark; fix wording first, then visible rough edges; one term per concept; empty states say what
@@ -5645,4 +5645,4 @@ move into Settings.
   - Proven: test/probe-sites.test.ts (4 tests; fails before with a missing export); live on a private gateway with a build published through probebuild (5 sites in total.go): headless Chrome marks lines 6, 7, 8, 10, 14 and Add probe on line 9 is disabled with its reason.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
-- 2026-12-06: chunk 100: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
+- 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
