@@ -120,6 +120,23 @@ func transport(rt http.RoundTripper) (http.RoundTripper, func()) {
 	return own, own.CloseIdleConnections
 }
 
+// copyBuffers hands a reverse proxy its copy buffers from a pool, so a response does not
+// allocate httputil's 32 KB default each time. It stores *[]byte so Put does not allocate.
+type copyBuffers struct{ pool sync.Pool }
+
+func newCopyBuffers() *copyBuffers {
+	return &copyBuffers{pool: sync.Pool{New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	}}}
+}
+
+func (c *copyBuffers) Get() []byte  { return *c.pool.Get().(*[]byte) }
+func (c *copyBuffers) Put(b []byte) { c.pool.Put(&b) }
+
+// proxyBuffers is shared by every proxy this package builds.
+var proxyBuffers httputil.BufferPool = newCopyBuffers()
+
 // newProxy forwards to up, with headers set by header on the way out. Responses stream:
 // server-sent events flow as they come.
 func newProxy(up *url.URL, rt http.RoundTripper, log *zerolog.Logger, header func(http.Header)) *httputil.ReverseProxy {
@@ -129,6 +146,7 @@ func newProxy(up *url.URL, rt http.RoundTripper, log *zerolog.Logger, header fun
 			header(pr.Out.Header)
 		},
 		Transport:     rt,
+		BufferPool:    proxyBuffers,
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Err(err).Msg("egress: upstream request failed")
