@@ -382,3 +382,35 @@ func TestSetupUpdatesAnEntryThatLacksAuth(t *testing.T) {
 		})
 	}
 }
+
+// A second identity-on run changes nothing: an entry that has a headersHelper, in the user
+// scope or in this folder's local scope, is kept, and a bracketed host is quoted.
+func TestSetupKeepsAnEntryThatHasAHelper(t *testing.T) {
+	for _, scope := range []string{"User", "Local"} {
+		s, out, calls := fakeSetup(t, "claude")
+		s.identity, s.helper, s.cwd = true, "host-binary mcp-headers", "/work/proj"
+		entry := `{"type":"http","url":"http://127.0.0.1:8080/mcp","headersHelper":"docker exec ahto ahto mcp-headers"}`
+		conf := `{"mcpServers":{"ahto":` + entry + `}}`
+		if scope == "Local" {
+			conf = `{"projects":{"/work/proj":{"mcpServers":{"ahto":` + entry + `}}}}`
+		}
+		if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.capture = func(name string, args ...string) (string, error) {
+			*calls = append(*calls, name+" "+strings.Join(args, " "))
+			return claudeGet(scope, "http://127.0.0.1:8080/mcp"), nil
+		}
+		if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+			t.Fatal(err)
+		}
+		if len(*calls) != 1 || !strings.Contains(out.String(), "already has a headers helper") {
+			t.Errorf("%s: a second run ran %q:\n%s", scope, *calls, out)
+		}
+	}
+	s, _, _ := fakeSetup(t, "claude")
+	s.url = "http://[::1]:8080/mcp"
+	if err := s.chooseAuth(t.Context(), "on", ""); err != nil || !strings.HasSuffix(s.helper, " mcp-headers --listen '[::1]:8080'") {
+		t.Errorf("helper %q: %v", s.helper, err)
+	}
+}

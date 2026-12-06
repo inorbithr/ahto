@@ -161,6 +161,7 @@ type agentSetup struct {
 	identity        bool   // the gateway asks every call for a sign-in
 	helper          string // the command that prints the headers when identity is on
 	claudeEntry     claudeEntry
+	cwd             string // the folder a local-scope entry belongs to; "" is the working folder
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
 	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
@@ -346,6 +347,9 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if e.url != s.url {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
+	if s.identity && s.keptHelper(e.scope) != "" {
+		return keep(" (it already has a headers helper)")
+	}
 	tok := ""
 	if !s.identity {
 		if tok = s.writeToken(); tok == "" || e.headers["Ahto-Write"] == tok {
@@ -370,6 +374,33 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s", agent, e.scope, s.authName())
 	return true, nil
+}
+
+// keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
+// config file (claude mcp get does not show it): user is mcpServers in .claude.json, local
+// is projects[cwd].mcpServers. "" for none or a file that cannot be read.
+func (s *agentSetup) keptHelper(scope string) string {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	path := filepath.Join(s.home, ".claude.json")
+	if dir != "" {
+		path = filepath.Join(dir, ".claude.json")
+	}
+	m, err := readJSON(path)
+	if err != nil {
+		return ""
+	}
+	if scope == "local" {
+		cwd := s.cwd
+		if cwd == "" {
+			cwd, _ = os.Getwd()
+		}
+		p, _ := m["projects"].(map[string]any)
+		m, _ = p[cwd].(map[string]any)
+	}
+	servers, _ := m["mcpServers"].(map[string]any)
+	ahto, _ := servers["ahto"].(map[string]any)
+	h, _ := ahto["headersHelper"].(string)
+	return h
 }
 
 // chooseAuth decides whether the gateway asks for a sign-in (mode on, off, or auto: ask the
@@ -403,7 +434,7 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	if err != nil {
 		exe = "ahto"
 	}
-	s.helper = shellQuote(exe) + " mcp-headers --listen " + u.Host
+	s.helper = shellQuote(exe) + " mcp-headers --listen " + shellQuote(u.Host)
 	return nil
 }
 

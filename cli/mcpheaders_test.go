@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -117,5 +118,17 @@ func TestMCPHeadersIdentityOff(t *testing.T) {
 	h, err = mcpHeadersOn(t.Context(), Settings{Protocol: protocol.Settings{AllowRemote: true}}, off, "127.0.0.1:1", "")
 	if err != nil || len(h) != 0 {
 		t.Fatalf("a gateway with no token: %v %v", h, err)
+	}
+}
+
+// A gateway that is not on this machine is refused, with no token minted.
+func TestMCPHeadersRefusesARemoteGateway(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080"); err == nil {
+		t.Fatal("a remote gateway was accepted")
+	}
+	if _, err := os.Stat(lakedir.DefaultWriteToken()); err == nil {
+		t.Fatal("a write token was minted")
 	}
 }

@@ -57,6 +57,9 @@ func MCPHeadersCommand() *ucli.Command {
 // mcpHeaders is the headers for the gateway at addr: the session when identity is on, else
 // the write token. An error never carries a secret.
 func mcpHeaders(ctx context.Context, cfg Settings, addr string) (map[string]string, error) {
+	if !protocol.LoopbackAddr(addr) {
+		return nil, fmt.Errorf("mcp-headers signs in only to a gateway on this machine, not %s: run it where the gateway and the node key are", addr)
+	}
 	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile)
 	if err != nil {
 		return nil, err
