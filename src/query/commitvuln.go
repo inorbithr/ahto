@@ -40,8 +40,9 @@ func CheckKinds(kinds []string) error {
 	return nil
 }
 
-// CheckEcosystem says whether eco, as a filter of a dependency or finding list, names an
-// ecosystem of the manifests ahto reads. It is not case sensitive, and "" keeps every one.
+// CheckEcosystem says whether eco, as the filter of a dependency list, names an ecosystem of
+// the manifests ahto reads. It is not case sensitive, and "" keeps every one. Findings are not
+// checked: a commit finding takes its ecosystem from the advisory (Linux, Maven) or GIT.
 func CheckEcosystem(eco string) error {
 	if eco == "" || slices.ContainsFunc(deps.Ecosystems, func(e string) bool { return strings.EqualFold(e, eco) }) {
 		return nil

@@ -595,9 +595,6 @@ func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, er
 	if err := query.CheckKinds(req.GetKinds()); err != nil {
 		return ff, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if err := query.CheckEcosystem(req.GetEcosystem()); err != nil {
-		return ff, status.Error(codes.InvalidArgument, err.Error())
-	}
 	ff.Kinds = req.GetKinds()
 	return ff, nil
 }
