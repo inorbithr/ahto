@@ -1357,21 +1357,26 @@ const nearJoin = `rt LEFT JOIN near_manifests nm ON nm.path = rt.path`
 type langs struct{ rs, js, manifest, cs, jvm, uses bool }
 
 // commitLangs probes the tree at c. A commit's tree never changes, so the answer is kept per
-// commit (bounded), and only the first query at a commit pays the probe.
+// lake position and commit (bounded), and only the first query at a commit pays the probe.
 func commitLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
-	return probeOnce(langProbe, langKey{c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
+	return probeOnce(langProbe, langKey{pos: r.Position(), c: c}, func() (langs, error) { return probeLangs(ctx, r, c) })
 }
 
-// langKey names a kept answer: a commit, and for defsOf the snapshot and the call whose
-// definitions it read (two lakes, or two crawls of one, can hold the same commit parsed apart).
+// langKey names a kept answer: the lake position it was read at (Repo.Position), a commit,
+// and for defsOf the snapshot and the call whose definitions it read. The position tells two
+// lakes holding the same commit apart, and one lake before and after a parse, which rewrites
+// the rows without a new snapshot.
 type langKey struct {
+	pos  string
 	c    git.OID
 	snap string
 	call string
 }
 
-// String is the key in the cache. A commit id and a snapshot never hold a NUL byte.
-func (k langKey) String() string { return string(k.c) + "\x00" + k.snap + "\x00" + k.call }
+// String is the key in the cache. A position, a commit id and a snapshot never hold a NUL byte.
+func (k langKey) String() string {
+	return k.pos + "\x00" + string(k.c) + "\x00" + k.snap + "\x00" + k.call
+}
 
 // probeOnce is the answer kept in c for key, or probe's, kept. A commit's tree never
 // changes, nor what a call reads from it, so only the first query pays the probe. An error
@@ -1407,7 +1412,7 @@ func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
   coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
 FROM d GROUP BY path ORDER BY path`)
 	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
-	return probeOnce(defProbe, langKey{c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+	return probeOnce(defProbe, langKey{r.Position(), c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
 		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
 		if err != nil {
 			return defFacts{}, err
@@ -1494,7 +1499,7 @@ func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 // a test_macro_use row (an invocation of a macro of another file, issue 932): only then does the
 // stage mx link anything, else it is left empty and costs nothing. Kept per commit, like commitLangs.
 func rustMacros(ctx context.Context, r *query.Repo, c git.OID) (macros, uses bool, err error) {
-	l, err := probeOnce(langProbe, langKey{c: c, call: "rust-macros"}, func() (langs, error) {
+	l, err := probeOnce(langProbe, langKey{pos: r.Position(), c: c, call: "rust-macros"}, func() (langs, error) {
 		f, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return langs{}, err

@@ -780,3 +780,8 @@ func (e *Engine) HasLake() bool { return e.dir != "" }
 // Snapshot is the position (lake.Position) of the data the engine reads: it changes when a
 // crawl publishes and the lake is opened again. Empty for the run views alone.
 func (e *Engine) Snapshot() string { return e.snapshot }
+
+// Position is the position (lake.Position) of the data r reads, as its engine's Snapshot: the
+// lake and its manifest's sequence, which every write moves, a parse included. Repo.Snapshot,
+// a hash of the refs, is the same in two lakes of one repository and across a parse.
+func (r *Repo) Position() string { return r.e.snapshot }

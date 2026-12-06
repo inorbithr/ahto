@@ -164,3 +164,10 @@ It was a third cache beside `src/source/cache.go` and `Server.kept`, both over
   answer, and the definitions of a name found in very many files are not kept at all.
 - `TestProbeOnce` covers the four cases: an error not kept, an answer kept, a new snapshot
   probing again, and a value over the per-value cap neither kept nor flushing the others.
+- The key also carries the lake position (`Repo.Position`, the lake and its manifest's
+  sequence). The snapshot is a hash of the refs, so two lakes of one repository share it,
+  and a parse rewrites `symbols` without a new one. The caches are process-wide, so a key
+  without the position could answer from another lake or from the rows before a parse; a
+  test package that builds many lakes of the same fixture saw `explain_symbol` lose its
+  history, co-change and security rows this way. With the position, a write to the lake
+  starts the probes again.
