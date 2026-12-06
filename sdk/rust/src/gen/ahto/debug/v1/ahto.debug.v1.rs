@@ -855,6 +855,11 @@ pub struct AgentPacket {
     /// True when body was cut.
     #[prost(bool, tag="26")]
     pub body_cut: bool,
+    /// The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+    /// A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+    /// request carries share it, so a client can show them as one.
+    #[prost(string, tag="27")]
+    pub call_id: ::prost::alloc::string::String,
 }
 /// The tools one model request offered. Requests that offer the same tools share one set.
 #[derive(Clone, PartialEq, ::prost::Message)]

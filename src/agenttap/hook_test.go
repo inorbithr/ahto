@@ -48,20 +48,21 @@ func TestHook(t *testing.T) {
 		name, body          string
 		pkt                 bool
 		tool, server, error string
+		id                  string
 		bytes               int64
 		latency             time.Duration
 	}{
 		{name: "a run", body: hookBody(hookDone, "Bash", `,"tool_response":{"stdout":"`+hookMarker+`"},"duration_ms":42`),
-			pkt: true, tool: "Bash", bytes: int64(len(`{"stdout":"` + hookMarker + `"}`)), latency: 42 * time.Millisecond},
+			pkt: true, id: "toolu_1", tool: "Bash", bytes: int64(len(`{"stdout":"` + hookMarker + `"}`)), latency: 42 * time.Millisecond},
 		{name: "a failure", body: hookBody(hookFailed, "Bash", `,"error":"`+hookMarker+`","duration_ms":7`),
-			pkt: true, tool: "Bash", error: toolFailed, latency: 7 * time.Millisecond},
+			pkt: true, id: "toolu_1", tool: "Bash", error: toolFailed, latency: 7 * time.Millisecond},
 		{name: "MCP server from the hook", body: hookBody(hookDone, "mcp__docs__search", `,"mcp_server":{"name":"plugin:docs","source":"plugin"},"tool_response":"ok"`),
-			pkt: true, tool: "mcp__docs__search", server: "plugin:docs", bytes: 4},
+			pkt: true, id: "toolu_1", tool: "mcp__docs__search", server: "plugin:docs", bytes: 4},
 		{name: "MCP server from the name", body: hookBody(hookDone, "mcp__github__get_issue", `,"tool_response":[]`),
-			pkt: true, tool: "mcp__github__get_issue", server: "github", bytes: 2},
+			pkt: true, id: "toolu_1", tool: "mcp__github__get_issue", server: "github", bytes: 2},
 		{name: "a skill", body: hookBody(hookDone, "Skill", `,"tool_response":"loaded"`),
-			pkt: true, tool: "Skill", bytes: 8},
-		{name: "a negative duration", body: hookBody(hookDone, "Read", `,"duration_ms":-5`), pkt: true, tool: "Read"},
+			pkt: true, id: "toolu_1", tool: "Skill", bytes: 8},
+		{name: "a negative duration", body: hookBody(hookDone, "Read", `,"duration_ms":-5`), pkt: true, id: "toolu_1", tool: "Read"},
 		{name: "another event", body: hookBody("PreToolUse", "Bash", "")},
 		{name: "no event", body: `{"session_id":"s-1","tool_name":"Bash"}`},
 	}
@@ -86,11 +87,14 @@ func TestHook(t *testing.T) {
 				string(p.Session) != "s-1" || p.Time.IsZero() {
 				t.Errorf("packet %v %v agent %q provider %q session %q time %v", p.Kind, p.Dir, p.Agent, p.Provider, p.Session, p.Time)
 			}
+			if string(p.CallID) != c.id {
+				t.Errorf("call id %q, want %q", p.CallID, c.id)
+			}
 			if string(p.Name) != c.tool || string(p.Server) != c.server || string(p.Error) != c.error || p.Bytes != c.bytes || p.Latency != c.latency {
 				t.Errorf("name %q server %q error %q bytes %d latency %v, want %q %q %q %d %v",
 					p.Name, p.Server, p.Error, p.Bytes, p.Latency, c.tool, c.server, c.error, c.bytes, c.latency)
 			}
-			for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.Body} {
+			for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
 				if bytes.Contains(f, []byte(hookMarker)) {
 					t.Errorf("what the tool was given or returned reached a packet: %q", f)
 				}

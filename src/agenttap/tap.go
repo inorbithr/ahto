@@ -440,6 +440,7 @@ func (t *Tap) response(x *exchange) {
 		SetField(&p.Model, model)
 		SetField(&p.Name, name)
 		SetField(&p.Server, tc.Server)
+		SetField(&p.CallID, tc.ID)
 		p.Bytes = tc.ArgBytes
 		t.ring.Push(p)
 	}
@@ -460,6 +461,7 @@ func (t *Tap) results(x *exchange) {
 		SetField(&p.Model, x.model)
 		SetField(&p.Name, r.Name)
 		SetField(&p.Server, r.Server)
+		SetField(&p.CallID, r.ID)
 		p.Bytes = int64(r.Bytes)
 		if r.Error {
 			SetField(&p.Error, toolFailed)

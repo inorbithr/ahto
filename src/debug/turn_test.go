@@ -56,6 +56,7 @@ func TestGetAgentTurn(t *testing.T) {
 	pushTurn(ring, agenttap.KindModelRequest, "b", 1, nil)
 	tr := pushTurn(ring, agenttap.KindToolResult, "a", 1, func(p *agenttap.Packet) {
 		agenttap.SetField(&p.Name, "Bash")
+		agenttap.SetField(&p.CallID, "toolu_0")
 		agenttap.SetField(&p.Error, "the tool failed")
 	})
 	rp := pushTurn(ring, agenttap.KindModelResponse, "a", 1, finished)
@@ -65,6 +66,7 @@ func TestGetAgentTurn(t *testing.T) {
 		p.Time = time.Unix(1, 900e6)
 		agenttap.SetField(&p.Name, "source_search")
 		agenttap.SetField(&p.Server, "ahto")
+		agenttap.SetField(&p.CallID, "mcp_1")
 	})
 	sk := pushTurn(ring, agenttap.KindSkillLoad, "a", 1, func(p *agenttap.Packet) { p.Time = time.Unix(1, 900e6); agenttap.SetField(&p.Name, "pdf") })
 	pushTurn(ring, agenttap.KindModelRequest, "a", 2, nil)
@@ -109,10 +111,10 @@ func TestGetAgentTurn(t *testing.T) {
 			t.Errorf("event %d (%s) before event %d", i, names[i], i-1)
 		}
 	}
-	if e := attrsByKey(ev[0].GetAttributes()); e["gen_ai.tool.name"] != "Bash" || e["error.type"] != "_OTHER" {
+	if e := attrsByKey(ev[0].GetAttributes()); e["gen_ai.tool.name"] != "Bash" || e["error.type"] != "_OTHER" || e["gen_ai.tool.call.id"] != "toolu_0" {
 		t.Errorf("tool result event %v", e)
 	}
-	if e := attrsByKey(ev[2].GetAttributes()); e["error.type"] != "" {
+	if e := attrsByKey(ev[2].GetAttributes()); e["error.type"] != "" || e["gen_ai.tool.call.id"] != "" {
 		t.Errorf("tool call event %v", e)
 	}
 	if e := attrsByKey(ev[4].GetAttributes()); e["gen_ai.tool.name"] != "Skill" || e["ahto.skill.name"] != "pdf" {
@@ -121,7 +123,7 @@ func TestGetAgentTurn(t *testing.T) {
 	if d := ev[1].GetTime().AsTime().Sub(time.Unix(1, 0)); d != 120*time.Millisecond {
 		t.Errorf("first byte at %v", d)
 	}
-	if e := attrsByKey(ev[3].GetAttributes()); e["gen_ai.tool.name"] != "source_search" || e["ahto.mcp.server"] != "ahto" {
+	if e := attrsByKey(ev[3].GetAttributes()); e["gen_ai.tool.name"] != "source_search" || e["ahto.mcp.server"] != "ahto" || e["gen_ai.tool.call.id"] != "mcp_1" {
 		t.Errorf("mcp event %v", e)
 	}
 

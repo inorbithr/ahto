@@ -140,7 +140,7 @@ type packetView struct {
 	Kind                           Kind
 	Dir                            Dir
 	Agent, Provider, Model         string
-	Name, Server, Error            string
+	Name, Server, Error, CallID    string
 	Status                         int
 	In, Out, CacheRead, CacheWrite int64
 	Turn                           uint64
@@ -148,7 +148,7 @@ type packetView struct {
 
 func pview(p *Packet) packetView {
 	return packetView{p.Kind, p.Dir, string(p.Agent), string(p.Provider), string(p.Model),
-		string(p.Name), string(p.Server), string(p.Error), p.Status,
+		string(p.Name), string(p.Server), string(p.Error), string(p.CallID), p.Status,
 		p.InputTokens, p.OutputTokens, p.CacheReadTokens, p.CacheWriteTokens, p.Turn}
 }
 
@@ -169,7 +169,7 @@ func TestTapStreams(t *testing.T) {
 				{Kind: KindModelResponse, Dir: DirIn, Agent: "claude", Provider: "anthropic", Model: "claude-sonnet-4-5",
 					Status: 200, In: 12, Out: 89, CacheRead: 2000, CacheWrite: 100, Turn: 1},
 				{Kind: KindMCPCall, Dir: DirIn, Agent: "claude", Provider: "anthropic", Model: "claude-sonnet-4-5",
-					Name: "mcp__ahto__source_search", Server: "ahto", Turn: 1},
+					Name: "mcp__ahto__source_search", Server: "ahto", CallID: "toolu_01", Turn: 1},
 			}},
 		{"/tap/openai/responses", "codex_cli_rs/0.50.0", "responses.sse",
 			`{"model":"gpt-5-codex","stream":true,"input":[]}`,
@@ -177,9 +177,9 @@ func TestTapStreams(t *testing.T) {
 				{Kind: KindModelRequest, Dir: DirOut, Agent: "codex", Provider: "openai", Model: "gpt-5-codex", Turn: 1},
 				{Kind: KindModelResponse, Dir: DirIn, Agent: "codex", Provider: "openai", Model: "gpt-5-codex",
 					Status: 200, In: 5000, Out: 120, CacheRead: 4096, Turn: 1},
-				{Kind: KindToolCall, Dir: DirIn, Agent: "codex", Provider: "openai", Model: "gpt-5-codex", Name: "shell", Turn: 1},
+				{Kind: KindToolCall, Dir: DirIn, Agent: "codex", Provider: "openai", Model: "gpt-5-codex", Name: "shell", CallID: "call_A", Turn: 1},
 				{Kind: KindMCPCall, Dir: DirIn, Agent: "codex", Provider: "openai", Model: "gpt-5-codex",
-					Name: "source_search", Server: "ahto", Turn: 1},
+					Name: "source_search", Server: "ahto", CallID: "mcp_1", Turn: 1},
 			}},
 		{"/tap/xai/v1/chat/completions", "Grok-CLI/1.0", "chat.sse",
 			`{"model":"grok-4","stream":true,"messages":[]}`,
@@ -187,7 +187,7 @@ func TestTapStreams(t *testing.T) {
 				{Kind: KindModelRequest, Dir: DirOut, Agent: "grok", Provider: "xai", Model: "grok-4", Turn: 1},
 				{Kind: KindModelResponse, Dir: DirIn, Agent: "grok", Provider: "xai", Model: "grok-4",
 					Status: 200, In: 300, Out: 40, CacheRead: 128, Turn: 1},
-				{Kind: KindToolCall, Dir: DirIn, Agent: "grok", Provider: "xai", Model: "grok-4", Name: "read_file", Turn: 1},
+				{Kind: KindToolCall, Dir: DirIn, Agent: "grok", Provider: "xai", Model: "grok-4", Name: "read_file", CallID: "call_1", Turn: 1},
 			}},
 	}
 	for _, c := range cases {
@@ -257,7 +257,7 @@ func TestTapReplies(t *testing.T) {
 		if resp.In != 10 || resp.Out != 20 || resp.Model != "claude-opus-4-1" || ps[1].TTFT <= 0 {
 			t.Errorf("reply %+v ttft %v", resp, ps[1].TTFT)
 		}
-		if skill.Kind != KindSkillLoad || skill.Name != "pdf" {
+		if skill.Kind != KindSkillLoad || skill.Name != "pdf" || skill.CallID != "toolu_1" {
 			t.Errorf("tool packet %+v, want a skill load", skill)
 		}
 		for i, want := range []uint64{1, 1, 1, 2, 2, 2} {
@@ -587,7 +587,7 @@ func TestTapOfferedTools(t *testing.T) {
 	}
 	// Each turn is the request, the result of the call before it, the reply and its call.
 	ps := packets(t, tap, 12)
-	if ps[1].Kind != KindToolResult || string(ps[1].Name) != "Read" || ps[1].Bytes == 0 {
+	if ps[1].Kind != KindToolResult || string(ps[1].Name) != "Read" || string(ps[1].CallID) != "toolu_39" || ps[1].Bytes == 0 {
 		t.Fatalf("second packet %+v: want the tool result the request carries", pview(&ps[1]))
 	}
 	first, same, changed := &ps[2], &ps[6], &ps[10]

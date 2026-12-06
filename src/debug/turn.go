@@ -113,6 +113,9 @@ func turnSpan(pkts []*debugv1.AgentPacket) *debugv1.Span {
 		default:
 			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "gen_ai.tool.name", Value: n})
 		}
+		if id := p.GetCallId(); id != "" {
+			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "gen_ai.tool.call.id", Value: id})
+		}
 		if m := p.GetMcpServer(); m != "" {
 			ev.Attributes = append(ev.Attributes, &debugv1.Attribute{Key: "ahto.mcp.server", Value: m})
 		}
