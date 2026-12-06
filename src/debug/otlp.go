@@ -443,8 +443,9 @@ func severityNumber(name string) int32 {
 // addLogRecords keeps the records of an export, and each one that carries a Go stack in
 // exception.stacktrace as a crash. With divert (the loopback receiver, not the remote
 // intake) and the agent tap on, Claude Code's hook, MCP connection, tool result and
-// skill events and Codex's tool results go to the tap as packets instead, and are not
-// stored (agentevents.go).
+// skill events go to the tap as packets instead, and are not stored. Of Codex's log
+// records only the skill invocation becomes a packet; the others (a tool result is
+// counted from its trace) are dropped, not stored (agentevents.go).
 func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, divert bool) error {
 	ring := st.tap.Load()
 	for _, rl := range rls {
@@ -465,8 +466,10 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs, 
 						continue
 					}
 				}
-				if codex && codexToolResult(l.GetEventName(), l.GetAttributes()) {
-					st.pushCodex(ring, l.GetAttributes(), l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
+				if codex { // Codex's log export: its skill loads only, the rest is dropped
+					if codexSkillInvocation(l) {
+						st.pushCodexSkill(ring, l)
+					}
 					continue
 				}
 				a := attrMap(l.GetAttributes())
