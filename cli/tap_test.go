@@ -218,7 +218,7 @@ func tapGateway(t *testing.T) (gw string, tap *agenttap.Tap) {
 	return lis.Addr().String(), tap
 }
 
-// tapCall sends one model call through the tap and waits until both its packets are kept.
+// tapCall sends one model call of session s1 through the tap and waits until both its packets are kept.
 func tapCall(t *testing.T, tap *agenttap.Tap) {
 	t.Helper()
 	n := tap.Ring().Last()
@@ -228,6 +228,7 @@ func tapCall(t *testing.T, tap *agenttap.Tap) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Session-Id", "s1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +290,32 @@ func TestAgentTap(t *testing.T) {
 	defer g.Stop()
 	if _, err := runCLI(t, "", "agent", "tap", "--gateway", lis.Addr().String()); err == nil || !strings.Contains(err.Error(), "--tap-listen") {
 		t.Errorf("tap off: %v", err)
+	}
+}
+
+// TestAgentTapTurn: --turn lists one exchange, its request and reply, then its span; it
+// refuses -f, and a turn the tap does not keep is an error.
+func TestAgentTapTurn(t *testing.T) {
+	gw, tap := tapGateway(t)
+	tapCall(t, tap)
+
+	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(out), "\n")
+	if len(rows) != 4 || !strings.Contains(rows[1], "model_request") || !strings.Contains(rows[2], "model_response") {
+		t.Fatalf("turn:\n%s", out)
+	}
+	if !strings.HasPrefix(rows[3], "span ") || !strings.Contains(rows[3], " · chat m · ") || !strings.Contains(rows[3], "gen_ai.usage.output_tokens=7") {
+		t.Errorf("span line: %s", rows[3])
+	}
+
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "1", "-f"); err == nil || !strings.Contains(err.Error(), "--follow") {
+		t.Errorf("turn -f: %v", err)
+	}
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--session", "s1", "--turn", "9"); err == nil || !strings.Contains(err.Error(), "no turn 9") {
+		t.Errorf("turn 9: %v", err)
 	}
 }
 

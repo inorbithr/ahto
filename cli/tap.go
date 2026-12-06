@@ -96,7 +96,8 @@ func agentTap() *ucli.Command {
 		Description: "Lists the newest packets, oldest first, then their summary. --follow keeps printing " +
 			"packets as they come. With a command, runs it with its model calls sent through the tap " +
 			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url) and prints its packets on " +
-			"stderr while it runs, then their summary.",
+			"stderr while it runs, then their summary. --turn lists one exchange of a session: its request, " +
+			"reply and the calls the reply asked for, then its span.",
 		Flags: []ucli.Flag{
 			&ucli.BoolFlag{Name: "follow", Aliases: []string{"f"}, Usage: "keep printing packets as they come, until interrupted"},
 			&ucli.StringFlag{Name: "agent", Usage: "only this agent's packets"},
@@ -104,6 +105,7 @@ func agentTap() *ucli.Command {
 			&ucli.StringFlag{Name: "name", Usage: "only the packets that name this tool or skill"},
 			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
+			&ucli.Uint64Flag{Name: "turn", Usage: "only this turn of --session, its newest exchange, with its OpenTelemetry span"},
 			gatewayFlag(""),
 			outputFlag(),
 		},
@@ -118,6 +120,14 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 	wrap := cmd.Args().Present()
 	if (wrap || cmd.Bool("follow")) && cmd.String("output") == "json" {
 		return errors.New("a followed tap prints one packet per line: use -o jsonl, csv or text")
+	}
+	if cmd.IsSet("turn") {
+		if wrap || cmd.Bool("follow") {
+			return errors.New("--turn lists one exchange: it takes neither a command nor --follow")
+		}
+		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+			return tapTurn(ctx, cmd, c)
+		})
 	}
 	return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
 		size := int32(min(max(cmd.Int("limit"), 1), tapRing)) //nolint:gosec // bounded
@@ -157,6 +167,47 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 		}
 		return tapWatch(ctx, c, f, out.GetNextSeq(), p)
 	})
+}
+
+// tapTurn prints one exchange of a session, oldest first, then its span on one line.
+func tapTurn(ctx context.Context, cmd *ucli.Command, c debugv1.DebugServiceClient) error {
+	out, err := c.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Session: cmd.String("session"), Turn: cmd.Uint64("turn")})
+	if err != nil {
+		return err
+	}
+	pk := out.GetPackets()
+	t := newTable(len(pk), tapHeader...)
+	for _, p := range pk {
+		t.Add(packetCells(p)...)
+	}
+	if err := printProto(cmd, pk, out, t); err != nil {
+		return err
+	}
+	if cmd.String("output") == "text" {
+		_, err = fmt.Fprintln(cmd.Writer, spanLine(out.GetSpan()))
+	}
+	return err
+}
+
+// spanLine is s on one line: its name, duration and attributes; or why there is none.
+func spanLine(s *debugv1.Span) string {
+	if s == nil {
+		return "no span yet: the reply has not come"
+	}
+	var b strings.Builder
+	b.WriteString("span ")
+	b.WriteString(s.GetSpanId())
+	b.WriteString(" · ")
+	b.WriteString(s.GetName())
+	b.WriteString(" · ")
+	b.WriteString(micros(s.GetDurationUs()))
+	for _, a := range s.GetAttributes() {
+		b.WriteString(" · ")
+		b.WriteString(a.GetKey())
+		b.WriteByte('=')
+		b.WriteString(flat(a.GetValue(), 80))
+	}
+	return b.String()
 }
 
 // tapRun runs the command of cmd's arguments with its model calls through the tap that

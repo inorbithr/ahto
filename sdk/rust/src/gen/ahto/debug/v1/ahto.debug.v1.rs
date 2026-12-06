@@ -971,6 +971,33 @@ pub struct ListAgentTrafficResponse {
     #[prost(string, tag="8")]
     pub addr: ::prost::alloc::string::String,
 }
+/// GetAgentTurnRequest is the input of GetAgentTurn.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetAgentTurnRequest {
+    /// The agent's session, as packets give it; empty for an agent that sends none.
+    #[prost(string, tag="1")]
+    pub session: ::prost::alloc::string::String,
+    /// The exchange's number within the session, from 1, as packets give it.
+    #[prost(uint64, tag="2")]
+    pub turn: u64,
+}
+/// GetAgentTurnResponse is the output of GetAgentTurn.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetAgentTurnResponse {
+    /// The exchange's packets, oldest first: the model request, its reply, then the calls
+    /// the reply asked for. A request still waiting for its reply comes alone.
+    #[prost(message, repeated, tag="1")]
+    pub packets: ::prost::alloc::vec::Vec<AgentPacket>,
+    /// The tool sets the packets name.
+    #[prost(message, repeated, tag="2")]
+    pub tool_sets: ::prost::alloc::vec::Vec<AgentToolSet>,
+    /// The exchange from the request leaving to the reply's last byte, a client span with
+    /// gen_ai.* attributes and an event for its first byte and for each call the reply
+    /// asked for. Unset while the reply has not come, or when the tap no longer keeps the
+    /// request.
+    #[prost(message, optional, tag="3")]
+    pub span: ::core::option::Option<Span>,
+}
 /// WatchAgentTrafficRequest is the input of WatchAgentTraffic.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchAgentTrafficRequest {

@@ -43,6 +43,7 @@ const (
 	agentWatching   protoreflect.FullName = "ahto.debug.v1.DebugService.WatchAgentTraffic"
 	agentSessions   protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentSessions"
 	agentSessionGet protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentSession"
+	agentTurn       protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentTurn"
 )
 
 var (
@@ -218,7 +219,7 @@ func adminOnly(m protoreflect.MethodDescriptor) bool {
 		return true
 	}
 	switch m.FullName() {
-	case nodeStats, agentTraffic, agentWatching, agentSessions, agentSessionGet:
+	case nodeStats, agentTraffic, agentWatching, agentSessions, agentSessionGet, agentTurn:
 		return true
 	}
 	return false

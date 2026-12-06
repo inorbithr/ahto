@@ -224,9 +224,9 @@ RPC is missing from it.
 
 | RPC | REST | What |
 |---|---|---|
-| `WatchAgentTraffic` | `GET /v1/debug/agent-traffic:watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
-| `ListAgentTraffic` | `GET /v1/debug/agent-traffic` | The packets the ring still holds, newest first, with the same filters. |
-| `GetAgentTurn` | `GET /v1/debug/agent-turns/{turn_id}` | A turn's header, packets and spans. |
+| `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
+| `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
+| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. |
 | `GetAgentEfficiency` | `GET /v1/debug/agent-efficiency` | The efficiency table for a window and an agent. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
@@ -386,6 +386,25 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   rows in `TestAuthorize`. Three locked test log buffers fold onto `testwait.Buffer`. The bundle
   fetch already used `loopback.HTTPSOrLocal`, and `agent.Config.Local` is a different rule (any
   loopback host, no scheme check), so neither needed a change.
+- 2026-12-06: chunk 3a built, `GetAgentTurn`. Asked: one exchange of a session with its
+  span, so a slow or failed turn can be read whole. Found: a turn number is per session, and
+  the tap's session map clears after 4,096 sessions, so a number can come round again; the
+  OTLP receiver (`src/debug/otlp.go`) and the stored-span reader (`service.go`) build spans
+  from OTLP and stored rows, not from tap packets, so neither is a duplicate. Decided: no
+  turn id, the key is session and turn, and the newest exchange with that number wins (the
+  scan runs newest first and stops at the request that opened it). The span follows the
+  OpenTelemetry GenAI semantic conventions (development status): name `chat <model>`, kind
+  client, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.conversation.id`, the
+  usage tokens, `http.response.status_code`, `error.type` on a failed reply, and an event for
+  the first byte and for each call the reply asked for (`gen_ai.tool.name`,
+  `ahto.mcp.server`); the span id is the request's packet sequence. No span until the reply
+  has come. Built: the list and the turn share one backward ring scan; `ahto agent tap
+  --session S --turn N` prints the exchange and a span line. The RPC is admin only and on
+  the Debugger's list, as the list is. Measured on one core, a full ring of 1,024 exchanges
+  over 8 sessions: about 124 µs and 33 allocations a turn (the list page: about 54 µs, 15
+  allocations). Tests: `TestGetAgentTurn` (interleaved sessions, the span, an in-flight
+  turn, a repeated number, not found, the tap off), `TestAgentTapTurn`, the identity and
+  Debugger rows. Next: 3b, the efficiency table.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

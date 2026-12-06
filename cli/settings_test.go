@@ -552,6 +552,9 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 			if _, err := srv.ListAgentTraffic(ctx, &debugv1.ListAgentTrafficRequest{}); status.Code(err) != codes.PermissionDenied {
 				t.Errorf("ListAgentTraffic: %v, want denied", err)
 			}
+			if _, err := srv.GetAgentTurn(ctx, &debugv1.GetAgentTurnRequest{Turn: 1}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("GetAgentTurn: %v, want denied", err)
+			}
 		})
 	}
 }

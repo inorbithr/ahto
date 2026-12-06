@@ -218,6 +218,7 @@ func TestAuthorize(t *testing.T) {
 		// Agent traffic keeps the same: the headers, tools and prompts of local agents.
 		{"member agent traffic", m, "debug.ListAgentTraffic", nil, "", codes.PermissionDenied},
 		{"member watch agent traffic", m, "debug.WatchAgentTraffic", nil, "", codes.PermissionDenied},
+		{"member agent turn", m, "debug.GetAgentTurn", nil, "", codes.PermissionDenied},
 		{"member traces", m, "debug.FindTraces", nil, "p1", codes.OK},
 		{"admin agent traffic", a, "debug.ListAgentTraffic", nil, "p2", codes.OK},
 		{"admin watch agent traffic", a, "debug.WatchAgentTraffic", nil, "p2", codes.OK},
@@ -226,6 +227,7 @@ func TestAuthorize(t *testing.T) {
 		{"member agent session", m, "debug.GetAgentSession", nil, "", codes.PermissionDenied},
 		{"admin agent sessions", a, "debug.ListAgentSessions", nil, "p2", codes.OK},
 		{"admin agent session", a, "debug.GetAgentSession", nil, "p2", codes.OK},
+		{"admin agent turn", a, "debug.GetAgentTurn", nil, "p2", codes.OK},
 		// Dispatch runs an agent for another peer (RFC 0030): a signed-in admin only.
 		{"anon dispatch", anon, "agent.Dispatch", nil, "", codes.Unauthenticated},
 		{"unknown dispatch", caller(t, strings.Repeat("00", 32)), "agent.Dispatch", nil, "", codes.Unauthenticated},
