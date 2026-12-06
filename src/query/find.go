@@ -28,10 +28,15 @@ import (
 
 // Named is a query of one repository with its arguments. Release gives back what the
 // query holds, such as a first-parent chain; call it once the rows are read.
+//
+// Empty, when set, is what an answer with no rows means: nil when it is a real empty
+// answer, else the error to give instead (a path that is not in the snapshot). It runs
+// only for an empty answer, so a non-empty one costs nothing for it.
 type Named struct {
 	SQL     string
 	Args    []any
 	Release func()
+	Empty   func(ctx context.Context) error
 }
 
 func nothing() {}
@@ -539,7 +544,64 @@ func (e *Engine) QueryArrow(ctx context.Context, q string, args ...any) (array.R
 // Arrow runs a Named query of the repository and returns its rows as Arrow record
 // batches, as QueryArrow does. The caller releases the reader, then the Named.
 func (r *Repo) Arrow(ctx context.Context, n Named) (array.RecordReader, error) {
-	return r.e.QueryArrow(ctx, n.SQL, n.Args...)
+	rr, err := r.e.QueryArrow(ctx, n.SQL, n.Args...)
+	if err != nil || n.Empty == nil {
+		return rr, err
+	}
+	// Read to the first row: an answer with none is checked by n.Empty.
+	var head goarrow.RecordBatch
+	for rr.Next() {
+		if b := rr.RecordBatch(); b.NumRows() > 0 {
+			b.Retain()
+			head = b
+			break
+		}
+	}
+	if head == nil {
+		err := rr.Err()
+		if err == nil {
+			err = n.Empty(ctx)
+		}
+		if err != nil {
+			rr.Release()
+			return nil, err
+		}
+	}
+	return &headReader{RecordReader: rr, head: head}, nil
+}
+
+// headReader is a RecordReader whose first batch was read ahead.
+type headReader struct {
+	array.RecordReader
+	head   goarrow.RecordBatch
+	served bool
+	cur    goarrow.RecordBatch
+}
+
+func (h *headReader) Next() bool {
+	if h.head != nil && !h.served {
+		h.served, h.cur = true, h.head
+		return true
+	}
+	h.cur = nil
+	return h.RecordReader.Next()
+}
+
+func (h *headReader) RecordBatch() goarrow.RecordBatch {
+	if h.cur != nil {
+		return h.cur
+	}
+	return h.RecordReader.RecordBatch()
+}
+
+func (h *headReader) Record() goarrow.RecordBatch { return h.RecordBatch() }
+
+func (h *headReader) Release() {
+	if h.head != nil {
+		h.head.Release()
+		h.head = nil
+	}
+	h.RecordReader.Release()
 }
 
 // FormatArrow is the Arrow IPC stream format of Export, next to duckdb.ExportFormats.
