@@ -163,7 +163,7 @@ where it takes about 1.4 s, and the other two kills of the same run passed (elec
 until the last old lease has run out. The leases run on the monotonic clock, so a runner
 that holds the whole process for seconds (CPU steal, a paused VM) makes a lease run out
 with no renewal sent, and the poll sees it. That is the machine, not the protocol. It was
-not reproduced by load alone on nevio-server: 36 runs on 4 cores with 6 processes, 32 runs
+not reproduced by load alone on the build host: 36 runs on 4 cores with 6 processes, 32 runs
 on 2 cores with 8 processes and 6 busy loops, and 300 runs of the short-L twin
 (`TestLeaseFailover`) on 2 cores all passed, with elections in 1.1 to 3.3 s. Pausing the
 test process with SIGSTOP for 8 s, 4 s after it starts (in the middle of the first kill),
@@ -182,7 +182,7 @@ healthy scheduler is still caught. The wait stays event-shaped (a leader, a leas
 kill-to-lease bounds are the thing under test and keep real time, so they cannot be made
 event-driven.
 
-**Proof (nevio-server, `-race`, taskset).** The stall injection above: before, FAIL
+**Proof (the build host, `-race`, taskset).** The stall injection above: before, FAIL
 in `/0` with the CI line; after, `try 1: the poll went unscheduled for 8.0s, so the run is
 the machine's: a survivor lost its lease 9.99s after the leader died`, a fresh cluster
 measured, PASS (elected 1.4, 1.8, 2.5 s; leased from the new leader 5.0 s). Load runs of

@@ -133,12 +133,12 @@ func measureFailover(t *testing.T, ms []*member, l time.Duration) (elected, rene
 	rest := others(old, ms)
 	killed := time.Now()
 	old.kill()
-	// A survivor can already lead at the first look (since 0), when leadership moved
+	// The first look is at the time the kill took, which counts toward gap. A survivor can already lead at it, when leadership moved
 	// between leader() and the kill, so whether a time was seen is kept apart from its value.
 	var next *member
 	all := false
 	last := time.Duration(0)
-	for since := time.Duration(0); since < l; since = time.Since(killed) {
+	for since := time.Since(killed); since < l; since = time.Since(killed) {
 		gap, last = max(gap, since-last), since
 		done := next != nil
 		for _, m := range rest {
@@ -157,6 +157,8 @@ func measureFailover(t *testing.T, ms []*member, l time.Duration) (elected, rene
 		}
 		time.Sleep(time.Millisecond)
 	}
+	// The last sleep can stall too, and its time was never looked at in the loop.
+	gap = max(gap, time.Since(killed)-last)
 	if next == nil || elected > l/2 || !all {
 		return elected, renewed, gap, fmt.Errorf("a new leader after %v, every survivor leased from it after %v; want a leader within %v, leases within %v", elected, renewed, l/2, l)
 	}
