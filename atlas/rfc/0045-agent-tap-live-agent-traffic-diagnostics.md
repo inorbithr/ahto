@@ -35,7 +35,7 @@ goes live. The UI lane owns it; this RFC owns capture, the event contract, the A
 | Run events | `agent.proto` `RunEvent`; `runs.duckdb` `run_events` | prompt, tool_call, tool_result, usage, answer, patch for ahto's own runs; `ListRunEvents` only, no watch. |
 | Streams | `src/protocol/ws.go:22-35, 142-165`; REST SSE | A server stream goes out as SSE over REST and as WS `data`/`end`/`error` frames (64 calls per socket). `broadcast.Signal` is close-and-replace and the emitter blocks: there is no bounded queue or drop policy today. |
 | CLI output | `cli/output.go`, `src/ui` | `-o text|json|jsonl|csv`; Auto, Plain, Fancy and JSON renderers on `golang.org/x/term`. `ahto agent run` and `ahto agent runs` exist; nothing follows live. |
-| Setup | `cli/setup.go` | `ahto setup --agent` for claude, codex, gemini, cursor and vscode. Grok is not covered. |
+| Setup | `cli/setup.go` | `ahto setup --agent` for claude, codex, grok, gemini, cursor and vscode; `--tap` points Claude Code and Codex at the tap (chunk 3c). |
 
 ### Duplicates and what unifies them
 
@@ -125,7 +125,11 @@ What the wire carries, decoded incrementally:
     (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` through a one-shot `-c openai_base_url=...` for
     Codex, `GROK_XAI_API_BASE_URL`). It changes no file. This is the first way in.
   - `ahto setup --agent <name> --tap` writes the same setting into the agent's user config
-    and `ahto setup --agent <name> --tap=false` takes it out. Grok joins `ahto setup` here.
+    and `ahto setup --agent <name> --tap=false` takes it out: `env.ANTHROPIC_BASE_URL` in
+    Claude Code's `~/.claude/settings.json`, the top-level `openai_base_url` in Codex's
+    `~/.codex/config.toml`. A base URL of the person's own is left as it is, on and off.
+    Grok Build reads its API address from its environment only, so it is tapped in wrap
+    mode; `ahto setup` gives it the MCP server and the skill.
 - **Streaming stays streaming.** The tee copies bytes through unchanged and decodes them on the
   side; the agent sees the same bytes at the same time. The decoder never blocks the copy.
 
@@ -203,6 +207,12 @@ Per tool, MCP tool and skill, over a window:
 | wasted: result ignored | a heuristic, labelled as one: the next turn's answer shares no 16-byte shingle with the result. Not in the first chunks. |
 | tool-definition size per turn | bytes of the request's `tools` array, measured; a token figure only where the provider reports one, otherwise labelled an estimate |
 | latency P50, P95, P99 | of `latency_ms` and of `ttft_ms`, per model, tool, MCP server, skill and session, nearest-rank over the packets in the window |
+
+Skills on the wire: until skill loads arrive through OTel or hooks, the tap sees a skill only
+as a call of the agent's `Skill` tool, and a request's skill list is not read. So the table
+cannot tell a request that offered no skills from a gateway that cannot see them; the `Skill`
+tool row (kind `skill_load`) is the only skill signal until then, and the report adds no
+marker that would claim more.
 
 Percentiles are exact, not sketched: the ring holds at most 4,096 packets, so a sort of a
 copied window costs microseconds and runs only when asked. `ListAgentTraffic` and every
@@ -419,6 +429,28 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   ring of 4,096 packets: about 465 µs and 7 allocations a call. Success %, retries, skill
   loads through OTel and latency per tool stay for later chunks. Next: `ahto setup --tap`
   and Grok in wrap mode (3c), then turn spans over OTLP (3d).
+- 2026-12-06: chunk 3c, first part: Grok in wrap mode. `ahto agent tap -- grok ...` sets
+  `GROK_XAI_API_BASE_URL` to the tap's xai route for that process, beside
+  `ANTHROPIC_BASE_URL`. The route's upstream already ends in xAI's `/v1` (Grok's default
+  base URL, docs.x.ai settings reference, checked 2026-12-06), so the variable carries no
+  `/v1` and Grok's `/chat/completions` reaches `/v1/chat/completions`
+  (`TestTapCommandGrok`, through a real tap). The efficiency section now says what the tap
+  can and cannot say about skills. Next: `ahto setup --tap` and Grok in `ahto setup`.
+- 2026-12-06: chunk 3c, second part: `ahto setup --tap`. `--tap` sets Claude Code's
+  `env.ANTHROPIC_BASE_URL` and Codex's top-level `openai_base_url` to the tap's routes
+  (Codex's ChatGPT route on a subscription, the OpenAI route on an API key), says so when
+  it already does, and `--tap=false` takes out only a tap URL. A base URL of the person's
+  own (a proxy, a gateway) is never changed or printed. Codex's TOML is edited by line, so
+  its comments and order stay, and the result is read back; a file ahto cannot read safely
+  is refused with a "set it there by hand" error. `--tap` with `--tap-listen off` is an
+  error. Grok Build joins `ahto setup`: `grok mcp add --transport http ahto ...` (no scope
+  flag; the server lands under `[mcp_servers.ahto]` in `~/.grok/config.toml`, which is how
+  setup sees it is there) and the skill in `~/.grok/skills/`. Its base URL comes from
+  `GROK_XAI_API_BASE_URL` in the environment only (docs.x.ai settings and settings
+  reference, checked 2026-12-06), so `--tap` tells the person to run it as
+  `ahto agent tap -- grok`. Known cost: rewriting Claude Code's settings re-sorts its keys,
+  the same as setup already does for Cursor. Tests: `cli/setup_tap_test.go`. Next: turn
+  spans over OTLP (3d), then Claude HTTP hooks.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
