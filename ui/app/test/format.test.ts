@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, escapeRe, hintParts, initials, latencyText, percentile, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, escapeRe, hintParts, initials, percentile, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
 
 test("profileUrl: only a known account on its own forge's host", () => {
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo" }), "https://github.com/octo");
@@ -110,9 +110,4 @@ test("percentile: nearest rank, always one of the values", () => {
   assert.equal(percentile(hundred, 95), 95);
   assert.equal(percentile(hundred, 99), 99);
   assert.deepEqual(hundred.slice(0, 2), [100, 99], "the input is not reordered");
-});
-
-test("latencyText: milliseconds under a second, seconds above", () => {
-  assert.equal(latencyText(410), "410 ms");
-  assert.equal(latencyText(1900), "1.9 s");
 });

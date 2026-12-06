@@ -2,10 +2,10 @@
 kind: study
 number: 52
 title: Agent Tap UI design
-status: proposed
+status: built
 date: 2026-12-04
 public: false
-summary: "Design of the Agent Tap view, a Wireshark for coding agents, as a tab of the existing Debugger (not a new page), proven by a working prototype built from the Debugger's own parts; it waits for design approval and has no UI pull request yet."
+summary: "Design of the Agent Tap view, a Wireshark for coding agents, as a tab of the existing Debugger (not a new page), proven first by a prototype and now built on the gateway API."
 ---
 
 Links: RFC 0045 (agent tap, the backend; open pull request #686 when this was written), PRD 0002 (ahto UI).
@@ -113,3 +113,19 @@ Cause of the right-hand clip: the shared `TABLE` const hard-codes `min-w-[820px]
 ### Second pass (2026-12-04)
 
 Model ids are never truncated: the Model cell is nowrap and the Kind detail line gives the space (it truncates instead). Headers stack name over value in the inspector and use a 14rem name column in the Raw view; a comma list (anthropic-beta) takes one item per line, and values break at spaces or hyphens, anywhere only when a single word is wider than the column. The Sessions card is a `@container` too: Provider goes below 80rem, Started below 64rem, and the three latency cells merge into one "p50 · p95 · p99" cell below 72rem; no horizontal scroll at 1440 or 1280.
+
+## Built on the real API (2026-12-06)
+
+The prototype's sample data is gone. The tab reads the gateway: packets from `ListAgentTraffic` and
+`WatchAgentTraffic`, a turn from `GetAgentTurn`, tool-definition cost and unused tools from `GetAgentEfficiency`.
+Sessions and every latency percentile that the efficiency rpc does not give (per tool, MCP server, skill, hook) are
+computed in the view from the packets held, by nearest rank, in microseconds like the server. Rows now carry
+`tool_result` (status from the next request's tail), `skill_load`, `mcp_connect` and `hook` packets, and the
+provider column is generic. The `otlp_address` of the tap info is shown beside the tap address.
+
+Checked against a real gateway built from this branch, with a stand-in model API behind the tap and three sessions,
+tool results (one an error), an MCP tool and a Skill call: packets, sessions, efficiency and turn pages, light and
+dark at 1440 px, and at 390 px, with no horizontal overflow at either width. One fit fix came out of it: the
+Kind detail line is capped narrower at wide container sizes so the Status column is not clipped.
+
+Not proven: the OpenAI Responses route (404 from the driver), a real Claude Code session, and the empty state.

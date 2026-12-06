@@ -1,18 +1,22 @@
 // Agent tap: what coding agents send to models, tools and MCP through ahto's local gateway. Built from the
-// Debugger's own parts (list tables, side list, waterfall, span inspector, tabs) over sample data.
+// Debugger's own parts (list tables, side list, waterfall, span inspector, tabs) over the tap's rpcs: the packets
+// (ListAgentTraffic then WatchAgentTraffic), one turn (GetAgentTurn) and the offered-versus-called table (GetAgentEfficiency).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { useMemo, useState } from "react";
-import { debuggerAt, turnAt, usOf, waterfall } from "../debug.ts";
-import { bytesText, latencyText, num } from "../format.ts";
+import { useLoad } from "../api.ts";
+import { debuggerAt, turnAt, usOf, usText, waterfall } from "../debug.ts";
+import { bytesText as bytesOf, num as numOf, plural } from "../format.ts";
 import { Kpi } from "../charts.tsx";
 import { Snippet } from "../off.tsx";
 import { Facts, InspectorHead, Note, Pill, Seg, TabNav, useHashQuery } from "../parts.tsx";
+import { useWatch } from "../watch.ts";
+import type { AgentPacket } from "../gen/ahto/debug/v1/debug_pb.ts";
 import {
-  BYTES_PER_TOKEN, CAP_COLS, CAPS, CONNECT, KIND_FILTER, KIND_TEXT, OFFERS, PACKETS, RAW, SESSIONS, SUMMARY, SOURCES, SSE_SPANS, TOOL_CALLS, TURN, TURN_ID, TURN_SPANS,
-  providerOf, tapStats, type Offer, type Quantiles, type TapPacket,
-} from "../agent-tap-sample.ts";
+  agentCounts, connectTraffic, foldTraffic, getEfficiency, getTurn, headerRows, isError, isModel, kindMatch, kindText, latencyRows, loadTraffic, offeredTools, packetStats, quantiles,
+  sessionRows, splitTurn, tapError, timeOf, turnId, turnSpans, KIND_FILTER, type Quantiles, type TapState,
+} from "../agent-tap.ts";
 import { Back, HEAD, LINK, Legend, ROW, SearchBox, SideList, SpanDetail, TABLE, Waterfall, type ListProps } from "./debugger.tsx";
-import { CARD, plural } from "./lake.tsx";
+import { CARD } from "./lake.tsx";
 import { Kv, LeftPanel, RightPanel, Sec } from "./workbench.tsx";
 
 type Q = Pick<ListProps, "params" | "set">;
@@ -20,12 +24,17 @@ type View = "packets" | "sessions" | "efficiency";
 const VIEWS: [View, string][] = [["packets", "Packets"], ["sessions", "Sessions"], ["efficiency", "Efficiency"]];
 const NUM = "text-right font-mono tabular-nums whitespace-nowrap";
 const TH = "px-3 py-2 font-medium";
-const dash = (n: number) => (n ? num(n) : "-");
-const hex = (seed: number, n: number) => Array.from({ length: n }, (_, i) => ((seed * 2654435761 + i * 40503) >>> 0).toString(16).slice(-1)).join("");
-const kindMatch = (p: TapPacket, k: string) => !k || (k === "model" ? p.kind === "req" || p.kind === "res" : p.kind === k);
-
-const lat = (ms: number | undefined) => (ms === undefined ? "-" : latencyText(ms));
-const trio = (q: Quantiles) => (q ? [lat(q.p50), lat(q.p95), lat(q.p99)] : ["-", "-", "-"]);
+type N = number | bigint;
+const num = (n: N) => numOf(Number(n));
+const bytesText = (n: N) => bytesOf(Number(n));
+const dash = (v: N) => (v ? num(v) : "-");
+/** A tool definition's bytes as tokens: the tap sees bytes, not tokens, so this is an estimate and is labelled so. */
+export const BYTES_PER_TOKEN = 4;
+const tok = (bytes: number) => Math.round(bytes / BYTES_PER_TOKEN);
+const us = (v: number | undefined) => (v ? usText(v) : "-");
+const trio = (q: Quantiles) => (q ? [us(q.p50), us(q.p95), us(q.p99)] : ["-", "-", "-"]);
+const clock = (p: AgentPacket) => (Number.isNaN(timeOf(p)) ? "-" : new Date(timeOf(p)).toISOString().slice(11, 23));
+const statusOf = (p: AgentPacket) => (p.error ? "error" : p.status ? String(p.status) : "ok");
 const PHONE = "max-md:hidden";
 /** Columns that go when the card is narrower than 56rem (the inspector takes a third of the page), the agent below 48rem and the direction below 42rem. */
 const MID = "@max-4xl:hidden";
@@ -54,16 +63,17 @@ function Headers({ rows, empty, stack }: { rows: readonly { name: string; value:
   );
 }
 
-/** The count and the latency and first-token percentiles of the packets in view, as the packets give them. */
-function StatStrip({ rows }: { rows: readonly TapPacket[] }) {
-  const s = tapStats(rows, rows.length === PACKETS.length ? SUMMARY : undefined);
+/** The count and the latency and first-token percentiles of the packets in view: the server's own figures when the rows are every packet, else computed from the rows. */
+function StatStrip({ rows, tap }: { rows: readonly AgentPacket[]; tap: TapState }) {
+  const s = packetStats(rows, tap.summary, rows.length === tap.packets.length);
   const cells: [string, string][] = [
-    ["Packets", num(s.n)],
+    ["Packets", num(rows.length)],
+    ["Replies", num(s.replies)],
     ...(["p50", "p95", "p99"] as const).map((k, i): [string, string] => [`Latency ${k}`, trio(s.latency)[i]]),
     ...(["p50", "p95", "p99"] as const).map((k, i): [string, string] => [`First token ${k}`, trio(s.ttft)[i]]),
   ];
   return (
-    <section className={cn(CARD, "grid grid-cols-2 gap-px overflow-hidden sm:grid-cols-4 lg:grid-cols-7")} aria-label="Latency of the packets in view">
+    <section className={cn(CARD, "grid grid-cols-2 gap-px overflow-hidden sm:grid-cols-4 lg:grid-cols-8")} aria-label="Latency of the packets in view">
       {cells.map(([k, v]) => (
         <div key={k} className="bg-card px-3.5 py-2.5">
           <div className="text-muted-foreground text-[11px]">{k}</div>
@@ -74,54 +84,102 @@ function StatStrip({ rows }: { rows: readonly TapPacket[] }) {
   );
 }
 
+/** How to start capturing: used when the tap holds no packet, and on the Sessions view as the connection card. */
+function Start({ tap, mode }: { tap: TapState | null; mode: "empty" | "off" | "connect" }) {
+  const off = mode === "off";
+  const base = tap?.addr ? `http://${tap.addr}/tap/` : "";
+  return (
+    <section className={cn(CARD, "px-4 py-3.5")}>
+      <h2 className="text-[13px] font-semibold">{off ? "The tap is off on this gateway" : mode === "connect" ? "Point an agent at the tap" : "Nothing has been captured yet"}</h2>
+      <p className="text-muted-foreground mt-0.5 max-w-[640px] text-[12.5px] leading-[1.55]">
+        {off
+          ? "ahto serve runs the tap unless it was started with --tap-listen off. Start it without that flag, then point an agent at it."
+          : `${mode === "empty" ? "The tap shows what an agent sends once the agent goes through it. " : ""}Point your agents at it with one command, or run a single agent through it.`}
+      </p>
+      <Snippet lang="shell" text={"ahto setup --tap\nahto agent tap -- claude"} />
+      {tap?.routes.length && base ? (
+        <p className="text-muted-foreground mt-3 text-[12px] leading-[1.6]">
+          The routes this gateway serves:{" "}
+          {tap.routes.map((r, i) => (
+            <span key={r}>
+              {i ? ", " : ""}
+              <span className="text-foreground font-mono">{base + r}</span>
+            </span>
+          ))}
+          .
+        </p>
+      ) : null}
+      {tap?.otlpAddress ? (
+        <p className="text-muted-foreground mt-1.5 text-[12px] leading-[1.6]">
+          Claude Code's own events (OpenTelemetry) arrive at <span className="text-foreground font-mono">{tap.otlpAddress}</span>.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 /** The agent tap tab of the Debugger: the agents on the left, then Packets, Sessions or Efficiency. */
 export function TapTab({ params, set }: Q) {
   const view = (VIEWS.find(([v]) => v === params.get("view"))?.[0] ?? "packets") as View;
   const agent = params.get("agent") ?? "";
+  const { data: tap, error, live } = useWatch(() => connectTraffic, foldTraffic, loadTraffic, "tap", 5000);
   const href = (a: string) => debuggerAt("tap", { ...(view !== "packets" ? { view } : {}), ...(a ? { agent: a } : {}) });
-  const agents = ["claude", "codex", "grok", "local"].map((a) => ({ key: a, text: a, tone: "ok" as const, aside: String(PACKETS.filter((p) => p.agent.startsWith(a)).length) })).filter((r) => r.aside !== "0");
+  const agents = useMemo(() => agentCounts(tap?.packets ?? []).map(([a, c]) => ({ key: a, text: a, tone: "ok" as const, aside: num(c) })), [tap?.packets]);
+  const err = tapError(error);
+  const body = () => {
+    if (!tap) return err ? <Note>{err.refused ? "This gateway does not allow reading agent traffic." : `Agent traffic could not be read: ${err.text}`}</Note> : <Note>Reading the tap.</Note>;
+    if (!tap.enabled) return <Start tap={tap} mode="off" />;
+    if (!tap.packets.length) return <Start tap={tap} mode="empty" />;
+    return view === "packets" ? <Packets params={params} set={set} tap={tap} /> : view === "sessions" ? <Sessions tap={tap} agent={agent} /> : <Efficiency tap={tap} agent={agent} />;
+  };
   return (
     <>
       <LeftPanel>
-        <SideList title="Agents" aside="agent" all="Every agent" current={agent} href={href} rows={agents} />
-        <SideList
-          title="Capture"
-          aside="source"
-          current=""
-          href={() => debuggerAt("tap", { view: "sessions" })}
-          rows={["Gateway", "Hooks", "OTel", "Transcript"].map((s) => ({ key: s, text: s, aside: String(SESSIONS.filter((x) => x.source === s).length) }))}
-        />
+        <SideList title="Agents" aside="packets" all="Every agent" current={agent} href={href} rows={agents} />
       </LeftPanel>
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Seg label="View" value={view} options={VIEWS} onChange={(v) => set({ view: v === "packets" ? null : v, packet: null })} />
-          <span className="text-muted-foreground font-mono text-[11px]">local only · bodies off · 0 dropped</span>
+          <span className="text-muted-foreground font-mono text-[11px]">
+            {tap?.enabled ? `tap on ${tap.addr}${tap.otlpAddress ? ` · events on ${tap.otlpAddress}` : ""} · ${live ? "live" : "polling"}${tap.dropped ? ` · ${num(tap.dropped)} missed` : ""}` : tap ? "tap off" : ""}
+          </span>
         </div>
-        {view === "packets" ? <Packets params={params} set={set} /> : view === "sessions" ? <Sessions /> : <Efficiency />}
+        {err && tap ? <Note>Reading the tap failed, showing the last answer: {err.text}</Note> : null}
+        {body()}
       </div>
     </>
   );
 }
 
-function Packets({ params, set }: Q) {
+function Packets({ params, set, tap }: Q & { tap: TapState }) {
   const [follow, setFollow] = useState("follow");
+  const [held, setHeld] = useState<AgentPacket[]>([]);
   const q = (params.get("q") ?? "").toLowerCase();
   const kind = params.get("kind") ?? "";
   const agent = params.get("agent") ?? "";
-  const pick = Number(params.get("packet") ?? 0);
+  const pick = params.get("packet") ?? "";
+  const all = follow === "follow" ? tap.packets : held;
   const rows = useMemo(
-    () => PACKETS.filter((p) => kindMatch(p, kind) && (!agent || p.agent.startsWith(agent)) && (!q || [p.summary, p.session, p.model, p.agent].some((t) => t.toLowerCase().includes(q)))),
-    [q, kind, agent],
+    () => all.filter((p) => kindMatch(p, kind) && (!agent || p.agent === agent) && (!q || [p.name, p.mcpServer, p.session, p.model, p.agent, p.provider, p.error].some((t) => t.toLowerCase().includes(q)))),
+    [all, q, kind, agent],
   );
-  const picked = PACKETS.find((p) => p.n === pick);
+  const picked = tap.packets.find((p) => String(p.seq) === pick);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox params={params} set={set} placeholder="Filter by session, model or text" />
-        <Seg label="Kind" value={kind} options={KIND_FILTER as [string, string][]} onChange={(v) => set({ kind: v || null })} />
-        <Seg label="Stream" value={follow} options={[["follow", "Follow"], ["pause", "Pause"]]} onChange={setFollow} />
+        <SearchBox params={params} set={set} placeholder="Filter by session, model, tool or error" />
+        <Seg label="Kind" value={kind} options={KIND_FILTER} onChange={(v) => set({ kind: v || null })} />
+        <Seg
+          label="Stream"
+          value={follow}
+          options={[["follow", "Follow"], ["pause", "Pause"]]}
+          onChange={(v) => {
+            setHeld(tap.packets);
+            setFollow(v);
+          }}
+        />
       </div>
-      <StatStrip rows={rows} />
+      <StatStrip rows={rows} tap={tap} />
       <section className={cn(CARD, "@container relative overflow-x-auto")}>
         <table className={cn(TABLE, "min-w-0!")}>
           <thead className={HEAD}>
@@ -131,6 +189,7 @@ function Packets({ params, set }: Q) {
               <th className={cn(TH, PHONE, MID)}>Session</th>
               <th className={cn(TH, PHONE, MID3)}>Dir</th>
               <th className={TH}>Kind</th>
+              <th className={cn(TH, PHONE, MID)}>Provider</th>
               <th className={cn(TH, PHONE)}>Model</th>
               <th className={cn(TH, PHONE, MID, "text-right")}>In</th>
               <th className={cn(TH, PHONE, MID, "text-right")}>Out</th>
@@ -140,31 +199,35 @@ function Packets({ params, set }: Q) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => (
-              <tr key={p.n} className={ROW} aria-selected={p.n === pick} onClick={() => set({ packet: p.n === pick ? null : String(p.n) })}>
-                <td className={cn(PHONE, "text-muted-foreground font-mono whitespace-nowrap")}>{p.time}</td>
-                <td className={cn(PHONE, MID2, "whitespace-nowrap")}>{p.agent}</td>
-                <td className={cn(PHONE, MID, "font-mono whitespace-nowrap")}>{p.session}</td>
-                <td className={cn(PHONE, MID3, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
-                <td className="max-md:max-w-[150px] md:min-w-[120px]">
-                  <div className="whitespace-nowrap">{KIND_TEXT[p.kind]}</div>
-                  <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[130px] @3xl:max-w-[200px]">
-                    <span className="@3xl:hidden">{p.agent} · </span>
-                    {p.summary}
-                  </div>
-                </td>
-                <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.model || "-"}</td>
-                <td className={cn(PHONE, MID, NUM)}>{dash(p.tokIn)}</td>
-                <td className={cn(PHONE, MID, NUM)}>{dash(p.tokOut)}</td>
-                <td className={NUM}>{p.ms ? lat(p.ms) : "-"}</td>
-                <td className={cn(PHONE, MID, NUM)}>{bytesText(p.bytes)}</td>
-                <td>
-                  <Pill square tone={p.status === "error" || Number(p.status) >= 400 ? "bad" : "live"}>
-                    {p.status}
-                  </Pill>
-                </td>
-              </tr>
-            ))}
+            {rows.map((p) => {
+              const s = String(p.seq);
+              return (
+                <tr key={s} className={ROW} aria-selected={s === pick} onClick={() => set({ packet: s === pick ? null : s })}>
+                  <td className={cn(PHONE, "text-muted-foreground font-mono whitespace-nowrap")}>{clock(p)}</td>
+                  <td className={cn(PHONE, MID2, "whitespace-nowrap")}>{p.agent}</td>
+                  <td className={cn(PHONE, MID, "max-w-[9rem] truncate font-mono whitespace-nowrap")} title={p.session}>{p.session || "-"}</td>
+                  <td className={cn(PHONE, MID3, "text-muted-foreground font-mono")}>{p.dir === "out" ? "→" : "←"}</td>
+                  <td className="max-md:max-w-[150px] md:min-w-[120px]">
+                    <div className="whitespace-nowrap">{kindText(p.kind)}</div>
+                    <div className="text-muted-foreground truncate font-mono text-[11.5px] max-md:max-w-[150px] md:max-w-[130px] @3xl:max-w-[140px]">
+                      <span className="@3xl:hidden">{p.agent} · </span>
+                      {[p.mcpServer, p.name].filter(Boolean).join(" · ") || p.error || "-"}
+                    </div>
+                  </td>
+                  <td className={cn(PHONE, MID, "text-muted-foreground font-mono whitespace-nowrap")}>{p.provider || "-"}</td>
+                  <td className={cn(PHONE, "font-mono whitespace-nowrap")}>{p.model || "-"}</td>
+                  <td className={cn(PHONE, MID, NUM)}>{dash(p.inputTokens)}</td>
+                  <td className={cn(PHONE, MID, NUM)}>{dash(p.outputTokens)}</td>
+                  <td className={NUM}>{us(Number(p.latencyUs))}</td>
+                  <td className={cn(PHONE, MID, NUM)}>{p.bytes ? bytesText(p.bytes) : "-"}</td>
+                  <td>
+                    <Pill square tone={isError(p) ? "bad" : "live"} title={p.error || undefined}>
+                      {statusOf(p)}
+                    </Pill>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         {rows.length ? null : <Note>No packet matches. Clear the filter to see every agent again.</Note>}
@@ -174,65 +237,90 @@ function Packets({ params, set }: Q) {
       </p>
       {picked ? (
         <RightPanel>
-          <InspectorHead sentence title={`Packet ${picked.n} · ${KIND_TEXT[picked.kind]}`} onClose={() => set({ packet: null })} />
-          <PacketDetail p={picked} />
+          <InspectorHead sentence title={`Packet ${picked.seq} · ${kindText(picked.kind)}`} onClose={() => set({ packet: null })} />
+          <PacketDetail p={picked} tap={tap} />
         </RightPanel>
       ) : null}
     </>
   );
 }
 
-function PacketDetail({ p }: { p: TapPacket }) {
-  const model = p.kind === "req" || p.kind === "res";
-  const provider = providerOf(p);
+function PacketDetail({ p, tap }: { p: AgentPacket; tap: TapState }) {
+  const model = isModel(p);
+  const offered = offeredTools(p, tap.toolSets);
   return (
     <>
       <Sec sentence title="Packet">
         <Kv
           rows={[
-            ["Seq", String(p.n)],
-            ["Time", p.time],
+            ["Seq", String(p.seq)],
+            ["Time", Number.isNaN(timeOf(p)) ? "-" : new Date(timeOf(p)).toISOString()],
             ["Agent", p.agent],
-            ["Provider", provider],
-            ["Session", p.session],
-            ["Turn", p.session === "cc-7f3a" ? TURN_ID : `${p.session}-1`],
-            ["Direction", p.dir === "out" ? "out, to the model or tool" : "in, from the model"],
-            ["Status", p.status],
+            ["Provider", p.provider || "-"],
+            ["Session", p.session || "-"],
+            ["Turn", p.turn ? String(p.turn) : "-"],
+            ["Direction", p.dir === "out" ? "out, to the model or tool" : "in, from the model or tool"],
+            ["Status", statusOf(p)],
           ]}
         />
       </Sec>
-      <Sec sentence title="Cost">
-        <Kv
-          rows={[
-            ["Model", p.model || "-"],
-            ["Tokens in", dash(p.tokIn)],
-            ["Tokens out", dash(p.tokOut)],
-            ["Cache read", model && p.tokIn ? num(Math.round(p.tokIn * 0.8)) : "-"],
-            ["Latency", p.ms ? `${num(p.ms)} ms` : "-"],
-            ["First token", p.ttftMs ? `${num(p.ttftMs)} ms` : "-"],
-            ["Bytes", num(p.bytes)],
-          ]}
-        />
-      </Sec>
+      {model ? (
+        <Sec sentence title="Cost">
+          <Kv
+            rows={[
+              ["Model", p.model || "-"],
+              ["Tokens in", dash(p.inputTokens)],
+              ["Tokens out", dash(p.outputTokens)],
+              ["Cache read", dash(p.cacheReadTokens)],
+              ["Cache write", dash(p.cacheWriteTokens)],
+              ["Latency", us(Number(p.latencyUs))],
+              ["First token", us(Number(p.ttftUs))],
+              ["Bytes", p.bytes ? bytesText(p.bytes) : "-"],
+              ["System prompt", p.systemBytes ? bytesText(p.systemBytes) : "-"],
+              ["Messages", p.messageBytes ? bytesText(p.messageBytes) : "-"],
+              ["Tools offered", offered.length ? `${num(offered.length)}, ${bytesText(offered.reduce((n, t) => n + Number(t.bytes), 0))}` : "-"],
+            ]}
+          />
+        </Sec>
+      ) : (
+        <Sec sentence title={kindText(p.kind)}>
+          <Kv
+            rows={[
+              ["Name", p.name || "-"],
+              ["MCP server", p.mcpServer || "-"],
+              ["Took", us(Number(p.latencyUs))],
+              ["Bytes", p.bytes ? bytesText(p.bytes) : "-"],
+              ["Error", p.error || "-"],
+            ]}
+          />
+        </Sec>
+      )}
       <Sec sentence title={p.dir === "out" ? "Request headers" : "Response headers"} aside={<span className="text-muted-foreground font-mono text-[11px]">secrets masked</span>}>
-        <Headers stack rows={p.headers} empty="None. A local tool or skill call has no HTTP headers." />
-      </Sec>
-      <Sec sentence title="Trace">
-        <Kv rows={[["Source", "gateway"], ["Trace id", hex(p.n, 32).slice(0, 16) + "…"], ["Span id", hex(p.n + 90, 16)]]} />
+        <Headers stack rows={headerRows(p)} empty="None. A local tool, skill or hook has no HTTP headers." />
       </Sec>
       <Sec sentence title="Body">
-        <p className="text-muted-foreground text-[12px] leading-[1.5]">
-          Off. The tap keeps sizes and names, never the text. Start it with <span className="text-foreground font-mono">--tap-bodies</span> to keep masked bodies, cut at 4 KiB.
-        </p>
-        <a href={turnAt(TURN_ID)} className={cn(LINK, "mt-3 inline-block text-[12.5px]")}>
-          Open the turn
-        </a>
+        {p.body.length ? (
+          <p className="text-muted-foreground text-[12px] leading-[1.5]">
+            Kept, masked: {bytesText(p.body.length)}
+            {p.bodyCut ? ", cut at 4 KiB" : ""}. The text is in the packet; this view does not print it.
+          </p>
+        ) : (
+          <p className="text-muted-foreground text-[12px] leading-[1.5]">
+            Off. The tap keeps sizes and names, never the text. Start it with <span className="text-foreground font-mono">--tap-bodies</span> to keep masked bodies, cut at 4 KiB.
+          </p>
+        )}
+        {p.session && p.turn ? (
+          <a href={turnAt(turnId(p.session, Number(p.turn)))} className={cn(LINK, "mt-3 inline-block text-[12.5px]")}>
+            Open the turn
+          </a>
+        ) : null}
       </Sec>
     </>
   );
 }
 
-function Sessions() {
+function Sessions({ tap, agent }: { tap: TapState; agent: string }) {
+  const rows = useMemo(() => sessionRows(tap.packets.filter((p) => !agent || p.agent === agent)), [tap.packets, agent]);
   return (
     <>
       <section className={cn(CARD, "@container relative overflow-x-auto")}>
@@ -243,128 +331,72 @@ function Sessions() {
               <th className={TH}>Agent</th>
               <th className={cn(TH, "@max-7xl:hidden")}>Provider</th>
               <th className={TH}>Model</th>
-              <th className={cn(TH, "@max-5xl:hidden")}>Started</th>
+              <th className={cn(TH, "@max-5xl:hidden")}>Last packet</th>
               <th className={cn(TH, "text-right")}>Turns</th>
               <th className={cn(TH, "text-right")}>Tokens in</th>
               <th className={cn(TH, "text-right")}>Tokens out</th>
+              <th className={cn(TH, "text-right @max-6xl:hidden")}>Tool calls</th>
+              <th className={cn(TH, "text-right @max-6xl:hidden")}>Errors</th>
               <th className={cn(TH, "text-right @max-6xl:hidden")}>Latency p50</th>
               <th className={cn(TH, "text-right @max-6xl:hidden")}>p95</th>
               <th className={cn(TH, "text-right @max-6xl:hidden")}>p99</th>
               <th className={cn(TH, "text-right @6xl:hidden")}>Latency p50 · p95 · p99</th>
-              <th className={TH}>Capture</th>
-              <th className={TH}>Bodies</th>
             </tr>
           </thead>
           <tbody>
-            {SESSIONS.map((s) => {
-              const q = trio(tapStats(PACKETS.filter((p) => p.session === s.id)).latency);
+            {rows.map((s) => {
+              const q = trio(s.latency);
               return (
-              <tr key={s.id} className={ROW}>
-                <td className="font-mono whitespace-nowrap">{s.id}</td>
-                <td>{s.agent}</td>
-                <td className="@max-7xl:hidden">{s.provider}</td>
-                <td className="font-mono whitespace-nowrap">{s.model}</td>
-                <td className="text-muted-foreground font-mono @max-5xl:hidden">{s.started}</td>
-                <td className={NUM}>{s.turns}</td>
-                <td className={NUM}>{s.tokIn === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokIn)}`}</td>
-                <td className={NUM}>{s.tokOut === null ? "n/a" : `${s.approx ? "~" : ""}${num(s.tokOut)}`}</td>
-                {q.map((v, i) => (
-                  <td key={i} className={cn(NUM, "@max-6xl:hidden")}>
-                    {v}
+                <tr key={`${s.agent}\n${s.session}`} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
+                  <td className="max-w-[10rem] truncate font-mono whitespace-nowrap" title={s.session}>
+                    {s.session && s.turns ? (
+                      <a href={turnAt(turnId(s.session, s.turns))} className={LINK} title="The latest turn">
+                        {s.session}
+                      </a>
+                    ) : (
+                      s.session || "-"
+                    )}
                   </td>
-                ))}
-                <td className={cn(NUM, "@6xl:hidden")}>{q.join(" · ")}</td>
-                <td>
-                  <Pill square tone={s.source === "Gateway" ? "live" : "info"}>
-                    {s.source}
-                  </Pill>
-                </td>
-                <td>
-                  <Pill square tone={s.bodies === "off" ? "muted" : "warn"}>
-                    {s.bodies === "off" ? "off" : "masked"}
-                  </Pill>
-                </td>
-              </tr>
+                  <td>{s.agent}</td>
+                  <td className="@max-7xl:hidden">{s.provider || "-"}</td>
+                  <td className="font-mono whitespace-nowrap">{s.model || "-"}</td>
+                  <td className="text-muted-foreground font-mono whitespace-nowrap @max-5xl:hidden">{Number.isFinite(s.last) ? new Date(s.last).toISOString().slice(11, 19) : "-"}</td>
+                  <td className={NUM}>{dash(s.turns)}</td>
+                  <td className={NUM}>{dash(s.inTokens)}</td>
+                  <td className={NUM}>{dash(s.outTokens)}</td>
+                  <td className={cn(NUM, "@max-6xl:hidden")}>{dash(s.toolCalls)}</td>
+                  <td className={cn(NUM, "@max-6xl:hidden", s.errors > 0 && "text-destructive")}>{dash(s.errors)}</td>
+                  {q.map((v, i) => (
+                    <td key={i} className={cn(NUM, "@max-6xl:hidden")}>
+                      {v}
+                    </td>
+                  ))}
+                  <td className={cn(NUM, "@6xl:hidden")}>{q.join(" · ")}</td>
+                </tr>
               );
             })}
           </tbody>
         </table>
+        {rows.length ? null : <Note>No session for this agent in the packets held.</Note>}
       </section>
-      <section className={cn(CARD, "overflow-hidden")}>
-        <div className="border-b px-4 py-3">
-          <h2 className="text-[13px] font-semibold">What each capture source can see</h2>
-          <p className="text-muted-foreground mt-0.5 text-[12px]">The gateway sees the most. The others fill in when an agent cannot be pointed at it.</p>
-        </div>
-        <ul className="divide-y">
-          {SOURCES.map((s) => (
-            <li key={s.name} className="grid gap-x-6 gap-y-1 px-4 py-3 text-[12.5px] md:grid-cols-[110px_1fr_1fr_1fr]">
-              <span className="font-semibold">{s.name}</span>
-              <span className="text-muted-foreground">{s.how}</span>
-              <span>
-                <span className="text-muted-foreground">Sees </span>
-                {s.sees}
-              </span>
-              <span>
-                <span className="text-muted-foreground">Cannot see </span>
-                {s.blind}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <div className="overflow-x-auto border-t">
-          <table className={cn(TABLE, "min-w-[860px]")}>
-            <thead className={HEAD}>
-              <tr>
-                <th className={TH}>Source</th>
-                {CAP_COLS.map((c) => (
-                  <th key={c} className={TH}>
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {CAPS.map((r) => (
-                <tr key={r.name} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top">
-                  <td className="font-medium">{r.name}</td>
-                  {r.cells.map((c, i) => (
-                    <td key={i} className={c.startsWith("No") ? "text-muted-foreground" : undefined}>
-                      {c}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section className={cn(CARD, "px-4 py-3.5")}>
-        <h2 className="text-[13px] font-semibold">Point an agent at the tap</h2>
-        <p className="text-muted-foreground mt-0.5 text-[12px]">Set the variable before you start the agent. Nothing else changes for it.</p>
-        <Snippet lang="shell" text={CONNECT.map(([, env]) => `export ${env}`).join("\n")} />
-      </section>
+      <p className="text-muted-foreground font-mono text-[11px]">
+        {plural(rows.length, "session")} from the last {plural(tap.packets.length, "packet")} held. The tap keeps no session list, so a session is the packets that share one session id. Latency is of its model replies.
+      </p>
+      <Start tap={tap} mode="connect" />
     </>
   );
 }
 
-type Row = { name: string; group: string; calls: number; p50: number; p95: number; p99: number; t50: number; t95: number; t99: number };
-const GROUP_KINDS: Record<string, string> = { Model: "all", Tool: "tool", "MCP server": "tool", Skill: "skill" };
-/** Latency per model, tool, MCP server and skill: the p50, p95 and p99 of its packets, the first token too for a model. Click a heading to sort. */
-function LatencyTable({ kind }: { kind: string }) {
+type Row = { name: string; group: string; calls: number; errors: number; p50: number; p95: number; p99: number; t50: number; t95: number; t99: number };
+const GROUP_KINDS: Record<string, string> = { Model: "all", Tool: "tool", "MCP server": "tool", Skill: "skill", Hook: "all" };
+const nan = (v: number | undefined) => v ?? NaN;
+/** Latency per model, tool, MCP server, skill and hook: the p50, p95 and p99 of its packets that took time, the first token too for a model. Click a heading to sort. */
+function LatencyTable({ kind, packets }: { kind: string; packets: readonly AgentPacket[] }) {
   const [sort, setSort] = useState<{ key: keyof Row; desc: boolean }>({ key: "p99", desc: true });
-  const rows = useMemo(() => {
-    const by = new Map<string, TapPacket[]>();
-    for (const p of PACKETS) {
-      const [group, name] = p.kind === "res" ? ["Model", p.model] : p.kind === "tool" ? ["Tool", p.tool] : p.kind === "mcp" ? ["MCP server", p.server] : p.kind === "skill" ? ["Skill", p.tool] : ["", ""];
-      if (group && name) by.set(`${group}\n${name}`, [...(by.get(`${group}\n${name}`) ?? []), p]);
-    }
-    return [...by].map(([k, ps]): Row => {
-      const [group, name] = k.split("\n");
-      const s = tapStats(ps);
-      const n = (x: number | undefined) => x ?? NaN;
-      return { name, group, calls: s.calls, p50: n(s.latency?.p50), p95: n(s.latency?.p95), p99: n(s.latency?.p99), t50: n(s.ttft?.p50), t95: n(s.ttft?.p95), t99: n(s.ttft?.p99) };
-    });
-  }, []);
+  const rows = useMemo(
+    () => latencyRows(packets).map((r): Row => ({ name: r.name, group: r.group, calls: r.calls, errors: r.errors, p50: nan(r.latency?.p50), p95: nan(r.latency?.p95), p99: nan(r.latency?.p99), t50: nan(r.ttft?.p50), t95: nan(r.ttft?.p95), t99: nan(r.ttft?.p99) })),
+    [packets],
+  );
   const shown = rows
     .filter((r) => kind === "all" || GROUP_KINDS[r.group] === kind)
     .sort((a, b) => {
@@ -380,12 +412,14 @@ function LatencyTable({ kind }: { kind: string }) {
       </button>
     </th>
   );
-  const cell = (v: number) => (Number.isNaN(v) ? "-" : latencyText(v));
+  const cell = (v: number) => (Number.isNaN(v) ? "-" : usText(v));
   return (
     <section className={cn(CARD, "relative overflow-x-auto")}>
       <div className="border-b px-4 py-3">
-        <h2 className="text-[13px] font-semibold">Latency by model, tool, MCP server and skill</h2>
-        <p className="text-muted-foreground mt-0.5 text-[12px]">Percentiles by nearest rank over the packets that took time. First token is for streamed model responses.</p>
+        <h2 className="text-[13px] font-semibold">Latency by model, tool, MCP server, skill and hook</h2>
+        <p className="text-muted-foreground mt-0.5 text-[12px]">
+          Worked out here, by nearest rank, from the packets held and only those that took time; the efficiency rpc has no per-tool latency. A dash means none took time. First token is for streamed model responses.
+        </p>
       </div>
       <table className={cn(TABLE, "min-w-[900px]")}>
         <thead className={HEAD}>
@@ -393,6 +427,7 @@ function LatencyTable({ kind }: { kind: string }) {
             {head("name", "Name", false)}
             {head("group", "Group", false)}
             {head("calls", "Calls")}
+            {head("errors", "Errors")}
             {head("p50", "p50")}
             {head("p95", "p95")}
             {head("p99", "p99")}
@@ -407,6 +442,7 @@ function LatencyTable({ kind }: { kind: string }) {
               <td className="font-mono">{r.name}</td>
               <td className="text-muted-foreground">{r.group}</td>
               <td className={NUM}>{num(r.calls)}</td>
+              <td className={cn(NUM, r.errors > 0 && "text-destructive")}>{dash(r.errors)}</td>
               {[r.p50, r.p95, r.p99, r.t50, r.t95, r.t99].map((v, i) => (
                 <td key={i} className={NUM}>
                   {cell(v)}
@@ -416,143 +452,205 @@ function LatencyTable({ kind }: { kind: string }) {
           ))}
         </tbody>
       </table>
+      {shown.length ? null : <Note>Nothing of this kind in the packets held.</Note>}
     </section>
   );
 }
 
 const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "-");
-function Efficiency() {
+/** Offered against called, from GetAgentEfficiency, then the latency table and each model's own percentiles. */
+function Efficiency({ tap, agent }: { tap: TapState; agent: string }) {
   const [kind, setKind] = useState("all");
-  const [win, setWin] = useState("24h");
-  const tools = OFFERS.filter((o) => o.kind === "tool");
-  const rows = OFFERS.filter((o) => kind === "all" || (kind === "tool" ? o.kind === "tool" : o.kind === "skill"));
-  const defBytes = tools.reduce((n, o) => n + o.defBytes, 0);
-  const unused = tools.filter((o) => !o.called);
-  const unusedBytes = unused.reduce((n, o) => n + o.defBytes, 0);
-  const offered = tools.reduce((n, o) => n + o.offered, 0);
-  const called = tools.reduce((n, o) => n + o.called, 0);
-  const errored = tools.reduce((n, o) => n + o.errored, 0);
-  const retries = tools.reduce((n, o) => n + o.retries, 0);
-  const tok = (b: number) => Math.round(b / BYTES_PER_TOKEN);
-  const skillBytes = OFFERS.filter((o) => o.kind === "skill").reduce((n, o) => n + o.defBytes, 0);
+  const eff = useLoad((signal) => getEfficiency(agent, signal), `eff:${agent}`, 10000);
+  const packets = useMemo(() => tap.packets.filter((p) => !agent || p.agent === agent), [tap.packets, agent]);
+  const e = eff.data;
+  const err = tapError(eff.error);
+  const tools = (e?.tools ?? []).filter((t) => t.kind !== "skill_load");
+  const skills = (e?.tools ?? []).filter((t) => t.kind === "skill_load");
+  const rows = (e?.tools ?? []).filter((t) => kind === "all" || (kind === "skill" ? t.kind === "skill_load" : t.kind !== "skill_load"));
+  const sum = (xs: typeof tools, f: (t: (typeof tools)[number]) => bigint) => xs.reduce((a, t) => a + Number(f(t)), 0);
+  const offeredRows = tools.filter((t) => t.offered > 0n);
+  const unused = offeredRows.filter((t) => t.called === 0n);
+  const offers = sum(offeredRows, (t) => t.offered);
+  const used = offers - sum(offeredRows, (t) => t.offeredUnused);
+  const defBytes = sum(offeredRows, (t) => t.definitionBytes);
+  const results = packets.filter((p) => p.kind === "tool_result");
+  const failed = results.filter(isError).length;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Seg label="Kind" value={kind} options={[["all", "All"], ["tool", "MCP tools"], ["skill", "Skills"]]} onChange={setKind} />
-        <Seg label="Window" value={win} options={[["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"]]} onChange={setWin} />
+        <Seg label="Kind" value={kind} options={[["all", "All"], ["tool", "Tools and MCP"], ["skill", "Skills"]]} onChange={setKind} />
+        {e ? <span className="text-muted-foreground font-mono text-[11px]">{plural(Number(e.toSeq - e.fromSeq) + 1, "packet")} read{e.rowsCut ? " · rows cut" : ""}</span> : null}
       </div>
-      <div className="@container">
-        <div className="grid gap-3 @lg:grid-cols-2 @lg:[&>:last-child]:col-span-2 @4xl:grid-cols-5 @4xl:[&>:last-child]:col-span-1">
-          <Kpi label="Tool definitions" value={`~${num(tok(defBytes))} tokens`} sub={`estimate from ${bytesText(defBytes)} per turn, ${plural(tools.length, "tool")}, skill listings add ~${num(tok(skillBytes))}`} />
-          <Kpi label="Never called" value={`${unused.length} of ${tools.length}`} sub={`${pct(unused.length, tools.length)} · ~${num(tok(unusedBytes))} of the tokens, estimate`} level="watch" />
-          <Kpi label="Offers used" value={pct(called, offered)} sub={`${num(called)} of ${num(offered)} offers led to a call`} />
-          <Kpi label="Call success" value={pct(called - errored, called)} sub={`${num(called - errored)} of ${num(called)}, ${num(errored)} errored`} />
-          <Kpi label="Retries" value={num(retries)} sub={`${pct(retries, called)} of calls`} />
+      {err ? <Note>{err.refused ? "This gateway does not allow reading agent efficiency." : `Efficiency could not be read: ${err.text}`}</Note> : null}
+      {e && !e.tools.length && !e.models.length ? <Note>No request has been seen yet that offered tools, so there is nothing to compare. It fills in as an agent works through the tap.</Note> : null}
+      {e ? (
+        <div className="@container">
+          <div className="grid gap-3 @lg:grid-cols-2 @lg:[&>:last-child]:col-span-2 @4xl:grid-cols-4 @4xl:[&>:last-child]:col-span-1">
+            <Kpi label="Tool definitions" value={`~${num(tok(defBytes))} tokens`} sub={`estimate from ${bytesText(defBytes)} the largest requests offered, ${plural(offeredRows.length, "tool")}, ${plural(skills.length, "skill tool")} apart`} />
+            <Kpi label="Never called" value={`${unused.length} of ${offeredRows.length}`} sub={`${pct(unused.length, offeredRows.length)} · ~${num(tok(sum(unused, (t) => t.definitionBytes)))} of the tokens, estimate`} level={unused.length ? "watch" : undefined} />
+            <Kpi label="Offers used" value={pct(used, offers)} sub={`${num(used)} of ${num(offers)} replies that could call a tool did`} />
+            <Kpi label="Call success" value={pct(results.length - failed, results.length)} sub={results.length ? `${num(results.length - failed)} of ${num(results.length)} tool results held, ${num(failed)} errored` : "no tool result held yet"} />
+          </div>
         </div>
-      </div>
-      <LatencyTable kind={kind} />
-      <section className={cn(CARD, "relative overflow-x-auto")}>
-        <table className={cn(TABLE, "min-w-[980px]")}>
-          <thead className={HEAD}>
-            <tr>
-              <th className={TH}>Name</th>
-              <th className={cn(TH, "text-right")} title="Bytes the definition adds to every turn; tokens are an estimate">
-                Definition per turn
-              </th>
-              <th className={cn(TH, "text-right")}>Offered</th>
-              <th className={cn(TH, "text-right")}>Loaded</th>
-              <th className={cn(TH, "text-right")}>Called</th>
-              <th className={cn(TH, "text-right")}>Success</th>
-              <th className={cn(TH, "text-right")}>Retries</th>
-              <th className={cn(TH, "text-right")}>Median tokens around a call</th>
-              <th className={cn(TH, "text-right")}>Offered, unused</th>
-              <th className={cn(TH, "text-right")}>Errored</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((o: Offer) => (
-              <tr key={o.name} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
-                <td>
-                  <span className="font-mono">{o.name}</span> {o.kind === "skill" ? <Pill square>Skill</Pill> : null}
-                </td>
-                <td className={NUM}>
-                  {bytesText(o.defBytes)}
-                  <div className="text-muted-foreground text-[11px]">~{num(tok(o.defBytes))} tokens est.</div>
-                </td>
-                <td className={NUM}>{num(o.offered)}</td>
-                <td className={NUM}>{num(o.loaded)}</td>
-                <td className={NUM}>{dash(o.called)}</td>
-                <td className={NUM}>{o.called ? pct(o.called - o.errored, o.called) : "-"}</td>
-                <td className={NUM}>{dash(o.retries)}</td>
-                <td className={NUM}>{dash(o.median)}</td>
-                <td className={cn(NUM, !o.called && "text-[var(--tone-amber,inherit)]")}>{num(o.offered - o.called)}</td>
-                <td className={cn(NUM, o.errored ? "text-destructive" : "")}>{dash(o.errored)}</td>
+      ) : null}
+      <LatencyTable kind={kind} packets={packets} />
+      {e?.models.length ? (
+        <section className={cn(CARD, "relative overflow-x-auto")}>
+          <div className="border-b px-4 py-3">
+            <h2 className="text-[13px] font-semibold">Models</h2>
+            <p className="text-muted-foreground mt-0.5 text-[12px]">The gateway's own figures over each model's last replies.</p>
+          </div>
+          <table className={cn(TABLE, "min-w-[760px]")}>
+            <thead className={HEAD}>
+              <tr>
+                <th className={TH}>Model</th>
+                <th className={cn(TH, "text-right")}>Replies</th>
+                <th className={cn(TH, "text-right")}>Errors</th>
+                <th className={cn(TH, "text-right")}>Tokens in</th>
+                <th className={cn(TH, "text-right")}>Tokens out</th>
+                <th className={cn(TH, "text-right")}>Latency p50</th>
+                <th className={cn(TH, "text-right")}>p95</th>
+                <th className={cn(TH, "text-right")}>p99</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+            </thead>
+            <tbody>
+              {e.models.map((m) => {
+                const s = m.summary;
+                const q = trio(s ? { p50: Number(s.latencyP50Us), p95: Number(s.latencyP95Us), p99: Number(s.latencyP99Us) } : null);
+                return (
+                  <tr key={m.model} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td:first-child]:pl-3.5">
+                    <td className="font-mono">{m.model || "-"}</td>
+                    <td className={NUM}>{dash(Number(s?.replies ?? 0n))}</td>
+                    <td className={NUM}>{dash(Number(s?.errors ?? 0n))}</td>
+                    <td className={NUM}>{dash(Number(s?.inputTokens ?? 0n))}</td>
+                    <td className={NUM}>{dash(Number(s?.outputTokens ?? 0n))}</td>
+                    {q.map((v, i) => (
+                      <td key={i} className={NUM}>
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+      {rows.length ? (
+        <section className={cn(CARD, "relative overflow-x-auto")}>
+          <table className={cn(TABLE, "min-w-[860px]")}>
+            <thead className={HEAD}>
+              <tr>
+                <th className={TH}>Name</th>
+                <th className={cn(TH, "text-right")} title="Bytes the definition adds to every request that offers it; tokens are an estimate">
+                  Definition per turn
+                </th>
+                <th className={cn(TH, "text-right")}>Offered</th>
+                <th className={cn(TH, "text-right")}>Called</th>
+                <th className={cn(TH, "text-right")}>Offered, unused</th>
+                <th className={cn(TH, "text-right")} title="Median input and output tokens of the reply that asked for the call and the next reply">
+                  Median tokens around a call
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={`${t.kind}\n${t.mcpServer}\n${t.name}`} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
+                  <td>
+                    <span className="font-mono">{[t.mcpServer, t.name].filter(Boolean).join(" · ") || "-"}</span> {t.kind === "skill_load" ? <Pill square>Skill</Pill> : t.kind === "mcp_call" ? <Pill square>MCP</Pill> : null}
+                    {t.name ? null : <div className="text-muted-foreground text-[11px]">the whole server, connected by the provider</div>}
+                  </td>
+                  <td className={NUM}>
+                    {t.definitionBytes ? bytesText(t.definitionBytes) : "-"}
+                    {t.definitionBytes ? <div className="text-muted-foreground text-[11px]">~{num(tok(Number(t.definitionBytes)))} tokens est.</div> : null}
+                  </td>
+                  <td className={NUM}>{dash(Number(t.offered))}</td>
+                  <td className={NUM}>{dash(Number(t.called))}</td>
+                  <td className={cn(NUM, t.offered > 0n && t.called === 0n && "text-amber-600")}>{dash(Number(t.offeredUnused))}</td>
+                  <td className={NUM}>{dash(Number(t.tokensAroundP50))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {e && e.cutRequests > 0n ? <Note>{plural(Number(e.cutRequests), "reply")} offered 256 tools or more; the tap keeps the first 256, so later tools are missing from Offered.</Note> : null}
+        </section>
+      ) : null}
     </>
   );
 }
 
-const TURN_TABS = [["timeline", "Timeline"], ["tools", "Tool calls"], ["sse", "SSE events"], ["raw", "Raw"]] as const;
+const TURN_TABS = [["timeline", "Timeline"], ["tools", "Tool calls"], ["raw", "Raw"]] as const;
 
-/** One agent turn: its model calls, tool calls and MCP calls on the Debugger's waterfall. */
+/** One agent turn of a session: its model calls, tool calls and MCP calls on the Debugger's waterfall. `id` is "<session>~<turn>". */
 export function TurnView({ id }: { id: string }) {
-  const { params, set } = useHashQuery();
+  const { params } = useHashQuery();
   const view = TURN_TABS.find(([v]) => v === params.get("view"))?.[0] ?? "timeline";
-  const t = TURN;
-  const stats: [string, string][] = [
-    ["Provider", t.provider],
-    ["Latency", `${num(t.latencyMs)} ms`],
-    ["First token", `${t.ttftMs} ms`],
-    ["Tokens", `${num(t.tokIn)} in, ${num(t.tokOut)} out`],
-    ["Cache read", `${num(t.cacheRead)} (${t.cachePct})`],
-    ["Tool definitions", `${t.toolDefBytes}, ~${num(7180)} tokens est.`],
-    ["Packets", String(t.packets)],
-    ["Tool latency, session", (([a, b, c]) => `p50 ${a} · p95 ${b} · p99 ${c}`)(trio(tapStats(PACKETS.filter((p) => p.session === t.session && p.kind === "tool")).latency))],
-  ];
+  const turn = useLoad((signal) => getTurn(id, signal), `turn:${id}`);
+  const t = turn.data;
+  const err = tapError(turn.error);
+  const spans = useMemo(() => (t ? turnSpans(t) : []), [t]);
+  const req = t?.packets.find((p) => p.kind === "model_request");
+  const res = t?.packets.find((p) => p.kind === "model_response");
+  const others = (t?.packets ?? []).filter((p) => !isModel(p));
+  const toolLat = quantiles(others.map((p) => Number(p.latencyUs)).filter((v) => v > 0));
+  const defBytes = req?.toolSet ? Number(t?.toolSets.find((s) => s.id === req.toolSet)?.bytes ?? 0n) : 0;
+  const stats: [string, string][] = t
+    ? [
+        ["Provider", res?.provider || req?.provider || "-"],
+        ["Latency", us(Number(res?.latencyUs ?? 0n))],
+        ["First token", us(Number(res?.ttftUs ?? 0n))],
+        ["Tokens", res ? `${num(res.inputTokens)} in, ${num(res.outputTokens)} out` : "-"],
+        ["Cache read", res ? num(res.cacheReadTokens) : "-"],
+        ["Tool definitions", defBytes ? `${bytesText(defBytes)}, ~${num(tok(defBytes))} tokens est.` : "-"],
+        ["Packets", String(t.packets.length)],
+        ["Tool latency, this turn", toolLat ? `p50 ${us(toolLat.p50)} · p95 ${us(toolLat.p95)} · p99 ${us(toolLat.p99)}` : "-"],
+      ]
+    : [];
+  const { session, turn: n } = splitId(id);
   return (
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("tap")} text="Agent tap" />
       <header className="min-w-0">
         <h1 className="flex flex-wrap items-baseline gap-x-2 text-[18px] font-semibold tracking-[-0.01em]">
-          <span className="font-mono">{id}</span>
+          <span className="font-mono">Turn {n}</span>
           <span className="text-muted-foreground text-[14px] font-normal">
-            {t.agent}, session {t.session}, {t.model}
+            {[req?.agent ?? res?.agent, session && `session ${session}`, res?.model || req?.model].filter(Boolean).join(", ")}
           </span>
         </h1>
-        <p className="text-muted-foreground mt-1 font-mono text-[11.5px]">
-          started {t.started} · {t.capture} capture · bodies off
-        </p>
+        <p className="text-muted-foreground mt-1 font-mono text-[11.5px]">{t?.packets[0] && !Number.isNaN(timeOf(t.packets[0])) ? `started ${new Date(timeOf(t.packets[0])).toISOString()} · ` : ""}bodies off unless the tap keeps them</p>
       </header>
-      <section className={cn(CARD, "px-4 py-3")}>
-        <Facts rows={stats} />
-      </section>
-      <TabNav label="Turn views" current={view} tabs={TURN_TABS.map(([k, text]) => ({ key: k, href: turnAt(id, k), text }))} />
-      {view === "timeline" ? <Spans spans={TURN_SPANS} length={t.latencyMs} pick0={1} note="Model calls are green, the tools the agent ran and the MCP calls under them are blue." /> : null}
-      {view === "sse" ? <Spans spans={SSE_SPANS} length={2140} pick0={0} note={`First token after ${t.ttftMs} ms. Each event of the stream is on the root span.`} /> : null}
-      {view === "tools" ? <ToolCalls /> : null}
-      {view === "raw" ? <Raw masked={params.get("bodies") === "masked"} /> : null}
-      {params.get("noop") ? <span onClick={() => set({})} /> : null}
+      {err ? <Note>{err.refused ? "This gateway does not allow reading agent traffic." : `This turn could not be read: ${err.text}`}</Note> : null}
+      {!t && !err ? <Note>Reading the turn.</Note> : null}
+      {t ? (
+        <section className={cn(CARD, "px-4 py-3")}>
+          <Facts rows={stats} />
+        </section>
+      ) : null}
+      {t ? <TabNav label="Turn views" current={view} tabs={TURN_TABS.map(([k, text]) => ({ key: k, href: turnAt(id, k), text }))} /> : null}
+      {t && view === "timeline" ? <Spans spans={spans} note="Model calls are green, the tools the agent ran and the MCP calls under them are blue. The first byte and each result are events on the model call." /> : null}
+      {t && view === "tools" ? <ToolCalls rows={others} /> : null}
+      {t && view === "raw" ? <Raw req={req} res={res} /> : null}
     </div>
   );
 }
+const splitId = (id: string) => splitTurn(id);
 
-function Spans({ spans, length, pick0, note }: { spans: typeof TURN_SPANS; length: number; pick0: number; note: string }) {
+function Spans({ spans, note }: { spans: ReturnType<typeof turnSpans>; note: string }) {
   const { params, set } = useHashQuery();
   const bars = useMemo(() => waterfall(spans), [spans]);
   const asked = params.get("span") ?? "";
-  const pick = asked === "none" ? "" : bars.some((b) => b.span.span_id === asked) ? asked : (bars[pick0]?.span.span_id ?? "");
+  const pick = asked === "none" ? "" : bars.some((b) => b.span.span_id === asked) ? asked : (bars[0]?.span.span_id ?? "");
   const picked = bars.find((b) => b.span.span_id === pick)?.span;
-  const t0 = Math.min(...spans.map((s) => usOf(s.start)));
+  const starts = spans.map((s) => usOf(s.start)).filter(Number.isFinite);
+  const t0 = starts.length ? Math.min(...starts) : 0;
+  const length = Math.max(1, ...spans.map((s) => (Number.isFinite(usOf(s.start)) ? usOf(s.start) - t0 : 0) + Number(s.duration_us)));
   return (
     <>
       <section className={cn(CARD, "overflow-hidden")}>
         <div className="text-muted-foreground border-b px-3.5 py-2.5 text-[12px]">{note}</div>
         <div className="overflow-x-auto">
-          <Waterfall bars={bars} length={length * 1000} pick={pick} onPick={(s) => set({ span: s === pick ? "none" : s })} />
+          <Waterfall bars={bars} length={length} pick={pick} onPick={(s) => set({ span: s === pick ? "none" : s })} />
         </div>
         <Legend bars={bars} />
       </section>
@@ -566,74 +664,71 @@ function Spans({ spans, length, pick0, note }: { spans: typeof TURN_SPANS; lengt
   );
 }
 
-function ToolCalls() {
+function ToolCalls({ rows }: { rows: readonly AgentPacket[] }) {
   return (
     <section className={cn(CARD, "relative overflow-x-auto")}>
-      <table className={cn(TABLE, "min-w-[760px]")}>
+      <table className={cn(TABLE, "min-w-[720px]")}>
         <thead className={HEAD}>
           <tr>
-            <th className={TH}>Tool</th>
-            <th className={TH}>Call id</th>
+            <th className={TH}>Kind</th>
+            <th className={TH}>Name</th>
             <th className={TH}>Through</th>
-            <th className={TH}>Arguments</th>
-            <th className={TH}>Result</th>
+            <th className={cn(TH, "text-right")}>Bytes</th>
             <th className={cn(TH, "text-right")}>Took</th>
             <th className={TH}>Status</th>
           </tr>
         </thead>
         <tbody>
-          {TOOL_CALLS.map((c) => (
-            <tr key={c.id} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
-              <td className="font-mono">{c.tool}</td>
-              <td className="text-muted-foreground font-mono">{c.id}</td>
-              <td>{c.source}</td>
-              <td className="text-muted-foreground font-mono text-[11.5px]">{c.args}</td>
-              <td>{c.result}</td>
-              <td className={NUM}>{c.ms} ms</td>
+          {rows.map((p) => (
+            <tr key={String(p.seq)} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5">
+              <td className="whitespace-nowrap">{kindText(p.kind)}</td>
+              <td className="font-mono">{p.name || "-"}</td>
+              <td>{p.mcpServer || p.provider || "-"}</td>
+              <td className={NUM}>{p.bytes ? bytesText(p.bytes) : "-"}</td>
+              <td className={NUM}>{us(Number(p.latencyUs))}</td>
               <td>
-                <Pill square tone="live">
-                  {c.status}
+                <Pill square tone={isError(p) ? "bad" : "live"} title={p.error || undefined}>
+                  {statusOf(p)}
                 </Pill>
+                {p.error ? <div className="text-muted-foreground mt-1 max-w-[260px] text-[11.5px] break-words">{p.error}</div> : null}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {rows.length ? null : <Note>This turn ran no tool, MCP call, skill or hook that the tap saw.</Note>}
     </section>
   );
 }
 
-/** The first packet of the sample turn's session in one direction: the request or the response the Raw view shows headers of. */
-const turnPacket = (dir: "out" | "in") => PACKETS.find((p) => p.session === TURN.session && p.kind === (dir === "out" ? "req" : "res"));
-function Raw({ masked }: { masked: boolean }) {
+/** The request and response headers of the turn's model call, secrets masked, and where the bodies are. */
+function Raw({ req, res }: { req: AgentPacket | undefined; res: AgentPacket | undefined }) {
   return (
     <>
-      {[RAW[0], ...(["out", "in"] as const).map((d) => ({ head: d === "out" ? "Request headers" : "Response headers", headers: turnPacket(d)?.headers })), ...(masked ? RAW.slice(1) : [])].map((b) => (
-        <section key={b.head} className={cn(CARD, "overflow-hidden")}>
+      {([["Request headers", req], ["Response headers", res]] as const).map(([head, p]) => (
+        <section key={head} className={cn(CARD, "overflow-hidden")}>
           <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
-            <span className="font-mono text-[12px] font-semibold">{b.head}</span>
-            {"headers" in b ? <span className="text-muted-foreground font-mono text-[11px]">secrets masked</span> : null}
+            <span className="font-mono text-[12px] font-semibold">{head}</span>
+            <span className="text-muted-foreground font-mono text-[11px]">secrets masked</span>
           </div>
           <div className="px-4 py-3">
-            {"headers" in b ? <Headers rows={b.headers} empty="No headers were kept for this turn." /> : <Facts keys rows={b.lines.map(([k, v]) => [k, <span key={k} className="font-mono text-[12px]">{v}</span>])} />}
+            <Headers rows={p ? headerRows(p) : undefined} empty="No headers were kept for this turn." />
           </div>
         </section>
       ))}
-      {masked ? null : (
-        <section className={cn(CARD, "overflow-hidden")}>
-          <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
-            <span className="text-[12.5px] font-semibold">Request and response bodies</span>
-            <Pill square>off</Pill>
-          </div>
-          <div className="px-4 py-3.5">
-            <p className="text-muted-foreground max-w-[640px] text-[12.5px] leading-[1.55]">
-              Bodies are not kept by default. The tap shows sizes, names and counts for this turn, and the headers above with the credentials left out. To keep the text of each request and
-              response, masked and cut at 4 KiB, start the gateway with the flag below.
-            </p>
-            <Snippet lang="shell" text="ahto serve --tap-bodies" />
-          </div>
-        </section>
-      )}
+      <section className={cn(CARD, "overflow-hidden")}>
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+          <span className="text-[12.5px] font-semibold">Request and response bodies</span>
+          <Pill square>{req?.body.length || res?.body.length ? "kept" : "off"}</Pill>
+        </div>
+        <div className="px-4 py-3.5">
+          <p className="text-muted-foreground max-w-[640px] text-[12.5px] leading-[1.55]">
+            Bodies are not kept by default. The tap shows sizes, names and counts, and the headers above with the credentials left out. To keep the text of each request and response, masked and
+            cut at 4 KiB, start the gateway with the flag below.
+          </p>
+          <Snippet lang="shell" text="ahto serve --tap-bodies" />
+        </div>
+      </section>
     </>
   );
 }

@@ -60,9 +60,6 @@ export function percentile(values: readonly number[], p: number): number {
   return sorted[Math.min(sorted.length, Math.max(1, Math.ceil((p / 100) * sorted.length))) - 1];
 }
 
-/** A latency: "410 ms" under a second, then msText: "1.9 s". */
-export const latencyText = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : msText(ms));
-
 /** A date as the design writes it: Jul 28, 2023. */
 export const dayText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

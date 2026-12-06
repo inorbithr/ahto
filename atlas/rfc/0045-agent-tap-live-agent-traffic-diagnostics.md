@@ -551,3 +551,18 @@ oversize case, which is the intended bound change, and passes on the new one. Ra
   `chatAgent.turn` adds input, output and cache-read tokens before it checks for a stream
   error, and `loop` sends one usage event for a failed turn. Test: `TestChatStreamShapes`
   (usage chunk, then a cut chunk).
+
+## UI (2026-12-06)
+
+The UI is a tab of the Debugger, `#/debugger?tab=tap` (study 0052, PRD 0002 chunk 100), on these calls only:
+
+| View | Call |
+| --- | --- |
+| Packets, follow | `ListAgentTraffic`, `WatchAgentTraffic` (polls when the watch is unserved) |
+| Turn page: timeline, tool calls, raw | `GetAgentTurn` |
+| Efficiency | `GetAgentEfficiency`, plus percentiles worked out from the packets held |
+| Sessions | none of its own: grouped from the packets held |
+
+It renders `tool_result`, `skill_load`, `mcp_connect` and `hook` packets, shows the provider as sent (so
+`hooks` appears as it is), and shows `otlp_address`. Bodies are never shown. A public gateway refuses every tap rpc
+and hides the Debugger. Not yet proven live: the OpenAI Responses route and a real Claude Code session.

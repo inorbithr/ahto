@@ -1,47 +1,72 @@
-// The Agent tap sample's latency numbers: they come from the packets through one helper. Written for ahto on 2026-12-04.
+// The Agent tap view's data helpers (src/agent-tap.ts) over hand-built packets. Written for ahto on 2026-12-06.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PACKETS, tapStats } from "../src/agent-tap-sample.ts";
+import { create } from "@bufbuild/protobuf";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { AgentPacketSchema, SpanSchema, GetAgentTurnResponseSchema, ListAgentTrafficResponseSchema, WatchAgentTrafficResponseSchema } from "../src/gen/ahto/debug/v1/debug_pb.ts";
+import type { AgentPacket } from "../src/gen/ahto/debug/v1/debug_pb.ts";
+import { agentCounts, foldTraffic, latencyRows, quantiles, sessionRows, splitTurn, turnId, turnSpans } from "../src/agent-tap.ts";
 
-test("tapStats: a long tail, so p99 is above p95 above p50, for latency and first token", () => {
-  const s = tapStats(PACKETS);
-  assert.ok(s.latency && s.ttft);
-  for (const q of [s.latency, s.ttft]) {
-    assert.ok(q.p50 < q.p95, `p50 ${q.p50} < p95 ${q.p95}`);
-    assert.ok(q.p95 < q.p99, `p95 ${q.p95} < p99 ${q.p99}`);
-  }
+let seq = 0n;
+const pkt = (o: Partial<AgentPacket>): AgentPacket => create(AgentPacketSchema, { seq: ++seq, agent: "claude", session: "s1", turn: 1n, time: timestampFromMs(1_700_000_000_000 + Number(seq) * 1000), ...o } as never);
+
+test("foldTraffic: a list replaces, a watch adds once and a repeated seq is ignored", () => {
+  const a = pkt({ kind: "model_response", model: "m" });
+  const list = create(ListAgentTrafficResponseSchema, { packets: [a], enabled: true, addr: "x:1", otlpAddress: "x:2", nextSeq: a.seq + 1n });
+  const s0 = foldTraffic(null, { list });
+  assert.equal(s0.packets.length, 1);
+  assert.equal(s0.otlpAddress, "x:2");
+  const b = pkt({ kind: "tool_result", name: "Read" });
+  const watch = create(WatchAgentTrafficResponseSchema, { frame: { case: "packet", value: b } });
+  const s1 = foldTraffic(s0, { watch });
+  assert.deepEqual(s1.packets.map((p) => p.seq), [b.seq, a.seq], "newest first");
+  assert.equal(foldTraffic(s1, { watch }).packets.length, 2, "the same seq is not added twice");
 });
 
-test("tapStats: counts only packets that took time, and no first token means no quantiles", () => {
-  const s = tapStats(PACKETS.filter((p) => p.kind === "req"));
-  assert.equal(s.latency, null);
-  assert.equal(s.ttft, null);
-  assert.equal(s.calls, 0);
-  assert.equal(tapStats(PACKETS).calls, PACKETS.filter((p) => p.ms > 0).length);
+test("quantiles: nearest rank, null when there is nothing", () => {
+  assert.equal(quantiles([]), null);
+  const q = quantiles(Array.from({ length: 100 }, (_, i) => i + 1));
+  assert.deepEqual(q, { p50: 50, p95: 95, p99: 99 });
 });
 
-test("headers: secrets are masked in the data, safe headers are shown as sent", async () => {
-  const { PACKETS } = await import("../src/agent-tap-sample.ts");
-  const secret = /^(authorization|x-api-key|cookie|set-cookie|chatgpt-account-id)$/i;
-  let seen = 0;
-  for (const p of PACKETS) {
-    for (const h of p.headers ?? []) {
-      if (secret.test(h.name)) { seen++; assert.match(h.value, /<masked>/, `${h.name} on packet ${p.n}`); }
-    }
-  }
-  assert.ok(seen > 100);
-  const req = PACKETS.find((p) => p.agent === "claude" && p.kind === "req")!;
-  const get = (n: string) => req.headers!.find((h) => h.name === n)?.value;
-  assert.equal(get("anthropic-version"), "2023-06-01");
-  assert.match(get("user-agent")!, /^claude-cli\//);
-  assert.equal(get("x-claude-code-session-id"), req.session);
-  assert.equal(PACKETS.find((p) => p.kind === "tool")!.headers!.length, 0);
+test("latencyRows: a tool seen as call and result counts once; no time means no percentile", () => {
+  const rows = latencyRows([
+    pkt({ kind: "tool_call", name: "Read" }),
+    pkt({ kind: "tool_result", name: "Read", latencyUs: 2000n }),
+    pkt({ kind: "tool_result", name: "Read", latencyUs: 4000n, error: "boom" }),
+    pkt({ kind: "model_response", model: "m", latencyUs: 9000n, ttftUs: 1000n }),
+    pkt({ kind: "skill_load", name: "ahto-mcp" }),
+  ]);
+  const read = rows.find((r) => r.name === "Read")!;
+  assert.equal(read.calls, 2);
+  assert.equal(read.errors, 1);
+  assert.equal(read.latency?.p50, 2000);
+  assert.equal(rows.find((r) => r.name === "m")!.ttft?.p50, 1000);
+  assert.equal(rows.find((r) => r.name === "ahto-mcp")!.latency, null);
 });
 
-test("tapStats reads a backend summary when given and falls back to the helper", async () => {
-  const { PACKETS, SUMMARY, tapStats } = await import("../src/agent-tap-sample.ts");
-  const sent = { latency_ms: { p50: 1, p95: 2, p99: 3 }, ttft_ms: null };
-  assert.deepEqual(tapStats(PACKETS, sent).latency, sent.latency_ms);
-  assert.equal(tapStats(PACKETS, sent).ttft, null);
-  assert.deepEqual(tapStats(PACKETS).latency, SUMMARY.latency_ms);
+test("sessionRows and agentCounts group by agent and session", () => {
+  const ps = [
+    pkt({ kind: "model_response", model: "m", inputTokens: 10n, outputTokens: 5n, latencyUs: 100n }),
+    pkt({ kind: "tool_call", name: "Bash", turn: 2n }),
+    pkt({ kind: "model_response", agent: "codex", session: "s2", model: "g", inputTokens: 1n }),
+  ];
+  const rows = sessionRows(ps);
+  assert.equal(rows.length, 2);
+  const s1 = rows.find((r) => r.session === "s1")!;
+  assert.deepEqual([s1.turns, s1.packets, s1.inTokens, s1.outTokens, s1.toolCalls], [2, 2, 10, 5, 1]);
+  assert.deepEqual(agentCounts(ps), [["claude", 2], ["codex", 1]]);
+});
+
+test("turn ids round trip", () => {
+  assert.deepEqual(splitTurn(turnId("abc", 3)), { session: "abc", turn: 3 });
+});
+
+test("turnSpans: the model span first, the tool calls as its children", () => {
+  const span = create(SpanSchema, { spanId: "0000000000000001", name: "chat m", service: "agent", durationUs: 5000n, start: timestampFromMs(1_700_000_000_000) } as never);
+  const r = create(GetAgentTurnResponseSchema, { span, packets: [pkt({ kind: "model_response" }), pkt({ kind: "tool_result", name: "Read", latencyUs: 1000n })] } as never);
+  const out = turnSpans(r);
+  assert.equal(out.length, 2);
+  assert.equal(out[1].parent_span_id, "0000000000000001");
+  assert.match(out[1].name, /Read/);
 });
