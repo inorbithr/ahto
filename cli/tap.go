@@ -110,6 +110,8 @@ func agentTap() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "kind", Usage: "only these kinds: model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "how many of the newest packets to list, at most 4096"},
 			&ucli.Uint64Flag{Name: "turn", Usage: "only this turn of --session, its newest exchange, with its OpenTelemetry span"},
+			&ucli.BoolFlag{Name: "backfill", Usage: "read the newest sessions of Claude Code (this directory's project) and Codex from their own files on this machine and add them to the tap, so --efficiency covers sessions that ran without it; takes --agent claude|codex and --session; reads once, never watches"},
+			&ucli.IntFlag{Name: "sessions", Value: backfillSessions, Usage: "with --backfill, how many of the newest sessions of each agent to read"},
 			&ucli.BoolFlag{Name: "efficiency", Usage: "how well the agents use the tools they are offered: offered, called, unused, definition bytes and the tokens around each call, then each model's summary"},
 			gatewayFlag(""),
 			outputFlag(),
@@ -123,6 +125,17 @@ func runAgentTap(ctx context.Context, cmd *ucli.Command) error {
 		Agent: cmd.String("agent"), Session: cmd.String("session"), Name: cmd.String("name"), Kinds: cmd.StringSlice("kind"),
 	}
 	wrap := cmd.Args().Present()
+	if cmd.Bool("backfill") {
+		if wrap || cmd.Bool("follow") || cmd.Bool("efficiency") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
+			return errors.New("--backfill reads session files once: it takes only --agent, --session and --sessions")
+		}
+		if a := cmd.String("agent"); a != "" && a != "claude" && a != "codex" {
+			return fmt.Errorf("--backfill reads claude or codex session files, not %q", a)
+		}
+		return withGateway(ctx, cmd, debugv1.NewDebugServiceClient, func(ctx context.Context, c debugv1.DebugServiceClient) error {
+			return tapBackfill(ctx, cmd, c)
+		})
+	}
 	if cmd.Bool("efficiency") {
 		if wrap || cmd.Bool("follow") || cmd.IsSet("name") || cmd.IsSet("kind") || cmd.IsSet("turn") {
 			return errors.New("--efficiency reads the whole tap once: it takes only --agent and --session")
