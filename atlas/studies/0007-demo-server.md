@@ -1703,6 +1703,20 @@ of one per unit (the advisories and speed services had the same gap).
   passed: the order-dependent probe-cache failure recorded under "Demo 7bb12d0c", not #981's
   code. The cache-key fix is on #971.
 
+## Demo ad4c00d3 (2026-12-06)
+
+- **Demo.** main ad4c00d3 (`v0.1.8-158-gad4c00d3`) deployed once main CI on it was green;
+  the deploy started at 11:38:52 UTC and finished at 11:39:44 UTC. Since a82e3ec1 it carries
+  #982 (`ahto setup --tap` for Claude Code and Codex user config, and Grok in
+  `ahto agent tap` wrap mode) and a docs record (#983). #982 changes the CLI only; the
+  deploy keeps the demo on main.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.21 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses, placeholder paths, a bare key prefix and masked examples, all
+  dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
