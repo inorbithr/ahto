@@ -251,6 +251,16 @@ func TestSecurityRoutes(t *testing.T) {
 	if dl.GetTotal() != 3 || len(dl.GetDependencies()) != 1 || dl.GetNextPageToken() == "" {
 		t.Fatalf("dependency page = %v", &dl)
 	}
+	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "ecosystem": {"go"}}, &dl) // any case
+	if dl.GetTotal() != 3 {
+		t.Fatalf("go dependencies = %v", &dl)
+	}
+	for _, route := range []string{"/v1/security/dependencies", "/v1/security/findings", "/v1/security/findings/stream"} {
+		resp, body := f.get(t, route+"?repo="+url.QueryEscape(repo)+"&ecosystem=bogus")
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `ecosystem \"bogus\" is not one of Go, npm, crates.io`) {
+			t.Errorf("an unknown ecosystem on %s: %d %s", route, resp.StatusCode, body)
+		}
+	}
 	var fl securityv1.ListFindingsResponse
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "query": {"traversal"}}, &fl)
 	if fl.GetTotal() != 1 || fl.GetKev() != 1 {

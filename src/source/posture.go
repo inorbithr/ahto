@@ -322,7 +322,8 @@ func codeMsg(cs *query.CodeScan) *securityv1.CodeScan {
 func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream grpc.ServerStreamingServer[securityv1.StreamFindingsResponse]) error {
 	ctx := stream.Context()
 	ff, err := findingFilter(&securityv1.ListFindingsRequest{SeverityMin: req.GetSeverityMin(), KevOnly: req.GetKevOnly(),
-		FixableOnly: req.GetFixableOnly(), DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Kinds: req.GetKinds()})
+		FixableOnly: req.GetFixableOnly(), DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Kinds: req.GetKinds(),
+		Ecosystem: req.GetEcosystem()})
 	if err != nil {
 		return err
 	}
@@ -471,6 +472,9 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 	if err != nil {
 		return nil, err
 	}
+	if err := query.CheckEcosystem(req.GetEcosystem()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	a, _, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
 	if err != nil {
 		return nil, err
@@ -589,6 +593,9 @@ func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, er
 		ff.SeverityMin = severityName(v)
 	}
 	if err := query.CheckKinds(req.GetKinds()); err != nil {
+		return ff, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if err := query.CheckEcosystem(req.GetEcosystem()); err != nil {
 		return ff, status.Error(codes.InvalidArgument, err.Error())
 	}
 	ff.Kinds = req.GetKinds()

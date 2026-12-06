@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/secscan"
 )
@@ -37,6 +38,15 @@ func CheckKinds(kinds []string) error {
 		}
 	}
 	return nil
+}
+
+// CheckEcosystem says whether eco, as a filter of a dependency or finding list, names an
+// ecosystem of the manifests ahto reads. It is not case sensitive, and "" keeps every one.
+func CheckEcosystem(eco string) error {
+	if eco == "" || slices.ContainsFunc(deps.Ecosystems, func(e string) bool { return strings.EqualFold(e, eco) }) {
+		return nil
+	}
+	return fmt.Errorf("ecosystem %q is not one of %s", eco, strings.Join(deps.Ecosystems, ", "))
 }
 
 // repoAliases maps the identity keys of mirrors to one key, so a GIT range on one copy of
