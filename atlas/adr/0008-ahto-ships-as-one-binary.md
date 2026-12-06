@@ -809,4 +809,8 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Built.** `scripts/ahto.rb.in`: `depends_on "git"` right after `license`, no `version` line.
   `scripts/formula.sh v0.1.8` now writes exactly the file the tap CI accepted.
 - **Still open.** The release job's tap step waits on the `AHTO_TAP_TOKEN` fix (#897); until then
-  each release needs the same hand step. The install on a Mac is proven once #54 is merged.
+  each release needs the same hand step.
+- **Proof (2026-12-06, 13:51 UTC).** inorbithr/homebrew-tap#54 merged. On an arm64 Mac,
+  `brew update && brew install inorbithr/tap/ahto` installed it and `ahto --version` from
+  Homebrew's bin prints `ahto version v0.1.8`. Homebrew warns when another `ahto` sits earlier on
+  `PATH` (for example a local build in `~/.local/bin`); that one then runs instead.
