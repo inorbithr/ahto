@@ -591,7 +591,7 @@ func (s *agentSetup) installSkills(root string) error {
 }
 
 func readIfAny(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // the agent config file setup edits
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
