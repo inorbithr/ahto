@@ -103,6 +103,13 @@ share it, and so do a hook's result and the wire's result for the same run, so a
 show them as one row. In a turn's trace the same id is the `gen_ai.tool.call.id` attribute of
 the tool's span event. A call whose provider sends no id has none.
 
+A turn also takes the tool results an agent pushes over OTLP (Codex's tool events: how long the
+tool ran, the size of what it returned and whether it failed) when their `call_id` is one of the
+calls the turn's reply asked for. They come after the reply, so they sit after it in the turn.
+The turn's span names the provider in `gen_ai.provider.name` (`anthropic`, `openai` for the
+`openai` and `codex` routes, `x_ai`; none for a model on this machine) and carries
+`gen_ai.usage.cache_write.input_tokens` when the reply wrote to the prompt cache.
+
 `hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it sends
 to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook (or its
 event), with how long it took and `error`, `cancelled` or `blocked` when it did not pass; an

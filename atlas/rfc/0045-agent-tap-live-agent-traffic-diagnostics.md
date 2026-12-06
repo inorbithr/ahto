@@ -238,7 +238,7 @@ RPC is missing from it.
 |---|---|---|
 | `WatchAgentTraffic` | `GET /v1/debug/agent/traffic/watch` (SSE; WS `data` frames) | Live packets, with filters by agent, session, kind and tool. Every frame carries `dropped`, the packets this subscriber missed. |
 | `ListAgentTraffic` | `GET /v1/debug/agent/traffic` | The packets the ring still holds, newest first, with the same filters. |
-| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. |
+| `GetAgentTurn` | `GET /v1/debug/agent/traffic/turns/{turn}?session=` | One exchange of a session (its request, the tool results it handed back, the reply and the calls the reply asked for), oldest first, with its OpenTelemetry span. Each result, call, MCP call and skill load is an event of the span; a failed result has `error.type=_OTHER`, a skill load `gen_ai.tool.name=Skill` and `ahto.skill.name`. A tool result pushed over OTLP (Codex's tool events) joins the turn whose reply asked for its call. The span carries `gen_ai.provider.name` for the built-in routes and `gen_ai.usage.cache_write.input_tokens` when non-zero. |
 | `GetAgentEfficiency` | `GET /v1/debug/agent/efficiency` | The efficiency table over the packets the ring holds, for an agent and a session. |
 | `ListAgentTapSources` | `GET /v1/debug/agent-tap/sources` | Each agent and session with its capture source and whether bodies are on. |
 
@@ -617,6 +617,24 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   name did not split; since 3j it gets none. Decided: keep none, since `functions` is Codex's
   own namespace, not an MCP server, and an empty namespace names nothing; pin it with a test
   and say it in `docs/debugger.md`. Proof: `TestPushCodex` rows for both cases.
+- 2026-12-06: chunk 3m (issue 1034): three gaps in `GetAgentTurn`. Found: the span had no
+  `gen_ai.provider.name` (Required in the GenAI client inference span, checked 2026-12-06),
+  no `gen_ai.usage.cache_write.input_tokens` (Recommended) though the packet has the count,
+  and tool results pushed over OTLP never joined a turn, because they carry no turn number.
+  Decided: the route names the provider (`anthropic`; `openai` and `codex` give `openai`;
+  `xai` gives `x_ai`; a model on this machine has no well-known value and names none). A
+  pushed result joins the turn when its `call_id` is one of the calls the turn's reply asked
+  for. The lookup runs only when the scan met a pushed result with an id, reads forward from
+  the reply, since a result follows its call within the exporter's batch delay, and stops
+  once each call has its result. A first version read back from the newest pushed result and
+  cost 186 us a turn in the benchmark; reading forward costs 131 to 141 us. Only Codex's
+  results are decoded today; Claude Code's `claude_code.tool_result` event also carries
+  `tool_use_id` and is the next step. Proof: `TestGetAgentTurn` (the pushed result in seq
+  order with its span event, a result for another call left out, the two new attributes, and
+  neither on a turn without a route or cache write), `TestProviderName`,
+  `TestGetAgentTurnAllocs` (34 blocks a wire turn, 50 with two pushed results), race tests
+  green; `BenchmarkGetAgentTurn` 120.7 to 123.4 us on one core (main 119.6 to 124.4),
+  `BenchmarkGetAgentTurnPushed` 131 to 141 us.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
