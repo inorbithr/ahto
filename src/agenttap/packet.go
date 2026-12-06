@@ -12,7 +12,8 @@ import (
 type Kind uint8
 
 // The kinds of packet. A model request and its response are one exchange; the tool
-// calls, MCP calls and skill loads are what the response asked for.
+// calls, MCP calls and skill loads are what the response asked for. A hook run and an
+// MCP server connection come from the agent's own OpenTelemetry events, not its traffic.
 const (
 	KindModelRequest Kind = iota + 1
 	KindModelResponse
@@ -21,15 +22,26 @@ const (
 	KindMCPCall
 	KindSkillLoad
 	KindHook
+	KindMCPConnect
 )
 
-var kindNames = [...]string{"", "model_request", "model_response", "tool_call", "tool_result", "mcp_call", "skill_load", "hook"}
+var kindNames = [...]string{"", "model_request", "model_response", "tool_call", "tool_result", "mcp_call", "skill_load", "hook", "mcp_connect"}
 
 func (k Kind) String() string {
 	if int(k) < len(kindNames) {
 		return kindNames[k]
 	}
 	return "unknown"
+}
+
+// ParseKind is the kind named s, or 0 when no kind has that name.
+func ParseKind(s string) Kind {
+	for k := KindModelRequest; int(k) < len(kindNames); k++ {
+		if kindNames[k] == s {
+			return k
+		}
+	}
+	return 0
 }
 
 // Dir is which way a packet went: out from the agent, or in to it.
@@ -149,6 +161,13 @@ func scheme(v string) string {
 		}
 	}
 	return ""
+}
+
+// Millis is ms milliseconds as a duration, held to 0 up to the longest duration, so a
+// negative or huge count from an agent never wraps.
+func Millis(ms int64) time.Duration {
+	const most = int64(1<<63-1) / int64(time.Millisecond)
+	return time.Duration(min(max(ms, 0), most)) * time.Millisecond
 }
 
 // SetField sets f to s cut to maxField, reusing f's buffer.

@@ -482,6 +482,54 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestSkillName` (plugin name, not a name, too long, input cleared), `TestRequestRead` (no
   model turn in both formats, a prompt after answered and after unanswered results),
   `TestGetAgentTurn` (events in time order).
+- 2026-12-06: chunk 3d: Claude Code's own OTel log events as tap packets. Found (code.claude.com
+  monitoring-usage, checked 2026-12-06): Claude sends `hook_execution_complete` (hook event,
+  name, counts of hooks that passed, blocked, failed or were cancelled, total duration) and
+  `mcp_server_connection` (status, duration, error code, plugin name; the server name only with
+  tool details on) as OTLP log records under service `claude-code`; the event name is the
+  record's `event_name` or its `event.name` attribute, with or without the `claude_code.`
+  prefix. Decided: only these two become packets (`hook`, new kind `mcp_connect`), because the
+  wire already gives requests, tool calls, results and skill loads with more detail; Claude's
+  other events stay log rows. Only the loopback receiver diverts them, never the remote intake,
+  and only while the tap is on. Packets read known keys only, so the identity attributes
+  Claude puts on every event (account, email, organization) never reach a packet; the log rows
+  keep them, on this machine, for the store's retention. Wrap mode points `claude`'s log export
+  at the receiver with a one-second interval, sets no content opt-in, turns metrics export off
+  unless the person set one, and adds nothing when the person already exports Claude's logs.
+  `ListAgentTraffic` now carries `otlp_address`, the receiver wrap mode points at, set only
+  while the store that turns events into packets is open. Proof: `TestClaudeEvent`,
+  `TestPushClaude` (outcomes, fallbacks, number formats, identity never in a packet),
+  `TestIntValue`, `TestClaudeEventsDivert` (loopback, remote, another service, tap off),
+  `TestListAgentTrafficOTLP`, `TestClaudeOTel`. `BenchmarkPushClaude` (an event to a packet in
+  the ring) is 78 ns on one core, 0 allocations. Next: Claude HTTP hooks via `ahto setup --tap`.
+- 2026-12-06: chunk 3e: Claude Code HTTP hooks as tool results. Found (code.claude.com/docs/en/hooks,
+  read 2026-12-06): an `http` hook posts the event's JSON to a URL; a 2xx with an empty body is
+  success and anything else a non-blocking error, so the tap's answer never changes what the
+  agent does. `PostToolUse` carries the session, the tool, its input and response, the tool use
+  id, `duration_ms` and, for an MCP tool, `mcp_server` (name and source, plugin servers
+  included); `PostToolUseFailure` carries an error text instead of the response. Decided: the
+  tap serves `/tap/hooks/claude` (no provider route may take the name `hooks`) and turns these
+  two events into a `tool_result` with provider `hooks`: tool, MCP server (from the hook, else
+  from the `mcp__server__tool` name), latency, the response's size and a failure flag. The
+  input, the response and the error text are never kept, the same rule as wire results. The
+  result joins the session's last turn, the one whose reply asked for the tool. Other events
+  get a 204 and no packet. A post with an `Origin` header is refused (Claude never sends one,
+  a browser page does), bodies over 1 MiB are refused, and the body is read into a pooled
+  buffer with the same scanner as the wire, so the path allocates nothing. `ahto setup --tap`
+  adds one hook per event (matcher `*`, timeout 2 s) beside the person's own, and touches only
+  hooks whose URL is the tap's hooks route; a new tap address replaces it; `--tap=false`
+  removes only those and the groups and events they alone filled; a hooks shape Claude would
+  not read is refused before the base URL or anything else is written. The hooks do not need
+  the base URL on the tap: they record tool runs when model traffic goes through a gateway of
+  the person's own. Proof: `TestHook` (a run, a failure, the MCP server from the hook and from
+  the name, a skill, a negative duration, another event, no event; a content marker in the
+  input, response and error reaches no packet), `TestHookRefused` (path, method, Origin, size
+  with and without a length, not an object, cut short, a route named `hooks`), `TestHookTurn`,
+  `TestHookZeroAlloc`, `TestSetupTapClaudeHooks` (on, again, a new address, off restores the
+  person's settings, off again), `TestSetupTapClaudeHooksRepaired` (twice over, under another
+  event, beside the person's hook on and off), `TestSetupTapRefusesHooksItCannotRead`.
+  `BenchmarkHook` (a 2 KiB MCP tool response to a packet in the ring) is 422 to 429 ns on one
+  core, about 5.4 GB/s, 0 B and 0 allocations.
 
 ## One SSE reader (issue 704, 2026-12-04)
 

@@ -81,6 +81,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
+    env:
+      AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
     strategy:
       fail-fast: true
       matrix:
@@ -108,14 +110,12 @@ jobs:
       - if: ${{ !matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: mise exec -- scripts/build.sh "$TARGET"
       # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
       # The files are made the runner user's again at the end, so the later steps can read them.
       - if: ${{ matrix.linux }}
         env:
           TARGET: ${{ matrix.target }}
-          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
           docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_BUNDLE_KEY -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
@@ -190,6 +190,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 20
+    env:
+      AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
     strategy:
       fail-fast: false
       matrix:
@@ -215,7 +217,6 @@ jobs:
       - env:
           TARGETS: ${{ matrix.targets }}
           RUN_TARGET: ${{ matrix.run }}
-          AHTO_BUNDLE_KEY: ${{ vars.AHTO_BUNDLE_KEY }} # public half of the publisher key, embedded by build.sh
         run: |
           # shellcheck disable=SC2086 # TARGETS is a list of targets from the matrix
           AHTO_LIGHT=1 mise exec -- scripts/build.sh $TARGETS

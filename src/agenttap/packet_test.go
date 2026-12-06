@@ -9,10 +9,16 @@ import (
 )
 
 func TestKindAndDir(t *testing.T) {
-	for k, want := range map[Kind]string{KindModelRequest: "model_request", KindSkillLoad: "skill_load", KindHook: "hook", 0: "", 99: "unknown"} {
+	for k, want := range map[Kind]string{KindModelRequest: "model_request", KindSkillLoad: "skill_load", KindHook: "hook", KindMCPConnect: "mcp_connect", 0: "", 99: "unknown"} {
 		if got := k.String(); got != want {
 			t.Errorf("Kind(%d) = %q, want %q", k, got, want)
 		}
+		if k != 0 && k != 99 && ParseKind(want) != k {
+			t.Errorf("ParseKind(%q) = %d, want %d", want, ParseKind(want), k)
+		}
+	}
+	if ParseKind("") != 0 || ParseKind("unknown") != 0 || ParseKind("Hook") != 0 {
+		t.Error("ParseKind of a name that is no kind")
 	}
 	if DirOut.String() != "out" || DirIn.String() != "in" || Dir(0).String() != "unknown" {
 		t.Error("Dir names")
@@ -125,5 +131,18 @@ func BenchmarkAddHeader(b *testing.B) {
 		p.AddHeader("Authorization", "Bearer sk-live-abc")
 		p.AddHeader("X-Api-Key", "sk-ant-x")
 		p.AddHeader("User-Agent", "claude-cli/2.0 (external, cli)")
+	}
+}
+
+// TestMillis: a count of milliseconds is held to 0 up to the longest duration.
+func TestMillis(t *testing.T) {
+	most := time.Duration(1<<63 - 1).Truncate(time.Millisecond)
+	for _, c := range []struct {
+		ms   int64
+		want time.Duration
+	}{{0, 0}, {40, 40 * time.Millisecond}, {-1, 0}, {-1 << 63, 0}, {1 << 62, most}, {1<<63 - 1, most}} {
+		if got := Millis(c.ms); got != c.want {
+			t.Errorf("Millis(%d) = %v, want %v", c.ms, got, c.want)
+		}
 	}
 }

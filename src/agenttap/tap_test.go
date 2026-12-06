@@ -469,11 +469,13 @@ type benchRequest struct {
 	req  *http.Request
 	path string
 	body *bytes.Reader
+	rc   io.ReadCloser // body, made once so a reset allocates nothing
 	raw  []byte
 }
 
 func newBenchRequest(path string, body []byte) *benchRequest {
 	b := &benchRequest{path: path, raw: body, body: bytes.NewReader(body)}
+	b.rc = io.NopCloser(b.body)
 	b.req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://x"+path, nil)
 	b.req.Header.Set("X-Api-Key", "agent-key")
 	b.req.Header.Set("User-Agent", "claude-cli/2.1.0")
@@ -483,7 +485,7 @@ func newBenchRequest(path string, body []byte) *benchRequest {
 
 func (b *benchRequest) reset() {
 	b.body.Reset(b.raw)
-	b.req.Body = io.NopCloser(b.body)
+	b.req.Body = b.rc
 	b.req.ContentLength = int64(len(b.raw))
 	b.req.URL.Path, b.req.URL.RawPath = b.path, ""
 }
