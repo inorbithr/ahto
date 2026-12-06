@@ -721,7 +721,7 @@ function valueFor(column: string, c: { path: string; oid: string; size: number; 
 function useRepoNames() {
   const repos = useRepos();
   const names = useMemo(() => (repos.data ?? []).map((r) => r.name).sort(), [repos.data]);
-  const empty = repos.error ? "The lake did not answer" : repos.data ? "The lake holds no repository" : "Reading…";
+  const empty = repos.error ? "Could not read the lake" : repos.data ? "The lake holds no repository yet. Add one in Repositories." : "Reading…";
   return { names, empty, loaded: !!repos.data };
 }
 type Repos = ReturnType<typeof useRepoNames>;

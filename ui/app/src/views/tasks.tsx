@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { agoText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
-import { Avatar, Dot, EYEBROW, Facts, FIELD, InspectorHead, KeyHint, Note, outlineButton, Pill, PICKED, primaryButton, Seg } from "../parts.tsx";
+import { Avatar, Dot, EYEBROW, Facts, FIELD, InspectorHead, KeyHint, Note, outlineButton, Pill, PICKED, primaryButton, ReadFailed, Seg } from "../parts.tsx";
 import { useDevMode } from "../devmode.ts";
 import {
   closed,
@@ -57,7 +57,7 @@ const go = (id: string) => (location.hash = id ? `#/tasks/${encodeURIComponent(i
 export function TasksPage({ rest }: { rest: string }) {
   const g = useNotifications().gateway;
   const info = g.data?.info;
-  if (!info) return <Note>{g.error ? `The gateway is not answering: ${g.error}` : "Loading…"}</Note>;
+  if (!info) return g.error ? <ReadFailed title="The gateway is not answering" error={g.error} retry={g.reload} /> : <Note>Loading…</Note>;
   if (info.public)
     return (
       <Note>
@@ -387,7 +387,7 @@ function Board({ scope }: { scope: string }) {
           ) : null}
 
           {err && !tasks ? (
-            <Note>The task store did not answer: {err}</Note>
+            <ReadFailed title="Could not read the tasks" error={err} retry={() => void load()} />
           ) : !tasks ? (
             <Note>Loading the tasks…</Note>
           ) : !tasks.length && !scope ? (

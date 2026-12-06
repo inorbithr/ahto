@@ -17,7 +17,7 @@ const mono = (v: ReactNode) => <span className="font-mono text-[12.5px]">{v}</sp
 function started(at: string | undefined, error: string | null) {
   if (at) {
     const t = Date.parse(at);
-    return Number.isNaN(t) ? at : `${agoText(t)} · ${at}`;
+    return Number.isNaN(t) ? at : `${agoText(t)} · ${new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
   }
   return error ? "not answering" : "…";
 }
@@ -65,8 +65,8 @@ function UpdateLine({ u, error }: { u: Update | null; error: string | null }) {
       {when}
     </span>
   ) : (
-    <span>
-      Cannot tell: {u.error || (u.current === "dev" ? "this is a dev build, with no commit stamped to compare." : "the running commit cannot be compared.")}
+    <span title={u.error || undefined}>
+      Could not compare versions: {u.error ? "the update check could not reach GitHub. Check the connection, then press Check for updates." : (u.current === "dev" ? "this is a development build with no commit stamped in." : "the running commit is not known.")}
       {u.latest && !u.error ?<> The latest commit is {mono(u.latest)}.</> : null}
       {when}
     </span>

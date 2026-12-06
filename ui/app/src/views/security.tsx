@@ -24,6 +24,7 @@ import {
   gradedCount,
   heatLevel,
   int,
+  LEVEL_TEXT,
   maintenanceCheck,
   ownershipCheck,
   osvEcosystems,
@@ -266,7 +267,7 @@ export default function Security({ here }: { here: At }) {
 /** The badge's word: the safety level, or the count of checks still reading. */
 function levelWord(checks: readonly Check[]) {
   const s = safety(checks);
-  if (s.level !== "unchecked") return s.level === "risk" ? "At risk" : s.level === "watch" ? "Needs attention" : "Looks safe";
+  if (s.level !== "unchecked") return LEVEL_TEXT[s.level];
   return checks.some((c) => c.answer === "Reading…") ? "Checking…" : "Not checked";
 }
 

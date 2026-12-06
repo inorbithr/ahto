@@ -4936,6 +4936,47 @@ lens, the lake page's span); the Home line moved into `lakeLine` (`lake-data.ts`
 **Proof:** see the pull request.
 
 
+### Chunk 100: production-readiness pass over the pages' wording (2026-12-06)
+
+**Asked:** read every page of the web UI as a person meets it, on the public demo and on a private gateway, desktop
+and 390 px, light and dark; fix wording first, then visible rough edges; one term per concept; empty states say what
+is missing and the next step; errors say what failed and what to do. Out of scope (other open PRs own them): the
+Debugger, the agent tap, the docs pages, `agent-tap.ts`, `debug.ts`, `format.ts`.
+
+**Found** (private gateway on a small two-repository lake, the demo, both read on 2026-12-06):
+- Error lines that read like debug output and gave no next step: "The Debugger did not answer.", "The feeds did not
+  answer.", "The task list did not answer.", "The functions did not answer.", "The gateway did not list its agent
+  runs.", "The lake did not answer: <raw error>" (lake inspector, canvas, functions picker), "The job list did not
+  answer: <raw>. Trying again.". Three different phrasings ("did not answer", "did not list", "not answering") for
+  one failure.
+- Tasks: a bare `Note` with "The task store did not answer: <error>" (the raw error carried a file path of the
+  gateway's own task database when another process held it); the gateway-down line had no retry. `ReadFailed`
+  (title, next step, the gateway's text under Details, Try again) already exists in `parts.tsx` and every other page
+  used it.
+- Developer-only hints shown to everyone, public included: "Is `mise run dev` running?" (the needs-attention list)
+  and "every row shows its default for development. Start it with `mise run dev`" (Settings).
+- Settings, Lake pane: "What the lake is called on this Mac." is wrong on a server.
+- About: "Cannot tell: ..." for an update check that could not compare; "Running since" printed a raw ISO timestamp
+  after the age.
+- Plural bug: "last 1 months" on a repository card and "in the last 1 months" on Home's chart.
+- Home's "In sync" tile showed the green "good" level while repositories were still syncing.
+- Duplicate: the Security page spelled the safety words ("At risk", "Needs attention", "Looks safe") again in
+  `levelWord` beside `LEVEL_TEXT` in `security-data.ts`.
+- Not changed (out of scope, reported): `format.ts` `bytesText` prints "1600.1 MB" for 1.6 GB; on the private gateway Home's
+  "Graded findings" tile shows 3 while the severity bars list 44 and 3 (not explained here; to check).
+
+**Decided:** the failure phrase is "Could not read X", then what to do. Full-page and panel failures use
+`ReadFailed`; the one-line box in a Home panel keeps `Quiet` with "Reload the page to try again." because the panel
+has no retry of its own. A hint names `ahto serve`, never a repository task. A tile is not green while it is still
+working.
+
+**Built:** reworded the lines above in `notifications.tsx`, `views/home-panels.tsx`, `views/tasks.tsx` (now
+`ReadFailed`, with retry), `views/lake.tsx`, `views/canvas.tsx`, `views/functions.tsx`, `views/home.tsx`,
+`views/agent-picker.tsx`, `views/settings.tsx`, `views/about.tsx`; `plural` for months; `LEVEL_TEXT` reused in
+`views/security.tsx`.
+
+**Proof:** see the pull request.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -5604,3 +5645,4 @@ move into Settings.
   - Proven: test/probe-sites.test.ts (4 tests; fails before with a missing export); live on a private gateway with a build published through probebuild (5 sites in total.go): headless Chrome marks lines 6, 7, 8, 10, 14 and Add probe on line 9 is disabled with its reason.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
+- 2026-12-06: chunk 100: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.

@@ -261,7 +261,7 @@ export function AgentAsk() {
   const off = !agent ? `${name || "No agent"} is not listed` : state && !state.ready ? `${name} is ${state.text === "Off" ? "off" : `off: ${state.text}`}` : "";
   const why = !agents.length
     ? list.error
-      ? "The gateway did not list its agents"
+      ? "Could not read the agents"
       : "No agents in ahto's config file"
     : off || (!allowed ? "This gateway does not let this browser run agents" : "");
   const ask = () => {

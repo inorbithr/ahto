@@ -176,7 +176,7 @@ export function SettingsPage({ pane }: { pane: string }) {
 
         {gateway.error && !info && (
           <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
-            <CircleAlert className="text-warning size-4" /> The gateway is not answering, so every row shows its default for development. Start it with `mise run dev` or `ahto serve`.
+            <CircleAlert className="text-warning size-4" /> The gateway is not answering, so every row shows its default value. Start it with `ahto serve`, then reload the page.
           </p>
         )}
 
@@ -385,7 +385,7 @@ function LakePane({ rows }: { rows: SettingRow[] }) {
     <>
       {liveCard(
         <>
-          <LiveRow label="Name" desc="What the lake is called on this Mac.">
+          <LiveRow label="Name" desc="What the lake is called.">
             <Value>Local lake</Value>
           </LiveRow>
           <LiveRow
