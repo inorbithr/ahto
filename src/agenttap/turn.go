@@ -1,6 +1,9 @@
 package agenttap
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 const (
 	// MaxEvent is the largest server-sent event the decoder reads; a larger one is counted
@@ -203,6 +206,13 @@ func SetMCPName(f *[]byte, server, tool string) {
 	AppendField(f, server)
 	AppendField(f, MCPSep)
 	AppendField(f, tool)
+}
+
+// MCPServer gives the MCP server a tool namespace names, bare (docs) or prefixed
+// (mcp__docs, mcp__docs__): the namespace without MCPPrefix and a trailing MCPSep.
+// It is empty for a namespace that is only the prefix. It does not allocate.
+func MCPServer(namespace string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(namespace, MCPPrefix), MCPSep)
 }
 
 // SplitMCPName splits a tool name an agent gives an MCP tool, mcp__<server>__<tool>, into

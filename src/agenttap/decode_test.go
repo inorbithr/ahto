@@ -569,11 +569,40 @@ func TestSetMCPName(t *testing.T) {
 			t.Errorf("SplitMCPName(%q) = %q, %q, %v", f, s, tool, ok)
 		}
 	}
+	// No server, or a server with MCPSep in its name, is written as given but does not
+	// read back: SplitMCPName refuses the first and cuts the second at its first MCPSep,
+	// so the packet's Server field, not the name, is the one to trust.
+	for _, c := range []struct{ server, tool, splitServer, splitTool string }{
+		{"", "x", "", ""}, {"a__b", "x", "a", "b__x"},
+	} {
+		SetMCPName(&f, c.server, c.tool)
+		if want := MCPPrefix + c.server + MCPSep + c.tool; string(f) != want {
+			t.Errorf("SetMCPName(%q, %q) = %q, want %q", c.server, c.tool, f, want)
+		}
+		s, tool, ok := SplitMCPName(f)
+		if ok != (c.splitServer != "") || string(s) != c.splitServer || string(tool) != c.splitTool {
+			t.Errorf("SplitMCPName(%q) = %q, %q, %v; want %q, %q", f, s, tool, ok, c.splitServer, c.splitTool)
+		}
+	}
 	SetMCPName(&f, strings.Repeat("s", maxField), "tool")
 	if len(f) != maxField || !bytes.HasPrefix(f, []byte(MCPPrefix)) {
 		t.Errorf("a long server: %d bytes, want %d", len(f), maxField)
 	}
 	if n := testing.AllocsPerRun(100, func() { SetMCPName(&f, "github", "get_issue") }); n != 0 && !racetest.Enabled {
+		t.Errorf("%.0f allocations", n)
+	}
+}
+
+func TestMCPServer(t *testing.T) {
+	for in, want := range map[string]string{
+		"docs": "docs", "mcp__docs": "docs", "mcp__docs__": "docs", "mcp__a__b__": "a__b",
+		"mcp__": "", "": "", "mcp": "mcp", "docs__": "docs",
+	} {
+		if got := MCPServer(in); got != want {
+			t.Errorf("MCPServer(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = MCPServer("mcp__docs__") }); n != 0 && !racetest.Enabled {
 		t.Errorf("%.0f allocations", n)
 	}
 }
