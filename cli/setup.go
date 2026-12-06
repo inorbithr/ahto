@@ -163,7 +163,7 @@ type agentSetup struct {
 	claudeEntry     claudeEntry
 	cwd             string // the folder a local-scope entry belongs to; "" is the working folder
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
-	unsure          bool // --identity auto got no answer from the gateway
+	unsure          bool         // --identity auto got no answer from the gateway
 	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
 	tapAddr         string       // the tap's address, as the agents reach it
