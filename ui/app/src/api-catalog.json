@@ -749,7 +749,7 @@
     "name": "GetActivity",
     "method": "GET",
     "path": "/v1/source/activity",
-    "description": "Counts the commits that change a file or a directory along the first-parent history\nof a commit, and their distinct authors, per day, week, month or year of author time,\noldest first. The same rows are at /arrow/v1/\u003crepo\u003e/activity as Arrow."
+    "description": "Counts the commits that change a file or a directory along the first-parent history\nof a commit, and their distinct authors, per hour, day, week, month or year of author time,\noldest first. The same rows are at /arrow/v1/\u003crepo\u003e/activity as Arrow."
   },
   {
     "tag": "source",
