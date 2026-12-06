@@ -898,7 +898,7 @@ func ServeCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 			&ucli.DurationFlag{Name: "warm-wait", Value: 2 * time.Minute, Sources: ucli.EnvVars(EnvPrefix + "WARM_WAIT"), Usage: "how long the port stays closed while the heads of every repository load (head, default branch chain, head_reach), so the first calls find them ready; the rest of the warm-up runs after the port opens. 0 opens the port at once. Not with --stdio"},
 			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
-			&ucli.StringFlag{Name: "tap-listen", Value: agenttap.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "TAP_LISTEN"), Usage: "loopback host:port of the agent tap, which passes an agent's model calls through /tap/<provider>/ (anthropic, openai, codex, xai, local/<agent>) and shows them in the debugger; \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
+			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {

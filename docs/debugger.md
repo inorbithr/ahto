@@ -97,7 +97,15 @@ call per line for a script.
 input and output through, prints its calls on stderr while it runs and the summary when it
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
 Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
-with an API key. Without the tap on (`--tap-listen off`), it says so and runs nothing.
+with an API key, and `grok` (Grok Build) gets `GROK_XAI_API_BASE_URL` on `/tap/xai`. Without
+the tap on (`--tap-listen off`), it says so and runs nothing.
+
+`ahto setup --tap` writes the same into the agents' user config, so every run is tapped while
+`ahto serve` runs: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` and the top-level
+`openai_base_url` in `~/.codex/config.toml`, keeping everything else in them. A base URL of
+your own (a proxy, a gateway) is left as it is. `ahto setup --tap=false` takes out only the
+tap's. Grok Build reads its API address from its environment only, so run it as
+`ahto agent tap -- grok`.
 
 ## Node stats
 
