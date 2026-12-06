@@ -147,14 +147,58 @@ func TestTapCommand(t *testing.T) {
 		{[]string{"claude", "-p", "hi"}, agent.AuthSubscription, "claude -p hi"},
 		{[]string{"/bin/codex", "exec", "hi"}, agent.AuthSubscription, `/bin/codex -c openai_base_url="http://127.0.0.1:9/tap/codex/codex" exec hi`},
 		{[]string{"codex", "exec"}, agent.AuthAPIKey, `codex -c openai_base_url="http://127.0.0.1:9/tap/openai/v1" exec`},
+		{[]string{"grok", "-p", "hi"}, agent.AuthSubscription, "grok -p hi"},
 	} {
 		args, env := tapCommand("127.0.0.1:9", c.args, c.auth)
 		if got := strings.Join(args, " "); got != c.want {
 			t.Errorf("%v: %s, want %s", c.args, got, c.want)
 		}
-		if !slices.Equal(env, []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:9/tap/anthropic"}) {
+		if !slices.Equal(env, []string{"ANTHROPIC_BASE_URL=http://127.0.0.1:9/tap/anthropic", "GROK_XAI_API_BASE_URL=http://127.0.0.1:9/tap/xai"}) {
 			t.Errorf("env %v", env)
 		}
+	}
+}
+
+// TestTapCommandGrok: the base URL wrap mode gives grok reaches xAI's /v1 through the
+// tap's xai route, the way grok appends its paths to it.
+func TestTapCommandGrok(t *testing.T) {
+	paths := make(chan string, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer up.Close()
+	var s agent.Settings
+	s.SetDefaults()
+	s.Grok.BaseURL = up.URL + "/v1"
+	tap, err := agenttap.NewTap(t.Context(), agenttap.NewRing(8), tapRoutes(&s), agenttap.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tap.Close()
+	srv := httptest.NewServer(tap)
+	defer srv.Close()
+	_, env := tapCommand(strings.TrimPrefix(srv.URL, "http://"), []string{"grok"}, agent.AuthAPIKey)
+	var base string
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "GROK_XAI_API_BASE_URL="); ok {
+			base = v
+		}
+	}
+	if base == "" {
+		t.Fatalf("no GROK_XAI_API_BASE_URL in %v", env)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/chat/completions", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := <-paths; got != "/v1/chat/completions" {
+		t.Errorf("upstream got %s, want /v1/chat/completions", got)
 	}
 }
 

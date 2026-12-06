@@ -95,7 +95,7 @@ func agentTap() *ucli.Command {
 		ArgsUsage: "[-- command [args...]]",
 		Description: "Lists the newest packets, oldest first, then their summary. --follow keeps printing " +
 			"packets as they come. With a command, runs it with its model calls sent through the tap " +
-			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url) and prints its packets on " +
+			"(claude by ANTHROPIC_BASE_URL, codex by -c openai_base_url, grok by GROK_XAI_API_BASE_URL) and prints its packets on " +
 			"stderr while it runs, then their summary. --turn lists one exchange of a session: its request, " +
 			"reply and the calls the reply asked for, then its span. --efficiency says how well the agents " +
 			"use the tools they are offered.",
@@ -294,10 +294,11 @@ const (
 // tapCommand is args with the model calls of the agent it starts sent through the tap
 // at addr, and the environment to add. claude reads ANTHROPIC_BASE_URL. codex takes
 // openai_base_url on its command line and sends <base>/responses and <base>/models: at
-// the ChatGPT backend when it signs in with a subscription, at the API with a key.
+// the ChatGPT backend when it signs in with a subscription, at the API with a key. grok
+// reads GROK_XAI_API_BASE_URL, which stands for xAI's /v1: the tap's xai route ends there.
 func tapCommand(addr string, args []string, codexAuth string) ([]string, []string) {
 	base := "http://" + addr + "/tap/"
-	env := []string{"ANTHROPIC_BASE_URL=" + base + "anthropic"}
+	env := []string{"ANTHROPIC_BASE_URL=" + base + "anthropic", "GROK_XAI_API_BASE_URL=" + base + "xai"}
 	if filepath.Base(args[0]) == "codex" {
 		u := base + "codex/codex"
 		if codexAuth == agent.AuthAPIKey {
