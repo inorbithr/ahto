@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -182,8 +183,10 @@ func TestSetupTapLeavesABaseURLOfTheirOwn(t *testing.T) {
 		if n := strings.Count(out.String(), "has a base URL of its own; left it as it is"); n != 2 {
 			t.Errorf("on=%v:\n%s", on, out)
 		}
-		if got := readFile(t, claude); got != `{"env":{"ANTHROPIC_BASE_URL":"x"}}` {
-			t.Errorf("on=%v: claude settings changed:\n%s", on, got)
+		// The tool hooks need no base URL: they are added beside a gateway of the person's own.
+		if got := readFile(t, claude); !on && got != `{"env":{"ANTHROPIC_BASE_URL":"x"}}` ||
+			on && (!strings.Contains(got, `"ANTHROPIC_BASE_URL": "x"`) || !strings.Contains(got, tapHookURL(tapAt))) {
+			t.Errorf("on=%v: claude settings:\n%s", on, got)
 		}
 		if got := readFile(t, codex); !strings.HasPrefix(got, "openai_base_url = \"http://x/tap/codex/codex\"\n") {
 			t.Errorf("on=%v: codex config changed:\n%s", on, got)
@@ -197,7 +200,8 @@ func TestSetupTapDryRunWritesNothing(t *testing.T) {
 	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out.String(), "would send its model calls through the agent tap at "+tapAt); n != 2 {
+	if n := strings.Count(out.String(), "would send its model calls through the agent tap at "+tapAt); n != 2 ||
+		!strings.Contains(out.String(), "claude: would post its tool runs to the agent tap") {
 		t.Errorf("dry run:\n%s", out)
 	}
 	for _, p := range []string{".claude/settings.json", ".codex/config.toml"} {
@@ -220,6 +224,153 @@ func TestSetupTapRefusesWhatItCannotRead(t *testing.T) {
 	}
 	if got := readFile(t, claude); got != `{"env":"x"}` {
 		t.Errorf("claude settings changed:\n%s", got)
+	}
+}
+
+// claudeHookList is every hook in Claude Code's settings at path, by event: an http hook
+// as its URL, any other as its type.
+func claudeHookList(t *testing.T, path string) map[string][]string {
+	t.Helper()
+	var m struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type string `json:"type"`
+				URL  string `json:"url"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, path)), &m); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for e, gs := range m.Hooks {
+		out[e] = []string{}
+		for _, g := range gs {
+			for _, h := range g.Hooks {
+				if h.Type == "http" {
+					out[e] = append(out[e], h.URL)
+				} else {
+					out[e] = append(out[e], h.Type)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// TestSetupTapClaudeHooks: --tap adds one hook posting to the tap under each event it
+// records and keeps the person's own hooks, a new tap address replaces it, and
+// --tap=false takes out only the tap's hooks and what they alone filled.
+func TestSetupTapClaudeHooks(t *testing.T) {
+	s, out, _ := tapSetup(t, true, "claude")
+	claude := filepath.Join(s.home, ".claude", "settings.json")
+	const mine = `{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}],` +
+		`"PreToolUse":[{"matcher":"*","hooks":[{"type":"http","url":"http://x/mine"}]}],"Stop":[]}}`
+	writeFile(t, claude, mine)
+	run := func() string {
+		t.Helper()
+		out.Reset()
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	check := func(at string) {
+		t.Helper()
+		want := map[string][]string{"PostToolUse": {"command", at}, "PostToolUseFailure": {at}, "PreToolUse": {"http://x/mine"}, "Stop": {}}
+		if got := claudeHookList(t, claude); !reflect.DeepEqual(got, want) {
+			t.Errorf("hooks %v, want %v", got, want)
+		}
+	}
+
+	if o := run(); !strings.Contains(o, "claude: posts its tool runs to the agent tap") {
+		t.Errorf("on:\n%s", o)
+	}
+	check(tapHookURL(tapAt))
+	if got := readFile(t, claude); strings.Count(got, `"timeout": 2`) != 2 || strings.Count(got, `"matcher": "*"`) != 3 {
+		t.Errorf("tap hooks without their matcher or timeout:\n%s", got)
+	}
+	if o := run(); !strings.Contains(o, "claude: already posts its tool runs to the agent tap") {
+		t.Errorf("second run:\n%s", o)
+	}
+
+	s.tapAddr = "127.0.0.1:4320"
+	if o := run(); !strings.Contains(o, "claude: posts its tool runs to the agent tap") {
+		t.Errorf("new address:\n%s", o)
+	}
+	check(tapHookURL(s.tapAddr))
+
+	off := false
+	s.tap = &off
+	if o := run(); !strings.Contains(o, "claude: no longer posts its tool runs to the agent tap") {
+		t.Errorf("off:\n%s", o)
+	}
+	var want, got any
+	if err := json.Unmarshal([]byte(mine), &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readFile(t, claude)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after off %v, want the person's settings %v", got, want)
+	}
+	if o := run(); strings.Contains(o, "tool runs") {
+		t.Errorf("off again:\n%s", o)
+	}
+}
+
+// TestSetupTapClaudeHooksRepaired: tap hooks twice over or under an event the tap does not
+// record are put right, and a tap hook in a group of the person's leaves theirs.
+func TestSetupTapClaudeHooksRepaired(t *testing.T) {
+	at := tapHookURL(tapAt)
+	tap := `{"type":"http","url":"` + at + `"}`
+	other := "http://" + tapAt + "/tap/anthropic" // a tap URL, not the hooks route: not ahto's hook
+	for _, c := range []struct {
+		name, hooks string
+		on          bool
+		want        map[string][]string
+	}{
+		{"twice under one event, none under the other", `{"PostToolUse":[{"hooks":[` + tap + `]},{"hooks":[` + tap + `]}]}`, true,
+			map[string][]string{"PostToolUse": {at}, "PostToolUseFailure": {at}}},
+		{"under another event", `{"PostToolUse":[{"hooks":[` + tap + `]}],"PostToolUseFailure":[{"hooks":[` + tap + `]}],` +
+			`"Notification":[{"hooks":[` + tap + `,{"type":"http","url":"` + other + `"}]}]}`, true,
+			map[string][]string{"PostToolUse": {at}, "PostToolUseFailure": {at}, "Notification": {other}}},
+		{"beside the person's, on", `{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"x"},` + tap + `]}]}`, true,
+			map[string][]string{"PostToolUse": {"command", at}, "PostToolUseFailure": {at}}},
+		{"beside the person's, off", `{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"x"},` + tap + `]}],` +
+			`"PostToolUseFailure":[{"hooks":[` + tap + `]}]}`, false,
+			map[string][]string{"PostToolUse": {"command"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _ := tapSetup(t, c.on, "claude")
+			claude := filepath.Join(s.home, ".claude", "settings.json")
+			writeFile(t, claude, `{"hooks":`+c.hooks+`}`)
+			if err := s.setup(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := claudeHookList(t, claude); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("hooks %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestSetupTapRefusesHooksItCannotRead: hooks of a shape Claude Code does not read are
+// refused before anything is written, the base URL included.
+func TestSetupTapRefusesHooksItCannotRead(t *testing.T) {
+	for _, body := range []string{`{"hooks":[]}`, `{"hooks":{"PostToolUse":{}}}`, `{"hooks":{"PostToolUseFailure":"x"}}`} {
+		for _, on := range []bool{true, false} {
+			s, _, _ := tapSetup(t, on, "claude")
+			claude := filepath.Join(s.home, ".claude", "settings.json")
+			writeFile(t, claude, body)
+			if err := s.setup(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "add the agent tap's hooks there by hand") {
+				t.Errorf("%s on=%v: err %v", body, on, err)
+			}
+			if got := readFile(t, claude); got != body {
+				t.Errorf("%s on=%v: settings changed:\n%s", body, on, got)
+			}
+		}
 	}
 }
 

@@ -838,6 +838,10 @@ message AgentPacket {
   string body = 25;
   // True when body was cut.
   bool body_cut = 26;
+  // The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+  // A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+  // request carries share it, so a client can show them as one.
+  string call_id = 27;
 }
 
 // The tools one model request offered. Requests that offer the same tools share one set.

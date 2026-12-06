@@ -238,6 +238,7 @@ func TestListAgentTrafficToolSetsAndFields(t *testing.T) {
 		p.Dir = agenttap.DirOut
 		agenttap.SetField(&p.Model, "m-1")
 		agenttap.SetField(&p.Session, "s-1")
+		agenttap.SetField(&p.CallID, "toolu_1")
 		p.Turn, p.Status, p.Latency, p.TTFT = 3, 200, 1500*time.Microsecond, 250*time.Microsecond
 		p.AddHeader("Authorization", "Bearer sk-secret-value")
 		p.AddHeader("Content-Type", "application/json")
@@ -263,7 +264,7 @@ func TestListAgentTrafficToolSetsAndFields(t *testing.T) {
 	}
 
 	p := resp.GetPackets()[0]
-	if p.GetKind() != "model_response" || p.GetDir() != "out" || p.GetAgent() != "claude" || p.GetModel() != "m-1" || p.GetSession() != "s-1" ||
+	if p.GetKind() != "model_response" || p.GetDir() != "out" || p.GetAgent() != "claude" || p.GetModel() != "m-1" || p.GetSession() != "s-1" || p.GetCallId() != "toolu_1" ||
 		p.GetTurn() != 3 || p.GetStatus() != 200 || p.GetLatencyUs() != 1500 || p.GetTtftUs() != 250 || !p.GetTime().AsTime().Equal(time.Unix(7, 5000)) {
 		t.Errorf("packet fields = %v", p)
 	}
