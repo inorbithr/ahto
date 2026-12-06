@@ -1656,6 +1656,23 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
   this-network addresses and placeholder paths, all dismissed.
 
+## Demo 7bb12d0c (2026-12-06)
+
+- **Demo.** main 7bb12d0c (`v0.1.8-150-g7bb12d0c`) deployed once main CI on it was green;
+  the deploy started at 09:06:29 UTC and finished at 09:07:22 UTC, with the UI built from a
+  clean export of that commit. Since e45b643c it carries #969 (explain_symbol reads a
+  symbol's history from its definitions' own files) and a docs record (#973).
+- **CI.** The first main run on 7bb12d0c failed in `TestAgentTools` (explain_symbol answered
+  without its co-change, security and history parts). A rerun of the failed job passed. The
+  cause is the process-wide probe caches in `src/source/agenttools.go`, whose key does not
+  name the lake, so temp lakes built from the same fixture can share an entry depending on
+  test order. The fix (the lake position in every key) is follow-up work on #971 and #974.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.23 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation and
+  this-network addresses and a placeholder path, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
