@@ -7,6 +7,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/query"
@@ -512,7 +513,7 @@ func with(name string, n query.Named, sel string, args []any) query.Named {
 // securityFixes is the description of a fix-commit built-in.
 func securityFixes(name, title, desc string, kevOnly bool) function.Builtin {
 	params := []function.Param{{Name: "severity", Type: function.ParamChoice, Default: "any",
-		Choices: []string{"any", "low", "medium", "high", "critical"}, Description: "the lowest severity"}}
+		Choices: severityChoices(), Description: "the lowest severity"}}
 	if !kevOnly {
 		params = append(params, function.Param{Name: "kev", Type: function.ParamChoice, Default: "any", Choices: []string{"any", "only"},
 			Description: "only known-exploited ones"})
@@ -554,7 +555,7 @@ func fixCommits(kevOnly bool) lakeQuery {
 FROM (` + fixesSQL("SELECT commit_oid FROM repo_commits WHERE repo_id = ?") + `)
 WHERE rank >= ? AND (? <> 'only' OR kev)
 ORDER BY kev DESC, score DESC NULLS LAST, epss DESC NULLS LAST, commit_oid LIMIT ` + limit(c),
-			Args: []any{r.Row.RepoID, severityRank(c.Args["severity"]), kev}, Release: func() {}}, nil
+			Args: []any{r.Row.RepoID, advisory.GradedRank(c.Args["severity"]), kev}, Release: func() {}}, nil
 	}
 }
 
@@ -590,22 +591,19 @@ QUALIFY row_number() OVER (PARTITION BY f.commit_oid, f.advisory_id ORDER BY f.f
 }
 
 // advisoryRanked is the advisories with their KEV flag, EPSS and a rank of the severity.
-const advisoryRanked = `SELECT a.advisory_id, a.cve, a.severity, a.score, a.summary, a.withdrawn_ts,
+var advisoryRanked = `SELECT a.advisory_id, a.cve, a.severity, a.score, a.summary, a.withdrawn_ts,
   k.cve IS NOT NULL AS kev, e.epss,
-  CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END AS rank
+  ` + advisory.RankSQL("a.severity") + ` AS rank
 FROM advisories a LEFT JOIN (SELECT DISTINCT cve FROM kev) k ON k.cve = a.cve LEFT JOIN epss e ON e.cve = a.cve`
 
-// severityRank is the rank of the lowest severity a call asks for; any is 0.
-func severityRank(s string) int {
-	switch s {
-	case "critical":
-		return 4
-	case "high":
-		return 3
-	case "medium":
-		return 2
-	case "low":
-		return 1
+// severityChoices are the severities a call may ask for as its lowest: any, then low up to critical.
+func severityChoices() []string {
+	out := []string{"any"}
+	sevs := advisory.Severities()
+	for i := len(sevs) - 1; i >= 0; i-- {
+		if advisory.GradedRank(sevs[i]) > 0 {
+			out = append(out, sevs[i])
+		}
 	}
-	return 0
+	return out
 }

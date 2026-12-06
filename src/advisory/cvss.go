@@ -1,7 +1,9 @@
 package advisory
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -80,11 +82,40 @@ func rating(score float64) string {
 	return "none"
 }
 
-// severityRank orders severities for filters: unknown is lowest.
-var severityRank = map[string]int{"unknown": 0, "none": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+// severityOrder is the one list of severities, from the highest down. Every other
+// package takes the names, their order and their rank from here.
+var severityOrder = []string{"critical", "high", "medium", "low", "none", "unknown"}
+
+// severityRank is a severity's place from the bottom: unknown 0 up to critical 5.
+var severityRank = func() map[string]int {
+	m := make(map[string]int, len(severityOrder))
+	for i, s := range severityOrder {
+		m[s] = len(severityOrder) - 1 - i
+	}
+	return m
+}()
 
 // SeverityRank is a severity's place for "at least" filters, 0 for unknown or anything else.
 func SeverityRank(s string) int { return severityRank[strings.ToLower(s)] }
 
-// Severities lists the severities from the highest down.
-func Severities() []string { return []string{"critical", "high", "medium", "low", "none", "unknown"} }
+// Severities lists the severities from the highest down: critical, high, medium, low,
+// none, unknown. Each call returns its own copy.
+func Severities() []string { return slices.Clone(severityOrder) }
+
+// GradedRank is the rank of a severity that grades a flaw: low 1 up to critical 4, and 0
+// for none, unknown or anything else. It is what the SQL of RankSQL computes.
+func GradedRank(s string) int { return max(SeverityRank(s)-SeverityRank("none"), 0) }
+
+// RankSQL is a SQL CASE that ranks the severity column col as GradedRank does, so a
+// filter or an order in SQL and one in Go agree.
+func RankSQL(col string) string {
+	var b strings.Builder
+	b.WriteString("CASE " + col)
+	for _, s := range severityOrder {
+		if r := GradedRank(s); r > 0 {
+			fmt.Fprintf(&b, " WHEN '%s' THEN %d", s, r)
+		}
+	}
+	b.WriteString(" ELSE 0 END")
+	return b.String()
+}
