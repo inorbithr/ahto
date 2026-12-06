@@ -1,8 +1,9 @@
 // Package paging is the one paging rule for every list rpc
 // (atlas/adr/0004-one-paging-rule-for-every-list-rpc.md): page_size and page_token in,
-// next_page_token out. A token is base64url of a one-letter kind, a short hash of the
-// request that made it (Scope) and a value; clients pass it back as they got it, and a token
-// sent with a different request (another repository, filter or sort) is refused.
+// next_page_token out. A token is base64url of a one-letter kind (an offset, or a cursor: the
+// id of the commit or run the page starts after), a short hash of the request that made it
+// (Scope) and a value; clients pass it back as they got it, and a token sent with a different
+// request (another repository, filter or sort) is refused.
 package paging
 
 import (
@@ -47,7 +48,7 @@ func Scope(req proto.Message) string {
 // The kinds of token.
 const (
 	KindOffset = 'o' // the offset of the next row
-	KindCommit = 'c' // the commit the next page starts after
+	KindCursor = 'c' // the id of the commit or run the next page starts after
 )
 
 // ErrToken is the one answer to a page token this server did not give.

@@ -12,19 +12,19 @@ import (
 )
 
 func TestPageTokens(t *testing.T) {
-	for _, kind := range []byte{KindOffset, KindCommit} {
+	for _, kind := range []byte{KindOffset, KindCursor} {
 		tok := Encode(kind, "abcd1234", "4f55df07")
 		if v, err := Decode(kind, "abcd1234", tok); err != nil || v != "4f55df07" {
 			t.Fatalf("round trip %c: %q %v", kind, v, err)
 		}
 	}
 	// A token of another kind, a bare value, an empty kind and bad base64 are all refused.
-	for _, tok := range []string{Encode(KindOffset, "abcd1234", "7"), "4f55df07", Encode(KindCommit, "abcd1234", ""), "!!", Encode(KindCommit, "ffffffff", "x")} {
-		if _, err := Decode(KindCommit, "abcd1234", tok); !errors.Is(err, ErrToken) {
+	for _, tok := range []string{Encode(KindOffset, "abcd1234", "7"), "4f55df07", Encode(KindCursor, "abcd1234", ""), "!!", Encode(KindCursor, "ffffffff", "x")} {
+		if _, err := Decode(KindCursor, "abcd1234", tok); !errors.Is(err, ErrToken) {
 			t.Errorf("Decode(c, %q) = %v, want ErrToken", tok, err)
 		}
 	}
-	if v, err := Decode(KindCommit, "abcd1234", ""); v != "" || err != nil {
+	if v, err := Decode(KindCursor, "abcd1234", ""); v != "" || err != nil {
 		t.Errorf("no token: %q %v", v, err)
 	}
 	for _, tok := range []string{"3", Encode(KindOffset, "abcd1234", "-1"), Encode(KindOffset, "abcd1234", "x")} {

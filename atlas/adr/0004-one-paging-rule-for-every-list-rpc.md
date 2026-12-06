@@ -34,7 +34,7 @@ caps a list that has no next page; it is not paging.
   the existing `total` fields stay as they are.
 - One helper, `src/internal/paging` (moved from `src/source/page.go` on 2026-11-27), does it for every such rpc:
   - one token codec: base64url (no padding) of a one-letter kind and a value, `o` and an
-    offset, `c` and a commit id, between them a short hash of the request that made it (every
+    offset, `c` and a cursor (a commit id, or a run id), between them a short hash of the request that made it (every
     field but `page_size` and `page_token`, `paging.Scope`), so a token is tied to the request:
     one sent with another repository, filter or sort is refused with the one error below, and
     tokens made before 2026-12-06 are refused too. Clients treat it as opaque;
@@ -76,3 +76,9 @@ caps a list that has no next page; it is not paging.
 - 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
   `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
   rule, the token codec or the errors.
+- 2026-12-06: `ListRuns` of the agent service paged with a raw run id as its token, the one list left
+  outside the helper (issue 998). It now takes `paging.Size` and a `c` token (`paging.KindCursor`,
+  renamed from `KindCommit`, which ListHistory also uses), tied to the request like the others; the
+  run table is still read with the decoded run id (`runs.Filter.After`). A raw run id or another
+  filter's token is refused with the one error, and a negative `page_size` is `invalid_argument`
+  (it was taken as the default). Proof: `TestRunsAreRecorded`.

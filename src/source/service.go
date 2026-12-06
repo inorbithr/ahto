@@ -329,7 +329,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	hist := proto.CloneOf(req)
 	hist.Limit = 0
 	scope := paging.Scope(hist)
-	after, err := paging.Decode(paging.KindCommit, scope, req.GetPageToken())
+	after, err := paging.Decode(paging.KindCursor, scope, req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 			return nil, err
 		}
 		if next != "" {
-			next = paging.Encode(paging.KindCommit, scope, next)
+			next = paging.Encode(paging.KindCursor, scope, next)
 		}
 		lg, err := r.Logins(ctx)
 		if err != nil {

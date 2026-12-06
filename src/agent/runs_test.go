@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -173,6 +175,20 @@ func TestRunsAreRecorded(t *testing.T) {
 	p2, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: 3, PageToken: p1.GetNextPageToken()})
 	if err != nil || len(p2.GetRuns()) != 1 || p2.GetNextPageToken() != "" || p2.GetRuns()[0].GetId() != id {
 		t.Fatalf("page 2 %v %v", p2, err)
+	}
+	// A token is tied to the request that made it (ADR 0004): another filter, or a token
+	// this server did not give, is refused with the one paging error.
+	for name, req := range map[string]*agentv1.ListRunsRequest{
+		"another agent":   {PageSize: 3, Agent: Ollama, PageToken: p1.GetNextPageToken()},
+		"another peer":    {PageSize: 3, Peer: "peer-a", PageToken: p1.GetNextPageToken()},
+		"another states":  {PageSize: 3, States: []string{string(runs.Failed)}, PageToken: p1.GetNextPageToken()},
+		"a raw run id":    {PageSize: 3, PageToken: all.GetRuns()[0].GetId()},
+		"a garbage token": {PageSize: 3, PageToken: "garbage"},
+	} {
+		_, err := c.ListRuns(ctx, req)
+		if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), status.Convert(paging.ErrToken).Message()) {
+			t.Errorf("%s: %v, want invalid_argument %q", name, err, "page_token is not one this server gave")
+		}
 	}
 	ol, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama})
 	if err != nil || len(ol.GetRuns()) != 3 {
