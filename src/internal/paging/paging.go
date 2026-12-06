@@ -28,13 +28,13 @@ type Request interface {
 }
 
 // Scope is a short hash of what picks the rows of a list request: every field except
-// page_size and page_token. A token carries it, so it only pages the request that made it.
-// A caller whose request has another size field (limit) clears it on a clone first.
+// page_size, page_token and limit (a size too, as in ListHistory). A token carries it, so it
+// only pages the request that made it, and a client may change the page size between pages.
 func Scope(req proto.Message) string {
 	c := proto.Clone(req)
 	m := c.ProtoReflect()
 	fields := m.Descriptor().Fields()
-	for _, name := range []protoreflect.Name{"page_size", "page_token"} {
+	for _, name := range []protoreflect.Name{"page_size", "page_token", "limit"} {
 		if f := fields.ByName(name); f != nil {
 			m.Clear(f)
 		}
