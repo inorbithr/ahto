@@ -529,20 +529,22 @@ class Profile(_message.Message):
     def __init__(self, forge: _Optional[str] = ..., login: _Optional[str] = ..., url: _Optional[str] = ..., bot: _Optional[bool] = ..., unlinked: _Optional[bool] = ...) -> None: ...
 
 class GetFileRequest(_message.Message):
-    __slots__ = ("repo", "commit", "path", "content", "start_line", "end_line")
+    __slots__ = ("repo", "commit", "path", "content", "start_line", "end_line", "match")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     CONTENT_FIELD_NUMBER: _ClassVar[int]
     START_LINE_FIELD_NUMBER: _ClassVar[int]
     END_LINE_FIELD_NUMBER: _ClassVar[int]
+    MATCH_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     path: str
     content: bool
     start_line: int
     end_line: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., content: _Optional[bool] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ...) -> None: ...
+    match: str
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., content: _Optional[bool] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ..., match: _Optional[str] = ...) -> None: ...
 
 class GetFileResponse(_message.Message):
     __slots__ = ("commit", "entry", "owners", "co_changes", "raw_url", "text", "binary", "total_lines", "truncated", "next_start_line", "manifest")
@@ -1223,18 +1225,20 @@ class GetUpkeepResponse(_message.Message):
     def __init__(self, last_change: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., months_idle: _Optional[int] = ..., active_authors: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., authors: _Optional[int] = ..., as_of: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("text", "repo", "kinds", "limit", "timeout")
+    __slots__ = ("text", "repo", "kinds", "limit", "timeout", "commit")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
     text: str
     repo: str
     kinds: _containers.RepeatedScalarFieldContainer[SearchKind]
     limit: int
     timeout: _duration_pb2.Duration
-    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    commit: str
+    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., commit: _Optional[str] = ...) -> None: ...
 
 class SearchResponse(_message.Message):
     __slots__ = ("groups",)
@@ -1285,20 +1289,22 @@ class FileHit(_message.Message):
     def __init__(self, path: _Optional[str] = ..., language: _Optional[str] = ...) -> None: ...
 
 class SymbolHit(_message.Message):
-    __slots__ = ("name", "kind", "container", "path", "start_line", "signature")
+    __slots__ = ("name", "kind", "container", "path", "start_line", "signature", "line")
     NAME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     CONTAINER_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     START_LINE_FIELD_NUMBER: _ClassVar[int]
     SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
     name: str
     kind: str
     container: str
     path: str
     start_line: int
     signature: str
-    def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., container: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., signature: _Optional[str] = ...) -> None: ...
+    line: str
+    def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., container: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., signature: _Optional[str] = ..., line: _Optional[str] = ...) -> None: ...
 
 class CommitHit(_message.Message):
     __slots__ = ("oid", "subject", "author_name", "author_time")
@@ -1325,18 +1331,20 @@ class PersonHit(_message.Message):
     def __init__(self, name: _Optional[str] = ..., commits: _Optional[int] = ..., last_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., profile: _Optional[_Union[Profile, _Mapping]] = ...) -> None: ...
 
 class CodeHit(_message.Message):
-    __slots__ = ("path", "line", "text", "cut", "ranges")
+    __slots__ = ("path", "line", "text", "cut", "ranges", "comment")
     PATH_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     CUT_FIELD_NUMBER: _ClassVar[int]
     RANGES_FIELD_NUMBER: _ClassVar[int]
+    COMMENT_FIELD_NUMBER: _ClassVar[int]
     path: str
     line: int
     text: str
     cut: bool
     ranges: _containers.RepeatedCompositeFieldContainer[TextRange]
-    def __init__(self, path: _Optional[str] = ..., line: _Optional[int] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., ranges: _Optional[_Iterable[_Union[TextRange, _Mapping]]] = ...) -> None: ...
+    comment: bool
+    def __init__(self, path: _Optional[str] = ..., line: _Optional[int] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., ranges: _Optional[_Iterable[_Union[TextRange, _Mapping]]] = ..., comment: _Optional[bool] = ...) -> None: ...
 
 class TextRange(_message.Message):
     __slots__ = ("start", "end")

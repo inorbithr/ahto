@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -29,31 +30,49 @@ func TestFileText(t *testing.T) {
 		start, end int
 		want       string
 	}{{0, 0, "one\ntwo\nthree\n"}, {2, 0, "two\nthree\n"}, {1, 2, "one\ntwo\n"}, {3, 9, "three\n"}} {
-		if text, bin, total, cut := fileText(data, c.start, c.end); text != c.want || bin || total != 3 || cut != 0 {
+		if text, bin, total, cut := fileText(data, c.start, c.end, nil); text != c.want || bin || total != 3 || cut != 0 {
 			t.Errorf("lines %d to %d: %q %v %d %v, want %q", c.start, c.end, text, bin, total, cut, c.want)
 		}
 	}
-	if text, _, total, _ := fileText([]byte("no newline"), 0, 0); text != "no newline" || total != 1 {
+	if text, _, total, _ := fileText([]byte("no newline"), 0, 0, nil); text != "no newline" || total != 1 {
 		t.Errorf("a last line without a newline: %q %d", text, total)
 	}
-	if _, _, total, _ := fileText(nil, 0, 0); total != 0 {
+	if _, _, total, _ := fileText(nil, 0, 0, nil); total != 0 {
 		t.Errorf("an empty file has %d lines", total)
 	}
-	if text, bin, _, _ := fileText([]byte("a\x00b"), 0, 0); !bin || text != "" {
+	if text, bin, _, _ := fileText([]byte("a\x00b"), 0, 0, nil); !bin || text != "" {
 		t.Errorf("binary: %q %v", text, bin)
 	}
 	big := bytes.Repeat([]byte(strings.Repeat("x", 1023)+"\n"), 300)
-	if text, _, total, next := fileText(big, 0, 0); next != 257 || total != 300 || len(text) != maxText {
+	if text, _, total, next := fileText(big, 0, 0, nil); next != 257 || total != 300 || len(text) != maxText {
 		t.Errorf("a big file: %d bytes, %d lines, next %d", len(text), total, next)
 	}
 	// Past 2000 lines the answer stops, and next_start_line reads on to the end.
 	long := bytes.Repeat([]byte("l\n"), 4500)
-	text, _, total, next := fileText(long, 0, 0)
+	text, _, total, next := fileText(long, 0, 0, nil)
 	if next != 2001 || total != 4500 || len(text) != 2*maxLines {
 		t.Errorf("a long file: %d bytes, %d lines, next %d", len(text), total, next)
 	}
-	if text, _, _, next = fileText(long, 4001, 0); next != 0 || len(text) != 1000 {
+	if text, _, _, next = fileText(long, 4001, 0, nil); next != 0 || len(text) != 1000 {
 		t.Errorf("its last part: %d bytes, next %d", len(text), next)
+	}
+	// A match gives only the lines it matches, numbered as grep -n prints them, within the
+	// range; the 2000 lines count those given, not those read.
+	code := []byte("pub fn a() {}\nfn b() {}\r\n    pub fn c() {}\npub(crate) fn d() {}\n")
+	if text, _, total, next := fileText(code, 0, 0, regexp.MustCompile(`^\s*pub fn`)); text != "1:pub fn a() {}\n3:    pub fn c() {}\n" || total != 4 || next != 0 {
+		t.Errorf("a match: %q, %d lines, next %d", text, total, next)
+	}
+	if text, _, _, _ := fileText(code, 2, 3, regexp.MustCompile(`fn`)); text != "2:fn b() {}\r\n3:    pub fn c() {}\n" {
+		t.Errorf("a match within lines 2 to 3: %q", text)
+	}
+	if text, _, _, next := fileText(code, 0, 0, regexp.MustCompile(`nothing`)); text != "" || next != 0 {
+		t.Errorf("no line matches: %q, next %d", text, next)
+	}
+	if text, _, _, next := fileText(long, 0, 0, regexp.MustCompile(`l`)); next != 2001 || !strings.HasSuffix(text, "\n2000:l\n") {
+		t.Errorf("a match on a long file: next %d, ends %q", next, text[max(0, len(text)-12):])
+	}
+	if text, _, _, next := fileText(append(long, "m\n"...), 0, 0, regexp.MustCompile(`m`)); next != 0 || text != "4501:m\n" {
+		t.Errorf("a match past line 2000: %q, next %d", text, next)
 	}
 }
 

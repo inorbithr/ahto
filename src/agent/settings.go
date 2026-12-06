@@ -257,13 +257,17 @@ func (c Config) ResolveModel(job, requested string) (model string, ok bool) {
 	return requested, slices.Contains(c.allowedModels(), requested)
 }
 
+// OllamaDefault is the model the ollama agent starts with. It must make structured tool
+// calls through Ollama (qwen2.5-coder writes the call as text, so MCP never runs).
+const OllamaDefault = "qwen3-coder:30b"
+
 // Defaults of the agents.
 var defaults = map[string]Config{
 	Claude:  {Enabled: true, Auth: AuthSubscription, Binary: "claude", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, AskModel: ClaudeHaiku, Models: []string{ClaudeHaiku, ClaudeSonnet, ClaudeOpus}},
 	Codex:   {Enabled: true, Auth: AuthSubscription, Binary: "codex", Sandbox: SandboxReadOnly, Model: CodexDefault, Models: []string{CodexDefault, CodexTerra}},
 	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: "https://api.x.ai/v1"},
 	Mistral: {Auth: AuthAPIKey, Model: "devstral-medium-latest", BaseURL: "https://api.mistral.ai/v1"},
-	Ollama:  {Auth: AuthNone, Model: "qwen2.5-coder:7b", BaseURL: "http://127.0.0.1:11434/v1"},
+	Ollama:  {Auth: AuthNone, Model: OllamaDefault, BaseURL: "http://127.0.0.1:11434/v1"},
 	// DeepSeek: its Anthropic-compatible endpoint takes tool use (RFC 0016), so it runs
 	// through the claude CLI. On by default: a key in AHTO_AGENTS_DEEPSEEK_API_KEY is all
 	// it needs.
@@ -514,10 +518,11 @@ func checkModels(key string, c Config) []error {
 	return errs
 }
 
-// httpsURL says whether raw is an https URL with a host.
+// httpsURL says whether raw is a base URL a route may use: https, or http to a loopback
+// host (loopback.HTTPSOrLocal).
 func httpsURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != ""
+	return err == nil && loopback.HTTPSOrLocal(u)
 }
 
 // isCustom says whether name is a custom agent.
@@ -615,13 +620,11 @@ func (d *Dispatch) validate() []error {
 func peerURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	switch {
-	case err != nil || u.Host == "" || u.Opaque != "":
+	case err != nil || u.Hostname() == "" || u.Opaque != "":
 		return nil, fmt.Errorf("%q is not a URL", raw)
 	case u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
 		return nil, fmt.Errorf("%q: give the scheme, host and port only", raw)
-	case u.Scheme == "https":
-		return u, nil
-	case u.Scheme == "http" && loopback.Host(u.Hostname()):
+	case loopback.HTTPSOrLocal(u):
 		return u, nil
 	case u.Scheme == "http":
 		return nil, fmt.Errorf("%q: plain http is for a loopback host only; use https", raw)

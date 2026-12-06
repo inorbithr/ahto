@@ -35,5 +35,8 @@ func StartHost(HostOptions) (*Host, error) { return nil, sandbox.ErrUnsupported 
 // Serve returns sandbox.ErrUnsupported.
 func (h *Host) Serve(context.Context) error { return sandbox.ErrUnsupported }
 
+// TrustedPath returns sandbox.ErrUnsupported: the root-owned file rule is checked on Linux only.
+func TrustedPath(string, bool) (string, error) { return "", sandbox.ErrUnsupported }
+
 // peerCred returns sandbox.ErrUnsupported: peer credentials are read on Linux only.
 func peerCred(*net.UnixConn) (uid, pid int, err error) { return -1, 0, sandbox.ErrUnsupported }

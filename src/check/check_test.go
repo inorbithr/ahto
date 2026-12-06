@@ -205,7 +205,7 @@ func TestPlanOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "misses=docs bad\nneeds=lint\nneed_go=false\nneed_lint=true\n"
+	want := "misses=docs bad\nneeds=lint\ndocs_only=false\nneed_go=false\nneed_lint=true\n"
 	if got := p.GitHubOutput(f); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
@@ -340,5 +340,31 @@ func TestRunJobs(t *testing.T) {
 	}
 	if strings.Contains(s, "s3cret") || !strings.Contains(s, "env | PATH=") {
 		t.Errorf("the job's environment is not the check environment:\n%s", s)
+	}
+}
+
+// docs_only is true only when every missed check is marked no_image.
+func TestPlanDocsOnly(t *testing.T) {
+	r, f := fixture(t, `{"checks":[
+	  {"name":"docs","run":"true","inputs":["a.go"],"no_image":true},
+	  {"name":"code","run":"true","inputs":["b.txt"]}
+	]}`)
+	plan := func() Plan {
+		p, err := r.Plan(t.Context(), f, f.Checks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := plan(); p.DocsOnly {
+		t.Fatalf("code missed, docs_only %v", p.DocsOnly)
+	}
+	run(t, r, f, "code")
+	if p := plan(); !p.DocsOnly || len(p.Misses) != 1 {
+		t.Fatalf("only the no_image check missed: %+v", p)
+	}
+	run(t, r, f)
+	if p := plan(); !p.DocsOnly || len(p.Misses) != 0 {
+		t.Fatalf("nothing missed: %+v", p)
 	}
 }

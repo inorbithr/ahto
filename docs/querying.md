@@ -18,7 +18,9 @@ ahto query explain "select ..."              # the plan of a query, with rows an
 ahto query export --format parquet --out authors.parquet "select ..."   # json, csv, parquet or arrow
 ```
 
-`ahto query schema` with no table prints every table and column with its description.
+`ahto query schema` with no table prints every table and column with its description, the lake's tables first and then the derived `fn_` tables, in the order `query tables`, the workbench schema and Flight SQL `GetTables` use.
+
+The derived columns carry the descriptions of the function's manifest, as in the workbench. With no lake yet, `ahto query schema` still prints the lake's own tables (no error, nothing is opened); the derived tables need a lake.
 
 ## Macros
 
@@ -82,7 +84,7 @@ change with its file (`co_change`) and the CVE or GHSA fix commits among the com
 changed its file (`security`); `impact` gives what a change reaches: a diff or `paths`
 from the commit, a symbol (`name`, such as `Server.Close`) or a file or folder (`path`).
 `relevant_tests` takes the same inputs and gives the tests to run, each with its
-`go test` command. `ahto check affected` runs them for the working tree's change
+command: `go test`, `pytest`, `cargo test` (with `--manifest-path` of the nearest Cargo.toml when the crate is not at the root) or `cd <package> && npx vitest run` or `npx jest` for a JS or TS test file (only when a config or package.json shows the runner, else empty; an `it()` or `test()` whose title is plain words adds `-t '<title>'`). For Java and Kotlin it gives `gradle test --tests '*.Class[.method]'` or `mvn test -Dtest=Class[#method]`, for C# `dotnet test --filter 'FullyQualifiedName~Class[.method]'`, and for C and C++ `ctest -R <file>`, each from the folder of the nearest build file (build.gradle, pom.xml, a .csproj, CMakeLists.txt); a name that is not plain words adds no filter, and a path that is not plain gives no command. A Rust `#[test]` in a `mod tests` inside `src` counts as a test, and a `use foo::add` in `tests/*.rs` reaches `add` in another crate's `src`. A relative JS or TS import (`./a`, `../lib/a.js`) links a test to what it imports. Lakes made before this need a re-parse of Rust, JS and TS files for the new rows. `ahto check affected` runs them for the working tree's change
 ([checks](checks.md#run-the-tests-a-change-reaches)). `explain_change` says why code is as it is: a symbol's definition, and
 for a symbol or a path the commits that changed it and who owns it; for a diff, the same
 for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty
@@ -236,3 +238,83 @@ them), and the command prints each value by its type as a local read does: a BIG
 1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier
 release sends no types; then a whole number below 1e15 prints as an integer, and a larger
 one as a float.
+
+## The query service
+
+`ahto query-service` serves the same SQL over [Arrow Flight SQL](https://arrow.apache.org/docs/format/FlightSql.html),
+so a Flight SQL client (the ADBC drivers, JDBC, the Arrow clients of Go, Python and Rust)
+reads the lake over the network. It is the DuckDB service of the lighter build planned in
+atlas/prd/0011 (item 4); the full `ahto` binary has it today.
+
+```sh
+export AHTO_QUERY_SERVICE_TOKEN=$(openssl rand -hex 32)
+ahto query-service                      # 127.0.0.1:8815, the lake of lake.dir
+```
+
+A client sends `authorization: Bearer <token>` and runs one `SELECT` or `WITH`
+statement. It is the engine of `ahto query` and of the gateway's `RunQuery`: the statement
+must be read-only, the engine is locked down, email addresses are hidden, and the answer is
+cut at `--rows` (1000 by default, 100000 at most) and ends after 10 seconds. It is one SQL
+path, not a second one. At most `lake.limits.query_running` statements run at once; the
+next one is refused with `RESOURCE_EXHAUSTED`. The service reads the lake and never
+writes it, so it can run beside a crawl or a gateway on the same lake; a new manifest is
+picked up within a second, as the gateway does.
+
+A generic Flight SQL tool can browse the lake. The service answers `GetCatalogs` (one catalog,
+`ahto`), `GetDbSchemas` (one schema, `main`), `GetTableTypes` (`TABLE`) and `GetTables`: a
+table for each table of the lake and each derived table of the engine, the list
+`source_get_schema` shows. `GetTables` takes the catalog, schema and table name patterns (SQL
+`LIKE`, `%` and `_`) and the table types, and with `include_schema` gives the Arrow schema
+of each table. These calls hold no statement and no query slot, except `include_schema`,
+which plans `SELECT *` of each table in a query worker and takes one slot while it does. `SqlInfo` reports the server name, version and read-only flag; the key calls answer an empty
+set, as the lake declares no keys. The XDBC type list names the DuckDB types of the lake
+(VARCHAR, BLOB, BIGINT, INTEGER, SMALLINT, BOOLEAN, DOUBLE, TIMESTAMP) and filters by `data_type`.
+
+| Option | What it does |
+|---|---|
+| `--listen` (`AHTO_QUERY_SERVICE_LISTEN`) | address to bind, `127.0.0.1:8815` by default |
+| `--token-file`, `AHTO_QUERY_SERVICE_TOKEN` | the bearer token. Any address that is not loopback is refused without one |
+| `--tls-cert`, `--tls-key` | PEM files; the listener is then TLS. Without them it is plain gRPC: reach it inside a private network or put a TLS proxy in front |
+| `--rows` | rows one query returns at most |
+| `--check` | ask a running service on `--listen` whether it is up (the container health check) |
+
+The gRPC health service answers without the token. Errors use the gateway's gRPC codes
+(a refused statement is `INVALID_ARGUMENT`, a missing table `NOT_FOUND`, a wrong token
+`UNAUTHENTICATED`).
+
+Each statement runs in a worker process of the same binary, as the gateway's client SQL
+does (`src/source/isolate.go`): an operating-system cap on CPU time and, on Linux, memory,
+DuckDB's `memory_limit` from `lake.limits.query_memory` shared by the worker slots, and the
+statement's timeout. A statement past a cap ends its own worker alone: the answer is
+`DEADLINE_EXCEEDED` ("ran past its timeout") or `RESOURCE_EXHAUSTED` (the memory cap), and the
+next statement is answered. The workers share `lake.limits.query_wait` for a free slot with
+the gateway's. A worker stays warm between statements with the lake open (a one-row
+statement takes a few milliseconds), reopens the lake when a new crawl publishes, and is
+replaced when it hits a cap, crashes, has answered 256 statements or waits five minutes (see
+study 0052). Each statement checks the lake's current manifest (two small files per lake),
+not the gateway's cached position, so a statement right after a crawl reads the new rows.
+A warm worker that dies before it sends its first frame is replaced and the statement runs
+once more on a new process; one that dies after its first frame returns the error.
+Still give the container a memory limit and a token.
+
+A statement planned and never fetched is kept for a minute and holds one query slot. One
+client address may leave at most one slot fewer than the service has (3 of 4) parked; the
+next plan from it is refused with `RESOURCE_EXHAUSTED`, and other addresses still get a
+slot. A token on a non-loopback listener with no TLS is sent in clear text; the service
+logs a warning at startup. An unexpected engine error reaches a client as a fixed message,
+with the cause in the service log.
+
+### The image
+
+`deploy/docker/Dockerfile.query-service` builds the image on top of the ahto image, with the
+same binary and the same non-root user, for amd64 and arm64 wherever the base is:
+
+```sh
+mise run docker:build-query-service
+docker run --rm -p 127.0.0.1:8815:8815 -v ahto-data:/data:ro \
+  -e AHTO_QUERY_SERVICE_TOKEN=... ahto-query-service:dev
+```
+
+It listens on every address of the container, so it needs the token. The Helm chart has an
+optional second Deployment for it (`queryService.enabled`, with a token Secret); see
+`deploy/helm/ahto/README.md`.

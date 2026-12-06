@@ -79,3 +79,37 @@ one cost a second call with it named.
   repositories); a repeat read of the same path costs under 1 ms.
 - A path that several repositories hold still needs `repo`, and the error names them.
 - `ListHistory` and `GetBlame` do not resolve a path yet (study 0009).
+
+## Amendment: a symbol name or a folder with no repository (2026-12-04)
+
+### Context
+
+A function call with a symbol name and no repository (`explain_symbol` with `args.name`)
+was refused, "needs a repository", in a lake of several repositories, and
+`source_get_file_summary` with a folder path and no repository did not look for the
+repository at all. On the History bench these were the last refused calls of the
+`8cfdf05e` rerun (study 0009).
+
+### Decision
+
+- `FunctionRepoOf` (was `FunctionPathRepo`) finds a function call's repository from its
+  path, as before, or, with no path, from its symbol name (`repoOfSymbol`): a commit other
+  than `HEAD` takes the repository that has it; a lake of one repository reads it; else the
+  repositories whose head defines the name.
+- The name is searched qualified (`Type.Method`, `Type::method`) when it has a container,
+  since the symbol search keeps a limited number of hits per repository and a plain method
+  name can fall outside it; the plain name is searched when there is no container, or when
+  `pkg.Func` may also be a directory.
+- `oneHolder` is the one rule for a path and a name: one holder answers, several answer
+  `InvalidArgument` naming them, none keeps the call's own answer.
+- `GetFileSummary` resolves its repository with `repoOf`, so a folder or a file path with
+  no repository reads the one repository that holds it.
+
+### Consequences
+
+- `explain_symbol` and `source_get_file_summary` without a repository answer in one call
+  when one repository has the target; refused calls on the History bench went from 3 to 0.
+- A name with no container (`Close`) that several repositories define still needs `repo`,
+  and the error names them.
+- The lookup is one symbol search over the heads (about 1 to 1.6 s on a local lake of
+  several repositories); a call that names its repository skips it.

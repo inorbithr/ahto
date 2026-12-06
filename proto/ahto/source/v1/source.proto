@@ -843,6 +843,10 @@ message GetFileRequest {
   // lines come back in one answer: past that the answer is truncated and next_start_line
   // says where to go on.
   int32 end_line = 6;
+  // A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+  // the lines that match it, between start_line and end_line, each as its line number, a
+  // colon and the line, as grep -n prints them. It implies content.
+  string match = 7;
 }
 
 // GetFileResponse is the output of GetFile.
@@ -1631,6 +1635,10 @@ message SearchRequest {
   // sends 150 ms, since it searches while someone types. When the time runs out the CODE
   // group is partial.
   google.protobuf.Duration timeout = 5;
+  // A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
+  // branch head. Needs one repository: repo, or a commit id only one repository holds. A
+  // search at another commit than the head reads the lake and git grep, not the indexes.
+  string commit = 6;
 }
 
 // SearchResponse is the output of Search.
@@ -1706,6 +1714,9 @@ message SymbolHit {
   int32 start_line = 5;
   // The parameters and results of a function or method, as written.
   string signature = 6;
+  // The text of line start_line, trimmed: the declaration as written. Empty
+  // when the file cannot be read.
+  string line = 7;
 }
 
 // CommitHit is a commit Search found.
@@ -1746,6 +1757,10 @@ message CodeHit {
   // Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
   // in order.
   repeated TextRange ranges = 5;
+  // Whether the first match sits in a comment: a line comment, or a line inside a block
+  // comment that the line itself shows, such as one starting with * or /*. Decided from the
+  // line and the file's language, not a parse.
+  bool comment = 6;
 }
 
 // TextRange is a span of a text: from start, end excluded.

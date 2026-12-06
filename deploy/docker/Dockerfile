@@ -1,0 +1,101 @@
+# The image people run: ahto serve, the web app and the API, in one container.
+#
+#   docker buildx build -f deploy/docker/Dockerfile --build-arg AHTO_VERSION=v0.1.8 -t ahto .
+#   mise run docker:build            # the same, for this machine's architecture
+#   docker run --rm -p 127.0.0.1:8080:8080 -v ahto-data:/data ahto
+#
+# Not ci/Dockerfile: that one is the CI job's tool image. The context is the repository root
+# (deploy/docker/Dockerfile.dockerignore keeps .git, packages and build output out of it).
+# The build is the release's: the web app is built once (the job web-app of
+# .github/workflows/release.yml), then scripts/build.sh links a static musl binary with
+# AHTO_STATIC=1 and mimalloc in the pinned Alpine Go image, as the Linux release does
+# (atlas/adr/0008). So the binary in the image is the one a release ships for that arch.
+#
+# Another image of ahto (a lighter build, a service image) goes beside this file, in
+# deploy/docker/<name>/Dockerfile or Dockerfile.<name>, with its own ignore file.
+
+# The web app, embedded by scripts/build.sh. README.md and docs/ are read by the docs pages.
+# Pinned by digest, as release.yml pins its images. Node 24 and pnpm 12.9.1 are mise.toml's.
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS web
+RUN npm install --global pnpm@12.9.1
+WORKDIR /src/ui/app
+COPY ui/app/package.json ui/app/pnpm-lock.yaml ui/app/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY ui/app ./
+COPY README.md /src/README.md
+COPY docs /src/docs
+RUN pnpm build && test -f dist/index.html
+
+# The binary: the same Go image, packages and build script as the Linux release.
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+# mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh
+# fails when it is not linked. git is for scripts/version.sh, which AHTO_VERSION replaces.
+RUN apk add --no-cache build-base git mimalloc-dev
+ARG AHTO_VERSION=dev
+ENV AHTO_VERSION=${AHTO_VERSION} AHTO_STATIC=1 AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY third_party/xid third_party/xid
+RUN go mod download
+COPY . .
+COPY --from=web /src/ui/app/dist ui/app/dist
+RUN scripts/build.sh && test -x dist/ahto
+
+# The runtime: Alpine, not distroless or scratch, because crawling runs the git program
+# (2.42.0 or newer; Alpine 3.22 has it) and https remotes need CA certificates. The binary is
+# static, so nothing else is needed. The base is the release's clean-machine image.
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS base
+ARG AHTO_VERSION=dev
+LABEL org.opencontainers.image.title="ahto" \
+	org.opencontainers.image.description="ahto: the code and its history as data, with a gateway, an MCP server and a web app" \
+	org.opencontainers.image.source="https://github.com/inorbithr/ahto" \
+	org.opencontainers.image.url="https://ahto.dev" \
+	org.opencontainers.image.documentation="https://github.com/inorbithr/ahto/blob/main/docs/getting-started.md" \
+	org.opencontainers.image.licenses="Apache-2.0" \
+	org.opencontainers.image.version="${AHTO_VERSION}"
+RUN apk add --no-cache git ca-certificates \
+	&& addgroup -S -g 10001 ahto \
+	&& adduser -S -u 10001 -G ahto -h /data -s /sbin/nologin ahto \
+	&& install -d -o ahto -g ahto /data
+# The stages below add the binary, the only thing that differs between the targets.
+# Everything ahto writes (the lake, settings, keys) is under /data, one volume. The gateway
+# listens on all addresses of the container; the network it is published to decides who
+# reaches it, so publish it on 127.0.0.1 (docs/getting-started.md). protocol.allow_remote
+# is what lets a non-loopback address and a forwarded Host in. It has no sign-in.
+# The debugger is closed with it. To take telemetry from other hosts, set both
+# AHTO_DEBUG_INGEST_LISTEN=0.0.0.0:4318 and one of AHTO_DEBUG_INGEST_TOKEN_FILE or
+# AHTO_DEBUG_INGEST_TOKEN_ENV (the name of a variable that holds the token) at run time
+# and publish 4318. Nothing is set here, so the image is closed unless the operator asks.
+# AHTO_PROTOCOL_ADMIN_LISTEN is the admin listener: 127.0.0.1 inside the container, P2PService
+# only, so `docker exec ... ahto p2p status` works with no sign-in (atlas/rfc/0014). It is
+# not in EXPOSE, the compose file or the chart, and it refuses a non-loopback address.
+ENV HOME=/data \
+	XDG_DATA_HOME=/data/share \
+	XDG_CONFIG_HOME=/data/config \
+	AHTO_PROTOCOL_ALLOW_REMOTE=true \
+	AHTO_PROTOCOL_ADMIN_LISTEN=127.0.0.1:8081
+USER ahto
+WORKDIR /data
+VOLUME /data
+EXPOSE 8080
+# /healthz answers when the process is up (src/protocol/http.go); busybox wget is in Alpine.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=150s --retries=3 \
+	CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+ENTRYPOINT ["ahto"]
+CMD ["serve", "--listen", "0.0.0.0:8080"]
+
+# Target release (no compiler, no emulation, a minute): the Linux archive a release already
+# published for this architecture. release.yml's job image builds it for amd64 and arm64.
+# The archive is dist/ahto-linux-<arch>.tar.gz (scripts/assets.txt) holding ahto-linux-<arch>/ahto.
+#   docker buildx build -f deploy/docker/Dockerfile --target release --build-arg AHTO_VERSION=v0.1.8 .
+FROM scratch AS released
+ARG TARGETARCH
+ADD dist/ahto-linux-${TARGETARCH}.tar.gz /
+
+FROM base AS release
+ARG TARGETARCH
+COPY --from=released /ahto-linux-${TARGETARCH}/ahto /usr/local/bin/ahto
+
+# Target source, the default and the last stage: the binary built above.
+FROM base AS source
+COPY --from=build /src/dist/ahto /usr/local/bin/ahto

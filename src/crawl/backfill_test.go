@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 )
 
 // forgetDiffs turns the lake into one an ahto without the diff step wrote: the commits are
@@ -13,10 +14,7 @@ import (
 // repository's state is not Diffed.
 func forgetDiffs(t *testing.T, s lake.Settings, repoID string) {
 	t.Helper()
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := laketest.OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	r, err := l.Begin(t.Context())
 	if err != nil {

@@ -6,6 +6,22 @@ what else in the code puts it at risk, and this page says how ahto keeps itself 
 
 ## The advisory feeds
 
+A new install has no feeds. Until the first sync, a posture answer says `feeds: never_synced` and a
+repository with no finding has no grade (unknown), not grade A. Run the sync below once.
+`ahto serve` runs the first sync of the default feeds itself, in the background, when no feed has
+ever synced: it never blocks startup or health, logs one line when it starts, and runs once per
+start. Turn it off with `lake.security.first_sync: false` or `AHTO_LAKE_SECURITY_FIRST_SYNC=false`
+(an air-gapped host); then serve logs one line, naming `ahto security sync`, as it does for a stale
+sync. Public mode and `--stdio` never sync. In a container the first start does the sync; to run it
+by hand use `docker exec ahto ahto security sync`. The local `ahto security posture` says the same:
+with no feed in the lake a repository with no finding is `unknown` and the reason names `ahto security sync`.
+
+An old sync is treated the same way. When the latest check is older than `lake.security.feed_max_age`
+(default `168h`, 7 days; `0` turns the check off), a posture answer says `feeds: stale` with the time of
+that check, and a repository with no finding is unknown, not grade A. A repository with findings still
+grades, since those findings are real. `ahto security sync` clears it. `ahto security posture` applies
+the same rule as the gateway.
+
 ```sh
 ahto security sync                 # the default feeds
 ahto security sync all             # every feed ahto knows
@@ -46,6 +62,15 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 | `secret` | a value in the code that looks like a key or a token; shown as a fingerprint, never as the value |
 | `dangerous_call` | a call such as a shell or `eval` with a variable, TLS checks turned off or a broken hash (rules after gosec, bandit, flawfinder and eslint-plugin-security) |
 | `sensitive_file` | a file such as a private key or a credentials file |
+
+A finding in a file that is not what the project ships is set aside: a secret or sensitive file
+in a test (a `tests/` or `testdata/` folder, a `_test.go` or `.spec.` file name), in an `examples/` or
+`samples/` folder, in Go's `_asm` and `_gen` folders or a `_`-prefixed folder at the root, or in vendored
+code (a folder such as `pkg/example/`, `app/spec/` or `src/_pytest/` is shipped code and stays graded), and a dependency finding whose every manifest
+is one of those (the `_asm` and `_gen` modules of a Go repository). Those are not listed, not
+counted and not graded; `posture` and the list say how many (`aside`), and `findings --aside`
+(`aside=true` on the API, "In tests and examples" in the web app) lists them. One rule decides:
+`filerole.NonProduct`, and a key or certificate file (`.pem`, `.key`, `.crt`, `.p12`, `id_rsa`) is set aside too when it is under a `testdata/` or `fixtures/` folder or a test file in the same folder names it and no other file in that folder does; a key that shipped code in its folder also names stays graded. Dangerous calls and audit rules in tests are counted, not listed.
 
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.

@@ -35,7 +35,11 @@ const maxBody = 8 << 20
 // otlp takes OTLP/HTTP (the OpenTelemetry Protocol 1.x over HTTP): POST /v1/traces and
 // /v1/logs, binary protobuf (application/x-protobuf) or JSON (application/json), plain
 // or gzip. Metrics are not kept: POST /v1/metrics answers 404.
-type otlp struct{ st *Store }
+type otlp struct {
+	st *Store
+	// remote is the authenticated ingest (ingest.go): the Host check is the token's job.
+	remote bool
+}
 
 // Handler is the OTLP/HTTP receiver over the store.
 func (st *Store) Handler() http.Handler {
@@ -58,7 +62,21 @@ func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("--otlp-listen: %w", err)
 	}
-	srv := &http.Server{Handler: st.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute}
+	return serve(ctx, ln, st.Handler()), nil
+}
+
+// serve runs handler on ln until ctx ends, then shuts it down. It is the one place the
+// receiver and the remote intake set their server limits (timeouts and header size), so
+// a slow or oversized client holds neither listener. It answers the address.
+func serve(ctx context.Context, ln net.Listener, h http.Handler) string {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
 	go func() { _ = srv.Serve(ln) }()
 	go func() {
 		<-ctx.Done()
@@ -66,14 +84,14 @@ func (st *Store) Listen(ctx context.Context, addr string) (string, error) {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	return ln.Addr().String(), nil
+	return ln.Addr().String()
 }
 
 // read checks a request and answers its body, uncompressed, and whether it is JSON.
 // Only a loopback Host is taken, so a web page cannot reach the receiver by a DNS name
 // that points at this machine.
-func read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) {
-	if !loopback.Addr(r.Host) {
+func (o otlp) read(w http.ResponseWriter, r *http.Request) ([]byte, bool, bool) {
+	if !o.remote && !loopback.Addr(r.Host) {
 		http.Error(w, "the OTLP receiver takes loopback hosts only", http.StatusForbidden)
 		return nil, false, false
 	}
@@ -169,7 +187,7 @@ func reply(w http.ResponseWriter, isJSON bool) {
 }
 
 func (o otlp) traces(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}
@@ -188,7 +206,7 @@ func (o otlp) traces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o otlp) logs(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}
@@ -582,7 +600,7 @@ type siteTable struct {
 // sites takes a build's site table (atlas/prd/0005). JSON only, loopback only like the
 // rest of the receiver.
 func (o otlp) sites(w http.ResponseWriter, r *http.Request) {
-	b, isJSON, ok := read(w, r)
+	b, isJSON, ok := o.read(w, r)
 	if !ok {
 		return
 	}

@@ -135,7 +135,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	for _, i := range page {
 		repo, err := s.repository(ctx, st, rows[i].RepositoryRow)
 		if err != nil {
-			return nil, grpcError(err)
+			return nil, StatusOf(err)
 		}
 		if req.GetStats() {
 			repo.Stats = rows[i].stats.message(hide)

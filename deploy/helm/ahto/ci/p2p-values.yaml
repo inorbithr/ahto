@@ -1,0 +1,11 @@
+p2p:
+  enabled: true
+  port: 4100
+  service:
+    type: LoadBalancer
+    annotations:
+      example.invalid/annotation: "true"
+config:
+  p2p:
+    listen: ["/ip4/0.0.0.0/udp/4100/quic-v1", "/ip4/0.0.0.0/tcp/4100"]
+    announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]

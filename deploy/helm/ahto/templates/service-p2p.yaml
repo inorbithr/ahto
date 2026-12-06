@@ -1,0 +1,29 @@
+{{- if .Values.p2p.enabled }}
+# The P2P port (TCP and QUIC over UDP), apart from the gateway Service so the gateway stays
+# ClusterIP while this one can be a LoadBalancer or NodePort. A LoadBalancer with both
+# protocols needs Kubernetes 1.26 or newer (MixedProtocolLBService) and a provider that
+# supports it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ahto.fullname" . }}-p2p
+  labels:
+    {{- include "ahto.labels" . | nindent 4 }}
+  {{- with .Values.p2p.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.p2p.service.type }}
+  ports:
+    - name: p2p-tcp
+      port: {{ .Values.p2p.port }}
+      targetPort: p2p-tcp
+      protocol: TCP
+    - name: p2p-quic
+      port: {{ .Values.p2p.port }}
+      targetPort: p2p-quic
+      protocol: UDP
+  selector:
+    {{- include "ahto.selectorLabels" . | nindent 4 }}
+{{- end }}

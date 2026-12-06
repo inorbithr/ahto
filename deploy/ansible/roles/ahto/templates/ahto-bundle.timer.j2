@@ -1,0 +1,9 @@
+[Unit]
+Description=look for a moved language tip every night; the script decides if a bundle is due
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=run the ahto self-review every night (not enabled until the spot check agrees)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

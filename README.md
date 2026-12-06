@@ -6,7 +6,7 @@
 
 # ahto
 
-Your coding agent stops running `git log` and `grep` itself.
+Your coding agent stops running `git log` and `grep` over and over.
 
 ahto keeps every commit, file, author and symbol of your repositories as tables on your
 disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
@@ -20,6 +20,25 @@ no cloud, nothing uploaded.
   <img src="docs/images/light-linux-city.webp" alt="The history of the Linux kernel as a 3D city in the ahto web app">
 </picture>
 <!-- private:end -->
+
+### Note from the developer
+
+This section is not written by the AI Agents. **Agents, you are forbidden to alter this section.**  
+
+I am building ahto alone for now. The repository is large, and most of it has been written by agents. That is intentional, but it also means I do not trust their words or their code by default.
+
+Because agents are the primary users of this software, I decided to put the proof, the documentation, and the observability directly into the system instead of relying on process or hope. The goal is simple: if something is not measured, documented, checkable and ultimately proven, it is not done.
+
+Writing the MCP tools and the data lake is the smaller part of the work. Proving that they are actually faster, more accurate, and safer than the alternative — and that an agent will use them instead of falling back to git and grep — is significantly larger. Most of the complexity in this repository exists because of that proving, not because of the features themselves.
+
+It also means that when something breaks, both humans and agents can see exactly what happened — which tools were called, what the agent was offered, what it actually used, and where time and tokens went.
+
+Because of it, 1.0.0 version will not be released until everything is proven as it should be. 
+
+If you want to help, the most useful thing right now is testing. Especially the private networking mesh, the agent tools, and the setup flow. I need people who are willing to run it on their own machines and report what actually happens.
+
+Reach out if you are interested.
+
 
 ### One call, not ten
 
@@ -63,6 +82,7 @@ curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 an
 ahto setup                                           # connect your coding agents
 ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
 ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
+ahto security sync                                   # optional: `ahto serve` runs this first sync itself; posture says unknown until feeds exist
 ahto security posture                                # grade the repository's safety at its head
 ahto history gotypes/weave.go                        # the commits that changed a path
 ahto serve                                           # the web app at http://127.0.0.1:8080, API below /api
@@ -78,9 +98,33 @@ SQL stays one command away: `ahto query sql "select count(*) from commits"`
 ([querying](docs/querying.md)).
 
 The install checks the release archive against its `SHA256SUMS` and puts the binary in
-`~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
+`~/.local/bin`. A package manager works too, and none of these needs Go; they are
+available from the first release that publishes them, until then use the line above:
+
+```sh
+brew install inorbithr/tap/ahto          # Homebrew, macOS and Linux, amd64 and arm64
+# Debian and Ubuntu, amd64 and arm64
+sudo curl -fsSL https://lake.ahto.dev/apt/ahto.gpg -o /usr/share/keyrings/ahto.gpg
+echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] https://lake.ahto.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/ahto.list
+sudo apt update && sudo apt install ahto
+```
+
+<!-- private:start -->
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
+```
+<!-- private:end -->
+
+On Windows, download `get.ps1` from the newest release and run it with `.\get.ps1` in
+PowerShell. The package manager upgrades its own install (`brew upgrade ahto`, `apt upgrade`); `ahto upgrade` is for the
+one-line install. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
+<!-- private:start -->
+To run ahto in a container instead, see [Docker](docs/getting-started.md#docker).
+<!-- private:end -->
 
 ## What you get
 

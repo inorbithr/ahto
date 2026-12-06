@@ -18,8 +18,8 @@ import (
 const orphanAge = time.Hour
 
 // manifestSeqs returns the sequence numbers of the manifest files, in order.
-func manifestSeqs(root *os.Root) ([]int64, error) {
-	entries, err := fs.ReadDir(root.FS(), manifestDir)
+func manifestSeqs(fsys fs.FS) ([]int64, error) {
+	entries, err := fs.ReadDir(fsys, manifestDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -108,7 +108,7 @@ func recoverCurrent(root *os.Root, lakeID string) (Manifest, error) {
 	if err == nil {
 		return cur, nil
 	}
-	seqs, serr := manifestSeqs(root)
+	seqs, serr := manifestSeqs(root.FS())
 	if serr != nil {
 		return Manifest{}, fmt.Errorf("lake: recovery: %w", serr)
 	}

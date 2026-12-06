@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -61,9 +62,6 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 // queryRoute is the route of RunQuery on the Arrow surface. Its answer changes with the
 // lake and its SQL may be long, so it takes POST too and is never cached.
 const queryRoute = "query"
-
-// maxQueryBytes is the largest SQL the query route reads from a POST body.
-const maxQueryBytes = 1 << 20
 
 // arrowSurface serves the full answers of FindFiles, GetActivity, ListFileStats and
 // RunQuery as Arrow IPC streams: GET /arrow/v1/<repo>/files?commit=<id>&text=<text>,
@@ -137,28 +135,28 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	key := name + "\x00" + repoQ.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + q.Encode()
 	cw := &cacheWriter{ResponseWriter: ew, etag: etag}
 	if v, ok := st.arrows.get(key); ok {
-		arrowHeaders(w)
+		protocol.ArrowHeaders(w)
 		_, _ = cw.Write(v.([]byte))
 		return
 	}
 	n, err := route(ctx, repoQ, q.Get("commit"), q)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer n.Release()
 	rows, err := repoQ.Arrow(ctx, n)
 	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
+		protocol.FromError(StatusOf(err)).Write(w)
 		return
 	}
 	defer rows.Release()
-	arrowHeaders(w)
+	protocol.ArrowHeaders(w)
 	// The stream goes out as it is written; a copy is kept for the cache while it fits.
 	kept := &capbuf.Buffer{Max: arrowKept}
 	if _, err := arrow.WriteIPC(io.MultiWriter(cw, kept), rows); err != nil {
 		if !cw.wrote {
-			protocol.FromError(grpcError(err)).Write(w)
+			protocol.FromError(StatusOf(err)).Write(w)
 			return
 		}
 		// The status and some bytes are sent: the client sees a stream cut short.
@@ -168,13 +166,6 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	if !kept.Over() {
 		st.arrows.add(key, kept.Bytes())
 	}
-}
-
-// arrowHeaders marks an answer of the Arrow routes as an Arrow stream a browser never
-// sniffs as another type.
-func arrowHeaders(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", arrow.ContentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
 // arrowEntries is how many answers of the Arrow routes a state keeps, and arrowKept the
@@ -190,67 +181,31 @@ const (
 // SQL runs over the views of the whole lake; the repository in the path must exist. It
 // never logs the SQL, nor an error that may quote it.
 func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string) {
-	q := r.URL.Query()
-	sql := q.Get("sql")
-	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryBytes+1))
+	protocol.ServeArrowQuery(w, r, func(ctx context.Context, sql string, rows int, timeout time.Duration) (array.RecordReader, func(), error) {
+		ctx, done, err := s.admitQuery(ctx, timeout)
 		if err != nil {
-			protocol.FromError(status.Error(codes.InvalidArgument, "reading the body failed")).Write(w)
-			return
+			return nil, nil, err
 		}
-		if len(body) > maxQueryBytes {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", maxQueryBytes)).Write(w)
-			return
+		st, release, err := s.acquire(ctx)
+		if err != nil {
+			done()
+			return nil, nil, err
 		}
-		sql = string(body)
-	}
-	limit, err := intParam(q, "limit")
-	if err != nil {
-		protocol.FromError(err).Write(w)
-		return
-	}
-	var timeout time.Duration
-	if t := q.Get("timeout"); t != "" {
-		if timeout, err = time.ParseDuration(t); err != nil {
-			protocol.FromError(status.Errorf(codes.InvalidArgument, "timeout %q is not a duration such as 5s", t)).Write(w)
-			return
+		free := func() { release(); done() }
+		if _, err := st.repo(repo); err != nil {
+			free()
+			return nil, nil, err
 		}
-	}
-	rows, timeout, err := query.SelectArgs(limit, timeout)
-	if err != nil {
-		protocol.FromError(grpcError(err)).Write(w)
-		return
-	}
-	ctx, done, err := s.admitQuery(r.Context(), timeout)
-	if err != nil {
-		protocol.FromError(err).Write(w)
-		return
-	}
-	defer done()
-	st, release, err := s.acquire(ctx)
-	if err != nil {
-		protocol.FromError(err).Write(w)
-		return
-	}
-	defer release()
-	if _, err := st.repo(repo); err != nil {
-		protocol.FromError(err).Write(w)
-		return
-	}
-	rr, err := s.selectArrow(ctx, st.engine, sql, rows)
-	if err != nil {
-		protocol.FromError(s.queryError(ctx, err)).Write(w)
-		return
-	}
-	defer rr.Release()
-	arrowHeaders(w)
-	w.Header().Set("Cache-Control", "no-store")
-	ew := protocol.Encode(w, protocol.Encoding(r))
-	defer func() { _ = ew.Close() }()
-	if _, err := arrow.WriteIPC(ew, rr); err != nil {
-		// The status is sent: the client sees a stream cut short. The error may quote the SQL.
+		rr, err := s.workers.selectArrow(ctx, st.engine, sql, rows)
+		if err != nil {
+			free()
+			return nil, nil, s.queryError(ctx, err)
+		}
+		return rr, free, nil
+	}, func() {
+		// The error may quote the SQL, so it is not logged.
 		s.logger.Warn().Str("path", r.URL.Path).Msg("source: an Arrow query stream failed after it started")
-	}
+	})
 }
 
 // rangeParams is the author-time window of the since and until query parameters, each
@@ -281,17 +236,4 @@ func parseTime(v string) (time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, v)
 	return t, err == nil
-}
-
-// intParam is the integer query parameter name, 0 when it is absent.
-func intParam(q url.Values, name string) (int, error) {
-	v := q.Get(name)
-	if v == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, status.Errorf(codes.InvalidArgument, "%s %q is not a number", name, v)
-	}
-	return n, nil
 }

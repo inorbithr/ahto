@@ -1,0 +1,159 @@
+{{- if .Values.queryService.enabled }}
+{{- $q := .Values.queryService }}
+{{- if not $q.tokenSecret.name }}
+{{- fail "queryService.tokenSecret.name is required when queryService.enabled: the service refuses to start without a token" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ahto.fullname" . }}-query-service
+  labels:
+    {{- include "ahto.labels" . | nindent 4 }}
+    app.kubernetes.io/component: query-service
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "ahto.queryServiceSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "ahto.queryServiceSelectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "ahto.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: query-service
+          image: {{ include "ahto.queryServiceImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          args:
+            - --config
+            - /etc/ahto/ahto.yaml
+            - query-service
+            - --listen
+            - 0.0.0.0:8815
+            {{- if $q.rows }}
+            - --rows
+            - {{ $q.rows | quote }}
+            {{- end }}
+          ports:
+            - name: flight
+              containerPort: 8815
+              protocol: TCP
+          env:
+            - name: AHTO_QUERY_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $q.tokenSecret.name | quote }}
+                  key: {{ $q.tokenSecret.key | quote }}
+            {{- if $q.tlsSecretName }}
+            - name: AHTO_QUERY_SERVICE_TLS_CERT
+              value: /etc/ahto/tls/tls.crt
+            - name: AHTO_QUERY_SERVICE_TLS_KEY
+              value: /etc/ahto/tls/tls.key
+            {{- end }}
+          # The gRPC health service is open (no token); the check runs in the container
+          # because the native gRPC probe cannot speak TLS.
+          startupProbe:
+            exec:
+              command: ["ahto", "query-service", "--check"]
+            failureThreshold: 30
+            periodSeconds: 5
+            timeoutSeconds: 6
+          livenessProbe:
+            exec:
+              command: ["ahto", "query-service", "--check"]
+            periodSeconds: 20
+            timeoutSeconds: 6
+          readinessProbe:
+            exec:
+              command: ["ahto", "query-service", "--check"]
+            periodSeconds: 10
+            timeoutSeconds: 6
+          resources:
+            {{- toYaml $q.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /etc/ahto
+              readOnly: true
+            {{- if $q.tlsSecretName }}
+            - name: tls
+              mountPath: /etc/ahto/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if or $q.existingClaim .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (include "ahto.claimName" .) $q.existingClaim }}
+            readOnly: true
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "ahto.fullname" . }}
+        {{- if $q.tlsSecretName }}
+        - name: tls
+          secret:
+            secretName: {{ $q.tlsSecretName | quote }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ahto.fullname" . }}-query-service
+  labels:
+    {{- include "ahto.labels" . | nindent 4 }}
+    app.kubernetes.io/component: query-service
+  {{- with $q.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $q.service.type }}
+  ports:
+    - name: flight
+      port: {{ $q.service.port }}
+      targetPort: flight
+      protocol: TCP
+  selector:
+    {{- include "ahto.queryServiceSelectorLabels" . | nindent 4 }}
+{{- end }}

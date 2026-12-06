@@ -3066,7 +3066,11 @@ type GetFileRequest struct {
 	// With content: the last line to return, included; 0 means the last line. At most 2000
 	// lines come back in one answer: past that the answer is truncated and next_start_line
 	// says where to go on.
-	EndLine       int32 `protobuf:"varint,6,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
+	EndLine int32 `protobuf:"varint,6,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
+	// A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+	// the lines that match it, between start_line and end_line, each as its line number, a
+	// colon and the line, as grep -n prints them. It implies content.
+	Match         string `protobuf:"bytes,7,opt,name=match,proto3" json:"match,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3141,6 +3145,13 @@ func (x *GetFileRequest) GetEndLine() int32 {
 		return x.EndLine
 	}
 	return 0
+}
+
+func (x *GetFileRequest) GetMatch() string {
+	if x != nil {
+		return x.Match
+	}
+	return ""
 }
 
 // GetFileResponse is the output of GetFile.
@@ -7218,7 +7229,11 @@ type SearchRequest struct {
 	// 2 s when unset, at most 10 s (a longer one is taken as 10 s). The UI's search field
 	// sends 150 ms, since it searches while someone types. When the time runs out the CODE
 	// group is partial.
-	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
+	// branch head. Needs one repository: repo, or a commit id only one repository holds. A
+	// search at another commit than the head reads the lake and git grep, not the indexes.
+	Commit        string `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7286,6 +7301,13 @@ func (x *SearchRequest) GetTimeout() *durationpb.Duration {
 		return x.Timeout
 	}
 	return nil
+}
+
+func (x *SearchRequest) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
 }
 
 // SearchResponse is the output of Search.
@@ -7657,7 +7679,10 @@ type SymbolHit struct {
 	// function's func line.
 	StartLine int32 `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
 	// The parameters and results of a function or method, as written.
-	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	// The text of line start_line, trimmed: the declaration as written. Empty
+	// when the file cannot be read.
+	Line          string `protobuf:"bytes,7,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7730,6 +7755,13 @@ func (x *SymbolHit) GetStartLine() int32 {
 func (x *SymbolHit) GetSignature() string {
 	if x != nil {
 		return x.Signature
+	}
+	return ""
+}
+
+func (x *SymbolHit) GetLine() string {
+	if x != nil {
+		return x.Line
 	}
 	return ""
 }
@@ -7894,7 +7926,11 @@ type CodeHit struct {
 	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
 	// Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
 	// in order.
-	Ranges        []*TextRange `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	Ranges []*TextRange `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	// Whether the first match sits in a comment: a line comment, or a line inside a block
+	// comment that the line itself shows, such as one starting with * or /*. Decided from the
+	// line and the file's language, not a parse.
+	Comment       bool `protobuf:"varint,6,opt,name=comment,proto3" json:"comment,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7962,6 +7998,13 @@ func (x *CodeHit) GetRanges() []*TextRange {
 		return x.Ranges
 	}
 	return nil
+}
+
+func (x *CodeHit) GetComment() bool {
+	if x != nil {
+		return x.Comment
+	}
+	return false
 }
 
 // TextRange is a span of a text: from start, end excluded.
@@ -9338,7 +9381,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05login\x18\x02 \x01(\tR\x05login\x12\x10\n" +
 	"\x03url\x18\x03 \x01(\tR\x03url\x12\x10\n" +
 	"\x03bot\x18\x04 \x01(\bR\x03bot\x12\x1a\n" +
-	"\bunlinked\x18\x05 \x01(\bR\bunlinked\"\xa9\x01\n" +
+	"\bunlinked\x18\x05 \x01(\bR\bunlinked\"\xbf\x01\n" +
 	"\x0eGetFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x17\n" +
@@ -9346,7 +9389,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\acontent\x18\x04 \x01(\bR\acontent\x12\x1d\n" +
 	"\n" +
 	"start_line\x18\x05 \x01(\x05R\tstartLine\x12\x19\n" +
-	"\bend_line\x18\x06 \x01(\x05R\aendLine\"\xaa\x03\n" +
+	"\bend_line\x18\x06 \x01(\x05R\aendLine\x12\x14\n" +
+	"\x05match\x18\a \x01(\tR\x05match\"\xaa\x03\n" +
 	"\x0fGetFileResponse\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12/\n" +
 	"\x05entry\x18\x02 \x01(\v2\x19.ahto.source.v1.TreeEntryR\x05entry\x12-\n" +
@@ -9659,13 +9703,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"monthsIdle\x12<\n" +
 	"\x0eactive_authors\x18\x03 \x03(\v2\x15.ahto.source.v1.OwnerR\ractiveAuthors\x12\x18\n" +
 	"\aauthors\x18\x04 \x01(\x05R\aauthors\x12/\n" +
-	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xb9\x01\n" +
+	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xd1\x01\n" +
 	"\rSearchRequest\x12\x17\n" +
 	"\x04text\x18\x01 \x01(\tB\x03\xe0A\x02R\x04text\x12\x12\n" +
 	"\x04repo\x18\x02 \x01(\tR\x04repo\x120\n" +
 	"\x05kinds\x18\x03 \x03(\x0e2\x1a.ahto.source.v1.SearchKindR\x05kinds\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x123\n" +
-	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"E\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x16\n" +
+	"\x06commit\x18\x06 \x01(\tR\x06commit\"E\n" +
 	"\x0eSearchResponse\x123\n" +
 	"\x06groups\x18\x01 \x03(\v2\x1b.ahto.source.v1.SearchGroupR\x06groups\"\xd5\x01\n" +
 	"\vSearchGroup\x12.\n" +
@@ -9687,7 +9732,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x03hit\"9\n" +
 	"\aFileHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1a\n" +
-	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xa2\x01\n" +
+	"\blanguage\x18\x02 \x01(\tR\blanguage\"\xb6\x01\n" +
 	"\tSymbolHit\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
@@ -9695,7 +9740,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
 	"start_line\x18\x05 \x01(\x05R\tstartLine\x12\x1c\n" +
-	"\tsignature\x18\x06 \x01(\tR\tsignature\"\x95\x01\n" +
+	"\tsignature\x18\x06 \x01(\tR\tsignature\x12\x12\n" +
+	"\x04line\x18\a \x01(\tR\x04line\"\x95\x01\n" +
 	"\tCommitHit\x12\x10\n" +
 	"\x03oid\x18\x01 \x01(\tR\x03oid\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\tR\asubject\x12\x1f\n" +
@@ -9707,13 +9753,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\acommits\x18\x02 \x01(\x03R\acommits\x127\n" +
 	"\tlast_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x121\n" +
-	"\aprofile\x18\x04 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"\x8a\x01\n" +
+	"\aprofile\x18\x04 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"\xa4\x01\n" +
 	"\aCodeHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x10\n" +
 	"\x03cut\x18\x04 \x01(\bR\x03cut\x121\n" +
-	"\x06ranges\x18\x05 \x03(\v2\x19.ahto.source.v1.TextRangeR\x06ranges\"3\n" +
+	"\x06ranges\x18\x05 \x03(\v2\x19.ahto.source.v1.TextRangeR\x06ranges\x12\x18\n" +
+	"\acomment\x18\x06 \x01(\bR\acomment\"3\n" +
 	"\tTextRange\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\x05R\x05start\x12\x10\n" +
 	"\x03end\x18\x02 \x01(\x05R\x03end\"s\n" +

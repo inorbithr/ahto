@@ -717,6 +717,11 @@ pub struct GetFileRequest {
     /// says where to go on.
     #[prost(int32, tag="6")]
     pub end_line: i32,
+    /// A regular expression (RE2, as Go's regexp reads it; (?i) ignores case): text holds only
+    /// the lines that match it, between start_line and end_line, each as its line number, a
+    /// colon and the line, as grep -n prints them. It implies content.
+    #[prost(string, tag="7")]
+    pub r#match: ::prost::alloc::string::String,
 }
 /// GetFileResponse is the output of GetFile.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1715,6 +1720,11 @@ pub struct SearchRequest {
     /// group is partial.
     #[prost(message, optional, tag="5")]
     pub timeout: ::core::option::Option<::prost_types::Duration>,
+    /// A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
+    /// branch head. Needs one repository: repo, or a commit id only one repository holds. A
+    /// search at another commit than the head reads the lake and git grep, not the indexes.
+    #[prost(string, tag="6")]
+    pub commit: ::prost::alloc::string::String,
 }
 /// SearchResponse is the output of Search.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1818,6 +1828,10 @@ pub struct SymbolHit {
     /// The parameters and results of a function or method, as written.
     #[prost(string, tag="6")]
     pub signature: ::prost::alloc::string::String,
+    /// The text of line start_line, trimmed: the declaration as written. Empty
+    /// when the file cannot be read.
+    #[prost(string, tag="7")]
+    pub line: ::prost::alloc::string::String,
 }
 /// CommitHit is a commit Search found.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1871,6 +1885,11 @@ pub struct CodeHit {
     /// in order.
     #[prost(message, repeated, tag="5")]
     pub ranges: ::prost::alloc::vec::Vec<TextRange>,
+    /// Whether the first match sits in a comment: a line comment, or a line inside a block
+    /// comment that the line itself shows, such as one starting with * or /*. Decided from the
+    /// line and the file's language, not a parse.
+    #[prost(bool, tag="6")]
+    pub comment: bool,
 }
 /// TextRange is a span of a text: from start, end excluded.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

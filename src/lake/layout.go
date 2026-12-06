@@ -56,6 +56,18 @@ type marker struct {
 	Format int    `json:"format"`
 }
 
+// parseMarker is the one parse of a LAKE file; a marker with no lake id is not valid.
+func parseMarker(b []byte) (marker, error) {
+	var m marker
+	if err := json.Unmarshal(b, &m); err != nil {
+		return marker{}, err
+	}
+	if m.LakeID == "" {
+		return marker{}, errors.New("no lake_id")
+	}
+	return m, nil
+}
+
 // Lake is an open lake directory.
 type Lake struct {
 	settings Settings
@@ -162,8 +174,8 @@ func (l *Lake) readMarker() error {
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
-	var m marker
-	if err := json.Unmarshal(b, &m); err != nil || m.LakeID == "" {
+	m, err := parseMarker(b)
+	if err != nil {
 		return fmt.Errorf("lake: the LAKE marker is not valid: %w", err)
 	}
 	if m.Format != Format {
@@ -178,7 +190,7 @@ func (l *Lake) readMarker() error {
 func loadCurrent(root *os.Root, lakeID string) (Manifest, error) {
 	b, err := root.ReadFile(currentFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		if seq, _ := manifestSeqs(root); len(seq) == 0 {
+		if seq, _ := manifestSeqs(root.FS()); len(seq) == 0 {
 			return emptyManifest(lakeID), nil
 		}
 	}

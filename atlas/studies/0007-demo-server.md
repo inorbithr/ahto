@@ -59,8 +59,10 @@ get it working on it".
 
 ## Built
 
-`scripts/demo-server.sh` sets up a fresh server as root and can run again after any
-change. It:
+`scripts/demo-server.sh <user@host>` sets up a server and can run again after any change. Since
+#722 (2026-12-05) it is a thin wrapper that runs the Ansible role `deploy/ansible/roles/ahto`
+against the host over ssh from the operator machine (PRD 0011, entry of 2026-12-05); until then
+it was a root bash script with the heredocs below. The role does:
 - creates the `ahto` system user and the lake;
 - writes ahto's config with the deny list;
 - writes the service unit, sandboxed and capped at 10 GB of memory;
@@ -603,7 +605,8 @@ Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
 - The site: a fresh clone of ahto-site `main` at e6f2203 (PR #12, the compare audit). `pnpm
   check` passed (49 pass, 1 skipped). Sent as the deploy skill says: assets first without
   `--delete`, then the rest with `--delete --exclude /assets --exclude /speed`, then `chown
-  root:root` outside `speed/`, which stays `ahto:ahto`. The server's Caddy site file matches
+  root:root` outside `speed/`, which stays `ahto:ahto`. (That exclude list is too short and
+  was replaced on 2026-12-05; see "Site deploys keep bench/ and release/" below.) The server's Caddy site file matches
   the clone's `deploy/ahto.dev.caddy`, so Caddy was not reloaded; Caddy is v2.11.9.
 - Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `https://ahto.dev/` and
   `/compare/` answer 200. The built bundles and the live page, the live main bundle and the
@@ -1378,6 +1381,22 @@ ready pull request, then deploy.
   deploy's own `ahto version` line, not from the live endpoint. Each deploy now has a short
   window of 502s on `/api/*`; how long it lasts on the demo's lake was not measured.
 
+## Demo at 48b4f58a: key and certificate files only tests use are set aside (2026-12-04)
+
+- **Shipped.** main 48b4f58a (deploy built `v0.1.8-11-g48b4f58a`) after main CI passed on that
+  commit. It includes #692: a key or certificate file under a `testdata/` or `fixtures/` folder,
+  or one that only a test in its folder names, is set aside instead of graded.
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 15:29:21 UTC,
+  done 15:29:51 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart (the port opens once the heads load),
+  then 200.
+- **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
+  documentation address or placeholder path.
+- **golang/go after the deploy.** `GET /api/v1/security/posture` at 146327d7: grade A, no known
+  vulnerable version among 42 packages, 112 findings listed and not graded (dangerous calls),
+  79 set aside, no KEV and no fixable advisory.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
@@ -1429,6 +1448,187 @@ of one per unit (the advisories and speed services had the same gap).
   the unit's log there, and a real webhook. After deploy: run `demo-server.sh`, make
   `/etc/ahto/alert.env` with the webhook (or leave it, and read the journal), then
   `systemctl start ahto-failed@ahto-bundle.service` once to see the alert arrive.
+
+## Site deploys keep bench/ and release/ (2026-12-05)
+
+- Asked: the owner saw the benchmark results gone from ahto.dev.
+- Found (2026-12-05, 08:0x UTC): `/`, `/benchmarks/` and the Speed section answer 200 with
+  numbers, but the front page's Proof section and `/proof/` say "No results yet". Both read
+  `/srv/ahto-site/bench/latest.json` on each request (ahto-site ADR 0001). That file was in
+  place after the 2026-12-04 14:53 UTC site deploy (bench from ahto main f31e78d7) and is gone
+  now.
+- Why it can go: the site deploy step sends the rest of `dist/` with
+  `rsync --delete --exclude /assets --exclude /speed` (the 2026-11-30 section above and the
+  deploy skill). `bench/` and `release/` are written on the server, not built into `dist/`, so
+  any later site deploy with that command deletes both.
+- Decided: the second rsync excludes every folder that lives only on the server:
+  `--delete --exclude /assets --exclude /speed --exclude /bench --exclude /release`. The
+  ownership fix-up prunes the same folders. The deploy skill says the same.
+- Restoring the file and finding the exact deploy that removed it is with the ahto session,
+  which holds the server.
+- Correction (2026-12-05, 09:30 UTC, checked on the server): the file was not gone.
+  `bench/latest.json` was in place (written 2026-12-04 14:53 UTC, schema
+  `ahto.bench.history/v1`, 144 runs, 16 questions, all three arms). The page hid it because
+  its `measured_at` was `2026-12-04T13:20:18.01441Z`: the template accepts only
+  `YYYY-MM-DDTHH:MM:SSZ` and treats any other value as no run. `bench history report -json`
+  writes whole seconds (`src/bench/history/report.go`, since #198), so this file did not come
+  from that command unchanged; the copy it was sent from has the same fraction.
+- Fixed on the server: backup `bench/latest.json.bak-20261205`, then `measured_at` cut to
+  whole seconds (`2026-12-04T13:20:18Z`), nothing else changed. `/proof/` and `/` show the
+  results again (no "No results yet"), both 200.
+- Follow-up: the site template could accept a fractional second, so a hand-made file cannot
+  hide the results again. That is an ahto-site change and needs the owner's merge.
+
+## Demo at 1933d2a3: docs only over 3937bd60 (2026-12-05)
+
+- **Shipped.** main 1933d2a3 (deploy built `v0.1.8-104-g1933d2a3`).
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 09:27:04 UTC,
+  done 09:27:32 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `https://ahto.dev/` answered 200 at once.
+  `/api/healthz` answered 502 right after the restart (the port opens once the heads load),
+  then 200. `/srv/ahto-site/speed` and `bench` untouched.
+- **Not there.** `/srv/ahto-site/release/` does not exist on the server, so the site has no
+  `release/latest.json` to show the newest release from. `deploy/release.sh` in ahto-site
+  writes it; it has not run there since the folder was lost or was never run.
+- **Release folder restored (09:31 UTC).** The timer was installed and active, but every run
+  of `ahto-release.service` failed at step NAMESPACE (status 226): the unit names
+  `/srv/ahto-site/release` in `ReadWritePaths`, and systemd cannot set up the sandbox for a
+  path that does not exist, so the script never started and could not recreate it. Made the
+  folder (`install -d -o ahto -g ahto -m 755`, the unit's `User` and `Group`) and started the
+  service once: `release/latest.json` holds `v0.1.8` (commit 84ab5320), and the front page shows
+  it, 200. So `release/` was lost the same way as the deploy rule above says, and a site deploy
+  that deletes it breaks the timer for good, not for one run. The deploy skill now says to
+  recreate it.
+- **Public safety.** No hit over the demo and ahto.dev; every finding was a dismissed loopback,
+  documentation address or placeholder path.
+
+## Bench file, site 991a117a and demo 63673f23 (2026-12-05)
+
+- **Bench file (11:03 UTC).** The ahto-seo session asked for its history bench run on ahto main
+  2a94668d to go live. Placed as `/srv/ahto-site/bench/latest.json` (10750 bytes) by hand on the
+  server; nothing else in `bench/` changed. Later site deploys left it in place.
+- **Site.** ahto-site main 991a117a (ahto-site #68, merged by the owner) deployed at
+  14:36:05 UTC from a fresh clone: `mise run build` and `mise run check` passed, assets sent
+  first, the rest with `--delete` excluding `/assets`, `/speed`, `/bench` and `/release`, then
+  the ownership fix-up with `speed/` and `release/` pruned. `/`, `/proof/`, `/benchmarks/`,
+  `/tour/` and demo.ahto.dev answered 200. `bench/latest.json` kept its 11:03 time and size;
+  `speed/` and `release/` kept `ahto:ahto`. `/bench/*` answers 404 from outside on purpose
+  (`respond /bench/* 404` in `deploy/ahto.dev.caddy`); the pages read the file server side.
+  "No results yet" does not show.
+- **Demo.** main 63673f23 (#929, `v0.1.8-115-g63673f23`) deployed once main CI was green,
+  around 14:50 UTC. From the Mac through Cloudflare: `/api/healthz` 200 in 0.21 s (three
+  calls), `/api/v1/base/info` 0.25 s on the first call and 0.22 s on the second,
+  `/api/openapi.json` 0.41 s. The gateway has no `/api/version` route: the version is in the
+  OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses
+  and placeholder paths, all dismissed.
+
+## Bench file and demo d68bd941 (2026-12-05)
+
+- **Bench file.** The ahto-seo session asked for its history bench run on ahto main d68bd941
+  (`ahto.bench.history/v1`, `measured_at` 2026-12-05T15:09:06Z, whole seconds) to go live.
+  Checked before placing: valid JSON, no local paths, addresses or email addresses. The old
+  `/srv/ahto-site/bench/latest.json` was backed up next to it, the new one installed as root,
+  mode 644. `/` and `/proof/` on ahto.dev answered 200 and show the 12-05 run; "No results yet"
+  does not show.
+- **Demo.** main d68bd941 (#944 on top of #936, `v0.1.8-119-gd68bd941`) deployed once main CI
+  on d68bd941 was green, done at 15:27 UTC. From the Mac through Cloudflare: `/api/healthz` 200
+  in 0.24, 0.20 and 0.20 s; demo.ahto.dev and ahto.dev answered 200. The version is read from
+  the OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
+## Site e27dc8c4 and demo 38304be4 (2026-12-05)
+
+- **ahto.dev.** ahto-site main e27dc8c4 (#69) deployed from a fresh clone at 15:36:47 UTC,
+  assets first, then the rest with `/assets`, `/speed`, `/bench` and `/release` excluded from
+  the delete pass. `/`, `/proof/`, `/benchmarks/` and `/tour/` answered 200, and
+  `/benchmarks/` shows the d68bd941 run. `speed/`, `release/` and `bench/latest.json` were not
+  touched.
+- **Demo.** main 38304be4 (`v0.1.8-124-g38304be4`) deployed once main CI on it was green, done
+  at 15:57:10 UTC. It carries #941 (a stale feed shows "unknown" on the CLI), #942 (an
+  optional write token on the p2p admin listener) and #931 (the vitest and jest config
+  patterns built from the filerole extension lists).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started;
+  the recheck gave 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200. demo.ahto.dev
+  `/` and `/docs` and ahto.dev answered 200. The version is read from the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
+## Demo b7832b8e (2026-12-05)
+
+- **Demo.** main b7832b8e (`v0.1.8-128-gb7832b8e`) deployed once main CI on it was green
+  (security, scorecard, ci), started 17:14:05 and done at 17:14:32 UTC. It carries #948
+  (`explain_symbol` section `member`) and #952 (the TestSenderToken tamper always changes the
+  token, test only).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started; the
+  recheck gave 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200. demo.ahto.dev `/`
+  and `/docs` and ahto.dev answered 200. The version is read from the OpenAPI document's
+  `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
+## Demo 05953fbd (2026-12-05)
+
+- **Demo.** main 05953fbd (`v0.1.8-133-g05953fbd`) deployed once main CI on it was green, done
+  at 17:57:21 UTC. It carries #951 (the remaining `.rs` checks folded into `RustExts`), #949
+  (`source_get_file` match returns only the matching lines), #953 (`calls` and `symbol_refs`
+  filtered by the explained name) and #956 (Rust `unsafe` and `transmute` pinned as counted in
+  the posture, not listed as findings; test and docs only).
+- **Checks.** Right after the restart `/api/healthz` answered 502 once while ahto started; the
+  recheck gave 200 in 0.23 s and `/api/readyz` 200 in 0.22 s. demo.ahto.dev `/` and `/docs`
+  and ahto.dev answered 200. The version is read from the OpenAPI document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
+
+## Ansible role converge in CI (#721, 2026-12-05)
+
+- **Asked.** A converge test for the demo-server Ansible role, run in CI only when `deploy/`
+  changes, with a second run asserting `changed=0`. The issue was parked on #724 (a CI image
+  with the deploy tools baked in).
+- **Found.** The test already exists. `scripts/deploy-check.sh ansible-docker` (the #697
+  script) converges the role in one Ubuntu 24.04 systemd container with a stub binary, checks
+  `/api/healthz` through the vendor Caddy, runs a second time asserting `changed=0 failed=0`
+  and a `--check` run with no change. `.github/workflows/ansible-converge.yml` (#769) runs it
+  on a push or pull request that touches `deploy/ansible/**`, `scripts/deploy-check.sh`,
+  `scripts/demo-server.sh` or the workflow itself, with pinned actions and `contents: read`.
+  Recent runs: 1m47s on the #722 PR and 1m52s on main (2026-12-05). The #722 role
+  (closed 2026-12-05) is what it converges. What was missing was a mise entry point and the
+  docs naming it.
+- **Decided.** No molecule. It would add a config, a docker driver and a dependency for the one
+  converge the script already does, and this role has one scenario. #724 is not needed: the
+  tools download in about 1 s (terraform, tflint) and 2.4 s (uv, ansible-core, ansible-lint,
+  yamllint) (finding of 2026-12-04), and the converge installs ansible-core inside the
+  container, so #721 no longer waits on #724. The workflow is a file of its own because
+  ci.yml runs in a container with no docker; it is not a required check, so a skipped run
+  never blocks a merge.
+- **Built.** The `deploy:converge` mise task (the same script, needs docker), and the role
+  README names it. No `.github` change.
+- **Proves.** The role converges on a fresh Ubuntu 24.04 with systemd, the service answers
+  through Caddy, the second run and check mode change nothing.
+- **Does not prove.** The real ahto binary (a stub answers `/healthz`), the real host, DNS and
+  TLS issuance, the bundle and timer units firing on schedule, or an upgrade from an older
+  converged state.
+
+## Site 992b8138 and demo 2c2f9d76 (2026-12-05)
+
+- **ahto.dev.** ahto-site main 992b8138 (#70, the home tiles re-pinned to the d2805260 bench
+  rerun) deployed from a fresh clone at 22:22:20 UTC, assets first, then the rest with
+  `/assets`, `/speed`, `/bench` and `/release` excluded from the delete pass. The first try
+  stopped on a flaky site test (`test/speed.test.mjs`, a port and readiness race: 2 of 6
+  local runs failed at the same commit); the rerun passed. `bench/latest.json` is the
+  d2805260 history run (`measured_at` 2026-12-05T19:14:16Z), checked for local paths,
+  addresses and email addresses before it was placed, root, mode 644. `speed/` and `release/`
+  were not touched.
+- **Demo.** main 2c2f9d76 (`v0.1.8-137-g2c2f9d76`) deployed once main CI on it was green;
+  ahto restarted at 22:32:22 UTC. It carries #958 (source search at a commit; symbol hits
+  carry their declaration line) and #959 (the `deploy:converge` mise task), plus docs.
+- **Checks.** `/api/healthz` 200 in 0.20 to 0.22 s, three times, and `/api/readyz` 200.
+  demo.ahto.dev `/` and ahto.dev answered 200. The version is read from the OpenAPI
+  document's `info.version`.
+- **Public safety.** Clean over the demo and ahto.dev; only loopback, documentation addresses,
+  placeholder paths and masked examples, all dismissed.
 
 ## Not done
 

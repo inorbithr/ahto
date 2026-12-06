@@ -6,6 +6,15 @@
 # Go's module, build and lint caches are in it, so a run downloads no tools and saves only
 # the cache entries the image lacks (ci/cache-delta.sh). Actions are pinned to commits
 # (tags read 2026-11-23).
+#
+# Three jobs make the required context `check` (ruleset 28261707):
+#   plan        ubuntu-latest, no image. On a pull request it runs `ahto check plan`; when every
+#               check that would run is marked "no_image" in ci/checks.json (docs:public, merge-markers,
+#               ui and secrets: a README or docs edit), it runs them right here with node, pnpm and gitleaks from
+#               mise, so the 9.4 GB image is never pulled (#691).
+#   check-full  the image job below, for a push to main and every other pull request.
+#   check       the aggregate: red when plan or check-full failed. A skipped job passes, so the
+#               one that did not run cannot block it.
 name: ci
 
 on:
@@ -22,7 +31,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+    env:
+      # mise installs only what the docs path names (install_args) and downloads no other tool.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks and `ahto check` read the history
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}
+          restore-keys: ahto-check-
+      - if: github.event_name == 'pull_request'
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go node pnpm gitleaks
+          cache: false
+      # `ahto check plan` (the same tool and ci/checks.json as the image job) writes misses=
+      # and docs_only= to the step outputs. docs_only is true when every missed check is
+      # marked "no_image" in ci/checks.json: it needs node, pnpm, gitleaks or nothing.
+      - id: plan
+        if: github.event_name == 'pull_request'
+        run: |
+          CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto-check ./entrypoint/check
+          .cache/bin/ahto-check plan
+      - if: steps.plan.outputs.docs_only == 'true'
+        run: .cache/bin/ahto-check run
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.plan.outputs.docs_only == 'true'
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}
+
+  check-full:
+    needs: plan
+    if: needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:main
@@ -107,11 +160,24 @@ jobs:
       # What the run left free, to see how close the job comes to the disk's end.
       - if: always()
         run: df -h /__w | tail -1
+  check:
+    needs: [plan, check-full]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "plan, check-full: $RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac
   # Keeps the three newest Go deltas of main and deletes every other one, so main's entries
   # are never evicted for space. Only a push to main runs it, after the check, which may
   # have saved a new one. The verdict caches (410 KB each) are left to GitHub's eviction.
   prune-cache:
-    needs: check
+    needs: check-full
     if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5

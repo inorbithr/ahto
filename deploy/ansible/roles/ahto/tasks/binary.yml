@@ -1,0 +1,82 @@
+---
+- name: Check the binary is there (ahto_binary_source existing)
+  ansible.builtin.stat:
+    path: "{{ ahto_bin }}"
+  register: ahto_bin_stat
+  when: ahto_binary_source == 'existing'
+
+- name: Refuse to go on without a binary
+  ansible.builtin.assert:
+    that: ahto_bin_stat.stat.exists
+    fail_msg: "no {{ ahto_bin }}: put it there (scripts/deploy.sh) or set ahto_binary_source"
+  when: ahto_binary_source == 'existing'
+
+- name: Install from the APT repository
+  when: ahto_binary_source == 'apt'
+  block:
+    - name: Add the repository (docs/getting-started.md; the key is fetched from the same address)
+      ansible.builtin.deb822_repository:
+        name: ahto
+        types: deb
+        uris: "{{ ahto_apt_url }}"
+        suites: stable
+        components: main
+        signed_by: "{{ ahto_apt_url }}/ahto.gpg"
+        state: present
+    - name: Install the package
+      ansible.builtin.apt:
+        name: ahto
+        state: present
+      notify: Restart ahto
+    - name: Link the package's binary to ahto_bin
+      ansible.builtin.file:
+        src: /usr/bin/ahto
+        dest: "{{ ahto_bin }}"
+        state: link
+      when: ahto_bin != '/usr/bin/ahto'
+
+- name: Install a release archive
+  when: ahto_binary_source == 'release'
+  vars:
+    ahto_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    ahto_release_base: >-
+      {{ ahto_release_url }}/{{ 'latest/download' if ahto_version == 'latest' else 'download/' ~ ahto_version }}
+    ahto_archive: "ahto-linux-{{ ahto_arch }}.tar.gz"
+  block:
+    - name: Create the download directory
+      ansible.builtin.file:
+        path: /var/cache/ahto-release
+        state: directory
+        mode: "0755"
+    - name: Download the archive, checked against SHA256SUMS
+      ansible.builtin.get_url:
+        url: "{{ ahto_release_base }}/{{ ahto_archive }}"
+        dest: "/var/cache/ahto-release/{{ ahto_archive }}"
+        checksum: "sha256:{{ ahto_release_base }}/SHA256SUMS"
+        mode: "0644"
+      register: ahto_download
+    - name: Unpack it
+      ansible.builtin.unarchive:
+        src: "/var/cache/ahto-release/{{ ahto_archive }}"
+        dest: /var/cache/ahto-release
+        remote_src: true
+      when: ahto_download is changed  # noqa: no-handler
+    - name: Put the binary in place
+      ansible.builtin.copy:
+        src: "/var/cache/ahto-release/ahto-linux-{{ ahto_arch }}/ahto"
+        dest: "{{ ahto_bin }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart ahto
+
+- name: Copy a binary from the controller
+  ansible.builtin.copy:
+    src: "{{ ahto_binary_path }}"
+    dest: "{{ ahto_bin }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: ahto_binary_source == 'path'
+  notify: Restart ahto

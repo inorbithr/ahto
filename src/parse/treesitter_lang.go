@@ -5,6 +5,7 @@ package parse
 import (
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unsafe"
@@ -234,8 +235,15 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		}
 		t.call(n, callee, qual, argCount(n.f("arguments")), c)
 		return c, true
+	case "macro_definition":
+		t.rustMacroTests(n, c)
+		return c, false
 	case "macro_invocation":
 		m := n.f("macro")
+		if m != nil && m.kind == "identifier" {
+			t.rustTestMacroCall(n, t.text(m))
+			t.rustMacroUse(n, t.text(m))
+		}
 		if m != nil && m.kind == "scoped_identifier" {
 			t.call(n, t.text(m.f("name")), t.text(m.f("path")), 0, c)
 		} else {
@@ -268,6 +276,10 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	}
 	exported := t.rustExported(n, c)
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
+	if idx >= 0 && n.kind == "function_item" && t.rustTestAttr(n) {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: t.res.Symbols[idx].Name,
+			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_fn")})
+	}
 	return inFn(c, idx)
 }
 
@@ -287,7 +299,7 @@ func (t *tsx) rustTokens(tt *tsn, c tctx) {
 	for i := 0; i < len(ks); i++ {
 		k := ks[i]
 		switch {
-		case k.kind == "token_tree":
+		case k.kind == "token_tree" || k.kind == "token_repetition":
 			t.rustTokens(k, c)
 		case k.kind == "use":
 			j := i + 1
@@ -711,6 +723,38 @@ func (t *tsx) privateMember(n *tsn) bool {
 	return false
 }
 
+// jsTestTitle is the string node of the title of a test call, it('title', ...) or
+// test('title', ...), also written it.only or test.skip; nil for any other call or a title
+// that is a template with a substitution.
+func (t *tsx) jsTestTitle(fn, args *tsn) *tsn {
+	if fn == nil || args == nil {
+		return nil
+	}
+	name := fn
+	if fn.kind == "member_expression" {
+		switch t.text(fn.f("property")) {
+		case "only", "skip", "concurrent":
+			name = fn.f("object")
+		default:
+			return nil
+		}
+	}
+	if name == nil || name.kind != "identifier" {
+		return nil
+	}
+	if w := t.text(name); w != "it" && w != "test" {
+		return nil
+	}
+	a := args.kid("string", "template_string")
+	if a == nil || len(args.kids) == 0 || a != firstNamed(args) || strings.Contains(t.text(a), "${") || strings.ContainsAny(t.text(a), "\n") {
+		return nil
+	}
+	if len(t.text(a)) > 202 {
+		return nil
+	}
+	return a
+}
+
 func isFunctionValue(v *tsn) bool {
 	if v == nil {
 		return false
@@ -865,6 +909,10 @@ func jsVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			callee, qual = t.text(fn.f("property")), t.text(fn.f("object"))
 		}
 		t.call(n, callee, qual, argCount(args), c)
+		if title := t.jsTestTitle(fn, args); title != nil && c.fn < 0 {
+			// The calls in the callback are made by the test: its title is their caller.
+			return inFn(c, t.sym("test", title, n, "", false, nil, nil, args)), true
+		}
 		return c, true
 	case "new_expression":
 		fn := n.f("constructor")
@@ -1254,6 +1302,465 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp(kind)})
 }
 
+var rustTestAttrRe = regexp.MustCompile(`^#\[\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|test_case)\b`)
+
+// rustTestAttr is whether the function n has a #[test] attribute (also #[tokio::test],
+// #[rstest]), written just before it: an import row of kind test_fn then marks its file as
+// one that holds tests, so relevant_tests finds a test in a src file (mod tests).
+func (t *tsx) rustTestAttr(n *tsn) bool {
+	if n.parent == nil {
+		return false
+	}
+	k := n.parent.kids
+	i := 0
+	for i < len(k) && k[i] != n {
+		i++
+	}
+	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+		if rustTestAttrRe.MatchString(strings.TrimSpace(t.text(k[i]))) {
+			return true
+		}
+	}
+	return false
+}
+
+// rustMacroTests reads the macro_rules definition n for tests it writes: a rule whose body
+// has #[test] (or #[tokio::test], #[rstest], #[test_case]) before a fn is a test macro (byteorder
+// writes its quickcheck tests so). Each such fn gets an import row of kind test_macro, named as
+// written ($name for a metavariable), and the body is read like any macro's tokens so its
+// calls are call rows. A macro with no test attribute is left alone, as before. relevant_tests
+// then counts every call in that file as a test call (issue 919).
+func (t *tsx) rustMacroTests(n *tsn, c tctx) {
+	for _, r := range n.kids {
+		if r.kind != "macro_rule" {
+			continue
+		}
+		t.macroTpl = nil
+		var tts []*tsn
+		for _, tt := range r.kids {
+			if tt.kind == "token_tree" {
+				tts = append(tts, tt)
+			}
+		}
+		found := false
+		for _, tt := range tts {
+			if t.macroTestFns(tt) {
+				t.rustTokens(tt, c)
+				found = true
+			}
+		}
+		if found {
+			// The matcher is the rule's left side (a token_tree_pattern), not a token_tree.
+			t.rustTestMacroDef(n, r.f("left"))
+		}
+	}
+}
+
+// nameTpl is the name of a test fn a macro writes: parts, each a literal (v empty) or a
+// metavariable ($name, v), pasted in order. nil is a name that cannot be read.
+type nameTpl []tplPart
+
+type tplPart struct{ lit, v string }
+
+// testMacro is a macro_rules macro that writes tests (issue 924, 927): the name template of
+// each test fn, and where the invocation says each metavariable. The matcher is the lead
+// (the top-level comma-separated fragments before a repetition, or all of them when there is
+// none) and at most one repetition $( body ) sep op. A metavariable is at a lead fragment
+// (lead, from 0) or at a token of the repetition's body (rep, from 0). A name that is
+// not known is "" in the call row.
+type testMacro struct {
+	tpls  []nameTpl
+	at    map[string]macroAt // by metavariable, $name
+	nargs int                // the lead fragments
+	rep   bool               // the matcher has a repetition after the lead
+	sep   string             // the repetition's separator, empty when it has none
+	shape []string           // the tokens a chunk starts with: "$ident", "$literal", "$tt" or the literal token
+}
+
+// macroAt is where a metavariable is in the matcher: a lead fragment, or a token of the
+// repetition's body. pos is -1 when it is not a place a call can be read (after a fragment
+// of many tokens).
+type macroAt struct {
+	rep bool
+	pos int
+}
+
+// rustTestMacroDef records the macro definition n (matcher tt) that writes tests: a
+// test_macro_def row (name the macro, the bytes of the whole definition, so a call row inside
+// it is told from its start_byte) and the testMacro that invocations of it are read by.
+func (t *tsx) rustTestMacroDef(n, matcher *tsn) {
+	name := t.text(n.f("name"))
+	if name == "" {
+		return
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_def")})
+	m := &testMacro{tpls: t.macroTpl, at: map[string]macroAt{}}
+	t.matcher(matcher, m)
+	for _, tpl := range m.tpls {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: m.crossTpl(tpl),
+			Alias: t.x.strp(strconv.Itoa(m.nargs)), StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_tpl")})
+	}
+	if t.testMacros == nil {
+		t.testMacros = map[string]*testMacro{}
+	}
+	t.testMacros[name] = m
+}
+
+// singleTok are the fragment specifiers that match one token (a token tree is one).
+var singleTok = map[string]bool{"ident": true, "literal": true, "tt": true, "lifetime": true}
+
+// matcher reads the matcher tt into m: the lead fragments and the repetition.
+func (t *tsx) matcher(tt *tsn, m *testMacro) {
+	if tt == nil || len(tt.kids) < 2 {
+		return
+	}
+	ks := tt.kids[1 : len(tt.kids)-1] // without the brackets
+	var group []*tsn
+	flush := func() {
+		if len(group) == 0 {
+			return
+		}
+		text := t.str[group[0].start:group[len(group)-1].end]
+		if mm := rustFragRe.FindStringSubmatch(text); mm != nil {
+			m.at["$"+mm[1]] = macroAt{pos: m.nargs}
+		}
+		m.nargs++
+		group = nil
+	}
+	for _, k := range ks {
+		switch {
+		case k.kind == "token_repetition_pattern" && !m.rep:
+			flush()
+			t.repetition(k, m)
+		case k.kind == "token_repetition_pattern":
+			// a second repetition is read as a trailer ($(,)?): it names nothing
+		case k.kind == ",":
+			flush()
+		default:
+			group = append(group, k)
+		}
+	}
+	flush()
+}
+
+var rustFragRe = regexp.MustCompile(`^\s*\$([A-Za-z_][A-Za-z0-9_]*)\s*:`)
+
+// repetition reads the repetition $( body ) sep op k into m: its separator, and the token of
+// each metavariable in its body.
+func (t *tsx) repetition(k *tsn, m *testMacro) {
+	open, closeAt := -1, -1
+	for i, c := range k.kids {
+		if c.kind == "(" && open < 0 {
+			open = i
+		}
+		if c.kind == ")" {
+			closeAt = i
+		}
+	}
+	if open < 0 || closeAt < open || len(k.kids) < closeAt+2 {
+		return
+	}
+	m.rep = true
+	m.sep = strings.TrimSpace(t.str[k.kids[closeAt].end:k.kids[len(k.kids)-1].start])
+	pos := 0
+	for _, c := range k.kids[open+1 : closeAt] {
+		if c.kind == "token_binding_pattern" {
+			text := t.text(c)
+			name, spec, _ := strings.Cut(text, ":")
+			name = strings.TrimSpace(name)
+			if pos >= 0 {
+				m.at[name] = macroAt{rep: true, pos: pos}
+			}
+			if !singleTok[strings.TrimSpace(spec)] {
+				pos = -1
+			} else if pos >= 0 {
+				pos++
+				m.shape = append(m.shape, "$"+strings.TrimSpace(spec))
+			}
+			continue
+		}
+		if pos >= 0 {
+			if c.kind == "token_tree" || strings.HasPrefix(c.kind, "token_") {
+				pos = -1 // a group of tokens: the places after it are not counted
+			} else {
+				pos++
+				m.shape = append(m.shape, t.text(c))
+			}
+		}
+	}
+	// With no separator, a body that ends with , or ; is its own terminator.
+	if m.sep == "" && closeAt > open+1 {
+		if last := k.kids[closeAt-1]; last.kind == "," || last.kind == ";" {
+			m.sep = last.kind
+		}
+	}
+}
+
+// callArgs reads the arguments tt of an invocation by the matcher of m: the lead fragments
+// (as text) and, when the matcher has a repetition, the chunks of tokens the separator
+// splits the rest into. ok is false when the arguments are not the shape of the matcher.
+func (t *tsx) callArgs(tt *tsn, m *testMacro) (lead []string, chunks [][]*tsn, ok bool) {
+	if tt == nil || len(tt.kids) < 2 {
+		return nil, nil, !m.rep && m.nargs == 0
+	}
+	ks := tt.kids[1 : len(tt.kids)-1]
+	i := 0
+	for len(lead) < m.nargs {
+		j := i
+		for j < len(ks) && ks[j].kind != "," {
+			j++
+		}
+		if j == i {
+			return nil, nil, false
+		}
+		lead = append(lead, t.str[ks[i].start:ks[j-1].end])
+		if j < len(ks) {
+			j++ // the comma
+		}
+		i = j
+	}
+	if !m.rep {
+		return lead, nil, i >= len(ks)
+	}
+	if m.sep == "" {
+		return lead, nil, false // with no separator the chunks are not told apart
+	}
+	var cur []*tsn
+	inPipe := false // inside a closure's parameter list |a, b|: its commas do not split
+	for _, k := range ks[i:] {
+		if k.kind == "|" {
+			if inPipe {
+				inPipe = false
+			} else if len(cur) == 0 || !rustOperand(cur[len(cur)-1]) {
+				inPipe = true // a | after a value is a bit-or, not a closure
+			}
+		}
+		if k.kind == m.sep && !inPipe {
+			chunks, cur = append(chunks, cur), nil
+			continue
+		}
+		cur = append(cur, k)
+	}
+	chunks = append(chunks, cur)
+	var kept [][]*tsn
+	for _, c := range chunks {
+		if len(c) > 0 {
+			kept = append(kept, c)
+		}
+	}
+	return lead, kept, true
+}
+
+// chunkFits says whether the chunk of tokens starts the way the matcher's repetition does:
+// each counted place is the token its fragment (or literal) says. A separator inside a closure
+// (|a, b|) or a generic list (Foo::<1, 2>) cuts a chunk that does not, and it names no test.
+func (t *tsx) chunkFits(m *testMacro, chunk []*tsn) bool {
+	if len(chunk) < len(m.shape) {
+		return false
+	}
+	for i, want := range m.shape {
+		k := chunk[i]
+		switch want {
+		case "$ident":
+			if !rustWord(k) {
+				return false
+			}
+		case "$literal":
+			if k.kind == "-" || !strings.HasSuffix(k.kind, "_literal") && k.kind != "true" && k.kind != "false" {
+				return false
+			}
+		case "$tt", "$lifetime":
+		default:
+			if t.text(k) != want {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// rustOperand says whether the token ends a value (a name, a literal, a bracketed group), so a
+// | after it is a bit-or and a | after anything else opens a closure.
+func rustOperand(k *tsn) bool {
+	return rustWord(k) || k.kind == "token_tree" || strings.HasSuffix(k.kind, "_literal")
+}
+
+// openPipe says whether a chunk holds an odd number of | tokens: a separator fell inside a
+// closure's parameter list that never closed, or the | is a bit-or the split took for a closure. Either way the cut is not
+// known to be right, so the invocation names no test. (|| is one token, an empty closure.)
+func openPipe(chunks [][]*tsn) bool {
+	for _, c := range chunks {
+		n := 0
+		for _, k := range c {
+			if k.kind == "|" {
+				n++
+			}
+		}
+		if n%2 == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// rustTestMacroCall adds the test_macro_call rows of the invocation n of a macro that writes
+// tests, if it is one defined above in this file: one per test function (and per repetition
+// chunk the function's name comes from), named by the argument (the macro's name in path,
+// the invocation's bytes and line), so relevant_tests links a call inside the invocation or
+// the macro's body to the test it generates. A name that cannot be read is empty.
+func (t *tsx) rustTestMacroCall(n *tsn, name string) {
+	m := t.testMacros[name]
+	if m == nil {
+		return
+	}
+	lead, chunks, ok := t.callArgs(n.kid("token_tree"), m)
+	add := func(test string) {
+		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: test,
+			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_call")})
+	}
+	for _, tpl := range m.tpls {
+		if !ok || tpl == nil {
+			add("")
+			continue
+		}
+		// A template with a repetition metavariable is one name per chunk.
+		rep := false
+		for _, p := range tpl {
+			if p.v != "" && m.at[p.v].rep {
+				rep = true
+			}
+		}
+		if !rep {
+			add(t.compose(tpl, m, lead, nil))
+			continue
+		}
+		var fit [][]*tsn
+		for _, c := range chunks {
+			if t.chunkFits(m, c) {
+				fit = append(fit, c)
+			}
+		}
+		if openPipe(chunks) {
+			fit = nil // a | cut apart (a closure's parameters, or a bit-or): no chunk can be trusted
+		}
+		if len(fit) == 0 {
+			add("") // nothing reads: the whole-target fallback
+		}
+		for _, c := range fit {
+			add(t.compose(tpl, m, lead, c))
+		}
+	}
+}
+
+// compose is the name the template tpl gives for the lead fragments and one repetition chunk,
+// or "" when a part is not known or the result is not an identifier.
+func (t *tsx) compose(tpl nameTpl, m *testMacro, lead []string, chunk []*tsn) string {
+	name := ""
+	for _, p := range tpl {
+		if p.v == "" {
+			name += p.lit
+			continue
+		}
+		at, found := m.at[p.v]
+		switch {
+		case !found || at.pos < 0:
+			return ""
+		case at.rep:
+			if at.pos >= len(chunk) || !rustWord(chunk[at.pos]) && chunk[at.pos].kind != "integer_literal" {
+				return ""
+			}
+			name += t.text(chunk[at.pos])
+		default:
+			if at.pos >= len(lead) {
+				return ""
+			}
+			name += lead[at.pos]
+		}
+	}
+	if !rustIdentRe.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+var rustIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// macroTestFns adds a test_macro row for each fn after a test attribute in the token tree tt
+// (and the token trees and repetitions inside it), and says whether it found one. The name
+// template of each is kept in t.macroTpl, in the same order.
+func (t *tsx) macroTestFns(tt *tsn) bool {
+	found := false
+	ks := tt.kids
+	for i, k := range ks {
+		switch {
+		case k.kind == "token_tree" || k.kind == "token_repetition":
+			if t.macroTestFns(k) {
+				found = true
+			}
+		case k.kind == "#" && i+1 < len(ks) && ks[i+1].kind == "token_tree" && rustTestAttrRe.MatchString("#"+t.text(ks[i+1])):
+			j := i + 2
+			for j < len(ks) && ks[j].kind == "#" && j+1 < len(ks) && ks[j+1].kind == "token_tree" { // more attributes
+				j += 2
+			}
+			if j >= len(ks) || ks[j].kind != "fn" {
+				continue
+			}
+			name := ""
+			for e := j + 1; e < len(ks) && e <= j+2 && ks[e].kind != "token_tree"; e++ {
+				name += t.text(ks[e])
+				if rustWord(ks[e]) {
+					break
+				}
+			}
+			t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+				StartByte: k.start, EndByte: ks[j].end, StartLine: t.x.line(k.start), Kind: t.x.strp("test_macro")})
+			t.macroTpl = append(t.macroTpl, t.fnTpl(ks[j+1:]))
+			found = true
+		}
+	}
+	return found
+}
+
+// fnTpl is the name template of the fn whose name starts the tokens ks: a name, a $metavariable,
+// or a paste of both ([<test_ $name _ok>]); nil when it is anything else.
+func (t *tsx) fnTpl(ks []*tsn) nameTpl {
+	if len(ks) == 0 {
+		return nil
+	}
+	switch k := ks[0]; k.kind {
+	case "token_tree":
+		inner := k.kids
+		if len(inner) < 4 || inner[1].kind != "<" || inner[len(inner)-2].kind != ">" {
+			return nil
+		}
+		var tpl nameTpl
+		for _, p := range inner[2 : len(inner)-2] {
+			part, ok := t.tplPart(p)
+			if !ok {
+				return nil
+			}
+			tpl = append(tpl, part)
+		}
+		return tpl
+	default:
+		if part, ok := t.tplPart(k); ok {
+			return nameTpl{part}
+		}
+	}
+	return nil
+}
+
+func (t *tsx) tplPart(k *tsn) (tplPart, bool) {
+	switch k.kind {
+	case "metavariable":
+		return tplPart{v: t.text(k)}, true
+	case "identifier", "integer_literal", "_":
+		return tplPart{lit: t.text(k)}, true
+	}
+	return tplPart{}, false
+}
+
 var rustPathAttrRe = regexp.MustCompile(`^#\[\s*path\s*=\s*"([^"]*)"\s*\]$`)
 
 // rustPathAttr is the value of a #[path = "..."] attribute written just before the item n,
@@ -1464,4 +1971,67 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		return c, false
 	}
 	return c, true
+}
+
+// crossTpl is the name template tpl as relevant_tests composes it for an invocation in another
+// file (issue 932): the literals, and {k} for the k-th argument of the invocation (k up to 3).
+// It is empty when the name cannot be read there: a macro with a repetition, a name that is
+// not known, or a metavariable that is not one of the first four arguments.
+func (m *testMacro) crossTpl(tpl nameTpl) string {
+	if m.rep || tpl == nil {
+		return ""
+	}
+	name := ""
+	for _, p := range tpl {
+		if p.v == "" {
+			name += p.lit
+			continue
+		}
+		at, ok := m.at[p.v]
+		if !ok || at.rep || at.pos < 0 || at.pos > 3 {
+			return ""
+		}
+		name += "{" + strconv.Itoa(at.pos) + "}"
+	}
+	return name
+}
+
+// rustMacroUse adds a test_macro_use row for the item-level invocation n of a macro that is not
+// defined in this file (issue 932): Path the macro, Name the top-level arguments joined by the
+// unit separator (empty when they are too long to be a test name), so relevant_tests can link
+// it to a test_macro_def of another file and compose the names the invocation gives. Invocations
+// inside a function body, and a braced one (`m! { .. }`, a block of items), are not kept: a macro that writes tests is invoked as an item.
+func (t *tsx) rustMacroUse(n *tsn, name string) {
+	p := n.parent
+	if p != nil && p.kind == "expression_statement" {
+		p = p.parent
+	}
+	if t.testMacros[name] != nil || p == nil || p.kind != "source_file" && p.kind != "declaration_list" {
+		return
+	}
+	tt := n.kid("token_tree")
+	if tt == nil || len(tt.kids) < 2 || tt.kids[0].kind != "(" {
+		return
+	}
+	var args []string
+	start := 1
+	flush := func(end int) {
+		if end > start {
+			args = append(args, t.str[tt.kids[start].start:tt.kids[end-1].end])
+		}
+	}
+	ks := tt.kids
+	for i := 1; i < len(ks)-1; i++ {
+		if ks[i].kind == "," {
+			flush(i)
+			start = i + 1
+		}
+	}
+	flush(len(ks) - 1)
+	joined := strings.Join(args, "\x1f")
+	if len(joined) > 256 {
+		joined = ""
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: joined,
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_use")})
 }

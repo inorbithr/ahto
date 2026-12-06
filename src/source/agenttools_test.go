@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,10 +18,15 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/testcmd"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -337,8 +343,16 @@ func TestAgentTools(t *testing.T) {
 	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
 		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
 	}
-	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T", "section": "methods"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "exported_api with container") {
-		t.Errorf("explain_symbol section=methods = %v, want an invalid argument that names exported_api", err)
+	// member is answered only when asked (method, methods and members name it too): a
+	// type's members with the declaration line as written.
+	if has(must(runTool(t, f, "explain_symbol", map[string]string{"name": "T"})), map[string]string{"section": "member"}) {
+		t.Errorf("explain_symbol T answered member rows unasked")
+	}
+	for _, s := range []string{"member", "methods", "Members"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T", "section": s}))
+		if len(got) != 1 || !has(got, map[string]string{"section": "member", "name": "T.Run", "path": "pkg/a/a.go", "detail": "method: func (t *T) Run() { _ = Open(\"x\") }"}) {
+			t.Errorf("explain_symbol T section=%s = %v, want the one member row of Run", s, got)
+		}
 	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
@@ -944,6 +958,20 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
 		}
 	}
+	// explain_symbol section=methods: Outer's members in its directory, with the
+	// declaration as written, and the one in a trait impl said apart.
+	got, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Outer", "path": "c/src/types.rs", "section": "methods"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"section": "member", "name": "Outer.mine", "path": "c/src/types.rs", "detail": "method: impl Outer { pub fn mine(&self) {} }"},
+		{"section": "member", "name": "Outer.clone", "path": "c/src/impls.rs", "detail": "method: impl Clone for Outer { fn clone(&self) -> Outer { Outer } } (in a trait impl)"},
+	} {
+		if !has(got, want) {
+			t.Errorf("explain_symbol Outer section=methods = %v, want %v", got, want)
+		}
+	}
 }
 
 // TestExportedAPIFirstQueriesRace: the Rust rules of a tree are derived by the first query
@@ -1075,7 +1103,7 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 	}
 	before := versions()
 
-	l := openWrite(t, s)
+	l := laketest.OpenWrite(t, s)
 	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		_ = l.Close()
 		t.Fatal(err)
@@ -1098,6 +1126,825 @@ func TestAnswerVersionMovesWithTheLake(t *testing.T) {
 			t.Errorf("%s is cached with no Version: its answer outlives a parse", b.Name)
 		} else if before[b.Name] == after[b.Name] {
 			t.Errorf("%s: Version %q did not change with the parse", b.Name, after[b.Name])
+		}
+	}
+}
+
+// testCommandFixture is a tree for TestTestCommand: the files (paths), and the text of
+// the package.json files (blob_contents) by path.
+type testCommandFixture struct {
+	name  string
+	files []string
+	pkg   map[string]string
+}
+
+// testCommandRows runs testCommand over the fixture for each case (path, test, want).
+func testCommandRows(t *testing.T, db *duckdb.DB, fx testCommandFixture, cases []struct{ path, test, want string }) {
+	t.Helper()
+	var f, bc []string
+	for i, p := range fx.files {
+		f = append(f, "SELECT '"+p+"' AS path, 'o"+strconv.Itoa(i)+"' AS oid")
+		if txt, ok := fx.pkg[p]; ok {
+			bc = append(bc, "SELECT 'o"+strconv.Itoa(i)+"' AS blob_oid, '"+txt+"' AS text")
+		}
+	}
+	bc = append(bc, "SELECT 'none' AS blob_oid, '' AS text")
+	q := "WITH f AS (" + strings.Join(f, " UNION ALL ") + "), blob_contents AS (" + strings.Join(bc, " UNION ALL ") + "), rt AS (SELECT ?::VARCHAR AS path, ?::VARCHAR AS test, ?::BOOLEAN AS title), manifests AS (" + manifests + "), near_manifests AS (" + nearManifests + ") SELECT " +
+		testCommand("rt.path", "rt.test", "rt.title", true) + " AS c FROM " + nearJoin
+	for _, c := range cases {
+		var got *string
+		// A test written "title:<text>" is the title of an it() or test() call.
+		test, title := strings.CutPrefix(c.test, "title:")
+		if err := db.QueryRowContext(t.Context(), q, c.path, nullIf(test), title).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if g := ptr(got); g != c.want {
+			t.Errorf("%s: testCommand(%q, %q) = %q, want %q", fx.name, c.path, c.test, g, c.want)
+		}
+	}
+}
+
+// TestTestCommand is the command column of relevant_tests per language, as SQL over
+// (path, test) rows: Go, Python, Rust (the crate's manifest, and --test for a tests/
+// file), JavaScript and TypeScript (a runner only when the repository shows it, run from
+// the package folder), nothing for the rest, and no filter or no command when a name or
+// a path is not safe to give a shell.
+func TestTestCommand(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	var s duckdb.Settings
+	s.SetDefaults()
+	db, err := duckdb.Open(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	type row = struct{ path, test, want string }
+	base := testCommandFixture{name: "base", files: []string{"Cargo.toml", "crates/x/Cargo.toml", "crates/z/Cargo.toml"}}
+	testCommandRows(t, db, base, []row{
+		{"pkg/a/a_test.go", "TestOpen", "go test ./pkg/a -run '^TestOpen$'"},
+		{"pkg/a/a_test.go", "Test'; rm -rf ~ #", "go test ./pkg/a"},
+		{"pkg/a/a_test.go", "", "go test ./pkg/a"},
+		{"t/test_x.py", "C.test_one", "pytest t/test_x.py::C::test_one"},
+		{"tests/api.rs", "", "cargo test --test api"},
+		{"src/util_test.rs", "adds", "cargo test adds"},
+		{"src/util_test.rs", "", "cargo test"},
+		{"src/util_test.rs", "a; rm -rf ~", "cargo test"},
+		{"tests/api.rs", "x$(id)", "cargo test --test api"},
+		{"tests/a b.rs", "x", ""},
+		{"src/tests/foo.rs", "t", "cargo test t"},
+		{"tests/a.b.rs", "t", "cargo test t"},
+		{"crates/y/tests/api.rs", "t", "cargo test t"},
+		{"tests/-a.rs", "t", "cargo test t"},
+		// A crate in a folder: the command names its manifest, the nearest one above the file.
+		{"crates/x/tests/api.rs", "it_works", "cargo test --manifest-path crates/x/Cargo.toml --test api it_works"},
+		{"crates/x/tests/api.rs", "", "cargo test --manifest-path crates/x/Cargo.toml --test api"},
+		{"crates/z/src/lib_test.rs", "adds", "cargo test --manifest-path crates/z/Cargo.toml adds"},
+		{"crates/z/src/tests/m.rs", "", "cargo test --manifest-path crates/z/Cargo.toml"},
+		{"crates/x/tests/-a.rs", "", "cargo test --manifest-path crates/x/Cargo.toml"},
+		{"a b/t_test.py", "x;id", ""},
+		{"a b/t_test.go", "", ""},
+		{"t/test_x.py", "x;id", "pytest t/test_x.py"},
+		{"t/test_x.py", "C.t$(id)", "pytest t/test_x.py"},
+		{"-t/test_x.py", "", ""},
+		{"-g/a_test.go", "TestA", ""},
+		{"web/Foo.java", "", ""},
+		{"README.md", "", ""},
+		// No package.json above a JavaScript test: no runner is known.
+		{"web/a.test.ts", "", ""},
+	})
+	// No Cargo.toml in the tree: cargo has no crate to run, so no command.
+	testCommandRows(t, db, testCommandFixture{name: "no-crate", files: []string{"src/lib.rs"}}, []row{{"src/util_test.rs", "adds", ""}})
+	js := func(fx testCommandFixture, cases ...row) { testCommandRows(t, db, fx, cases) }
+	web := []string{"web/package.json"}
+	js(testCommandFixture{name: "jest config", files: append(web, "web/jest.config.js")},
+		row{"web/a.test.ts", "renders", "cd web && npx jest a.test.ts"},
+		row{"web/src/b.spec.jsx", "", "cd web && npx jest src/b.spec.jsx"},
+		row{"web/-x.test.js", "", ""},
+		row{"web/c d.test.js", "", ""},
+		row{"web/e;x.test.js", "", ""},
+		row{"-x.test.js", "", ""},
+		row{"other/a.test.ts", "", ""})
+	js(testCommandFixture{name: "vitest config", files: append(web, "web/vitest.config.ts")},
+		row{"web/a.test.ts", "", "cd web && npx vitest run a.test.ts"})
+	js(testCommandFixture{name: "vite config only", files: append(web, "web/vite.config.ts")},
+		row{"web/a.test.ts", "", ""}, row{"web/a.spec.ts", "", ""})
+	js(testCommandFixture{name: "playwright", files: append(web, "web/playwright.config.ts")},
+		row{"web/e2e/a.spec.ts", "", ""})
+	js(testCommandFixture{name: "jest key", files: web, pkg: map[string]string{"web/package.json": `{"name":"w","jest":{"preset":"ts-jest"}}`}},
+		row{"web/a.test.ts", "", "cd web && npx jest a.test.ts"})
+	js(testCommandFixture{name: "jest devDependency only", files: web, pkg: map[string]string{"web/package.json": `{"devDependencies":{"jest":"^29.0.0"}}`}},
+		row{"web/a.test.ts", "", ""})
+	js(testCommandFixture{name: "vitest script", files: web, pkg: map[string]string{"web/package.json": `{"scripts":{"test":"vitest run --coverage"}}`}},
+		row{"web/a.test.ts", "", "cd web && npx vitest run a.test.ts"})
+	js(testCommandFixture{name: "mocha script", files: web, pkg: map[string]string{"web/package.json": `{"scripts":{"test":"mocha"}}`}},
+		row{"web/a.test.ts", "", ""})
+	js(testCommandFixture{name: "both shown", files: append(web, "web/jest.config.js", "web/vitest.config.ts")},
+		row{"web/a.test.ts", "", ""})
+	// A root package.json needs no cd; the nearest package.json decides per folder, so a
+	// vitest package in a jest repository does not flip the others.
+	js(testCommandFixture{name: "mixed", files: []string{"package.json", "jest.config.js", "apps/v/package.json", "apps/v/vitest.config.ts", "apps/m/package.json"}},
+		row{"x/a.test.ts", "", "npx jest x/a.test.ts"},
+		row{"apps/v/a.test.ts", "", "cd apps/v && npx vitest run a.test.ts"},
+		row{"apps/m/a.test.ts", "", ""})
+	// A title adds -t only when it is words (issue 674): a quote, a shell or a regex
+	// character leaves the whole file, and a function name (no title mark) adds nothing.
+	js(testCommandFixture{name: "titles", files: append(web, "web/jest.config.js")},
+		row{"web/a.test.ts", "title:adds two numbers", "cd web && npx jest a.test.ts -t 'adds two numbers'"},
+		row{"web/a.test.ts", "title:it's $(id)", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:a|b", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "title:-x", "cd web && npx jest a.test.ts"},
+		row{"web/a.test.ts", "helper", "cd web && npx jest a.test.ts"})
+	// Java, Kotlin, C# and C or C++ (issue 675): the manifest folder, the class from the file
+	// name, the method only when it is a plain name, and nothing when no manifest is above.
+	other := func(name string, files []string, cases ...row) {
+		testCommandRows(t, db, testCommandFixture{name: name, files: files}, cases)
+	}
+	other("gradle", []string{"app/build.gradle.kts"},
+		row{"app/src/test/java/p/FooTest.java", "adds", "cd app && gradle test --tests '*.FooTest.adds'"},
+		row{"app/src/test/kotlin/p/BarTests.kt", "", "cd app && gradle test --tests '*.BarTests'"},
+		row{"app/src/test/java/p/FooTest.java", "a;id", "cd app && gradle test --tests '*.FooTest'"},
+		row{"app/src/test/java/FooTest.java", "adds", "cd app && gradle test --tests 'FooTest.adds'"},
+		row{"app/src/test/kotlin/BarTests.kt", "", "cd app && gradle test --tests 'BarTests'"},
+		row{"app/src/test/java/p/Foo Test.java", "", ""},
+		row{"other/FooTest.java", "", ""})
+	other("maven", []string{"pom.xml"},
+		row{"src/test/java/p/FooTest.java", "adds", "mvn test -Dtest='FooTest#adds'"},
+		row{"src/test/java/p/FooTest.java", "", "mvn test -Dtest=FooTest"},
+		row{"src/test/java/p/FooTest.java", "a b", "mvn test -Dtest=FooTest"})
+	other("dotnet", []string{"tests/App.Tests.csproj"},
+		row{"tests/FooTests.cs", "Adds", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests.Adds'"},
+		row{"tests/FooTests.cs", "", "cd tests && dotnet test --filter 'FullyQualifiedName~FooTests'"},
+		row{"src/FooTests.cs", "", ""})
+	other("cmake", []string{"CMakeLists.txt", "native/CMakeLists.txt"},
+		row{"native/foo_test.cc", "TestAdd", "cd native && ctest -R foo_test"},
+		row{"bar_test.c", "", "ctest -R bar_test"},
+		row{"native/a b_test.c", "", ""})
+}
+
+// TestRelevantTestsOtherFolderCSharpBareJSMacroRust (issues 918 and 919): a C# test in its
+// own project links to the type it names by namespace (ahto does not parse C#), a bare test.js
+// is a test file, and a #[test] written inside a macro_rules body is a test.
+func TestRelevantTestsOtherFolderCSharpBareJSMacroRust(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "lib project")
+	gittest.Commit(t, w, "src/Lib/Mediator.cs", "namespace Acme.Lib\n{\n    public class Mediator\n    {\n        public int Send() { return 1; }\n    }\n}\n", "mediator")
+	gittest.Commit(t, w, "src/Lib/Other.cs", "namespace Acme.Lib\n{\n    public class Other { }\n}\n", "other")
+	gittest.Commit(t, w, "test/Lib.Tests/Lib.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "test project")
+	gittest.Commit(t, w, "test/Lib.Tests/MediatorTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class MediatorTests\n    {\n        public void Sends() { var m = new Mediator(); m.Send(); }\n    }\n}\n", "linked test")
+	gittest.Commit(t, w, "test/Lib.Tests/UnrelatedTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class UnrelatedTests { }\n}\n", "unlinked test")
+	gittest.Commit(t, w, "test/Elsewhere/MediatorTests.cs", "using Beta.Core;\n\nnamespace Beta.Tests\n{\n    public class MediatorTests { Mediator m; }\n}\n", "same type name, other namespace")
+	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
+	gittest.Commit(t, w, "web/a.js", "export function render() { return 1 }\n", "web")
+	gittest.Commit(t, w, "web/test.js", "import { render } from './a'\n\nexport function check() { return render() }\n", "bare test.js")
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() {\n            assert_eq!(add($x, 1), $x + 1);\n        }\n    };\n}\n\nadd_tests!(one, 1);\n", "macro tests")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"path": "src/Lib/Mediator.cs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "test/Lib.Tests/MediatorTests.cs", "command": "cd test/Lib.Tests && dotnet test --filter 'FullyQualifiedName~MediatorTests'"}) {
+		t.Errorf("relevant_tests of Mediator.cs lacks the C# test in another folder: %v", rows)
+	}
+	for _, r := range rows {
+		if r["path"] == "test/Lib.Tests/UnrelatedTests.cs" || r["path"] == "test/Elsewhere/MediatorTests.cs" {
+			t.Errorf("relevant_tests of Mediator.cs lists an unlinked C# test %s: %v", r["path"], rows)
+		}
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "render"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/test.js", "command": "cd web && npx jest test.js"}) {
+		t.Errorf("relevant_tests of render lacks the bare test.js: %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/lib.rs", "test": "one", "command": "cargo test one"}) {
+		t.Errorf("relevant_tests of add lacks the macro-written Rust test: %v", rows)
+	}
+}
+
+// TestRelevantTestsTypesAndMacros (issues 922, 923, 924): relevant_tests links a C# test to a
+// type named by its name (ahto defines no C# type), a file of several C# types by each of them,
+// a Kotlin test in another folder by package and class (the same package or an import, not
+// another package), and a macro-written Rust test by the name and the line of its invocation,
+// keeping the whole-target cargo test for a macro whose invocation does not say the name.
+func TestRelevantTestsTypesAndMacros(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "lib project")
+	gittest.Commit(t, w, "src/Lib/Types.cs", "namespace Acme.Lib\n{\n    public class Alpha { }\n\n    public interface IBeta { }\n\n    public record struct Gamma(int X);\n}\n", "three types, one file")
+	gittest.Commit(t, w, "test/Lib.Tests/Lib.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", "test project")
+	gittest.Commit(t, w, "test/Lib.Tests/AlphaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class AlphaTests { Alpha a; }\n}\n", "alpha test")
+	gittest.Commit(t, w, "test/Lib.Tests/BetaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class BetaTests { IBeta b; }\n}\n", "beta test")
+	gittest.Commit(t, w, "test/Lib.Tests/GammaTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class GammaTests { Gamma g; }\n}\n", "gamma test")
+	gittest.Commit(t, w, "test/Lib.Tests/OtherTests.cs", "using Acme.Lib;\n\nnamespace Acme.Lib.Tests\n{\n    public class OtherTests { }\n}\n", "unlinked test")
+	gittest.Commit(t, w, "app/src/main/kotlin/com/acme/Tally.kt", "package com.acme\n\nclass Tally {\n    fun add(a: Int) = a\n}\n", "kotlin class")
+	gittest.Commit(t, w, "checks/kotlin/com/acme/TallyTest.kt", "package com.acme\n\nclass TallyTest {\n    fun adds() { Tally().add(1) }\n}\n", "same package, other folder")
+	gittest.Commit(t, w, "checks/kotlin/imp/TallyImportTest.kt", "package imp\n\nimport com.acme.Tally\n\nclass TallyImportTest {\n    fun adds() { Tally() }\n}\n", "imports the class")
+	gittest.Commit(t, w, "checks/kotlin/other/TallyOtherTest.kt", "package other.pkg\n\nclass TallyOtherTest {\n    fun adds() { Tally() }\n}\n", "another package, same class name")
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	// Line 3 is the macro body's call, lines 8 and 9 the invocations.
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32) -> i32 { a }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n    };\n}\nadd_tests!(adds_one, 1);\nadd_tests!(adds_two, 2);\n", "named macro tests")
+	gittest.Commit(t, w, "src/dynamic.rs", "pub fn sub(a: i32) -> i32 { a }\n\nmacro_rules! sub_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\nsub_tests!(sub_a sub_b);\n", "macro tests of unknown names")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(args map[string]string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	absent := func(rows []map[string]string, paths ...string) {
+		t.Helper()
+		for _, r := range rows {
+			for _, p := range paths {
+				if r["path"] == p {
+					t.Errorf("rows list %s: %v", p, rows)
+				}
+			}
+		}
+	}
+	// 922: a name target. ahto has no C# definition, the file that declares the type is read.
+	rows := run(map[string]string{"name": "Alpha"})
+	if !has(rows, map[string]string{"path": "test/Lib.Tests/AlphaTests.cs", "command": "cd test/Lib.Tests && dotnet test --filter 'FullyQualifiedName~AlphaTests'"}) {
+		t.Errorf("relevant_tests of the C# name Alpha lacks its test: %v", rows)
+	}
+	absent(rows, "test/Lib.Tests/BetaTests.cs", "test/Lib.Tests/OtherTests.cs")
+	for _, r := range rows {
+		if strings.HasPrefix(r["why"], "not_found") {
+			t.Errorf("relevant_tests of the C# name Alpha says not found: %v", rows)
+		}
+	}
+	// A name that no file declares is still not found.
+	if rows := run(map[string]string{"name": "Missing"}); len(rows) == 0 || !strings.HasPrefix(rows[0]["why"], "not_found") {
+		t.Errorf("relevant_tests of an unknown name should say not_found: %v", rows)
+	}
+	// 922: a file of several types links by each of them, not by its file name (Types) only.
+	rows = run(map[string]string{"path": "src/Lib/Types.cs"})
+	for _, p := range []string{"AlphaTests", "BetaTests", "GammaTests"} {
+		if !has(rows, map[string]string{"path": "test/Lib.Tests/" + p + ".cs"}) {
+			t.Errorf("relevant_tests of Types.cs lacks %s: %v", p, rows)
+		}
+	}
+	absent(rows, "test/Lib.Tests/OtherTests.cs")
+	// 923: Kotlin by package and class, in another folder, for a file and for a name.
+	for _, args := range []map[string]string{{"path": "app/src/main/kotlin/com/acme/Tally.kt"}, {"name": "Tally"}} {
+		rows = run(args)
+		for _, p := range []string{"checks/kotlin/com/acme/TallyTest.kt", "checks/kotlin/imp/TallyImportTest.kt"} {
+			if !has(rows, map[string]string{"path": p}) {
+				t.Errorf("relevant_tests %v lacks the Kotlin test %s: %v", args, p, rows)
+			}
+		}
+		absent(rows, "checks/kotlin/other/TallyOtherTest.kt")
+	}
+	// 924: each macro invocation is a test of its name at its line; a call in the body reaches both.
+	rows = run(map[string]string{"name": "add"})
+	for name, line := range map[string]string{"adds_one": "9", "adds_two": "10"} {
+		if !has(rows, map[string]string{"path": "src/lib.rs", "test": name, "line": line, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the macro test %s at line %s: %v", name, line, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/lib.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the named macro: %v", rows)
+		}
+	}
+	// 924: names the invocation does not give keep the whole-target command.
+	rows = run(map[string]string{"name": "sub"})
+	if !has(rows, map[string]string{"path": "src/dynamic.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of sub lacks the whole-target cargo test for the macro of unknown names: %v", rows)
+	}
+}
+
+// TestRelevantTestsMacroPerMacroAndNoPackage (issues 927, 928): a macro that writes its tests
+// in a $(...),* repetition gives each invocation's names, a macro of the same file that no
+// invocation names keeps the whole-file fallback of its own (a named macro beside it does not
+// take it away), and a Kotlin file with no package line links to the tests of its folder.
+func TestRelevantTestsMacroPerMacroAndNoPackage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/m.rs", "pub fn add(a: i32) -> i32 { a }\npub fn sub(a: i32) -> i32 { a }\n"+
+		"macro_rules! rep {\n    ($($name:ident: $x:expr),*) => {\n        $( #[test] fn $name() { assert_eq!(add($x), $x); } )*\n    };\n}\n"+
+		"macro_rules! lonely {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\n"+
+		"rep!(a: 1, b: 2);\n", "a repetition macro called here, another used elsewhere")
+	gittest.Commit(t, w, "app/src/main/kotlin/Plain.kt", "class Plain {\n    fun go() = 1\n}\n", "kotlin class, no package")
+	gittest.Commit(t, w, "app/src/test/kotlin/PlainTest.kt", "class PlainTest {\n    fun t() { Plain().go() }\n}\n", "its test, no package, the mirrored folder")
+	gittest.Commit(t, w, "elsewhere/OtherPlainTest.kt", "class OtherPlainTest {\n    fun t() { Plain() }\n}\n", "same class name, another folder")
+	gittest.Commit(t, w, "app/src/test/kotlin/PackagedPlainTest.kt", "package acme\n\nclass PackagedPlainTest {\n    fun t() { Plain() }\n}\n", "a package line: another scope")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(args map[string]string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := run(map[string]string{"name": "add"})
+	for _, name := range []string{"a", "b"} {
+		if !has(rows, map[string]string{"path": "src/m.rs", "test": name, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the repetition test %s: %v", name, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/m.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the named macro: %v", rows)
+		}
+	}
+	rows = run(map[string]string{"name": "sub"})
+	if !has(rows, map[string]string{"path": "src/m.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of sub lacks the whole-file cargo test for the macro no invocation names: %v", rows)
+	}
+	rows = run(map[string]string{"path": "app/src/main/kotlin/Plain.kt"})
+	if !has(rows, map[string]string{"path": "app/src/test/kotlin/PlainTest.kt"}) {
+		t.Errorf("relevant_tests of the package-less Plain.kt lacks the test of its folder: %v", rows)
+	}
+	for _, r := range rows {
+		if r["path"] == "elsewhere/OtherPlainTest.kt" || r["path"] == "app/src/test/kotlin/PackagedPlainTest.kt" {
+			t.Errorf("relevant_tests of Plain.kt lists %s: %v", r["path"], rows)
+		}
+	}
+}
+
+// TestRelevantTestsMacroAcrossFiles (issue 932): a macro defined in one file and invoked from
+// another gives the test names of the invoking file; a macro name defined in two files is not
+// guessed at and keeps the whole-file fallback; a macro with its own definition in the file
+// keeps the same-file rule.
+func TestRelevantTestsMacroAcrossFiles(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/a.rs", "pub fn add(a: i32) -> i32 { a }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n        #[test]\n        fn [<again_ $name>]() { assert_eq!(add($x), $x); }\n    };\n}\n", "a macro, defined here and invoked elsewhere")
+	gittest.Commit(t, w, "src/b.rs", "add_tests!(from_b, 1);\nadd_tests!(second_b, 2);\n", "invocations in another file")
+	gittest.Commit(t, w, "src/d1.rs", "pub fn mul(a: i32) -> i32 { a }\n\nmacro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(mul(1), 1); }\n    };\n}\n", "a macro name defined twice")
+	gittest.Commit(t, w, "src/d2.rs", "macro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { }\n    };\n}\n", "the same name in a second file")
+	gittest.Commit(t, w, "src/c.rs", "dup_tests!(zed);\n", "an invocation of the ambiguous name")
+	gittest.Commit(t, w, "src/e.rs", "pub fn sub(a: i32) -> i32 { a }\n\nmacro_rules! sub_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\nsub_tests!(own_one);\n", "defined and invoked in one file")
+	gittest.Commit(t, w, "src/g.rs", "sub_tests!(other_file);\n", "invoked in another file")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(name string) []map[string]string {
+		rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := run("add")
+	for _, name := range []string{"from_b", "second_b", "again_from_b", "again_second_b"} {
+		if !has(rows, map[string]string{"path": "src/b.rs", "test": name, "command": "cargo test " + name}) {
+			t.Errorf("relevant_tests of add lacks the test %s of the invoking file: %v", name, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["path"] == "src/a.rs" && r["test"] == "" {
+			t.Errorf("relevant_tests of add has a whole-file row for the macro every invocation names: %v", rows)
+		}
+	}
+	rows = run("mul")
+	if !has(rows, map[string]string{"path": "src/d1.rs", "command": "cargo test"}) {
+		t.Errorf("relevant_tests of mul lacks the whole-file fallback for the ambiguous macro name: %v", rows)
+	}
+	for _, r := range rows {
+		if r["test"] == "zed" {
+			t.Errorf("relevant_tests of mul names zed for a macro name defined twice: %v", rows)
+		}
+	}
+	rows = run("sub")
+	if !has(rows, map[string]string{"path": "src/e.rs", "test": "own_one", "command": "cargo test own_one"}) {
+		t.Errorf("relevant_tests of sub lacks the same-file test: %v", rows)
+	}
+	if !has(rows, map[string]string{"path": "src/g.rs", "test": "other_file", "command": "cargo test other_file"}) {
+		t.Errorf("relevant_tests of sub lacks the test of the other file: %v", rows)
+	}
+}
+
+// TestTestCommandContract (issue 921): the command each runner's relevant_tests row gets is a
+// command testcmd.Runner names back as the same runner, so check.testGroups reads what
+// relevant_tests writes. It runs the commands the fixtures above produce.
+func TestTestCommandContract(t *testing.T) {
+	for want, cmds := range map[string][]string{
+		filerole.RunnerGo:     {"go test ./a/ -run '^(TestA)$'"},
+		filerole.RunnerPython: {"pytest a/test_b.py -k adds"},
+		filerole.RunnerRust:   {"cargo test adds", "cargo test --test api it_adds", "cargo test --manifest-path crates/x/Cargo.toml --test api"},
+		filerole.RunnerJS:     {"cd web && npx jest a.test.ts -t 'renders one'", "npx vitest run x/a.test.ts"},
+		filerole.RunnerJava:   {"mvn test -Dtest=FooTest", "cd app && gradle test --tests 'FooTest.adds'"},
+		filerole.RunnerCSharp: {"cd tests && dotnet test --filter 'FullyQualifiedName~FooTests'"},
+		filerole.RunnerC:      {"cd native && ctest -R foo_test"},
+	} {
+		for _, c := range cmds {
+			got := testcmd.Runner(c)
+			if got != want && (want != filerole.RunnerJava || got != filerole.RunnerKotlin) {
+				t.Errorf("testcmd.Runner(%q) = %q, want %q", c, got, want)
+			}
+		}
+	}
+}
+
+func nullIf(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func ptr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// TestRelevantTestsLanguages is relevant_tests on a Rust crate and a web package: the
+// integration test that calls add gets cargo test --test, a test file beside a changed
+// file gets the file's runner (jest here, from its config), and an unknown language none.
+func TestRelevantTestsLanguages(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
+	gittest.Commit(t, w, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n", "add")
+	gittest.Commit(t, w, "src/util_test.rs", "use crate::add;\n\n#[test]\nfn adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "unit test")
+	gittest.Commit(t, w, "tests/api.rs", "use m::add;\n\n#[test]\nfn it_adds() {\n    let sum = add(1, 2);\n    assert_eq!(sum, 3);\n}\n", "integration test")
+	gittest.Commit(t, w, "web/a.ts", "export function render() { return 1 }\n", "web")
+	gittest.Commit(t, w, "web/a.test.ts", "import { render } from './a'\n\nexport function check() { return render() }\n\ndescribe('view', () => {\n  it('renders one', () => { render(); });\n});\n", "web test")
+	gittest.Commit(t, w, "src/calc.rs", "pub fn total(a: i32) -> i32 { a }\n\n#[cfg(test)]\nmod tests {\n    use super::total;\n\n    #[test]\n    fn totals() {\n        assert_eq!(total(1), 1);\n    }\n\n    fn helper() -> i32 {\n        total(2)\n    }\n}\n", "in-file rust tests")
+	gittest.Commit(t, w, "web/notes.md", "no tests\n", "notes")
+	gittest.Commit(t, w, "web/package.json", "{\"name\":\"web\",\"jest\":{\"preset\":\"ts-jest\"}}\n", "web package")
+	gittest.Commit(t, w, "crates/x/Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n", "nested crate")
+	gittest.Commit(t, w, "crates/x/src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n", "sub")
+	gittest.Commit(t, w, "crates/x/tests/api.rs", "use x::sub;\n\n#[test]\nfn it_subs() {\n    let d = sub(3, 1);\n    assert_eq!(d, 2);\n}\n", "nested integration test")
+	gittest.Commit(t, w, "lib/a.ts", "export function other() { return 1 }\n", "lib")
+	gittest.Commit(t, w, "lib/a.test.ts", "import { other } from './a'\n\nexport function checkOther() { return other() }\n", "lib test, no package.json")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "relevant_tests", map[string]string{"name": "add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/util_test.rs", "test": "adds", "command": "cargo test adds"}) {
+		t.Errorf("relevant_tests of add = %v", rows)
+	}
+	// A call from tests/*.rs into src/ through use m::add is a caller edge (issue 674).
+	if !has(rows, map[string]string{"path": "tests/api.rs", "test": "it_adds", "command": "cargo test --test api it_adds"}) {
+		t.Errorf("relevant_tests of add lacks the cross-crate integration test: %v", rows)
+	}
+	// A #[test] in an in-file mod tests is a test; its helper next to it is not.
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "src/calc.rs", "test": "totals", "command": "cargo test totals"}) {
+		t.Errorf("relevant_tests of total lacks the in-file test: %v", rows)
+	}
+	for _, r := range rows {
+		if r["test"] == "helper" {
+			t.Errorf("relevant_tests of total lists a plain helper as a test: %v", rows)
+		}
+	}
+	// An it() title is a test name with a -t filter (a plain helper function has none).
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "render"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "test": "renders one", "command": "cd web && npx jest a.test.ts -t 'renders one'"}) ||
+		!has(rows, map[string]string{"path": "web/a.test.ts", "test": "check", "command": "cd web && npx jest a.test.ts"}) {
+		t.Errorf("relevant_tests of render = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "tests/api.rs", "command": "cargo test --test api"}) {
+		t.Errorf("relevant_tests of tests = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "web/a.test.ts", "command": "cd web && npx jest a.test.ts"}) {
+		t.Errorf("relevant_tests of web = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"name": "sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "crates/x/tests/api.rs", "test": "it_subs", "command": "cargo test --manifest-path crates/x/Cargo.toml --test api it_subs"}) {
+		t.Errorf("relevant_tests of sub = %v", rows)
+	}
+	rows, err = runTool(t, f, "relevant_tests", map[string]string{"path": "lib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(rows, map[string]string{"path": "lib/a.test.ts", "command": ""}) {
+		t.Errorf("relevant_tests of lib (no package.json, no runner) = %v", rows)
+	}
+}
+
+// TestRelevantTestsManifestStage: a tree with no Rust file and no JS test file never
+// builds the manifests and near_manifests stages (a fixed cost per stage); a tree with
+// one builds both, and the Go row's command is the same either way.
+func TestRelevantTestsManifestStage(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	stages := func(files map[string]string) (names []string, cmd string) {
+		w := gittest.Init(t)
+		for p, txt := range files {
+			gittest.Commit(t, w, p, txt, "add "+p)
+		}
+		gittest.Git(t, w, "tag", "v1")
+		srv, id := benchServer(t, w)
+		st, release, err := srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		r, err := st.repo(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := commitArg(t.Context(), r, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &parts{}
+		defer p.free()
+		if _, _, err := relevantTests(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Add"}}, p); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": "Add"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row["path"] == "a_test.go" {
+				cmd = row["command"]
+			}
+		}
+		return p.names, cmd
+	}
+	goOnly := map[string]string{
+		"go.mod":    "module m\n\ngo 1.22\n",
+		"a.go":      "package m\n\nfunc Add(a, b int) int { return a + b }\n",
+		"a_test.go": "package m\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) { _ = Add(1, 2) }\n",
+	}
+	names, goCmd := stages(goOnly)
+	if slices.Contains(names, "near_manifests") || slices.Contains(names, "manifests") {
+		t.Errorf("Go-only tree built the manifest stages: %v", names)
+	}
+	if goCmd != "go test ./ -run '^TestAdd$'" {
+		t.Errorf("Go-only command = %q", goCmd)
+	}
+	mixed := map[string]string{"web/a.test.ts": "export function check() { return 1 }\n"}
+	for k, v := range goOnly {
+		mixed[k] = v
+	}
+	names, mixedCmd := stages(mixed)
+	if !slices.Contains(names, "near_manifests") || !slices.Contains(names, "manifests") {
+		t.Errorf("tree with a JS test did not build the manifest stages: %v", names)
+	}
+	if mixedCmd != goCmd {
+		t.Errorf("Go command differs: %q vs %q", mixedCmd, goCmd)
+	}
+}
+
+// TestCommitLangsCache: the probe answers by what the tree holds, and keeps the answer
+// per commit (a commit's tree never changes), so only the first call queries.
+func TestCommitLangsCache(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	probe := func(files map[string]string) (langs, git.OID, *query.Repo, func()) {
+		w := gittest.Init(t)
+		for p, txt := range files {
+			gittest.Commit(t, w, p, txt, "add "+p)
+		}
+		gittest.Git(t, w, "tag", "v1")
+		srv, id := benchServer(t, w)
+		st, release, err := srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := st.repo(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := commitArg(t.Context(), r, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := commitLangs(t.Context(), r, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, c, r, release
+	}
+	goOnly, c, r, release := probe(map[string]string{"a.go": "package m\n", "a_test.go": "package m\n"})
+	defer release()
+	if goOnly != (langs{}) {
+		t.Errorf("Go-only tree reported %+v", goOnly)
+	}
+	langProbe.Lock()
+	v, ok := langProbe.seen[langKey{c: c}]
+	langProbe.Unlock()
+	if !ok || v != (langs{}) {
+		t.Errorf("answer not kept for the commit: %v %v", v, ok)
+	}
+	// A kept answer is read back without a query: poison it and see it returned.
+	langProbe.Lock()
+	langProbe.seen[langKey{c: c}] = langs{rs: true}
+	langProbe.Unlock()
+	if got, err := commitLangs(t.Context(), r, c); err != nil || !got.rs {
+		t.Errorf("second call did not read the kept answer: %v %v", got, err)
+	}
+	rs, _, _, rel2 := probe(map[string]string{"Cargo.toml": "[package]\nname = \"m\"\n", "src/lib.rs": "pub fn add() {}\n"})
+	defer rel2()
+	if rs != (langs{rs: true, manifest: true}) {
+		t.Errorf("a tree with only .rs files reported %+v", rs)
+	}
+	js, _, _, rel3 := probe(map[string]string{"web/a.test.ts": "export const x = 1\n"})
+	defer rel3()
+	if js != (langs{js: true, manifest: true}) {
+		t.Errorf("a tree with a JS test reported %+v", js)
+	}
+	lib, _, _, rel4 := probe(map[string]string{"lib/a.js": "export const x = 1\n"})
+	defer rel4()
+	if lib != (langs{js: true}) {
+		t.Errorf("a tree with a JS library file reported %+v", lib)
+	}
+}
+
+// TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
+// queries only for a tree that has files of that language, so a Go tree reads the SQL it
+// read before them. A name is a constant filter of every branch, quoted.
+func TestSitesGatedByLanguage(t *testing.T) {
+	for name, site := range map[string]func(langs, string) string{"calls": callSitesSQL, "refs": refSitesSQL} {
+		q := func(l langs) string { return site(l, "") }
+		if n := strings.Count(site(langs{js: true, rs: true}, "it's"), " = 'it''s'"); n != 3 {
+			t.Errorf("%s: the name filters %d of the 3 branches", name, n)
+		}
+		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
+			t.Errorf("%s: no name must add no filter", name)
+		}
+		if none := q(langs{}); strings.Contains(none, "rx") || strings.Contains(none, "starts_with") || strings.Contains(none, "UNION") {
+			t.Errorf("%s: a Go-only tree reads a Rust or JS rule:\n%s", name, none)
+		}
+		if rs := q(langs{rs: true}); !strings.Contains(rs, "rx") || strings.Contains(rs, "'.mjs'") {
+			t.Errorf("%s: the Rust-only tree must hold rustOf and not relImportOf", name)
+		}
+		if js := q(langs{js: true}); !strings.Contains(js, "'.mjs'") || strings.Contains(js, "rx.") {
+			t.Errorf("%s: the JS-only tree must hold relImportOf and not rustOf", name)
+		}
+	}
+}
+
+// TestDefLangs: the language rules follow the target's definitions, not only the tree. In a
+// tree with Go, Rust and TypeScript, a Go target reads neither the Rust nor the import rule,
+// a Rust target only the Rust one, and each still finds its own test.
+func TestDefLangs(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	for p, txt := range map[string]string{
+		"go.mod":         "module m\n\ngo 1.22\n",
+		"a.go":           "package m\n\nfunc GoAdd() int { return 1 }\n",
+		"a_test.go":      "package m\n\nimport \"testing\"\n\nfunc TestGoAdd(t *testing.T) { GoAdd() }\n",
+		"Cargo.toml":     "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":     "pub fn rs_add() -> i32 { 1 }\n",
+		"tests/api.rs":   "use m::rs_add;\n\n#[test]\nfn adds() { rs_add(); }\n",
+		"w/package.json": "{}\n",
+		"w/a.ts":         "export function tsAdd() { return 1 }\n",
+		"w/a.test.ts":    "import { tsAdd } from './a'\ntest('adds', () => { tsAdd() })\n",
+	} {
+		gittest.Commit(t, w, p, txt, "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	srv, id := benchServer(t, w)
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		rs, js bool
+		test   string
+	}{"GoAdd": {false, false, "a_test.go"}, "rs_add": {true, false, "tests/api.rs"}, "tsAdd": {false, true, "w/a.test.ts"}} {
+		p := &parts{}
+		if _, err := addChange(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := defLangs(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p, langs{rs: true, js: true})
+		p.free()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.rs != want.rs || got.js != want.js {
+			t.Errorf("%s: defLangs = %+v, want rs %v js %v", name, got, want.rs, want.js)
+		}
+		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			found = found || row["path"] == want.test
+		}
+		if !found {
+			t.Errorf("%s: no test %s in %v", name, want.test, rows)
+		}
+	}
+}
+
+// TestRelevantTestsRustOnly: a tree of only .rs files (no Go, no JS) lists the crate's
+// integration test with its cargo command, and its stages are built.
+func TestRelevantTestsRustOnly(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w := gittest.Init(t)
+	for p, txt := range map[string]string{
+		"Cargo.toml":   "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":   "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+		"tests/api.rs": "use m::add;\n\n#[test]\nfn adds() { assert_eq!(add(1, 2), 3); }\n",
+	} {
+		gittest.Commit(t, w, p, txt, "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	srv, id := benchServer(t, w)
+	rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"path": "tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, row := range rows {
+		if row["path"] == "tests/api.rs" {
+			got = row["command"]
+		}
+	}
+	if got != "cargo test --test api" {
+		t.Errorf("rows = %v, command = %q", rows, got)
+	}
+}
+
+// TestExplainSymbolScansTheNameOnce checks that explain_symbol reads the symbols of the
+// name once (nsym) and that the rule, definition and version parts read nsym, not the
+// symbols table, which is sorted by blob and not by name.
+func TestExplainSymbolScansTheNameOnce(t *testing.T) {
+	t.Parallel()
+	srv, id := benchServer(t, agentFixture(t))
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r, err := st.repo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commitArg(t.Context(), r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := agentQuery(explainSymbol)(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": "Open"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Release()
+	if got := strings.Count(n.SQL, "FROM symbols WHERE name = ?"); got != 1 {
+		t.Errorf("symbols scanned by name %d times, want 1", got)
+	}
+	for _, join := range []string{"JOIN symbols s ON s.blob_oid = f.oid", "JOIN symbols s ON s.blob_oid = h.new_oid"} {
+		if strings.Contains(n.SQL, join) {
+			t.Errorf("a name part still reads symbols: %q", join)
 		}
 	}
 }

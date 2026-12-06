@@ -18,20 +18,37 @@ path="Formula/ahto.rb"
 here="$(cd "$(dirname "$0")" && pwd)"
 "$here/checktag.sh" "$tag"
 
+# Every call to the tap goes through step: on failure it says which step failed, prints gh's
+# own message (an API error text, never the token) and names the secret to check. A 403 or 404
+# here means AHTO_TAP_TOKEN cannot reach $tap (v0.1.8 failed with a bare HTTP 403 and no hint).
+err="$(mktemp)"
+trap 'rm -f "$err"' EXIT
+step() {
+	what="$1"
+	shift
+	if "$@" 2>"$err"; then return 0; fi
+	echo "::error::tap.sh: $what failed: $(tr '\n' ' ' <"$err")" >&2
+	if grep -q -E 'HTTP (401|403|404)' "$err"; then
+		echo "::error::tap.sh: the secret AHTO_TAP_TOKEN (release environment) cannot do this on $tap; it needs Contents and Pull requests read and write on that repository, and the organization must allow the token. The value is the owner's to fix." >&2
+	fi
+	return 1
+}
+
 content="$("$here/formula.sh" "$tag" "$sums" | base64 | tr -d '\n')"
-base="$(gh api "repos/$tap/git/ref/heads/main" --jq .object.sha)"
+base="$(step "read main of $tap" gh api "repos/$tap/git/ref/heads/main" --jq .object.sha)"
 if ! gh api "repos/$tap/git/ref/heads/$branch" >/dev/null 2>&1; then
-	gh api -X POST "repos/$tap/git/refs" -f ref="refs/heads/$branch" -f sha="$base" >/dev/null
+	step "create branch $branch" gh api -X POST "repos/$tap/git/refs" -f ref="refs/heads/$branch" -f sha="$base" >/dev/null
 fi
 # The blob of the file already on the branch, when there is one, so the API replaces it.
 existing="$(gh api "repos/$tap/contents/$path?ref=$branch" --jq .sha 2>/dev/null || true)"
 if [ -n "$existing" ]; then
-	gh api -X PUT "repos/$tap/contents/$path" -f branch="$branch" -f message="ahto $tag" -f content="$content" -f sha="$existing" >/dev/null
+	step "update $path on $branch" gh api -X PUT "repos/$tap/contents/$path" -f branch="$branch" -f message="ahto $tag" -f content="$content" -f sha="$existing" >/dev/null
 else
-	gh api -X PUT "repos/$tap/contents/$path" -f branch="$branch" -f message="ahto $tag" -f content="$content" >/dev/null
+	step "create $path on $branch" gh api -X PUT "repos/$tap/contents/$path" -f branch="$branch" -f message="ahto $tag" -f content="$content" >/dev/null
 fi
-if [ -z "$(gh pr list --repo "$tap" --head "$branch" --state all --json number --jq '.[].number')" ]; then
-	gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" \
+open_prs="$(step "list pull requests of $tap" gh pr list --repo "$tap" --head "$branch" --state all --json number --jq '.[].number')"
+if [ -z "$open_prs" ]; then
+	step "open the pull request" gh pr create --repo "$tap" --head "$branch" --base main --title "ahto $tag" \
 		--body "The formula for ahto $tag, written from the release's SHA256SUMS by scripts/tap.sh in inorbithr/ahto." >/dev/null
 fi
 echo "tap.sh: proposed ahto $tag to $tap"

@@ -118,30 +118,30 @@ func TestFit(t *testing.T) {
 }
 
 func TestSizeOptions(t *testing.T) {
-	rest, maxBytes, skip, err := sizeOptions([]byte(`{"path":"a","max_bytes":4096,"skip":10}`), false)
+	rest, maxBytes, skip, err := sizeOptions(newArgSet([]byte(`{"path":"a","max_bytes":4096,"skip":10}`)), false)
 	if err != nil || string(rest) != `{"path":"a"}` || maxBytes != 4096 || skip != 10 {
 		t.Errorf("%s %d %d %v", rest, maxBytes, skip, err)
 	}
-	rest, maxBytes, skip, err = sizeOptions([]byte(`{"path":"a"}`), false)
+	rest, maxBytes, skip, err = sizeOptions(newArgSet([]byte(`{"path":"a"}`)), false)
 	if err != nil || string(rest) != `{"path":"a"}` || maxBytes != DefaultMaxBytes || skip != 0 {
 		t.Errorf("unset: %s %d %d %v", rest, maxBytes, skip, err)
 	}
 	// Models often send a number as a string; it is read like the number.
-	rest, maxBytes, skip, err = sizeOptions([]byte(`{"path":"a","max_bytes":"400000","skip":" 20"}`), false)
+	rest, maxBytes, skip, err = sizeOptions(newArgSet([]byte(`{"path":"a","max_bytes":"400000","skip":" 20"}`)), false)
 	if err != nil || string(rest) != `{"path":"a"}` || maxBytes != 400000 || skip != 20 {
 		t.Errorf("strings: %s %d %d %v", rest, maxBytes, skip, err)
 	}
 	for _, bad := range []string{`{"max_bytes":10}`, `{"max_bytes":"big"}`, `{"max_bytes":"10"}`, `{"max_bytes":"4096.5"}`,
 		`{"skip":-1}`, `{"skip":"-1"}`, `{"max_bytes":99999999}`, `{"max_bytes":true}`} {
-		if _, _, _, err := sizeOptions([]byte(bad), false); err == nil {
+		if _, _, _, err := sizeOptions(newArgSet([]byte(bad)), false); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
 	}
 	// A line-paged tool reads on with start_line, never skip.
-	if _, _, _, err := sizeOptions([]byte(`{"skip":10}`), true); err == nil {
+	if _, _, _, err := sizeOptions(newArgSet([]byte(`{"skip":10}`)), true); err == nil {
 		t.Error("a line-paged tool took skip")
 	}
-	if _, maxBytes, _, err := sizeOptions([]byte(`{"max_bytes":2048}`), true); err != nil || maxBytes != 2048 {
+	if _, maxBytes, _, err := sizeOptions(newArgSet([]byte(`{"max_bytes":2048}`)), true); err != nil || maxBytes != 2048 {
 		t.Errorf("a line-paged tool's max_bytes: %d %v", maxBytes, err)
 	}
 }
@@ -478,7 +478,7 @@ func TestCoreNotes(t *testing.T) {
 	}
 	// The core view answers the first test's questions (Study 0009) in one call each, as the
 	// full instructions do: it names the built-in and its argument.
-	for _, hint := range []string{"explain_symbol, explain_change, impact and relevant_tests", "hot_files", "exported_api with args.container",
+	for _, hint := range []string{"explain_symbol, explain_change, impact, relevant_tests and hot_files", "exported_api with args.container",
 		"language_breakdown with args.path"} {
 		if !strings.Contains(coreDescriptions["function_call"], hint) {
 			t.Errorf("function_call's core note lacks %q", hint)

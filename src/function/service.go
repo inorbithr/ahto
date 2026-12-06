@@ -70,11 +70,13 @@ type ServerOptions struct {
 	// it answers, so a name and its id share answers, and neither a wrong name nor another
 	// repository's commit runs. Nil takes both as given.
 	Resolve func(ctx context.Context, repository, commit string) (repo, full string, err error)
-	// PathRepo is the repository a built-in call that names none reads, from its path arg:
-	// the one repository whose head (or, with a commit, whose commit) has that path, or ""
-	// to leave it unnamed; an error names the repositories that all have it. Nil leaves
-	// such a call unnamed (study 0009: agents left the repository out of a third of calls).
-	PathRepo func(ctx context.Context, path, commit string) (string, error)
+	// RepoOf is the repository a built-in call that names none reads, from its path arg
+	// (the first of its paths) or, with neither a path nor a diff, its name arg (a symbol):
+	// the one repository whose head (or, with a commit, whose commit) has that path or
+	// defines that symbol, or "" to leave it unnamed; an error names the repositories that
+	// all have it. Nil leaves such a call unnamed (study 0009: agents left the repository
+	// out of a third of calls).
+	RepoOf func(ctx context.Context, path, name, commit string) (string, error)
 	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
 	// a two-minute timeout.
 	HTTPClient *http.Client
@@ -84,11 +86,12 @@ type ServerOptions struct {
 	BuiltinCacheBytes, WasmCacheBytes int64
 }
 
-// pathRepo is the repository a call of the built-in b that names none reads: the one whose
-// head (or commit) has the call's path arg, or the first of its paths (PathRepo). "" when
-// b reads no repository or every one, the call has no path, or no one repository has it.
-func (s *Server) pathRepo(ctx context.Context, b *Builtin, commit string, args map[string]string) (string, error) {
-	if s.opts.PathRepo == nil || b.NoRepository || b.OptionalRepository {
+// argRepo is the repository a call of the built-in b that names none reads (RepoOf):
+// from the call's path arg or the first of its paths, else, when it has no diff, from its
+// name arg. "" when b reads no repository or every one, the call has none of these, or no
+// one repository has it.
+func (s *Server) argRepo(ctx context.Context, b *Builtin, commit string, args map[string]string) (string, error) {
+	if s.opts.RepoOf == nil || b.NoRepository || b.OptionalRepository {
 		return "", nil
 	}
 	p := strings.TrimSpace(args["path"])
@@ -96,10 +99,14 @@ func (s *Server) pathRepo(ctx context.Context, b *Builtin, commit string, args m
 		p, _, _ = strings.Cut(args["paths"], ",")
 		p = strings.TrimSpace(p)
 	}
-	if p == "" {
+	var name string
+	if p == "" && strings.TrimSpace(args["diff"]) == "" {
+		name = strings.TrimSpace(args["name"])
+	}
+	if p == "" && name == "" {
 		return "", nil
 	}
-	return s.opts.PathRepo(ctx, strings.TrimPrefix(p, "/"), commit)
+	return s.opts.RepoOf(ctx, strings.TrimPrefix(p, "/"), name, commit)
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
@@ -253,12 +260,41 @@ func (s *Server) Start(ctx context.Context) {
 func (s *Server) ColumnDocs() map[string]map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := map[string]map[string]string{}
+	ms := make([]*Manifest, 0, len(s.fns))
 	for _, e := range s.fns {
-		if e.fn == nil {
+		if e.fn != nil {
+			ms = append(ms, e.fn.Manifest)
+		}
+	}
+	return columnDocsOf(ms)
+}
+
+// ColumnDocsDir is ColumnDocs for the functions folder dir, read from the manifests alone:
+// nothing is compiled, so `ahto query schema` describes the fn_ tables as the workbench
+// does without starting the function service. A folder that is not a function or whose
+// manifest does not parse is left out, as Start leaves out one that does not load.
+func ColumnDocsDir(dir string) map[string]map[string]string {
+	dirs, _ := os.ReadDir(dir) // a missing folder has no functions
+	var ms []*Manifest
+	for _, d := range dirs {
+		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
 			continue
 		}
-		m := e.fn.Manifest
+		data, err := os.ReadFile(filepath.Join(dir, d.Name(), ManifestFile))
+		if err != nil {
+			continue
+		}
+		if m, err := ParseManifest(data); err == nil && m.Name == d.Name() {
+			ms = append(ms, m)
+		}
+	}
+	return columnDocsOf(ms)
+}
+
+// columnDocsOf is the descriptions of the manifests' output columns by table then column.
+func columnDocsOf(ms []*Manifest) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, m := range ms {
 		docs := map[string]string{}
 		for _, c := range m.Output.Columns {
 			if c.Description != "" {
@@ -628,7 +664,7 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		}
 	}
 	if e.builtin != nil && req.GetRepository() == "" {
-		repo, err := s.pathRepo(ctx, e.builtin, req.GetCommitOid(), req.GetArgs())
+		repo, err := s.argRepo(ctx, e.builtin, req.GetCommitOid(), req.GetArgs())
 		if err != nil {
 			return nil, err
 		}

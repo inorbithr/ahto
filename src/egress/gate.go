@@ -104,8 +104,8 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 			gt.names[name] = true
 		}
 	}
-	if len(g.Hosts) == 0 {
-		return nil, errors.New("egress: a gate needs at least one host")
+	if len(g.Hosts) == 0 && g.Route == nil {
+		return nil, errors.New("egress: a gate needs at least one host or a route")
 	}
 	if len(gt.Ports) == 0 {
 		gt.Ports = []uint16{443}

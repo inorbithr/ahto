@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
@@ -213,8 +214,11 @@ func (mk *maker) task(family string, n int) Task {
 	}
 }
 
-// skipped are paths no question is asked about: vendored and test data.
-var skipped = regexp.MustCompile(`(^|/)(vendor|testdata|third_party)/`)
+// testdata is a folder of test data; the vendored folders are filerole.VendorDir's.
+var testdata = regexp.MustCompile(`(^|/)testdata/`)
+
+// skipped says whether no question is asked about the path f: vendored and test data.
+func skipped(f string) bool { return filerole.VendorDir(f) || testdata.MatchString(f) }
 
 // generated are data files no line of which a person wrote, so no regression is asked in
 // them: JSON, lock and sum files, and test fixtures.
@@ -234,7 +238,7 @@ func (mk *maker) loadFiles(ctx context.Context) error {
 	}
 	mk.counts = map[string]int{}
 	for _, f := range lines(out) {
-		if present[f] && !skipped.MatchString(f) {
+		if present[f] && !skipped(f) {
 			mk.counts[f]++
 		}
 	}

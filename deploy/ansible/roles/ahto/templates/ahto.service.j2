@@ -1,0 +1,25 @@
+[Unit]
+Description=ahto gateway (read-only demo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+# New lake files come out group-readable (0640, dirs 0750): ahto-bundle.service reads the
+# lake as ahto-publish through the ahto group.
+UMask=0027
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml serve
+Restart=always
+RestartSec=2
+MemoryMax={{ ahto_memory_max }}
+CPUWeight={{ ahto_cpu_weight }}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto
+
+[Install]
+WantedBy=multi-user.target

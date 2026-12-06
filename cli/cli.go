@@ -52,14 +52,14 @@ func New(version string) *ucli.Command {
 		// commands of a group in this order: the first steps first, then by workflow.
 		Commands: []*ucli.Command{
 			// Start here
-			SetupCommand(), CrawlCommand(), ServeCommand(),
+			SetupCommand(), CrawlCommand(), ServeCommand(), QueryServiceCommand(),
 			// Ask the lake
 			FunctionCommand(), QueryCommand(), FilesCommand(), HistoryCommand(), InspectCommand(),
 			SecurityCommand(), DepsCommand(),
 			// Look after the lake
 			RepoCommand(), LoginCommand(), ParseCommand(), StorageCommand(),
 			// Gateway
-			MCPToolsCommand(), WriteTokenCommand(), UICommand(), NodeCommand(), MigrateCommand(),
+			MCPToolsCommand(), WriteTokenCommand(), DebugTokenCommand(), UICommand(), NodeCommand(), MigrateCommand(),
 			// Agents and peers
 			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
 			// Look after ahto

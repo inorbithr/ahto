@@ -138,3 +138,63 @@ func TestSecurityCommand(t *testing.T) {
 		t.Fatal("an unknown feed synced")
 	}
 }
+
+// TestSecurityPostureNeverSynced: with no advisory feed in the lake the posture is unknown and
+// names `ahto security sync`, not grade A (#777, #756).
+func TestSecurityPostureNeverSynced(t *testing.T) {
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n", "deps")
+	ahto("crawl", work)
+	var posture struct {
+		Grade  string
+		Reason string `json:"grade_reason"`
+	}
+	out := ahto("security", "posture", "-o", "json")
+	if err := json.Unmarshal([]byte(out), &posture); err != nil || posture.Grade != "unknown" || !strings.Contains(posture.Reason, "ahto security sync") {
+		t.Fatalf("posture json (%v): %s", err, out)
+	}
+	if out := ahto("security", "posture"); strings.Contains(out, "grade      A") || !strings.Contains(out, "ahto security sync") {
+		t.Fatalf("posture: %s", out)
+	}
+}
+
+// TestSecurityPostureStaleFeed: a feed that synced but is older than lake.security.feed_max_age
+// makes a would-be grade A unknown, as the gateway does (#939); fresh it stays A.
+func TestSecurityPostureStaleFeed(t *testing.T) {
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"catalogVersion":"1","vulnerabilities":[{"cveID":"CVE-2026-0009","vendorProject":"X","product":"Y","dateAdded":"2026-11-20"}]}`))
+	}))
+	t.Cleanup(feeds.Close)
+	saved := advisory.Feeds
+	advisory.Feeds = []advisory.Feed{{Name: "kev", URL: feeds.URL + "/kev.json", Kind: advisory.KEV, Default: true}}
+	t.Cleanup(func() { advisory.Feeds = saved })
+
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n", "deps")
+	ahto("crawl", work)
+	ahto("security", "sync")
+	grade := func() (string, string) {
+		var p struct {
+			Grade  string
+			Reason string `json:"grade_reason"`
+		}
+		out := ahto("security", "posture", "-o", "json")
+		if err := json.Unmarshal([]byte(out), &p); err != nil {
+			t.Fatalf("posture json (%v): %s", err, out)
+		}
+		return p.Grade, p.Reason
+	}
+	if g, r := grade(); g != "A" {
+		t.Fatalf("fresh feed: grade %s: %s", g, r)
+	}
+	t.Setenv("AHTO_LAKE_SECURITY_FEED_MAX_AGE", "1ns")
+	if g, r := grade(); g != "unknown" || !strings.Contains(r, "feed_max_age") || !strings.Contains(r, "ahto security sync") {
+		t.Fatalf("stale feed: grade %s: %s", g, r)
+	}
+	t.Setenv("AHTO_LAKE_SECURITY_FEED_MAX_AGE", "0")
+	if g, r := grade(); g != "A" {
+		t.Fatalf("check off: grade %s: %s", g, r)
+	}
+}

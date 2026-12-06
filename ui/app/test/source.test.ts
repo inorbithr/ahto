@@ -6,6 +6,7 @@ import { beforeEach, test } from "node:test";
 import { addPage } from "../src/paging.ts";
 import {
   fileRows,
+  findingsAddress,
   runQuery,
   search,
   SearchKind,
@@ -331,4 +332,10 @@ test("sharedRead shares one read, reads again after a failure or a refused answe
   const small = new Map<string, Promise<{ ok: boolean }>>();
   for (const k of ["x", "y", "z"]) await sharedRead(small, k, good, { max: 2 });
   assert.deepEqual([...small.keys()], ["y", "z"], "the oldest makes room");
+});
+
+test("findingsAddress: aside is sent only when asked for", () => {
+  const base = { repo: "r" };
+  assert.ok(!findingsAddress(base).includes("aside"));
+  assert.ok(findingsAddress({ ...base, aside: true }).includes("aside=true"));
 });

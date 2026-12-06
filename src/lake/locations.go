@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -59,21 +61,12 @@ func (s Settings) DirFor(identityKey string) Placement {
 // locations in their order, each once. A lake not created yet is skipped; with none at
 // all it is ErrNoLake. A query reads them as one (query.OpenLakes).
 func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
-	dirs := []string{s.Dir}
-	for _, l := range s.Locations {
-		dirs = append(dirs, l.Dir)
+	dirs, err := lakeDirs(s)
+	if err != nil {
+		return nil, err
 	}
 	var out []*Lake
-	seen := map[string]bool{}
-	for _, d := range dirs {
-		abs, err := filepath.Abs(d)
-		if err != nil {
-			return closeAll(out, fmt.Errorf("lake: %w", err))
-		}
-		if seen[abs] {
-			continue
-		}
-		seen[abs] = true
+	for _, abs := range dirs {
 		one := s
 		one.Dir = abs
 		l, err := Open(ctx, one, Read)
@@ -89,6 +82,133 @@ func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
 		return nil, ErrNoLake
 	}
 	return out, nil
+}
+
+// lakeDirs are the absolute directories OpenAll opens, in its order, each once.
+func lakeDirs(s Settings) ([]string, error) {
+	dirs := []string{s.Dir}
+	for _, l := range s.Locations {
+		dirs = append(dirs, l.Dir)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return nil, fmt.Errorf("lake: %w", err)
+		}
+		if !seen[abs] {
+			seen[abs] = true
+			out = append(out, abs)
+		}
+	}
+	return out, nil
+}
+
+// Head is what the LAKE marker and manifest/current of one lake directory say: which lake
+// it is and which manifest is published.
+type Head struct {
+	LakeID string
+	Seq    int64  // the current manifest's sequence; 0 for a lake with none published
+	Name   string // its file name, as lakedir.Current names it; "" when Seq is 0
+}
+
+// ReadHead reads the Head of the lake in dir: two small files, no manifest is parsed and
+// nothing is locked or kept open. It is the one reader of the marker and the pointer for
+// callers that only need to know where a lake is (CurrentPosition, filelist.CurrentStamp).
+// The error wraps fs.ErrNotExist when the marker is missing (a lake not made yet). A
+// missing manifest/current is sequence 0 only when manifest/ holds no manifest; any
+// other unreadable or unclear state is an error.
+func ReadHead(dir string) (Head, error) {
+	fsys := os.DirFS(dir)
+	b, err := fs.ReadFile(fsys, markerFile)
+	if err != nil {
+		return Head{}, err
+	}
+	m, err := parseMarker(b)
+	if err != nil {
+		return Head{}, err
+	}
+	h := Head{LakeID: m.LakeID}
+	b, err = fs.ReadFile(fsys, currentFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		// loadCurrent: no pointer and no manifest is sequence 0; anything else is unclear.
+		if seqs, serr := manifestSeqs(fsys); serr == nil && len(seqs) == 0 {
+			return h, nil
+		}
+		return Head{}, fmt.Errorf("lake: %s: manifests but no %s", dir, currentFile)
+	}
+	if err != nil {
+		return Head{}, err
+	}
+	name := strings.TrimSpace(string(b))
+	seq, ok := parseManifestName(name)
+	if !ok {
+		return Head{}, fmt.Errorf("lake: %s names no manifest: %q", currentFile, name)
+	}
+	h.Seq, h.Name = seq, name
+	return h, nil
+}
+
+// CurrentPosition is the Position that OpenAll would give now, read from the LAKE marker
+// and manifest/current of each lake alone: two small files each, no manifest is parsed and
+// no lake is locked or kept open. A reader that keeps a snapshot open (a warm query worker)
+// asks it before each statement, so the statement never reads older data than the lake
+// holds. ok is false when it cannot tell (an unreadable file, another layout): the caller
+// then uses the position it already has.
+func CurrentPosition(s Settings) (pos string, ok bool) {
+	dirs, err := lakeDirs(s)
+	if err != nil {
+		return "", false
+	}
+	var parts []string
+	for _, d := range dirs {
+		h, err := ReadHead(d)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a lake not made yet: OpenAll skips it
+		}
+		if err != nil {
+			return "", false
+		}
+		parts = append(parts, fmt.Sprint(h.LakeID, ":", h.Seq))
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, " "), true
+}
+
+// OpenChanged is OpenAll for a reader that polls for a new manifest (the gateway and the
+// query service): it returns the lakes with their current manifests and their position,
+// the lake ids and manifest sequences in one string. When the position is held, the one
+// the caller serves already, the lakes are closed again and ls is nil.
+func OpenChanged(ctx context.Context, s Settings, held string) (ls []*Lake, ms []Manifest, at string, err error) {
+	ls, err = OpenAll(ctx, s)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	ms = make([]Manifest, len(ls))
+	for i, l := range ls {
+		ms[i] = l.Current()
+	}
+	at = Position(ls...)
+	if held != "" && held == at {
+		_, _ = closeAll(ls, nil)
+		return nil, nil, at, nil
+	}
+	return ls, ms, at, nil
+}
+
+// Position names the snapshot ls hold: each lake's id and manifest sequence in one string.
+// Two equal positions are the same data, so a reader that keeps a lake open (the gateway,
+// the query service, a warm query worker) knows by it whether a new crawl published.
+func Position(ls ...*Lake) string {
+	pos := make([]string, len(ls))
+	for i, l := range ls {
+		m := l.Current()
+		pos[i] = fmt.Sprint(m.LakeID, ":", m.Seq)
+	}
+	return strings.Join(pos, " ")
 }
 
 // closeAll closes ls and returns err.

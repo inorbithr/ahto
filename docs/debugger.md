@@ -2,8 +2,25 @@
 
 The debugger takes traces, logs and crash reports from your own programs and ties each one to the commit and file it came from.
 
-It is the first part of a larger plan: what is built is the receiving end and the lookup. Probes
-that reach into a running program are not built.
+It takes telemetry, keeps it, maps it to your code, and lets you set short-lived
+[probes](#probes) in a running Go program.
+
+## Sending telemetry from another host or pod
+
+The loopback receiver takes this machine only. A container, a pod or another host sends to the remote intake, which is off until you set `debug.ingest.listen` and a token:
+
+```sh
+AHTO_DEBUG_INGEST_LISTEN=0.0.0.0:4318 AHTO_DEBUG_INGEST_TOKEN_FILE=/run/secrets/ahto-ingest ahto serve ...
+OTEL_EXPORTER_OTLP_ENDPOINT=https://ahto.internal:4318 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $TOKEN" ./your-program
+```
+
+It takes `POST /v1/traces`, `/v1/logs` and `/v1/sites` only, each with `Authorization: Bearer <token>`; a missing or wrong token is 401. It reads nothing back, opens no other rpc, and works with `protocol.allow_remote`, where the debug service stays closed (reading needs a loopback gateway). The token is plain HTTP on the wire: put TLS in front. The Helm chart exposes it with `debugIngest.enabled`; the Docker image only with the variables above. Not in public mode.
+
+A workload can send its own short-lived token instead of the shared one, when the gateway has sign-in (an identity network). Admit the workload's node key with `AdmitWorkload` (no role is needed), then on that node run `ahto debug-token` (`--ttl`, 10 minutes by default, 1 hour at most) and set `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(ahto debug-token)"`; the token is signed with the node key and the intake checks it against the membership log, so a revoke or an expiry ends that sender alone. Refresh the header before it expires (restart the exporter or reread a file). The shared token keeps working beside it. Design: RFC 0021, "Per-sender intake credential".
+
+A sender token has no clock-skew leeway: it is refused once its expiry has passed on the gateway's clock, so a sender whose clock runs fast fails closed (mint with a shorter `--ttl` only if its clock is slow; fix the clock otherwise).
+
+The intake counts what it does. `ahto node stats` shows `ingest <route>` rows (`/v1/traces`, `/v1/logs`, `/v1/sites`, and `other` for any other path) with `accepted` (split into `accepted_shared` and `accepted_sender` by the credential that opened the request), `unauthorized` (401) and `failed` counts since the gateway started, and the signed document carries them as the `ingest` object. When the 401s of one minute pass `debug.ingest.alert_401_per_minute` (30 by default) the gateway logs one warning, `debug ingest: 401 rate above the limit`, and node stats report `alerting: true` until that minute ends. A wrong or leaked token and a scan both show up there. `mise run ingest-gate:probe` is the other monitor: it checks the gate refuses and accepts what it should on the built binary.
 
 ## What is built
 
@@ -98,12 +115,54 @@ path or host. The design is
 |---|---|---|
 | `--otlp-listen` (`AHTO_OTLP_LISTEN`) | `127.0.0.1:4318` | where `ahto serve` takes OTLP; `off` turns it off |
 | `debug.path` | `debug/debug.duckdb` in ahto's data folder | the store; one process opens it, `ahto serve` |
+| `debug.ingest.listen` (`AHTO_DEBUG_INGEST_LISTEN`) | off | `host:port` of the [remote intake](#sending-telemetry-from-another-host-or-pod); needs a token below |
+| `debug.ingest.alert_401_per_minute` | 30 | 401s in one minute above which the intake logs a warning and node stats report `alerting` |
+| `debug.ingest.token_file`, `debug.ingest.token_env` | none | exactly one: a file holding the shared token, or the name of an environment variable that holds it. The token never goes in the config |
 | `debug.retention_days` | `7` | days kept, 1 to 90, counted from when ahto received the data |
 
-The listener is on loopback only and is never started in public mode or with
-`protocol.allow_remote`.
+The `--otlp-listen` receiver is on loopback only and is never started in public mode or with
+`protocol.allow_remote`. The [remote intake](#sending-telemetry-from-another-host-or-pod) is the
+other listener: it is off by default, always needs a token of at least 16 bytes, takes writes
+only, and does start with `protocol.allow_remote`. It is never started in public mode.
 
-## Not built yet
+Reading the debugger from another machine needs sign-in. With `protocol.allow_remote` and
+identity off the debug service is closed and every read is refused. With identity on, the
+debug service opens: reads follow the gateway's roles (an admin reads everything, a member
+the read-only calls, nobody else anything), and approving a probe needs a signed-in person.
+In public mode the debugger stays closed. On a loopback gateway nothing changes: no sign-in.
 
-Probes (breakpoints and snapshots in a running program) are planned. The design is
-[RFC 0021](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md).
+## Sending from your program
+
+- Metrics are not kept: `POST /v1/metrics` answers 404. Most OpenTelemetry SDKs export
+  metrics by default and then log an error every interval, so set `OTEL_METRICS_EXPORTER=none`.
+- The OpenTelemetry SDKs batch spans: their default delay for traces is 5 seconds (an SDK
+  setting, `OTEL_BSP_SCHEDULE_DELAY`, not an ahto one), which is most of the time between
+  emit and seeing it.
+- A crash is captured when a span event or log record carries `exception.stacktrace` that
+  holds a Go stack, or when you `POST /v1/debug/crashes`. A process that dies cannot send its
+  own panic: something outside it (a supervisor, a sidecar) must send the text.
+
+## Probes
+
+A probe captures what a running Go program holds at one line, without pausing it. Build,
+run and set one:
+
+1. Build with the wrapper: `AHTO_PROBE_PACKAGES=example.com/shop/internal go build -toolexec probebuild ./...`.
+   `AHTO_PROBE_PACKAGES` is a comma list of import-path prefixes to put probe sites in (for
+   example `example.com/shop/internal,example.com/shop/cmd`); empty means the whole main
+   module.
+2. Call `probe.Start(ctx, probe.Config{Service: ..., Version: ...})` from
+   the SDK's `sdk/go/probe` package in `main`. It polls the loopback receiver for
+   probes of this build.
+3. Send the build's site table, so a probe on a line with no site is refused:
+   `probebuild publish -receiver 127.0.0.1:4318 -service shop -version v1.2.0`.
+4. Create a probe with `POST /v1/debug/probes` (service, version, file, line and kind:
+   snapshot, logpoint or record).
+5. A signed-in person approves it in the browser, Debugger, Probes tab. An agent can ask for
+   a probe but never approve one.
+
+A probe waits 30 minutes for approval, then is live for 30 minutes and takes 5 hits (a
+record probe takes 64 steps). A build may have 2 probes pending or live. Values with names
+like password, secret or token are redacted. The design is
+[RFC 0021](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md) and
+[PRD 0005](../atlas/prd/0005-debugger-telemetry-crashes-and-probes-without-execution.md).

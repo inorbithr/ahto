@@ -31,8 +31,8 @@ import (
 	"github.com/inorbithr/ahto/src/secscan"
 )
 
-// ModelAPIHost is the host the claude CLI reaches the model at: the one host a sandboxed
-// run's egress gate lets through unless the run names more.
+// ModelAPIHost is the Anthropic API host, the default model host of a sandboxed run. A run
+// with another agents.claude.base_url reaches that host instead (claudeAgent.modelHost).
 const ModelAPIHost = "api.anthropic.com"
 
 // MaxListed is the most entries a patch keeps in its files, hosts and refused hosts (and
@@ -67,7 +67,7 @@ type sandboxRun struct {
 	cred         secret
 	token        string // the gate route's per-run token, set by run
 	repo, commit string
-	// hosts are the hosts the run named beside ModelAPIHost.
+	// hosts are the hosts the run named beside the model host.
 	hosts []string
 	task  Task
 }
@@ -114,9 +114,16 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 		reached, refused = map[string]bool{}, map[string]bool{}
 		cut              bool // a host list reached MaxListed
 	)
+	// The gate lists the model host (a tunnel to it carries only the route's token), unless
+	// the model is on this machine: then it is reached through the route only, and no
+	// tunnel to a loopback address exists.
+	modelHost, local := r.agent.modelHost()
+	var listed []string
+	if !local {
+		listed = []string{modelHost}
+	}
 	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
-		// ModelAPIHost stays listed: a tunnel to it carries only the route's token.
-		Hosts: slices.Concat([]string{ModelAPIHost}, r.hosts),
+		Hosts: slices.Concat(listed, r.hosts),
 		Route: route,
 		Report: func(host string, _ uint16, allowed bool) {
 			mu.Lock()
@@ -223,7 +230,7 @@ sha256sum ` + guestPatch
 	}
 	mu.Lock()
 	if route.Sent() > 0 {
-		reached[ModelAPIHost] = true
+		reached[modelHost] = true
 	}
 	p.Hosts, p.RefusedHosts = r.scrubAll(slices.Sorted(maps.Keys(reached))), r.scrubAll(slices.Sorted(maps.Keys(refused)))
 	p.ListsCut = p.ListsCut || cut
@@ -241,7 +248,7 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"ANTHROPIC_BASE_URL=http://" + wire.ProxyAddr, r.cred.env(r.token)}
-	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}}, scrub: r.scrub}
+	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}, noCost: !r.agent.anthropicAPI()}, scrub: r.scrub}
 	pr, pw := io.Pipe()
 	fed := make(chan error, 1)
 	go func() {
