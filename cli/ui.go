@@ -77,10 +77,7 @@ func ownerSession(ctx context.Context, base string) (string, error) {
 	case s == "" && err == nil:
 		return "", fmt.Errorf("ui: the gateway at %s is not on this machine or has no sign-in", base)
 	}
-	if ue := (*url.Error)(nil); errors.As(err, &ue) {
-		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
-	}
-	return s, err
+	return s, serveHint(err)
 }
 
 // loopbackURL is the gateway at addr as this machine reaches it: a wildcard or empty host
@@ -105,7 +102,7 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 	}
 	nonce, proof, err := identity.ChallengeProofHTTP(ctx, base, nk, "", self)
 	if err != nil {
-		return nil, err
+		return nil, serveHint(err)
 	}
 	var res identityv1.CreateOneTimeCodeResponse
 	req := &identityv1.CreateOneTimeCodeRequest{Nonce: nonce, Key: proof}
@@ -136,8 +133,16 @@ func postProto(ctx context.Context, url string, in, out proto.Message) error {
 // callProto is identity.CallJSON with the hint a refused connection needs.
 func callProto(ctx context.Context, method, target, session string, in, out proto.Message) (string, error) {
 	s, err := identity.CallJSON(ctx, method, target, session, in, out)
-	if ue := (*url.Error)(nil); errors.As(err, &ue) {
-		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
+	if err != nil {
+		return "", serveHint(err)
 	}
-	return s, err
+	return s, nil
+}
+
+// serveHint adds the hint a refused connection needs to err, and is err otherwise.
+func serveHint(err error) error {
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		return fmt.Errorf("ui: is `ahto serve` running? %w", err)
+	}
+	return err
 }

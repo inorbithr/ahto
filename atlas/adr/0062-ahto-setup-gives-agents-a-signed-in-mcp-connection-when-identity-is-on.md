@@ -192,9 +192,13 @@ Built (answers unchanged):
 - `signInOutcome` (`cli/agent.go`) is the one reading of a sign-in answer: session on OK,
   identity off on FAILED_PRECONDITION or UNIMPLEMENTED, the error on UNAVAILABLE, refused for
   the rest. `ownerSignIn` and `memberSession` both use it.
-- `mcp-proxy` answers `5`, `[]`, `"x"`, `null`, `true` and an array batch with -32600, id
-  null, without calling the gateway, and reads on. Tests: `TestMCPProxyNonObjectLines`,
-  `TestSignInOutcome`; `TestMCPHeadersMemberCredential` and `mintCode` tests still pass.
+- `mcp-proxy` answers `5`, `[]`, `"x"`, `null`, `true` and an array holding a non-object
+  (`[1,2]`) with -32600, id null, without calling the gateway, and reads on. A JSON-RPC
+  batch (a non-empty array of objects) is forwarded as before, since the gateway's go-sdk
+  accepts batches. An object is told by its first byte; only arrays get a second parse.
+  `mintCode` keeps the "is `ahto serve` running?" hint through `serveHint`, shared with
+  `callProto` and `ownerSession`. Tests: `TestMCPProxyNonObjectLines`,
+  `TestMCPProxyForwardsBatch`, `TestSignInOutcome`, the refused-connection check in `TestUICode`; `TestMCPHeadersMemberCredential` and `mintCode` tests still pass.
 
 Live check (scratch gateway, identity on: members network, authority member, one node; HOME,
 config and data folders in a scratch folder; run on 2026-12-06 with this branch's binary).

@@ -108,6 +108,26 @@ func TestMCPProxyBadLines(t *testing.T) {
 
 // A line that is valid JSON but not an object is answered with -32600 and id null by the
 // proxy itself, never sent to the gateway, and the lines after it are still read.
+// A JSON-RPC batch, a non-empty array of objects, goes to the gateway as it did before.
+func TestMCPProxyForwardsBatch(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		_, _ = io.WriteString(w, `[{"jsonrpc":"2.0","id":5,"result":{}}]`)
+	}))
+	defer srv.Close()
+	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
+	in := `[{"jsonrpc":"2.0","id":5,"method":"tools/list"}]` + "\n"
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"tools/list"`) || strings.Contains(out.String(), "-32600") {
+		t.Errorf("gateway got %q, answer %s", got, out.String())
+	}
+}
+
 func TestMCPProxyNonObjectLines(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,21 +137,21 @@ func TestMCPProxyNonObjectLines(t *testing.T) {
 	}))
 	defer srv.Close()
 	p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) { return nil, nil })
-	in := "5\n[]\n\"x\"\nnull\ntrue\n  [{\"id\":1}]\n" + `{"jsonrpc":"2.0","id":9,"method":"ping"}` + "\n"
+	in := "5\n[]\n\"x\"\nnull\ntrue\n[1,2]\n[{\"id\":1},3]\n" + `{"jsonrpc":"2.0","id":9,"method":"ping"}` + "\n"
 	var out bytes.Buffer
 	if err := p.serve(t.Context(), strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 7 {
+	if len(lines) != 8 {
 		t.Fatalf("output:\n%s", out.String())
 	}
-	for _, l := range lines[:6] {
+	for _, l := range lines[:7] {
 		if !strings.Contains(l, `"id":null`) || !strings.Contains(l, "-32600") {
 			t.Errorf("answer %s", l)
 		}
 	}
-	if !strings.Contains(lines[6], `"result"`) || calls.Load() != 1 {
-		t.Errorf("last %s, gateway calls %d", lines[6], calls.Load())
+	if !strings.Contains(lines[7], `"result"`) || calls.Load() != 1 {
+		t.Errorf("last %s, gateway calls %d", lines[7], calls.Load())
 	}
 }
