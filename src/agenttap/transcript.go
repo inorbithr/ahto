@@ -3,7 +3,6 @@ package agenttap
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -21,6 +20,9 @@ const transcriptPath = "/packets"
 func TranscriptURL(addr string) string {
 	return "http://" + addr + "/tap/" + TranscriptProvider + transcriptPath
 }
+
+var transcriptIntake = tapIntake("agenttap: transcripts are posted", "agenttap: transcripts come from the CLI, not a page",
+	"agenttap: transcript body too large", "agenttap: transcript body unreadable")
 
 // maxWireLine is the longest line of a post the tap reads; the CLI writes lines of a few
 // hundred bytes, so a longer one is not ours and is skipped.
@@ -71,29 +73,14 @@ func (p *Packet) AppendWire(dst []byte) []byte {
 // like a hook's (MaxHook). A line the tap cannot read, or that names a kind a backfill
 // does not make, is skipped and counted; the reply says how many it took and skipped.
 func (t *Tap) serveTranscript(w http.ResponseWriter, req *http.Request, path string) {
-	switch {
-	case path != transcriptPath:
+	if path != transcriptPath {
 		http.NotFound(w, req)
-		return
-	case req.Method != http.MethodPost:
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "agenttap: transcripts are posted", http.StatusMethodNotAllowed)
-		return
-	case req.Header.Get("Origin") != "":
-		http.Error(w, "agenttap: transcripts come from the CLI, not a page", http.StatusForbidden)
-		return
-	case req.ContentLength > MaxHook:
-		http.Error(w, "agenttap: transcript body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	h := t.hooks.Get().(*hook)
 	defer t.putHook(h)
-	if err := h.read(req.Body); err != nil {
-		code := http.StatusBadRequest
-		if errors.Is(err, errHookSize) {
-			code = http.StatusRequestEntityTooLarge
-		}
-		http.Error(w, "agenttap: transcript body unreadable", code)
+	var ok bool
+	if h.body, ok = transcriptIntake.Body(w, req, h.body); !ok {
 		return
 	}
 	var taken, skipped int
