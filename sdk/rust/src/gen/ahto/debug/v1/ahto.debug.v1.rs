@@ -780,7 +780,9 @@ pub struct AgentPacket {
     /// When the tap saw it.
     #[prost(message, optional, tag="2")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
-    /// model_request, model_response, tool_call, tool_result, mcp_call, skill_load or hook.
+    /// model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
+    /// mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
+    /// log events (provider otlp), not from its traffic.
     #[prost(string, tag="3")]
     pub kind: ::prost::alloc::string::String,
     /// out (from the agent) or in (to the agent).
@@ -801,13 +803,15 @@ pub struct AgentPacket {
     /// The model asked for, or the one that answered.
     #[prost(string, tag="9")]
     pub model: ::prost::alloc::string::String,
-    /// The tool or skill, for a tool call, MCP call or skill load.
+    /// The tool or skill, for a tool call, MCP call or skill load; the hook, for a hook; the
+    /// connection's status (connected, failed or disconnected), for an MCP connection.
     #[prost(string, tag="10")]
     pub name: ::prost::alloc::string::String,
-    /// The MCP server, for an MCP call.
+    /// The MCP server, for an MCP call or connection, when the agent names it.
     #[prost(string, tag="11")]
     pub mcp_server: ::prost::alloc::string::String,
-    /// The error the provider answered, empty when there was none.
+    /// The error the provider answered, empty when there was none. For a hook: error,
+    /// cancelled or blocked; for an MCP connection: the agent's error code, or failed.
     #[prost(string, tag="12")]
     pub error: ::prost::alloc::string::String,
     /// The HTTP status of the reply.
@@ -822,7 +826,8 @@ pub struct AgentPacket {
     pub cache_read_tokens: i64,
     #[prost(int64, tag="17")]
     pub cache_write_tokens: i64,
-    /// From the request leaving to the reply's last byte, in microseconds.
+    /// From the request leaving to the reply's last byte, in microseconds; for a hook or an
+    /// MCP connection, how long it took.
     #[prost(int64, tag="18")]
     pub latency_us: i64,
     /// From the request leaving to the reply's first byte, in microseconds.
@@ -850,6 +855,11 @@ pub struct AgentPacket {
     /// True when body was cut.
     #[prost(bool, tag="26")]
     pub body_cut: bool,
+    /// The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+    /// A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+    /// request carries share it, so a client can show them as one.
+    #[prost(string, tag="27")]
+    pub call_id: ::prost::alloc::string::String,
 }
 /// The tools one model request offered. Requests that offer the same tools share one set.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -970,6 +980,10 @@ pub struct ListAgentTrafficResponse {
     /// (<http://<addr>/tap/<route>>); empty when it has no listener of its own.
     #[prost(string, tag="8")]
     pub addr: ::prost::alloc::string::String,
+    /// The host:port of the loopback OTLP/HTTP receiver, where an agent's own OpenTelemetry
+    /// logs become hook and mcp_connect packets; empty when the receiver or the store is off.
+    #[prost(string, tag="9")]
+    pub otlp_address: ::prost::alloc::string::String,
 }
 /// GetAgentTurnRequest is the input of GetAgentTurn.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -32,6 +32,7 @@ type Request struct {
 // ToolResult is one tool result the agent sends the model. Only its size and whether it
 // failed are kept: what the tool returned is the person's data.
 type ToolResult struct {
+	ID     []byte // the provider's id of the call the result answers
 	Name   []byte // the tool, from the call the result answers; empty when that call is not in the request
 	Server []byte // the MCP server, from the mcp__server__tool name
 	Bytes  int    // raw bytes of the result
@@ -258,7 +259,8 @@ func (r *Request) result(id, out []byte, failed bool) {
 	}
 	var res *ToolResult
 	r.Results, res = grow(r.Results)
-	*res = ToolResult{Name: res.Name[:0], Server: res.Server[:0], Bytes: len(out), Error: failed}
+	*res = ToolResult{ID: res.ID[:0], Name: res.Name[:0], Server: res.Server[:0], Bytes: len(out), Error: failed}
+	set(&res.ID, id)
 	if id = str(id); len(id) == 0 {
 		return
 	}

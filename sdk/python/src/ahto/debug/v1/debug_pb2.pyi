@@ -585,7 +585,7 @@ class GetAgentSessionResponse(_message.Message):
     def __init__(self, session: _Optional[_Union[AgentSession, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[AgentCall, _Mapping]]] = ...) -> None: ...
 
 class AgentPacket(_message.Message):
-    __slots__ = ("seq", "time", "kind", "dir", "agent", "provider", "session", "turn", "model", "name", "mcp_server", "error", "status", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "latency_us", "ttft_us", "bytes", "tool_set", "system_bytes", "message_bytes", "headers", "body", "body_cut")
+    __slots__ = ("seq", "time", "kind", "dir", "agent", "provider", "session", "turn", "model", "name", "mcp_server", "error", "status", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "latency_us", "ttft_us", "bytes", "tool_set", "system_bytes", "message_bytes", "headers", "body", "body_cut", "call_id")
     SEQ_FIELD_NUMBER: _ClassVar[int]
     TIME_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -612,6 +612,7 @@ class AgentPacket(_message.Message):
     HEADERS_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
     BODY_CUT_FIELD_NUMBER: _ClassVar[int]
+    CALL_ID_FIELD_NUMBER: _ClassVar[int]
     seq: int
     time: _timestamp_pb2.Timestamp
     kind: str
@@ -638,7 +639,8 @@ class AgentPacket(_message.Message):
     headers: _containers.RepeatedCompositeFieldContainer[Attribute]
     body: str
     body_cut: bool
-    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[str] = ..., dir: _Optional[str] = ..., agent: _Optional[str] = ..., provider: _Optional[str] = ..., session: _Optional[str] = ..., turn: _Optional[int] = ..., model: _Optional[str] = ..., name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., error: _Optional[str] = ..., status: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., latency_us: _Optional[int] = ..., ttft_us: _Optional[int] = ..., bytes: _Optional[int] = ..., tool_set: _Optional[int] = ..., system_bytes: _Optional[int] = ..., message_bytes: _Optional[int] = ..., headers: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., body: _Optional[str] = ..., body_cut: _Optional[bool] = ...) -> None: ...
+    call_id: str
+    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[str] = ..., dir: _Optional[str] = ..., agent: _Optional[str] = ..., provider: _Optional[str] = ..., session: _Optional[str] = ..., turn: _Optional[int] = ..., model: _Optional[str] = ..., name: _Optional[str] = ..., mcp_server: _Optional[str] = ..., error: _Optional[str] = ..., status: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., latency_us: _Optional[int] = ..., ttft_us: _Optional[int] = ..., bytes: _Optional[int] = ..., tool_set: _Optional[int] = ..., system_bytes: _Optional[int] = ..., message_bytes: _Optional[int] = ..., headers: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., body: _Optional[str] = ..., body_cut: _Optional[bool] = ..., call_id: _Optional[str] = ...) -> None: ...
 
 class AgentToolSet(_message.Message):
     __slots__ = ("id", "tools", "bytes")
@@ -713,7 +715,7 @@ class ListAgentTrafficRequest(_message.Message):
     def __init__(self, filter: _Optional[_Union[AgentTrafficFilter, _Mapping]] = ..., page_size: _Optional[int] = ..., before_seq: _Optional[int] = ...) -> None: ...
 
 class ListAgentTrafficResponse(_message.Message):
-    __slots__ = ("packets", "tool_sets", "summary", "next_seq", "older_seq", "routes", "enabled", "addr")
+    __slots__ = ("packets", "tool_sets", "summary", "next_seq", "older_seq", "routes", "enabled", "addr", "otlp_address")
     PACKETS_FIELD_NUMBER: _ClassVar[int]
     TOOL_SETS_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -722,6 +724,7 @@ class ListAgentTrafficResponse(_message.Message):
     ROUTES_FIELD_NUMBER: _ClassVar[int]
     ENABLED_FIELD_NUMBER: _ClassVar[int]
     ADDR_FIELD_NUMBER: _ClassVar[int]
+    OTLP_ADDRESS_FIELD_NUMBER: _ClassVar[int]
     packets: _containers.RepeatedCompositeFieldContainer[AgentPacket]
     tool_sets: _containers.RepeatedCompositeFieldContainer[AgentToolSet]
     summary: AgentTrafficSummary
@@ -730,7 +733,8 @@ class ListAgentTrafficResponse(_message.Message):
     routes: _containers.RepeatedScalarFieldContainer[str]
     enabled: bool
     addr: str
-    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ...) -> None: ...
+    otlp_address: str
+    def __init__(self, packets: _Optional[_Iterable[_Union[AgentPacket, _Mapping]]] = ..., tool_sets: _Optional[_Iterable[_Union[AgentToolSet, _Mapping]]] = ..., summary: _Optional[_Union[AgentTrafficSummary, _Mapping]] = ..., next_seq: _Optional[int] = ..., older_seq: _Optional[int] = ..., routes: _Optional[_Iterable[str]] = ..., enabled: _Optional[bool] = ..., addr: _Optional[str] = ..., otlp_address: _Optional[str] = ...) -> None: ...
 
 class GetAgentTurnRequest(_message.Message):
     __slots__ = ("session", "turn")

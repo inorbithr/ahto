@@ -787,7 +787,9 @@ message AgentPacket {
   uint64 seq = 1;
   // When the tap saw it.
   google.protobuf.Timestamp time = 2;
-  // model_request, model_response, tool_call, tool_result, mcp_call, skill_load or hook.
+  // model_request, model_response, tool_call, tool_result, mcp_call, skill_load, hook or
+  // mcp_connect. A hook and an MCP connection come from the agent's own OpenTelemetry
+  // log events (provider otlp), not from its traffic.
   string kind = 3;
   // out (from the agent) or in (to the agent).
   string dir = 4;
@@ -801,11 +803,13 @@ message AgentPacket {
   uint64 turn = 8;
   // The model asked for, or the one that answered.
   string model = 9;
-  // The tool or skill, for a tool call, MCP call or skill load.
+  // The tool or skill, for a tool call, MCP call or skill load; the hook, for a hook; the
+  // connection's status (connected, failed or disconnected), for an MCP connection.
   string name = 10;
-  // The MCP server, for an MCP call.
+  // The MCP server, for an MCP call or connection, when the agent names it.
   string mcp_server = 11;
-  // The error the provider answered, empty when there was none.
+  // The error the provider answered, empty when there was none. For a hook: error,
+  // cancelled or blocked; for an MCP connection: the agent's error code, or failed.
   string error = 12;
   // The HTTP status of the reply.
   int32 status = 13;
@@ -814,7 +818,8 @@ message AgentPacket {
   int64 output_tokens = 15;
   int64 cache_read_tokens = 16;
   int64 cache_write_tokens = 17;
-  // From the request leaving to the reply's last byte, in microseconds.
+  // From the request leaving to the reply's last byte, in microseconds; for a hook or an
+  // MCP connection, how long it took.
   int64 latency_us = 18;
   // From the request leaving to the reply's first byte, in microseconds.
   int64 ttft_us = 19;
@@ -833,6 +838,10 @@ message AgentPacket {
   string body = 25;
   // True when body was cut.
   bool body_cut = 26;
+  // The provider's tool call id, for a tool call, MCP call, skill load or tool result.
+  // A tool result from Claude Code's hooks (provider hooks) and the one the model's next
+  // request carries share it, so a client can show them as one.
+  string call_id = 27;
 }
 
 // The tools one model request offered. Requests that offer the same tools share one set.
@@ -919,6 +928,9 @@ message ListAgentTrafficResponse {
   // The host:port the tap listens on, such as 127.0.0.1:4319, for an agent's base URL
   // (http://<addr>/tap/<route>); empty when it has no listener of its own.
   string addr = 8;
+  // The host:port of the loopback OTLP/HTTP receiver, where an agent's own OpenTelemetry
+  // logs become hook and mcp_connect packets; empty when the receiver or the store is off.
+  string otlp_address = 9;
 }
 
 // GetAgentTurnRequest is the input of GetAgentTurn.

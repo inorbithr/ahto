@@ -516,6 +516,18 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	}
 	wg.Wait()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
+	// The head files are ready: a read waiting on them goes on now. The uses index (which
+	// head blobs call or refer to a name) is built after them, off that wait, since it only
+	// narrows explain_symbol and impact and a read without it scans as before.
+	st.closeIndexed()
+	if st.engine == nil || !st.headIdxDone.Load() {
+		return
+	}
+	start = time.Now()
+	if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head uses warm-up")
+	}
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
 }
 
 // buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
