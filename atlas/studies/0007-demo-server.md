@@ -1786,6 +1786,20 @@ of one per unit (the advisories and speed services had the same gap).
   ahto.dev; only loopback, documentation and this-network addresses, a masked key prefix and
   masked emails in examples, placeholder paths, all dismissed.
 
+## Demo 88828466 and cf840f86 (2026-12-06)
+
+- **Demo.** main 88828466 (`v0.1.8-180-g88828466`) deployed, finished at 15:22:36 UTC, then
+  main cf840f86 (`v0.1.8-189-gcf840f86`), finished at 17:43:15 UTC, each once main CI on it was
+  green. Since f8621961, 88828466 carries #999, #1003 and #1014. cf840f86 adds #1013, #1008,
+  #1015, #1018, #1019, #1022, #1026, #1024 and #1028.
+- **Checks.** 88828466: `/api/healthz` 200 in 0.210 to 0.227 s, three times, and `/api/readyz`
+  200. cf840f86: `/api/healthz` 200 in 0.199 to 0.227 s, three times, and `/api/readyz` 200.
+  After each deploy demo.ahto.dev `/` and ahto.dev answered 200. The version is the OpenAPI
+  document's `info.version`.
+- **Public safety.** Clean after both deploys over the demo (page, bundles, chunks, OpenAPI and
+  llms.txt) and ahto.dev; only loopback, documentation and this-network addresses and
+  placeholder paths, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
