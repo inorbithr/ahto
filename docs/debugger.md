@@ -172,9 +172,14 @@ packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
 server (none for a tool in `functions` or in no namespace), the `call_id`, how long it ran, the
 size of what it returned and whether it failed. What the tool was given, what it returned, the
 error text and the signed-in identity are never read, and the event is taken off its span, so
-the trace store does not keep it either. A person who points Codex's log export at the receiver
-as well sends the same event as a log record; it is held to the same rule: it becomes the same
-packet and is not stored, and Codex's other log records are stored as before. Events on the
+the trace store does not keep it either. Codex logs its `codex.skill_invocation` event only to
+its log export, which `ahto agent tap` also points at the receiver. With the tap on, that record
+becomes a `skill_load` packet with provider `otlp` and agent `codex`, in the session
+`conversation.id`, named by `skill.name` when that is a real skill name; it counts as `loaded`
+on the `Skill` row, as Claude's does. Nothing else of the record is read (`user.id`,
+`user.account_id`, `auth_mode` and the model never reach a packet). Every other Codex log
+record from the loopback, a `codex.tool_result` included (the trace export already counts it),
+is dropped and not stored, so Codex's identity fields stay out of the log store. Events on the
 remote intake, and from other services, stay as they are.
 
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
@@ -182,9 +187,10 @@ input and output through, prints its calls on stderr while it runs and the summa
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
 Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
 with an API key, and `grok` (Grok Build) gets `GROK_XAI_API_BASE_URL` on `/tap/xai`.
-`codex` also gets `-c otel.trace_exporter` pointed at the OTLP receiver's `/v1/traces`, so its
-tool results show up, unless you pass your own `otel` override or your `config.toml` already
-sets a trace exporter; ahto sets none of Codex's content options.
+`codex` also gets `-c otel.trace_exporter` pointed at the OTLP receiver's `/v1/traces` and
+`-c otel.exporter` at its `/v1/logs`, so its tool results and skill loads show up, unless you
+pass your own `otel` override or your `config.toml` already sets either exporter; ahto sets
+none of Codex's content options.
 `claude` also gets its OpenTelemetry log export pointed at the OTLP receiver
 (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, the logs endpoint, a one-second
 export interval, and `OTEL_METRICS_EXPORTER=none` unless you set one), so its hook runs and MCP

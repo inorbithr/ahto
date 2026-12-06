@@ -711,6 +711,29 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   sent to `/v1/logs` gave `LOADED` 3 and 0 tool calls, only `pdf` kept its name, MCP
   `tools/list` returned 17 tools as on main, and the server log held no session, skill name
   or identity.
+- 2026-12-06: chunk 3q: skill loads Codex reports over OTLP. Found: Codex logs
+  `codex.skill_invocation` with `skill.name`, `skill.scope`, `skill.plugin_id`,
+  `skill.invocation_type`, `conversation.id`, `turn.id` and identity fields (`user.id`,
+  `user.account_id`, `auth_mode`, `model`), and sends it only to its log exporter
+  (`[otel] exporter`), never to the trace export (openai/codex, `codex-rs/otel/src/skill_invocation.rs`,
+  main, checked 2026-12-06). The event name may come as the record's EventName or an
+  `event.name` attribute. Decided: `ahto tap codex` also injects `-c otel.exporter` at the
+  receiver's `/v1/logs`, built like the trace exporter and skipped by the same rules (any
+  own `otel` override, an unreadable config, or a trace exporter or exporter in
+  `config.toml`). The record becomes a `skill_load` packet (agent `codex`, provider `otlp`,
+  session `conversation.id`, name from `skill.name` if `SkillName` accepts it), so it counts
+  as `loaded` like Claude's. On the log path every other Codex record is dropped, not
+  stored, a `codex.tool_result` included since the trace path counts it (this replaces the
+  earlier rule that stored the other log records), which keeps Codex identity data out of the log
+  store. One `eventName` helper strips the `claude_code.` or `codex.` prefix and reads
+  EventName or `event.name` for both agents. Proof: `TestPushCodexSkill` (a real name, a
+  plugin name, a bad name, an empty one, none, `event.name` as an attribute; no identity in
+  any field; 0 allocations), `TestCodexLogsDivert` (the skill load is the only packet; the
+  tool result and the other records leave no packet and no row; remote, other service and
+  tap off keep rows), `TestCodexOTel` (both exporters injected, skipped for an own
+  `exporter`), `TestGetAgentEfficiencyCodexReportedSkill` (loaded 1, called 0).
+  `BenchmarkPushCodexSkill` 63.5 ns/op, 0 B/op, 0 allocs/op (`PushCodex` 88.5 ns, 0 allocs;
+  `PushClaude` 97.1 ns, 0 allocs).
 
 ## One SSE reader (issue 704, 2026-12-04)
 

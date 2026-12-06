@@ -25,14 +25,20 @@ import (
 // only skill.name is read, and kept only when it is a real name: Claude Code sends
 // "custom_skill" for a user's or a plugin's skill unless tool details are on.
 //
-// Codex reports each tool run as a codex.tool_result event on its trace export, and on
-// its log export when one is set (openai/codex, codex-rs/otel, checked 2026-12-06);
-// `ahto tap codex` points the trace export at the loopback receiver. Either way the
-// event goes to the tap and is not stored, since it carries the tool's arguments and
-// output. The event's trace-safe fields give the tool, its call id, how
-// long it ran, whether it failed and the size of what it returned. Its arguments and
-// output, and the identity fields (user.email, user.account_id, auth_mode), are never
-// read.
+// Codex reports each tool run as a codex.tool_result event on its trace export
+// (openai/codex, codex-rs/otel, checked 2026-12-06); `ahto tap codex` points the trace
+// export at the loopback receiver. The event goes to the tap and is not stored, since it
+// carries the tool's arguments and output. The event's trace-safe fields give the tool,
+// its call id, how long it ran, whether it failed and the size of what it returned. Its
+// arguments and output, and the identity fields (user.email, user.account_id,
+// auth_mode), are never read.
+//
+// Codex logs a codex.skill_invocation event only to its log export (codex-rs/otel,
+// skill_invocation.rs), so `ahto tap codex` points that export at the receiver too. Of
+// the log records only that one becomes a packet, a skill load named by skill.name in
+// the conversation conversation.id; every other Codex log record, a tool result
+// included (the trace export counts it), is dropped, not stored, so that the identity
+// fields stay out of the log store.
 
 // claudeService is the service.name prefix of Claude Code's export ("claude-code",
 // "claude-code-desktop").
@@ -46,24 +52,33 @@ const claudeSkillPlaceholder = "custom_skill"
 const codexService = "codex"
 
 // SetTap makes the store hand Claude Code's hook, MCP connection, tool result and skill events
-// and Codex's tool results to r, the agent tap's ring; nil stops it.
+// and Codex's tool results and skill loads to r, the agent tap's ring; nil stops it.
 func (st *Store) SetTap(r *agenttap.Ring) { st.tap.Store(r) }
+
+// eventName is the name of an event, without the service prefix (claude_code., codex.),
+// read from name (a record's EventName or a span event's name) or from the event.name
+// attribute, whichever carries the prefix; prefixed says one did. Without one it is the
+// first name that is set, as is. The attributes are scanned only when name has no
+// prefix, so the common case reads no attribute. It does not allocate.
+func eventName(name string, attrs []*commonpb.KeyValue, prefix string) (event string, prefixed bool) {
+	if rest, ok := strings.CutPrefix(name, prefix); ok && rest != "" {
+		return rest, true
+	}
+	for _, kv := range attrs {
+		if kv.GetKey() == "event.name" {
+			attr := kv.GetValue().GetStringValue()
+			if rest, ok := strings.CutPrefix(attr, prefix); ok && rest != "" {
+				return rest, true
+			}
+			return cmp.Or(name, attr), false
+		}
+	}
+	return name, false
+}
 
 // claudeEvent is the tap kind of a Claude Code log event, 0 for one the tap does not show.
 func claudeEvent(l *logspb.LogRecord) agenttap.Kind {
-	name := l.GetEventName()
-	if name == "" {
-		for _, kv := range l.GetAttributes() {
-			if kv.GetKey() == "event.name" {
-				name = kv.GetValue().GetStringValue()
-				break
-			}
-		}
-	}
-	const prefix = "claude_code."
-	if len(name) > len(prefix) && name[:len(prefix)] == prefix {
-		name = name[len(prefix):]
-	}
+	name, _ := eventName(l.GetEventName(), l.GetAttributes(), "claude_code.")
 	switch name {
 	case "hook_execution_complete":
 		return agenttap.KindHook
@@ -196,19 +211,35 @@ func (st *Store) pushClaude(r *agenttap.Ring, k agenttap.Kind, l *logspb.LogReco
 }
 
 // codexToolResult reports whether an event named name with attributes attrs is Codex's
-// codex.tool_result: a span event or a log record, named by its own name or its
-// event.name attribute.
+// codex.tool_result: a span event, named by its own name or its event.name attribute.
 func codexToolResult(name string, attrs []*commonpb.KeyValue) bool {
-	const want = "codex.tool_result"
-	if name == want {
-		return true
-	}
-	for _, kv := range attrs {
-		if kv.GetKey() == "event.name" {
-			return kv.GetValue().GetStringValue() == want
+	e, ok := eventName(name, attrs, "codex.")
+	return ok && e == "tool_result"
+}
+
+// codexSkillInvocation reports whether log record l is Codex's codex.skill_invocation.
+func codexSkillInvocation(l *logspb.LogRecord) bool {
+	e, ok := eventName(l.GetEventName(), l.GetAttributes(), "codex.")
+	return ok && e == "skill_invocation"
+}
+
+// pushCodexSkill pushes Codex's codex.skill_invocation log record l to r as a skill load.
+// Only conversation.id and skill.name are read, and the name is kept only when it is a
+// real one: the record also carries user.id, user.account_id, auth_mode and model, which
+// never reach a packet. It does not allocate once the pool is warm.
+func (st *Store) pushCodexSkill(r *agenttap.Ring, l *logspb.LogRecord) {
+	p := st.packet(agenttap.KindSkillLoad, "codex", l.GetTimeUnixNano(), l.GetObservedTimeUnixNano())
+	for _, kv := range l.GetAttributes() {
+		switch kv.GetKey() {
+		case "conversation.id":
+			agenttap.SetField(&p.Session, kv.GetValue().GetStringValue())
+		case "skill.name":
+			if n := kv.GetValue().GetStringValue(); agenttap.SkillName(n) {
+				agenttap.SetField(&p.Name, n)
+			}
 		}
 	}
-	return false
+	pushEvent(r, p)
 }
 
 // pushCodex pushes Codex's tool result event, at times (the first that is set) with

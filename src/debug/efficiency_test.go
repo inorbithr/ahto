@@ -158,6 +158,27 @@ func TestGetAgentEfficiencyReportedSkills(t *testing.T) {
 	}
 }
 
+// TestGetAgentEfficiencyCodexReportedSkill: a skill load Codex reports in its log export
+// counts on the Skill row as loaded 1 and called 0.
+func TestGetAgentEfficiencyCodexReportedSkill(t *testing.T) {
+	s, ring := newTapServer(t, 64)
+	effReply(ring, "codex", "c-1", "m1", 1, 100, 10)
+	(&Store{}).pushCodexSkill(ring, codexSkillRecord("skill.name", "pdf"))
+	resp, err := s.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{Agent: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var skill *debugv1.AgentToolEfficiency
+	for _, r := range resp.GetTools() {
+		if r.GetName() == agenttap.SkillTool {
+			skill = r
+		}
+	}
+	if skill == nil || skill.GetCalled() != 0 || skill.GetLoaded() != 1 {
+		t.Errorf("Skill row = %v, want called 0, loaded 1", skill)
+	}
+}
+
 // A request at the tap's tool limit may have offered more; a report past its row limit
 // says so.
 func TestGetAgentEfficiencyCut(t *testing.T) {

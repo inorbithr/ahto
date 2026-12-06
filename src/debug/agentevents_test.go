@@ -615,17 +615,96 @@ func TestCodexEventsDivert(t *testing.T) {
 	}
 }
 
-// codexLogExport is an OTLP log export from service with a tool result record, timed only
-// by when it was observed, and an API request record.
+// codexSkillRecord is Codex's codex.skill_invocation log record with attrs as key, value
+// strings, and the identity attributes the real event carries.
+func codexSkillRecord(attrs ...string) *logspb.LogRecord {
+	l := &logspb.LogRecord{TimeUnixNano: 1764493200000000000, EventName: "codex.skill_invocation", Attributes: []*commonpb.KeyValue{
+		{Key: "user.id", Value: str("identity-marker")},
+		{Key: "user.account_id", Value: str("identity-marker")},
+		{Key: "auth_mode", Value: str("identity-marker")},
+		{Key: "model", Value: str("identity-marker")},
+		{Key: "skill.scope", Value: str("user")},
+		{Key: "skill.invocation_type", Value: str("explicit")},
+		{Key: "conversation.id", Value: str("c-1")},
+	}}
+	for i := 0; i+1 < len(attrs); i += 2 {
+		l.Attributes = append(l.Attributes, &commonpb.KeyValue{Key: attrs[i], Value: str(attrs[i+1])})
+	}
+	return l
+}
+
+// TestPushCodexSkill: a codex.skill_invocation record, named by its EventName or its
+// event.name attribute, becomes a reported skill load in its conversation, named by
+// skill.name when that is a real name; no identity field reaches a packet; no allocations.
+func TestPushCodexSkill(t *testing.T) {
+	byAttr := func(name string) *logspb.LogRecord {
+		l := codexSkillRecord("skill.name", name, "event.name", "codex.skill_invocation")
+		l.EventName = ""
+		return l
+	}
+	for _, c := range []struct {
+		name string
+		l    *logspb.LogRecord
+		want string
+	}{
+		{"real", codexSkillRecord("skill.name", "pdf"), "pdf"},
+		{"plugin", codexSkillRecord("skill.name", "plugin:review"), "plugin:review"},
+		{"bad", codexSkillRecord("skill.name", "rm -rf /"), ""},
+		{"empty", codexSkillRecord("skill.name", ""), ""},
+		{"absent", codexSkillRecord(), ""},
+		{"event.name attribute", byAttr("pdf"), "pdf"},
+	} {
+		if !codexSkillInvocation(c.l) {
+			t.Errorf("%s: not recognised", c.name)
+		}
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushCodexSkill(ring, c.l)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%s: %d packets", c.name, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindSkillLoad || !p.Reported() || string(p.Agent) != "codex" || string(p.Provider) != agenttap.OTLPProvider ||
+			string(p.Session) != "c-1" || string(p.Name) != c.want || len(p.Model) != 0 || len(p.CallID) != 0 || p.Turn != 0 {
+			t.Errorf("%s: kind %v reported %v agent %q provider %q session %q name %q model %q; want name %q",
+				c.name, p.Kind, p.Reported(), p.Agent, p.Provider, p.Session, p.Name, p.Model, c.want)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") {
+				t.Errorf("%s: identity in a packet field: %q", c.name, f)
+			}
+		}
+	}
+	if racetest.Enabled {
+		return // the race detector allocates
+	}
+	ring, st := agenttap.NewRing(64), &Store{}
+	l := codexSkillRecord("skill.name", "pdf")
+	for range 256 {
+		st.pushCodexSkill(ring, l)
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		if codexSkillInvocation(l) {
+			st.pushCodexSkill(ring, l)
+		}
+	}); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
+// codexLogExport is an OTLP log export from service with a skill invocation, a tool result
+// record, an API request record and a user prompt record, each with identity or content.
 func codexLogExport(t *testing.T, service string) []byte {
 	t.Helper()
 	e := codexEvent("tool_name", "shell", "output_length", intv(64))
 	b, err := proto.Marshal(&logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
 		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str(service)}}},
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
+			codexSkillRecord("skill.name", "pdf"),
 			{EventName: "codex.tool_result", ObservedTimeUnixNano: 1764493200500000000, Attributes: e.GetAttributes(),
 				Body: str("content-marker")},
-			{EventName: "codex.api_request", TimeUnixNano: 1764493200000000000, Attributes: []*commonpb.KeyValue{{Key: "model", Value: str("x")}}},
+			{EventName: "codex.api_request", TimeUnixNano: 1764493200000000000, Attributes: []*commonpb.KeyValue{{Key: "user.email", Value: str("identity-marker")}}},
+			{EventName: "codex.user_prompt", TimeUnixNano: 1764493200000000000, Body: str("content-marker")},
 		}}},
 	}}})
 	if err != nil {
@@ -634,10 +713,10 @@ func codexLogExport(t *testing.T, service string) []byte {
 	return b
 }
 
-// TestCodexLogsDivert: Codex's log export is held to the trace rule. On the loopback
-// receiver with the tap on, a tool result record becomes a packet and is not stored, and
-// its other records stay log rows. The remote intake, another service and the tap off keep
-// every record as a row.
+// TestCodexLogsDivert: on the loopback receiver with the tap on, Codex's skill invocation
+// record becomes a skill load packet; its tool result record (the trace counts it) and
+// every other record are dropped, no packet and no stored row. The remote intake, another
+// service and the tap off keep every record as a row.
 func TestCodexLogsDivert(t *testing.T) {
 	st := openStore(t)
 	ring := agenttap.NewRing(16)
@@ -666,20 +745,20 @@ func TestCodexLogsDivert(t *testing.T) {
 	send(loop.URL, "codex_cli_rs")
 	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
 	if len(got) != 1 {
-		t.Fatalf("loopback: %d packets %v", len(got), got)
+		t.Fatalf("loopback: %d packets %v, want the skill load only", len(got), got)
 	}
 	p := &got[0]
-	if p.Kind != agenttap.KindToolResult || string(p.Agent) != "codex" || string(p.Provider) != "otlp" || string(p.Name) != "shell" ||
-		string(p.CallID) != "call_1" || p.Bytes != 64 || !p.Time.Equal(time.Unix(0, 1764493200500000000)) {
-		t.Errorf("packet %v agent %q provider %q name %q call %q bytes %d time %v", p.Kind, p.Agent, p.Provider, p.Name, p.CallID, p.Bytes, p.Time)
+	if p.Kind != agenttap.KindSkillLoad || string(p.Agent) != "codex" || string(p.Provider) != "otlp" || string(p.Name) != "pdf" ||
+		string(p.Session) != "c-1" || !p.Time.Equal(time.Unix(0, 1764493200000000000)) {
+		t.Errorf("packet %v agent %q provider %q name %q session %q time %v", p.Kind, p.Agent, p.Provider, p.Name, p.Session, p.Time)
 	}
 	for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
 		if bytes.Contains(f, []byte("marker")) {
 			t.Errorf("content or identity reached a packet: %q", f)
 		}
 	}
-	if r := rows("codex_cli_rs"); len(r) != 1 || strings.Contains(r[0].String(), "marker") {
-		t.Errorf("loopback: rows %v, want the API request only", r)
+	if r := rows("codex_cli_rs"); len(r) != 0 {
+		t.Errorf("loopback: rows %v, want none stored", r)
 	}
 
 	send(remote.URL, "codex_cli_rs-remote", "Host", "ahto.example:4318", "Authorization", "Bearer "+token)
@@ -689,11 +768,11 @@ func TestCodexLogsDivert(t *testing.T) {
 	if last := ring.Last(); last != 1 {
 		t.Errorf("%d packets, want only the loopback codex export's 1", last)
 	}
-	if n := len(rows("codex_cli_rs-remote")); n != 4 {
-		t.Errorf("remote and tap off: %d rows, want 4", n)
+	if n := len(rows("codex_cli_rs-remote")); n != 8 {
+		t.Errorf("remote and tap off: %d rows, want 8", n)
 	}
-	if n := len(rows("shop")); n != 2 {
-		t.Errorf("another service: %d rows, want 2", n)
+	if n := len(rows("shop")); n != 4 {
+		t.Errorf("another service: %d rows, want 4", n)
 	}
 }
 
@@ -724,6 +803,20 @@ func BenchmarkPushCodex(b *testing.B) {
 	for b.Loop() {
 		if codexToolResult(e.GetName(), e.GetAttributes()) {
 			st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano())
+		}
+	}
+}
+
+// BenchmarkPushCodexSkill: a skill invocation record to a packet, the whole OTLP-to-ring
+// step; 0 allocations.
+func BenchmarkPushCodexSkill(b *testing.B) {
+	ring := agenttap.NewRing(4096)
+	l := codexSkillRecord("skill.name", "pdf")
+	st := &Store{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if codexSkillInvocation(l) {
+			st.pushCodexSkill(ring, l)
 		}
 	}
 }

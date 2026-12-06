@@ -383,12 +383,13 @@ func claudeOTel(otlp string, args []string, getenv func(string) string) []string
 	return env
 }
 
-// codexOTel is args with the Codex it starts sending its own trace export to the loopback
-// receiver at otlp, which makes its codex.tool_result events tap packets (openai/codex,
-// docs/config.md "otel", checked 2026-12-06). It is args unchanged for another command,
-// with the receiver off, or when the person set an otel key on the command line or a
-// trace exporter in Codex's config, which config reads. It sets none of Codex's content
-// opt-ins (log_user_prompt and the like) and no log exporter.
+// codexOTel is args with the Codex it starts sending its own trace and log exports to the
+// loopback receiver at otlp, which makes its codex.tool_result events (traces) and its
+// codex.skill_invocation events (logs, the only place Codex reports them) tap packets
+// (openai/codex, docs/config.md "otel", checked 2026-12-06). It is args unchanged for
+// another command, with the receiver off, or when the person set an otel key on the
+// command line or an exporter (trace_exporter or exporter) in Codex's config, which config
+// reads. It sets none of Codex's content opt-ins (log_user_prompt and the like).
 func codexOTel(otlp string, args []string, config func() []byte) []string {
 	if otlp == "" || filepath.Base(args[0]) != "codex" {
 		return args
@@ -407,11 +408,13 @@ func codexOTel(otlp string, args []string, config func() []byte) []string {
 	var c struct {
 		OTel map[string]any `toml:"otel"`
 	}
-	if b := config(); b != nil && (toml.Unmarshal(b, &c) != nil || c.OTel["trace_exporter"] != nil) {
-		return args // a trace exporter of their own, or a config ahto cannot read: leave it
+	if b := config(); b != nil && (toml.Unmarshal(b, &c) != nil || c.OTel["trace_exporter"] != nil || c.OTel["exporter"] != nil) {
+		return args // an exporter of their own, or a config ahto cannot read: leave it
 	}
-	ex := "otel.trace_exporter={otlp-http={endpoint=" + agent.TOMLString("http://"+otlp+"/v1/traces") + `,protocol="binary"}}`
-	return append([]string{args[0], "-c", ex}, args[1:]...)
+	exporter := func(key, path string) string {
+		return "otel." + key + "={otlp-http={endpoint=" + agent.TOMLString("http://"+otlp+path) + `,protocol="binary"}}`
+	}
+	return append([]string{args[0], "-c", exporter("trace_exporter", "/v1/traces"), "-c", exporter("exporter", "/v1/logs")}, args[1:]...)
 }
 
 // codexConfig is Codex's config.toml, in CODEX_HOME or ~/.codex, or nil when there is
