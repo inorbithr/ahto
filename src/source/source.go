@@ -687,17 +687,16 @@ func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 
 // repo is the repository a request names, or the only one when name is empty.
 func (st *state) repo(name string) (*query.Repo, error) {
-	md := map[string]string{"repo": name}
 	row, err := st.catalog.Select(name, "repo")
 	if err != nil {
-		return nil, notFoundStatus(query.RepositoryNotFound, err.Error(), md)
+		return nil, notFoundStatus(query.RepositoryNotFound, err.Error(), map[string]string{"repo": name})
 	}
 	r, ok := st.repos[row.RepoID]
 	if !ok {
 		if row.RemovedRun != nil {
-			return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s was removed from the lake", row.DisplayName), md)
+			return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s was removed from the lake", row.DisplayName), map[string]string{"repo": name})
 		}
-		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), md)
+		return nil, notFoundStatus(query.RepositoryNotFound, fmt.Sprintf("repository %s has no snapshot yet; crawl it first", row.DisplayName), map[string]string{"repo": name})
 	}
 	return r, nil
 }

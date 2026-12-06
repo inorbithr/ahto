@@ -1366,6 +1366,15 @@ func (r *Repo) RequirePath(ctx context.Context, commit git.OID, path string) err
 	return err
 }
 
+// requireIfEmpty is the Named.Empty of a query of the snapshot of commit under path: the
+// PathError when path is not in it. The root is always in it.
+func (r *Repo) requireIfEmpty(commit git.OID, path string) func(context.Context) error {
+	if path == "" {
+		return func(context.Context) error { return nil }
+	}
+	return func(ctx context.Context) error { return r.RequirePath(ctx, commit, path) }
+}
+
 // requireHistory is the PathError for path when an empty answer of the authors query
 // has no history to show for it: path is not in the snapshot of commit and no commit
 // reachable from it ever changed it. A deleted path has history, so it is not refused.

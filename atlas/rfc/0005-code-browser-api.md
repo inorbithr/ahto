@@ -2396,8 +2396,12 @@ message named the first missing segment, not the path asked for.
   message as JSON, but no backend filled it for a not found.
 
 ### Decided
-- One check: `Repo.RequirePath` (Lookup) for snapshot queries, called first in `StatsQuery`.
-  No second checker.
+- One check: `Repo.RequirePath` (Lookup) for snapshot queries. No second checker. It runs
+  only when the answer is empty, as `AuthorsIn` does through `requireHistory`: `Lookup` is
+  one SQL query per path segment, and calling it first in `StatsQuery` cost `hot_files` on a
+  directory +16% sec/op and +41% allocs, and the cached `ListFileStats` +21% (gate bench on
+  the build host, 2026-12-06). `StatsQuery` sets `Named.Empty`; `Repo.Arrow`,
+  `EachFileStat` and `FileSummary` call it only for an answer with no rows.
 - One error type: `query.PathError{Path, Commit}`, one of `ErrNotInLake`, replacing the three
   `notFound` calls; it names the whole path. `source.StatusOf` maps it to `NotFound` with a
   `google.rpc.ErrorInfo` detail, reason `path_not_found`, metadata `path` and `commit`.
@@ -2413,6 +2417,13 @@ message named the first missing segment, not the path asked for.
 - Not changed: `ActivityQuery` and the Arrow routes return SQL that runs later.
 
 ### Built
+`Named.Empty` and `Repo.requireIfEmpty` (2026-12-06, the stats path cost), and
+`BenchmarkStatsQuery` (src/source). Bench on the build host, `-count=10` interleaved,
+`taskset` on 4 cores, load about 10: against main, `hot_files` on a directory 23.5 ms to
+24.8 ms (~, p=0.68), allocs 343 to 344.5, B/op unchanged, and the cached `ListFileStats`
+176 B and 3 allocs, the same as main. The first try (check before the query) was +25%
+sec/op and +54% allocs on `hot_files`. `state.repo` also built its error metadata map on
+every call; it is built only on the error now.
 `PathError`, `RequirePath`, `requireHistory` (src/query), `notFoundStatus` and the two
 reasons (src/source/source.go), the test `TestMissingPath` (src/source/missingpath_test.go),
 and the rule in docs/gateway.md ("A repository or a path that is not there"). The authors

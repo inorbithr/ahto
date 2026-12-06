@@ -39,9 +39,6 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	if err != nil {
 		return Named{}, err
 	}
-	if err := r.RequirePath(ctx, commit, path); err != nil {
-		return Named{}, err
-	}
 	from, files, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
@@ -87,7 +84,7 @@ LEFT JOIN h ON h.path = f.path
 WHERE f.path IS NOT NULL AND ` + fcond + `
 ORDER BY f.path, v.language NULLS LAST, v.role NULLS LAST, b.size NULLS LAST, b.line_count NULLS LAST`
 	args := append(append(files, ch.id, start), xargs...)
-	return Named{SQL: q, Args: append(args, fargs...), Release: release}, nil
+	return Named{SQL: q, Args: append(args, fargs...), Release: release, Empty: r.requireIfEmpty(commit, path)}, nil
 }
 
 // FileStat is a row of StatsQuery.
@@ -125,9 +122,15 @@ func (r *Repo) EachFileStat(ctx context.Context, commit git.OID, path string, li
 	if limit > 0 {
 		q, args = q+" LIMIT ?", append(args, limit)
 	}
-	return r.e.Each(ctx, q, args, func(row []any) error {
+	rows := 0
+	err = r.e.Each(ctx, q, args, func(row []any) error {
+		rows++
 		return fn(fileStatRow(row), row[10].(int64))
 	})
+	if err == nil && rows == 0 {
+		err = n.Empty(ctx)
+	}
+	return err
 }
 
 // fileStatRow reads the ten columns of StatsQuery at the start of row.
@@ -186,6 +189,11 @@ ORDER BY tp.commits DESC, tp.path`
 	res, err := r.e.SQL(ctx, q, append(n.Args, depth, top)...)
 	if err != nil {
 		return FileSummary{}, err
+	}
+	if len(res.Rows) > 0 && res.Rows[0][10].(int64) == 0 {
+		if err := n.Empty(ctx); err != nil {
+			return FileSummary{}, err
+		}
 	}
 	var out FileSummary
 	for i, row := range res.Rows {
