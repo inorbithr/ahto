@@ -163,6 +163,9 @@ func (p *parts) add(name string, n query.Named) {
 // sql puts the query sel as the table name.
 func (p *parts) sql(name, sel string, args ...any) { p.add(name, query.Named{SQL: sel, Args: args}) }
 
+// has says whether a part is named name.
+func (p *parts) has(name string) bool { return slices.Contains(p.names, name) }
+
 // free releases what the parts hold.
 func (p *parts) free() {
 	for _, r := range p.release {
@@ -391,8 +394,8 @@ func isTestFile(col string, poly bool) string {
 var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
-// nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols,
-// DeclLineSQL and the versions of addHistory read.
+// nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols and
+// DeclLineSQL read.
 const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
@@ -445,13 +448,20 @@ func inPath(col string, call function.BuiltinCall) (string, []any) {
 // function Func in a directory named pkg), or none (pkg is neither). The tree at the
 // commit decides, also for the history, which reads older versions of it.
 //
-// It adds nsym first: the symbols of the bare name in every blob of the lake. The parts
-// of a name (rule, the definitions d or t, the versions v) read nsym, not symbols, so the
-// table, sorted by blob and not by name, is scanned for the name once per query instead
-// of once per part.
-func addRule(p *parts, call function.BuiltinCall) {
+// It adds nsym first: the symbols of the bare name in the files of f. The parts of a name
+// (rule, the definitions d or t) read nsym, not symbols, so the table, sorted by blob and
+// not by name, is read for the name once per query instead of once per part. At the head,
+// nsym reads only the head files that declare the name (query.Repo.HeadUses): those files'
+// symbols first, which reads a few row groups of the table, then the name among them.
+// Elsewhere it scans the table for the name.
+func addRule(p *parts, r *query.Repo, c git.OID, call function.BuiltinCall) {
 	name, container, fromName, _ := symbolName(call)
-	p.sql("nsym", `SELECT `+nsymCols+` FROM symbols WHERE name = ?`, name)
+	if h := headUses(r, c, query.UseSymbols, name); h.ok {
+		p.sql("nsb", `SELECT `+nsymCols+` FROM symbols WHERE true`+h.in("blob_oid"))
+		p.sql("nsym", `SELECT * FROM nsb WHERE name = ?`, name)
+	} else {
+		p.sql("nsym", `SELECT `+nsymCols+` FROM symbols WHERE name = ?`, name)
+	}
 	if !fromName {
 		how := "name"
 		if container != "" {
@@ -576,7 +586,7 @@ FROM cc LEFT JOIN us ON us.blob_oid = cc.blob_oid AND us.idx = cc.caller_idx) WH
 // di, the files that import a definition's directory, only matters to a method (near0 is
 // 0 for anything else), so it reads the imports of methods' directories only. A name
 // (nameIs) is the one name every row of d has, written into the query as a constant.
-func callSitesSQL(l langs, name string) string {
+func callSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   d.container AS d_container, cf.path, c.start_line::BIGINT AS line, c.start_byte, c.blob_oid, c.caller_idx, c.qualifier, c.resolution,
@@ -590,7 +600,7 @@ func callSitesSQL(l langs, name string) string {
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '' AND container IS NOT NULL) dd
   JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
-WHERE d.kind <> 'field'` + nameIs("c.callee", name) + ` AND ` + where
+WHERE d.kind <> 'field'` + nameIs("c.callee", name) + h.in("c.blob_oid") + ` AND ` + where
 	}
 	base := `(` + useOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -629,12 +639,12 @@ FROM rc LEFT JOIN us ON us.blob_oid = rc.blob_oid AND us.idx = rc.symbol_idx`
 
 // refSitesSQL is rc, the uses refsSQL reads before it names the symbol each is in; name
 // as in callSitesSQL.
-func refSitesSQL(l langs, name string) string {
+func refSitesSQL(l langs, name string, h headBlobs) string {
 	sel := func(where string) string {
 		return `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   x.kind, x.blob_oid, x.symbol_idx
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
-WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + ` AND ` + where
+WHERE d.container IS NULL AND d.kind <> 'field'` + nameIs("x.name", name) + h.in("x.blob_oid") + ` AND ` + where
 	}
 	base := useOf("x", "rf.path")
 	return sel(base) + langBranches(sel, "x", "rf.path", base, l)
@@ -652,11 +662,48 @@ func nameIs(col, name string) string {
 	return " AND " + col + " = " + duckdb.QuoteText(name)
 }
 
+// headBlobs is the head files that call (or refer to) one name, from the head uses index
+// (query.Repo.HeadUses), or ok false when the index cannot answer and the site query scans
+// calls or symbol_refs whole. The site queries join their rows to f, the files of the tree
+// at the commit, so at the head commit the list is the same files the join keeps: the
+// filter changes no row, only how many rows the scan reads.
+type headBlobs struct {
+	oids []string
+	ok   bool
+}
+
+// in is " AND col IN (...)", " AND false" for a name no head file uses, or nothing when the
+// index cannot answer.
+func (h headBlobs) in(col string) string {
+	if !h.ok {
+		return ""
+	}
+	if len(h.oids) == 0 {
+		return " AND false"
+	}
+	q := make([]string, len(h.oids))
+	for i, o := range h.oids {
+		q[i] = duckdb.QuoteText(o)
+	}
+	return " AND " + col + " IN (" + strings.Join(q, ", ") + ")"
+}
+
+// headUses is the head files that call, refer to or declare name at c (use); the zero
+// value when there is no name or the index cannot answer.
+func headUses(r *query.Repo, c git.OID, use query.Use, name string) headBlobs {
+	if name == "" {
+		return headBlobs{}
+	}
+	oids, ok := r.HeadUses(c, use, name)
+	return headBlobs{oids, ok}
+}
+
 // addUses adds callers and refs, the calls of and references to the definitions d, each
 // only when asked, and, for a tree with Rust, rx, the Rust modules that name them. name is
 // the one name of every row of d (the name param of explain_symbol), or "" when d holds
-// several (the symbols a diff changes).
-func addUses(p *parts, l langs, callers, refs bool, name string) {
+// several (the symbols a diff changes). r and c find the head files that use name
+// (headUses), so a read of the head scans only those.
+func addUses(p *parts, r *query.Repo, c git.OID, l langs, callers, refs bool, name string) {
 	if !callers && !refs {
 		return
 	}
@@ -668,11 +715,11 @@ func addUses(p *parts, l langs, callers, refs bool, name string) {
 	}
 	var files []string
 	if callers {
-		p.sql("cc", callSitesSQL(l, name))
+		p.sql("cc", callSitesSQL(l, name, headUses(r, c, query.UseCalls, name)))
 		files = append(files, "SELECT blob_oid FROM cc")
 	}
 	if refs {
-		p.sql("rc", refSitesSQL(l, name))
+		p.sql("rc", refSitesSQL(l, name, headUses(r, c, query.UseRefs, name)))
 		files = append(files, "SELECT blob_oid FROM rc")
 	}
 	p.sql("us", `SELECT blob_oid, idx, kind, name, container, signature FROM symbols WHERE blob_oid IN (`+strings.Join(files, " UNION ")+`)`)
@@ -693,9 +740,17 @@ func addHistory(p *parts, call function.BuiltinCall) {
 	cond, args := symbolCond("s", "h.path", call)
 	// The line is read as in addSymbols: the comments only for the versions without
 	// name_line (an older parse), joined once, not looked up once a version.
+	// nsym holds every version of the name only where addRule scanned the table for it.
+	// At the head it holds the head files alone, so the versions read the changed blobs
+	// of h from symbols, a few row groups of the table sorted by blob.
+	from := `FROM h JOIN nsym s ON s.blob_oid = h.new_oid
+WHERE `
+	if p.has("nsb") {
+		from = `FROM h JOIN symbols s ON s.blob_oid = h.new_oid
+WHERE s.blob_oid IN (SELECT new_oid FROM h) AND `
+	}
 	p.sql("v_s", `SELECT h.pos, h.path, s.blob_oid, s.idx, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line
-FROM h JOIN nsym s ON s.blob_oid = h.new_oid
-WHERE `+cond+` AND s.kind <> 'field'
+`+from+cond+` AND s.kind <> 'field'
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line, s.idx) = 1`, args...)
 	p.sql("v_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM v_s WHERE name_line IS NULL`))
 	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
@@ -742,7 +797,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err := files(ctx, r, c, p, true, call.Args["path"]); err != nil {
 		return "", nil, err
 	}
-	addRule(p, call)
+	addRule(p, r, c, call)
 	addHistory(p, call)
 	addBodies(p, "x", "change IS NOT NULL", query.BodyCap)
 	// A name whose pkg prefix is neither a type nor a directory answers one not_found row
@@ -804,7 +859,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err := files(ctx, r, c, p, false, ""); err != nil {
 		return "", nil, err
 	}
-	addRule(p, call)
+	addRule(p, r, c, call)
 	addDefinitions(p, call, 10)
 	l, err := commitLangs(ctx, r, c)
 	if err != nil {
@@ -835,7 +890,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		}
 	}
 	name, _, _, _ := symbolName(call)
-	addUses(p, l, want("caller", "test"), want("reference", "test"), name)
+	addUses(p, r, c, l, want("caller", "test"), want("reference", "test"), name)
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	branches := map[string]string{
 		"definition": `
@@ -944,7 +999,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	if err := files(ctx, r, c, p, false, ""); err != nil {
 		return "", nil, err
 	}
-	addRule(p, call)
+	addRule(p, r, c, call)
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
 	addSymbols(p, "t", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
@@ -1136,7 +1191,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 	}
 	switch target {
 	case targetSymbol:
-		addRule(p, call)
+		addRule(p, r, c, call)
 		addDefinitions(p, call, 10)
 		p.sql("chg", `SELECT DISTINCT path, start_line AS lo, end_line AS hi FROM d`)
 	default:
@@ -1168,7 +1223,7 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	if target == targetSymbol {
 		name, _, _, _ = symbolName(call)
 	}
-	addUses(p, l, true, true, name)
+	addUses(p, r, c, l, true, true, name)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }
