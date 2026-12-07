@@ -332,8 +332,9 @@ func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
 		if j := y.jobs[id]; j.Repo == repo.RepoID && j.State == StateQueued {
 			// A job that waits to continue its parse crawls first now: the push is new.
 			j.recrawl = j.resume
+			out := j.Job // copied under the lock: run changes the job's state under it
 			y.mu.Unlock()
-			return j.Job, nil
+			return out, nil
 		}
 	}
 	y.mu.Unlock()
