@@ -122,7 +122,7 @@ curl -s http://127.0.0.1:8080/v1/p2p/networks
 
 ## Status on the command line
 
-`ahto p2p status` asks the running gateway (`--gateway host:port`, else `protocol.listen`) for
+`ahto p2p status` asks the running gateway (`--listen host:port`, else `protocol.listen`) for
 the same three calls and prints, per network, this node's peer ID, mode, reachability,
 admission, live members, shares, and then the peers connected now with name, direction,
 latency and address:
@@ -145,7 +145,7 @@ serve `P2PService`: a proxy or a port mapping on the same machine makes remote c
 loopback, so no caller is exempt without sign-in
 ([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). The image therefore
 also sets `protocol.admin_listen` to `127.0.0.1:8081`: an admin listener inside the container that
-serves `P2PService` and nothing else. `ahto p2p status` with no `--gateway` asks it first when
+serves `P2PService` and nothing else. `ahto p2p status` with no `--listen` asks it first when
 `protocol.allow_remote` is set, so `docker exec` and `kubectl exec` work as they are:
 
 ```sh

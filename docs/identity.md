@@ -8,14 +8,19 @@ how to bring someone in, and how a network is recovered. It is built and has tes
 
 ## When it applies
 
-Sign-in is on only when all of these hold:
+Sign-in is on when both of these hold:
 
 - the network is a members network (it has a `ca`);
-- this node is a member of the network's authority group (`authority.member: true`);
-- the caller is not on this machine, or `protocol.allow_remote` is set.
+- this node is a member of the network's authority group (`authority.member: true`).
 
-A gateway on `127.0.0.1` with no `allow_remote` never asks for a sign-in; that is how the
-[getting started](getting-started.md) setup works. Passwords and accounts at another provider
+Where the caller is does not turn it off. A gateway on `127.0.0.1` asks every call for a
+session too: without one the call is refused with `unauthenticated` ("sign in first"). Only
+the sign-in calls themselves, `initialize` and `tools/list` over MCP, and the public reads of
+a gateway in public mode need none. What differs for a caller on this machine is that it needs
+no lease from the authority, and that `ahto ui` can hand out a one-time code. A node that is not
+in the authority group, or a network with no `ca`, has no sign-in, and a gateway on `127.0.0.1`
+then has no sign-in (a write needs the write token); that is how the [getting started](getting-started.md)
+setup works. Passwords and accounts at another provider
 are not offered: identity is key-based only.
 
 ## The authority group
