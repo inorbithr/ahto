@@ -29,6 +29,17 @@ type RunOptions struct {
 	// Repos limits the run to the blobs of these repositories; empty means every
 	// repository of the lake.
 	Repos []string
+	// Slice is how many blobs one lake run parses and publishes before the next starts: a
+	// long run commits as it goes, so an interrupted one resumes with the blobs that were
+	// published already parsed, and Between has a place to give the write lock back. 0
+	// means DefaultSlice.
+	Slice int
+	// Between, when set, is called after each published slice while blobs remain. It may
+	// close l, wait a moment, and open the lake again (ahto parse does, so a writer that
+	// polls for the lock gets it in the gap and the run waits its turn); it returns the
+	// lake the next slice writes to. An error ends the run;
+	// the slices published stay.
+	Between func(ctx context.Context) (*lake.Lake, error)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
@@ -42,6 +53,11 @@ type RunOptions struct {
 	// the end of each pass. It is called from one goroutine.
 	Progress func(done, total int64)
 }
+
+// DefaultSlice is the blobs one lake run parses before it publishes, when RunOptions.Slice
+// is 0: some two minutes of work at the 265 blobs a second the demo server parsed on
+// 2026-11-29, and a manifest a slice.
+const DefaultSlice = 50_000
 
 // Stats is what a parse run did.
 type Stats struct {
@@ -71,13 +87,18 @@ type Stats struct {
 // generated makes it stale. tip is true for a blob at a ref tip or a
 // head a crawl selected (any tree_files row names it).
 //
+// repos, when not empty, limits the blobs to those of these repositories: a blob a change
+// of one of their commits adds, or one a tree_files row of the root tree of one of their
+// commits names. A sync of one repository parses its own blobs, not the backlog of the
+// lake (2026-12-07: 4.4 million files for a repository of 2,000).
+//
 // bucket limits every table the query reads to one range of blob ids, so candidates can
 // read the lake a range at a time. Unless rebuild is set only the blobs that may need
 // parsing are returned: those with no parse_status row, a row older than the extraction
 // version of their language, or one skipped as generated while a path is not (CTE n, read
 // a row at a time, so a superset of the exact test in HAVING). With rebuild every blob of
 // the range is returned.
-func candidatesQuery(bucket query.BlobRange, rebuild bool) string {
+func candidatesQuery(bucket query.BlobRange, repos []string, rebuild bool) string {
 	var langs []string
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
@@ -125,23 +146,40 @@ n AS (
   WHERE p.blob_oid IS NULL OR p.version < (` + need("f.language") + `)
     OR (p.skipped_generated AND NOT f.is_generated))`
 	}
+	// own names the blobs of repos; the CTEs read only those, so a lake-wide backlog costs
+	// a run over one repository nothing.
+	ownCTE, ownP, ownV, ownT, ownB := "", "", "", "", ""
+	if len(repos) > 0 {
+		var ids []string
+		for _, r := range repos {
+			ids = append(ids, duckdb.QuoteText(r))
+		}
+		rc := "(SELECT commit_oid FROM repo_commits WHERE repo_id IN (" + strings.Join(ids, ", ") + "))"
+		ownCTE = `own AS (
+  SELECT DISTINCT new_oid AS oid FROM changes WHERE new_oid IS NOT NULL AND ` + in("new_oid") + ` AND commit_oid IN ` + rc + `
+  UNION
+  SELECT DISTINCT oid FROM tree_files WHERE ` + in("oid") + ` AND tree_oid IN (SELECT tree_oid FROM commits WHERE commit_oid IN ` + rc + `)),
+`
+		ownP, ownV, ownT, ownB = " AND blob_oid IN (SELECT oid FROM own)", "blob_oid IN (SELECT oid FROM own) AND ",
+			"oid IN (SELECT oid FROM own) AND ", " AND b.blob_oid IN (SELECT oid FROM own)"
+	}
 	// Each half of the shared listing keeps only the files this stage parses, before its
 	// anti-join: file_versions by language (its own, else the extension's), tree_files by
 	// extension.
 	files := query.FileBlobsSQL(bucket,
-		"coalesce(language, "+byExt(ext)+") IN ("+strings.Join(langs, ", ")+")",
-		ext+" IN ("+strings.Join(exts, ", ")+")")
-	return `WITH p AS (
+		ownV+"coalesce(language, "+byExt(ext)+") IN ("+strings.Join(langs, ", ")+")",
+		ownT+ext+" IN ("+strings.Join(exts, ", ")+")")
+	return `WITH ` + ownCTE + `p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
     bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
-  FROM parse_status WHERE ` + in("blob_oid") + ` GROUP BY blob_oid),
+  FROM parse_status WHERE ` + in("blob_oid") + ownP + ` GROUP BY blob_oid),
 f AS (
   SELECT blob_oid, is_generated, coalesce(language, ` + byExt("e") + `) AS language
   FROM (SELECT blob_oid, is_generated, language, ` + ext + ` AS e FROM (` + files + `)))` + nCTE + `
 SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
   min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
   bool_or(p.skipped_generated) AS skipped_generated
-FROM f v JOIN blobs b ON b.blob_oid = v.blob_oid AND ` + in("b.blob_oid") + ` LEFT JOIN p ON p.blob_oid = v.blob_oid
+FROM f v JOIN blobs b ON b.blob_oid = v.blob_oid AND ` + in("b.blob_oid") + ownB + ` LEFT JOIN p ON p.blob_oid = v.blob_oid
 LEFT JOIN ` + tipOf + ` t ON t.oid = v.blob_oid
 WHERE true` + semi + `
 GROUP BY v.blob_oid` + having + `
@@ -212,7 +250,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil || len(repos) == 0 {
 		return st, err
 	}
-	cands, err := candidates(ctx, l, o.Rebuild)
+	cands, err := candidates(ctx, l, o.Repos, o.Rebuild)
 	if err != nil || len(cands) == 0 {
 		st.Duration = time.Since(t0)
 		return st, err
@@ -246,19 +284,43 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
+	// The mirrors' objects are listed once for the whole run, not for each slice.
+	homes, err := func() (*lake.BlobHomes, error) {
+		want := make([]git.OID, 0, len(tips)+len(rest))
+		for _, c := range tips {
+			want = append(want, c.oid)
+		}
+		for _, c := range rest {
+			want = append(want, c.oid)
+		}
+		return l.LocateBlobs(ctx, runner, repos, want)
+	}()
+	if err != nil {
+		return st, fmt.Errorf("parse: %w", err)
+	}
 	total, done := int64(len(tips)+len(rest)), int64(0)
+	slice := o.Slice
+	if slice <= 0 {
+		slice = DefaultSlice
+	}
 	for _, todo := range [][]candidate{tips, rest} {
-		if len(todo) == 0 {
-			continue
+		for len(todo) > 0 {
+			n := min(slice, len(todo))
+			progress := o.Progress
+			if progress != nil {
+				progress = func(d, _ int64) { o.Progress(done+d, total) }
+			}
+			if err := runOnce(ctx, l, o, &st, runner, homes, todo[:n], old, progress); err != nil {
+				return st, err
+			}
+			done += int64(n)
+			todo = todo[n:]
+			if done < total && o.Between != nil {
+				if l, err = o.Between(ctx); err != nil {
+					return st, err
+				}
+			}
 		}
-		progress := o.Progress
-		if progress != nil {
-			progress = func(d, _ int64) { o.Progress(done+d, total) }
-		}
-		if err := runOnce(ctx, l, o, &st, runner, repos, todo, old, progress); err != nil {
-			return st, err
-		}
-		done += int64(len(todo))
 	}
 	st.Duration = time.Since(t0)
 	return st, nil
@@ -281,7 +343,7 @@ func openSeen(l *lake.Lake, m lake.Manifest, format string) (*lake.Seen, error) 
 // runOnce parses todo in one lake run and publishes it. old is the seen indexes as Run
 // began, which say what was parsed before; the indexes it merges into are the current ones,
 // which also hold what an earlier runOnce of the same Run published.
-func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, repos []string, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
+func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
 	set := l.Settings().Parse
 	r, err := l.Begin(ctx)
 	if err != nil {
@@ -305,7 +367,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		wg.Go(func() { ws[i].run(ctx, jobs, cancel, inFlight) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, progress)
+	readErr := feed(ctx, l, runner, homes, todo, set, inFlight, jobs, progress)
 	close(jobs)
 	wg.Wait()
 
@@ -378,8 +440,9 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 // no parse_status row for, or an old one (every blob with rebuild). It reads the lake in
 // ranges of blob ids, as many as query.BucketCount says for the lake's size and the engine's memory limit (one
 // when the lake fits), and keeps one row per blob that may need parsing, so its memory does not grow
-// with the lake: a blob parsed already is never listed.
-func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, error) {
+// with the lake: a blob parsed already is never listed. With repos only the blobs of those
+// repositories are listed.
+func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool) ([]candidate, error) {
 	e, err := query.Open(ctx, l)
 	if err != nil {
 		return nil, err
@@ -404,7 +467,7 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 		out = append(out, c)
 		return nil
 	}
-	if err := e.EachBlobRange(ctx, func(b query.BlobRange) string { return candidatesQuery(b, rebuild) }, each); err != nil {
+	if err := e.EachBlobRange(ctx, func(b query.BlobRange) string { return candidatesQuery(b, repos, rebuild) }, each); err != nil {
 		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
 	}
 	return out, nil
@@ -412,7 +475,7 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
-func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
+func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
 	for _, c := range todo {
 		left[c.oid] = c
@@ -446,7 +509,7 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 		}
 		return true, nil
 	}
-	err := l.EachBlob(ctx, runner, repos, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
+	err := l.ReadBlobs(ctx, runner, homes, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
 		w, err := inFlight.take(ctx, int64(len(b)))
 		if err != nil {
 			return err

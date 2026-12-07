@@ -4672,3 +4672,63 @@ passed (0.39 s, 288 MB). At 128MiB: old 0.28 s and 415 to 450 MB, ranged 0.37 to
 about 60 ms for the count and the memory read; skipping that count when the memory limit alone says one range is enough
 is left for later. A lake of several hundred thousand blobs with deep history, as the parse section used, was not
 rebuilt for derive.
+
+## A sync parses its own repository's blobs, in slices (2026-12-07, issue 1110)
+
+Asked: on the public demo a scheduled sync of one small repository (about 2,000 files) entered the parse stage with
+4,400,411 source files, the unparsed backlog of every repository in the lake, and held the lake's write lock for hours.
+Four later sync jobs and a push webhook stayed queued. The backlog had built up while the listing ran out of memory
+(section "The parse stage lists only the blobs it may have to parse", above).
+
+Found: `parse.candidates` listed the unparsed blobs of the whole lake; `RunOptions.Repos` only chose which mirrors to
+read. `syncer.Refresh` and `ahto crawl` ran the parse with no `Repos`. One run published once per pass (tips, then the
+rest), so nothing was committed until the whole list was parsed. The earlier section of this RFC said scoping by
+repository was not done because `blobs`, `file_versions` and `parse_status` have no repository column. That is still
+true, but the repository's blobs can be named through `repo_commits`: the `new_oid` of the `changes` of its commits and
+the `tree_files` of the root trees of its commits.
+
+Decided:
+
+- `candidatesQuery(bucket, repos, rebuild)` and `candidates(ctx, l, repos, rebuild)`: with repos, a CTE `own` holds those
+  blobs, and `p`, `f` and the blobs join read only them, so the backlog of the other repositories costs nothing. A blob
+  shared with another repository is parsed once, as before. No repos is the lake-wide listing: `ahto parse` with no
+  `--repo` is the explicit run for a backlog.
+- `syncer.RefreshOptions.Repos` is passed to `parse.RunOptions.Repos`. `syncer.Run` sets it to the crawled repository;
+  `ahto crawl` sets it to the repositories it crawled. The job's parse total (`Step.Total`) is therefore the count of its
+  own repositories' files.
+- `parse.RunOptions.Slice` (default `DefaultSlice`, 50,000 blobs): a run parses and publishes one slice at a time, so an
+  interrupted run keeps what it published and the next run lists only the rest (the seen index and `parse_status`).
+  `RunOptions.Between` is called after each published slice while blobs remain; it may close the lake and open it again.
+  `ahto parse` does: it closes the lake, waits 100 ms (a waiting writer polls every 1 to 20 ms), and opens it again with
+  the run's lock timeout (a minute when none is set), so a writer that waits gets the gap and the parse waits its turn.
+  A first version reopened at once with a lock timeout of 0: a concurrent `ahto crawl --lock-timeout 120s` got none of 4
+  gaps, and a waiter that had won one would have made the parse fail.
+- `lake.LocateBlobs` and `lake.ReadBlobs` split `EachBlob` in two: the mirrors' objects are listed once for the run and
+  each slice reads its blobs from where they were found. `EachBlob` is the two together (derive still uses it). Listing
+  the objects of every mirror again for each slice cost some 10 s a slice (+32% on a 75k-blob lake-wide parse in the
+  first version).
+- `own` approximates the garbage collector's recursive tree walk (`gcSets` in `src/query/storage.go`): the `new_oid` of
+  the changes of the repository's commits plus the files of their root trees. A review checked it equal to the lake-wide
+  set on a 1.38M-blob lake, a blob shared by two repositories parsed once.
+- A crawl with no repository id (none is published) leaves `Repos` empty, and the parse then reads the whole lake.
+- Not done: the syncer's sync job does not give the write lock back between slices. The syncer runs one job at a time
+  from one queue, so releasing the lock would not let a queued job start; that needs the job to requeue itself. With the
+  parse limited to the synced repositories the job is short; the lake-wide backlog is `ahto parse`, which releases the
+  lock between slices. Follow-up filed with this change.
+
+Built: `TestRunReposParsesOwnBlobsOnly` and `TestRunSlicesReleaseTheLock` in `src/parse/candidates_test.go`,
+`TestRunParsesOnlyItsOwnRepository` in `src/syncer/syncer_test.go` (it parsed 2 blobs of 1, total 2, without the change).
+
+Proof, a Linux host with 48 cores (2026-12-07): a lake of golang/go, tokio, kubernetes, node and others (about 830,000
+blobs, query memory 2GB) plus prometheus crawled with `--no-parse` as the backlog; then `ahto crawl` of ripgrep. main:
+parse total 39,465 files, 29.8 s of parse, 65 s wall, peak RSS 2.76 GB. Branch: total 2,607, 3.4 s of parse, 9.2 s wall,
+peak RSS 1.52 GB. A lake-wide `ahto parse` of the same backlog on the branch (36,858 blobs) took 29.5 s and published 21
+manifests in slices. A scratch gateway (`ahto serve --stdio`, own data directories, GOMEMLIMIT 2500MiB, query 2GB,
+search 512MiB, answer 128MiB) on the synced lake answered initialize, tools/list and `source_list_repositories`.
+
+Proof of the second round (2026-12-07, same host; lake of about 830k blobs plus prometheus, etcd and cargo crawled with
+`--no-parse`: a backlog of 119,007 blobs; a fresh copy for each run). Lake-wide `ahto parse`, three runs each: main 55.2,
+43.5, 41.7 s (27 manifests); branch 42.8, 41.5, 41.6 s (29 manifests); peak RSS 3.1 to 3.3 GB on both. Hand-off: a lake-wide
+parse of the branch (63.4 s) and, 12 s in, `ahto crawl --lock-timeout 300s` of ripgrep: the crawl got the lock in a gap
+and finished at 26.4 s, the parse at 63.4 s with all 119,007 blobs. `-race` on src/parse, src/syncer, src/lake and cli
+passes.

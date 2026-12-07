@@ -154,6 +154,7 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 	defer view.close()
 	o.Progress = view.report
 	var results []crawl.Result
+	var repos []string // the repositories crawled: the parse stage reads their blobs only
 	var errs []error
 	for _, in := range inputs {
 		res, err := crawl.Crawl(ctx, l, in, o)
@@ -168,6 +169,9 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 			log.Warn().Str("repository", res.Repository).Msg(res.Warning)
 		}
 		results = append(results, res)
+		if res.RepoID != "" { // none: the parse stage falls back to the whole lake
+			repos = append(repos, res.RepoID)
+		}
 		if every, _ := syncEvery(cmd); every != nil && res.RepoID != "" {
 			if err := syncer.StoreInterval(s.Dir, res.RepoID, *every); err != nil {
 				errs = append(errs, fmt.Errorf("%s: --sync-every was not saved: %w", in.Arg, err))
@@ -178,7 +182,7 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		syncer.CompactSmall(ctx, l, log.Logger)
 		// The read models and the parse tables follow the published crawl; a failure
 		// leaves them behind until ahto storage derive or ahto parse runs.
-		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
+		syncer.Refresh(ctx, l, syncer.RefreshOptions{Repos: repos, NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
 		view.close()
 		t := table{Header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {

@@ -15,6 +15,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 func settings(t *testing.T) lake.Settings {
@@ -341,4 +342,58 @@ func (y *Syncer) lakeSeq(t *testing.T) int64 {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Current().Seq
+}
+
+// TestRunParsesOnlyItsOwnRepository: a sync of one repository parses its own blobs, not the
+// unparsed backlog of another repository in the lake (the demo, 2026-12-07: a sync of a
+// repository of 2,000 files entered parse with 4.4 million files and held the lake for
+// hours).
+func TestRunParsesOnlyItsOwnRepository(t *testing.T) {
+	s := settings(t)
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	crawlOne := func(file string) crawl.Result {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, file, "package p\n\nfunc F() {}\n", "first")
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	crawlOne("backlog.go") // crawled, never parsed
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "own.go", "package own\n\nfunc Own() {}\n", "first")
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	ro := RefreshOptions{Progress: func(p crawl.Progress) {
+		if p.Stage == crawl.StageParse && p.Total > 0 {
+			total = p.Total
+		}
+	}}
+	if _, err := Run(t.Context(), l, in[0], crawl.Options{}, ro, zerolog.Nop()); err != nil {
+		t.Fatal(err)
+	}
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(t.Context(), "SELECT count(DISTINCT blob_oid) FROM parse_status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := res.Rows[0][0].(int64); n != 1 || total != 1 {
+		t.Fatalf("%d blobs parsed, parse total %d; want only the synced repository's 1", n, total)
+	}
 }

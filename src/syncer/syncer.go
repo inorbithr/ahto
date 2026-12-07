@@ -31,6 +31,10 @@ type RefreshOptions struct {
 	NoParse bool
 	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
 	NoSyntaxNodes bool
+	// Repos are the repository ids the parse stage is limited to: the blobs of the
+	// repositories a crawl wrote, not the backlog of the lake (parse.RunOptions.Repos).
+	// Empty means every repository, as `ahto parse` does.
+	Repos []string
 	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
 	// not set) and the steps after it: crawl.StageDerive (the read models, the logins, then
 	// the functions with the blobs run of those to run), then crawl.StageParse with the
@@ -100,7 +104,7 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		return
 	}
 	report(crawl.Progress{Stage: crawl.StageParse, Detail: "new source files"})
-	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes}
+	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes, Repos: o.Repos}
 	if o.Progress != nil {
 		ro.Progress = func(done, total int64) {
 			report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "source files"})
@@ -192,6 +196,11 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
 		// three every 300 s for nothing (an MCP play, 2026-11-27).
 		return res, nil
+	}
+	// A crawl with no repository id leaves Repos empty, and the parse stage then reads the
+	// whole lake, as ahto parse does.
+	if len(ro.Repos) == 0 && res.RepoID != "" {
+		ro.Repos = []string{res.RepoID}
 	}
 	Refresh(ctx, l, ro, logger)
 	return res, nil
