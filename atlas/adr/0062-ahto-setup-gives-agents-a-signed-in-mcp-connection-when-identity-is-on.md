@@ -256,3 +256,21 @@ Built: `cli/setup.go` (the helper's address from `--mcp-url`, with the scheme's 
 `TestSetupRepairsAHelperWithTheWrongAddress` and `TestSetupClaudeEntryScope`, and the docs pages
 mcp.md, identity.md and debugger.md (which said a loopback gateway has no sign-in; it now says a
 session is needed when the node holds the authority log). Nothing was left unfixed.
+
+## Amendment 2026-12-07: one URL-to-dial-address helper (#1146)
+
+Asked: three places turned an MCP URL into the address to dial, each with its own parsing,
+and `mcp-proxy` dropped the default port that setup adds (#1146).
+
+Found: `chooseAuth` parsed `--mcp-url` for the helper address, `probeIdentity` parsed it again
+for the sign-in probe, and `mcpURLHost` in `cli/mcpproxy.go` returned `u.Host` as it was, so
+`--url http://127.0.0.1/mcp` asked the headers helper for `127.0.0.1` with no port. The default
+`--mcp-url` in setup and `loopbackURL` each re-applied the default listen address next to
+`gatewayTarget`.
+
+Decided and built: `urlDialAddr` in `cli/ui.go` (host, then the port or the scheme default,
+`net.JoinHostPort`, IPv6 kept in brackets, an error for a URL with no host or one that does
+not parse). `listenTarget` in the same file is the listen-address half (default when empty,
+wildcard host on 127.0.0.1); `gatewayTarget`, `loopbackURL` and setup's default `--mcp-url`
+use it. `mcpURLHost` is gone. Only change in behaviour: `mcp-proxy` keeps the default port.
+Not folded, on purpose: `tap.go` `isTapURL` (checks a URL is loopback, dials nothing).
