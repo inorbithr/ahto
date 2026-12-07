@@ -103,8 +103,11 @@ type job struct {
 	// of the queue: it parses what is left and does not crawl again. res is the crawl it
 	// did, and base the parse blobs done so far, for the step's counts.
 	resume bool
-	res    crawl.Result
-	base   int64
+	// recrawl is a resume job a push or change reached: it crawls first, then parses what
+	// is left.
+	recrawl bool
+	res     crawl.Result
+	base    int64
 }
 
 // Options configure a Syncer.
@@ -327,7 +330,7 @@ func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
 	for _, id := range y.order {
 		if j := y.jobs[id]; j.Repo == repo.RepoID && j.State == StateQueued {
 			// A job that waits to continue its parse crawls first now: the push is new.
-			j.resume = false
+			j.recrawl = j.resume
 			y.mu.Unlock()
 			return j.Job, nil
 		}
@@ -455,7 +458,12 @@ func (y *Syncer) run(id string) {
 		// The lake is free; the rest of the parse goes behind the jobs that wait. The same
 		// job stays, queued, with its step's counts, so the repository has one job.
 		y.update(j, func(j *job) {
-			j.State, j.Stage, j.resume, j.res = StateQueued, "waiting", true, res
+			j.State, j.Stage, j.resume, j.recrawl, j.res = StateQueued, "waiting", true, false, res
+			// An add has no repository until its crawl publishes: the queued job must be
+			// found by follow and ActiveJob now.
+			if res.RepoID != "" {
+				j.Repo, j.RepoName = res.RepoID, res.Repository
+			}
 			if j.Step != nil && j.Step.Name == crawl.StageParse {
 				j.base = j.Step.Done
 			}
@@ -521,7 +529,8 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	}
 	defer release()
 	y.mu.Lock()
-	resume, base, prev := j.resume, j.base, j.res
+	resumed, base, prev := j.resume, j.base, j.res
+	resume := resumed && !j.recrawl
 	var started time.Time
 	if j.Step != nil {
 		started = j.Step.Started
@@ -564,7 +573,23 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		}
 		return prev, nil
 	}
-	return Run(y.ctx, l, in, o, ro, y.opt.Logger)
+	if resumed {
+		// A push while the continuation waited: the parse base keeps the counts going.
+		ro.ParseBase = base
+	}
+	res, err := Run(y.ctx, l, in, o, ro, y.opt.Logger)
+	if resumed && err == nil {
+		if res.Status == crawl.StatusUnchanged {
+			// Nothing new: Run skipped the steps after the crawl, but the parse the job
+			// began is not finished. The first pass's result stands.
+			res = prev
+			ro.ParseOnly, ro.Repos = true, []string{prev.RepoID}
+			if Refresh(y.ctx, l, ro, y.opt.Logger) {
+				return res, ErrYielded
+			}
+		}
+	}
+	return res, err
 }
 
 // OpenWrite opens the lake for writing: it takes the write slot, then the lake's write

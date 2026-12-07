@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -447,6 +448,14 @@ func TestParseYieldsToQueuedJob(t *testing.T) {
 		last = st.Done
 	}
 	// Every blob of the long repository is parsed in the end, from the seen index on.
+	if n := parsedBlobs(t, y); n != 7 {
+		t.Fatalf("%d blobs parsed, want 7", n)
+	}
+}
+
+// parsedBlobs is how many blobs the lake of y has parsed.
+func parsedBlobs(t *testing.T, y *Syncer) int64 {
+	t.Helper()
 	l, err := lake.Open(t.Context(), y.settings, lake.Read)
 	if err != nil {
 		t.Fatal(err)
@@ -461,7 +470,122 @@ func TestParseYieldsToQueuedJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := res.Rows[0][0].(int64); n != 7 {
-		t.Fatalf("%d blobs parsed, want 7", n)
+	return res.Rows[0][0].(int64)
+}
+
+// waitQueuedContinuation polls until job id is a queued continuation; it fails when the window is missed.
+func waitQueuedContinuation(t *testing.T, y *Syncer, id string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		y.mu.Lock()
+		j := y.jobs[id]
+		ok := j.State == StateQueued && j.resume
+		y.mu.Unlock()
+		if ok {
+			return
+		}
+		if j, _ := y.Job(id); !j.Active() {
+			break
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+	t.Fatalf("job %s was never a queued continuation", id)
+}
+
+// TestPushWhileContinuationQueued: a push reaches an add job that gave the lake back. The
+// repository keeps one job (the add has its repository from its first crawl), and the
+// crawl finds nothing new, yet the rest of the backlog is parsed (the first gate: 155 of
+// 162 blobs, 7 lost, because an unchanged crawl skipped the steps after it).
+func TestPushWhileContinuationQueued(t *testing.T) {
+	long := gittest.Init(t)
+	for i := range 6 {
+		gittest.Commit(t, long, "f"+string(rune('a'+i))+".go", "package p\n\nfunc F() {}\n// "+string(rune('a'+i))+"\n", "c")
+	}
+	short := gittest.Init(t)
+	for i := range 40 {
+		gittest.Commit(t, short, "s"+strconv.Itoa(i)+".go", "package s\n\nfunc S"+strconv.Itoa(i)+"() {}\n", "x")
+	}
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(y.Close)
+	y.AllowLocal(true)
+	a, _ := y.Add(AddRequest{URL: long})
+	b, _ := y.Add(AddRequest{URL: short})
+	y.Start()
+	waitQueuedContinuation(t, y, a.ID)
+	repo, err := y.Find(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed, err := y.follow(repo, TriggerWebhook)
+	if err != nil || pushed.ID != a.ID {
+		t.Fatalf("a push while the continuation waited got job %s (%v), want the waiting job %s", pushed.ID, err, a.ID)
+	}
+	wait(t, y, a.ID)
+	wait(t, y, b.ID)
+	if n := len(y.Jobs("")); n != 2 {
+		t.Fatalf("%d jobs listed, want one per repository", n)
+	}
+	if n := parsedBlobs(t, y); n != 46 {
+		t.Fatalf("parsed %d blobs, want 46: the backlog was dropped", n)
+	}
+}
+
+// TestSyncPushWhileContinuationQueued is the same for sync jobs: a sync of a repository
+// with new commits yields, a push reaches it, the crawl is then unchanged; the counts of
+// the job do not restart and every blob is parsed.
+func TestSyncPushWhileContinuationQueued(t *testing.T) {
+	long := gittest.Init(t)
+	gittest.Commit(t, long, "f.go", "package p\n", "c")
+	short := gittest.Init(t)
+	gittest.Commit(t, short, "s.go", "package s\n", "x")
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(y.Close)
+	y.AllowLocal(true)
+	y.Start()
+	a, _ := y.Add(AddRequest{URL: long})
+	wait(t, y, a.ID)
+	b, _ := y.Add(AddRequest{URL: short})
+	wait(t, y, b.ID)
+	for i := range 8 {
+		gittest.Commit(t, long, "g"+strconv.Itoa(i)+".go", "package p\n\nfunc G() {}\n// "+strconv.Itoa(i)+"\n", "c")
+	}
+	for i := range 40 {
+		gittest.Commit(t, short, "t"+strconv.Itoa(i)+".go", "package s\n\nfunc T"+strconv.Itoa(i)+"() {}\n", "x")
+	}
+	rs, _ := y.Find(t.Context(), short)
+	rl, _ := y.Find(t.Context(), long)
+	// The long repository first, so it finds the other one queued and yields.
+	ja, err := y.Sync(t.Context(), rl.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jb, err := y.Sync(t.Context(), rs.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitQueuedContinuation(t, y, ja.ID)
+	if j, err := y.follow(rl, TriggerWebhook); err != nil || j.ID != ja.ID {
+		t.Fatalf("follow got %s (%v), want the waiting job %s", j.ID, err, ja.ID)
+	}
+	_, steps := watch(t, y, ja.ID)
+	wait(t, y, jb.ID)
+	var last int64
+	for _, st := range steps {
+		if st.Name == crawl.StageParse {
+			if st.Done < last {
+				t.Fatalf("the job's parse counts restarted: %+v", steps)
+			}
+			last = st.Done
+		}
+	}
+	if n, want := parsedBlobs(t, y), int64(1+1+8+40); n != want {
+		t.Fatalf("parsed %d blobs, want %d", n, want)
 	}
 }
