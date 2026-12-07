@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -50,16 +51,17 @@ func cmdReport(args []string, stdout io.Writer) error {
 	}
 
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	_, _ = fmt.Fprintf(w, "arm\ttasks\truns\tpass@1\tpass^%d\tin tok\tout tok\tcached\tcalls\ttool errs\tseconds\t$/run\t$ total\terrors\t\n", *k)
+	_, _ = fmt.Fprintf(w, "arm\ttasks\truns\tpass@1\tpass^%d\tin tok\tout tok\tcached\tcalls\ttool errs\tseconds\tp50 s\tp95 s\tp99 s\t$/run\t$ total\terrors\t\n", *k)
 	for _, arm := range r.arms {
 		s := r.byArm[arm]
 		hatK := "n/a" // no task has k runs
 		if v, ok := s.passHatK(*k); ok {
 			hatK = fmt.Sprintf("%.3f", v)
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%d\t%d\t%.3f\t%s\t%.0f\t%.0f\t%.0f\t%.1f\t%.1f\t%.0f\t%.3f\t%.2f\t%d\t\n",
+		_, _ = fmt.Fprintf(w, "%s\t%d\t%d\t%.3f\t%s\t%.0f\t%.0f\t%.0f\t%.1f\t%.1f\t%.0f\t%.1f\t%.1f\t%.1f\t%.3f\t%.2f\t%d\t\n",
 			arm, len(s.tasks), s.runs, s.passAt1(), hatK,
 			s.mean(s.in), s.mean(s.out), s.mean(s.cached), s.mean(s.calls), s.mean(s.refused), s.mean(s.seconds),
+			s.percentile(50), s.percentile(95), s.percentile(99),
 			s.cost/float64(s.runs), s.cost, s.errors)
 	}
 	_ = w.Flush()
@@ -130,6 +132,22 @@ func (s *armStats) median() float64 {
 		return v[n/2]
 	}
 	return (v[n/2-1] + v[n/2]) / 2
+}
+
+// percentile is the nearest-rank percentile of the runs' seconds: sort the run times and
+// take the ceil(pct*n/100)-th value (pct a whole number, so the rank is exact integer
+// arithmetic). Nothing is interpolated, so the answer is a time a run really took. With few
+// runs the high percentiles are the slowest run: p99 of 48 runs is rank 48, and p95 is rank
+// 46. p50 is the lower middle run for an even n, where median() above takes the mean of the
+// two middle ones, so the two can differ; seconds_median keeps that method. No runs gives 0.
+func (s *armStats) percentile(pct int) float64 {
+	n := len(s.secs)
+	if n == 0 {
+		return 0
+	}
+	v := slices.Clone(s.secs)
+	slices.Sort(v)
+	return v[agenttap.Rank(n, pct)]
 }
 
 // passes counts a task's passing runs.
@@ -324,6 +342,9 @@ type armDoc struct {
 	USDPerRun        float64 `json:"usd_per_run"`
 	SecondsMean      float64 `json:"seconds_mean"`
 	SecondsMedian    float64 `json:"seconds_median"`
+	SecondsP50       float64 `json:"seconds_p50"`
+	SecondsP95       float64 `json:"seconds_p95"`
+	SecondsP99       float64 `json:"seconds_p99"`
 	CallsMean        float64 `json:"calls_mean"`
 	TokensInMean     int64   `json:"tokens_in_mean"`
 	TokensOutMean    int64   `json:"tokens_out_mean"`
@@ -334,6 +355,9 @@ type familyArm struct {
 	PassAt1     float64 `json:"pass_at_1"`
 	USDPerRun   float64 `json:"usd_per_run"`
 	SecondsMean float64 `json:"seconds_mean"`
+	SecondsP50  float64 `json:"seconds_p50"`
+	SecondsP95  float64 `json:"seconds_p95"`
+	SecondsP99  float64 `json:"seconds_p99"`
 }
 
 type questionArm struct {
@@ -403,6 +427,7 @@ func (r summary) document(ts []Task) benchDoc {
 			Arm: arm, Runs: s.runs, Tasks: len(s.tasks),
 			PassAt1: round(s.passAt1(), 4), USDPerRun: round(s.mean(s.cost), 4),
 			SecondsMean: round(s.mean(s.seconds), 1), SecondsMedian: round(s.median(), 1),
+			SecondsP50: round(s.percentile(50), 1), SecondsP95: round(s.percentile(95), 1), SecondsP99: round(s.percentile(99), 1),
 			CallsMean:    round(s.mean(s.calls), 2),
 			TokensInMean: whole(s.mean(s.in)), TokensOutMean: whole(s.mean(s.out)), TokensCachedMean: whole(s.mean(s.cached)),
 		})
@@ -414,7 +439,8 @@ func (r summary) document(ts []Task) benchDoc {
 		for _, arm := range r.arms {
 			if s := r.byFamily[arm][f]; s != nil {
 				e.arms = append(e.arms, arm)
-				e.vals = append(e.vals, familyArm{round(s.passAt1(), 4), round(s.mean(s.cost), 4), round(s.mean(s.seconds), 1)})
+				e.vals = append(e.vals, familyArm{round(s.passAt1(), 4), round(s.mean(s.cost), 4), round(s.mean(s.seconds), 1),
+					round(s.percentile(50), 1), round(s.percentile(95), 1), round(s.percentile(99), 1)})
 			}
 		}
 		d.Families = append(d.Families, e)

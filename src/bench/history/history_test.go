@@ -108,8 +108,8 @@ func TestReportJSON(t *testing.T) {
 		{"one arm, one task", []Record{
 			run("own-1", Ownership, AhtoOnly, 1, true, 7.0, 0.01, 1000, 100, 5000, 1, at),
 		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:03:10Z","model":"sonnet","runs":1,"tasks":1,"seeds":1,
-			"arms":[{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_median":7,"calls_mean":1,"tokens_in_mean":1000,"tokens_out_mean":100,"tokens_cached_mean":5000}],
-			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}}],
+			"arms":[{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_median":7,"seconds_p50":7,"seconds_p95":7,"seconds_p99":7,"calls_mean":1,"tokens_in_mean":1000,"tokens_out_mean":100,"tokens_cached_mean":5000}],
+			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_p50":7,"seconds_p95":7,"seconds_p99":7}}],
 			"questions":[{"id":"own-1","family":"ownership","repo":"o/r","commit":"0123456789ab","question":"Who is the author of the most lines of the file src/make.bat as it is at that commit, by git blame?",
 				"ahto_only":{"passed":1,"runs":1,"usd_per_run":0.01,"seconds_mean":7}}]}`},
 		{"two arms, an unknown task, rounding", []Record{
@@ -120,11 +120,11 @@ func TestReportJSON(t *testing.T) {
 			run("gone-1", HotSpot, FilesGit, 2, true, 1, 0.01, 0, 0, 0, 0, at),
 		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:04:10Z","model":"sonnet","runs":5,"tasks":3,"seeds":2,
 			"arms":[
-				{"arm":"files_git","runs":4,"tasks":3,"pass_at_1":0.8333,"usd_per_run":0.025,"seconds_mean":10.5,"seconds_median":10.5,"calls_mean":1.5,"tokens_in_mean":2,"tokens_out_mean":0,"tokens_cached_mean":0},
-				{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8,"seconds_median":8,"calls_mean":1,"tokens_in_mean":1,"tokens_out_mean":3,"tokens_cached_mean":0}],
+				{"arm":"files_git","runs":4,"tasks":3,"pass_at_1":0.8333,"usd_per_run":0.025,"seconds_mean":10.5,"seconds_median":10.5,"seconds_p50":10,"seconds_p95":20,"seconds_p99":20,"calls_mean":1.5,"tokens_in_mean":2,"tokens_out_mean":0,"tokens_cached_mean":0},
+				{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8,"seconds_median":8,"seconds_p50":8,"seconds_p95":8,"seconds_p99":8,"calls_mean":1,"tokens_in_mean":1,"tokens_out_mean":3,"tokens_cached_mean":0}],
 			"families":[
-				{"family":"ownership","files_git":{"pass_at_1":0.5,"usd_per_run":0.025,"seconds_mean":10.5},"ahto_only":{"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8}},
-				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}}],
+				{"family":"ownership","files_git":{"pass_at_1":0.5,"usd_per_run":0.025,"seconds_mean":10.5,"seconds_p50":10,"seconds_p95":11,"seconds_p99":11},"ahto_only":{"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8,"seconds_p50":8,"seconds_p95":8,"seconds_p99":8}},
+				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5,"seconds_p50":1,"seconds_p95":20,"seconds_p99":20}}],
 			"questions":[
 				{"id":"hot-1","family":"hot_spot","repo":"o/r","commit":"0123456789ab","question":"Which file was changed by the most non-merge commits committed from 2025-01-01T00:00:00Z up to 2025-02-01T00:00:00Z?",
 					"files_git":{"passed":1,"runs":1,"usd_per_run":0.04,"seconds_mean":20}},
@@ -143,6 +143,36 @@ func TestReportJSON(t *testing.T) {
 		if string(got) != want.String() {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, want.String())
 		}
+	}
+}
+
+// TestPercentile checks the nearest-rank seconds percentiles by hand on 20 known run times
+// (listed out of order), on 1 run, on 48 runs (p99 is the slowest) and on an arm with none.
+func TestPercentile(t *testing.T) {
+	stats := func(v ...float64) *armStats { return &armStats{secs: v, runs: len(v)} }
+	// sorted 1..20: p50 is rank 10, p95 rank 19, p99 rank 20
+	s := stats(13, 2, 20, 7, 1, 16, 9, 4, 18, 11, 6, 15, 3, 19, 8, 12, 5, 17, 10, 14)
+	for pct, want := range map[int]float64{50: 10, 95: 19, 99: 20, 1: 1, 100: 20} {
+		if got := s.percentile(pct); got != want {
+			t.Errorf("20 runs p%d: got %v, want %v", pct, got, want)
+		}
+	}
+	if got := s.median(); got != 10.5 {
+		t.Errorf("median keeps the mean of the two middle runs: got %v", got)
+	}
+	if got := stats(7).percentile(99); got != 7 {
+		t.Errorf("one run p99: got %v", got)
+	}
+	v := make([]float64, 48)
+	for i := range v {
+		v[i] = float64(48 - i)
+	}
+	big := stats(v...)
+	if big.percentile(99) != 48 || big.percentile(95) != 46 || big.percentile(50) != 24 {
+		t.Errorf("48 runs: p50 %v p95 %v p99 %v", big.percentile(50), big.percentile(95), big.percentile(99))
+	}
+	if got := newStats().percentile(99); got != 0 {
+		t.Errorf("no runs: got %v, want 0", got)
 	}
 }
 
