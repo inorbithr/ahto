@@ -37,7 +37,7 @@ type RunOptions struct {
 	// Between, when set, is called after each published slice while blobs remain. It may
 	// close l and open the lake again (ahto parse does, so a writer that waits for the
 	// lock gets it); it returns the lake the next slice writes to. An error ends the run;
-	// the slices published stay.
+	// the slices published stay. It may return ErrYield to stop after the slice.
 	Between func(ctx context.Context) (*lake.Lake, error)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
@@ -52,6 +52,11 @@ type RunOptions struct {
 	// the end of each pass. It is called from one goroutine.
 	Progress func(done, total int64)
 }
+
+// ErrYield is what a Between returns to end the run cleanly after a published slice: the
+// blobs left are not parsed, and the next Run over the same lake picks them up from the
+// seen index. Run returns it with the stats so far.
+var ErrYield = errors.New("parse: yielded after a slice; the next run continues")
 
 // DefaultSlice is the blobs one lake run parses before it publishes, when RunOptions.Slice
 // is 0: some two minutes of work at the 265 blobs a second the demo server parsed on
@@ -302,6 +307,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			todo = todo[n:]
 			if done < total && o.Between != nil {
 				if l, err = o.Between(ctx); err != nil {
+					st.Duration = time.Since(t0)
 					return st, err
 				}
 			}

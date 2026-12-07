@@ -4714,3 +4714,37 @@ parse total 39,465 files, 29.8 s of parse, 65 s wall, peak RSS 2.76 GB. Branch: 
 peak RSS 1.52 GB. A lake-wide `ahto parse` of the same backlog on the branch (36,858 blobs) took 29.5 s and published 21
 manifests in slices. A scratch gateway (`ahto serve --stdio`, own data directories, GOMEMLIMIT 2500MiB, query 2GB,
 search 512MiB, answer 128MiB) on the synced lake answered initialize, tools/list and `source_list_repositories`.
+
+## A long sync job gives the lake back between parse slices (2026-12-07, issue 1111)
+
+Asked: the syncer runs one job at a time from one queue, so closing the lake inside a job (what `ahto parse` does
+between slices) does not let a queued sync or a push webhook start. A long parse should hand the slot back.
+
+Found: `Syncer.run` is one loop that takes a job id from `queue` and returns when the job is done; the write slot
+(`Syncer.write`) is only contended by `Remove` and `OpenWrite` callers. So the gap has to be at the queue: the job must
+leave the loop and come back behind the others.
+
+Decided:
+
+- `parse.ErrYield`: a `Between` returns it to end the run cleanly after a published slice. `Run` returns the stats and
+  the error; the slices published stay, and the next run over the same repositories lists only what the seen index does
+  not hold. `syncer.RefreshOptions` gains `Slice`, `Yield` (asked after each slice while blobs remain), `ParseOnly` (a
+  continuation skips the read models and functions) and `ParseBase` (added to the step's done and total). `Refresh`
+  returns true when it yielded; `Run` returns `ErrYielded` with the crawl's result.
+- `Syncer.othersWait` is the yield test: another job in the queue, or a caller of `OpenWrite` waiting for the write
+  slot (`Remove`, an advisory sync). With nothing waiting the parse keeps the lake and its slices, as before; the cost
+  of a gap is one reopen and one candidate listing.
+- The yielding job is not a new job. It goes back to `queued` (stage "waiting"), keeps its id, its `Started` time and its
+  parse step, with `resume`, the crawl's result and the blobs done so far, and its id is put at the back of the queue.
+  The repository still has one visible job (`ActiveJob`, `sync`, `Sync` return it). When it runs again it opens the lake,
+  parses the rest from the seen index and finishes as done with the first pass's result. Step counts continue from the
+  blobs done, over the whole job's total.
+- A push or change that arrives while the continuation is queued (`follow`) clears `resume`: the job then crawls first,
+  then parses what is left, so the new commits are not missed and no second job appears.
+- `Options.ParseSlice` sets the slice (default `parse.DefaultSlice`, 50,000 blobs).
+
+Built: `TestParseYieldsToQueuedJob` in `src/syncer/syncer_test.go`: a long job (6 Go blobs, slice 1) and a queued second
+job; the second starts before the first finishes, the repository has one job, the counts only rise, 7 blobs are parsed
+in the end. With `othersWait` forced to false the second job starts after the first finished and the test fails.
+
+Not done: a job that yields on every slice behind a steady stream of webhooks parses slowly; the slice is the knob.

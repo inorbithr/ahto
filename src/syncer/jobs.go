@@ -99,6 +99,12 @@ type job struct {
 	in       crawl.Input
 	opt      crawl.Options
 	interval *time.Duration // the schedule an add sets once the repository exists
+	// resume is a job whose parse gave the lake back between slices and waits at the back
+	// of the queue: it parses what is left and does not crawl again. res is the crawl it
+	// did, and base the parse blobs done so far, for the step's counts.
+	resume bool
+	res    crawl.Result
+	base   int64
 }
 
 // Options configure a Syncer.
@@ -121,6 +127,9 @@ type Options struct {
 	// Watch is how often the refs of each folder of the lake are looked at; a change
 	// syncs the folder (watch.go). Default 2 seconds; below 0 turns watching off.
 	Watch time.Duration
+	// ParseSlice is how many blobs a job parses before it gives the lake's write lock back
+	// when other jobs wait (parse.RunOptions.Slice). 0 means parse.DefaultSlice.
+	ParseSlice int
 }
 
 // Defaults of Options and the queue.
@@ -155,6 +164,7 @@ type Syncer struct {
 	checked map[string]time.Time
 	queue   chan string
 	write   chan struct{} // the write slot: jobs and Remove take it in turn
+	waiting atomic.Int32  // callers of OpenWrite that wait for the write slot
 	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
 	changed broadcast.Signal
 
@@ -316,6 +326,8 @@ func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
 	y.mu.Lock()
 	for _, id := range y.order {
 		if j := y.jobs[id]; j.Repo == repo.RepoID && j.State == StateQueued {
+			// A job that waits to continue its parse crawls first now: the push is new.
+			j.resume = false
 			y.mu.Unlock()
 			return j.Job, nil
 		}
@@ -432,8 +444,25 @@ func (y *Syncer) run(id string) {
 	if !ok || j.State != StateQueued {
 		return
 	}
-	y.update(j, func(j *job) { j.State, j.Stage, j.Started = StateRunning, "waiting", time.Now().UTC() })
+	y.update(j, func(j *job) { j.State, j.Stage = StateRunning, "waiting"
+		if j.Started.IsZero() {
+			j.Started = time.Now().UTC()
+		}
+	})
 	res, err := y.crawl(j)
+	if errors.Is(err, ErrYielded) {
+		// The lake is free; the rest of the parse goes behind the jobs that wait. The same
+		// job stays, queued, with its step's counts, so the repository has one job.
+		y.update(j, func(j *job) {
+			j.State, j.Stage, j.resume, j.res = StateQueued, "waiting", true, res
+			if j.Step != nil && j.Step.Name == crawl.StageParse {
+				j.base = j.Step.Done
+			}
+		})
+		y.opt.Logger.Info().Str("job", id).Str("repository", j.RepoName).Msg("sync: job gave the lake back between parse slices")
+		y.requeue(id)
+		return
+	}
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -465,14 +494,40 @@ func (y *Syncer) run(id string) {
 	ev.Str("job", id).Str("kind", j.Kind).Str("trigger", j.Trigger).Str("repository", j.RepoName).Str("status", res.Status).Msg("sync: job finished")
 }
 
+// requeue puts a job that yielded at the back of the queue.
+func (y *Syncer) requeue(id string) {
+	select {
+	case y.queue <- id:
+	default:
+		// Full: the jobs behind it are the point; wait for room off the loop.
+		go func() {
+			select {
+			case y.queue <- id:
+			case <-y.ctx.Done():
+			}
+		}()
+	}
+}
+
+// othersWait is whether a job or a caller of OpenWrite waits for the lake: the running
+// parse gives it back between slices then.
+func (y *Syncer) othersWait() bool { return len(y.queue) > 0 || y.waiting.Load() > 0 }
+
 func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	l, release, err := y.OpenWrite(y.ctx)
 	if err != nil {
 		return crawl.Result{}, err
 	}
 	defer release()
+	y.mu.Lock()
+	resume, base, prev := j.resume, j.base, j.res
+	var started time.Time
+	if j.Step != nil {
+		started = j.Step.Started
+	}
+	y.mu.Unlock()
 	in, o := j.in, j.opt
-	if j.Kind == KindSync {
+	if !resume && j.Kind == KindSync {
 		if _, in, o, err = Again(l, j.Repo, y.opt.Version); err != nil {
 			return crawl.Result{}, err
 		}
@@ -483,7 +538,6 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	// all "crawling".
 	// Step carries the crawl's own stage and counts; the reports come at most every
 	// 100 ms per stage, so each one is kept.
-	var started time.Time
 	progress := func(p crawl.Progress) {
 		s := "crawling"
 		switch p.Stage {
@@ -501,13 +555,23 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			j.Step = &Step{Name: p.Stage, Done: p.Done, Total: p.Total, Detail: p.Detail, Started: started}
 		})
 	}
-	return Run(y.ctx, l, in, o, RefreshOptions{Progress: progress}, y.opt.Logger)
+	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait}
+	if resume {
+		ro.ParseOnly, ro.ParseBase, ro.Repos = true, base, []string{prev.RepoID}
+		if Refresh(y.ctx, l, ro, y.opt.Logger) {
+			return prev, ErrYielded
+		}
+		return prev, nil
+	}
+	return Run(y.ctx, l, in, o, ro, y.opt.Logger)
 }
 
 // OpenWrite opens the lake for writing: it takes the write slot, then the lake's write
 // lock, waiting up to LockWait for another process that holds it. Jobs outside the
 // syncer, such as an advisory sync, use it to wait their turn with the crawls.
 func (y *Syncer) OpenWrite(ctx context.Context) (*lake.Lake, func(), error) {
+	y.waiting.Add(1)
+	defer y.waiting.Add(-1)
 	select {
 	case y.write <- struct{}{}:
 	case <-ctx.Done():

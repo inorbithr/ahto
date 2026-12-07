@@ -397,3 +397,71 @@ func TestRunParsesOnlyItsOwnRepository(t *testing.T) {
 		t.Fatalf("%d blobs parsed, parse total %d; want only the synced repository's 1", n, total)
 	}
 }
+
+// TestParseYieldsToQueuedJob: a job with a long parse gives the lake back between slices,
+// so a job that waits runs in the gap instead of after the whole parse (#1111: a push
+// webhook waited hours behind a 4.4 million file backlog). The yielding job stays one job
+// of its repository, and its counts run from 0 to the whole parse.
+func TestParseYieldsToQueuedJob(t *testing.T) {
+	long := gittest.Init(t)
+	for i := range 6 {
+		gittest.Commit(t, long, "f"+string(rune('a'+i))+".go", "package p\n\nfunc F() {}\n// "+string(rune('a'+i))+"\n", "c")
+	}
+	short := gittest.Init(t)
+	gittest.Commit(t, short, "s.go", "package s\n\nfunc S() {}\n", "first")
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(y.Close)
+	y.AllowLocal(true)
+	// Both wait before the queue starts, so the first one sees the second at its first slice.
+	a, err := y.Add(AddRequest{URL: long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := y.Add(AddRequest{URL: short})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	a, steps := watch(t, y, a.ID)
+	b = wait(t, y, b.ID)
+	if a.State != StateDone || b.State != StateDone {
+		t.Fatalf("jobs finished as %+v and %+v", a, b)
+	}
+	if !b.Started.Before(a.Finished) {
+		t.Fatalf("the queued job started %s, after the long job finished %s", b.Started, a.Finished)
+	}
+	if n := len(y.Jobs("")); n != 2 {
+		t.Fatalf("%d jobs listed, want one per repository", n)
+	}
+	var last int64
+	for _, st := range steps {
+		if st.Name != crawl.StageParse {
+			continue
+		}
+		if st.Done < last || st.Done > st.Total {
+			t.Fatalf("parse counts went wrong: %+v", steps)
+		}
+		last = st.Done
+	}
+	// Every blob of the long repository is parsed in the end, from the seen index on.
+	l, err := lake.Open(t.Context(), y.settings, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(t.Context(), "SELECT count(DISTINCT blob_oid) FROM parse_status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := res.Rows[0][0].(int64); n != 7 {
+		t.Fatalf("%d blobs parsed, want 7", n)
+	}
+}
