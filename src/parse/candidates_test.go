@@ -303,6 +303,21 @@ func TestCheckSpaceEstimate(t *testing.T) {
 	if err := run(0, 999, History{Tables: 100, Source: 1000}, true); !errors.Is(err, ErrNoSpace) {
 		t.Errorf("tables-only history was used for a syntax_nodes run: %v", err)
 	}
+	// Mixed history (some blobs parsed without syntax_nodes) blends to 0.58, which with the
+	// headroom is 0.73; a run with syntax_nodes needs about 0.93, so it gets at least 1.
+	mixed := History{Tables: 100, Nodes: 480, Source: 1000, Mixed: true}
+	if err := run(0, 999, mixed, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("mixed history under-estimated a syntax_nodes run: %v", err)
+	}
+	if err := run(0, 1000, mixed, true); err != nil {
+		t.Errorf("mixed history, 1000 needed: %v", err)
+	}
+	if err := run(0, 100, History{Tables: 10, Source: 1000}, false); err != nil {
+		t.Errorf("the floor of 0.05 needs 50: %v", err)
+	}
+	if err := run(0, 49, History{Tables: 10, Source: 1000}, false); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("a tiny ratio was not floored: %v", err)
+	}
 	// A negative min_free_bytes turns the check off, whatever is free.
 	if err := run(-1, 0, measured, true); err != nil {
 		t.Errorf("the off switch did not skip the check: %v", err)
@@ -327,7 +342,15 @@ func TestMeasureHistory(t *testing.T) {
 	if err != nil || h.Tables <= 0 || h.Nodes <= 0 || h.Source <= 0 {
 		t.Fatalf("after a parse: %+v, %v; want tables, nodes and source bytes", h, err)
 	}
-	if _, ok := h.Ratio(true); !ok {
-		t.Errorf("no ratio from %+v", h)
+	if _, ok := h.Ratio(true); !ok || h.Mixed {
+		t.Errorf("a syntax_nodes-only history: %+v", h)
+	}
+	// A run without syntax_nodes over new blobs makes the history mixed.
+	crawlOwn(t, l, s, "c.go")
+	if _, err := Run(t.Context(), l, RunOptions{NoSyntaxNodes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = measure(t.Context(), l); err != nil || !h.Mixed {
+		t.Errorf("after a run without syntax_nodes: %+v, %v; want Mixed", h, err)
 	}
 }

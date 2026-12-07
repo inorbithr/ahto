@@ -358,6 +358,7 @@ const (
 	defaultNodeRatio = 1.0
 	defaultRowRatio  = 0.5
 	spaceHeadroom    = 1.25
+	minRatio         = 0.05 // a lake of huge source and few table bytes cannot make the estimate near zero
 )
 
 // History is what the lake's published parse runs wrote: the bytes of the parsing tables
@@ -365,6 +366,9 @@ const (
 // parsed from.
 type History struct {
 	Tables, Nodes, Source int64
+	// Mixed is true when some parsed blobs have no syntax_nodes rows (a run without them),
+	// so the measured ratio is lower than a run with them will write.
+	Mixed bool
 }
 
 // Ratio is the bytes written per source byte that h measured for a run with or without
@@ -385,6 +389,7 @@ func (h History) Ratio(nodes bool) (float64, bool) {
 // of the blobs parse_status says were parsed.
 func measure(ctx context.Context, l *lake.Lake) (History, error) {
 	var h History
+	var nodeRows int64
 	for table, files := range l.Current().Tables {
 		if !slices.Contains(lake.ParseTables, table) {
 			continue
@@ -392,6 +397,7 @@ func measure(ctx context.Context, l *lake.Lake) (History, error) {
 		for _, f := range files {
 			if table == lake.TableSyntaxNodes {
 				h.Nodes += f.Bytes
+				nodeRows += f.Rows
 			} else {
 				h.Tables += f.Bytes
 			}
@@ -405,7 +411,7 @@ func measure(ctx context.Context, l *lake.Lake) (History, error) {
 		return h, err
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(ctx, "SELECT coalesce(sum(bytes), 0)::BIGINT FROM parse_status WHERE status IN ('"+lake.ParseOK+"', '"+lake.ParseSyntaxError+"')")
+	res, err := e.SQL(ctx, "SELECT coalesce(sum(bytes), 0)::BIGINT, coalesce(sum(nodes), 0)::BIGINT FROM parse_status WHERE status IN ('"+lake.ParseOK+"', '"+lake.ParseSyntaxError+"')")
 	if err != nil {
 		return h, err
 	}
@@ -413,8 +419,10 @@ func measure(ctx context.Context, l *lake.Lake) (History, error) {
 		switch v := res.Rows[0][0].(type) {
 		case int64:
 			h.Source = v
-		case float64:
-			h.Source = int64(v)
+		}
+		// parse_status.nodes counts the tree's nodes whether or not syntax_nodes kept them.
+		if v, ok := res.Rows[0][1].(int64); ok {
+			h.Mixed = nodeRows < v
 		}
 	}
 	return h, nil
@@ -443,7 +451,10 @@ func (c *spaceCheck) factor(ctx context.Context, l *lake.Lake, o RunOptions, nod
 		}
 		if h, err := get(ctx); err == nil {
 			if r, ok := h.Ratio(nodes); ok {
-				c.ratio = r * spaceHeadroom
+				c.ratio = max(r*spaceHeadroom, minRatio)
+				if nodes && h.Mixed {
+					c.ratio = max(c.ratio, defaultNodeRatio)
+				}
 			}
 		}
 	}
