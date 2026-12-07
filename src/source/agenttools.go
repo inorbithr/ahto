@@ -398,11 +398,11 @@ func isTestFile(col string, poly bool) string {
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
 var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+  s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc, s.exported`
 
 // nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols and
 // DeclLineSQL read.
-const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc`
+const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc, exported`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
 // clause over f and symbols s, or nsym s for a name) with line: the line after the last
@@ -413,7 +413,7 @@ func addSymbols(p *parts, name, from string, args ...any) {
 	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
 	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM `+name+`_s WHERE name_line IS NULL`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
+  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc, ds.exported
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
 }
 
@@ -1347,9 +1347,9 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	// read for those rows' files and not for every changed file.
 	p.sql("sxr", `SELECT *, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call))
 	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM sxr)`)
-	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, s.exported, `+languageSQL("x.path")+` AS language
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, x.exported, `+languageSQL("x.path")+` AS language
 FROM sxr x
-JOIN (SELECT blob_oid, idx, exported FROM symbols WHERE blob_oid IN (SELECT blob_oid FROM sxr)) s ON s.blob_oid = x.blob_oid AND s.idx = x.idx LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
+LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
 	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
 		", sx.signature, sx.exported, sx.language", "signature", "exported", "language"), nil, nil
 }
