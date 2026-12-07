@@ -226,3 +226,31 @@ written files and the proxy command from them were checked. Note: the entries ca
 settings or `AHTO_SETTINGS_FILE`); a gateway started with `--config <file>` needs the same
 file for the helper and the proxy.
 
+
+## Amendment 2026-12-07: the helper follows --mcp-url, the entry scope is user, loopback has no exemption
+
+Asked: three bugs found against a gateway in a container started with `--listen 127.0.0.1:8088`
+(#1128, #1129, #1130).
+
+Found and decided:
+
+- #1128. `chooseAuth` built the helper with `--listen` only when there was no `--helper-prefix`,
+  so a prefixed helper fell back to the container's `protocol.listen` (8080). The host and port
+  of `--mcp-url` are now parsed once, before the prefix branch, and both helpers carry them. The
+  proxy already carried `--url`, so it needed no change.
+- #1129. Setup has always written Claude Code's entry at user scope: the table in docs/mcp.md
+  says `--scope user`, the skill goes in the user folder, the tap is in the user config, and
+  `refresh` replaces an entry in whichever of local or user scope it is found. Only the
+  container example in docs/mcp.md said local scope. Code kept, docs fixed: one gateway per
+  machine is the model. Nothing existing breaks, since no scope changed. The page and
+  `ahto setup --help` now say that `--agent-role owner` at user scope puts the owner's rights in
+  every project, and that a folder-only entry is added by hand at local scope.
+- #1130. `Service.Authorize` (src/identity/authorize.go) lets a loopback caller skip only the
+  authority lease check. A session is still required for every call when the node holds a log
+  (`authority.member: true`), and `Service.on()` is just `log != nil`. The code is right and
+  docs/identity.md was wrong; its "When it applies" now has two conditions and says loopback
+  callers need a session too. docs/gateway.md already said so.
+
+Built: `cli/setup.go` (helper and help text), tests `TestSetupHelperPrefixKeepsTheMCPURLPort` and
+`TestSetupClaudeEntryScope`, and the two docs pages. Seen but left: docs/debugger.md line 316
+says "On a loopback gateway nothing changes: no sign-in", true only without `authority.member`.

@@ -375,10 +375,43 @@ func TestSplitTOMLTable(t *testing.T) {
 	}
 }
 
+// The helper dials the host and port of --mcp-url, also behind --helper-prefix: a gateway
+// started with --listen on another port has no protocol.listen to fall back to inside its
+// container (#1128).
+func TestSetupHelperPrefixKeepsTheMCPURLPort(t *testing.T) {
+	s, _, _ := fakeSetup(t, "claude")
+	s.url = "http://127.0.0.1:8088/mcp"
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088"; s.helper != want {
+		t.Errorf("helper %q, want %q", s.helper, want)
+	}
+}
+
+// A new Claude Code entry is written at user scope, as docs/mcp.md says, with the helper
+// that dials --mcp-url's port, and an entry already at local scope is replaced in place
+// (#1129).
+func TestSetupClaudeEntryScope(t *testing.T) {
+	s, _, calls := fakeSetup(t, "claude")
+	s.url = "http://127.0.0.1:8088/mcp"
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"claude mcp get ahto",
+		`claude mcp add-json --scope user ahto {"headersHelper":"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088","type":"http","url":"http://127.0.0.1:8088/mcp"}`}
+	if got := strings.Join(*calls, "\n"); got != strings.Join(want, "\n") {
+		t.Errorf("commands:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}
+
 func TestSetupChoosesAuth(t *testing.T) {
 	s, _, _ := fakeSetup(t, "claude")
 	s.probe = func(context.Context, string) (bool, error) { return true, nil }
-	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers" {
+	if err := s.chooseAuth(t.Context(), "auto", "docker exec ahto"); err != nil || !s.identity || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080" {
 		t.Fatalf("auto on, prefix: %v %v %q", err, s.identity, s.helper)
 	}
 	if got := strings.Join(s.proxy, " "); got != "docker exec ahto ahto mcp-proxy --url http://127.0.0.1:8080/mcp" {
@@ -389,7 +422,7 @@ func TestSetupChoosesAuth(t *testing.T) {
 		t.Fatalf("auto on, no prefix: %v %q", err, s.helper)
 	}
 	s.identity, s.member = false, true
-	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --member" ||
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
 		!slices.Equal(s.proxy[len(s.proxy)-2:], []string{"http://127.0.0.1:8080/mcp", "--member"}) {
 		t.Fatalf("member: %v %q %v", err, s.helper, s.proxy)
 	}

@@ -68,7 +68,9 @@ func SetupCommand() *ucli.Command {
 			"gateway with the same sign-in. --agent-role says whose rights those sessions carry: member (the\n" +
 			"default) is an agent credential of its own, a device key admitted as a member, that reads and cannot\n" +
 			"write; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
-			"--helper-prefix \"docker exec ahto\".\n" +
+			"--helper-prefix \"docker exec ahto\" (the helper still dials the host and port of --mcp-url).\n" +
+			"Claude Code's entry is written at user scope, so every project has it; with --agent-role owner that\n" +
+			"is the owner's rights everywhere, so add it at local scope by hand to keep it to one folder.\n" +
 			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
 			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
 			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
@@ -451,20 +453,24 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	if s.member {
 		proxy = append(proxy, "--member")
 	}
-	if prefix != "" {
-		s.helper = prefix + " ahto mcp-headers" + role
-		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)
-		return nil
-	}
+	// The helper dials the gateway at the host and port of --mcp-url, with or without a
+	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
+	// another port than its own protocol.listen.
 	u, err := url.Parse(s.url)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("--mcp-url %q has no host", s.url)
+	}
+	listen := " --listen " + shellQuote(u.Host) + role
+	if prefix != "" {
+		s.helper = prefix + " ahto mcp-headers" + listen
+		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)
+		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "ahto"
 	}
-	s.helper = shellQuote(exe) + " mcp-headers --listen " + shellQuote(u.Host) + role
+	s.helper = shellQuote(exe) + " mcp-headers" + listen
 	s.proxy = append([]string{exe}, proxy...)
 	return nil
 }
