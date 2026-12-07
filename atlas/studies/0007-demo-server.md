@@ -1847,6 +1847,19 @@ of one per unit (the advisories and speed services had the same gap).
   such wait yet, so anyone probing right after it still sees the 502: the follow-up of the
   section above stays open for the script.
 
+## Demo 073b45a2 (2026-12-07)
+
+- **Demo.** main 073b45a2 (`v0.2.0-10-g073b45a2`) deployed, finished at 00:37:20 UTC, once
+  main CI on it was green. Since 82cbca66 it carries #1056 (the record above), #1057 (the
+  egress proxy reuses its 32 KB copy buffers: 21.6% fewer bytes per proxied request) and
+  #1058 (known header names skip the tap's secret scan, with the same masking verdict).
+- **Checks.** The operator's check waited for `/api/readyz`, which answered 200 on the 11th
+  try (about 20 s after the restart); after it, every probe answered 200 the first time, with
+  no 502: demo.ahto.dev `/`, `/docs` and `/api/healthz` (three times, 0.204 to 0.212 s) and
+  ahto.dev. The served version (`/api/openapi.json`) is `v0.2.0-10-g073b45a2`.
+- **Public safety.** Clean over the demo and ahto.dev: only loopback, documentation and
+  this-network addresses, masked emails and placeholder paths, all dismissed.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
