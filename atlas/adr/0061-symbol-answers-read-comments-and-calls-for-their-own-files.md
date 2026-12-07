@@ -279,4 +279,11 @@ whichever way it was written (a CASE with a WHEN per extension: about 4 ms; a co
 2.5 ms; a Go scalar `language_of`: about the same, and the build-time hook it needed), and a
 client can tell the language from the path's extension. `language_of`, the hook
 `query.LanguageOf` and the `parse` init that set it are removed; nothing else used them.
-Numbers for the shipped design are in the pull request.
+Measured after the drop (16 alternating pairs of main and branch builds, `-benchtime 20x`, host
+load 21 to 24, so noisy): `BenchmarkAgentImpact/ahto` main mean 82.9 ms, median 75.5, min 71.9;
+branch mean 96.9, median 82.3, min 76.3; the best 8 of 16 average 73.9 against 78.7 ms (+6.5%).
+The language was therefore not the whole cost: dropping it did not bring the call under 5% on this
+host, which is why the gate has to decide. `BenchmarkAgentChangePaths/ahto` (explain_change on a
+path, the shared sections; it now asserts at least 6 rows, since it ran as a 1 ms
+failure-shaped answer before) main mean 95.0, median 89.4, min 85.7; branch mean 91.4, median
+90.1, min 85.3: no change.
