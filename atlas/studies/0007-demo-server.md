@@ -2075,22 +2075,33 @@ Not proven: the demo unit's 9.96 GB, which these runs did not reproduce.
 
 Asked: #1118's follow-up measured Supersede at 3.11 GiB with 48 CPUs and 1.66 GiB with DuckDB's threads capped at 8 (23 GB of parse tables), and found that nothing sets DuckDB's thread count and that every `query.Open` is its own engine with the whole `query_memory`, while the Go limit subtracts `query_memory` once.
 
-Found in the code (2026-12-07): the parse stage's engines never run at the same time. `candidates` and `measure` close their engine before the run goes on, and `Supersede` opens and closes its own at the end of each slice. So a parse run adds at most one engine to the gateway's. Sharing one engine for the whole run does not fit: an engine reads the manifest as it was when it opened, Supersede needs the raw views and the run's own spill folder, and the manifest changes after every slice. The simpler sound rule is a share: an engine a stage opens (candidates, measure, Supersede, derive, compaction, gc, login resolution, the seen check) gets half of `query_memory` (`Limits.MaintenanceMemory`), and `Limits.GoMemoryLimit` subtracts the gateway's `query_memory` plus that half (`Limits.DuckDBBytes`). On a 10 GiB unit with `query_memory: 3GB` the derived Go limit goes from 5.0 to 3.3 GiB; the demo sets `GOMEMLIMIT=4GiB` itself and is not changed. With `query_memory: 4GB` on 10 GiB the floor (a quarter of the host) now binds, so Go plus DuckDB leaves 19% free, not 20%.
+Found in the code (2026-12-07): the parse stage's engines never run at the same time. `candidates` and `measure` close their engine before the run goes on, and `Supersede` opens and closes its own at the end of each slice. So a parse run adds at most one engine to the gateway's. Sharing one engine for the whole run does not fit: an engine reads the manifest as it was when it opened, Supersede needs the raw views and the run's own spill folder, and the manifest changes after every slice. The simpler sound rule is a share: an engine a stage opens (candidates, measure, Supersede, derive, compaction, gc, login resolution, the seen check) gets `lake.limits.stage_memory`, by default half of `query_memory` (`Limits.StageLimit`, chosen in one place, `stageMemory` in the query package). `Limits.DuckDBBytes` is the gateway's engine plus that share, held to half of the host (both cut by one factor when over), and `Limits.GoMemoryLimit` subtracts it, so the Go limit is never under a quarter of the host and a quarter is free for what no budget counts. The default `query_memory: 50%` plus its half share is 75%, so it now runs as 33% and 17%. On a 10 GiB unit with `query_memory: 3GB` the derived Go limit goes from 5.0 to 3.3 GiB; the demo sets `GOMEMLIMIT=4GiB` itself and is not changed. `ParseWorkers` counts the gateway's engine and not the stage share, because a stage engine never runs while the workers parse; its worker count on a derived Go limit rises (64 CPUs, 10 GiB, `query_memory: 3GB`: 10 to 15).
 
-Decision: every engine is opened in `openViews`, which sets the thread count from `Limits.EngineThreads`: `lake.limits.query_threads` when set, else the CPUs, or fewer when the engine's memory holds fewer at 256 MiB per thread. A 3GB engine gets 11 threads on 48 CPUs and the half share 5; a query worker (a quarter of `query_memory`) gets 2 or 3. One `query: engine threads` line, with `chosen_by`, is logged per distinct choice and process. The parse workers' rule (#1123) is unchanged and still counts `query_memory` once, as workers do not run while a stage engine does.
+Decision: every engine is opened in `openViews`, which sets the thread count from `Limits.EngineThreads`: `lake.limits.query_threads` when set, else the CPUs, or fewer when the engine's memory holds fewer at 256 MiB per thread. A 3GB engine gets 11 threads on 48 CPUs and the half share 5; a query worker (a quarter of `query_memory`) gets 2 or 3. One `query: engine threads` line, with `chosen_by`, is logged per distinct choice and process.
 
-Measured on a Linux test host (48 CPUs): torvalds/linux cloned at depth 1 through a rate-limited proxy, then `ahto serve` in a 10G memory scope with `GOMEMLIMIT=4GiB`, `query_memory: 3GB`, `syntax_nodes` off, 12 parse workers, a query every two seconds. 65,880 source files parsed in two slices; peak memory is RssAnon of every process in the scope, sampled every 50 ms. "A" is a parse of a crawled lake, "B" a second sync after the tree-sitter parse version was raised, so every blob is parsed again and Supersede runs. Two runs each (one for the first B-head, whose first run lost the network):
+Measured 1, a Linux test host (48 CPUs): torvalds/linux at depth 1 through a rate-limited proxy, `ahto serve` in a 10G memory scope with `GOMEMLIMIT=4GiB`, `query_memory: 3GB`, `syntax_nodes` off, 12 parse workers, a query every two seconds; 65,880 source files. Peak is RssAnon of every process in the scope, sampled every 50 ms. "A" is a parse of a crawled lake, "B" a second sync after the tree-sitter parse version was raised, so Supersede runs. Two runs each:
 
-| Case | Binary | Peak anon (GiB) | Sync wall (s) | Query p50 / max (s) |
-|---|---|---|---|---|
-| A parse | main | 4.28, 4.05 | 28, 34 | 0.024 / 0.32 |
-| A parse | head | 4.50, 3.53 | 30, 42 | 0.022 / 0.20 |
-| B reparse | main | 4.22, 3.41 | 30, 36 | 0.12 / 0.26 |
-| B reparse | head | 3.52, 3.66 | 44, 32 | 0.03 / 0.17 |
+| Case | Binary | Peak anon (GiB) | Sync wall (s) |
+|---|---|---|---|
+| A parse | main | 4.28, 4.05 | 28, 34 |
+| A parse | head | 4.50, 3.53 | 30, 42 |
+| B reparse | main | 4.22, 3.41 | 30, 36 |
+| B reparse | head | 3.52, 3.66 | 44, 32 |
 
-Read: the peak is the Go heap at its 4 GiB limit during the parse itself, and the runs differ by more than main and head do; this lake is 1.2 GB, so Supersede stays small and the gain of the thread cap that the 23 GB lake showed is not visible. The cost of the cap is not visible either (head about 5 s slower on average, inside the spread). The gateway answered every query during the sync on head; on main three queries (the second B run) were refused with resource_exhausted.
+The peak there is the Go heap at its limit, and the runs differ by more than main and head do. That lake is too small for Supersede to matter.
 
-Not proven: the 9.96 GB of the demo, a Supersede on a lake with tens of GB of parse tables under the share (the 1GB failure of the first measurement says a too small share can fail there), and derive or compaction under half of `query_memory` on a large lake.
+Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: golang/go at depth 1 crawled and parsed once (12,238 Go blobs, 36 MB of parse tables), then every parse table file copied 640 times under new blob ids with a scratch tool, 27.3 GB of parse tables, 4 tables of 7 over a GB. A second sync after the Go parse version was raised parses every Go blob again and runs Supersede over all of it, inside `ahto serve`, with a query every two seconds. (This forces the reparse by a version bump, not by `--rebuild`; the code path is the same, the blobs are listed as reparsed.) Peak anonymous memory of the scope, and the time of the parse stage (`crawl: parsed ... took`, which includes Supersede):
+
+| Case | Peak anon (GiB) | Parse stage (s) | Outcome |
+|---|---|---|---|
+| main | 3.93, 3.87 | 6.4, 5.8 | done; 6 of 10 queries refused in one run |
+| head, default share (1.4 GB, 5 threads) | 2.56, 3.27 | 9.3, 8.6 | done; every query answered |
+| head, `stage_memory: 700MB` (2 threads) | 2.58 | 16.8 | done |
+| head, `stage_memory: 350MB` (1 thread) | 2.52 | 25.9 | done |
+
+Supersede succeeded on head at the default share and at a quarter of it, so the default has a margin of more than 4. The thread cap costs time (about 45% on the parse stage at 5 threads, 3x at 1 thread). In every run, main and head alike, the compaction that follows the parse stage reports "could not compact the small files" with an out-of-memory error (main: parse_status at 2.7 GiB used; head: parse_status or imports at the share), a warning that leaves the files as they are: the 640 copies are 640 small files per table, which the lake would not have.
+
+Not proven: the 9.96 GB of the demo, and compaction or derive on a real large lake under half of `query_memory` (compaction fails at 3GB too on this one).
 
 ## Not done
 
