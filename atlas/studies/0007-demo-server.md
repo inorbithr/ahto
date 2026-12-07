@@ -2101,6 +2101,18 @@ Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: g
 
 Supersede succeeded on head at the default share and at a quarter of it, so the default has a margin of more than 4. The thread cap costs time (about 45% on the parse stage at 5 threads, 3x at 1 thread). In every run, main and head alike, the compaction that follows the parse stage reports "could not compact the small files" with an out-of-memory error (main: parse_status at 2.7 GiB used; head: parse_status or imports at the share), a warning that leaves the files as they are: the 640 copies are 640 small files per table, which the lake would not have.
 
+Measured 3, the shape of the public demo's incident (2026-12-07): `taskset -c 0-7` (8 CPUs), `systemd-run --user --scope -p MemoryMax=10G`, `GOMEMLIMIT=4GiB`, no `GOMAXPROCS`, `query_memory: 3GB`, `lake.parse.workers: 4`, `syntax_nodes` off. The lake: golang/go crawled and parsed once, the parse tables copied 640 times under new blob ids (27.4 GB), and path_changes grown to 1.1 GB in 5,501 files averaging 200 KB (the compaction rule takes a table of more than 64 files under 1 MiB each). `ahto serve`, then a sync after a Go parse version bump (it crawls, compacts, parses with Supersede), a query every two seconds. On main DuckDB reports 48 threads under that 8-CPU affinity (head: 8 for the gateway's engine, 5 for a stage engine, 2 for a query worker). Peak anonymous memory of the scope in GiB per phase, two runs each:
+
+| Phase | main | head |
+|---|---|---|
+| before the sync | 0.54, 1.38 | 1.22, 1.22 |
+| crawl, derive and compaction | 4.13, 3.79 | 2.26, 2.28 |
+| parse with Supersede (22 to 24 s) | 2.65, 2.27 | 2.39, 2.45 |
+| rest of the job | 2.43, 2.13 | 1.96, 2.27 |
+| whole run | 4.13, 3.79 | 2.39, 2.45 |
+
+Sync wall time 30 s on main, 27 s on head. Neither was OOM-killed. Both hit the same DuckDB error as the demo, "Out of Memory Error" while rewriting path_changes in the compaction that follows the crawl (main at 2.8 GiB of 2.7 GiB, head at the 1.3 GiB share), and both left the files as they were. Every query was answered on head; on main one run refused 14 queries (resource exhausted). The demo's 8.3 to 10 GB was not reproduced (main peaked at 4.1 GiB here, on a smaller path_changes), but the phase that the demo's OOM error came from is the one the thread cap cuts most (4.1 to 2.3 GiB), and parse with Supersede is unchanged. The compaction of a table this size fails with half of `query_memory` as it does with all of it: a follow-up.
+
 Not proven: the 9.96 GB of the demo, and compaction or derive on a real large lake under half of `query_memory` (compaction fails at 3GB too on this one).
 
 ## Not done
