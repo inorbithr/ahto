@@ -2324,3 +2324,38 @@ Not done:
   up to 22%; `explain_symbol` on ServeMux.Handle did not move, since no single section
   dominates it any more (Study 0042, "The head index of callers and references", has the
   per-section times).
+
+## 2026-12-07 run (history bench on main d63e700b, lookup and cross_repo, 3 seeds)
+
+Asked: where do the three arms stand on main d63e700b, now that the `explain_symbol` and
+home page speed work has landed, and does the new cross_repo family hold?
+
+Setup: history bench, task families lookup (16 questions) and cross_repo (2 tasks), 3
+seeds, parallel 4, claude-sonnet-5-5. The gateway was built from main and served a
+copy-on-write copy of the lake. 162 runs (18 tasks x 3 seeds x 3 arms), 3.26 USD in all,
+`measured_at` 2026-12-07T04:43:28Z. The summary file (schema `ahto.bench.history/v1`,
+sha256 `be5066ed8f7a8bb17ca261062311dee12616ed3ec7b03461d9587914d01afdde`) is what ahto.dev's
+/benchmarks, /proof and the front page render; the raw runs are archived on the Linux box.
+
+Found, per arm (54 runs each):
+
+| Arm | Right | USD a try | Mean (s) | P95 (s) |
+|---|---|---|---|---|
+| ahto_only | 100% | 0.0111 | 6.5 | 10.0 |
+| files_git | 94.4% | 0.0227 | 7.4 | 13.6 |
+| files_git_ahto | 100% | 0.0266 | 7.1 | 12.3 |
+
+- Lookup family, ahto alone: 6.2 s mean (7.8 s in the previous run), 0.0106 USD a try
+  (was 0.023), 1.08 tool calls a try (was 1.58).
+- cross_repo family: files_git 50% right (on one task it counted 19 authors where the
+  answer is 20), ahto alone 100%. ahto alone cost 0.0157 USD and 8.7 s a try, files_git
+  0.0302 USD and 13.2 s.
+- One ahto run called `function_call` with `name: "source_list_authors"`, a tool, not a
+  function, got not_found and recovered. Follow-up: PR 1077 and study 0056 make that answer
+  say it is a tool and point at `function_list`.
+
+Not done:
+
+- Two cross_repo tasks are too few for a rate; the 50% is one wrong answer in the
+  files_git arm.
+- The home page tiles read the summary file on the server; this PR does not place it.
