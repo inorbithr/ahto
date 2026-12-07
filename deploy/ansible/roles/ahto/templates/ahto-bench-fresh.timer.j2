@@ -1,0 +1,9 @@
+[Unit]
+Description=check every few hours that the nightly bench file is fresh (on only with ahto_bench_enabled)
+
+[Timer]
+OnCalendar=*-*-* 00/6:50:00 UTC
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

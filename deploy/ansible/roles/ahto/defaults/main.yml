@@ -74,6 +74,8 @@ ahto_units:
   - ahto-speed.timer
   - ahto-bench.service
   - ahto-bench.timer
+  - ahto-bench-fresh.service
+  - ahto-bench-fresh.timer
   - ahto-bundle.service
   - ahto-bundle.timer
   - ahto-apt-probe.service
@@ -90,6 +92,7 @@ ahto_bench_env_file: /etc/ahto/bench.env
 ahto_bench_lake: /var/lib/ahto/lake
 ahto_bench_mcp: "http://{{ ahto_listen }}/mcp"
 ahto_bench_only: lookup,cross_repo
+ahto_bench_max_age_min: 2160  # 36 h: the freshness check fails when latest.json is older
 ahto_bench_seeds: 3
 ahto_bench_parallel: 4
 ahto_bench_max_usd: 3.5  # a hard cap per night: the bench stops before a run could cross it

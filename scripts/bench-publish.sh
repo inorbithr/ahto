@@ -44,15 +44,15 @@ tmp=$(mktemp "$(dirname "$OUT")/latest.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 "$BENCH" history report -in "$runs" -json >"$tmp"
 
-# A clean report: the schema, and nothing that names an address or a home folder.
+# A clean report: the schema, a whole-second UTC measured_at (the site hides a file whose
+# measured_at is not, atlas/studies/0007, 2026-12-05), and the checks speed-publish.sh makes.
 python3 - "$tmp" <<'PY'
 import json, re, sys
-text = open(sys.argv[1]).read()
-d = json.loads(text)
+d = json.load(open(sys.argv[1]))
 assert d.get("schema") == "ahto.bench.history/v1", "schema"
-assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text), "an address"
-assert not re.search(r"/(Users|home|root|private|var)/", text), "a path"
+assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", d.get("measured_at") or ""), "measured_at"
 PY
+"$(cd "$(dirname "$0")" && pwd)/lib/clean-json.py" "$tmp"
 
 chmod 644 "$tmp"
 mv -f "$tmp" "$OUT"
