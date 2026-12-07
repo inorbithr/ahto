@@ -157,7 +157,7 @@ func (p *Packet) AddHeader(name, value string) {
 	p.Headers, h = grow(p.Headers)
 	h.Name = appendCut(h.Name[:0], name, maxField)
 	h.Value = h.Value[:0]
-	if !probe.Secret(name) {
+	if !secretHeader(name) {
 		h.Value = appendCut(h.Value, value, maxField)
 		return
 	}
@@ -165,6 +165,29 @@ func (p *Packet) AddHeader(name, value string) {
 		h.Value = append(append(h.Value, s...), ' ')
 	}
 	h.Value = append(h.Value, jsonmask.Masked...)
+}
+
+// knownHeaders are the header names agents and providers send that the tap's tests, the
+// RFC and the proxy already name, in the form net/http hands them over (canonical). Each
+// is listed with the verdict probe.Secret gives it; TestKnownHeadersAgreeWithSecret holds
+// the two together, in every case.
+var knownHeaders = [...]string{
+	"Content-Type", "Content-Length", "Content-Encoding", "Accept", "Accept-Encoding",
+	"User-Agent", "Anthropic-Version", "Anthropic-Beta", "Authorization", "X-Api-Key",
+}
+
+// secretHeader is probe.Secret(name), with the names in knownHeaders answered by a switch
+// on the exact spelling (no scan, no allocation). Any other spelling or name, a different
+// case included, falls back to probe.Secret, so the verdict never differs from it.
+func secretHeader(name string) bool {
+	switch name {
+	case "Content-Type", "Content-Length", "Content-Encoding", "Accept", "Accept-Encoding",
+		"User-Agent", "Anthropic-Version", "Anthropic-Beta":
+		return false
+	case "Authorization", "X-Api-Key":
+		return true
+	}
+	return probe.Secret(name)
 }
 
 // scheme is the auth scheme that starts v ("Bearer", "Basic", "AWS4-HMAC-SHA256"), or

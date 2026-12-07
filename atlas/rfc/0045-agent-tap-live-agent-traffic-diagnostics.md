@@ -786,6 +786,23 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   replies, errors, tokens, calls; the filter), `TestAgentTapEfficiency` (lines, JSON, flag),
   `TestGetAgentEfficiencyAllocs` unchanged at 7 allocs/op, `BenchmarkGetAgentEfficiency` 444 to
   449 us before and 457 to 462 us after.
+- 2026-12-07: header names agents send skip the secret scan. Found: `Packet.AddHeader` ran
+  `probe.Secret` on every name, and its `containsWord` scan was about 12% of the tap's
+  in-process CPU in profiles. `probe.Secret` does no normalising of its own: it matches
+  the name as given, ASCII case and any `-` or `_` ignored (a non-ASCII name is lower-cased
+  first). Header names reach `AddHeader` in net/http's canonical form. Decided: a switch on
+  the exact canonical spelling of ten names the tests, the RFC and the proxy already name
+  (`Content-Type`, `Content-Length`, `Content-Encoding`, `Accept`, `Accept-Encoding`,
+  `User-Agent`, `Anthropic-Version`, `Anthropic-Beta` plain; `Authorization`, `X-Api-Key`
+  secret), and `probe.Secret` for every other name or spelling, so no case form can differ
+  and `sdk/go/probe` is untouched. OpenAI and X-Stainless names are left to the fallback:
+  nothing in the repo shows them. Proof: `TestKnownHeadersAgreeWithSecret` (each name in
+  four cases equals `probe.Secret`, so the switch never says "not secret" for a secret
+  name), `TestKnownHeadersListIsTheSwitch` (the list is the switch's cases),
+  `TestAddHeaderFallbackMasks` (`x-custom-token`, `X-Goog-Api-Key`, `x-session-secret`, a
+  mixed-case one mask through `AddHeader`; a plain unknown name keeps its value),
+  `TestAddHeaderZeroAlloc`; `BenchmarkAddHeader` 569.6 ns to 25.9 ns (-95%, 0 allocs both),
+  `BenchmarkTap` 128 to 135 us/op, 117 allocs/op.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
