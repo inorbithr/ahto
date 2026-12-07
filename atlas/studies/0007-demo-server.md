@@ -1896,6 +1896,32 @@ of one per unit (the advisories and speed services had the same gap).
   ahto.dev `/` answered 200, and `/api/openapi.json` served `v0.2.0-17-geabd540e`.
 - **Public safety.** Clean over both sites.
 
+## Site deploy of a8f06699 deleted bench/ again (2026-12-07)
+
+- **What happened.** The ahto.dev site deploy of ahto-site main a8f06699 at 03:46 UTC
+  deleted `/srv/ahto-site/bench/`: `latest.json` and its 2026-12-05 backup. The front
+  page's Proof section and `/proof/` said "No results yet". `/benchmarks/`, `speed/` and
+  `release/` were not touched.
+- **Cause.** The operator's site deploy script had been rebuilt from an older copy after
+  its working folder was cleared, and that copy predates the 2026-12-05 rule above: its
+  `rsync --delete` excluded `/assets` and `/speed` but not `/bench`. The rule was written
+  down but nothing checked the script against it before the run.
+- **What was lost.** The live file was the history bench run measured on 2026-12-05 at
+  15:09:06 UTC on ahto main d68bd941. No copy was found on the server, on the operator's
+  Mac, in the site's CDN cache or in a web archive.
+- **Restored (03:52 UTC).** The newest copy that exists: the run measured on 2026-12-03 at
+  12:33:38 UTC (schema `ahto.bench.history/v1`, 144 runs, 16 questions, model
+  claude-sonnet-5-5), checked for valid JSON, the schema and no paths, addresses or emails
+  before it went in. Installed as root, mode 644. `/` and `/proof/` answer 200 and show the
+  results again; public safety is clean. The page now shows numbers two days older than
+  before the deploy.
+- **Fixed in the deploy script.** The second rsync now excludes `/bench` as well as
+  `/assets`, `/speed` and `/release`; the script refuses to run when `dist/` contains any
+  of those folders, copies `bench/`, `speed/` and `release/` to a dated backup outside
+  `/srv/ahto-site` before the rsync, and reports each as present or missing afterwards.
+- **Not done.** The 2026-12-05 numbers come back only from a new history bench run, which
+  costs model calls and waits for the owner's go.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
