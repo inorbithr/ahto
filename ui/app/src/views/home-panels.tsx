@@ -25,6 +25,7 @@ import {
   feedsState,
   feedsCheck,
   findingsCheck,
+  feedFailed,
   gradeLetter,
   LEVEL_TEXT,
   postureNumbers,
@@ -111,7 +112,7 @@ const useFunctions = () => useLoad((s) => abortable(cached("home:functions", () 
 
 function useFeeds() {
   const sources = useSources();
-  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
+  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, error: s.error, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
 }
 
 /** The sync state of each repository: syncing now, failed last time, or fine; and the next sync due. */
@@ -641,7 +642,7 @@ function PSources({ repos }: { repos: RepoLake[] }) {
         <ul className="divide-y">
           {feeds.map((f) => (
             <li key={f.name} className="flex items-center gap-2.5 py-1.5 text-[12.5px]">
-              <Dot tone={f.status === "failed" ? "bad" : "ok"} title={f.status} />
+              <Dot tone={feedFailed(f) ? "bad" : "ok"} title={f.status} />
               <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{f.name}</span>
               <span className="text-muted-foreground shrink-0 font-mono text-[11.5px]">{num(f.records)}</span>
               <span className="text-muted-foreground w-20 shrink-0 text-right text-[11.5px]">{f.fetched ? agoText(f.fetched, now) : "never"}</span>

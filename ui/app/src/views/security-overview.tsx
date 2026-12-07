@@ -53,7 +53,7 @@ const go = (href: string) => () => {
  *  ones the lens passes in (maintenance, ownership, the code scan). */
 export function useChecks(posture: GetPostureResponse | null, more: readonly Check[], now: number): Check[] {
   const sources = useSources();
-  const feeds = (sources.data?.sources ?? []).map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched) }));
+  const feeds = (sources.data?.sources ?? []).map((s) => ({ name: s.name, status: s.status, error: s.error, fetched: ms(s.fetched) }));
   const feedCheck: Check = sources.data
     ? feedsCheck(feeds, now, posture ? { feeds: posture.feeds, synced: ms(posture.feedsSynced) } : undefined)
     : { key: "feeds", name: "Advisory data", level: "unchecked", answer: sources.error ? "Could not ask" : "Reading…", why: sources.error ?? "GetSources" };

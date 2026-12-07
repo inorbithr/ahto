@@ -16,6 +16,7 @@ import {
   changeMap,
   ecosystems,
   epssBands,
+  feedFailed,
   feedNotice,
   feedsCheck,
   feedsState,
@@ -328,4 +329,21 @@ test("feedsState: one state for many postures, never synced first, none when no 
   assert.equal(feedsState([{ feeds: S.SYNCED }, { feeds: S.NEVER_SYNCED }, { feeds: S.STALE }])?.feeds, S.NEVER_SYNCED);
   assert.deepEqual(feedsState([{ feeds: S.SYNCED, synced: 5 }, { feeds: S.STALE, synced: 2 }, { feeds: S.STALE, synced: 3 }]), { feeds: S.STALE, synced: 3 });
   assert.deepEqual(feedsState([{ feeds: S.SYNCED, synced: 7 }, { feeds: S.UNSPECIFIED }]), { feeds: S.SYNCED, synced: 7 });
+});
+
+test("feedFailed: ok and unchanged (a 304) are healthy, failed or an error is not; feedsCheck counts only those", () => {
+  assert.deepEqual(
+    [{ status: "ok" }, { status: "unchanged", error: "" }, { status: "failed" }, { status: "unchanged", error: "boom" }, { status: "ok", error: "late" }, { status: "" }].map(feedFailed),
+    [false, false, true, true, true, false],
+  );
+  const now = 10 * 86_400_000;
+  const rows = [
+    { name: "epss", status: "unchanged", error: "", fetched: now },
+    { name: "kev", status: "unchanged", fetched: now },
+    { name: "osv:Go", status: "ok", fetched: now },
+  ];
+  assert.deepEqual([feedsCheck(rows, now).level, feedsCheck(rows, now).answer], ["good", "3 feeds fresh"]);
+  assert.equal(feedsCheck(rows, now, { feeds: FeedState.SYNCED }).level, "good");
+  const bad = feedsCheck([...rows, { name: "osv:npm", status: "failed", error: "timeout", fetched: now }], now);
+  assert.deepEqual([bad.level, bad.answer, bad.why], ["watch", "1 of 4 feeds failed", "failed: osv:npm"]);
 });

@@ -5009,6 +5009,62 @@ a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 
+### Chunk 102: the Security section on big repositories: a failed read says so, feeds are not called failed (2026-12-07)
+
+**Asked:** two live bugs, then a review of every Security tab and control on `torvalds/linux` and `golang/go` on the
+demo. (1) On the Findings tab of Linux, switching the sort or view to Newest or to Package gets stuck and never shows
+results. (2) The Sources tab says "5 failed their last sync" though `GetSources` answers `unchanged` for a feed that
+was fetched fine. The review: desktop 1440 and phone 390, light and dark, every sort, filter, paging, the aside list,
+empty, loading and error states and `?tab=` links; the UI is compared with what the API answers. Out of scope: a
+selftest key listed as a critical private key (an engine fix made elsewhere).
+
+**Found** (public demo and a local gateway, 2026-12-07; the full account is study 0057):
+- Bug 1 is not a slow query. The calls are sent and answered: Newest and Package, for the graded kinds, every kind
+  and each single kind, answered 200 in 0.2 to 0.5 s. The client hid failures: `useRead` keeps the last answer
+  to show it dimmed, and the tabs showed an error only with no last answer, so a read that failed or hung after a
+  table was shown left the old rows with no message and no retry. With the Newest read answered 502 (injected in the
+  browser) the old build still said "5 of 5 shown" and nothing else.
+- Findings "Newest" listed the oldest first: the proto says `FINDING_ORDER_PUBLISHED` is "Oldest published first:
+  left open the longest", and the API returned 2026-08-10 before 2026-10-23, undated first.
+- Bug 2: statuses are `ok`, `unchanged` (304) and `failed`. Five feeds were `unchanged` with an empty error. The
+  same `!== "ok"` rule sat in the Sources card and rows, in `feedsCheck` (Overview "Advisory data: 5 of 8 feeds
+  failed", level held at Needs attention; Home's Advisory feeds).
+- Upkeep: `active_authors[].commits` are each person's commits in all (on golang/go they sum to 42,124 against 3,940
+  in the last year), but the page said "share of 42,124 commits, 12 months", "Bus factor, 12 mo" and "N% of this
+  year's changes".
+- `PyYAML==6.*` was read as version `6.` (the API said so).
+- Dependencies' "Most findings": five bars all labelled "golang.org/x/mod@0…". Sources: "12.6 MB" and "0.9 s"
+  wrapped onto two lines. "0 months ago" and "0 months" for a change this month.
+- The demo's `started_at` moved eight times in 20 minutes and some loads got 502 or 503; the Linux Findings count
+  also went from 5 to 3 (a newer build was deployed), so some of it was a redeploy.
+
+**Decided:** a read keeps showing the last table but says "Reading…" in the panel header while it loads, and shows
+`ReadFailed` (the same card as everywhere, with Try again) when it fails, for the Findings, Dependencies and
+Advisories tabs; `useRead` keeps each key's own error so the previous question's failure is never shown for the
+next. One rule decides a failed feed (`feedFailed`: an error, or a status other than `ok` or `unchanged`), and the
+Sources row says Unchanged in the ok colour. The label says what the API sorts by: Oldest. The upkeep text says the
+commits are the people's in all. A wildcard pin is a range and is not read.
+
+**Built:** `feedFailed` in `security-data.ts`, used by `feedsCheck`, the Sources tab, the Overview's rows and Home's
+panel (the rule was written three times; Home's dot, which already tested for `failed`, now asks it too); `useRead` returns its own `error`, `last`
+and `reload` (`views/security-advisories.tsx`); `ReadFailed` and the header word in the three tabs; Oldest;
+upkeep wording and "this month"/"Under a month"; version-bearing labels cut to the last two path segments;
+`whitespace-nowrap` on the Size and Took cells; `parseRequirements` skips `==x.*` (`src/deps/parse.go`).
+
+**Proof:** `test/security-data.test.ts` (an `unchanged` row is not a failure, a failed one and one with an error
+are; `feedsCheck` on the demo's rows), `src/deps/deps_test.go` (`PyYAML==6.*` is not read; fails before). Local
+gateways, private and public, on `golang/example` with the feeds synced twice: Sources says "every one synced", two
+feeds Unchanged in green. With the Oldest read answered 502 the new build shows "Could not read this commit's
+findings" and Try again; with it never answered the header says "Reading…". The built UI against the demo's API:
+screenshots in the pull request. Sorts, kinds, severity, search, Clear filters, load more and `?forder=`, `?order=`
+deep links were driven on the local lake.
+
+**Not changed:** the engine's selftest finding; the Dependencies tab counts five flawed Go dependencies in
+generator folders (`_asm`) that the server sets aside while the Overview says no known flaw (the dependency list has
+no aside flag; needs an API field); whether the demo restarts under a Linux page load (no server access); the
+truncated panel descriptions on a phone; the feed record count of `osv:Go` (10,124) against its advisory facet
+(9,939), not explained.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -5678,3 +5734,4 @@ move into Settings.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
+- 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).

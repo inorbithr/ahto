@@ -5,7 +5,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
 import { withQuery } from "../code-route.ts";
-import { FIELD, GRID, MoreFooter, Note, Panel, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { FIELD, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import {
   CODE_KINDS,
   FINDING_KINDS,
@@ -87,7 +87,7 @@ export const dependenciesHref = (hash: string, patch: Record<string, string>) =>
 
 const ORDER_OPTIONS: [string, string, { title?: string }?][] = [
   ["epss", "Exploit likelihood", { title: "Highest EPSS first" }],
-  ["published", "Newest", { title: "The newest advisory first" }],
+  ["published", "Oldest", { title: "The oldest advisory first: left open the longest; a finding with no date comes first" }],
   ["package", "Package", { title: "By package name" }],
 ];
 
@@ -249,11 +249,7 @@ export function FindingsTab({ here }: { here: At }) {
         </p>
       ) : null}
 
-      {res.error && !shown ? (
-        <Panel title="Findings" pad>
-          <p className="text-[13px]">ahto could not read this commit's findings: {res.error}</p>
-        </Panel>
-      ) : null}
+      {res.error ? <ReadFailed title="Could not read this commit's findings" error={res.error} retry={res.reload} /> : null}
 
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
         <Panel title="Severity" description={shown ? `${num(total)} ${filtered ? "matching" : ""} findings`.replace("  ", " ") : "Reading…"} pad>
@@ -304,7 +300,7 @@ export function FindingsTab({ here }: { here: At }) {
 
       <Panel
         title="Findings"
-        description={shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
+        description={res.loading && !res.error ? "Reading…" : shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
       >
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
@@ -441,7 +437,8 @@ export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8)
   const top = [...deps]
     .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
     .slice(0, n);
-  // One package can be pinned at two versions (two manifests): name the version then, so the bars differ.
+  // One package can be pinned at two versions (two manifests): name the version then, so the bars differ. The label
+  // column is narrow, so the name is cut to its last two path segments ("x/mod@0.14.0"); the tip has it whole.
   const twice = new Set(top.filter((d, i) => top.findIndex((e) => e.ecosystem === d.ecosystem && e.name === d.name) !== i).map((d) => `${d.ecosystem}:${d.name}`));
   return top.map((d, i) => {
       const sev = severityKey(d.maxSeverity);
@@ -450,7 +447,7 @@ export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8)
         key: `${d.ecosystem}:${d.name}@${d.version}:${i}`,
         label: (
           <span className="font-mono">
-            {d.name}
+            {twice.has(`${d.ecosystem}:${d.name}`) ? d.name.split("/").slice(-2).join("/") : d.name}
             {twice.has(`${d.ecosystem}:${d.name}`) ? <span className="text-muted-foreground">@{d.version}</span> : null}
           </span>
         ),
@@ -556,8 +553,8 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
         </Panel>
       </div>
 
-      <Panel title="Dependencies" description={shown ? `${num(rows.length)} of ${num(int(shown.total))} shown` : undefined}>
-        {res.error && !shown ? <Note>ahto could not list the dependencies: {res.error}</Note> : null}
+      <Panel title="Dependencies" description={res.loading && !res.error ? "Reading…" : shown ? `${num(rows.length)} of ${num(int(shown.total))} shown` : undefined}>
+        {res.error ? <ReadFailed title="Could not list the dependencies" error={res.error} retry={res.reload} className="rounded-none border-0" /> : null}
         {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
         {shown && !rows.length ? <Note>{filtered ? "No dependency matches these filters." : "No dependency in this commit's manifests."}</Note> : null}
         {rows.length ? (
