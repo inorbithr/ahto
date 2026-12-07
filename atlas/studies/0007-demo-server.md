@@ -1885,6 +1885,17 @@ of one per unit (the advisories and speed services had the same gap).
   answered 200, and `/api/openapi.json` served `v0.2.0-15-gca7f03eb`. Since 073b45a2 it carries #1059 to #1062 (tests and docs for the tap's JSON scanner,
   and the 073b45a2 record) and #1063 (this wait). Public safety was clean over both sites.
 
+## Demo eabd540e (2026-12-07)
+
+- **Demo.** main eabd540e (`v0.2.0-17-geabd540e`) deployed, finished at 02:13:16 UTC, once
+  main CI on it was green. Since ca7f03eb it carries #1064 (the record above) and #1065
+  (the tap's traffic list filters each packet in place and copies only matches: a list
+  filtered to one session of a full ring takes 39 us instead of 284 us in its benchmark).
+- **Checks.** The deploy printed `gateway ready after 22.7 s`; the operator's `/api/readyz`
+  check answered 200 on its first try; demo.ahto.dev `/`, `/docs` and `/api/healthz` and
+  ahto.dev `/` answered 200, and `/api/openapi.json` served `v0.2.0-17-geabd540e`.
+- **Public safety.** Clean over both sites.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
