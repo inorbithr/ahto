@@ -190,7 +190,7 @@ func TestLocalOnly(t *testing.T) {
 // dial loopback, but still not itself.
 func TestDialableFor(t *testing.T) {
 	podOwn := mas(t, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/4100")
-	ok := dialableFor(func() []ma.Multiaddr { return podOwn })
+	ok := dialableFor(func() []ma.Multiaddr { return podOwn }, nil)
 	for s, want := range map[string]bool{
 		"/ip4/127.0.0.1/tcp/4100":         false, // loopback of a peer, or of this node
 		"/ip4/127.0.0.1/tcp/5000":         false,
@@ -203,7 +203,7 @@ func TestDialableFor(t *testing.T) {
 			t.Errorf("dialable(%s) = %v, want %v", s, got, want)
 		}
 	}
-	lo := dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/4100") })
+	lo := dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/4100") }, nil)
 	if !lo(mas(t, "/ip4/127.0.0.1/tcp/4200")[0]) {
 		t.Error("a loopback-only node refused another loopback port")
 	}
@@ -286,7 +286,7 @@ func TestPeerLoopbackAddrsDropped(t *testing.T) {
 	nw := Network{ID: "acme", Peers: []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}}
 	nb := start(t, sb, nw)
 	// Make nb a node with a non-loopback address of its own, as a pod or a LAN host is.
-	nb.dialOK = dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") })
+	nb.dialOK = dialableFor(func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/1", "/ip4/10.0.0.5/tcp/1") }, nil)
 	nb.h.Peerstore().AddAddrs(a, mas(t, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/1"), time.Hour)
 	if n := nb.pruneAddrs(a); n != 0 {
 		t.Fatalf("pruneAddrs kept %d addresses: %v", n, nb.h.Peerstore().Addrs(a))
@@ -297,5 +297,51 @@ func TestPeerLoopbackAddrsDropped(t *testing.T) {
 	nb.h.Peerstore().AddAddrs(a, mas(t, "/ip4/192.0.2.7/tcp/4100"), time.Hour)
 	if n := nb.pruneAddrs(a); n != 1 {
 		t.Errorf("pruneAddrs = %d, want 1", n)
+	}
+}
+
+// A configured (bootstrap) loopback address stays dialable on a node with a LAN address of
+// its own; the same address learned from a peer is refused, and so is the node itself.
+func TestDialableForConfigured(t *testing.T) {
+	own := mas(t, "/ip4/127.0.0.1/tcp/4100", "/ip4/10.0.0.5/tcp/4100")
+	cfg := mas(t, "/ip4/127.0.0.1/tcp/4200", "/ip4/127.0.0.1/tcp/4100")
+	ok := dialableFor(func() []ma.Multiaddr { return own }, func() []ma.Multiaddr { return cfg })
+	if !ok(mas(t, "/ip4/127.0.0.1/tcp/4200")[0]) {
+		t.Error("a configured loopback address was refused")
+	}
+	if ok(mas(t, "/ip4/127.0.0.1/tcp/4300")[0]) {
+		t.Error("a peer-reported loopback address was accepted")
+	}
+	if ok(mas(t, "/ip4/127.0.0.1/tcp/4100")[0]) {
+		t.Error("a configured address equal to the node's own was dialed")
+	}
+}
+
+// Two servers on one host listen on 0.0.0.0; B bootstraps to A's loopback address, as a
+// local container with a published port does. They connect, and a loopback address A is
+// reported to have is still refused. The node's own addresses are injected so the test
+// does not depend on the host having a LAN address.
+func TestBootstrapLoopbackWithLANNode(t *testing.T) {
+	pa, pb := freePort(t), freePort(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	sa.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pa)}
+	sb.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", pb)}
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	peers := []Peer{{ID: a.String(), Name: "a"}, {ID: b.String(), Name: "b"}}
+	na := start(t, sa, Network{ID: "acme", Peers: peers})
+	boot := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", pa, a)
+	nb := start(t, sb, Network{ID: "acme", Peers: peers, Bootstrap: []string{boot}})
+	lan := mas(t, "/ip4/10.0.0.5/tcp/1") // the host's LAN address, whether or not it has one
+	nb.dialOK = dialableFor(func() []ma.Multiaddr { return append(lan, mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pb))...) },
+		func() []ma.Multiaddr { return mas(t, "/ip4/127.0.0.1/tcp/"+fmt.Sprint(pa)) })
+	nb.g.addrOK.Store(&nb.dialOK)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !connected(nb, a) || !connected(na, b) {
+		t.Fatal("b did not connect to a through the loopback bootstrap address")
+	}
+	if nb.dialOK(mas(t, "/ip4/127.0.0.1/tcp/9")[0]) {
+		t.Error("a peer-reported loopback address is not refused")
 	}
 }

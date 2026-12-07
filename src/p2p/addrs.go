@@ -57,13 +57,17 @@ func withoutLocal(addrs []ma.Multiaddr) []ma.Multiaddr {
 // 127.0.0.1:4100 to every other host), and so is a local-only one, unless the node itself
 // has no other address to dial from (it listens on loopback only, or not at all).
 // own lists the node's own addresses, listen and announced.
-func dialableFor(own func() []ma.Multiaddr) func(ma.Multiaddr) bool {
+//
+// configured lists the addresses the operator set (bootstrap): those stay dialable, even
+// on loopback, because the operator chose them. Only addresses learned from peers (identify,
+// the DHT) are filtered; nil means none are configured.
+func dialableFor(own, configured func() []ma.Multiaddr) func(ma.Multiaddr) bool {
 	return func(a ma.Multiaddr) bool {
 		addrs := own()
 		if slices.ContainsFunc(addrs, a.Equal) {
 			return false
 		}
-		if !localOnly(a) {
+		if !localOnly(a) || (configured != nil && slices.ContainsFunc(configured(), a.Equal)) {
 			return true
 		}
 		// A node with no address of its own beyond loopback may dial loopback.

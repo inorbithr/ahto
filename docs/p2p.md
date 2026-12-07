@@ -304,7 +304,8 @@ that learns only those cannot dial it, and a loopback address it learns is its o
   its loopback addresses to itself. A node whose only address is private still works for members
   on the same network.
 - **A node never dials loopback or link-local addresses learned from another peer, nor its own
-  addresses**, and does not store them in `<id>.addrs`. (A node that listens on loopback only,
+  addresses** (an address you set yourself, such as a bootstrap `/ip4/127.0.0.1/...`, is always
+  dialed, so two nodes on one host or a published container port still work), and does not store them in `<id>.addrs`. (A node that listens on loopback only,
   such as a test or a laptop with no other address, may still dial loopback ports.)
 - **Finding out.** `ahto p2p status` prints a line when this node advertises only private
   addresses, and one per member it knows no dialable address for. In the API, `GetSelf` has

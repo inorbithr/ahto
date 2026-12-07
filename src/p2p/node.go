@@ -220,6 +220,12 @@ func New(s Settings, n Network) (*Node, error) {
 	if err == nil {
 		nd.dialOK = dialableFor(func() []ma.Multiaddr {
 			return append(h.Network().ListenAddresses(), h.Addrs()...)
+		}, func() []ma.Multiaddr {
+			var out []ma.Multiaddr
+			for _, ai := range nd.bootstrapInfos(h.ID()) {
+				out = append(out, ai.Addrs...)
+			}
+			return out
 		})
 		g.addrOK.Store(&nd.dialOK)
 	}
