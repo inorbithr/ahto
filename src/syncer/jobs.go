@@ -164,10 +164,12 @@ type Syncer struct {
 	// checked maps a repository id to the last scheduled sync that found nothing new. Such
 	// a sync writes no crawl_runs row (crawl.Options.SkipUnchanged), so Next counts from
 	// whichever is later. It is lost on a restart, which costs one fetch per repository.
-	checked map[string]time.Time
-	queue   chan string
-	write   chan struct{} // the write slot: jobs and Remove take it in turn
-	waiting atomic.Int32  // callers of OpenWrite that wait for the write slot
+	checked    map[string]time.Time
+	afterSlice func()     // set by tests only: called after each published parse slice
+	marks      ParseMarks // the snapshots whose parse finished
+	queue      chan string
+	write      chan struct{} // the write slot: jobs and Remove take it in turn
+	waiting    atomic.Int32  // callers of OpenWrite that wait for the write slot
 	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
 	changed broadcast.Signal
 
@@ -331,8 +333,9 @@ func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
 		if j := y.jobs[id]; j.Repo == repo.RepoID && j.State == StateQueued {
 			// A job that waits to continue its parse crawls first now: the push is new.
 			j.recrawl = j.resume
+			out := j.Job // copied under the lock: run changes the job's state under it
 			y.mu.Unlock()
-			return j.Job, nil
+			return out, nil
 		}
 	}
 	y.mu.Unlock()
@@ -472,6 +475,8 @@ func (y *Syncer) run(id string) {
 		y.requeue(id)
 		return
 	}
+	// A cancel from the gateway's shutdown, not an error that came with it (a full disk).
+	stopped := err != nil && y.ctx.Err() != nil && errors.Is(err, context.Canceled)
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -482,6 +487,13 @@ func (y *Syncer) run(id string) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
 		if res.RepoID != "" {
 			j.Repo, j.RepoName = res.RepoID, res.Repository
+		}
+		if stopped {
+			// The gateway is stopping. The job has no state of its own for that: it ends
+			// as failed, with its own error, but it is not a failure of the repository, so
+			// it sets no retry delay and the next sync continues the work.
+			j.State, j.Error = StateFailed, ErrStopped.Error()
+			return
 		}
 		if err != nil {
 			j.State, j.Error = StateFailed, err.Error()
@@ -516,6 +528,15 @@ func (y *Syncer) requeue(id string) {
 			}
 		}()
 	}
+}
+
+// yield is RefreshOptions.Yield: asked after each published slice, it first calls the
+// hook a test sets to act at the slice boundary.
+func (y *Syncer) yield() bool {
+	if y.afterSlice != nil {
+		y.afterSlice()
+	}
+	return y.othersWait()
 }
 
 // othersWait is whether a job or a caller of OpenWrite waits for the lake: the running
@@ -565,10 +586,10 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			j.Step = &Step{Name: p.Stage, Done: p.Done, Total: p.Total, Detail: p.Detail, Started: started}
 		})
 	}
-	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait}
+	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.yield, Marks: &y.marks}
 	if resume {
 		ro.ParseOnly, ro.ParseBase, ro.Repos = true, base, []string{prev.RepoID}
-		yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
+		yielded, err := refreshMarked(y.ctx, l, ro, prev, y.opt.Logger)
 		if err != nil {
 			return prev, err
 		}
@@ -582,20 +603,9 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		ro.ParseBase = base
 	}
 	res, err := Run(y.ctx, l, in, o, ro, y.opt.Logger)
-	if resumed && err == nil {
-		if res.Status == crawl.StatusUnchanged {
-			// Nothing new: Run skipped the steps after the crawl, but the parse the job
-			// began is not finished. The first pass's result stands.
-			res = prev
-			ro.ParseOnly, ro.Repos = true, []string{prev.RepoID}
-			yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
-			if err != nil {
-				return res, err
-			}
-			if yielded {
-				return res, ErrYielded
-			}
-		}
+	if resumed && (err == nil || errors.Is(err, ErrYielded)) && res.Status == crawl.StatusUnchanged {
+		// Nothing new: Run only parsed what was left, and the first pass's result stands.
+		res = prev
 	}
 	return res, err
 }
@@ -650,6 +660,7 @@ func (y *Syncer) Remove(ctx context.Context, name string) (lake.RepositoryRow, e
 	if repo, err = crawl.Remove(ctx, l, repo.RepoID); err != nil {
 		return repo, err
 	}
+	y.marks.Forget(repo.RepoID)
 	if err := y.sched.drop(repo.RepoID); err != nil {
 		y.opt.Logger.Warn().Err(err).Str("repository", repo.DisplayName).Msg("sync: the schedule of a removed repository was not dropped")
 	}

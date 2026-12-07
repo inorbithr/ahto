@@ -55,13 +55,25 @@ counts twice. `ahto parse` reports how many blobs it parsed again as `reparsed`.
 
 ## Free disk space
 
-Before each slice of a parse, ahto estimates what the slice will write (about four times its
-source bytes with `syntax_nodes`, once without) and stops with an error that names the data
-folder if the free space is below that estimate plus `lake.parse.min_free_bytes` (default
-1 GiB). A host with less than about 1 GiB free therefore refuses to parse. Slices already
-published are kept, and a later `ahto parse` continues. To allow a tighter disk, lower the
-setting in the `lake.parse` section of the configuration, for example `min_free_bytes: 0`
-for no reserve.
+Before each slice of a parse, ahto estimates what the slice will write and stops with an
+error that names the data folder if the free space is below that estimate plus
+`lake.parse.min_free_bytes` (default 1 GiB). Slices already published are kept, and a later
+`ahto parse` continues.
+
+The estimate is the slice's source bytes times the ratio your own lake measured: the bytes of
+its published parse files divided by the source bytes they were parsed from, with a quarter
+added as headroom. Before the lake has any parse history the ratio is 1 with `syntax_nodes`
+and 0.5 without. For a sense of scale, a lake of 6,400 source files wrote 0.93 of the source
+size with `syntax_nodes` and 0.23 without.
+
+`min_free_bytes` is the one setting that loosens the check:
+
+- A positive value is the reserve kept free beyond the estimate. A host with less than that
+  free refuses to parse.
+- `0` keeps no reserve: a slice is refused only when the estimate itself does not fit.
+- A negative value, for example `-1`, turns the check off.
+
+Set it in the `lake.parse` section of the configuration.
 
 ## Memory and workers
 
