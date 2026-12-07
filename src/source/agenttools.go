@@ -1345,7 +1345,7 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them.
 	// sxr is the kept symbol rows only (the first limit of the section), so the file text is
 	// read for those rows' files and not for every changed file.
-	p.sql("sxr", `SELECT *, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call))
+	p.sql("sxr", `SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call))
 	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM sxr)`)
 	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, x.exported, `+languageSQL("x.path")+` AS language
 FROM sxr x
