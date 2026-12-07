@@ -239,11 +239,18 @@ func KeyFile(p string) bool {
 // of NonProduct, on purpose: a key file has no code to be shipped, so any test path makes it
 // a fixture, where a source file on the same path would stay graded.
 func KeyFixture(p string) string {
-	if KeyFile(p) && IsTest(p, true) {
+	if KeyFile(p) && (IsTest(p, true) || keyFixtureDir.MatchString(p)) {
 		return AsideTests
 	}
 	return ""
 }
+
+// keyFixtureDir is the one list of folders that make a key or certificate a fixture and
+// nothing else: the kernel's selftests/ and kselftest/ (tools/testing/selftests/sgx/sign_key.pem),
+// testing/ (tools/testing/...), and the testsuite/, unittests/ and testcases/ folders of big C
+// trees. It is not part of testPath or nonProductTest: golang/go's src/testing/ is shipped code
+// and a source file there stays graded.
+var keyFixtureDir = regexp.MustCompile(`(?i)(^|/)(selftests?|kselftests?|testing|testsuites?|unit-?tests?|testcases?)/`)
 
 // Of is the role of the file at p (a path from the repository root, slash separated)
 // whose go-enry language is language ("" when none) and whose content go-enry called

@@ -232,6 +232,8 @@ func TestKeyFixtures(t *testing.T) {
 	gittest.Commit(t, w, "lib/key.pem", key, "lookalike")
 	gittest.Commit(t, w, "lib/lib_test.go", "package lib\n\nfunc TestLib() { _ = read(\"my-key.pem\") }\n", "longer name")
 	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
+	gittest.Commit(t, w, "tools/testing/selftests/sgx/sign_key.pem", key, "kernel selftest key")
+	gittest.Commit(t, w, "certs/signing_key.pem", key, "product signing key, no tests")
 	gittest.Git(t, w, "tag", "v1")
 	// The sync must not reach the real feeds (a 222 MB npm zip among them): a hang, #824.
 	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
@@ -274,10 +276,10 @@ func TestKeyFixtures(t *testing.T) {
 		slices.Sort(got)
 		return strings.Join(slices.Compact(got), ",")
 	}
-	if got, want := ids(false), "app/key.pem=,both/key.pem=,lib/key.pem="; got != want {
+	if got, want := ids(false), "app/key.pem=,both/key.pem=,certs/signing_key.pem=,lib/key.pem="; got != want {
 		t.Errorf("graded = %s, want %s", got, want)
 	}
-	if got, want := ids(true), "web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
+	if got, want := ids(true), "tools/testing/selftests/sgx/sign_key.pem=tests,web/fixtures/cert.crt=tests,x509/key.pem=tests"; got != want {
 		t.Errorf("aside = %s, want %s", got, want)
 	}
 }

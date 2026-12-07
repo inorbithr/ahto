@@ -1082,3 +1082,30 @@ when the server says synced.
 One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
 posture list; Home's lowest-grade tile adds the title and loses its green.
 Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.
+
+## Key files in kernel selftest folders (2026-12-07)
+
+Asked: the public demo listed a critical `private-key` finding (CWE-321) for
+`github.com/torvalds/linux` at `tools/testing/selftests/sgx/sign_key.pem`, seen 2026-12-07. It is
+a signing key the selftests carry; it is not a leak and should be set aside, not counted.
+
+Found: `filerole.KeyFixture` asks `IsTest(p, true)`, whose folder list is `tests?`, `testdata`,
+`fixtures` and the like. `testing/` and `selftests/` are not in it, and no test file in the folder
+names the key (the sgx Makefile does), so neither path rule (a) nor the same-folder rule (b) above
+held. The findings cache is the in-memory `kept` LRU in `src/source`, keyed by repository and
+commit, with no version constant: a gateway restart (every deploy) rescans on first use, so no
+bump is needed. Public certificates: no content rule reports `-----BEGIN CERTIFICATE-----` as a
+secret (the `private-key` rule needs `PRIVATE KEY`; `TestCertificateIsNotSecret`). The by-name
+`pem-file` rule still flags any `.pem` file, certificates included, at medium (listed under "Not
+done" above); a certificate in a test folder is set aside by the same fixture rule.
+
+Decided: a key or certificate file under a `selftests?/`, `kselftests?/`, `testing/`,
+`testsuites?/`, `unit-?tests?/` or `testcases?/` folder is a fixture. The list is one regexp,
+`keyFixtureDir` in `src/filerole/role.go`, read only by `KeyFixture`. It is deliberately not part
+of `testPath` or `nonProductTest`: golang/go's `src/testing/` is shipped code and a source file
+there stays graded. A key in a product folder (`certs/signing_key.pem`) stays graded.
+
+Built: `keyFixtureDir` and the `KeyFixture` change; tests `TestKeyFixture` (new rows),
+`TestKeyFixtureDirNotForSource`, `TestKeyFixtures` (kernel path set aside, `certs/` key graded) and
+`TestCertificateIsNotSecret`. Scan benchmarks unchanged (`BenchmarkFixtureKeys` about 7.9 ms
+before and after on 100,000 files; `BenchmarkKeyFile` about 30 ns).

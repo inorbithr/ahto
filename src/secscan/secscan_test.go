@@ -313,3 +313,18 @@ func TestRedact(t *testing.T) {
 		t.Errorf("Redact changed %q", plain)
 	}
 }
+
+// TestCertificateIsNotSecret: a public certificate holds no private key, so the content
+// rules never report it as a secret. (A certificate file is flagged by its name only, as a
+// sensitive file: see Path.)
+func TestCertificateIsNotSecret(t *testing.T) {
+	body := strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJRTES\n", 6)
+	cert := "-----BEGIN CERTIFICATE-----\n" + body + "-----END CERTIFICATE-----\n"
+	for _, p := range []string{"certs/ca.crt", "tools/testing/selftests/x/ca.crt", "app/config.go"} {
+		for _, h := range Scan(p, []byte(cert)) {
+			if h.Kind == KindSecret {
+				t.Errorf("%s: a certificate was reported as secret %s", p, h.RuleID)
+			}
+		}
+	}
+}
