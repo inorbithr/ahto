@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
@@ -240,7 +241,7 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 		return res, err
 	}
 	defer func() { _ = lockf.Close() }() // closing releases the lock
-	if err = lake.LockFile(ctx, lockf, lockWait); err != nil {
+	if err = filelock.Lock(ctx, lockf, lockWait); err != nil {
 		return res, fmt.Errorf("bundle: another fetch into %s is running: %w", dest, err)
 	}
 	latest, m, err := f.resolve(ctx, prefix)

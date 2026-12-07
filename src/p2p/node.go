@@ -459,13 +459,8 @@ func (nd *Node) saveLocked() (int, error) {
 	if nd.log.Len() == nd.saved {
 		return 0, nil
 	}
-	path := nd.s.LogPath(nd.n)
-	added := 0
-	if on, err := ReadEntries(path); err == nil {
-		added, _ = nd.log.Merge(on)
-	}
-	n := nd.log.Len()
-	if err := nd.log.Save(path); err != nil {
+	added, n, err := nd.log.SaveMerged(nd.s.LogPath(nd.n))
+	if err != nil {
 		return added, err
 	}
 	nd.saved = n
