@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +24,6 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
-	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/ui"
 )
@@ -97,11 +94,7 @@ func SetupCommand() *ucli.Command {
 			cfg, _ := config.FromContext[Settings](ctx)
 			url := cmd.String("mcp-url")
 			if url == "" {
-				listen := cfg.Protocol.Listen
-				if listen == "" {
-					listen = protocol.DefaultListen
-				}
-				url = "http://" + gatewayAddr(listen) + "/mcp"
+				url = "http://" + listenTarget(cfg.Protocol.Listen) + "/mcp"
 			}
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -515,18 +508,11 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	// The helper dials the gateway at the host and port of --mcp-url, with or without a
 	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
 	// another port than its own protocol.listen.
-	u, err := url.Parse(s.url)
-	if err != nil || u.Hostname() == "" {
-		return fmt.Errorf("--mcp-url %q has no host", s.url)
+	addr, err := urlDialAddr(s.url)
+	if err != nil {
+		return fmt.Errorf("--mcp-url %w", err)
 	}
-	port := u.Port()
-	if port == "" { // http://host/mcp is port 80, https://host/mcp is 443
-		port = "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-	}
-	s.listen = net.JoinHostPort(u.Hostname(), port)
+	s.listen = addr
 	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
 		s.helper = prefix + " ahto mcp-headers" + listen
@@ -553,13 +539,14 @@ func shellQuote(w string) string {
 // probeIdentity asks the gateway whose MCP endpoint is mcpURL for a sign-in challenge,
 // which needs no key: an answer means identity is on, a refusal that identity is off.
 func probeIdentity(ctx context.Context, mcpURL string) (bool, error) {
-	u, err := url.Parse(mcpURL)
-	if err != nil || u.Host == "" {
-		return false, fmt.Errorf("--mcp-url %q has no host", mcpURL)
+	addr, err := urlDialAddr(mcpURL)
+	if err != nil {
+		return false, fmt.Errorf("--mcp-url %w", err)
 	}
+	scheme, _, _ := strings.Cut(strings.ToLower(mcpURL), "://")
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err = identity.CallJSON(ctx, http.MethodPost, u.Scheme+"://"+u.Host+"/v1/identity/signin/challenge", "",
+	_, err = identity.CallJSON(ctx, http.MethodPost, scheme+"://"+addr+"/v1/identity/signin/challenge", "",
 		&identityv1.CreateSignInChallengeRequest{}, &identityv1.CreateSignInChallengeResponse{})
 	var se *identity.StatusError
 	switch {

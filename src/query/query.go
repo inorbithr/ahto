@@ -236,6 +236,52 @@ var functions = []duckdb.Function{
 	duckdb.Scalar3("file_role", func(_ context.Context, path, language string, generated bool) (string, error) {
 		return filerole.Of(path, language, generated), nil
 	}),
+	// decl_signature(line, name, signature) is the declaration as written, up to its body: see DeclSignature.
+	duckdb.Scalar3("decl_signature", func(_ context.Context, line, name, signature string) (string, error) {
+		return DeclSignature(line, name, signature), nil
+	}),
+}
+
+// DeclSignature is the signature of a declaration as written: the text of its own line
+// before the name (func (s *Server) , export async function ), the name, and the parsed
+// signature (type parameters, parameters and results, whitespace collapsed). The line is
+// the declaration's name line; when the signature does not follow the name there (an arrow
+// function, a type, a multi-line header) the line itself is answered, trimmed and without
+// a trailing opening brace. An empty line (the file text is not held) gives the name and the
+// parsed signature, as stored.
+func DeclSignature(line, name, signature string) string {
+	return capSignature(declSignature(line, name, signature))
+}
+
+// maxSignature is the most bytes of a signature answered: a minified file has one huge line.
+const maxSignature = 300
+
+func capSignature(s string) string {
+	if len(s) <= maxSignature {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxSignature], "") + "..."
+}
+
+func declSignature(line, name, signature string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return name + signature
+	}
+	if signature != "" {
+		for i := strings.LastIndex(line, name); i >= 0; i = strings.LastIndex(line[:i], name) {
+			rest := line[i+len(name):]
+			if i > 0 && isIdentByte(line[i-1]) || strings.HasPrefix(rest, " ") || !strings.HasPrefix(rest, signature[:1]) {
+				continue
+			}
+			return line[:i] + name + signature
+		}
+	}
+	return strings.TrimSpace(strings.TrimSuffix(line, "{"))
+}
+
+func isIdentByte(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }
 
 // open is Open. With raw, each view has every row of its files: removed repositories are

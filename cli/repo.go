@@ -99,14 +99,14 @@ func repoList(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	docs := []repoDoc{}
-	t := table{Header: []string{"REPOSITORY", "ID", "FORMAT", "REMOTES", "SNAPSHOT", "REMOVED"}}
+	t := table{Header: []string{"REPOSITORY", "ID", "IDENTITY", "FORMAT", "REMOTES", "SNAPSHOT", "REMOVED"}}
 	for _, r := range c.Repos() {
 		if r.RemovedRun != nil && !cmd.Bool("all") {
 			continue
 		}
 		d := docOfRepo(c, ls[c.Lake(r.RepoID)].Current(), r)
 		docs = append(docs, d)
-		t.Rows = append(t.Rows, []string{d.Name, d.RepoID, d.ObjectFormat, fmt.Sprint(d.Remotes), records.Dash(short(d.LastSnapshot)), records.Dash(short(d.RemovedRun))})
+		t.Rows = append(t.Rows, []string{d.Name, d.RepoID, d.IdentityKey, d.ObjectFormat, fmt.Sprint(d.Remotes), records.Dash(short(d.LastSnapshot)), records.Dash(short(d.RemovedRun))})
 	}
 	return printRecords(cmd, docs, nil, t)
 }
