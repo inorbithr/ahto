@@ -138,6 +138,10 @@ type Parse struct {
 	// MaxBytes is the largest blob parsed; a larger one gets parse_status skipped_size.
 	// Default 4 MiB, at most 1 GiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// Workers is how many blobs the parse stage parses at once. 0 derives it from the
+	// machine's memory and the CPUs (ParseWorkers): a parse worker keeps tree-sitter's C
+	// memory outside the Go heap and outside DuckDB's limit. Default 0.
+	Workers int `yaml:"workers"`
 	// SkipGenerated leaves out blobs go-enry marks generated (parse_status
 	// skipped_generated). Default true.
 	SkipGenerated bool `yaml:"skip_generated"`
@@ -241,6 +245,36 @@ func (l Limits) GoMemoryLimit(total uint64) int64 {
 		n -= q
 	}
 	return max(n, int64(total)/4)
+}
+
+// ParseWorkerBytes is the memory one parse worker keeps outside the Go heap and outside
+// DuckDB's limit: tree-sitter's C allocations and the allocator's arenas (atlas/studies/0007).
+const ParseWorkerBytes = 256 << 20
+
+// ParseWorkers is how many blobs the parse stage parses at once on a host with total bytes
+// of memory (sysmem.Total) and procs CPUs, and which rule chose it: "setting"
+// (lake.parse.workers), "unknown memory" (total 0: procs), "memory" (the memory that the
+// Go limit and query_memory leave free holds fewer workers than procs at ParseWorkerBytes
+// each) or "cpus". goLimit is the Go heap's limit in force (a GOMEMLIMIT the operator set,
+// else what GoMemoryLimit gave); 0 or less means GoMemoryLimit(total). At least 1.
+func (s Settings) ParseWorkers(procs int, total uint64, goLimit int64) (int, string) {
+	if s.Parse.Workers > 0 {
+		return s.Parse.Workers, "setting"
+	}
+	if total == 0 {
+		return max(procs, 1), "unknown memory"
+	}
+	if goLimit <= 0 {
+		goLimit = s.Limits.GoMemoryLimit(total)
+	}
+	free := int64(total) - goLimit
+	if q, err := MemoryBytes(cmp.Or(s.Limits.QueryMemory, "50%"), total); err == nil && q > 0 {
+		free -= q
+	}
+	if n := int(free / ParseWorkerBytes); n < procs {
+		return max(1, n), "memory"
+	}
+	return max(procs, 1), "cpus"
 }
 
 // DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage
@@ -372,6 +406,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
+	}
+	if s.Parse.Workers < 0 {
+		errs = append(errs, fmt.Errorf("lake.parse.workers: %d is negative", s.Parse.Workers))
 	}
 	if !slices.Contains([]string{ContentBaseline, ContentAll, ContentNone}, s.Content.Scope) {
 		errs = append(errs, fmt.Errorf("lake.content.scope: %q is not baseline, all or none", s.Content.Scope))

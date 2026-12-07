@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	"runtime"
+	rtdebug "runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,7 +54,8 @@ type RunOptions struct {
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
-	// Workers is how many blobs are parsed at once. Default GOMAXPROCS.
+	// Workers is how many blobs are parsed at once. Default: lake.parse.workers, else
+	// GOMAXPROCS or fewer when the memory settings hold fewer (Settings.ParseWorkers).
 	Workers int
 	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
 	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
@@ -558,11 +560,22 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	workers := o.Workers
+	workers, rule := o.Workers, "option"
 	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
+		// The Go limit in force: a GOMEMLIMIT the operator set, or what the CLI set from the
+		// host's memory; math.MaxInt64 when none, which ParseWorkers derives itself.
+		goLimit := rtdebug.SetMemoryLimit(-1)
+		if goLimit == math.MaxInt64 {
+			goLimit = 0
+		}
+		workers, rule = l.Settings().ParseWorkers(runtime.GOMAXPROCS(0), lake.HostMemory(), goLimit)
 	}
-	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
+	if small := max(1, len(todo)/64); workers > small { // a small run writes few files
+		workers, rule = small, "small run"
+	}
+	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
 	out := newTables(l, r, workers)
