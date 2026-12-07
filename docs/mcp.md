@@ -342,9 +342,13 @@ writes `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088` as the helper
 port of `--mcp-url`, so it dials the port the gateway was started on, not the container's
 `protocol.listen`. Without `--helper-prefix` the helper is this binary with the same `--listen`.
 `ahto mcp-proxy` for the other agents gets the same `--url`. A `--mcp-url` with no port means
-the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an
-older version wrote with no `--listen` or another one: its `ahto mcp-headers` helper is replaced,
-and a helper that is not `ahto mcp-headers` is left alone.
+the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an older version wrote with no `--listen`, or another
+one: the helper is replaced in its scope. Only the exact shape setup writes is touched:
+`<prefix> ahto mcp-headers` (or this binary's path), then an optional `--listen` (also as
+`--listen=...`), then an optional `--member`, and nothing else. A helper of your own, one with
+another prefix (such as `ssh box ahto mcp-headers`) or one with more flags is kept, and setup
+says so. The role is never changed: a helper whose `--member` differs from the `--agent-role` of
+this run is kept, and setup says what differs; remove the entry to change the role.
 
 `ahto setup` writes the Claude Code entry at user scope, like the skill and the other agents'
 entries: one gateway per machine, in every project. With `--agent-role owner` that puts a helper

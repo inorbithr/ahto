@@ -371,8 +371,13 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if e.url != s.url {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
-	if h := s.keptHelper(e.scope); s.identity && h != "" && !s.staleHelper(h) {
-		return keep(" (it already has a headers helper)")
+	if h := s.keptHelper(e.scope); s.identity && h != "" {
+		switch kind, why := s.checkHelper(h); kind {
+		case helperCurrent:
+			return keep(" (it already has a headers helper)")
+		case helperOther:
+			return keep(" (it has a headers helper, kept: " + why + ")")
+		}
 	}
 	tok := ""
 	if !s.identity {
@@ -400,18 +405,56 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	return true, nil
 }
 
-// staleHelper says whether h is an ahto mcp-headers command, as an older setup wrote it, whose
-// --listen is missing or is not the address of --mcp-url. A helper that is not ahto's is not stale.
-func (s *agentSetup) staleHelper(h string) bool {
-	f := strings.Fields(h)
-	if !slices.Contains(f, "mcp-headers") || s.listen == "" {
-		return false
+// helperKind says what refresh does with a stored helper h when identity is on.
+type helperKind int
+
+const (
+	helperCurrent helperKind = iota // ahto's shape, the right address and role: keep
+	helperStale                     // ahto's shape and role, a missing or other address: replace
+	helperOther                     // another command or shape, or another role: keep, and say why
+)
+
+// checkHelper reads h against the helper this run would write. It is ahto's only when it is
+// `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
+// `--member`, and nothing else, where <head> is the new helper's own. The role is never
+// changed: a helper with another --member setting is kept.
+func (s *agentSetup) checkHelper(h string) (helperKind, string) {
+	i := strings.Index(s.helper, " mcp-headers")
+	if i < 0 || s.listen == "" {
+		return helperOther, "it cannot be compared with the one ahto would write"
 	}
+	rest, ok := strings.CutPrefix(h, s.helper[:i+len(" mcp-headers")])
+	if !ok || (rest != "" && rest[0] != ' ') {
+		return helperOther, "its command is not " + s.helper[:i+len(" mcp-headers")] + ", so it is not one ahto wrote"
+	}
+	f := strings.Fields(rest)
 	got := ""
-	if i := slices.Index(f, "--listen"); i >= 0 && i+1 < len(f) {
-		got = strings.Trim(f[i+1], `'"`)
+	if len(f) > 0 && f[0] == "--listen" && len(f) > 1 {
+		got, f = strings.Trim(f[1], `'"`), f[2:]
+	} else if len(f) > 0 && strings.HasPrefix(f[0], "--listen=") {
+		got, f = strings.Trim(strings.TrimPrefix(f[0], "--listen="), `'"`), f[1:]
 	}
-	return got != s.listen
+	member := len(f) > 0 && f[0] == "--member"
+	if member {
+		f = f[1:]
+	}
+	if len(f) > 0 {
+		return helperOther, "it has more than --listen and --member (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
+	}
+	if want := strings.Contains(s.helper, " --member"); member != want {
+		return helperOther, "its --member setting differs from this run's (" + s.roleName(member) + " there, " + s.roleName(want) + " here); setup never changes the role"
+	}
+	if got != s.listen {
+		return helperStale, ""
+	}
+	return helperCurrent, ""
+}
+
+func (s *agentSetup) roleName(member bool) string {
+	if member {
+		return "member"
+	}
+	return "owner"
 }
 
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its

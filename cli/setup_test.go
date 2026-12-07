@@ -433,21 +433,32 @@ func TestSetupHelperAddressFromTheURL(t *testing.T) {
 }
 
 // An entry written by an older setup has a helper with no --listen or another one than the
-// address of --mcp-url: setup replaces it in its scope. A helper that is not ahto mcp-headers
-// is left alone (#1128).
+// address of --mcp-url: setup replaces it in its scope. Only the exact shapes setup writes
+// are touched, and the role is never changed (#1128).
 func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
+	const prefix = "docker exec ahto ahto mcp-headers"
 	for _, tc := range []struct {
 		name, helper string
-		replaced     bool
+		member       bool   // this run's --agent-role is member
+		replaced     bool   // setup wrote a new helper
+		said         string // the output says this when it kept the entry
 	}{
-		{"no listen", "docker exec ahto ahto mcp-headers", true},
-		{"another port", "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member", true},
-		{"the same port", "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088", false},
-		{"not ahto's", "/usr/local/bin/my-headers", false},
+		{"no listen", prefix, false, true, ""},
+		{"another port", prefix + " --listen 127.0.0.1:8080", false, true, ""},
+		{"equals form, right port", prefix + " --listen=127.0.0.1:8088", false, false, "already has a headers helper"},
+		{"equals form, wrong port", prefix + " --listen=127.0.0.1:8080", false, true, ""},
+		{"the same port", prefix + " --listen 127.0.0.1:8088", false, false, "already has a headers helper"},
+		{"extra flag", prefix + " --listen 127.0.0.1:8080 --verbose", false, false, "more than --listen and --member"},
+		{"a user wrapper", "ssh box ahto mcp-headers --listen 127.0.0.1:8080", false, false, "not one ahto wrote"},
+		{"another prefix", "docker exec other ahto mcp-headers", false, false, "not one ahto wrote"},
+		{"not ahto's", "/usr/local/bin/my-headers", false, false, "not one ahto wrote"},
+		{"member stored, owner now", prefix + " --listen 127.0.0.1:8080 --member", false, false, "never changes the role"},
+		{"owner stored, member now", prefix + " --listen 127.0.0.1:8080", true, false, "never changes the role"},
+		{"member in both, wrong port", prefix + " --listen 127.0.0.1:8080 --member", true, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _, calls := fakeSetup(t, "claude")
-			s.url = "http://127.0.0.1:8088/mcp"
+			s, out, calls := fakeSetup(t, "claude")
+			s.url, s.member = "http://127.0.0.1:8088/mcp", tc.member
 			if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
 				t.Fatal(err)
 			}
@@ -462,8 +473,25 @@ func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
 			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := len(*calls) == 3 && strings.Contains((*calls)[2], "--listen 127.0.0.1:8088"); got != tc.replaced {
-				t.Errorf("replaced=%v, want %v: %q", got, tc.replaced, *calls)
+			added := ""
+			for _, c := range *calls {
+				if strings.HasPrefix(c, "claude mcp add-json") {
+					added = c
+				}
+			}
+			if (added != "") != tc.replaced {
+				t.Fatalf("replaced=%v, want %v: %q", added != "", tc.replaced, *calls)
+			}
+			if tc.replaced {
+				want := "mcp-headers --listen 127.0.0.1:8088"
+				if tc.member {
+					want += " --member"
+				}
+				if !strings.Contains(added, want+`"`) {
+					t.Errorf("the new helper is not %q: %s", want, added)
+				}
+			} else if !strings.Contains(out.String(), tc.said) {
+				t.Errorf("the output does not say %q:\n%s", tc.said, out)
 			}
 		})
 	}
@@ -594,7 +622,7 @@ func TestSetupAutoKeepsAnEntryWhenTheGatewayIsUnreachable(t *testing.T) {
 func TestSetupKeepsAnEntryThatHasAHelper(t *testing.T) {
 	for _, scope := range []string{"User", "Local"} {
 		s, out, calls := fakeSetup(t, "claude")
-		s.identity, s.helper, s.cwd, s.listen = true, "host-binary mcp-headers", "/work/proj", "127.0.0.1:8080"
+		s.identity, s.helper, s.cwd, s.listen = true, "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080", "/work/proj", "127.0.0.1:8080"
 		entry := `{"type":"http","url":"http://127.0.0.1:8080/mcp","headersHelper":"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080"}`
 		conf := `{"mcpServers":{"ahto":` + entry + `}}`
 		if scope == "Local" {
