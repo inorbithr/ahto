@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
@@ -19,7 +20,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/config"
@@ -162,6 +165,7 @@ func taskGet() *ucli.Command {
 				t.Add("assignee", records.Dash(k.GetAssignee()))
 				t.Add("repository_id", records.Dash(k.GetRepositoryId()))
 				t.Add("version", k.GetVersion())
+				addTaskFields(&t, k)
 				t.Add("children", fmt.Sprintf("%d (%d open)", out.GetChildren(), out.GetOpenChildren()))
 				t.Add("rollup", fmt.Sprintf("%d tasks, %d done, %d dropped, %s hours, latest due %s", r.GetTotal(), r.GetDone(), r.GetDropped(), hours(r.GetHours()), records.Dash(r.GetLatestDueOn())))
 				for _, l := range out.GetLinks() {
@@ -172,6 +176,41 @@ func taskGet() *ucli.Command {
 			})
 		},
 	}
+}
+
+// taskShown are the task fields get prints as rows of their own (or as the path); every
+// other field that is set is printed by addTaskFields, so the text answer has what the
+// json and MCP answers have: the fields of the Task message, not a second list of them.
+var taskShown = map[protoreflect.Name]bool{
+	"id": true, "title": true, "parent_id": true, "rank": true, "state": true, "hours": true, "size": true,
+	"start_on": true, "due_on": true, "labels": true, "assignee": true, "repository_id": true, "version": true,
+}
+
+// addTaskFields adds a row for each set field of k that taskShown leaves out (pr,
+// acceptance, evidence, body and the rest), in field order.
+func addTaskFields(t *table, k *taskv1.Task) {
+	k.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if taskShown[fd.Name()] {
+			return true
+		}
+		var val string
+		switch {
+		case fd.IsList():
+			parts := make([]string, 0, v.List().Len())
+			for i := 0; i < v.List().Len(); i++ {
+				parts = append(parts, v.List().Get(i).String())
+			}
+			val = strings.Join(parts, "; ")
+		case fd.Message() != nil:
+			if ts, ok := v.Message().Interface().(*timestamppb.Timestamp); ok {
+				val = ts.AsTime().Format(time.RFC3339)
+			}
+		default:
+			val = v.String()
+		}
+		t.Add(string(fd.Name()), records.Dash(val))
+		return true
+	})
 }
 
 // fieldFlags are the fields add and update set, each with the update_mask path it
@@ -686,7 +725,7 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		addr := gatewayTarget(cfg, cmd)
 		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
-			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))
+			return fmt.Errorf("%w; and %w", openErr, dialFailed(addr, err))
 		}
 		return plain(err)
 	}

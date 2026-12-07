@@ -145,11 +145,9 @@ pack_zip() {
 mkdir -p dist
 
 # The web app to embed: only the placeholder stays when there is no build.
-find src/webui/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
-if [ -f ui/app/dist/index.html ]; then
-	cp -R ui/app/dist/. src/webui/dist/
-	echo "embedded the web app from ui/app/dist"
-fi
+. scripts/lib/webui-sync.sh
+sync_webui ui/app/dist src/webui/dist
+if [ -f ui/app/dist/index.html ]; then echo "embedded the web app from ui/app/dist"; fi
 
 if [ "${AHTO_LIGHT:-}" = 1 ]; then
 	build=build_light

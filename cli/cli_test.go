@@ -70,6 +70,24 @@ func TestSettingsOrder(t *testing.T) {
 	}
 }
 
+// The "config loaded" line is for someone who asked for debug: the development default
+// level shows no DBG line, so a script that parses a command's output sees none (issue 1122).
+func TestConfigLoadedLineOnlyWhenAsked(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	if _, logs, err := run(t, "config"); err != nil || strings.Contains(logs, "config loaded") {
+		t.Fatalf("default level: logs %q, %v", logs, err)
+	}
+	if _, logs, err := run(t, "--log-level", "debug", "config"); err != nil || !strings.Contains(logs, "config loaded") {
+		t.Fatalf("--log-level debug: logs %q, %v", logs, err)
+	}
+	t.Setenv(EnvPrefix+"LOG_LEVEL", "debug")
+	if _, logs, err := run(t, "config"); err != nil || !strings.Contains(logs, "config loaded") {
+		t.Fatalf("%sLOG_LEVEL=debug: logs %q, %v", EnvPrefix, logs, err)
+	}
+}
+
 func TestBadSettingsStopTheCommand(t *testing.T) {
 	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
 		t.Setenv(EnvPrefix+k, "")

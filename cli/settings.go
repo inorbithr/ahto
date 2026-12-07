@@ -229,16 +229,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		local = append(local, one)
 	}
 	opts := protocol.Options{
-		Version:     cmd.Root().Version,
-		Environment: string(cfg.Env),
-		Logger:      log.Logger,
-		Public:      cfg.Public,
-		Parsed:      parsedLanguages(),
-		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
-		Binary:      src.Binaries(),
-		UI:          webApp(cmd),
-		Calls:       calls,
-		Builtin:     fns.IsBuiltin,
+		Version:         cmd.Root().Version,
+		Environment:     string(cfg.Env),
+		Logger:          log.Logger,
+		Public:          cfg.Public,
+		Parsed:          parsedLanguages(),
+		RestartsRecent:  restartsFrom(ctx).Recent,
+		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
+		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
+		Binary:          src.Binaries(),
+		UI:              webApp(cmd),
+		Calls:           calls,
+		Builtin:         fns.IsBuiltin,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -923,7 +925,7 @@ func ServeCommand() *ucli.Command {
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
-		Action: func(ctx context.Context, cmd *ucli.Command) error {
+		Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
 			if cmd.Bool("stop") {
 				return serveStop(ctx, cmd)
 			}
@@ -951,6 +953,21 @@ func ServeCommand() *ucli.Command {
 					out = os.Stdout
 				}
 				return g.ServeMCP(ctx, in, out)
+			}
+			// The restart record: a clean stop (the signal that ends serve) resets it, any
+			// failure leaves it, so a loop of starts shows (issue 1148).
+			cfg, _ := config.FromContext[Settings](ctx)
+			listen := cfg.Protocol.Listen
+			if cmd.IsSet("listen") {
+				listen = cmd.String("listen")
+			}
+			ctx, run := beginRestarts(ctx, cfg, listen)
+			if run != nil {
+				defer func() {
+					if err == nil {
+						_ = run.Stop()
+					}
+				}()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {

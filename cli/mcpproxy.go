@@ -184,7 +184,7 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 		}
 		resp, err := p.client.Do(req)
 		if err != nil {
-			return fmt.Errorf("the gateway did not answer: %w", err)
+			return dialFailed(req.URL.Host, err)
 		}
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && try == 0 {
 			_ = resp.Body.Close()

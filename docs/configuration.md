@@ -118,6 +118,19 @@ sets the Go heap's soft limit to 75% of that memory less `query_memory` and logs
 (`startup: Go memory limit set from the host's memory`); a `GOMEMLIMIT` you set wins
 ([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
 
+A start that follows 3 starts within 10 minutes with no clean stop (a kill by the kernel, a
+crash, a supervisor that restarts it) logs one `ERR startup: restarted N times ...` line and
+sets `restarts_recent` and `last_unclean_stop` in `GetInfo`, `/healthz?verbose` and `ahto serve
+--status`. On Linux the line says whether the own cgroup's `memory.events` counted an
+`oom_kill`, or that there is no container limit and names `--memory`, `query_memory`,
+`search_memory` and `GOMEMLIMIT`. The record is `serve-starts.json` beside the lake folder, at
+most 16 start times and the address it listens on, replaced whole through a temporary file; a
+clean stop (a signal) empties it. A command that calls the gateway (`ahto task`, `ahto agent`,
+`ahto p2p status`) dials, in order: `--listen`, a `protocol.listen` other than the default
+(`AHTO_PROTOCOL_LISTEN`), the address in that record (ignored when its last beat is older than 10 s or its process is gone, so a killed gateway does not shadow another one), then `127.0.0.1:8080`. So `docker exec
+<container> ahto task tree` finds a gateway started with `serve --listen 0.0.0.0:9000`. A gateway
+that does not answer is reported in one line that names `--listen` and `AHTO_PROTOCOL_LISTEN`.
+
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
 At most `query_running` such queries run at once. One more waits up to `query_wait` for a

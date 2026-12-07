@@ -14,7 +14,8 @@ import (
 
 // A mirror is the bare repository a lake keeps per source repository (atlas/rfc/0004,
 // Fetch). ahto owns every ref in it: fetched refs live under refs/ahto/remote/<remote>/,
-// keep refs under refs/ahto/keep/.
+// keep refs under refs/ahto/keep/. A crawl also points the mirror's HEAD at the default
+// branch tip (detached), so a tool that asks git for HEAD in a mirror gets it.
 
 // KeepPrefix is the namespace of keep refs. A keep ref holds a fetched tip so a later
 // --prune or garbage collection does not delete history that was force-pushed away.
@@ -256,4 +257,12 @@ func (r *Runner) IsAncestor(ctx context.Context, gitDir string, a, b OID) (bool,
 		return false, nil
 	}
 	return false, err
+}
+
+// SetHead points the mirror's HEAD at commit o, detached, so a tool that asks git for HEAD
+// in the mirror gets the default branch's tip instead of an unborn branch. It changes no
+// other ref.
+func (r *Runner) SetHead(ctx context.Context, gitDir string, o OID) error {
+	_, err := r.Run(ctx, gitDir, nil, "update-ref", "--no-deref", "HEAD", string(o))
+	return err
 }

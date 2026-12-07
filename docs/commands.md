@@ -23,6 +23,9 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `query sql`, `query file`, `query explain`, `query export` | SQL over the lake, a file of SQL, a query plan, and export to JSON, CSV, Parquet or Arrow ([querying](querying.md)); `query sql` and `query file` take `--gateway` or `--remote` to run on a [running gateway](querying.md#query-a-running-gateway) |
 | `query tables`, `query schema` | the tables with their files, rows and bytes, and their columns with what each means |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
+| `cat <path>` | print a file at a commit (`--at`), whole or by `--start-line`, `--end-line` or `--match`; the code of `source_get_file` |
+| `show [commit]` | print a commit with its message and files (`source_get_commit`), then its diff against the first parent (the [`commit_diff` function](querying.md#functions)); `--path` cuts the diff to a path, `--no-diff` leaves it out, `--max-bytes` caps it (default 1 MiB, at most 3 MiB) |
+| `search <words...>` | find files, symbols, commits, people and code lines holding every word, as `source_search`; `--kind` picks the kinds, so `search --kind commit fix` lists fix commits. For the commits whose diff added or removed an exact text, `function call introduced_by text=...`, or `match=regex` for a regular expression |
 | `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a source file |
 | `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |
 | `security search`, `security show` | search the advisories, and one advisory with the lake commits it names |
@@ -35,7 +38,7 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 
 | Command | What it does |
 |---|---|
-| `repo list`, `repo show`, `repo rm` | the repositories in the lake |
+| `repo list`, `repo show`, `repo rm` | the repositories in the lake; `repo list` shows each one's name (`repositories.display_name`, the `name` of `source_list_repositories`), its id (`repo_id` in every table) and its identity key (`repositories.identity_key`, what `crawl` prints); `--repo` takes any of the three ([names](querying.md#repository-names)) |
 | `login` | show, check or keep the login for an https remote ([private repositories](private-repositories.md)) |
 | `parse` | parse the source files a crawl has not parsed yet; `--rebuild` parses them all again ([parsing](parsing.md)) |
 | `storage status`, `storage compact`, `storage gc`, `storage derive`, `storage verify` | the lake on disk and its read models ([the lake](lake.md)) |
@@ -101,6 +104,6 @@ Every command that calls a running gateway (`task`, `agent`, `decide`, `query` w
 | `--config <file or dir>` | a YAML config, or a directory of them; repeat to layer (`AHTO_CONFIG`) |
 | `--env <name>` | `development`, `test`, `staging` or `production` (`AHTO_ENV`) |
 | `--profile <dir>` | write Go profiles (cpu, heap, mutex and more) to this directory; `report` prints a table of spans, `trace` adds an execution trace (large, and slow for cgo-heavy commands such as parse) |
-| `--log-level`, `--log-format` | how much to log, and as console text or JSON |
+| `--log-level`, `--log-format` | how much to log, and as console text or JSON; the development default level is `debug`, and the "config loaded" debug line appears only when you pass `--log-level` or set `AHTO_LOG_LEVEL` (or a file sets another level than the default) |
 | `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |

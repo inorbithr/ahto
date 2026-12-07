@@ -179,7 +179,25 @@ background, so the container fetches the feeds on its first start (it needs outb
 `AHTO_LAKE_SECURITY_FIRST_SYNC=false` to keep it off and run `docker exec ahto ahto security sync`
 yourself).
 
-`docker compose -f deploy/docker/compose.yaml up --detach` does the same. The image is a static
+Give the container a memory limit with `--memory`, for example `docker run --memory 4g ...`. Without
+one, ahto sizes its caches and DuckDB from the whole machine's memory (the defaults take most of a
+6 GiB VM), the kernel kills it, and a restart policy starts it again: a loop that `docker ps` shows
+only as "Up 6 seconds". With `--memory` ahto reads the cgroup limit and sizes itself from it:
+`lake.limits.query_memory` is 50% of it and the Go heap limit is set from it. To set them yourself
+use `AHTO_LAKE_LIMITS_QUERY_MEMORY` (DuckDB), `AHTO_LAKE_LIMITS_SEARCH_MEMORY` (the code search
+indexes) and `GOMEMLIMIT` (the Go heap, about 90% of `--memory` less `query_memory`), for example
+`-e AHTO_LAKE_LIMITS_QUERY_MEMORY=1GB -e AHTO_LAKE_LIMITS_SEARCH_MEMORY=256MiB -e GOMEMLIMIT=2GiB`.
+
+A restart loop shows. `serve` keeps a small record beside the lake (`serve-starts.json`, replaced
+atomically, at most 16 start times, emptied by a clean stop). A start that follows 3 starts in 10
+minutes with no clean stop logs one `ERR startup: restarted N times in 10 minutes without a clean
+stop; last run lived S s` line, and says whether the container's cgroup counted an out-of-memory
+kill (`memory.events`), the last run sat at its limit, or there is no container limit at all.
+`/healthz?verbose`, `GetInfo` and `ahto serve --status` carry `restarts_recent` and
+`last_unclean_stop`.
+
+`docker compose -f deploy/docker/compose.yaml up --detach` does the same, with `mem_limit` 4g
+(`AHTO_MEMORY` changes it). The image is a static
 musl binary on Alpine, built from `deploy/docker/Dockerfile` with the release's build script, for
 linux/amd64 and linux/arm64 (the published image is planned for the next release; until then
 `mise run docker:build` builds `ahto:dev` from a checkout). It runs as user 10001, and `/healthz`

@@ -35,11 +35,15 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 	started := time.Date(2026, 11, 23, 9, 30, 0, 0, time.FixedZone("CET", 3600))
 	s := &Service{Version: "dev", Environment: "development", Started: started,
 		Listen: "127.0.0.1:8080", TLS: true,
-		Surfaces: func() []*basev1.Surface { return []*basev1.Surface{{Name: "mcp", Path: "/mcp"}, {Name: "grpc"}} },
-		Parsed:   []*basev1.ParsedLanguage{{Name: "Go", Parser: "go/parser", Extensions: []string{".go"}}}}
+		Surfaces:       func() []*basev1.Surface { return []*basev1.Surface{{Name: "mcp", Path: "/mcp"}, {Name: "grpc"}} },
+		Parsed:         []*basev1.ParsedLanguage{{Name: "Go", Parser: "go/parser", Extensions: []string{".go"}}},
+		RestartsRecent: 3, LastUncleanStop: "2026-11-23T08:30:00Z"}
 	info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if info.GetRestartsRecent() != 3 || info.GetLastUncleanStop() != "2026-11-23T08:30:00Z" {
+		t.Errorf("restart record: %d %q", info.GetRestartsRecent(), info.GetLastUncleanStop())
 	}
 	if info.GetGoVersion() != runtime.Version() || info.GetOs() != runtime.GOOS || info.GetArch() != runtime.GOARCH {
 		t.Errorf("runtime: %q %q %q", info.GetGoVersion(), info.GetOs(), info.GetArch())
