@@ -1393,3 +1393,16 @@ branch was open, main landed the same split as `sendReload` (`cli/reload_unix_te
 `runtime.GOOS == "windows"` with a reason, as `TestRunUpgrade` does, because the Windows
 `sendReload` stub only returns an error. No other `cli` test uses `syscall.Kill`. Not changed: the server's
 SIGHUP reload, and `.github/workflows/windows.yml` (#786).
+
+## Test note: the admin's file write can be lost to a node save (2026-12-07)
+
+Main CI on 714db9f7 failed `TestMembers` at "a cuts b off" once in 40 runs. With GOMAXPROCS=2 and
+six test processes at once it failed 7 of 200 runs. In every failing run `ReloadLog` added 0
+entries: the test (playing the admin tool) wrote the revoke over the log file, and a sync-driven
+`saveLog` of the node, which had read the file just before, renamed its older copy over it. So the
+revoke was never in the node and nothing was there to cut. The node already takes in an entry a
+save finds (issue 408, `TestMembersRevokeTakenInBySave`); the lost write is the window between that
+save's read and its rename. Decided: the test writes and reloads again until the node holds the
+entries (`adminSave`, on `testwait.Eventually`), as an admin re-running a command would. After the
+change: 0 of 200 fail. The cross-process window itself is a product gap (an admin append can be
+lost to a node save); it needs a file lock shared with the admin tool and is filed as a follow-up.
