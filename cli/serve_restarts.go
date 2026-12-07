@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -63,7 +64,7 @@ func restartsFrom(ctx context.Context) restartlog.Report {
 // recordedListen is the address the running gateway on this machine wrote in its record.
 func recordedListen(cfg Settings) string {
 	if p := restartsPath(cfg.Lake.Dir); p != "" {
-		return restartlog.RecordedListen(p)
+		return restartlog.RecordedListen(p, time.Now(), processAlive)
 	}
 	return ""
 }

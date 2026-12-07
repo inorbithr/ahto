@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	ucli "github.com/urfave/cli/v3"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/inorbithr/ahto/src/task"
 )
 
@@ -368,4 +370,34 @@ func TestTaskCommandFindsRecordedGateway(t *testing.T) {
 	}
 	cancel()
 	<-served
+}
+
+// A record left by a killed gateway does not shadow the default address: gatewayListen
+// ignores it once its beat is old, and a fresh one of a live process is used.
+func TestGatewayListenIgnoresStaleRecord(t *testing.T) {
+	var cfg Settings
+	cfg.Lake.Dir = filepath.Join(t.TempDir(), "share", "lake")
+	cfg.Protocol.Listen = protocol.DefaultListen
+	cmd := &ucli.Command{Name: "x"}
+	path := restartsPath(cfg.Lake.Dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	r, _, err := restartlog.Begin(path, restartlog.Options{Now: func() time.Time { return old }, Listen: "127.0.0.1:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Abandon()
+	if got := gatewayListen(cfg, cmd); got != protocol.DefaultListen {
+		t.Errorf("a stale record shadowed the default: %q", got)
+	}
+	r, _, err = restartlog.Begin(path, restartlog.Options{Listen: "127.0.0.1:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Abandon()
+	if got := gatewayListen(cfg, cmd); got != "127.0.0.1:9" {
+		t.Errorf("a live record was ignored: %q", got)
+	}
 }

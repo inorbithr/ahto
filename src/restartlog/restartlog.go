@@ -49,6 +49,8 @@ type record struct {
 	// Listen is the address the running gateway listens on, for a client command run beside
 	// it that was given no --listen. A clean stop clears it.
 	Listen string `json:"listen,omitempty"`
+	// PID is the process that wrote the record.
+	PID int `json:"pid,omitempty"`
 }
 
 // Options are what Begin needs. The zero value gives the defaults, the real clock and the
@@ -128,14 +130,23 @@ func Read(path string, o Options) Report {
 	return report(load(path), o.now(), o, sysmem.Cgroup{})
 }
 
-// RecordedListen is the address the gateway that wrote the record at path listens on,
-// "" when there is none or it stopped cleanly. A killed gateway leaves its address, and a
-// client that dials it finds nothing there.
-func RecordedListen(path string) string {
-	if r := load(path); !r.Clean {
-		return r.Listen
+// StaleAfter is how old the last beat may be before the record is not trusted as a running
+// gateway's: several beats.
+const StaleAfter = 10 * time.Second
+
+// RecordedListen is the address of the running gateway that wrote the record at path, ""
+// when there is none: it stopped cleanly, its last beat is older than StaleAfter, or alive
+// says its process no longer exists (nil skips that check). A killed gateway therefore does
+// not shadow another one on the default address.
+func RecordedListen(path string, now time.Time, alive func(pid int) bool) string {
+	r := load(path)
+	if r.Clean || r.Listen == "" || now.Sub(r.Alive) > StaleAfter {
+		return ""
 	}
-	return ""
+	if alive != nil && r.PID > 0 && !alive(r.PID) {
+		return ""
+	}
+	return r.Listen
 }
 
 func load(path string) (r record) {
@@ -187,7 +198,7 @@ func Begin(path string, o Options) (*Run, Report, error) {
 		r.rec.Starts = r.rec.Starts[n:]
 	}
 	r.rec.Alive = now
-	r.rec.Listen = o.Listen
+	r.rec.Listen, r.rec.PID = o.Listen, os.Getpid()
 	r.note(cg)
 	return r, rep, r.write()
 }
