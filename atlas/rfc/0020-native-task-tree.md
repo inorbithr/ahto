@@ -587,7 +587,6 @@ Found 2026-12-07 on image d33a14f2 by calling the task tools over MCP.
   `ListLate` and `PlanTasks` get the same `hint` field with one shared text (`allDoneHint`).
 - **Built.** `src/task` (guard, miss hours, hint), `proto/ahto/task/v1/task.proto` and the generated
   SDK, tests in `src/task/store_test.go`.
-||||||| 16a5ac9b
 
 ## Task get shows every set field in text (2026-12-07, issue 1158)
 
