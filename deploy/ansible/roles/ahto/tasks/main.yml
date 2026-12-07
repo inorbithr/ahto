@@ -73,6 +73,16 @@
   loop: "{{ ['ahto.service'] + ahto_timers_enabled }}"
   when: ahto_manage_services | bool
 
+# The bench timer follows ahto_bench_enabled (default false: the claude CLI and its credentials
+# are the owner's to place), so a host that never enabled it never runs it, and one that turns
+# it off again stops it.
+- name: Enable or disable the nightly bench timer
+  ansible.builtin.systemd_service:
+    name: ahto-bench.timer
+    enabled: "{{ ahto_bench_enabled | bool }}"
+    state: "{{ 'started' if ahto_bench_enabled | bool else 'stopped' }}"
+  when: ahto_manage_services | bool
+
 - name: Check the Caddyfile (caddy validate)
   ansible.builtin.command: caddy validate --config /etc/caddy/Caddyfile
   changed_when: false

@@ -40,6 +40,7 @@ ahto_query_memory: 4GB  # DuckDB's share of ahto_memory_max
 ahto_advisories_memory_max: 3G
 ahto_speed_memory_max: 5G
 ahto_bundle_memory_max: 3G
+ahto_bench_memory_max: 3G
 
 # --- ahto.yaml ---
 # The config the demo runs. Do not edit it to change one key: put the key in
@@ -71,12 +72,27 @@ ahto_units:
   - ahto-advisories.timer
   - ahto-speed.service
   - ahto-speed.timer
+  - ahto-bench.service
+  - ahto-bench.timer
   - ahto-bundle.service
   - ahto-bundle.timer
   - ahto-apt-probe.service
   - ahto-apt-probe.timer
   - ahto-self-review.service
   - ahto-self-review.timer
+# The nightly agent benchmark (atlas/adr/0065). The unit is always written; its timer is
+# switched on only when ahto_bench_enabled is true, which the owner sets once the claude CLI
+# is installed on the host and ahto_bench_env_file holds its credentials (never in this repo).
+ahto_bench_enabled: false
+ahto_bench_claude_bin: /usr/local/bin/claude
+ahto_bench_bin: /usr/local/bin/bench  # the bench binary: go build ./entrypoint/bench
+ahto_bench_env_file: /etc/ahto/bench.env
+ahto_bench_lake: /var/lib/ahto/lake
+ahto_bench_mcp: "http://{{ ahto_listen }}/mcp"
+ahto_bench_only: lookup,cross_repo
+ahto_bench_seeds: 3
+ahto_bench_parallel: 4
+ahto_bench_max_usd: 3.5  # a hard cap per night: the bench stops before a run could cross it
 # The timers switched on for the demo. apt-probe and self-review stay off until the owner
 # places the key or the private gateway (see the comments in the unit templates).
 ahto_timers_enabled:

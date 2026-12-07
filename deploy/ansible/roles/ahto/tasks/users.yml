@@ -19,6 +19,8 @@
     - { path: /etc/ahto }
     - { path: /var/lib/ahto-speed, owner: ahto, group: ahto }
     - { path: /srv/ahto-site/speed, owner: ahto, group: ahto }
+    - { path: /var/lib/ahto-bench, owner: ahto, group: ahto }
+    - { path: /srv/ahto-site/bench, owner: ahto, group: ahto }
 
 # ahto-bundle.service reads the lake as ahto-publish through the ahto group, read-only. The
 # signing key and bucket credentials (/etc/ahto/publish.env) are the owner's, never written here.
