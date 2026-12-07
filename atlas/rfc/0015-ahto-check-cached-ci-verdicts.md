@@ -314,3 +314,35 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
 - Fail closed, built and tested 2026-12-03: a `git grep` error (exit 2 or 128, for example
   a corrupt index) makes the script exit 2 instead of 0. A bare marker, a CRLF line end
   and a last line with no newline also match. Tested in a scratch repo (see PR 507).
+
+## Update 2026-12-07: parallel checks and dist/ahto (text file busy)
+
+- Asked: main went red on 2026-12-07 (commit 211d93e1, job check-full):
+  `ingest-gate:probe | writeprobe_test.go:224: fork/exec /__w/ahto/ahto/dist/ahto: text file busy`.
+- Found: `ahto check run` starts the missed checks as separate processes at once. Three of them
+  build dist/ahto: the `build` check (`scripts/build.sh`) and the `write-gate:probe` and
+  `ingest-gate:probe` checks, whose mise tasks have `depends = ["build"]` (`rekey:live` too, but no
+  gate runs it). Each `mise run` builds on its own, so up to three `scripts/build.sh` write the
+  same dist/ahto while a probe execs it. `go build -o` writes an existing target in place (it
+  only renames when its work dir is on the same filesystem, which CI's /tmp is not), so the
+  write opens dist/ahto while another process executes it: ETXTBSY. Reproduced on a Linux build server
+  with two parallel builds and four exec loops: the old script fails ("open dist/ahto-light:
+  text file busy" and exec of a half-written file) within 15 rounds.
+- Decided: `scripts/build.sh` builds each target to `<target>.tmp.<pid>` in the same directory
+  (static, cgo and light branches) and renames it over the target with `mv -f`. A rename swaps
+  the directory entry, so a running exec keeps the old inode and no writer ever has the target
+  open. Packing and the checksums read the target after the rename. A trap removes the temporary
+  file when a build fails.
+- Not done, and why: building once for all checks. `needs` in ci/checks.json names caches for
+  `plan`, not other checks, and `after` only orders starts: it would make the probes wait for the
+  `build` check, but each probe's `mise run` still runs its `depends = ["build"]`, so it rebuilds
+  anyway (a Go cache hit, but still a write). Dropping `depends` would break `mise run
+  ingest-gate:probe` on a clean checkout. The atomic rename makes the repeated builds harmless.
+- Built: the rename in `scripts/build.sh`, `scripts/build-race-test.sh` (the `build:race:test`
+  task and check: rounds of two parallel light builds with a different stamped key each, four exec
+  loops, the Go work dir on another filesystem when /dev/shm exists; fails on "text file busy").
+  Proof on a Linux build server: old script FAIL, new script ok; `mise run ingest-gate:probe` and
+  `write-gate:probe` pass together.
+- Other writers: `scripts/dev-all.sh` builds to a fixed `$TMPDIR/ahto-dev-gateway` (one dev
+  session at a time; not run by any gate), the rest (`build:light`, `rekey-live.sh`,
+  `sandbox-image.sh`) build into private temporary directories.

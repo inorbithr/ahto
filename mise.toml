@@ -339,6 +339,12 @@ description = "Run the pinned jactionlint (the maintained actionlint fork) over 
 tools = { "github:jdx/jactionlint" = "2.7.0" }
 run = "scripts/actionlint.sh"
 
+# Two parallel builds and an exec loop on dist/: no "text file busy" (ETXTBSY, CI 2026-12-07).
+# Run by the build:race:test entry of ci/checks.json.
+[tasks."build:race:test"]
+description = "Prove scripts/build.sh renames its output into place: two parallel builds and an exec loop never hit text file busy"
+run = "scripts/build-race-test.sh"
+
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
