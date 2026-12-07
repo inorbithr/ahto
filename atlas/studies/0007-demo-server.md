@@ -2116,6 +2116,16 @@ against 2.40 GB with the old script. The host's memory is large, so the old defa
 reach the Mac's 20 GB in this short workload; the limits are a ceiling, not a measured cure.
 The Mac's growth was not reproduced.
 
+## A restart loop of serve was invisible (2026-12-07, #1148)
+
+Asked: the local Docker gateway was killed by memory every 11 to 14 s, 1,896 times over 15 hours, and nothing said so. `docker inspect` showed `OOMKilled=false`, exit 0 and health `starting`; `docker ps` showed "Up 6 seconds". An agent found it only because MCP did not answer (numbers on #1118). Wanted: the gateway says it loops (log, GetInfo, `/healthz?verbose`, `ahto serve --status`), a cgroup OOM is named, and the Docker docs show `--memory` and the limit settings.
+
+Found: `serve` kept no record of its starts. The one cgroup reader is `src/internal/sysmem` (the memory.max walk behind `lake.HostMemory`, the Go heap limit, the parse worker count and `nodestats`); `src/internal/cgroup2` is a different job (ending sandbox groups) and reads no memory file. `/healthz` answered a fixed `{"status":"ok"}`. The VM had no container limit, so the kill was the machine's and left no counter in any cgroup. A container made anew at each restart also starts with `oom_kill 0`, so a counter read at start can miss a kill that happened in the last run's cgroup.
+
+Decided: `src/restartlog` keeps one JSON file beside the lake (`serve-starts.json`): at most 16 start times since the last clean stop, a heartbeat (3 s) with the last cgroup `memory.current`, `memory.max` and `oom_kill`, written through a temporary file and a rename (`atomicfile`). A clean stop (the signal that ends `serve`, not a failure) empties it. A start that finds 3 or more starts within 10 minutes logs one ERR line; the cause is the cgroup `oom_kill` rise if there is one, else the last run seen at 90% or more of its limit (the case of a cgroup made anew), else on Linux that there is no container limit, with `--memory` and the three limit settings named. `sysmem` gained `OwnCgroup` (limit, `memory.current`, `oom_kill`) and the old limit reader is a view of it, so there is still one reader. `GetInfoResponse` gained `restarts_recent` (17) and `last_unclean_stop` (18).
+
+Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` lines, the docs (getting started, configuration, the compose file with `mem_limit`). Not done: the owner's local update script (item 4 of the issue), which writes only a log line when it rolls back.
+
 ## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
 
 Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the
