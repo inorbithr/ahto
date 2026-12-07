@@ -65,6 +65,15 @@ func TestTaskCommand(t *testing.T) {
 	if out := ahto("get", docs, "-o", "json"); !strings.Contains(out, `"state": "STATE_READY"`) || !strings.Contains(out, `"due_on": "2026-12-02"`) {
 		t.Errorf("get json:\n%s", out)
 	}
+	// The text answer shows pr, acceptance and evidence too, as json and MCP do.
+	shown := idOf(t, ahto("add", "shown", "--accept", "works", "--accept", "documented", "-o", "json"))
+	ahto("state", shown, "review", "--pr", "https://example.com/pull/1", "--evidence", "ran it")
+	out := ahto("get", shown)
+	for _, want := range []string{"pr", "https://example.com/pull/1", "acceptance", "works; documented", "evidence", "ran it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get text lacks %q:\n%s", want, out)
+		}
+	}
 	if out := ahto("list"); !strings.Contains(out, "ship the release") || !strings.Contains(out, "stray") || strings.Contains(out, "build") {
 		t.Errorf("list of the roots:\n%s", out)
 	}

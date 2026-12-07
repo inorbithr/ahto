@@ -560,3 +560,14 @@ Found by an MCP retest of main on 2026-12-02 (issues 300 and 302), decided and b
   `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers` and `mcp-proxy` take
   the flag. `mcp-proxy` is new to it. A test dials `task tree --listen` against a settings file
   that names another address.
+
+## Task get shows every set field in text (2026-12-07, issue 1158)
+
+- **Asked.** `ahto task get` text output had no pr, acceptance or evidence rows, so a person on the
+  CLI could not see why a task is done. MCP and `-o json` showed them.
+- **Found.** The text rows were a hand-written list of nine fields; the json answer is the Task
+  message itself.
+- **Decided.** Read the rest from the message instead of listing them again: every set field of
+  `Task` that the table does not print already (`taskShown`) gets a row, in field order.
+- **Built.** `addTaskFields` in `cli/task.go`; a test in `cli/task_test.go` checks pr, acceptance
+  and evidence in the text answer.
