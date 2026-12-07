@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -28,8 +30,9 @@ func restartsPath(lakeDir string) string {
 
 // beginRestarts notes this start of `serve` in the restart record, logs one ERR line when
 // it follows a restart loop (restartlog.Report.Message), and returns a context that carries
-// the report for GetInfo and /healthz. The Run is nil when there is no data folder.
-func beginRestarts(ctx context.Context, cfg Settings) (context.Context, *restartlog.Run) {
+// the report for GetInfo and /healthz. listen is the address serve binds, which a client
+// command beside it reads (gatewayListen). The Run is nil when there is no data folder.
+func beginRestarts(ctx context.Context, cfg Settings, listen string) (context.Context, *restartlog.Run) {
 	path := restartsPath(cfg.Lake.Dir)
 	if path == "" {
 		return ctx, nil
@@ -38,7 +41,7 @@ func beginRestarts(ctx context.Context, cfg Settings) (context.Context, *restart
 		log.Warn().Err(err).Msg("startup: cannot keep the restart record")
 		return ctx, nil
 	}
-	run, rep, err := restartlog.Begin(path, restartlog.Options{Linux: runtime.GOOS == "linux"})
+	run, rep, err := restartlog.Begin(path, restartlog.Options{Linux: runtime.GOOS == "linux", Listen: listen})
 	if err != nil {
 		log.Warn().Err(err).Str("path", path).Msg("startup: cannot write the restart record")
 	}
@@ -56,4 +59,18 @@ func beginRestarts(ctx context.Context, cfg Settings) (context.Context, *restart
 func restartsFrom(ctx context.Context) restartlog.Report {
 	r, _ := ctx.Value(restartsKey{}).(restartlog.Report)
 	return r
+}
+
+// recordedListen is the address the running gateway on this machine wrote in its record.
+func recordedListen(cfg Settings) string {
+	if p := restartsPath(cfg.Lake.Dir); p != "" {
+		return restartlog.RecordedListen(p, time.Now(), processAlive)
+	}
+	return ""
+}
+
+// dialFailed is the one line for a gateway that did not answer: where it was dialed and how
+// to name another address.
+func dialFailed(addr string, err error) error {
+	return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`, or if it was started on another address name it with --listen <host:port> or AHTO_PROTOCOL_LISTEN: %w", addr, plain(err))
 }

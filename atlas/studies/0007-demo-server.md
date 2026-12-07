@@ -2126,6 +2126,10 @@ Decided: `src/restartlog` keeps one JSON file beside the lake (`serve-starts.jso
 
 Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` lines, the docs (getting started, configuration, the compose file with `mem_limit`). Not done: the owner's local update script (item 4 of the issue), which writes only a log line when it rolls back.
 
+### A client finds the gateway's port (2026-12-07, #1150)
+
+Asked: a command run beside a gateway started with `serve --listen <other port>` (a `docker exec`, no `protocol.listen` in settings) dialed 127.0.0.1:8080 and failed, and `task` reported its store as locked first. Found: `gatewayListen` read only `--listen` and `protocol.listen`, and settings loading fills `protocol.listen` with the default, so a recorded address can only win over the default value. Decided: the restart record also keeps the listen address of the running gateway (cleared by a clean stop); the order is flag, a `protocol.listen` that is not the default, the recorded address, the default. A dial failure says in one line that `--listen` or `AHTO_PROTOCOL_LISTEN` names another address (one helper, `dialFailed`, for the three places that said "did not answer"). A killed gateway leaves its address; a client then gets that one-line failure.
+
 ## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
 
 Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the

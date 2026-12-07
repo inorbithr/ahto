@@ -686,7 +686,7 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		addr := gatewayTarget(cfg, cmd)
 		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
-			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))
+			return fmt.Errorf("%w; and %w", openErr, dialFailed(addr, err))
 		}
 		return plain(err)
 	}
