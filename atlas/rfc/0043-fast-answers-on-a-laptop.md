@@ -413,8 +413,22 @@ noise: the repositories are too small for the builds to matter. What the runs sh
 the branch reads the scope's cap (a Go limit of 0.9 GB for the 1.5 GB scope) and serves the
 code search. The demo's multi-gigabyte peak is not proven.
 
+### Follow-up: the text allocated once, the author warmers capped (#1088, #1090)
+
+- `buildCodeIndex` first asks git for the size of every distinct blob (a header-only round,
+  no bodies), then allocates the text once at that size, capped at the build's limit, and
+  asks the reserver for that room before it allocates. If the reserver refuses, the text
+  grows by append as before and each blob asks for its own room. Binary blobs are counted in
+  the size, so when they leave a gap of more than an eighth the text is copied once to its
+  exact size. Offsets and the files are unchanged.
+- Measured on a 6 MB text of 120 files (`BenchmarkCodeIndexBuildText`): 42.1 MB allocated per
+  build on main, 13.1 MB after; the allocation test measures 6.43 times the text on main
+  and 1.60 times after.
+- `indexHeads` warmed the authors of every repository at once. It now runs them under an
+  `errgroup` limit (`authorWarmers`: GOMAXPROCS, at most four), the pattern `depwatch` uses.
+- Not measured on a large host; the repositories here are small, as in the first round.
+
 ### Still open
 
-The append of the code text holds the old and new array while it grows (a size known
-before the read would allocate once). A new manifest opens a second DuckDB engine while the
+A new manifest opens a second DuckDB engine while the
 old one drains, so `query_memory` can count twice for a moment. Each is a follow-up.

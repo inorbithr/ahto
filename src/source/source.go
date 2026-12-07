@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -514,20 +516,15 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
-	var wg sync.WaitGroup
-	for _, r := range repos {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := r.WarmAuthors(ctx); err != nil && ctx.Err() == nil {
-				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
-			}
-		}()
-	}
+	warmed := make(chan struct{})
+	go func() {
+		defer close(warmed)
+		s.warmAuthors(ctx, repos, authorWarmers(), (*query.Repo).WarmAuthors)
+	}()
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
-	wg.Wait()
+	<-warmed
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
 	// The head files are ready: a read waiting on them goes on now. The uses index (which
 	// head blobs call or refer to a name) is built after them, off that wait, since it only
@@ -919,4 +916,24 @@ func PublicStatusOf(err error) error {
 		return status.Error(codes.Internal, "the query failed inside the service")
 	}
 	return st
+}
+
+// authorWarmers is how many repositories warm their authors at once: one per CPU, at most
+// four, so a host with many repositories does not start them all together (#1090).
+func authorWarmers() int { return max(1, min(runtime.GOMAXPROCS(0), 4)) }
+
+// warmAuthors runs warm on every repository, at most limit at a time (errgroup.SetLimit, as
+// depwatch does), and logs a failure that is not the state going away.
+func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int, warm func(*query.Repo, context.Context) error) {
+	var g errgroup.Group
+	g.SetLimit(limit)
+	for _, r := range repos {
+		g.Go(func() error {
+			if err := warm(r, ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
 }
