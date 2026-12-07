@@ -346,3 +346,46 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
 - Other writers: `scripts/dev-all.sh` builds to a fixed `$TMPDIR/ahto-dev-gateway` (one dev
   session at a time; not run by any gate), the rest (`build:light`, `rekey-live.sh`,
   `sandbox-image.sh`) build into private temporary directories.
+
+## Update 2026-12-07: parallel checks and src/webui/dist (issue 1163)
+
+- Asked: `check-full` failed at random on unchanged code. `build:race:test` failed with "a build or
+  an exec hit ETXTBSY or failed" after the rename fix above, and `vet` failed with
+  `src/webui/webui.go:28:2: open src/webui/dist/<file>: no such file or directory` for many files.
+- Found: both come from one step in `scripts/build.sh`. Every run emptied `src/webui/dist`
+  (`find ... -exec rm -rf`) and copied `ui/app/dist` back (`cp -R`). The `build`, `write-gate:probe`
+  and `ingest-gate:probe` checks run it, and `build:race:test` runs it 30 times. So a reader
+  (`go vet`, `go build`, which embed `all:dist`: list the files, then open each) saw files vanish,
+  and two parallel copies failed against each other (`cp: cannot create directory
+  'src/webui/dist/./assets': File exists`), which the race test reported under its generic
+  ETXTBSY message. The message hid the cause: the test only grepped for busy, fail and error.
+  The binary renames of the update above were sound and stay. The `go vet` run itself writes
+  nothing; it is a victim.
+- Decided: one function, `sync_webui` in `scripts/lib/webui-sync.sh`, used by `scripts/build.sh`
+  and by the test. It never empties the directory: it copies the app to a staging directory
+  beside `src/webui/dist`, renames each file into place only when it differs (a reader sees the
+  old or the new file), and removes a file the new build no longer has last. Without a built app
+  it still clears the directory as before. Not chosen: an `after` order in `ci/checks.json` (it
+  orders starts, not ends, and `build` itself is a writer), a lock (readers do not take it), a
+  retry in the reader (hides the race, forbidden by the issue). Known limit: a build whose asset
+  names changed removes the old names, so a reader that listed them just before can still miss
+  one; that happens only when `ui/app/dist` changed between two builds in one checkout, never in
+  a fresh CI checkout.
+- Built: `sync_webui`; `scripts/build-race-test.sh` gets a first part that runs two parallel
+  copies on scratch directories for N rounds with three list-and-open reader loops and then
+  checks stale-file removal, and its failure output also greps "cannot" and "no such". The
+  second part (ETXTBSY loops) is unchanged.
+- Proof (Linux build server, 48 cores, 2026-12-07): the old copy under the new test failed 10 of
+  10 runs ("cp: cannot create directory", "reader: ./assets/...vanished"); with the fix the same test passed 10 of
+  10 runs (the old copy under the final test failed 5 of 5). A loop that ran `build:race:test`, `scripts/build.sh` and `go vet
+  ./src/webui` together with a built app in `ui/app/dist` failed `build:race:test` in 5 of 8
+  iterations and `build.sh` once on main.
+- Review addition (same day): the `ui` check (`mise run ui:ci`, `pnpm build`) builds `ui/app/dist`
+  inside check-full, and Vite empties that directory first. A `build.sh` that started then found no
+  `index.html` and, in the first version, wiped `src/webui/dist` under a running `go vet`: the
+  likely source of the vet failure that the loop could not reproduce. `sync_webui` now leaves the
+  embed directory alone when there is no built app; `mise run clean` empties it. The test removes
+  the app before each round and runs `sync_webui` against it with the readers going. Known limit:
+  `cp` can still fail or copy a half-written app if it starts while Vite is writing; that fails
+  or embeds a partial app in a check binary only, never in a release (fresh checkout, the UI built
+  first).
