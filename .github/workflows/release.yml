@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       # No tool cache in a release: a poisoned cache entry would end up in the published
       # binaries (zizmor cache-poisoning). Same in the build job.
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: pnpm node
           cache: false
@@ -146,7 +146,7 @@ jobs:
       # Go only: the build needs nothing else. CI is set, so mise's postinstall hook
       # (scripts/install.sh) does not run. Linux builds in the container below instead.
       - if: ${{ !matrix.linux }}
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: go
           cache: false
@@ -252,7 +252,7 @@ jobs:
         with:
           fetch-depth: 0 # scripts/version.sh stamps the tag
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: go
           cache: false
@@ -534,7 +534,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: go
           cache: false
