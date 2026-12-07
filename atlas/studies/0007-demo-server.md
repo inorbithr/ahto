@@ -1986,6 +1986,18 @@ Main went red at 714db9f7 on a p2p test race (TestMembers, about 1 run in 40 und
 - Public safety check on both sites: clean (only loopback, documentation and placeholder values, all dismissed).
 - Cached scan results are in memory and reset by the restart, so the next scan of a repository uses this build.
 
+## Demo restart loop and the deploy of 261580a9 (2026-12-07)
+
+What happened: on the morning of 2026-12-07 the demo answered 502 in waves. The service restarted in a loop: after the heads were ready and the security warm ran, the startup index builds ran in turn, and the unit hit its 10 GiB cap after the search index of nodejs/node. Causes, from the log and the code (#1087): `search_memory` bounded what the index cache kept but not what one build held, so node's 612 MB code index and 405 MB search index both passed; nothing kept a warm, a search that starts a build and the security warm from running together; ahto set no Go memory limit, so the heap grew to twice its live size on top of DuckDB's 4 GB; and memory shares were taken from the host's total, not the unit's cap.
+
+Fix: #1087 (merged as 261580a9) reads the cgroup limit, sets a Go memory limit below it, takes shares of the unit's cap, evicts older indexes as a build grows, and runs heavy builds one at a time. Follow-ups #1088, #1089 and #1090 are open.
+
+Deploy: main 261580a9 with the UI, started 10:06 UTC. `/` and the API answered 200, public safety clean. The start log shows `go_memory_limit` 5.66 GB beside `query_memory: 4GB`; every repository, node and rust included, built its code and search index with `too_big=false` by 10:09.
+
+Memory over the first ten minutes, sampled every 30 s (anonymous memory of the unit): 9.0 GB at 10:09, 7.8 GB from 10:14 to 10:17, 8.8 GB at 10:18. No OOM kill, no restart. The unit's `memory.events` counted the 10 GiB `max` reached about 40,000 times during the start, so the kernel reclaimed page cache under pressure: the margin is small.
+
+Not proven: a full day without a restart, and a heavy search arriving during the start.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
