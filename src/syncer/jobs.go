@@ -164,11 +164,12 @@ type Syncer struct {
 	// checked maps a repository id to the last scheduled sync that found nothing new. Such
 	// a sync writes no crawl_runs row (crawl.Options.SkipUnchanged), so Next counts from
 	// whichever is later. It is lost on a restart, which costs one fetch per repository.
-	checked map[string]time.Time
-	marks   ParseMarks // the snapshots whose parse finished
-	queue   chan string
-	write   chan struct{} // the write slot: jobs and Remove take it in turn
-	waiting atomic.Int32  // callers of OpenWrite that wait for the write slot
+	checked    map[string]time.Time
+	afterSlice func()     // set by tests only: called after each published parse slice
+	marks      ParseMarks // the snapshots whose parse finished
+	queue      chan string
+	write      chan struct{} // the write slot: jobs and Remove take it in turn
+	waiting    atomic.Int32  // callers of OpenWrite that wait for the write slot
 	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
 	changed broadcast.Signal
 
@@ -531,6 +532,15 @@ func (y *Syncer) requeue(id string) {
 
 // othersWait is whether a job or a caller of OpenWrite waits for the lake: the running
 // parse gives it back between slices then.
+// yield is RefreshOptions.Yield: asked after each published slice, it first calls the
+// hook a test sets to act at the slice boundary.
+func (y *Syncer) yield() bool {
+	if y.afterSlice != nil {
+		y.afterSlice()
+	}
+	return y.othersWait()
+}
+
 func (y *Syncer) othersWait() bool { return len(y.queue) > 0 || y.waiting.Load() > 0 }
 
 func (y *Syncer) crawl(j *job) (crawl.Result, error) {
@@ -576,7 +586,7 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			j.Step = &Step{Name: p.Stage, Done: p.Done, Total: p.Total, Detail: p.Detail, Started: started}
 		})
 	}
-	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait, Marks: &y.marks}
+	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.yield, Marks: &y.marks}
 	if resume {
 		ro.ParseOnly, ro.ParseBase, ro.Repos = true, base, []string{prev.RepoID}
 		yielded, err := refreshMarked(y.ctx, l, ro, prev, y.opt.Logger)
@@ -650,6 +660,7 @@ func (y *Syncer) Remove(ctx context.Context, name string) (lake.RepositoryRow, e
 	if repo, err = crawl.Remove(ctx, l, repo.RepoID); err != nil {
 		return repo, err
 	}
+	y.marks.Forget(repo.RepoID)
 	if err := y.sched.drop(repo.RepoID); err != nil {
 		y.opt.Logger.Warn().Err(err).Str("repository", repo.DisplayName).Msg("sync: the schedule of a removed repository was not dropped")
 	}

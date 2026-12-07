@@ -794,25 +794,19 @@ func TestShutdownInsideAParseSlice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	y.Start()
-	cut := false
-	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Microsecond) {
-		cur, _ := y.Job(j.ID)
-		if !cur.Active() {
-			break
-		}
-		if st := cur.Step; st != nil && st.Name == crawl.StageParse && st.Done >= 2 {
+	slices := 0
+	y.afterSlice = func() { // runs on the job's goroutine, between two slices
+		if slices++; slices == 2 {
 			y.cancel()
-			cut = true
-			break
 		}
 	}
+	y.Start()
 	y.wg.Wait()
 	j, _ = y.Job(j.ID)
-	if !cut || j.State != StateFailed || j.Error != ErrStopped.Error() {
-		if !cut {
-			t.Skipf("the parse ended before the cancel could land: %+v", j)
-		}
+	if j.State == StateDone {
+		t.Skipf("the parse ended before the cancel could land: %+v", j)
+	}
+	if j.State != StateFailed || j.Error != ErrStopped.Error() {
 		t.Fatalf("job cut inside the parse is %+v, want failed with the stopped error", j)
 	}
 	y.mu.Lock()
@@ -922,5 +916,36 @@ func TestParseErrorOfAScheduledSyncStaysFailed(t *testing.T) {
 	y.mu.Unlock()
 	if !delayed {
 		t.Fatal("a failed scheduled sync did not set the retry delay")
+	}
+}
+
+// TestRemoveForgetsTheParseMark: a repository removed and added again has the same snapshot
+// id, so a mark that survived the removal would skip the listing after a re-add whose parse
+// stopped.
+func TestRemoveForgetsTheParseMark(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || !y.marks.Done(*j.Result) {
+		t.Fatalf("add finished as %+v, marked %v", j, j.Result != nil && y.marks.Done(*j.Result))
+	}
+	if _, err := y.Remove(t.Context(), j.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if y.marks.Done(*j.Result) {
+		t.Fatal("the mark survived the removal")
+	}
+	// Added again, the repository is marked again only by a parse that finishes.
+	if j, err = y.Add(AddRequest{URL: src}); err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || !y.marks.Done(*j.Result) {
+		t.Fatalf("re-add finished as %+v", j)
 	}
 }

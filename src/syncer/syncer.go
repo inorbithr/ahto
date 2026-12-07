@@ -111,9 +111,11 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		return true, nil
 	}
 	if err != nil {
-		if stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") && !errors.Is(err, parse.ErrNoSpace) {
+		if !errors.Is(err, parse.ErrNoSpace) && stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
 			// The cancel reaches the parse as whatever its git processes report ("exec:
 			// canceling Cmd"), so the error says it: the caller tells a shutdown from a failure.
+			// An error that came just before the cancel would be lost, so it is logged.
+			logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parse stopped by shutdown; last error")
 			return false, fmt.Errorf("crawl published; parsing the source files was stopped: %w: %w", context.Canceled, err)
 		}
 		logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parsing the source files failed; the slices published before stay; run ahto parse")
@@ -302,6 +304,17 @@ func (m *ParseMarks) Done(res crawl.Result) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.by[res.RepoID] == res.SnapshotID
+}
+
+// Forget drops the mark of a repository: a removed repository added again has the same
+// snapshot id with none of its blobs parsed.
+func (m *ParseMarks) Forget(repoID string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.by, repoID)
 }
 
 // Set marks the snapshot of res as parsed.
