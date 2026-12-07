@@ -263,3 +263,32 @@ func TestShallowThenFull(t *testing.T) {
 		t.Fatalf("%d commits, want 3", len(shallow))
 	}
 }
+
+// TestMirrorHead: the mirror's HEAD is the default branch's tip, so a tool that asks git for
+// HEAD in the mirror gets it (issue 1122), after a crawl and after an unchanged crawl of a
+// mirror made before HEAD was set.
+func TestMirrorHead(t *testing.T) {
+	src := fixture(t)
+	s := testSettings(t)
+	res := crawlOnce(t, s, src, Options{})
+	l := laketest.OpenWrite(t, s)
+	mirror, err := l.MirrorDir(res.RepoID)
+	_ = l.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := gittest.Git(t, src, "rev-parse", "HEAD")
+	if got := gittest.Git(t, mirror, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("mirror HEAD %q, want %q", got, want)
+	}
+	// A mirror from before: HEAD is an unborn branch. An unchanged crawl sets it.
+	if err := os.WriteFile(filepath.Join(mirror, "HEAD"), []byte("ref: refs/heads/master\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if again := crawlOnce(t, s, src, Options{}); again.Status != StatusUnchanged {
+		t.Fatalf("second crawl %+v", again)
+	}
+	if got := gittest.Git(t, mirror, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("mirror HEAD after an unchanged crawl %q, want %q", got, want)
+	}
+}
