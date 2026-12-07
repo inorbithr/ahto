@@ -989,16 +989,22 @@ const memberBranch = `
   FROM mb m JOIN symbols s ON s.blob_oid = m.blob_oid AND s.idx = m.idx LEFT JOIN mbt t ON t.blob_oid = m.blob_oid`
 
 // languageSQL is the SQL of the language ahto parses a path column as (parse.LanguageOf, by
-// extension), NULL for a file it does not parse.
+// extension), NULL for a file it does not parse. It is a constant map looked up by
+// extension: a CASE with a WHEN per extension costs milliseconds to plan on every call.
 func languageSQL(col string) string {
 	var b strings.Builder
-	b.WriteString("CASE lower(" + extOf(col) + ")")
+	b.WriteString("(MAP {")
+	first := true
 	for _, lang := range parse.Languages() {
 		for _, ext := range parse.ExtensionsOf(lang) {
-			b.WriteString(" WHEN '" + ext + "' THEN '" + lang + "'")
+			if !first {
+				b.WriteString(", ")
+			}
+			first = false
+			b.WriteString("'" + ext + "': '" + lang + "'")
 		}
 	}
-	b.WriteString(" END")
+	b.WriteString("})[lower(" + extOf(col) + ")]")
 	return b.String()
 }
 
