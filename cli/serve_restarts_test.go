@@ -26,7 +26,7 @@ func TestServeRestartLoop(t *testing.T) {
 	for i := range 4 {
 		logs.Reset()
 		var run *restartlog.Run
-		ctx, run = beginRestarts(t.Context(), cfg)
+		ctx, run = beginRestarts(t.Context(), cfg, "")
 		if got := restartsFrom(ctx).Recent; got != i {
 			t.Fatalf("start %d: restarts_recent %d, want %d", i+1, got, i)
 		}
@@ -41,12 +41,12 @@ func TestServeRestartLoop(t *testing.T) {
 		t.Error("no last_unclean_stop after a loop")
 	}
 
-	_, run := beginRestarts(t.Context(), cfg)
+	_, run := beginRestarts(t.Context(), cfg, "")
 	if err := run.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	logs.Reset()
-	ctx, run = beginRestarts(t.Context(), cfg)
+	ctx, run = beginRestarts(t.Context(), cfg, "")
 	defer run.Abandon()
 	if r := restartsFrom(ctx); r.Recent != 0 || r.LastUncleanText() != "" || logs.Len() != 0 {
 		t.Errorf("after a clean stop: %+v, log %q", r, logs.String())

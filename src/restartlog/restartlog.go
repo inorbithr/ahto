@@ -46,6 +46,9 @@ type record struct {
 	MemCurrent uint64 `json:"mem_current,omitempty"`
 	MemLimit   uint64 `json:"mem_limit,omitempty"`
 	OOMKill    uint64 `json:"oom_kill,omitempty"`
+	// Listen is the address the running gateway listens on, for a client command run beside
+	// it that was given no --listen. A clean stop clears it.
+	Listen string `json:"listen,omitempty"`
 }
 
 // Options are what Begin needs. The zero value gives the defaults, the real clock and the
@@ -61,6 +64,8 @@ type Options struct {
 	// Linux says the process may have a container limit to name; false (macOS) leaves the
 	// "no container limit" advice out.
 	Linux bool
+	// Listen is the address this gateway listens on, kept in the record while it runs.
+	Listen string
 }
 
 // Report is what the record said at this start.
@@ -123,6 +128,16 @@ func Read(path string, o Options) Report {
 	return report(load(path), o.now(), o, sysmem.Cgroup{})
 }
 
+// RecordedListen is the address the gateway that wrote the record at path listens on,
+// "" when there is none or it stopped cleanly. A killed gateway leaves its address, and a
+// client that dials it finds nothing there.
+func RecordedListen(path string) string {
+	if r := load(path); !r.Clean {
+		return r.Listen
+	}
+	return ""
+}
+
 func load(path string) (r record) {
 	b, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(b, &r) != nil {
@@ -172,6 +187,7 @@ func Begin(path string, o Options) (*Run, Report, error) {
 		r.rec.Starts = r.rec.Starts[n:]
 	}
 	r.rec.Alive = now
+	r.rec.Listen = o.Listen
 	r.note(cg)
 	return r, rep, r.write()
 }

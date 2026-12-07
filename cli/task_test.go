@@ -314,3 +314,58 @@ func TestGatewayAddr(t *testing.T) {
 		}
 	}
 }
+
+// A gateway started with `serve --listen <other port>` records its address in the restart
+// record; `task tree` with no flags and no protocol.listen finds it there. After a clean stop the
+// record is empty and the failure is one line that names --listen.
+func TestTaskCommandFindsRecordedGateway(t *testing.T) {
+	dir := t.TempDir()
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(dir, "tasks.duckdb")}, task.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := task.NewServer(st, nil)
+	local, err := srv.Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	served := make(chan struct{})
+	go func() { _ = protocol.ServeListener(ctx, g, lis); close(served) }()
+	if _, err := srv.AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "found by record"}); err != nil {
+		t.Fatal(err)
+	}
+
+	held := filepath.Join(dir, "file")
+	if err := os.WriteFile(held, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lakeDir := filepath.Join(dir, "share", "lake")
+	conf := "tasks:\n  path: " + filepath.Join(held, "tasks.duckdb") + "\nlake:\n  dir: " + lakeDir + "\n"
+	var cfg Settings
+	cfg.Lake.Dir = lakeDir
+	_, run := beginRestarts(t.Context(), cfg, lis.Addr().String())
+	if out, err := runCLI(t, conf, "task", "tree", "-o", "csv"); err != nil || !strings.Contains(out, "found by record") {
+		t.Errorf("tree with the address in the record: %v\n%s", err, out)
+	}
+	if err := run.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runCLI(t, conf, "task", "tree", "-o", "csv")
+	if err == nil || !strings.Contains(err.Error(), "--listen") || !strings.Contains(err.Error(), "AHTO_PROTOCOL_LISTEN") {
+		t.Errorf("tree after a clean stop: %v", err)
+	}
+	cancel()
+	<-served
+}
