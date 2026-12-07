@@ -973,3 +973,19 @@ func TestStoppedByAnyErrorAfterShutdown(t *testing.T) {
 		t.Fatal("a finished job is not a stop")
 	}
 }
+
+// TestStoppedTextKeepsTheCause: a real error that races the cancel ends the job as stopped,
+// with no retry delay, and its text survives in the job's error.
+func TestStoppedTextKeepsTheCause(t *testing.T) {
+	if got := stoppedText(context.Canceled); got != ErrStopped.Error() {
+		t.Fatalf("a bare cancel reads %q", got)
+	}
+	real := errors.New("write blob: no space left on device")
+	got := stoppedText(real)
+	if !IsStopped(got) || !strings.Contains(got, "no space left on device") {
+		t.Fatalf("a real error before the cancel reads %q, want the stop and the cause", got)
+	}
+	if IsStopped("fetch: no route") || !IsStopped(ErrStopped.Error()) {
+		t.Fatal("IsStopped must match only stop texts")
+	}
+}

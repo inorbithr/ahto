@@ -478,3 +478,10 @@ func TestLastFailureSkipsAShutdown(t *testing.T) {
 		}
 	}
 }
+
+func TestLastFailureStoppedWithCause(t *testing.T) {
+	stopped := syncer.Job{State: syncer.StateFailed, Error: syncer.ErrStopped.Error() + ": write blob: no space left on device"}
+	if got := lastFailure([]syncer.Job{stopped}); got != "" {
+		t.Fatalf("a stop with its cause counts as a failure: %q", got)
+	}
+}

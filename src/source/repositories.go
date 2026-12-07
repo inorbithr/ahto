@@ -175,7 +175,7 @@ func (s *Server) lastError(repo string) string { return lastFailure(s.sync.Jobs(
 func lastFailure(jobs []syncer.Job) string {
 	for _, j := range jobs {
 		switch {
-		case j.State == syncer.StateFailed && j.Error == syncer.ErrStopped.Error():
+		case j.State == syncer.StateFailed && syncer.IsStopped(j.Error):
 		case j.State == syncer.StateFailed:
 			return j.Error
 		case j.State == syncer.StateDone:
