@@ -265,6 +265,19 @@ YAML
   put_settings "      ca: $ca
       authority: {member: true}"
   "${ahto_run[@]}" p2p ca init --network agentpath >/dev/null
+  # One small repository in the lake, crawled before the gateway starts (one writer), with a
+  # real git diff of an edit to it, so step 3 sends the skill's examples with a real id, diff
+  # and commit and not placeholders.
+  docker run --rm -v "$v:/data" --entrypoint sh "$img" -c '
+    set -e
+    git init -q /data/proj && cd /data/proj
+    git config user.email a@example.com && git config user.name agent
+    printf "package p\n\n// Add adds.\nfunc Add(a, b int) int { return a + b }\n" >p.go
+    printf "package p\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(1)\n\t}\n}\n" >p_test.go
+    printf "module example.com/p\n\ngo 1.22\n" >go.mod
+    git add . && git commit -q -m first && git rev-parse HEAD >/data/commit
+    sed -i "s/a + b/b + a/" p.go && git diff >/data/diff && git checkout -q p.go
+    ahto crawl /data/proj >/dev/null' || { echo "the sample repository was not crawled" >&2; exit 1; }
   docker run -d --name "$c" -v "$v:/data" -p "127.0.0.1:$port:$port" "$img" serve --listen "0.0.0.0:$port" --no-ui --otlp-listen off >/dev/null
   local up=
   for _ in $(seq 90); do curl -fs -o /dev/null "http://127.0.0.1:$port/healthz" && { up=1; break; }; sleep 1; done
@@ -326,11 +339,12 @@ SH
   agent_calls || { cat "$tmp/calls.out" >&2; fail 2 "the calls did not answer with the helper's session"; }
 
   # ---- 3: the examples of the skill setup installed ----
-  step 3 "every JSON example of the installed SKILL.md, none may answer invalid_argument"
+  step 3 "every JSON example of the installed SKILL.md on the real gateway, with a real id, diff and commit"
   local skill=$home/.claude/skills/ahto-mcp/SKILL.md h3
   if [ ! -s "$skill" ]; then
     fail 3 "setup installed no $skill"
-  elif ! h3=$(sh -c "$helper") || ! AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h3 AHTO_AGENT_SKILL=$skill \
+  elif ! h3=$(sh -c "$helper") || ! docker cp "$c:/data/diff" "$tmp/diff" || ! AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h3 AHTO_AGENT_SKILL=$skill \
+    AHTO_AGENT_DIFF=$tmp/diff AHTO_AGENT_COMMIT=$(docker exec "$c" cat /data/commit) \
     go test ./src/testmcp -run '^TestAgentPathSkills$' -count=1 >"$tmp/skills.out" 2>&1; then
     cat "$tmp/skills.out" >&2
     fail 3 "an example of the skill fails"

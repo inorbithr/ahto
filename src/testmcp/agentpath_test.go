@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,17 +55,40 @@ func TestAgentPathSession(t *testing.T) {
 }
 
 // TestAgentPathSkills is step 3: every JSON example of the SKILL.md that setup installed (the
-// file in AHTO_AGENT_SKILL, the skill of the image under test) is called, and none may answer
-// invalid_argument. A repository the gateway does not have answers not_found, which is fine.
+// file in AHTO_AGENT_SKILL, the skill of the image under test) is called on the real gateway,
+// with the id of the repository the script crawled (found with source_list_repositories), the
+// text of a git diff with a real hunk (AHTO_AGENT_DIFF) and that repository's commit
+// (AHTO_AGENT_COMMIT). None may answer an error: not invalid_argument, and not a not_found for
+// the repository either.
 func TestAgentPathSkills(t *testing.T) {
 	session := agentSession(t)
 	doc, err := os.ReadFile(os.Getenv("AHTO_AGENT_SKILL"))
 	if err != nil {
 		t.Fatalf("the skill setup installed: %v", err)
 	}
-	for _, c := range CallSkillExamples(t, session, string(doc)) {
-		if c.Err != nil || strings.Contains(c.Text(), "invalid_argument") {
-			t.Errorf("%s %v answers %q, %v", c.Tool, c.Args, c.Text(), c.Err)
+	diff, err := os.ReadFile(os.Getenv("AHTO_AGENT_DIFF"))
+	if err != nil || !strings.Contains(string(diff), "\n@@ ") {
+		t.Fatalf("AHTO_AGENT_DIFF holds no diff with a hunk: %v", err)
+	}
+	list, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "source_list_repositories", Arguments: map[string]any{}})
+	if err != nil || list.IsError {
+		t.Fatalf("source_list_repositories: %+v, %v", list, err)
+	}
+	id := firstRepositoryID(t, SkillCall{Result: list}.Text())
+	fill := SkillFill(id, string(diff), os.Getenv("AHTO_AGENT_COMMIT"))
+	for _, c := range CallSkillExamples(t, session, string(doc), fill) {
+		if text := c.Text(); c.Err != nil || (c.Result != nil && c.Result.IsError) || strings.Contains(text, "invalid_argument") {
+			t.Errorf("%s %v answers %q, %v", c.Tool, c.Args, text, c.Err)
 		}
 	}
+}
+
+// firstRepositoryID is the id in the first row of a source_list_repositories answer.
+func firstRepositoryID(t *testing.T, text string) string {
+	t.Helper()
+	m := regexp.MustCompile(`"(?:repository_)?id"\s*:\s*"([^"]+)"`).FindStringSubmatch(text)
+	if m == nil {
+		t.Fatalf("no repository in the gateway: %s", text)
+	}
+	return m[1]
 }

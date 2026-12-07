@@ -204,7 +204,7 @@ func TestSkillExamplesCall(t *testing.T) {
 		},
 	})
 	session := connectTo(t, url+"/mcp")
-	for _, c := range testmcp.CallSkillExamples(t, session, testmcp.EmbeddedSkill(t)) {
+	for _, c := range testmcp.CallSkillExamples(t, session, testmcp.EmbeddedSkill(t), testmcp.StubSkillFill()) {
 		if c.Err != nil || c.Result.IsError {
 			t.Errorf("%s %v: %+v, %v", c.Tool, c.Args, c.Result, c.Err)
 		}

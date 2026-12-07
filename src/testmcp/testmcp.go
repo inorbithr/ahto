@@ -68,14 +68,24 @@ func EmbeddedSkill(t testing.TB) string {
 
 var (
 	skillFence = regexp.MustCompile("(?m)^[ \t]*```json([^\n]*)\n(.*?)\n[ \t]*```")
-	// skillFill is what a reader puts in for the placeholders of the examples.
-	skillFill = strings.NewReplacer("<id>", "r1", "<git diff output>", "diff --git a/a.go b/a.go\\n", "<git rev-parse HEAD>", "0123456789abcdef0123456789abcdef01234567")
 )
 
+// SkillFill is what a reader puts in for the placeholders of the examples: the repository's
+// id, the text of a git diff and the commit. Each goes into a JSON string.
+func SkillFill(id, diff, commit string) *strings.Replacer {
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b[1 : len(b)-1]) }
+	return strings.NewReplacer("<id>", q(id), "<git diff output>", q(diff), "<git rev-parse HEAD>", q(commit))
+}
+
+// StubSkillFill is SkillFill for a test gateway that has no repository.
+func StubSkillFill() *strings.Replacer {
+	return SkillFill("r1", "diff --git a/a.go b/a.go\n", "0123456789abcdef0123456789abcdef01234567")
+}
+
 // CallSkillExamples sends every JSON example of a skill document (a fence "```json impact"
-// is a call of the tool impact) with the placeholders filled in, and returns the answers.
+// is a call of the tool impact) with the placeholders filled in by fill, and returns the answers.
 // An example that names no tool or is not JSON fails the test.
-func CallSkillExamples(t testing.TB, session *mcp.ClientSession, doc string) []SkillCall {
+func CallSkillExamples(t testing.TB, session *mcp.ClientSession, doc string, fill *strings.Replacer) []SkillCall {
 	t.Helper()
 	examples := skillFence.FindAllStringSubmatch(doc, -1)
 	if len(examples) < 3 {
@@ -89,7 +99,7 @@ func CallSkillExamples(t testing.TB, session *mcp.ClientSession, doc string) []S
 			continue
 		}
 		var args map[string]any
-		if err := json.Unmarshal([]byte(skillFill.Replace(m[2])), &args); err != nil {
+		if err := json.Unmarshal([]byte(fill.Replace(m[2])), &args); err != nil {
 			t.Errorf("%s example is not JSON: %v: %s", tool, err, m[2])
 			continue
 		}
