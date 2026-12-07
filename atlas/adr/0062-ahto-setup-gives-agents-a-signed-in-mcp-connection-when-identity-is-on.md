@@ -286,6 +286,7 @@ Docker, so (like `helm-kind`) it has its own workflow.
 
 Proof: against the image of 89a3d358 it fails at the steps named in the pull request, and on the
 tree with #1137, #1142 and #1144 it passes (both runs are in the pull request).
+
 ## Amendment 2026-12-07: one URL-to-dial-address helper (#1146)
 
 Asked: three places turned an MCP URL into the address to dial, each with its own parsing,
