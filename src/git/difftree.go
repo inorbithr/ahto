@@ -145,9 +145,18 @@ func parseNumStat(rec []byte) (string, Stat, error) {
 // Patch is the unified diff of commit against parent, or against the empty tree when parent
 // is empty (a root commit), as `git diff-tree -p` prints it, with no renames, no external
 // diff and no text conversion, so the same commit always gives the same bytes. With path,
-// only the changes at or under it. The text is cut at the last whole line within max bytes
-// (max 0 is no cut); truncated says it was.
+// only the changes at or under it. At most max bytes are read (RunCapped: git is stopped at
+// the cap, never read to its end) and the text is cut at its last whole line; truncated says
+// it was cut. max must be above 0.
 func (r *Runner) Patch(ctx context.Context, gitDir string, commit, parent OID, path string, max int) (patch string, truncated bool, err error) {
+	for _, o := range []OID{commit, parent} {
+		if o == "" && o == parent {
+			continue
+		}
+		if _, _, err := ParseOID(string(o)); err != nil {
+			return "", false, fmt.Errorf("git: patch: %w", err)
+		}
+	}
 	args := []string{"diff-tree", "-p", "-r", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv"}
 	if parent == "" {
 		args = append(args, "--root", string(commit))
@@ -157,13 +166,12 @@ func (r *Runner) Patch(ctx context.Context, gitDir string, commit, parent OID, p
 	if path != "" {
 		args = append(args, "--", ":(literal)"+path)
 	}
-	out, err := r.Run(ctx, gitDir, nil, args...)
+	out, truncated, err := r.RunCapped(ctx, gitDir, max, args...)
 	if err != nil {
 		return "", false, err
 	}
-	if max > 0 && len(out) > max {
-		cut := bytes.LastIndexByte(out[:max], '\n') + 1
-		return string(out[:cut]), true, nil
+	if truncated {
+		out = out[:bytes.LastIndexByte(out, '\n')+1]
 	}
-	return string(out), false, nil
+	return string(out), truncated, nil
 }

@@ -210,7 +210,7 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				"for the files and line counts of the commit, source_get_commit.",
 			Tags: []string{"diff", "patch", "commit", "review"},
 			Params: []function.Param{pathParam,
-				{Name: "max_bytes", Type: function.ParamInt, Default: strconv.Itoa(maxPatchBytes), Min: 1, Max: 64 << 20, Description: "the most bytes of diff to answer"}},
+				{Name: "max_bytes", Type: function.ParamInt, Default: strconv.Itoa(maxPatchBytes), Min: 1, Max: 16 << 20, Description: "the most bytes of diff to answer"}},
 			Columns: []function.Col{{Name: "commit", Type: function.Text, Description: "the commit's full id"},
 				{Name: "patch", Type: function.Text, Description: "the unified diff; empty when the commit changes nothing (under path)"},
 				{Name: "truncated", Type: function.Bool, Description: "whether the diff was cut at max_bytes"}},
