@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // statsMonths is how many calendar months RepositoryStats.monthly_commits holds.
@@ -166,12 +167,18 @@ func statsEach(idx []int, read func(i int)) {
 }
 
 // lastError is the error of the repository's last sync job that ended, when it failed.
-func (s *Server) lastError(repo string) string {
-	for _, j := range s.sync.Jobs(repo) { // newest first
-		switch j.State {
-		case "failed":
+func (s *Server) lastError(repo string) string { return lastFailure(s.sync.Jobs(repo)) }
+
+// lastFailure is the error of the newest of jobs (newest first) that ended, when it failed. A
+// job the gateway's shutdown cut short is not a failure of the repository: the one before it
+// counts, so a restart does not make a repository need attention.
+func lastFailure(jobs []syncer.Job) string {
+	for _, j := range jobs {
+		switch {
+		case j.State == syncer.StateFailed && j.Error == syncer.ErrStopped.Error():
+		case j.State == syncer.StateFailed:
 			return j.Error
-		case "done":
+		case j.State == syncer.StateDone:
 			return ""
 		}
 	}

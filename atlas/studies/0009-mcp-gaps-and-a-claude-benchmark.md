@@ -2473,3 +2473,122 @@ commits and the runner-up's):
 | held_out-ripgrep-05 last author of crates/core/flags/mod.rs | ripgrep | andrew gallant / jamslam@gmail.com |
 
 The thinnest margin is held_out-ripgrep-01 (9 against 7).
+
+## MCP protocol revision 2026-07-28 and what happens across a restart (2026-12-07, #1149)
+
+Asked: a local check of a gateway restart (#1149) found that `initialize` answers a
+2026-07-28 request with 2025-11-25. Does ahto have to serve 2026-07-28, and what does it
+cost not to?
+
+### What the revision changes
+
+Read on 2026-12-07 from the official site: the key changes page
+(modelcontextprotocol.io/specification/2026-07-28/changelog), the versioning page and the
+backward-compatibility section of "Versioning and Compatibility". The versioning page lists
+2026-07-28 as the current revision.
+
+- No handshake and no session. `initialize`, `notifications/initialized`, the
+  `Mcp-Session-Id` header and SSE resumability (`Last-Event-ID`) are gone. Every request
+  carries `io.modelcontextprotocol/protocolVersion` and `clientCapabilities` in `_meta`, and
+  on HTTP the `MCP-Protocol-Version` header plus the new `Mcp-Method` (and `Mcp-Name`) headers.
+  A version the server does not speak gets `UnsupportedProtocolVersionError` (-32022) with the
+  list of versions it does.
+- `server/discover` is a required RPC: supported versions, capabilities, identity.
+- `subscriptions/listen` replaces the HTTP GET stream and resource subscriptions; `ping`,
+  `logging/setLevel` and roots list-changed notifications are removed; Roots, Sampling and
+  Logging are deprecated.
+- Every result has `resultType` (`complete` or `input_required`); server-initiated requests
+  become multi round-trip requests. Tasks move into an extension.
+- List results and `server/discover` carry `ttlMs` and `cacheScope`. Resource-not-found is
+  -32602. Tool schemas may use any JSON Schema 2020-12 keyword. Error codes -32020 to -32099
+  are reserved for the specification.
+- A server may be dual-era: a request with modern `_meta` is served statelessly, an
+  `initialize` selects the legacy handshake and is answered with a legacy version.
+
+### What ahto serves today
+
+The answer to `initialize` is not a gap. The spec makes `initialize` a legacy call, and the
+Go SDK ahto uses (go-sdk v1.9.0; v1.9.1 was published the same day) caps the answer to it at
+2025-11-25 on purpose, even when the client asks for 2026-07-28. A modern client does not
+send `initialize`.
+
+Measured on 2026-12-07 on a scratch gateway built from main (loopback, write token sent), with
+the modern headers and `_meta`:
+
+| Request | Answer |
+|---|---|
+| `server/discover` | 200, `supportedVersions` 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, `resultType` complete, `ttlMs`, `cacheScope`, server identity in `_meta` |
+| `tools/list` | 200, `resultType` complete |
+| `tools/call source_list_repositories` | 200, `resultType` complete |
+| modern `_meta` without the `Mcp-Method` header | 400, code -32020 |
+| `_meta` version without the `MCP-Protocol-Version` header | 400, code -32020 |
+
+So ahto is already dual-era on `/mcp`: it is stateless (`Stateless: true`, JSON responses), has
+no session to remove, and the SDK supplies `server/discover`, `resultType`, the cache fields
+and the header checks. This matches the restart measurement of #1149, where a fresh
+connection needed no prior `initialize`.
+
+### What ahto would still need
+
+Nothing to be reachable. To be tidy:
+
+- a test that pins the modern path (`server/discover` and `tools/list` with the headers above
+  answer 200), so an SDK change or an ahto middleware cannot drop it unnoticed;
+- the mcp docs page saying that both eras are served;
+- the SDK bump to v1.9.1, under the usual "latest direct modules" rule;
+- a look at `tools/list` order: the revision asks for a deterministic order, which the
+  generated catalog gives, but nothing tests it.
+
+Not used: `subscriptions/listen` (ahto sends no list-changed notifications over stateless
+HTTP), tasks, multi round-trip requests, `x-mcp-header` tool parameters.
+
+### The risk of not acting
+
+Low. The risk would have been a modern client getting `UnsupportedProtocolVersionError` or a
+400 and not falling back; the measurement shows it gets answers. The remaining risks are a
+regression nobody sees (no test pins the modern path) and a client that sends `initialize`
+asking for 2026-07-28 and treats the 2025-11-25 reply as a refusal; the SDK documents that
+reply as the spec's required behaviour, and a modern client would not send `initialize`.
+The `/sse` transport (2024-11-05) is deprecated in the spec as of this revision and is kept
+for older clients only.
+
+### Recommendation
+
+Do not change the protocol code. Add the pinning test and the docs sentence in a later,
+small change, and bump the SDK with the next dependency sweep.
+
+Open decision (owner): whether to keep serving the legacy handshake (and `/sse`) next to the
+modern path, or to narrow `ServerOptions.SupportedProtocolVersions` to modern versions at some
+date. Recommended: keep both until the spec removes the deprecated features (at least twelve
+months after deprecation, per the feature lifecycle policy).
+
+### What a restart shows a client (#1149)
+
+A client that kept a session across a gateway restart sees about 5 s of refused connections,
+then answers; the gateway holds no MCP session, so nothing is lost. After the restart
+`source_list_repositories` showed `needs_attention_count` 1.
+
+Cause: a repository needs attention when it has no readable snapshot or its newest ended sync
+job failed. Sync jobs live in memory, so a restart forgets every job and the count starts from
+nothing. The new process also forgets which repositories were checked and found unchanged, so
+at start it syncs every repository whose last run is older than its interval. One of those
+syncs that fails (a source that is gone, a refused fetch, a network not yet up) is the
+repository that needs attention. Reproduced on 2026-12-07 on a scratch gateway with four
+small local repositories and a one-minute interval: with the source folder of one removed,
+`ok_count` 3 and `needs_attention_count` 1 with that sync's error, and 4 and 0 once the
+folder was back and the next sync ran. A restart during an add or a sync left the lake whole
+(counts stayed 4 and 0) and the interrupted work was done again by the next process.
+
+What a restart should not cause: a job cut short by the shutdown. The syncer ends such a job as
+failed with `ErrStopped`, and a recent change keeps it from setting the retry delay. Two gaps
+remained, both inside the stopping process: the cut was only recognised when the error
+wrapped `context.Canceled`, but a git child the cancel kills reports its stderr or "signal:
+killed" (the logs showed `git version: context canceled` as a plain failure), and
+`ListRepositories` counted a job that ended with `ErrStopped` as a failure. Fixed in
+`src/syncer/jobs.go` (`stoppedBy`: any error after the syncer's context is done is a stop) and
+`src/source/repositories.go` (`lastFailure` skips a stopped job and reads the one before it),
+with a test each.
+
+Not settled: which repository needed attention on the local gateway that was measured. The
+list of that gateway was not read; the code gives the two ways above, and the first
+post-restart sync of that repository is the likely one.

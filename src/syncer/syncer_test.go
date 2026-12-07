@@ -955,3 +955,21 @@ func TestRemoveForgetsTheParseMark(t *testing.T) {
 		t.Fatalf("re-add finished as %+v", j)
 	}
 }
+
+// TestStoppedByAnyErrorAfterShutdown: a git child that the shutdown's cancel kills fails with
+// its stderr in a plain error, not context.Canceled; the job still ends as stopped, so the
+// repository does not read as needing attention (#1149).
+func TestStoppedByAnyErrorAfterShutdown(t *testing.T) {
+	y := newSyncer(t, settings(t))
+	plain := errors.New("git fetch: signal: killed")
+	if y.stoppedBy(plain) || y.stoppedBy(nil) {
+		t.Fatal("a running gateway's error, or none, is not a stop")
+	}
+	y.cancel()
+	if !y.stoppedBy(plain) || !y.stoppedBy(context.Canceled) {
+		t.Fatal("an error after the shutdown is a stop, wrapped or not")
+	}
+	if y.stoppedBy(nil) {
+		t.Fatal("a finished job is not a stop")
+	}
+}

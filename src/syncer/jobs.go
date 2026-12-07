@@ -475,8 +475,7 @@ func (y *Syncer) run(id string) {
 		y.requeue(id)
 		return
 	}
-	// A cancel from the gateway's shutdown, not an error that came with it (a full disk).
-	stopped := err != nil && y.ctx.Err() != nil && errors.Is(err, context.Canceled)
+	stopped := y.stoppedBy(err)
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -514,6 +513,12 @@ func (y *Syncer) run(id string) {
 	}
 	ev.Str("job", id).Str("kind", j.Kind).Str("trigger", j.Trigger).Str("repository", j.RepoName).Str("status", res.Status).Msg("sync: job finished")
 }
+
+// stoppedBy says whether err is the gateway's shutdown cutting a job short. A git child the
+// cancel kills reports its stderr or "signal: killed" in a plain error that does not wrap
+// context.Canceled, so once the syncer's context is done any error counts: the job could
+// not have finished anyway, and the next process syncs the repository again.
+func (y *Syncer) stoppedBy(err error) bool { return err != nil && y.ctx.Err() != nil }
 
 // requeue puts a job that yielded at the back of the queue.
 func (y *Syncer) requeue(id string) {
