@@ -151,20 +151,46 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 		binary    bool
 	}
 	blobs := make(map[git.OID]*blob, len(entries))
-	ids := func(yield func(git.OID) bool) {
-		for _, e := range entries {
-			if _, ok := blobs[e.oid]; ok {
-				continue
-			}
-			blobs[e.oid] = nil
-			if !yield(e.oid) {
-				return
+	// ids yields each distinct blob of entries once; a pass makes its own set.
+	ids := func() iter.Seq[git.OID] {
+		seen := make(map[git.OID]struct{}, len(entries))
+		return func(yield func(git.OID) bool) {
+			for _, e := range entries {
+				if _, ok := seen[e.oid]; ok {
+					continue
+				}
+				seen[e.oid] = struct{}{}
+				if !yield(e.oid) {
+					return
+				}
 			}
 		}
 	}
+	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" }
 	x := &codeIndex{}
+	// The sizes are known before the bodies are read (git cat-file reports them), so the text
+	// is allocated once at its largest size, not grown by append, which holds the old and the
+	// new array together while it copies (#1088). Binary blobs are counted too (they are known
+	// only when read), so the text may end shorter and is then copied once to its size. The
+	// sum is capped at the limit and is not asked of reserve: a repository of assets would
+	// evict other indexes for room its text never takes. Each blob asks for the text it keeps.
+	var want int64
+	if err := stream.Each(ctx, ids(), func(info git.ObjectInfo) bool {
+		if isBlob(info) {
+			want += info.Size
+		}
+		return false
+	}, func(git.ObjectInfo, []byte) error { return nil }); err != nil {
+		return nil, err
+	}
+	if limit > 0 {
+		want = min(want, limit)
+	}
+	if want > 0 {
+		x.text = make([]byte, 0, want)
+	}
 	ib := newIndexBuilder(limit)
-	err = stream.Each(ctx, iter.Seq[git.OID](ids), func(info git.ObjectInfo) bool { return info.Type == "blob" },
+	err = stream.Each(ctx, ids(), isBlob,
 		func(info git.ObjectInfo, b []byte) error {
 			if b == nil {
 				return nil
@@ -188,6 +214,9 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cap(x.text)-len(x.text) > len(x.text)/8 {
+		x.text = slices.Clone(x.text) // binary blobs left a wide gap: keep only the text
 	}
 	x.text = x.text[:len(x.text):len(x.text)]
 	x.files = make([]indexedFile, 0, len(entries))

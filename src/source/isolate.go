@@ -1081,16 +1081,13 @@ func (h *heldEngine) open(ctx context.Context, req workerRequest) (*query.Engine
 	h.close()
 	var err error
 	if req.RunsOnly {
-		h.engine, err = query.OpenRuns(ctx, req.Settings)
+		h.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenRuns(ctx, req.Settings) })
 	} else {
 		if h.ls, err = lake.OpenAll(ctx, req.Settings); err != nil {
 			h.close()
 			return nil, grpcstatus.Errorf(codes.Unavailable, "the lake is not readable: %v", err)
 		}
-		h.engine, err = query.OpenLakes(ctx, h.ls)
-	}
-	if err == nil {
-		err = h.engine.LockDown(ctx)
+		h.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenLakes(ctx, h.ls) })
 	}
 	if err != nil {
 		h.close()

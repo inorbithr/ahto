@@ -86,12 +86,7 @@ func (s *Server) queryEngine(ctx context.Context) (*query.Engine, func(), error)
 	s.runsMu.Lock()
 	defer s.runsMu.Unlock()
 	if s.runsOnly == nil {
-		e, oerr := query.OpenRuns(ctx, s.settings)
-		if oerr == nil {
-			if oerr = e.LockDown(ctx); oerr != nil {
-				_ = e.Close()
-			}
-		}
+		e, oerr := openLocked(ctx, func() (*query.Engine, error) { return query.OpenRuns(ctx, s.settings) })
 		if oerr != nil {
 			return nil, nil, status.Errorf(codes.Unavailable, "%v; the run views: %v", err, oerr)
 		}

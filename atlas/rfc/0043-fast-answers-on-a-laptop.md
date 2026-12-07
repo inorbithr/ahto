@@ -418,3 +418,47 @@ code search. The demo's multi-gigabyte peak is not proven.
 The append of the code text holds the old and new array while it grows (a size known
 before the read would allocate once). A new manifest opens a second DuckDB engine while the
 old one drains, so `query_memory` can count twice for a moment. Each is a follow-up.
+
+## Follow-ups to the startup memory bound (2026-12-07)
+
+Issues #1088, #1089 and #1090, found while bounding startup memory above.
+
+### Found (code at 261580a9, 2026-12-07)
+
+- `buildCodeIndex` appended each blob to `x.text`. While the slice grows, the old and the
+  new array live together, up to about twice the final text, and the allocation total is a
+  few texts. `cat-file` reports every blob size before its body.
+- A new manifest opens a second DuckDB engine in `Server.open`. The old state keeps its
+  engine until its calls end (`state.retire`). The configuration of an engine is locked
+  after `LockDown`, so the old engine's `memory_limit` cannot be lowered. What fills the
+  new engine is the warm-up (`warmHeads`), which `swap` started at once.
+- `indexHeads` started one `WarmAuthors` goroutine per repository.
+
+### Decided
+
+1. Two passes over the blob ids: the first asks `cat-file` for the sizes only (the `info`
+   verb, no contents) and sums the blobs; the text is allocated once at that sum, capped by
+   the limit. Binary blobs are in the sum, so it is an upper bound; when more than an
+   eighth of it stays unused the text is copied once to its exact size.
+2. The new state's warm-up waits for the old state to retire (`state.retired`), or for the
+   new state to be replaced. The old engine is closed before the new one fills. The first
+   state has nothing to wait for. A lowered limit on the old engine was ruled out by the lock.
+3. `warmAuthors` runs the authors warm-up with at most `authorWarmers()` (GOMAXPROCS, at most four) at a time (the same
+   `errgroup.SetLimit` the schema reader uses), off the goroutine that builds the head index.
+
+### Built
+
+`src/source/codeindex.go` (two passes), `src/source/source.go` (`swap`, `retire`,
+`warmAuthors`). Tests: `TestCodeIndexTextIsOneExactArray`, `TestCodeIndexTextAllocatedOnce`,
+`TestWarmAuthorsRunsAtMostLimitAtOnce`, `TestWarmUpWaitsForOldEngine`. The text allocation and
+the author cap come from draft PR #1099 (the two-pass size read and the cap of four warmers);
+this change supersedes it, drops its up-front reservation (summing binary blobs could evict other
+repositories' indexes for room the text never takes) and adds #1089. Each kept blob still asks
+the reserver for its own room.
+
+Bench of the final head (2026-12-07, a Linux build host, a 4.4 GB lake of six public
+repositories, GOMEMLIMIT=2500MiB, query_memory 2GB, search_memory 512MiB, alternating runs):
+ready 3.6-4.0 s against main's 3.2-6.0 s; peak RSS 2,618-2,706 MB against 2,670-2,877 MB;
+code index build of loki 1,523 ms against 2,238 ms, consul 466 against 545 ms, cli 154 against
+199 ms. The code index output is byte-identical to main's on five repositories.
+
