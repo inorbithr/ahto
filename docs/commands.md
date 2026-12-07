@@ -3,6 +3,8 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
+Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
+
 ## Start here
 
 | Command | What it does |

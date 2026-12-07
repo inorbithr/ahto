@@ -27,10 +27,10 @@ func p2pStatusCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "status",
 		Usage:       "show this node's networks, its peer ID in each, the peers connected and what it shares",
-		Description: "Asks the running gateway (--gateway, or protocol.listen). Prints that p2p is off when the gateway runs no network.",
+		Description: "Asks the running gateway (--listen, or protocol.listen). Prints that p2p is off when the gateway runs no network.",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "network", Usage: "show only this network (default: every network in p2p.networks)"},
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of the gateway to call instead of the one at protocol.listen"},
+			gatewayFlag(""),
 			outputFlag(),
 		},
 		Action: p2pStatus,

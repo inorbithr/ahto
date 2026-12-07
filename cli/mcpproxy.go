@@ -15,7 +15,6 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
-	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // MCPProxyCommand is `ahto mcp-proxy`: an MCP server on stdio that forwards every message
@@ -32,18 +31,15 @@ func MCPProxyCommand() *ucli.Command {
 			"otherwise), and prints the answers on stdout. ahto setup writes it as the MCP server of an agent\n" +
 			"that cannot run a command for headers. --member signs in with the agent credential (reads only).",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
+			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<--listen or protocol.listen>/mcp)"},
+			listenFlag,
 			memberFlag,
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			u := cmd.String("url")
 			if u == "" {
-				listen := cfg.Protocol.Listen
-				if listen == "" {
-					listen = protocol.DefaultListen
-				}
-				u = "http://" + gatewayAddr(listen) + "/mcp"
+				u = "http://" + gatewayTarget(cfg, cmd) + "/mcp"
 			}
 			p, err := newMCPProxy(u, func(ctx context.Context) (map[string]string, error) {
 				return mcpHeaders(ctx, cfg, mcpURLHost(u), cmd.Bool("member"))
