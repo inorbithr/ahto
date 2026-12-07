@@ -83,12 +83,23 @@ func (e *Engine) EachInRanges(ctx context.Context, ranges []BlobRange, q func(Bl
 // file_versions has the language and whether a scan found the file generated;
 // tree_files has the files of the commits file_versions does not cover (a shallow crawl
 // writes no file_versions), with no language (NULL) and not generated.
-func FileBlobsSQL(bucket BlobRange) string {
+//
+// onVersions and onTrees are optional conditions ("" for none) that keep fewer rows of
+// each half, in the columns of that table (path and language for file_versions, path for
+// tree_files). They are applied inside the half, before the anti-join of the tree_files
+// half, so a stage that wants a few kinds of file does not read the rest.
+func FileBlobsSQL(bucket BlobRange, onVersions, onTrees string) string {
+	cond := func(c string) string {
+		if c == "" {
+			return ""
+		}
+		return " AND (" + c + ")"
+	}
 	return `SELECT blob_oid, path, language, is_generated FROM file_versions
-    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("blob_oid") + `
+    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("blob_oid") + cond(onVersions) + `
   UNION ALL
   SELECT oid, path, NULL, false FROM tree_files
-    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("oid") + ` AND oid NOT IN (SELECT blob_oid FROM file_versions WHERE ` + bucket.SQL("blob_oid") + `)`
+    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("oid") + cond(onTrees) + ` AND oid NOT IN (SELECT blob_oid FROM file_versions WHERE ` + bucket.SQL("blob_oid") + `)`
 }
 
 // EngineMemory is the memory limit the engine runs with, in bytes, 0 when it cannot say.

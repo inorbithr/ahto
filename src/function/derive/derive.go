@@ -200,7 +200,7 @@ func candidatesQuery(bucket query.BlobRange, allPaths bool) string {
 	if allPaths {
 		paths = "list(DISTINCT f.path ORDER BY f.path)"
 	}
-	return `WITH f AS (` + query.FileBlobsSQL(bucket) + `)
+	return `WITH f AS (` + query.FileBlobsSQL(bucket, "", "") + `)
 SELECT f.blob_oid, any_value(b.size), ` + paths + `, min(f.language)
 FROM f JOIN blobs b ON b.blob_oid = f.blob_oid AND ` + bucket.SQL("b.blob_oid") + `
 GROUP BY f.blob_oid ORDER BY f.blob_oid`

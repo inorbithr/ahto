@@ -82,11 +82,19 @@ func candidatesQuery(bucket query.BlobRange, rebuild bool) string {
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
 	}
-	byExt := "CASE"
-	for _, x := range Extensions() {
-		byExt += " WHEN e = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
+	// ext is the extension of a path; byExt the language of an extension (CASE on e).
+	const ext = `lower(regexp_extract(path, '\.[^./]+$'))`
+	var exts []string
+	byExt := func(e string) string {
+		s := "CASE"
+		for _, x := range Extensions() {
+			s += " WHEN " + e + " = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
+		}
+		return s + " END"
 	}
-	byExt += " END"
+	for _, x := range Extensions() {
+		exts = append(exts, duckdb.QuoteText(x))
+	}
 	// need is the extraction version that parses a language today (versionOf in SQL).
 	need := func(col string) string {
 		s := "CASE " + col
@@ -117,15 +125,19 @@ n AS (
   WHERE p.blob_oid IS NULL OR p.version < (` + need("f.language") + `)
     OR (p.skipped_generated AND NOT f.is_generated))`
 	}
+	// Each half of the shared listing keeps only the files this stage parses, before its
+	// anti-join: file_versions by language (its own, else the extension's), tree_files by
+	// extension.
+	files := query.FileBlobsSQL(bucket,
+		"coalesce(language, "+byExt(ext)+") IN ("+strings.Join(langs, ", ")+")",
+		ext+" IN ("+strings.Join(exts, ", ")+")")
 	return `WITH p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
     bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
   FROM parse_status WHERE ` + in("blob_oid") + ` GROUP BY blob_oid),
 f AS (
-  SELECT blob_oid, is_generated, language FROM (
-    SELECT blob_oid, is_generated, coalesce(language, ` + byExt + `) AS language
-    FROM (SELECT blob_oid, is_generated, language, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM (` + query.FileBlobsSQL(bucket) + `)))
-  WHERE language IN (` + strings.Join(langs, ", ") + `))` + nCTE + `
+  SELECT blob_oid, is_generated, coalesce(language, ` + byExt("e") + `) AS language
+  FROM (SELECT blob_oid, is_generated, language, ` + ext + ` AS e FROM (` + files + `)))` + nCTE + `
 SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
   min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
   bool_or(p.skipped_generated) AS skipped_generated
