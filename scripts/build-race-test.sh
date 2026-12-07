@@ -19,11 +19,11 @@ web="$(mktemp -d)"
 trap 'rm -rf "$web"' EXIT
 mkdir -p "$web/dist" "$web/embed"
 : >"$web/embed/.keep"
-mkwebapp() { # mkwebapp <n> : a built app whose asset names change with n, like a Vite build
+mkwebapp() { # mkwebapp <n> : a built app whose files keep their names and change their content
 	rm -rf "$web/dist"
 	mkdir -p "$web/dist/assets"
 	echo "<html>$1</html>" >"$web/dist/index.html"
-	for f in favicon.ico llms.txt "assets/index-$1.js" "assets/a$1.css" assets/stable.js; do echo "$f $1" >"$web/dist/$f"; done
+	for f in favicon.ico llms.txt assets/index.js assets/app.css assets/stable.js; do echo "$f $1" >"$web/dist/$f"; done
 }
 mkwebapp 0
 sync_webui "$web/dist" "$web/embed"
@@ -55,6 +55,16 @@ wait $web_loops || true
 if [ "$wrc" != 0 ] || cat "$web"/read*.err "$web"/sync*.err 2>/dev/null | grep -q .; then
 	cat "$web"/read*.err "$web"/sync*.err 2>/dev/null | sort | uniq -c | head >&2
 	echo "FAIL: copying the web app into src/webui/dist left a gap or failed" >&2
+	exit 1
+fi
+# a file the new build no longer has goes, and the directory then equals the app
+echo stale >"$web/embed/assets/old-1.js"
+mkwebapp x
+sync_webui "$web/dist" "$web/embed"
+want="$(cd "$web/dist" && find . -type f | sort)"
+got="$(cd "$web/embed" && find . -type f ! -name .keep | sort)"
+if [ "$want" != "$got" ] || ! diff -r -x .keep "$web/dist" "$web/embed" >/dev/null; then
+	echo "FAIL: sync_webui left a stale file or a missing one" >&2
 	exit 1
 fi
 echo "ok: $rounds rounds of two parallel web app copies with reader loops, no gap"
