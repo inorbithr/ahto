@@ -215,6 +215,14 @@ type GetInfoResponse struct {
 	// build without cgo parses Go only. A client reads which files have code to show here
 	// instead of keeping its own list.
 	ParsedLanguages []*ParsedLanguage `protobuf:"bytes,16,rep,name=parsed_languages,json=parsedLanguages,proto3" json:"parsed_languages,omitempty"`
+	// How many times serve started in the last ten minutes with no clean stop in between,
+	// not counting this start. 3 or more is a restart loop (a kill by the kernel, a crash,
+	// a supervisor that restarts it). 0 after a clean stop, and for a gateway with no data
+	// folder to keep the record in.
+	RestartsRecent int32 `protobuf:"varint,17,opt,name=restarts_recent,json=restartsRecent,proto3" json:"restarts_recent,omitempty"`
+	// When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
+	// empty when the last stop was clean or there is none on record.
+	LastUncleanStop string `protobuf:"bytes,18,opt,name=last_unclean_stop,json=lastUncleanStop,proto3" json:"last_unclean_stop,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -359,6 +367,20 @@ func (x *GetInfoResponse) GetParsedLanguages() []*ParsedLanguage {
 		return x.ParsedLanguages
 	}
 	return nil
+}
+
+func (x *GetInfoResponse) GetRestartsRecent() int32 {
+	if x != nil {
+		return x.RestartsRecent
+	}
+	return 0
+}
+
+func (x *GetInfoResponse) GetLastUncleanStop() string {
+	if x != nil {
+		return x.LastUncleanStop
+	}
+	return ""
 }
 
 // ParsedLanguage is one language the build parses.
@@ -1028,7 +1050,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xfe\x03\n" +
+	"\x0eGetInfoRequest\"\xd3\x04\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1050,7 +1072,9 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x05local\x18\x0e \x01(\bR\x05local\x12\x1f\n" +
 	"\vdenied_rpcs\x18\x0f \x03(\tR\n" +
 	"deniedRpcs\x12G\n" +
-	"\x10parsed_languages\x18\x10 \x03(\v2\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\"\\\n" +
+	"\x10parsed_languages\x18\x10 \x03(\v2\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\x12'\n" +
+	"\x0frestarts_recent\x18\x11 \x01(\x05R\x0erestartsRecent\x12*\n" +
+	"\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\"\\\n" +
 	"\x0eParsedLanguage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06parser\x18\x02 \x01(\tR\x06parser\x12\x1e\n" +

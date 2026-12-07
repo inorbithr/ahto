@@ -43,7 +43,7 @@ func ChainUnaryInterceptor(ints ...grpc.UnaryServerInterceptor) Option {
 
 // New makes the server with opts and the client connections.
 func New(opts ...Option) (*Pipe, error) {
-	c := config{maxRecv: defaultMaxRecv}
+	c := config{maxRecv: DefaultMaxRecv}
 	for _, o := range opts {
 		o(&c)
 	}
