@@ -15,12 +15,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -53,6 +55,9 @@ const Notional = "notional (subscription)"
 var (
 	// ErrLimit stops a run at a rate or usage limit (the five-hour or the weekly one).
 	ErrLimit = errors.New("claude reported a rate or usage limit")
+	// ErrKeySource stops a run whose stream-json init line says the model is reached with an
+	// API key (or says nothing): that run would be API usage, not the subscription.
+	ErrKeySource = errors.New("claude reports an API key source, not a subscription login")
 	// ErrNotConfirmed refuses a full run before the owner confirmed the first call.
 	ErrNotConfirmed = errors.New("the first call is not confirmed")
 	// ErrNeedGo ends a run that only showed its estimate.
@@ -162,6 +167,47 @@ func Preflight(ctx context.Context, binary string) (Login, error) {
 	return CheckLogin(ctx, binary)
 }
 
+// keySource is the only apiKeySource a subscription run reports. Claude Code's reference lists
+// ANTHROPIC_API_KEY, apiKeyHelper and "/login managed key" as the API key sources it reports,
+// and "none" for any other sign-in (checked 2026-12-07; user, project, org, temporary and
+// oauth are kept there only for old code). Anything but "none" is refused.
+const keySource = "none"
+
+// keyGuard reads the apiKeySource of a try's init line as it arrives and cancels the try
+// the moment it is not a subscription's.
+type keyGuard struct {
+	mu     sync.Mutex
+	seen   bool
+	source string
+	cancel context.CancelFunc
+}
+
+// guardKey returns the run's context, the Task.OnInit hook and the check to run when it ends.
+func guardKey(ctx context.Context) (context.Context, func(string), func() error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	g := &keyGuard{cancel: cancel}
+	onInit := func(src string) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.seen, g.source = true, src
+		if src != keySource {
+			g.cancel()
+		}
+	}
+	check := func() error {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		switch {
+		case !g.seen:
+			return fmt.Errorf("%w: the stream had no init line, so the key source is unknown", ErrKeySource)
+		case g.source != keySource:
+			return fmt.Errorf("%w: apiKeySource is %q", ErrKeySource, g.source)
+		}
+		return nil
+	}
+	return ctx, onInit, check, cancel
+}
+
 // limitWords are what Claude Code's error says at a rate or usage limit, and when the
 // account has no subscription left to draw on (billing). Lower case.
 var limitWords = []string{
@@ -265,11 +311,16 @@ func FirstCall(ctx context.Context, o ClaudeOptions, stdout io.Writer) error {
 		return err
 	}
 	start := time.Now()
-	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true})
+	ctx, onInit, keyErr, cancel := guardKey(ctx)
+	defer cancel()
+	ch, err := a.Run(ctx, agent.Task{Prompt: "Reply with the single word: ok", Model: o.Model, Tools: []string{}, MaxTurns: 1, Isolated: true, OnInit: onInit})
 	if err != nil {
 		return err
 	}
 	res, runErr := agent.Collect(ctx, ch)
+	if err := keyErr(); err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(stdout, "first call: login %s (%s), %.1fs, %d in / %d out tokens, %d turns, reply %q\n",
 		login.Plan, login.Method, time.Since(start).Seconds(), res.Usage.InputTokens, res.Usage.OutputTokens, res.Usage.Turns, shorten(res.Text, 40))
 	if runErr != nil {
@@ -460,7 +511,7 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 	}
 	defer func() { _ = out.Close() }()
 
-	b := &bench{f: o.RunOptions, stderr: stderr, truths: truths, lakeAbs: lakeAbs, ahtoTools: tools, readOnly: readOnly, stopOnLimit: true}
+	b := &bench{f: o.RunOptions, stderr: stderr, truths: truths, lakeAbs: lakeAbs, ahtoTools: tools, readOnly: readOnly, guarded: true}
 	b.f.Work = work
 	if sh, err := exec.LookPath("bash"); err == nil { // as Run: Bash without the user's aliases
 		_ = os.Setenv("SHELL", sh)
@@ -480,11 +531,14 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 				}
 				rec, err := b.try(ctx, o, work, ahtoURL, t, arm, seed)
 				switch {
-				case errors.Is(err, ErrLimit):
+				case errors.Is(err, ErrLimit), errors.Is(err, ErrKeySource):
 					note, _ := json.Marshal(stopNote{At: time.Now().UTC(), Task: t.ID, Arm: arm, Seed: seed, Done: wrote, Total: total, Message: shorten(err.Error(), 300)})
 					_ = os.WriteFile(limitFile(o.Out), append(note, '\n'), 0o644) //nolint:gosec // progress to share, not secrets
-					_, _ = fmt.Fprintf(stderr, "stopped at a limit: %d of %d tries done in %s; next is %s %s try %d. Rerun the same command after the limit resets.\n",
-						wrote, total, o.Out, t.ID, arm, seed)
+					why := "stopped at a limit; rerun the same command after the limit resets"
+					if errors.Is(err, ErrKeySource) {
+						why = "stopped: the try was not on the subscription login; fix that before any rerun"
+					}
+					_, _ = fmt.Fprintf(stderr, "%s: %d of %d tries done in %s; next is %s %s try %d.\n", why, wrote, total, o.Out, t.ID, arm, seed)
 					return err
 				case errors.Is(err, errDirty):
 					line, _ := json.Marshal(rec)
@@ -517,22 +571,12 @@ func RunClaudeCode(ctx context.Context, o ClaudeOptions, ts []Task, stdout, stde
 // TryLine is one try's line: turns, tool calls by tool, tokens, time and the notional price.
 func TryLine(r Record) string {
 	var calls []string
-	for _, n := range slices.Sorted(mapKeys(r.Tools)) {
+	for _, n := range slices.Sorted(maps.Keys(r.Tools)) {
 		calls = append(calls, fmt.Sprintf("%s:%d", n, r.Tools[n]))
 	}
 	return fmt.Sprintf("%-30s %-17s try %d  pass=%-5t %5.0fs %2d turns %2d calls [%s] in %d out %d cached %d  %s $%.3f",
 		r.Task, r.Arm, r.Seed, r.Pass, r.Seconds, r.Usage.Turns, r.Calls, strings.Join(calls, " "),
 		r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CachedTokens, Notional, r.Usage.CostUSD)
-}
-
-func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // projectSettings are the files of a checkout that could run a command or change the

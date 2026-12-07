@@ -693,3 +693,16 @@ func TestClaudeProjectOnlySettings(t *testing.T) {
 		t.Errorf("isolated wins: %v", args)
 	}
 }
+
+// The init line's apiKeySource reaches Task.OnInit; other lines do not.
+func TestClaudeInitKeySource(t *testing.T) {
+	var got []string
+	p := &claudeParser{names: map[string]string{}, onInit: func(s string) { got = append(got, s) }}
+	p.line([]byte(`{"type":"system","subtype":"init","apiKeySource":"none"}`))
+	p.line([]byte(`{"type":"system","subtype":"other","apiKeySource":"x"}`))
+	p.line([]byte(`{"type":"system","subtype":"init"}`))
+	p.line([]byte(`{"type":"result","result":"x"}`))
+	if len(got) != 2 || got[0] != "none" || got[1] != "" {
+		t.Errorf("OnInit saw %q", got)
+	}
+}

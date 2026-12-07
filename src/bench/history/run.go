@@ -482,8 +482,9 @@ type bench struct {
 	withAhto  agent.Agent            // the arms with ahto's MCP
 	scoped    map[string]agent.Agent // repo id to the ahto arms' agent whose MCP reads that repository
 	lakeAbs   string                 // the lake, which the plain git arms may not read
-	// stopOnLimit makes a rate or usage limit end a run with ErrLimit, unrecorded (claude-code arms).
-	stopOnLimit bool
+	// guarded is a claude-code arm's run: a rate or usage limit ends it with ErrLimit and an
+	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
+	guarded bool
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -563,6 +564,12 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 // not nil) and grades the reply. The claude-code arms (claudecode.go) run through it too.
 func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, a agent.Agent, check func() error) (Record, error) {
 	start := time.Now()
+	keyErr := func() error { return nil }
+	if b.guarded {
+		var cancel context.CancelFunc
+		ctx, at.OnInit, keyErr, cancel = guardKey(ctx)
+		defer cancel()
+	}
 	ch, err := a.Run(ctx, at)
 	if err != nil {
 		return rec, err
@@ -595,7 +602,11 @@ func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, 
 		}
 	}
 	rec.Reply = tail(res.Text, 600)
-	if b.stopOnLimit && runErr != nil && isLimit(runErr.Error()) {
+	if err := keyErr(); err != nil {
+		rec.Error = err.Error()
+		return rec, err
+	}
+	if b.guarded && runErr != nil && isLimit(runErr.Error()) {
 		rec.Error = runErr.Error()
 		return rec, fmt.Errorf("%w: %w", ErrLimit, runErr)
 	}

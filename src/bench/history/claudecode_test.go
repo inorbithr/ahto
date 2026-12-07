@@ -474,3 +474,47 @@ func TestReportLabelsNotionalDollars(t *testing.T) {
 		t.Error("usd notes")
 	}
 }
+
+// A stream whose init line names an API key source, or none at all, stops the whole run and
+// the first call, records nothing and writes the stop file.
+func TestKeySourceStopsTheRun(t *testing.T) {
+	cleanEnv(t)
+	ctx := context.Background()
+	for name, fix := range map[string]string{"an API key": "claude_stream_apikey.jsonl", "no init line": "claude_stream_noinit.jsonl"} {
+		t.Run(name, func(t *testing.T) {
+			f := newRunFixture(t)
+			c := newFake(t, fixture(t, "auth_subscription.json"))
+			o := f.options(t, c, ClaudeCode, ClaudeCodeAhto)
+			confirm(t, o)
+			c.write(t, "reply-1.jsonl", strings.ReplaceAll(fixture(t, fix), "__REPLY__", f.replies[0]))
+			f.reply(t, c, 2, 0)
+			var errw bytes.Buffer
+			err := RunClaudeCode(ctx, o, f.ts, &bytes.Buffer{}, &errw)
+			if !errors.Is(err, ErrKeySource) {
+				t.Fatalf("run: %v", err)
+			}
+			if n := len(c.calls(t)); n != 1 {
+				t.Errorf("the run went on after the key source: %d calls", n)
+			}
+			if recs, _ := ReadRecords(o.Out); len(recs) != 0 {
+				t.Errorf("a try on an API key was recorded: %+v", recs)
+			}
+			if b, _ := os.ReadFile(limitFile(o.Out)); !strings.Contains(string(b), f.ts[0].ID) {
+				t.Errorf("no stop file: %q", b)
+			}
+			if !strings.Contains(errw.String(), "not on the subscription login") {
+				t.Errorf("the stop does not say why:\n%s", errw.String())
+			}
+			// The first call checks the same.
+			c2 := newFake(t, fixture(t, "auth_subscription.json"))
+			c2.write(t, "reply-1.jsonl", strings.ReplaceAll(fixture(t, fix), "__REPLY__", "ok"))
+			o2 := f.options(t, c2, ClaudeCode)
+			if err := FirstCall(ctx, o2, &bytes.Buffer{}); !errors.Is(err, ErrKeySource) {
+				t.Errorf("first call: %v", err)
+			}
+		})
+	}
+	if !strings.Contains(fixture(t, "claude_stream_apikey.jsonl"), `"apiKeySource":"ANTHROPIC_API_KEY"`) {
+		t.Error("the fixture does not name an API key")
+	}
+}

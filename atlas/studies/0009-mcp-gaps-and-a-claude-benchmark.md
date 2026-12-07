@@ -2423,6 +2423,11 @@ Run estimate (one `claude -p` run per question, arm and try):
 The first call adds 1 run. Each try is capped at 25 tool rounds and 10 minutes. No token or
 subscription-usage figure is estimated here: none exists for these arms until the first runs.
 
+Key source check (added 2026-12-07 at review): the init line of `stream-json` carries `apiKeySource`.
+`Task.OnInit` hands it to the bench the moment it arrives; a try, or the first call, that does not
+say `none` is cancelled and stops the whole run (`ErrKeySource`, stop file, nothing recorded).
+Fixtures: `claude_stream_apikey.jsonl` and `claude_stream_noinit.jsonl`.
+
 Not proven: no `claude -p` call was made against the real CLI on purpose, so the project-only
 settings load of the skill, the `stream-json` `rate_limit` wording of a real limit, and the
 demo gateway's repository coverage are not confirmed live.

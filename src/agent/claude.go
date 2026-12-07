@@ -64,7 +64,7 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI()}, done)
+	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}, noCost: !a.anthropicAPI(), onInit: t.OnInit}, done)
 }
 
 // privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
@@ -207,12 +207,15 @@ type claudeParser struct {
 	text    string
 	isError bool
 	done    bool
-	noCost  bool // the base URL is not the Anthropic API: the CLI's price is a guess, drop it
+	noCost  bool                      // the base URL is not the Anthropic API: the CLI's price is a guess, drop it
+	onInit  func(apiKeySource string) // Task.OnInit
 }
 
 type claudeLine struct {
-	Type    string `json:"type"`
-	Message struct {
+	Type         string `json:"type"`
+	Subtype      string `json:"subtype"`
+	APIKeySource string `json:"apiKeySource"`
+	Message      struct {
 		Content []struct {
 			Type      string          `json:"type"`
 			Text      string          `json:"text"`
@@ -243,6 +246,10 @@ func (p *claudeParser) line(b []byte) []Event {
 	}
 	var out []Event
 	switch l.Type {
+	case "system":
+		if l.Subtype == "init" && p.onInit != nil {
+			p.onInit(l.APIKeySource)
+		}
 	case "assistant":
 		for _, c := range l.Message.Content {
 			switch c.Type {

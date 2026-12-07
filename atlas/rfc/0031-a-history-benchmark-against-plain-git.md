@@ -302,6 +302,10 @@ Billing rules the harness enforces:
   printed, never values), and runs `claude` with ahto's allow-list environment, so none can leak in.
 - `claude auth status` must say a claude.ai login with a plan; anything else is refused.
 - The first-call gate above. The marker lives in the user's config folder, not in a checkout.
+- Every try, and the first call, reads `apiKeySource` from the stream's init line as it arrives and
+  is cancelled unless it is `none` (a missing line counts too). Claude Code's reference lists
+  `ANTHROPIC_API_KEY`, `apiKeyHelper` and `/login managed key` as the key sources it reports
+  (read 2026-12-07). The run stops with a distinct error and the same stop file as a limit.
 - No fallback to a key or to usage credits. A rate or usage limit (five-hour, weekly) or a
   low-credit message stops the run: the finished tries stay in `-out`, `-out.stopped.json` says
   where it stopped, and the same command resumes after the reset.
