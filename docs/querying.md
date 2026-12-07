@@ -284,7 +284,7 @@ The gRPC health service answers without the token. Errors use the gateway's gRPC
 
 Each statement runs in a worker process of the same binary, as the gateway's client SQL
 does (`src/source/isolate.go`): an operating-system cap on CPU time and, on Linux, memory,
-DuckDB's `memory_limit` from `lake.limits.query_memory` shared by the worker slots, and the
+DuckDB's `memory_limit` from `lake.limits.query_memory` (cut with `stage_memory` to half of the host's memory when they are over) shared by the worker slots, and the
 statement's timeout. A statement past a cap ends its own worker alone: the answer is
 `DEADLINE_EXCEEDED` ("ran past its timeout") or `RESOURCE_EXHAUSTED` (the memory cap), and the
 next statement is answered. The workers share `lake.limits.query_wait` for a free slot with

@@ -148,8 +148,8 @@ same binary, started as `ahto __query-worker`), under a cap of the operating sys
 query's deadline (it is killed there), a CPU-time limit, and on Linux a limit on its memory.
 A query that goes past one ends only its own process, and the client gets a
 `RESOURCE_EXHAUSTED` answer that says which cap it hit; the gateway and other queries go on.
-`query_memory` is the share of memory one such process gets (divided by
-`query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
+`query_memory`, as cut to fit half of the host with `stage_memory`, is the share of memory one such
+process gets (divided by `query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
 resident memory every 100 ms and stops past 1.5 times its share plus 1 GiB. Every way a client can run SQL goes through a worker: the
 query calls, the Arrow route, stored functions and queries of the run views. At most
 `query_running` workers run at once in every mode, and a worker also ends if the gateway
