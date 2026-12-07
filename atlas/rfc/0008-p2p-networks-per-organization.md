@@ -1412,7 +1412,6 @@ read the file under the lock and add to what they read, so they merge and never 
 `TestLogFileWritersLoseNothing` races the node's save against admin writes and fails without the
 lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
 by rename and a reader sees a whole old or a whole new file.
-||||||| 714db9f7
 ## Test note: the admin's file write can be lost to a node save (2026-12-07)
 
 Main CI on 714db9f7 failed `TestMembers` at "a cuts b off" once in 40 runs. With GOMAXPROCS=2 and

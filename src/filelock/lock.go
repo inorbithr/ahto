@@ -26,9 +26,9 @@ const lockNote = 5 * time.Minute
 var ErrBusy = errors.New("another ahto process holds the lock")
 
 // Lock takes an exclusive lock on f (tryLock: flock on unix, LockFileEx on Windows). It
-// fails with ErrBusy at once when wait is 0, else after wait. Closing f releases it. A writer that waits says so in the log
-// when it starts waiting and every lockNote after, naming the process that holds the lock
-// (Holder).
+// fails with ErrBusy at once when wait is 0, else after wait. Closing f releases it. A
+// writer that waits says so in the log when it starts waiting and every lockNote after,
+// naming the process that holds the lock (Holder).
 func Lock(ctx context.Context, f *os.File, wait time.Duration) error {
 	start := time.Now()
 	deadline := start.Add(wait)
