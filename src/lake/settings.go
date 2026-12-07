@@ -252,22 +252,29 @@ func (l Limits) GoMemoryLimit(total uint64) int64 {
 const ParseWorkerBytes = 256 << 20
 
 // ParseWorkers is how many blobs the parse stage parses at once on a host with total bytes
-// of memory (sysmem.Total) and procs CPUs: lake.parse.workers when it is set, else procs,
-// less when the memory that Go's limit and query_memory leave free (GoMemoryLimit keeps a
-// quarter of total for what neither counts) holds fewer workers at ParseWorkerBytes each.
-// At least 1. Total 0 (unknown) gives procs.
-func (s Settings) ParseWorkers(procs int, total uint64) int {
+// of memory (sysmem.Total) and procs CPUs, and which rule chose it: "setting"
+// (lake.parse.workers), "unknown memory" (total 0: procs), "memory" (the memory that the
+// Go limit and query_memory leave free holds fewer workers than procs at ParseWorkerBytes
+// each) or "cpus". goLimit is the Go heap's limit in force (a GOMEMLIMIT the operator set,
+// else what GoMemoryLimit gave); 0 or less means GoMemoryLimit(total). At least 1.
+func (s Settings) ParseWorkers(procs int, total uint64, goLimit int64) (int, string) {
 	if s.Parse.Workers > 0 {
-		return s.Parse.Workers
+		return s.Parse.Workers, "setting"
 	}
 	if total == 0 {
-		return max(procs, 1)
+		return max(procs, 1), "unknown memory"
 	}
-	free := int64(total) - s.Limits.GoMemoryLimit(total)
+	if goLimit <= 0 {
+		goLimit = s.Limits.GoMemoryLimit(total)
+	}
+	free := int64(total) - goLimit
 	if q, err := MemoryBytes(cmp.Or(s.Limits.QueryMemory, "50%"), total); err == nil && q > 0 {
 		free -= q
 	}
-	return max(1, min(procs, int(free/ParseWorkerBytes)))
+	if n := int(free / ParseWorkerBytes); n < procs {
+		return max(1, n), "memory"
+	}
+	return max(procs, 1), "cpus"
 }
 
 // DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage

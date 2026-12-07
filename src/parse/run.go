@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	"runtime"
+	rtdebug "runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -559,11 +560,22 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	workers := o.Workers
+	workers, rule := o.Workers, "option"
 	if workers <= 0 {
-		workers = l.Settings().ParseWorkers(runtime.GOMAXPROCS(0), lake.HostMemory())
+		// The Go limit in force: a GOMEMLIMIT the operator set, or what the CLI set from the
+		// host's memory; math.MaxInt64 when none, which ParseWorkers derives itself.
+		goLimit := rtdebug.SetMemoryLimit(-1)
+		if goLimit == math.MaxInt64 {
+			goLimit = 0
+		}
+		workers, rule = l.Settings().ParseWorkers(runtime.GOMAXPROCS(0), lake.HostMemory(), goLimit)
 	}
-	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
+	if small := max(1, len(todo)/64); workers > small { // a small run writes few files
+		workers, rule = small, "small run"
+	}
+	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
 	out := newTables(l, r, workers)

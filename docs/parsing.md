@@ -83,7 +83,7 @@ gateway with a memory cap, such as a systemd `MemoryMax` or a container limit, t
 adds up with the other two, so the worker count is the smaller of the CPUs and what the
 memory left over by those two limits holds, at 256 MiB per worker: a 10 GiB unit with
 `query_memory: 3GB` holds 10 workers, a 4 GiB host with the default `query_memory` 4. `lake.parse.workers` sets the count yourself;
-0, the default, derives it. A host without a limit, or with plenty of memory, keeps one
+0, the default, derives it. When `GOMEMLIMIT` is set, the count is derived from that limit instead of the one ahto computes, so a host with `GOMEMLIMIT=4GiB` on a big machine keeps its workers. Each run logs one `parse: workers` line with the count, the CPUs, the host memory and the rule that chose it. A host without a limit, or with plenty of memory, keeps one
 worker per CPU. The source bytes in flight stay bounded by `lake.parse.max_bytes`.
 
 ## Syntax trees

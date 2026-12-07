@@ -217,25 +217,32 @@ func TestParseWorkers(t *testing.T) {
 		return Settings{Limits: Limits{QueryMemory: query}, Parse: Parse{Workers: workers}}
 	}
 	for _, c := range []struct {
-		name  string
-		s     Settings
-		procs int
-		total uint64
-		want  int
+		name    string
+		s       Settings
+		procs   int
+		total   uint64
+		goLimit int64
+		want    int
+		rule    string
 	}{
-		{"unknown memory", with("3GB", 0), 8, 0, 8},
-		{"big host", with("50%", 0), 48, 247 * gib, 48},
+		{"unknown memory", with("3GB", 0), 8, 0, 0, 8, "unknown memory"},
+		{"big host", with("50%", 0), 48, 247 * gib, 0, 48, "cpus"},
 		// 10 GiB: Go 7.5 GiB less 3 GB is 5.05 GB, DuckDB 3 GB, so 2.5 GiB stay free: 10 workers.
-		{"demo unit, 8 CPUs", with("3GB", 0), 8, 10 * gib, 8},
-		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 10},
-		{"4 GiB host", with("50%", 0), 64, 4 * gib, 4},
-		{"query takes most", with("95%", 0), 8, 10 * gib, 1},
-		{"tiny host", with("50%", 0), 8, 1 * gib, 1},
-		{"setting wins", with("3GB", 2), 8, 10 * gib, 2},
-		{"setting above memory", with("3GB", 32), 8, 10 * gib, 32},
+		{"demo unit, 8 CPUs", with("3GB", 0), 8, 10 * gib, 0, 8, "cpus"},
+		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 0, 10, "memory"},
+		{"4 GiB host", with("50%", 0), 64, 4 * gib, 0, 4, "memory"},
+		{"query takes most", with("95%", 0), 8, 10 * gib, 0, 1, "memory"},
+		{"tiny host", with("50%", 0), 8, 1 * gib, 0, 1, "memory"},
+		// GOMEMLIMIT=4GiB on a 100 GiB host: 96 GiB less 3 GB is 93 GiB free, 372 workers, so
+		// the CPUs; with 40 GiB of host and GOMEMLIMIT 30GiB, 7 GiB are free: 28 workers.
+		{"GOMEMLIMIT on a big host", with("3GB", 0), 64, 100 * gib, 4 * gib, 64, "cpus"},
+		{"GOMEMLIMIT near the host", with("3GB", 0), 64, 40 * gib, 30 * gib, 28, "memory"},
+		{"setting wins", with("3GB", 2), 8, 10 * gib, 0, 2, "setting"},
+		{"setting above memory", with("3GB", 32), 8, 10 * gib, 0, 32, "setting"},
 	} {
-		if got := c.s.ParseWorkers(c.procs, c.total); got != c.want {
-			t.Errorf("%s: ParseWorkers = %d, want %d", c.name, got, c.want)
+		got, rule := c.s.ParseWorkers(c.procs, c.total, c.goLimit)
+		if got != c.want || rule != c.rule {
+			t.Errorf("%s: ParseWorkers = %d by %q, want %d by %q", c.name, got, rule, c.want, c.rule)
 		}
 	}
 }
