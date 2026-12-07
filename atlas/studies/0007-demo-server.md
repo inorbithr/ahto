@@ -1890,7 +1890,7 @@ of one per unit (the advisories and speed services had the same gap).
 - **Demo.** main eabd540e (`v0.2.0-17-geabd540e`) deployed, finished at 02:13:16 UTC, once
   main CI on it was green. Since ca7f03eb it carries #1064 (the record above) and #1065
   (the tap's traffic list filters each packet in place and copies only matches: a list
-  filtered to one session of a full ring takes 39 us instead of 284 us in its benchmark).
+  filtered to one session of a full ring takes 39 us instead of 281 us in its benchmark).
 - **Checks.** The deploy printed `gateway ready after 22.7 s`; the operator's `/api/readyz`
   check answered 200 on its first try; demo.ahto.dev `/`, `/docs` and `/api/healthz` and
   ahto.dev `/` answered 200, and `/api/openapi.json` served `v0.2.0-17-geabd540e`.
