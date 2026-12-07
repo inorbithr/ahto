@@ -13,7 +13,9 @@
 # uninstalls (AHTO_IMAGE=<local image> uses that image instead of the release's; AHTO_QUERY_SMOKE=1
 # also enables queryService, queries it with a Flight SQL client and needs go, see query_check;
 # needs docker and network; run by .github/workflows/helm-kind.yml, never on a
-# developer Mac). `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
+# developer Mac). `scripts/deploy-check.sh agent-path` walks a new agent's path against a gateway
+# in a container (AHTO_IMAGE=<image>; see agent_path below; `mise run agent:path`).
+# `mise run deploy:terraform`, `mise run deploy:ansible`, `mise run helm:check`
 # and `mise run helm:kind` run them with the tools pinned in mise.toml. To add a helper, add its
 # case below and a task in mise.toml (deploy/README.md).
 set -euo pipefail
@@ -207,11 +209,170 @@ helm_kind() {
   echo "data claim kept, as documented"
 }
 
+# The path of a new agent, end to end (#1147): a gateway from the release image in a container
+# with sign-in on (a one-node members network, authority.member: true) and its port given as a
+# flag, then, in the order a new agent's person meets them: 1 `ahto setup` (the image's own binary,
+# a stand-in `claude` that records what it is asked to add) with --helper-prefix, and assertions
+# on the entry and on the helper as written; 2 initialize, tools/list and source_list_repositories
+# with the helper's header; 3 every JSON example of the SKILL.md that setup installed; 4 step 2
+# again after a restart of the container, within 60 s; 5 `ahto task` and `ahto p2p status` inside
+# the container with no flags. The MCP calls are the Go tests of src/testmcp (TestAgentPathSession,
+# TestAgentPathSkills; the examples are the ones TestSkillExamplesCall sends in process). Every
+# step runs and the last line names the ones that failed. AHTO_IMAGE is the image under test
+# (required: the release job's ahto:smoke, or mise run docker:build's ahto:dev); AHTO_AGENT_PORT
+# picks the port (default: a free one). Needs docker, go, jq, curl and python3; run by CI
+# (release.yml, agent-path.yml) and on a server, never on a developer Mac. The container and the
+# volume carry this process's id and are removed at the end.
+agent_path() {
+  local t
+  for t in docker go jq curl python3; do
+    command -v "$t" >/dev/null || { echo "$t is not installed" >&2; exit 1; }
+  done
+  local img=${AHTO_IMAGE:-}
+  [ -n "$img" ] || { echo "AHTO_IMAGE is not set (the image under test)" >&2; exit 2; }
+  docker image inspect "$img" >/dev/null 2>&1 || { echo "image $img does not exist here" >&2; exit 2; }
+  local c=ahto-agent-path-$$ v=ahto-agent-path-$$-data tmp port failed=()
+  tmp=$(mktemp -d)
+  port=${AHTO_AGENT_PORT:-$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')}
+  # shellcheck disable=SC2064
+  trap "docker rm -f '$c' >/dev/null 2>&1 || true; docker volume rm -f '$v' >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
+  local url=http://127.0.0.1:$port/mcp
+  local ahto_run=(docker run --rm -i -v "$v:/data" --entrypoint ahto "$img")
+  step() { echo "== step $1: $2"; }
+  fail() { echo "FAIL step $1: $2" >&2; failed+=("$1"); }
+
+  echo "== gateway from $img on port $port (sign-in on)"
+  docker volume create "$v" >/dev/null
+  # The settings file the image reads by itself (XDG_CONFIG_HOME=/data/config), so the commands
+  # run inside the container with no flags see the same network as serve.
+  put_settings() {
+    docker run --rm -i -v "$v:/data" --entrypoint sh "$img" -c 'mkdir -p /data/config/ahto && cat >/data/config/ahto/settings.yaml' <<YAML
+p2p:
+  enabled: true
+  dht: false
+  nat: {port_map: false, autonat: false, hole_punching: false}
+  listen: ["/ip4/127.0.0.1/tcp/4100"]
+  networks:
+    - id: agentpath
+$1
+YAML
+  }
+  put_settings ""
+  "${ahto_run[@]}" p2p init --network agentpath >/dev/null
+  local ca
+  ca=$("${ahto_run[@]}" p2p ca init --network agentpath | sed -n 's/^ca: //p')
+  [ -n "$ca" ] || { echo "no CA was made" >&2; exit 1; }
+  put_settings "      ca: $ca
+      authority: {member: true}"
+  "${ahto_run[@]}" p2p ca init --network agentpath >/dev/null
+  docker run -d --name "$c" -v "$v:/data" -p "127.0.0.1:$port:$port" "$img" serve --listen "0.0.0.0:$port" --no-ui --otlp-listen off >/dev/null
+  local up=
+  for _ in $(seq 90); do curl -fs -o /dev/null "http://127.0.0.1:$port/healthz" && { up=1; break; }; sleep 1; done
+  [ -n "$up" ] || { docker logs --tail 30 "$c" >&2; echo "the gateway did not come up" >&2; exit 1; }
+
+  # ---- 1: ahto setup, with the image's own binary and a stand-in claude ----
+  step 1 "ahto setup --agent claude --helper-prefix \"docker exec $c\""
+  local home=$tmp/home bin=$tmp/bin
+  mkdir -p "$home" "$bin"
+  docker cp "$c:$(docker exec "$c" sh -c 'command -v ahto')" "$bin/ahto"
+  # claude mcp get ahto: no entry; claude mcp add-json --scope S ahto JSON: record S and JSON.
+  cat >"$bin/claude" <<'SH'
+#!/bin/sh
+if [ "$1 $2" = "mcp add-json" ]; then printf '%s\n%s\n' "$4" "$6" >"$AHTO_AGENT_ENTRY"; exit 0; fi
+exit 1
+SH
+  chmod +x "$bin/claude"
+  local entry=$tmp/entry helper="" session_json="" scope="" sjson=""
+  if ! HOME=$home XDG_DATA_HOME=$tmp/share XDG_CONFIG_HOME=$tmp/config PATH="$bin:$PATH" AHTO_AGENT_ENTRY=$entry \
+    ahto setup --agent claude --mcp-url "$url" --helper-prefix "docker exec $c" >"$tmp/setup.out" 2>&1 </dev/null; then
+    cat "$tmp/setup.out" >&2
+    fail 1 "ahto setup exited with an error"
+  elif [ ! -s "$entry" ]; then
+    cat "$tmp/setup.out" >&2
+    fail 1 "setup added no claude entry"
+  else
+    scope=$(sed -n 1p "$entry")
+    sjson=$(sed -n 2p "$entry")
+    helper=$(jq -r '.headersHelper // empty' <<<"$sjson")
+    if [ "$scope" != user ]; then
+      fail 1 "the entry's scope is '$scope', want user"
+    elif [ "$(jq -r .url <<<"$sjson")" != "$url" ]; then
+      fail 1 "the entry's url is not $url: $sjson"
+    elif [ -z "$helper" ]; then
+      fail 1 "the entry has no headersHelper: $sjson"
+    elif ! session_json=$(sh -c "$helper" 2>&1) || ! jq -e '."ahto-session" | length > 0' <<<"$session_json" >/dev/null 2>&1; then
+      fail 1 "the helper as written ($helper) prints no session: $session_json"
+      session_json=""
+    else
+      echo "entry: scope $scope, url $url, helper \`$helper\` prints a session"
+    fi
+    # The helper is written even when the other assertions fail: step 2 tries it first.
+  fi
+  # A helper that does not work must not hide the later steps: they use the one #1128 proves by
+  # hand (the prefix, and the port of the URL), and say so.
+  local by_hand="docker exec $c ahto mcp-headers --listen 127.0.0.1:$port --member"
+  if [ -z "$session_json" ]; then
+    echo "note: steps 2 to 4 use the helper with the port by hand ($by_hand)" >&2
+    helper=$by_hand
+  fi
+
+  # ---- 2 and 4: the calls a session allows ----
+  agent_calls() { # run the helper again and make the calls of step 2
+    local h
+    h=$(sh -c "$helper") && jq -e '."ahto-session" | length > 0' <<<"$h" >/dev/null &&
+      AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h go test ./src/testmcp -run '^TestAgentPathSession$' -count=1 >"$tmp/calls.out" 2>&1
+  }
+  step 2 "initialize, tools/list and source_list_repositories with the helper's header"
+  agent_calls || { cat "$tmp/calls.out" >&2; fail 2 "the calls did not answer with the helper's session"; }
+
+  # ---- 3: the examples of the skill setup installed ----
+  step 3 "every JSON example of the installed SKILL.md, none may answer invalid_argument"
+  local skill=$home/.claude/skills/ahto-mcp/SKILL.md h3
+  if [ ! -s "$skill" ]; then
+    fail 3 "setup installed no $skill"
+  elif ! h3=$(sh -c "$helper") || ! AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h3 AHTO_AGENT_SKILL=$skill \
+    go test ./src/testmcp -run '^TestAgentPathSkills$' -count=1 >"$tmp/skills.out" 2>&1; then
+    cat "$tmp/skills.out" >&2
+    fail 3 "an example of the skill fails"
+  fi
+
+  # ---- 4: a restart ----
+  step 4 "restart the container; the helper signs in again and the call answers within 60 s"
+  local start=$SECONDS
+  docker restart "$c" >/dev/null
+  until agent_calls; do
+    if [ $((SECONDS - start)) -ge 60 ]; then
+      cat "$tmp/calls.out" >&2
+      fail 4 "no answer 60 s after the restart"
+      break
+    fi
+    sleep 2
+  done
+
+  # ---- 5: the commands inside the container, with no flags ----
+  step 5 "ahto task add, task list and p2p status inside the container"
+  local out
+  if ! out=$(docker exec "$c" ahto task add "agent path check" 2>&1); then
+    fail 5 "task add: $out"
+  elif ! out=$(docker exec "$c" ahto task list 2>&1) || ! grep -q 'agent path check' <<<"$out"; then
+    fail 5 "task list: $out"
+  elif ! out=$(docker exec "$c" ahto p2p status 2>&1); then
+    fail 5 "p2p status: $out"
+  fi
+
+  if [ ${#failed[@]} -gt 0 ]; then
+    echo "agent-path: FAILED at step(s) $(printf '%s\n' "${failed[@]}" | sort -u | paste -sd, -) on $img" >&2
+    exit 1
+  fi
+  echo "agent-path: all 5 steps passed on $img"
+}
+
 case ${1:-} in
   terraform) terraform_check ;;
   ansible) ansible_check ;;
   ansible-docker) ansible_docker ;;
   helm) helm_check ;;
   helm-kind) helm_kind ;;
-  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind" >&2; exit 2 ;;
+  agent-path) agent_path ;;
+  *) echo "usage: $0 terraform|ansible|ansible-docker|helm|helm-kind|agent-path" >&2; exit 2 ;;
 esac

@@ -2,8 +2,6 @@ package protocol
 
 import (
 	"context"
-	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,7 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
-	"github.com/inorbithr/ahto/skills"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // fnStub is a function service that records the calls that reach it.
@@ -194,23 +192,9 @@ func (*fnNotFound) Call(_ context.Context, r *functionv1.CallRequest) (*function
 
 // Every JSON example of the ahto-mcp skill is a call of the tool its fence names (```json
 // impact): sent as written, with the placeholders filled in, none may be refused as an
-// invalid argument. The skill is the one source: the embedded copy the gateway serves.
+// invalid argument. The skill is the one source: the embedded copy the gateway serves. The
+// same examples run against a gateway in a container in TestAgentPathSkills (src/testmcp).
 func TestSkillExamplesCall(t *testing.T) {
-	all, err := skills.All()
-	if err != nil || len(all) == 0 {
-		t.Fatalf("skills: %v", err)
-	}
-	var doc string
-	for _, f := range all[0].Files {
-		if f.Path == "SKILL.md" {
-			doc = string(f.Data)
-		}
-	}
-	fence := regexp.MustCompile("(?m)^[ \t]*```json([^\n]*)\n(.*?)\n[ \t]*```")
-	examples := fence.FindAllStringSubmatch(doc, -1)
-	if len(examples) < 3 {
-		t.Fatalf("%d JSON examples in the skill", len(examples))
-	}
 	stub := new(fnStub)
 	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
 	_, url := serveWith(t, Settings{}, Options{
@@ -220,21 +204,9 @@ func TestSkillExamplesCall(t *testing.T) {
 		},
 	})
 	session := connectTo(t, url+"/mcp")
-	fill := strings.NewReplacer("<id>", "r1", "<git diff output>", "diff --git a/a.go b/a.go\\n", "<git rev-parse HEAD>", "0123456789abcdef0123456789abcdef01234567")
-	for _, m := range examples {
-		tool := strings.TrimSpace(m[1])
-		if tool == "" {
-			t.Errorf("a JSON example names no tool (write ```json <tool>): %s", m[2])
-			continue
-		}
-		var args map[string]any
-		if err := json.Unmarshal([]byte(fill.Replace(m[2])), &args); err != nil {
-			t.Errorf("%s example is not JSON: %v: %s", tool, err, m[2])
-			continue
-		}
-		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
-		if err != nil || res.IsError {
-			t.Errorf("%s %v: %+v, %v", tool, args, res, err)
+	for _, c := range testmcp.CallSkillExamples(t, session, testmcp.EmbeddedSkill(t)) {
+		if c.Err != nil || c.Result.IsError {
+			t.Errorf("%s %v: %+v, %v", c.Tool, c.Args, c.Result, c.Err)
 		}
 	}
 }
