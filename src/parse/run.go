@@ -285,18 +285,19 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 		return st, err
 	}
 	// The mirrors' objects are listed once for the whole run, not for each slice.
-	want := make([]git.OID, 0, len(tips)+len(rest))
-	for _, c := range tips {
-		want = append(want, c.oid)
-	}
-	for _, c := range rest {
-		want = append(want, c.oid)
-	}
-	homes, err := l.LocateBlobs(ctx, runner, repos, want)
+	homes, err := func() (*lake.BlobHomes, error) {
+		want := make([]git.OID, 0, len(tips)+len(rest))
+		for _, c := range tips {
+			want = append(want, c.oid)
+		}
+		for _, c := range rest {
+			want = append(want, c.oid)
+		}
+		return l.LocateBlobs(ctx, runner, repos, want)
+	}()
 	if err != nil {
 		return st, fmt.Errorf("parse: %w", err)
 	}
-	want = nil
 	total, done := int64(len(tips)+len(rest)), int64(0)
 	slice := o.Slice
 	if slice <= 0 {
