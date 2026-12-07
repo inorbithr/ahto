@@ -64,8 +64,11 @@ type direct struct {
 	desc *grpc.MethodDesc
 }
 
-// defaultMaxRecv is grpc's default receive limit, on the server and on the client.
-const defaultMaxRecv = 4 << 20
+// DefaultMaxRecv is grpc's default receive limit, on the server and on the client: the
+// most a message of a loopback call may be unless a call or Option says more. The
+// protocol package's MaxBodyBytes is this number, so a limit that is built on it (a
+// built-in's largest answer) cannot drift from the loopback's.
+const DefaultMaxRecv = 4 << 20
 
 func newDirect(conn *grpc.ClientConn, c config) *Direct {
 	return &Direct{conn: conn, codec: encoding.GetCodecV2(proto.Name), maxRecv: c.maxRecv, unary: chain(c.unary), methods: map[string]direct{}}
@@ -95,7 +98,7 @@ func (d *Direct) Invoke(ctx context.Context, method string, args, reply any, opt
 	}
 
 	var header, trailer *metadata.MD
-	maxRecv, maxSend := defaultMaxRecv, math.MaxInt32
+	maxRecv, maxSend := DefaultMaxRecv, math.MaxInt32
 	for _, o := range opts {
 		switch o := o.(type) {
 		case grpc.HeaderCallOption:

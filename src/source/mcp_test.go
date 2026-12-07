@@ -20,6 +20,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -320,3 +321,7 @@ func TestCommitDiffAtItsCapOverMCP(t *testing.T) {
 		t.Fatalf("max_bytes above the cap: error %v, %.300s", isErr, out)
 	}
 }
+
+// commit_diff's largest max_bytes is below the loopback's receive limit: a compile error
+// when it is not (the difference of the two would be negative).
+const _ = uint(inproc.DefaultMaxRecv - maxPatchCap)
