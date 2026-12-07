@@ -1406,3 +1406,34 @@ save's read and its rename. Decided: the test writes and reloads again until the
 entries (`adminSave`, on `testwait.Eventually`), as an admin re-running a command would. After the
 change: 0 of 200 fail. The cross-process window itself is a product gap (an admin append can be
 lost to a node save); it needs a file lock shared with the admin tool and is filed as a follow-up.
+
+## Test note: TestRenewalKeepsLeases under CPU starvation (2026-12-07, issue #1086)
+
+Asked: `TestRenewalKeepsLeases` (`src/p2p/authority/guardian_test.go`) failed with "lost its
+lease during the renewal" on an unmodified main when the machine was starved. It must prove that
+renewal keeps a lease while the cluster is healthy, and must not fail on the scheduler. The lease
+semantics in `lease.go` stay as they are.
+
+Found: the test used the fast test cluster (150 ms Raft timeouts, 2 s lease term). On a starved
+scheduler the leader flaps, renewals miss L/2 and the lease lapses by design. Recipe: GOMAXPROCS=2,
+6 processes at once, 15 runs each, `-race`, load average 25 to 35, 2026-12-07. Main: 47 of 90 runs
+failed (22 "lost its lease", 17 "a leader" timeouts, 3 "a lease under epoch 1", 3 "a lease under
+epoch 2", 1 enqueue timeout, 1 wrong epoch). Debug prints on the remaining failures after the
+cluster change showed a follower whose view of the leader turned empty with no change of Raft
+term, and in one run a renewal stream that hung to its L/4 deadline while the process itself was
+not stalled. Neither is a renewal that should have succeeded, so no product bug was found.
+
+Decided and built, test only:
+
+- The test runs on the existing real cluster (`clusterOf(..., true)`: Raft defaults, `LeaseTerm`),
+  so one flap of 150 ms timeouts no longer costs a lease. The watch window and setup waits use
+  `LeaseTerm`; the epoch-2 wait is `testwait.Eventually`.
+- A lapse counts as a failure only under a steady leader. The watcher notes any member whose view
+  of the leader is not the proposing leader, and the test notes a Raft term change. Either one
+  turns the lapse into a skip that names the cause. A lapse under a steady leader still fails, and
+  says how far into the window it happened and the longest stall of the process.
+
+After the change, same recipe: 4 of 90 failed and 4 more skipped (a lapse with no steady leader).
+Other load levels gave 0 and 9 of 90 on the way, so the figure follows the machine load. The
+remaining failures lapse under a steady leader view at a tiny process stall; they are not
+explained and are filed as a follow-up. The test now takes about 18 s.
