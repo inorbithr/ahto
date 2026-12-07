@@ -9,6 +9,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -50,6 +51,11 @@ func (s *Server) changesSince() function.Builtin {
 
 // maxPatchBytes is how much of a diff commit_diff answers unless max_bytes says more.
 const maxPatchBytes = 1 << 20
+
+// maxPatchCap is the most max_bytes allows: the gateway's loopback takes a message of at
+// most protocol.MaxBodyBytes, and the row around the patch (names, the commit id, the run
+// record) takes the rest, so a patch of up to this still gets through every surface.
+const maxPatchCap = protocol.MaxBodyBytes - 1<<20
 
 // commitDiff is commit_diff: the diff of the commit against its first parent, read from the
 // repository's mirror with git.

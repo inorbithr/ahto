@@ -50,7 +50,7 @@ func ShowCommand() *ucli.Command {
 		ArgsUsage: "[commit]",
 		Flags: []ucli.Flag{repoFlag(),
 			&ucli.StringFlag{Name: "path", Usage: "only the diff of this file or directory"},
-			&ucli.IntFlag{Name: "max-bytes", Usage: "the most bytes of diff to print", Value: 1 << 20},
+			&ucli.IntFlag{Name: "max-bytes", Usage: "the most bytes of diff to print, at most 3 MiB", Value: 1 << 20},
 			&ucli.BoolFlag{Name: "no-diff", Usage: "the commit and its files only"},
 			outputFlag()},
 		Action: show,

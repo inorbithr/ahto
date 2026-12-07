@@ -14,7 +14,8 @@ import (
 
 // A mirror is the bare repository a lake keeps per source repository (atlas/rfc/0004,
 // Fetch). ahto owns every ref in it: fetched refs live under refs/ahto/remote/<remote>/,
-// keep refs under refs/ahto/keep/.
+// keep refs under refs/ahto/keep/. A crawl also points the mirror's HEAD at the default
+// branch tip (detached), so a tool that asks git for HEAD in a mirror gets it.
 
 // KeepPrefix is the namespace of keep refs. A keep ref holds a fetched tip so a later
 // --prune or garbage collection does not delete history that was force-pushed away.

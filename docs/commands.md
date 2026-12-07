@@ -22,7 +22,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `query tables`, `query schema` | the tables with their files, rows and bytes, and their columns with what each means |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
 | `cat <path>` | print a file at a commit (`--at`), whole or by `--start-line`, `--end-line` or `--match`; the code of `source_get_file` |
-| `show [commit]` | print a commit with its message and files (`source_get_commit`), then its diff against the first parent (the [`commit_diff` function](querying.md#functions)); `--path` cuts the diff to a path, `--no-diff` leaves it out, `--max-bytes` caps it |
+| `show [commit]` | print a commit with its message and files (`source_get_commit`), then its diff against the first parent (the [`commit_diff` function](querying.md#functions)); `--path` cuts the diff to a path, `--no-diff` leaves it out, `--max-bytes` caps it (default 1 MiB, at most 3 MiB) |
 | `search <words...>` | find files, symbols, commits, people and code lines holding every word, as `source_search`; `--kind` picks the kinds, so `search --kind commit fix` lists fix commits. For the commits whose diff added or removed an exact text, `function call introduced_by text=...` |
 | `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a source file |
 | `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |

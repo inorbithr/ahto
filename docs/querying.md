@@ -102,7 +102,7 @@ answer. These are cached per full commit id, so a second call for the same commi
 answered from memory;
 `commit_diff` gives the diff a commit makes against its first parent (one row: `commit`, `patch`,
 `truncated`), as `git diff-tree -p` prints it; `path` keeps the changes under a path and
-`max_bytes` (default 1 MiB) cuts it at a whole line. `ahto show` prints it. To search diffs: the
+`max_bytes` (default 1 MiB, at most 3 MiB, so the answer fits the gateway's 4 MiB message) cuts it at a whole line. `ahto show` prints it. To search diffs: the
 commits that changed a path are `history`, `changes_since` with `path` or the `path_changes`
 table, and the commits that added or removed an exact text are `introduced_by`.
 `changes_since` takes `rev` (a branch, tag, commit id or a short id) and gives the
