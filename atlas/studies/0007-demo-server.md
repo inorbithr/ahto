@@ -2010,6 +2010,47 @@ Fix: `GoMemoryLimit` is now 75% of the memory the process may use less `query_me
 
 Not proven: the change under the same load on the live unit.
 
+## Demo deploys of main on the afternoon of 2026-12-07
+
+Four deploys of main, in order. For each: the version the API served matched the commit, the demo, its docs, `/api/healthz` and ahto.dev answered 200, and the public-safety check was clean.
+
+| Commit | Time (UTC) | What it brought |
+|---|---|---|
+| 01d97837 | before 12:50 | #1091, the head-version rule; torvalds/linux then shows 0 vulnerable commits |
+| d5a404a7 | 12:50 | #1097 (parse lists blobs in ranges), #1108 (Go limit headroom) |
+| 64c1d399 | about 15:40 | #1112 (a sync parses only its own repositories, in slices) |
+| d7b2e88a | about 15:50 | #1113 (a long sync yields the write lock between slices) |
+
+ahto.dev site deploy bba6815 at 11:12 removed the `/tour` pages; `/tour` now answers 404.
+
+Host settings changed on the demo unit, each after a backup of the config:
+
+- `query_memory` 4GB to 3GB and a `GOMEMLIMIT=4GiB` drop-in at 12:11, after the OOM kills. The cause and the fix are in [Demo OOM kills under History pages](#demo-oom-kills-under-history-pages-2026-12-07) above; not repeated here.
+- `lake.parse.syntax_nodes: false` at 15:14, for the incident below.
+
+## Backlog parse filled the disk (2026-12-07)
+
+What happened: after #1097 let the parse list its blobs again, the scheduled sync of one small repository started a lake-wide backlog parse of 4,400,411 files at 12:50:58 and held the write lock. Other syncs queued behind it (up to 8). At 15:01:35 it failed with "no space left on device" while writing its run files. The job was still listed as done and published, and nothing of the run was kept. The next sync started the same backlog.
+
+Sizes at the time: `syntax_nodes` was 109 GB of the 190 GB lake (calls 13 GB, comments 15 GB, symbols 17 GB, tree_entries 32 GB); 70 GB were free.
+
+Fixes:
+
+- `lake.parse.syntax_nodes: false` on the demo. Newly parsed files have no raw syntax tree there; older ones keep it.
+- #1112: a sync parses only its own repositories, in slices.
+- #1113: a long sync yields the write lock between slices.
+
+After #1112 and #1113 were deployed, the queued syncs drained in about 10 minutes. One repository's sync parsed 515 new files in 82 s. Free disk dipped to 57 GB during the 15:40 to 15:50 syncs and recovered to 63 GB.
+
+Open:
+
+- #1115: a failed parse is reported as done, and there is no free-space check. PR #1116 is in progress.
+- #1114: a queued continuation is forgotten on restart.
+
+The lake-wide backlog is no longer parsed by syncs. A sliced `ahto parse` can drain it later.
+
+Not proven: a full day of scheduled syncs on the live unit with the new slicing, and the free-space margin once the backlog is drained.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
