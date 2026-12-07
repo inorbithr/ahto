@@ -1977,6 +1977,15 @@ of one per unit (the advisories and speed services had the same gap).
 - **speed/server.json.** `ahto-speed.service` started once on the server after the deploy;
   it finished with success at 05:43 UTC and wrote the `explain_symbol` row: median 1.314 s.
 
+## Demo at fa09e973 with the web app (2026-12-07)
+
+Main went red at 714db9f7 on a p2p test race (TestMembers, about 1 run in 40 under load). The test fix merged as fa09e973 and main CI passed on it. The demo deploy that waited for a green main then shipped fa09e973 with the web app built from a clean export of that commit, which brings the change of #1041 to the demo.
+
+- Gateway ready after 22 s; the API serves `v0.2.0-32-gfa09e973`.
+- `/`, `/docs` and `/api/healthz` on demo.ahto.dev and `/` on ahto.dev answer 200.
+- Public safety check on both sites: clean (only loopback, documentation and placeholder values, all dismissed).
+- Cached scan results are in memory and reset by the restart, so the next scan of a repository uses this build.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
