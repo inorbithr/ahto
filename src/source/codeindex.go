@@ -495,7 +495,9 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex"))
 		if err != nil {
 			// The git error names the mirror's directory: the log has it, the client not.
-			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")
+			if ctx.Err() == nil { // a build the process stopped is not a failure to report
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")
+			}
 			return nil, fmt.Errorf("code index of %s failed", r.Row.DisplayName)
 		}
 		s.logger.Info().Str("repo", r.Row.DisplayName).Int("files", len(x.files)).Int("bytes", len(x.text)).

@@ -141,3 +141,29 @@ func parseNumStat(rec []byte) (string, Stat, error) {
 	}
 	return string(f[2]), Stat{Added: a, Deleted: d}, nil
 }
+
+// Patch is the unified diff of commit against parent, or against the empty tree when parent
+// is empty (a root commit), as `git diff-tree -p` prints it, with no renames, no external
+// diff and no text conversion, so the same commit always gives the same bytes. With path,
+// only the changes at or under it. The text is cut at the last whole line within max bytes
+// (max 0 is no cut); truncated says it was.
+func (r *Runner) Patch(ctx context.Context, gitDir string, commit, parent OID, path string, max int) (patch string, truncated bool, err error) {
+	args := []string{"diff-tree", "-p", "-r", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv"}
+	if parent == "" {
+		args = append(args, "--root", string(commit))
+	} else {
+		args = append(args, string(parent), string(commit))
+	}
+	if path != "" {
+		args = append(args, "--", ":(literal)"+path)
+	}
+	out, err := r.Run(ctx, gitDir, nil, args...)
+	if err != nil {
+		return "", false, err
+	}
+	if max > 0 && len(out) > max {
+		cut := bytes.LastIndexByte(out[:max], '\n') + 1
+		return string(out[:cut]), true, nil
+	}
+	return string(out), false, nil
+}

@@ -54,7 +54,7 @@ func New(version string) *ucli.Command {
 			// Start here
 			SetupCommand(), CrawlCommand(), ServeCommand(), QueryServiceCommand(),
 			// Ask the lake
-			FunctionCommand(), QueryCommand(), FilesCommand(), HistoryCommand(), InspectCommand(),
+			FunctionCommand(), QueryCommand(), FilesCommand(), HistoryCommand(), InspectCommand(), CatCommand(), ShowCommand(), SearchCommand(),
 			SecurityCommand(), DepsCommand(),
 			// Look after the lake
 			RepoCommand(), LoginCommand(), ParseCommand(), StorageCommand(),
@@ -237,6 +237,13 @@ type Options struct {
 	Sources func(cmd *ucli.Command) []config.Source
 }
 
+// logLevelAsked reports whether the person chose the log level: with --log-level or the
+// <prefix>LOG_LEVEL variable, or a file that sets a level other than the environment's
+// default.
+func logLevelAsked(cmd *ucli.Command, prefix string, base config.Config) bool {
+	return cmd.IsSet("log-level") || os.Getenv(prefix+"LOG_LEVEL") != "" || base.Log.Level != config.Default(base.Env).Log.Level
+}
+
 // Flags returns the global flags Before reads.
 func Flags(o Options) []ucli.Flag {
 	p := o.EnvPrefix
@@ -286,7 +293,11 @@ func Before[T any](o Options) ucli.BeforeFunc {
 		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
 			return ctx, err
 		}
-		log.Debug().Str("env", string(base.Env)).Strs("config_paths", paths).Msg("config loaded")
+		// The line is for someone who asked for debug: with the development default level
+		// it would head the output of every command, and clutter what a script parses.
+		if logLevelAsked(cmd, o.EnvPrefix, base) {
+			log.Debug().Str("env", string(base.Env)).Strs("config_paths", paths).Msg("config loaded")
+		}
 		reload := Reload[T](func(ctx context.Context) (T, error) {
 			cfg, _, err := load[T](ctx, cmd, o)
 			return cfg, err
