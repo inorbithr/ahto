@@ -58,7 +58,20 @@ func ParseCommand() *ucli.Command {
 				return err
 			}
 			defer func() { _ = l.Close() }()
-			o := parse.RunOptions{NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Rebuild: cmd.Bool("rebuild")}
+			// A long run publishes slice by slice and gives the write lock back between
+			// slices, so a sync or another parse that waits for it runs in the gap.
+			between := func(ctx context.Context) (*lake.Lake, error) {
+				if err := l.Close(); err != nil {
+					return nil, err
+				}
+				next, err := lake.Open(ctx, cfg.Lake, lake.Write)
+				if err != nil {
+					return nil, err
+				}
+				l = next
+				return l, nil
+			}
+			o := parse.RunOptions{Between: between, NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Rebuild: cmd.Bool("rebuild")}
 			if names := cmd.StringSlice("repo"); len(names) > 0 {
 				c, err := crawl.LoadCatalog(l)
 				if err != nil {
