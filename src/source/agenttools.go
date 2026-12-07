@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
+	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testcmd"
 )
@@ -95,11 +96,15 @@ func (s *Server) agentTools() []function.Builtin {
 			Description: "The blast radius of a change, from a unified diff (git diff), a list of paths, a symbol name or a directory: the symbols it changes, their callers, " +
 				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
-				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match.",
+				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match. " +
+				"A symbol row also carries signature, exported and language, so a caller can pick targets without parsing the file again.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: append(append(append([]function.Param{}, changeParams...), function.Param{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
 				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"}), sectionLimit(50)),
-			Columns: sectionCols,
+			Columns: append(append([]function.Col{}, sectionCols...),
+				function.Col{Name: "signature", Type: function.Text, Description: "symbol rows: the declaration as written up to its body, for example func (s *Server) Open(ctx context.Context, name string) (*Engine, error); the declaration line alone for a type; empty on other rows"},
+				function.Col{Name: "exported", Type: function.Bool, Description: "symbol rows: whether the symbol is visible outside its file or package by its language's rule (Go upper-case first letter, TypeScript and JavaScript export or default export); empty on other rows"},
+				function.Col{Name: "language", Type: function.Text, Description: "symbol rows: the language of the file, such as Go or TypeScript; empty on other rows"}),
 		}, agentQuery(impact)),
 		s.lake(function.Builtin{
 			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
@@ -983,16 +988,41 @@ const memberBranch = `
     row_number() OVER (ORDER BY m.path, m.start_line, m.name)
   FROM mb m JOIN symbols s ON s.blob_oid = m.blob_oid AND s.idx = m.idx LEFT JOIN mbt t ON t.blob_oid = m.blob_oid`
 
+// languageSQL is the SQL of the language ahto parses a path column as (parse.LanguageOf, by
+// extension), NULL for a file it does not parse.
+func languageSQL(col string) string {
+	var b strings.Builder
+	b.WriteString("CASE lower(" + extOf(col) + ")")
+	for _, lang := range parse.Languages() {
+		for _, ext := range parse.ExtensionsOf(lang) {
+			b.WriteString(" WHEN '" + ext + "' THEN '" + lang + "'")
+		}
+	}
+	b.WriteString(" END")
+	return b.String()
+}
+
 // cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
 // rn), with the columns extra (an expression list led by a comma) after the five: the first limit rows of each section, and after a section cut short one more row,
 // whose name is the section and whose detail says how many rows were left out. A row
 // with rn 0 or less is always kept and not counted.
 func cut(call function.BuiltinCall, extra string) string {
+	return cutOver(call, extra, "", "")
+}
+
+// cutOver is cut with columns read from a table joined to the kept rows of u: join is the
+// JOIN clause (it may name u), cols the columns it adds to a kept row (an expression list led
+// by a comma, as extra is), and names those columns' names, NULL on a more row.
+func cutOver(call function.BuiltinCall, extra, join, cols string, names ...string) string {
 	n := limit(call)
+	pad := ""
+	for _, c := range names {
+		pad += ", NULL AS " + c
+	}
 	return `SELECT section, path, line, name, detail` + extra + ` FROM (
-  SELECT o, rn, section, path, line, name, detail FROM u WHERE rn <= ` + n + `
+  SELECT u.o, u.rn, u.section, u.path, u.line, u.name, u.detail` + cols + ` FROM u ` + join + ` WHERE u.rn <= ` + n + `
   UNION ALL
-  SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'
+  SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'` + pad + `
   FROM u WHERE rn > 0 GROUP BY o, section HAVING count(*) > ` + n + `
 ) ORDER BY o, rn`
 }
@@ -1312,7 +1342,13 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 		return "", nil, err
 	}
 	changeSections(c, call, p, target, false)
-	return cut(call, ""), nil, nil
+	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them.
+	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM d)`)
+	p.sql("sx", `SELECT x.rn, decl_signature(t.ls[x.line], x.name, coalesce(x.signature, '')) AS signature, s.exported, `+languageSQL("x.path")+` AS language
+FROM (SELECT *, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d) x
+JOIN (SELECT blob_oid, idx, exported FROM symbols WHERE blob_oid IN (SELECT blob_oid FROM d)) s ON s.blob_oid = x.blob_oid AND s.idx = x.idx LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
+	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
+		", sx.signature, sx.exported, sx.language", "signature", "exported", "language"), nil, nil
 }
 
 // explainChange is explain_change: explain_symbol for a name alone, else the impact of

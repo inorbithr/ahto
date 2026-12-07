@@ -230,3 +230,28 @@ floor of about 530 ms sat under every section, including the ones that read no u
   Server.Close, Client.Do, `explain_change`, and the sections definition, doc, member,
   caller, reference, test, history and co_change. Study 0055 has the numbers.
 - A one-shot command (`ahto function call`, `query sql`) no longer runs `warmHeads` for every repository of the lake: `swap` starts it only when `warming` is on (`Start`), as the flag's comment says. The full call went from 1310 ms to 1149 ms. Study 0055.
+
+## Addendum 2026-12-07: impact symbol rows carry signature, exported and language
+
+Asked for: a tool that picks changed Go and TypeScript or JavaScript functions to probe
+needs, per changed symbol in `impact`, the declaration's signature, whether it is exported
+and its language, without parsing the file again.
+
+Found: `symbols` already holds `exported` (by language rule) and `signature`, but that
+signature is the parameters and results only (`(ctx context.Context) error`), without
+`func`, the receiver or the name. `explain_symbol` and `symbol_history` print that same
+column in their detail, and `explain_symbol` members print the declaration line from
+`blob_contents`. `file_versions.language` is not in the `f` CTE.
+
+Decided and built: `impact` has three more columns after `detail`: `signature`, `exported`,
+`language`, filled on `symbol` rows and empty elsewhere; every older column and the row order
+are unchanged (`explain_change` is unchanged). `signature` is the SQL scalar
+`decl_signature(line, name, signature)` (`query.DeclSignature`): the text of the
+declaration's name line before the name, the name, and the stored signature; when the
+signature does not follow the name on that line (an arrow function, a type) it is the line
+trimmed of a trailing brace. No parser change, so no re-parse of any lake. `exported` is the
+stored flag. `language` is the parse language of the extension (`parse.LanguageOf`, as a SQL
+CASE). The lines come from `blob_contents` and `symbols` read for the changed files only
+(`blob_oid IN (SELECT blob_oid FROM d)`), as this ADR asks. Tests: `TestImpactSymbolSignature`
+(Go pointer-receiver method, generic function, unexported function; TypeScript exported and
+not) and `TestDeclSignature`. Latency against main is in the pull request.

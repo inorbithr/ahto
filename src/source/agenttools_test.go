@@ -2028,3 +2028,72 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 		t.Error("the versions join symbols without limiting them to the history's blobs")
 	}
 }
+
+// TestImpactSymbolSignature checks the signature, exported and language that an impact
+// symbol row carries: a Go method with a pointer receiver, a generic function, an
+// unexported function, and TypeScript functions with and without export.
+func TestImpactSymbolSignature(t *testing.T) {
+	t.Parallel()
+	w := sharedRepo(t, "impact-signature", func(t *testing.T) string {
+		w := gittest.Init(t)
+		gittest.Commit(t, w, "srv/srv.go", `package srv
+
+import "context"
+
+type Server struct{}
+type Engine struct{}
+
+// Open opens name.
+func (s *Server) Open(ctx context.Context,
+	name string) (*Engine, error) {
+	return nil, nil
+}
+
+func Map[T any, U any](xs []T, f func(T) U) []U { return nil }
+
+func helper(n int) int { return n }
+`, "add srv")
+		gittest.Commit(t, w, "web/a.ts", "export function add(a: number, b: number): number { return a + b; }\n\nfunction hidden(x: string) { return x; }\n", "add web")
+		gittest.Git(t, w, "tag", "v1")
+		return w
+	})
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"section": "symbol", "name": "Server.Open", "language": "Go", "exported": "true", "signature": "func (s *Server) Open(ctx context.Context, name string) (*Engine, error)"},
+		{"section": "symbol", "name": "Map", "language": "Go", "exported": "true", "signature": "func Map[T any, U any](xs []T, f func(T) U) []U"},
+		{"section": "symbol", "name": "helper", "language": "Go", "exported": "false", "signature": "func helper(n int) int"},
+		{"section": "symbol", "name": "add", "language": "TypeScript", "exported": "true", "signature": "export function add(a: number, b: number): number"},
+		{"section": "symbol", "name": "hidden", "language": "TypeScript", "exported": "false"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("impact has no row %v in\n%v", want, rows)
+		}
+	}
+	for _, r := range rows {
+		if r["section"] != "symbol" && (r["signature"] != "" || r["exported"] != "" || r["language"] != "") {
+			t.Errorf("impact row outside the symbol section has symbol columns: %v", r)
+		}
+	}
+}
+
+func TestDeclSignature(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ line, name, sig, want string }{
+		{"func (s *Server) Open(ctx context.Context) error {", "Open", "(ctx context.Context) error", "func (s *Server) Open(ctx context.Context) error"},
+		{"type Server struct {", "Server", "", "type Server struct"},
+		{"export const f = (a) => a;", "f", "(a)", "export const f = (a) => a;"},
+		{"", "f", "(a)", "(a)"},
+	} {
+		if got := query.DeclSignature(c.line, c.name, c.sig); got != c.want {
+			t.Errorf("DeclSignature(%q, %q, %q) = %q, want %q", c.line, c.name, c.sig, got, c.want)
+		}
+	}
+}
