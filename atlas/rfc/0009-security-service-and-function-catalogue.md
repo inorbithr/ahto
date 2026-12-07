@@ -1054,3 +1054,31 @@ for `dangerous_call` with aside false and true, and `code.counted` holds
 `rust-unsafe-block=2` and `rust-transmute=1`. It passes on main, as it must: nothing was
 broken. `rust-transmute` had no read-path test before. No parse, index, query or MCP source
 changed, so no bench or smoke applies.
+
+## Update 2026-12-07: the UI states for never synced and stale feeds (issues 756 and 777, UI part)
+
+Asked: the security views must not look green or graded when no advisory feed has synced or the
+sync is stale; show the reason and the command to fix it.
+Found (main 58b34f1d, 2026-12-07): the server already grades unknown and sets `feeds` on the
+posture answer. The UI read only the grade, so an ungraded repository showed a bare "Not graded",
+and a stale answer with findings could still read "Looks safe". Posture is read in three places:
+the Security lens and the code lens summary (both through `Verdict` in
+`views/security-overview.tsx`) and Home (`KGrades` and `PPosture` in `views/home-panels.tsx`).
+All three already share `findingsCheck` and `postureNumbers` in `security-data.ts`.
+Decided: one mapping, `feedNotice` in `security-data.ts`, keyed on the generated `FeedState`:
+never synced is grey with "a first sync may be running" and `ahto security sync`; stale is amber
+with the date of the last check and the same command; synced and unspecified say nothing.
+`underFeeds` is the one cap: a "good" level over never-synced feeds becomes not checked, over
+stale feeds needs attention; risk and the other levels pass through. `findingsCheck`, `safety` (the
+headline and the lens badge) and the two Known exploited tiles all use it, so nothing reads green
+under a notice (a first review found the headline and the tiles still green). `feedsCheck` takes the
+posture feeds state as its rule (one row, the server's `feed_max_age`) and keeps the per-feed
+failures as extra text; the old 7 and 30 day row limits remain only for a gateway that sends no
+state. The never-synced text names `lake.security.first_sync: false` (no automatic first sync).
+Home's two feeds tiles read the same state through `feedsState` (one state over the repositories'
+cached postures; the row rule only when no posture says). The server's stale rule uses the newest
+sync, the old row rule used the oldest feed, so one very old feed next to a fresh one now reads good
+when the server says synced.
+One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
+posture list; Home's lowest-grade tile adds the title and loses its green.
+Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.

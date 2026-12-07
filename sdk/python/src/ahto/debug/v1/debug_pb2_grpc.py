@@ -313,9 +313,9 @@ class DebugServiceServicer:
         """Says how well the agents use the tools they are offered, over the packets the tap
         keeps: per tool, MCP server and skill tool, how often requests offered it, how often
         replies called it, how often it was offered and not called, what its definition cost
-        in bytes, and the tokens around its calls; per model, the summary of its replies. It
-        fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
-        see this rpc.
+        in bytes, the tokens around its calls, and its results, errors, latency percentiles
+        and retries; per model, the summary of its replies. It fails with FAILED_PRECONDITION
+        on a gateway that runs no agent tap. MCP clients never see this rpc.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

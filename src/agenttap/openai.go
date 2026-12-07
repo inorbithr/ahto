@@ -44,6 +44,7 @@ func (d *Decoder) responsesEvent(data []byte) bool {
 		"response.mcp_call_arguments.delta":
 		if tc := t.find(int(i)); tc != nil {
 			tc.ArgBytes += strLen(delta)
+			tc.args.quoted(delta)
 		}
 	case "response.output_text.delta", "response.refusal.delta":
 		t.text(strLen(delta))
@@ -156,8 +157,10 @@ func (t *Turn) responsesItem(i int, item []byte, full bool) {
 			if a := strLen(args); a > 0 {
 				tc.ArgBytes = a
 			} else {
-				tc.ArgBytes = strLen(input)
+				tc.ArgBytes, args = strLen(input), input
 			}
+			tc.args = argHash{}
+			tc.args.quoted(args)
 		}
 		t.Content = true
 	case !full:
@@ -341,5 +344,6 @@ func (t *Turn) chatToolCall(pos int, c []byte) {
 	}
 	tc.set(id, name, nil)
 	tc.ArgBytes += strLen(args)
+	tc.args.quoted(args)
 	t.Content = true
 }

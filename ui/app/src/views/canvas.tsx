@@ -1189,7 +1189,7 @@ function CodeBoard({ here }: { here: At }) {
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
             {fault ? (
               <div className={cn(GLASS, "pointer-events-auto flex max-w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[12px]")}>
-                <span className="text-[var(--tone-red)]">The lake did not answer:</span>
+                <span className="text-[var(--tone-red)]">Could not read the lake:</span>
                 <span className="min-w-0 truncate" title={fault}>
                   {fault}
                 </span>

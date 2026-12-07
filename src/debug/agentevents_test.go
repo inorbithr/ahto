@@ -48,7 +48,8 @@ func claudeRecord(name string, attrs ...any) *logspb.LogRecord {
 }
 
 // TestClaudeEvent: the event name comes from the record's event_name or its event.name
-// attribute, with or without Claude Code's prefix; only hooks and MCP connections count.
+// attribute, with or without Claude Code's prefix; only hooks, MCP connections and tool
+// results count.
 func TestClaudeEvent(t *testing.T) {
 	attr := func(n string) *logspb.LogRecord {
 		return &logspb.LogRecord{Attributes: []*commonpb.KeyValue{{Key: "event.name", Value: str(n)}}}
@@ -61,7 +62,9 @@ func TestClaudeEvent(t *testing.T) {
 		{&logspb.LogRecord{EventName: "hook_execution_complete"}, agenttap.KindHook},
 		{attr("claude_code.mcp_server_connection"), agenttap.KindMCPConnect},
 		{attr("mcp_server_connection"), agenttap.KindMCPConnect},
-		{&logspb.LogRecord{EventName: "claude_code.tool_result"}, 0},
+		{&logspb.LogRecord{EventName: "claude_code.tool_result"}, agenttap.KindToolResult},
+		{attr("tool_result"), agenttap.KindToolResult},
+		{&logspb.LogRecord{EventName: "claude_code.tool_decision"}, 0},
 		{&logspb.LogRecord{EventName: "claude_code."}, 0},
 		{&logspb.LogRecord{}, 0},
 	} {
@@ -139,6 +142,125 @@ func TestPushClaude(t *testing.T) {
 	}
 }
 
+// claudeTool is a claude_code.tool_result event for tool_use_id toolu_1 with attrs, plus
+// the attributes that carry the tool's input and error text, which are never read.
+func claudeTool(attrs ...any) *logspb.LogRecord {
+	return claudeRecord("claude_code.tool_result", append([]any{
+		"tool_use_id", "toolu_1", "error", "content-marker", "tool_input", "content-marker",
+		"tool_parameters", "content-marker", "decision_type", "accept",
+	}, attrs...)...)
+}
+
+// TestPushClaudeToolResult: Claude Code's tool result becomes a tool result packet with
+// its tool_use_id as the call id, the tool, its MCP server, how long it ran, the size of
+// what it returned and whether it failed; its input, error text and identity reach no field.
+func TestPushClaudeToolResult(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		l                   *logspb.LogRecord
+		pname, server, perr string
+		latency             time.Duration
+		bytes               int64
+	}{
+		{"ok", claudeTool("tool_name", "Read", "success", "true", "duration_ms", intv(40), "tool_result_size_bytes", intv(900)),
+			"Read", "", "", 40 * time.Millisecond, 900},
+		{"failed string", claudeTool("tool_name", "Bash", "success", "false", "duration_ms", "12", "tool_result_size_bytes", "31"),
+			"Bash", "", agenttap.ToolFailed, 12 * time.Millisecond, 31},
+		{"failed bool", claudeTool("tool_name", "Bash", "success", boolv(false)),
+			"Bash", "", agenttap.ToolFailed, 0, 0},
+		{"ok bool", claudeTool("tool_name", "Bash", "success", boolv(true)),
+			"Bash", "", "", 0, 0},
+		{"mcp", claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "mcp_server_scope", "user", "duration_ms", dblv(250.6)),
+			"mcp__github__get_issue", "github", "", 250 * time.Millisecond, 0},
+		{"mcp prefix only", claudeTool("tool_name", "mcp__github", "success", "true"),
+			"mcp__github", "", "", 0, 0},
+	} {
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushClaude(ring, claudeEvent(c.l), c.l)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%s: %d packets", c.name, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindToolResult || p.Dir != agenttap.DirOut || string(p.Agent) != "claude" ||
+			string(p.Provider) != "otlp" || string(p.Session) != "s-1" || string(p.CallID) != "toolu_1" {
+			t.Errorf("%s: kind %v dir %v agent %q provider %q session %q call %q", c.name, p.Kind, p.Dir, p.Agent, p.Provider, p.Session, p.CallID)
+		}
+		if string(p.Name) != c.pname || string(p.Server) != c.server || string(p.Error) != c.perr || p.Latency != c.latency || p.Bytes != c.bytes {
+			t.Errorf("%s: name %q server %q error %q latency %v bytes %d; want %q %q %q %v %d",
+				c.name, p.Name, p.Server, p.Error, p.Latency, p.Bytes, c.pname, c.server, c.perr, c.latency, c.bytes)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") || strings.Contains(string(f), "content-marker") {
+				t.Errorf("%s: identity or content in a packet field: %q", c.name, f)
+			}
+		}
+		if p.ArgsHash != 0 {
+			t.Errorf("%s: args hash %x from an event that carries no arguments", c.name, p.ArgsHash)
+		}
+	}
+}
+
+// TestPushClaudeToolResultZeroAlloc: once the pool is warm a tool result event costs no
+// allocation.
+func TestPushClaudeToolResultZeroAlloc(t *testing.T) {
+	if racetest.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	ring := agenttap.NewRing(64)
+	l := claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "duration_ms", intv(12), "tool_result_size_bytes", intv(900))
+	st := &Store{}
+	for range 256 {
+		st.pushClaude(ring, agenttap.KindToolResult, l)
+	}
+	if n := testing.AllocsPerRun(100, func() { st.pushClaude(ring, claudeEvent(l), l) }); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
+// TestPushClaudeSkillActivated: a claude_code.skill_activated event is a skill load the
+// agent reported, with the skill's name only when Claude Code sent a real one, and costs
+// no allocation once the pool is warm.
+func TestPushClaudeSkillActivated(t *testing.T) {
+	for _, c := range []struct{ skill, want string }{
+		{"pdf", "pdf"},
+		{"plugin:review", "plugin:review"},
+		{"custom_skill", ""}, // the placeholder for a user's or a plugin's skill
+		{"rm -rf /", ""},     // not a name
+		{"", ""},
+	} {
+		l := claudeRecord("claude_code.skill_activated", "skill.name", c.skill)
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushClaude(ring, claudeEvent(l), l)
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%q: %d packets", c.skill, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindSkillLoad || !p.Reported() || string(p.Agent) != "claude" || string(p.Session) != "s-1" ||
+			string(p.Name) != c.want || len(p.CallID) != 0 || p.Turn != 0 {
+			t.Errorf("%q: kind %v reported %v agent %q session %q name %q call %q turn %d; want name %q",
+				c.skill, p.Kind, p.Reported(), p.Agent, p.Session, p.Name, p.CallID, p.Turn, c.want)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") {
+				t.Errorf("%q: identity in a packet field: %q", c.skill, f)
+			}
+		}
+	}
+	if racetest.Enabled {
+		return // the race detector allocates
+	}
+	ring, st := agenttap.NewRing(64), &Store{}
+	l := claudeRecord("claude_code.skill_activated", "skill.name", "pdf")
+	for range 256 {
+		st.pushClaude(ring, agenttap.KindSkillLoad, l)
+	}
+	if n := testing.AllocsPerRun(100, func() { st.pushClaude(ring, claudeEvent(l), l) }); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
 func TestIntValue(t *testing.T) {
 	for _, c := range []struct {
 		v    *commonpb.AnyValue
@@ -161,8 +283,8 @@ func TestIntValue(t *testing.T) {
 	}
 }
 
-// claudeExport is an OTLP log export from service with a hook run, an MCP connection and
-// an API request event.
+// claudeExport is an OTLP log export from service with a hook run, an MCP connection, a
+// tool result and an API request event.
 func claudeExport(t *testing.T, service string) []byte {
 	t.Helper()
 	b, err := proto.Marshal(&logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
@@ -170,6 +292,7 @@ func claudeExport(t *testing.T, service string) []byte {
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
 			claudeRecord("claude_code.hook_execution_complete", "hook_event", "Stop", "num_hooks", intv(1), "num_success", intv(1)),
 			claudeRecord("claude_code.mcp_server_connection", "status", "connected"),
+			claudeTool("tool_name", "Read", "success", "true", "duration_ms", intv(40)),
 			claudeRecord("claude_code.api_request", "model", "x"),
 		}}},
 	}}})
@@ -179,8 +302,8 @@ func claudeExport(t *testing.T, service string) []byte {
 	return b
 }
 
-// TestClaudeEventsDivert: on the loopback receiver with the tap on, Claude Code's hook and
-// MCP connection events become packets and its other events stay log rows. The remote
+// TestClaudeEventsDivert: on the loopback receiver with the tap on, Claude Code's hook, MCP
+// connection and tool result events become packets and its other events stay log rows. The remote
 // intake, another service and the tap off keep every event as a row.
 func TestClaudeEventsDivert(t *testing.T) {
 	st := openStore(t)
@@ -209,7 +332,8 @@ func TestClaudeEventsDivert(t *testing.T) {
 
 	send(loop.URL, "claude-code")
 	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
-	if len(got) != 2 || got[0].Kind != agenttap.KindHook || got[1].Kind != agenttap.KindMCPConnect {
+	if len(got) != 3 || got[0].Kind != agenttap.KindHook || got[1].Kind != agenttap.KindMCPConnect ||
+		got[2].Kind != agenttap.KindToolResult || string(got[2].CallID) != "toolu_1" {
 		t.Fatalf("loopback: %d packets %v", len(got), got)
 	}
 	if n := rows("claude-code"); n != 1 {
@@ -220,14 +344,14 @@ func TestClaudeEventsDivert(t *testing.T) {
 	send(loop.URL, "shop")
 	st.SetTap(nil)
 	send(loop.URL, "claude-code-desktop")
-	if last := ring.Last(); last != 2 {
-		t.Errorf("%d packets, want only the loopback claude export's 2", last)
+	if last := ring.Last(); last != 3 {
+		t.Errorf("%d packets, want only the loopback claude export's 3", last)
 	}
-	if n := rows("claude-code-desktop"); n != 6 {
-		t.Errorf("remote and tap off: %d rows, want 6", n)
+	if n := rows("claude-code-desktop"); n != 8 {
+		t.Errorf("remote and tap off: %d rows, want 8", n)
 	}
-	if n := rows("shop"); n != 3 {
-		t.Errorf("another service: %d rows, want 3", n)
+	if n := rows("shop"); n != 4 {
+		t.Errorf("another service: %d rows, want 4", n)
 	}
 }
 
@@ -263,6 +387,20 @@ func BenchmarkPushClaude(b *testing.B) {
 	ring := agenttap.NewRing(4096)
 	l := claudeRecord("claude_code.hook_execution_complete", "hook_event", "PreToolUse", "hook_name", "lint",
 		"num_hooks", intv(2), "num_success", intv(2), "total_duration_ms", intv(40))
+	st := &Store{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if k := claudeEvent(l); k != 0 {
+			st.pushClaude(ring, k, l)
+		}
+	}
+}
+
+// BenchmarkPushClaudeToolResult: an MCP tool's result event to a packet, the whole
+// OTLP-to-ring step; 0 allocations.
+func BenchmarkPushClaudeToolResult(b *testing.B) {
+	ring := agenttap.NewRing(4096)
+	l := claudeTool("tool_name", "mcp__github__get_issue", "success", "true", "duration_ms", intv(12), "tool_result_size_bytes", intv(900))
 	st := &Store{}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -477,17 +615,96 @@ func TestCodexEventsDivert(t *testing.T) {
 	}
 }
 
-// codexLogExport is an OTLP log export from service with a tool result record, timed only
-// by when it was observed, and an API request record.
+// codexSkillRecord is Codex's codex.skill_invocation log record with attrs as key, value
+// strings, and the identity attributes the real event carries.
+func codexSkillRecord(attrs ...string) *logspb.LogRecord {
+	l := &logspb.LogRecord{TimeUnixNano: 1764493200000000000, EventName: "codex.skill_invocation", Attributes: []*commonpb.KeyValue{
+		{Key: "user.id", Value: str("identity-marker")},
+		{Key: "user.account_id", Value: str("identity-marker")},
+		{Key: "auth_mode", Value: str("identity-marker")},
+		{Key: "model", Value: str("identity-marker")},
+		{Key: "skill.scope", Value: str("user")},
+		{Key: "skill.invocation_type", Value: str("explicit")},
+		{Key: "conversation.id", Value: str("c-1")},
+	}}
+	for i := 0; i+1 < len(attrs); i += 2 {
+		l.Attributes = append(l.Attributes, &commonpb.KeyValue{Key: attrs[i], Value: str(attrs[i+1])})
+	}
+	return l
+}
+
+// TestPushCodexSkill: a codex.skill_invocation record, named by its EventName or its
+// event.name attribute, becomes a reported skill load in its conversation, named by
+// skill.name when that is a real name; no identity field reaches a packet; no allocations.
+func TestPushCodexSkill(t *testing.T) {
+	byAttr := func(name string) *logspb.LogRecord {
+		l := codexSkillRecord("skill.name", name, "event.name", "codex.skill_invocation")
+		l.EventName = ""
+		return l
+	}
+	for _, c := range []struct {
+		name string
+		l    *logspb.LogRecord
+		want string
+	}{
+		{"real", codexSkillRecord("skill.name", "pdf"), "pdf"},
+		{"plugin", codexSkillRecord("skill.name", "plugin:review"), "plugin:review"},
+		{"bad", codexSkillRecord("skill.name", "rm -rf /"), ""},
+		{"empty", codexSkillRecord("skill.name", ""), ""},
+		{"absent", codexSkillRecord(), ""},
+		{"event.name attribute", byAttr("pdf"), "pdf"},
+	} {
+		if !codexSkillInvocation(c.l) {
+			t.Errorf("%s: not recognised", c.name)
+		}
+		ring := agenttap.NewRing(4)
+		(&Store{}).pushSkill(ring, c.l, "codex", "conversation.id")
+		got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 4))
+		if len(got) != 1 {
+			t.Fatalf("%s: %d packets", c.name, len(got))
+		}
+		p := got[0]
+		if p.Kind != agenttap.KindSkillLoad || !p.Reported() || string(p.Agent) != "codex" || string(p.Provider) != agenttap.OTLPProvider ||
+			string(p.Session) != "c-1" || string(p.Name) != c.want || len(p.Model) != 0 || len(p.CallID) != 0 || p.Turn != 0 {
+			t.Errorf("%s: kind %v reported %v agent %q provider %q session %q name %q model %q; want name %q",
+				c.name, p.Kind, p.Reported(), p.Agent, p.Provider, p.Session, p.Name, p.Model, c.want)
+		}
+		for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
+			if strings.Contains(string(f), "identity-marker") {
+				t.Errorf("%s: identity in a packet field: %q", c.name, f)
+			}
+		}
+	}
+	if racetest.Enabled {
+		return // the race detector allocates
+	}
+	ring, st := agenttap.NewRing(64), &Store{}
+	l := codexSkillRecord("skill.name", "pdf")
+	for range 256 {
+		st.pushSkill(ring, l, "codex", "conversation.id")
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		if codexSkillInvocation(l) {
+			st.pushSkill(ring, l, "codex", "conversation.id")
+		}
+	}); n != 0 {
+		t.Errorf("%.0f allocations an event", n)
+	}
+}
+
+// codexLogExport is an OTLP log export from service with a skill invocation, a tool result
+// record, an API request record and a user prompt record, each with identity or content.
 func codexLogExport(t *testing.T, service string) []byte {
 	t.Helper()
 	e := codexEvent("tool_name", "shell", "output_length", intv(64))
 	b, err := proto.Marshal(&logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{{
 		Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: str(service)}}},
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{
+			codexSkillRecord("skill.name", "pdf"),
 			{EventName: "codex.tool_result", ObservedTimeUnixNano: 1764493200500000000, Attributes: e.GetAttributes(),
 				Body: str("content-marker")},
-			{EventName: "codex.api_request", TimeUnixNano: 1764493200000000000, Attributes: []*commonpb.KeyValue{{Key: "model", Value: str("x")}}},
+			{EventName: "codex.api_request", TimeUnixNano: 1764493200000000000, Attributes: []*commonpb.KeyValue{{Key: "user.email", Value: str("identity-marker")}}},
+			{EventName: "codex.user_prompt", TimeUnixNano: 1764493200000000000, Body: str("content-marker")},
 		}}},
 	}}})
 	if err != nil {
@@ -496,10 +713,10 @@ func codexLogExport(t *testing.T, service string) []byte {
 	return b
 }
 
-// TestCodexLogsDivert: Codex's log export is held to the trace rule. On the loopback
-// receiver with the tap on, a tool result record becomes a packet and is not stored, and
-// its other records stay log rows. The remote intake, another service and the tap off keep
-// every record as a row.
+// TestCodexLogsDivert: on the loopback receiver with the tap on, Codex's skill invocation
+// record becomes a skill load packet; its tool result record (the trace counts it) and
+// every other record are dropped, no packet and no stored row. The remote intake, another
+// service and the tap off keep every record as a row.
 func TestCodexLogsDivert(t *testing.T) {
 	st := openStore(t)
 	ring := agenttap.NewRing(16)
@@ -528,20 +745,20 @@ func TestCodexLogsDivert(t *testing.T) {
 	send(loop.URL, "codex_cli_rs")
 	got, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 16))
 	if len(got) != 1 {
-		t.Fatalf("loopback: %d packets %v", len(got), got)
+		t.Fatalf("loopback: %d packets %v, want the skill load only", len(got), got)
 	}
 	p := &got[0]
-	if p.Kind != agenttap.KindToolResult || string(p.Agent) != "codex" || string(p.Provider) != "otlp" || string(p.Name) != "shell" ||
-		string(p.CallID) != "call_1" || p.Bytes != 64 || !p.Time.Equal(time.Unix(0, 1764493200500000000)) {
-		t.Errorf("packet %v agent %q provider %q name %q call %q bytes %d time %v", p.Kind, p.Agent, p.Provider, p.Name, p.CallID, p.Bytes, p.Time)
+	if p.Kind != agenttap.KindSkillLoad || string(p.Agent) != "codex" || string(p.Provider) != "otlp" || string(p.Name) != "pdf" ||
+		string(p.Session) != "c-1" || !p.Time.Equal(time.Unix(0, 1764493200000000000)) {
+		t.Errorf("packet %v agent %q provider %q name %q session %q time %v", p.Kind, p.Agent, p.Provider, p.Name, p.Session, p.Time)
 	}
 	for _, f := range [][]byte{p.Agent, p.Provider, p.Session, p.Model, p.Name, p.Server, p.Error, p.CallID, p.Body} {
 		if bytes.Contains(f, []byte("marker")) {
 			t.Errorf("content or identity reached a packet: %q", f)
 		}
 	}
-	if r := rows("codex_cli_rs"); len(r) != 1 || strings.Contains(r[0].String(), "marker") {
-		t.Errorf("loopback: rows %v, want the API request only", r)
+	if r := rows("codex_cli_rs"); len(r) != 0 {
+		t.Errorf("loopback: rows %v, want none stored", r)
 	}
 
 	send(remote.URL, "codex_cli_rs-remote", "Host", "ahto.example:4318", "Authorization", "Bearer "+token)
@@ -551,11 +768,11 @@ func TestCodexLogsDivert(t *testing.T) {
 	if last := ring.Last(); last != 1 {
 		t.Errorf("%d packets, want only the loopback codex export's 1", last)
 	}
-	if n := len(rows("codex_cli_rs-remote")); n != 4 {
-		t.Errorf("remote and tap off: %d rows, want 4", n)
+	if n := len(rows("codex_cli_rs-remote")); n != 8 {
+		t.Errorf("remote and tap off: %d rows, want 8", n)
 	}
-	if n := len(rows("shop")); n != 2 {
-		t.Errorf("another service: %d rows, want 2", n)
+	if n := len(rows("shop")); n != 4 {
+		t.Errorf("another service: %d rows, want 4", n)
 	}
 }
 
@@ -586,6 +803,20 @@ func BenchmarkPushCodex(b *testing.B) {
 	for b.Loop() {
 		if codexToolResult(e.GetName(), e.GetAttributes()) {
 			st.pushCodex(ring, e.GetAttributes(), e.GetTimeUnixNano())
+		}
+	}
+}
+
+// BenchmarkPushCodexSkill: a skill invocation record to a packet, the whole OTLP-to-ring
+// step; 0 allocations.
+func BenchmarkPushCodexSkill(b *testing.B) {
+	ring := agenttap.NewRing(4096)
+	l := codexSkillRecord("skill.name", "pdf")
+	st := &Store{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if codexSkillInvocation(l) {
+			st.pushSkill(ring, l, "codex", "conversation.id")
 		}
 	}
 }

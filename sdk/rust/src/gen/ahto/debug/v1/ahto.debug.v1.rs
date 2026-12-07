@@ -1056,6 +1056,11 @@ pub struct GetAgentEfficiencyRequest {
     /// Only this session's packets; empty counts every session.
     #[prost(string, tag="2")]
     pub session: ::prost::alloc::string::String,
+    /// Only the packets that came through this tap route (the provider: anthropic, openai,
+    /// codex, xai or local/<agent>); empty counts every route. Packets an agent reported
+    /// itself, hooks and transcripts are no route, so a route filter leaves them out.
+    #[prost(string, tag="3")]
+    pub route: ::prost::alloc::string::String,
 }
 /// GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1082,6 +1087,15 @@ pub struct GetAgentEfficiencyResponse {
     /// True when there were more tools or models than rows given.
     #[prost(bool, tag="7")]
     pub rows_cut: bool,
+    /// Tool results whose call_id matches no call counted: their call is out of the ring
+    /// or the filter, or came from another session. A result with no call_id counts here.
+    #[prost(int64, tag="8")]
+    pub unmatched_results: i64,
+    /// One row per tap route, the most replies first, at most 32. The packets agents
+    /// reported themselves (otlp), hooks and transcripts are sources, not routes: they make
+    /// no row.
+    #[prost(message, repeated, tag="9")]
+    pub routes: ::prost::alloc::vec::Vec<AgentRouteEfficiency>,
 }
 /// How the agents used one tool, MCP server or skill tool.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1117,6 +1131,32 @@ pub struct AgentToolEfficiency {
     /// never called.
     #[prost(int64, tag="9")]
     pub tokens_around_p50: i64,
+    /// Results of its calls, matched by call_id. A result the wire, OTLP and a hook all
+    /// report counts once.
+    #[prost(int64, tag="10")]
+    pub results: i64,
+    /// Results the agent or the tool marked failed.
+    #[prost(int64, tag="11")]
+    pub errors: i64,
+    /// Latency percentiles by nearest rank over the results that carry one, in
+    /// microseconds; 0 when none did.
+    #[prost(int64, tag="12")]
+    pub latency_p50_us: i64,
+    #[prost(int64, tag="13")]
+    pub latency_p95_us: i64,
+    #[prost(int64, tag="14")]
+    pub latency_p99_us: i64,
+    /// Calls that ran it again with the same arguments, in the same session, within 3
+    /// turns of an earlier call. Calls are compared by a hash of their arguments; the
+    /// arguments are never kept.
+    #[prost(int64, tag="15")]
+    pub retries: i64,
+    /// Skill loads the agent reported itself over OpenTelemetry, on the skill tool's row
+    /// only. They are not added to called: a load the wire also showed as a call of the
+    /// skill tool would count twice. A reported load keeps the skill's name only when the
+    /// agent sends a real one.
+    #[prost(int64, tag="16")]
+    pub loaded: i64,
 }
 /// How one model answered.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1124,6 +1164,16 @@ pub struct AgentModelEfficiency {
     /// The model the replies named; empty when they named none.
     #[prost(string, tag="1")]
     pub model: ::prost::alloc::string::String,
+    /// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+    #[prost(message, optional, tag="2")]
+    pub summary: ::core::option::Option<AgentTrafficSummary>,
+}
+/// How one tap route answered.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgentRouteEfficiency {
+    /// The route's name, the packet's provider: anthropic, openai, codex, xai or local/<agent>.
+    #[prost(string, tag="1")]
+    pub route: ::prost::alloc::string::String,
     /// Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
     #[prost(message, optional, tag="2")]
     pub summary: ::core::option::Option<AgentTrafficSummary>,

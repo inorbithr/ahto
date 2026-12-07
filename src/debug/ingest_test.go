@@ -140,6 +140,10 @@ func TestIngestRefuses(t *testing.T) {
 	if code := send(big, false); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized body: %d", code)
 	}
+	// The Content-Type is checked before the length: a wrong type over the limit is 415.
+	if code, _ := post(t, hs.URL+"/v1/traces", "text/plain", big, false, auth...); code != http.StatusUnsupportedMediaType {
+		t.Errorf("oversized body of the wrong type: %d", code)
+	}
 	if code := send([]byte(traceJSON), true); code != http.StatusOK {
 		t.Errorf("gzip body: %d", code)
 	}

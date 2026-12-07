@@ -198,10 +198,10 @@ Per tool, MCP tool and skill, over a window:
 | Measure | How it is measured |
 |---|---|
 | offered | turns whose request listed it in `tools` (or, for a skill, listed it in the skills the agent advertises) |
-| loaded | skill loads seen through OTel or hooks |
+| loaded | skill loads the agent reported itself over OTel, on the `Skill` row only and never added to called, so a load the wire also showed as a Skill call counts once as a call (built 2026-12-06, step 3p, for Claude Code) |
 | called | `tool_call` and `mcp_call` packets |
-| success % | calls whose result was not an error |
-| retries | the same tool with the same arguments hash again in the same session within 3 turns |
+| results, errors | results matched to the row's calls by `call_id`, each counted once whichever sources report it; errors are the ones that failed (built 2026-12-06, step 3n) |
+| retries | the same tool with the same arguments hash again in the same session within 3 turns, the same turn included |
 | median tokens around a call | median of the calling turn's and the next turn's `tokens_in + tokens_out` |
 | wasted: offered, unused | turns that offered it and never called it |
 | wasted: errored | calls that failed |
@@ -638,6 +638,154 @@ about 84 µs: reading off the agent's path saves about 30 µs per turn.
   `TestGetAgentTurnAllocs` (34 blocks a wire turn, 50 with two pushed results), race tests
   green; `BenchmarkGetAgentTurn` 120.7 to 123.4 us on one core (main 119.6 to 124.4),
   `BenchmarkGetAgentTurnPushed` 131 to 141 us.
+- 2026-12-06: chunk 3n (issue 1036): the four efficiency measures the table lacked. Found:
+  the ring already holds each tool result's `call_id`, error and latency (from the wire,
+  hooks and OTLP), but no packet carried anything to tell two calls' arguments apart.
+  Decided: decode keeps a 64-bit hash of a tool call's arguments on the packet (`ArgsHash`),
+  never the arguments; the hash reads the bytes in place and allocates nothing
+  (`BenchmarkArgHash`, 0 allocations). The first version hashed byte by byte (FNV-1a), and
+  the review's bench on the build host (pinned, 6 runs, against main) found the decode path
+  slower for it: `BenchmarkDecoder` Anthropic +2.4%, Responses +4.6%, Chat Completions
+  +1.9%, `ReadRequest` with results +2.1%. The hash now mixes 8 bytes at a time and finds a
+  string's plain run with `bytes.IndexByte`; split anywhere, the same text gives the same
+  hash. `BenchmarkArgHash` fell 78 to 80% against the byte version (raw 2592 to 573 ns,
+  quoted 3209 to 640 ns a call, 10 interleaved runs, p < 0.01), still 0 allocations; the
+  decoder against main is re-measured on the build host. The efficiency read matches each
+  result to its call through one map keyed by a hash of the `call_id`, merges the wire's, a hook's and OTLP's reports of one result into one
+  (failed if any says so, the longest latency), and skips a result whose session differs
+  from its call's. A row now carries `results`, `errors`, `latency_p50_us`, `latency_p95_us`,
+  `latency_p99_us` (nearest rank) and `retries` (the same tool, arguments hash and session
+  within 3 turns of the call before, the same turn included, since two identical calls do the
+  work twice); the response carries `unmatched_results`. The proto
+  change is additive (new field numbers only). The latencies are packed as row and value in
+  one integer and sorted once; the retry candidates are sorted by a hash of session,
+  arguments and row and then compared exactly. Proof: `TestGetAgentEfficiencyResults`
+  (merged sources, a failed result, percentiles, retries inside and outside 3 turns, in the same turn and
+  across sessions, an unmatched result, a reused `call_id` from another session),
+  `TestGetAgentEfficiencyCut`, the allocation test (at most 32 allocations for a full ring and no
+  more than for 256 packets); `BenchmarkGetAgentEfficiency` on the build host 951 to 1062 us
+  against main (+11.6%, 7 to 8 allocations). That bench compares two loads: this change's
+  load adds a call id, arguments and a result to every exchange. On main's load the new code
+  is within noise of main (514 against 532 us, n=8, p=1.0, 10 allocations both, 3.9 to 4.8
+  KiB from the call index), so the 11.6% is the cost of reading results, which runs only
+  when the table is asked for; `TestAgentTapEfficiency` for the
+  CLI's columns. Skill loads reported through OTel stay out of scope.
+- 2026-12-06: chunk 3o: Claude Code's own tool results match their calls. Found: Claude
+  Code's `claude_code.tool_result` log event (code.claude.com/docs/en/monitoring-usage,
+  checked 2026-12-06) carries `tool_use_id`, `tool_name`, `success`, `duration_ms` and
+  `tool_result_size_bytes` without any opt-in, but the receiver stored it as a log, so a
+  Claude result reached the efficiency table only through the wire (no latency) or a hook.
+  Decided: the loopback receiver turns the event into a `tool_result` packet (provider
+  `otlp`, agent `claude`) with the `tool_use_id` as `call_id`, the duration, the size and the
+  failure flag, and takes an MCP tool's server from its `mcp__<server>__<tool>` name. The
+  gated attributes (`tool_input`, `tool_parameters`, `error`) and the identity attributes are
+  never read. Proof: `TestPushClaudeToolResult` (built-in and MCP tools, string and boolean
+  `success`, a float duration, a bare `mcp__` prefix, no content or identity in any field),
+  `TestPushClaudeToolResultZeroAlloc` (0 allocations), `TestClaudeEventsDivert` (the event is
+  a packet and not stored); `BenchmarkPushClaudeToolResult` 109 to 120 ns, 0 allocations, on
+  one core; a live smoke where an OTLP result timed a call seen on the wire.
+- 2026-12-06: chunk 3o review: the Claude Code and Codex decoders each tested `success` as
+  a string and as a boolean; one `isFalse` now reads both. The two attribute loops stay
+  apart: their attribute names differ (`session.id` and `conversation.id`, `tool_use_id`
+  and `call_id`, `tool_result_size_bytes` and `output_length`, hook counts only on Claude
+  Code), and a shared key table would add an indirection to a 0-allocation path for no
+  saved line. Both decoders still run at 0 allocations (112 and 83 ns on one core).
+- 2026-12-06: chunk 3p: skill loads Claude Code reports itself (issue 1044). Found: Claude
+  Code logs `claude_code.skill_activated` whenever a skill is invoked, with `skill.name`,
+  but sends the placeholder `custom_skill` for a user's or a plugin's skill unless tool
+  details are on (code.claude.com/docs/en/monitoring-usage, checked 2026-12-06). A slash
+  command loads a skill with no call of the Skill tool, so the wire alone undercounts
+  skills. Decided: the loopback receiver turns the event into a `skill_load` packet
+  (provider `otlp`, agent `claude`), keeping the name only when it passes the same check a
+  wire skill name does and is not the placeholder. `otlp` is a reserved route name, so a
+  packet's provider says whether the agent reported it (`Packet.Reported`). A reported load
+  counts in a new additive `loaded` field on the `Skill` row (proto field 16, `LOADED` in
+  the CLI), never in `called` or the summary's tool calls: a load the model asked for shows
+  both on the wire and in the report, and adding them would count it twice. Codex reports
+  skill injection as a metric, not an event; that stays a follow-up. Proof:
+  `TestPushClaudeSkillActivated` (a real name, a plugin name, the placeholder, a bad name and
+  none; no identity in any field; 0 allocations), `TestGetAgentEfficiencyReportedSkills`
+  (a wire Skill call and two reported loads give called 1, loaded 2, one tool call in the
+  summary), the reserved-route test, and `TestAgentTapEfficiency` for the column and the
+  JSON. A live smoke on a binary built from the branch: three `skill_activated` records
+  sent to `/v1/logs` gave `LOADED` 3 and 0 tool calls, only `pdf` kept its name, MCP
+  `tools/list` returned 17 tools as on main, and the server log held no session, skill name
+  or identity.
+- 2026-12-06: chunk 3q: skill loads Codex reports over OTLP. Found: Codex logs
+  `codex.skill_invocation` with `skill.name`, `skill.scope`, `skill.plugin_id`,
+  `skill.invocation_type`, `conversation.id`, `turn.id` and identity fields (`user.id`,
+  `user.account_id`, `auth_mode`, `model`), and sends it only to its log exporter
+  (`[otel] exporter`), never to the trace export (openai/codex, `codex-rs/otel/src/skill_invocation.rs`,
+  main, checked 2026-12-06). The event name may come as the record's EventName or an
+  `event.name` attribute. Decided: `ahto tap codex` also injects `-c otel.exporter` at the
+  receiver's `/v1/logs`, built like the trace exporter and skipped by the same rules (any
+  own `otel` override, an unreadable config, or a trace exporter or exporter in
+  `config.toml`). The record becomes a `skill_load` packet (agent `codex`, provider `otlp`,
+  session `conversation.id`, name from `skill.name` if `SkillName` accepts it), so it counts
+  as `loaded` like Claude's. On the log path every other Codex record is dropped, not
+  stored, a `codex.tool_result` included since the trace path counts it (this replaces the
+  earlier rule that stored the other log records), which keeps Codex identity data out of the log
+  store. One `eventName` helper strips the `claude_code.` or `codex.` prefix and reads
+  EventName or `event.name` for both agents. Proof: `TestPushCodexSkill` (a real name, a
+  plugin name, a bad name, an empty one, none, `event.name` as an attribute; no identity in
+  any field; 0 allocations), `TestCodexLogsDivert` (the skill load is the only packet; the
+  tool result and the other records leave no packet and no row; remote, other service and
+  tap off keep rows), `TestCodexOTel` (both exporters injected, skipped for an own
+  `exporter`), `TestGetAgentEfficiencyCodexReportedSkill` (loaded 1, called 0).
+  `BenchmarkPushCodexSkill` 63.5 ns/op, 0 B/op, 0 allocs/op (`PushCodex` 88.5 ns, 0 allocs;
+  `PushClaude` 97.1 ns, 0 allocs).
+- 2026-12-06: chunk 3r: one `pushSkill` for both agents, off the hot attribute loop. Cause:
+  the `skill.name` case and `skill` variable added to `pushClaude`'s attribute loop cost
+  every Claude event, not only skill loads (benchstat, count 10, one core: `PushClaude`
+  86.5 to 92.3 ns, `PushClaudeToolResult` 109 to 116 ns, both +6.7%). Fix:
+  `pushSkill(r, l, agent, sessionKey)` reads only the session attribute and `skill.name`,
+  keeps a name only when `SkillName` accepts it and it is not `custom_skill` (the one rule
+  now covers Codex too), and replaces `pushCodexSkill`; `pushClaude` hands
+  `KindSkillLoad` to it first, so its loop is as before the skill change. Proof: the
+  `src/debug`, `src/agenttap` and `cli` tap tests pass, 0 allocs. Against the
+  pre-skill base `PushClaude` 86.5 to 87.6 ns (+1.2%), `PushClaudeToolResult` 109.0 to
+  109.1 ns (~), `PushCodex` ~; against the skill change `PushClaude` -5.1%,
+  `PushClaudeToolResult` -6.2%; `PushCodexSkill` 60.2 ns, 0 allocs.
+- 2026-12-06: chunk 4a: transcript backfill, `ahto agent tap --backfill`. Found: Claude
+  Code documents where its transcripts are but not their records ("internal ... changes
+  between versions"); Codex's rollout line is `{timestamp, type, payload}` in `main`
+  (`recorder.rs`, `rollout_payload.rs`), its tool outputs carry no success flag, and it has
+  no Skill tool. Decided: the readers live in `agenttap` to reuse its walker and `argHash`;
+  the CLI posts NDJSON of kept fields only to the reserved loopback route `transcript`; a
+  failure is a flag, never text; sessions the tap holds (asked by `session`) are skipped.
+  Proof: `src/agenttap` and `src/debug` tests on synthetic transcripts with
+  `content-marker-4a` in every content position (no packet, wire line or log holds it),
+  efficiency over a backfilled session (calls, results, errors, retries, skill load), the
+  oversized line, the reserved name, the body limit, a 0-allocation line scan,
+  `BenchmarkTranscriptLine` (0 B/op, 0 allocs/op, 350 to 770 ns per line), and a smoke
+  through a real `ahto serve`.
+- 2026-12-06: one loopback intake for hooks, transcripts and OTLP. Found: `serveTranscript`
+  copied `serveHook`'s method, Origin and `MaxHook` guard and its pooled body read, and
+  `debug/otlp.go` had its own loopback Host check, `http.MaxBytesReader` and `ReadAll`;
+  `internal/loopback` already held `Host`, `Addr` and `Serve`, the one loopback check.
+  Decided: `loopback.Intake` (`Admit`, `Body`, `Append`) in that package, the one place both
+  `agenttap` and `debug` may import; each route gives its own limit and keeps its parsing.
+  Behaviour kept: hooks and transcripts refuse an Origin and take no Host check beyond the
+  listener's; OTLP checks the Host (not on the remote intake) and still does not refuse an
+  Origin, a difference left as it was. Only the refusal wording is common now, and OTLP's
+  compressed side is bounded by a `LimitReader` where `MaxBytesReader` was. Proof:
+  `src/internal/loopback` table test (method, Origin, Host, over the limit with and without
+  a length, exact limit, 0 allocations on a warm buffer), the hook, transcript and OTLP tests
+  unchanged, the cli tap tests, `BenchmarkHook` 513 to 438 ns (1 B/op, 0 allocs/op) and
+  `BenchmarkTranscriptLine` 0 allocs/op.
+- 2026-12-07: chunk 3s: a line per route in the efficiency report, to tune ahto's own routes
+  from measured numbers. Found: the scan grouped by model only; every packet carries the route
+  it used as its provider (anthropic, openai, codex, xai, local/<agent>), and `ListAgentTraffic`
+  has no provider filter to reuse, so `route` is new on `GetAgentEfficiencyRequest`. Packets
+  with provider `otlp`, `hooks` or `transcript` (and none) are sources, not routes: they make
+  no route line and `route=` leaves them out. Decided: no new data is kept; the model and
+  route groupings are one `statGroup` (cap 32, most replies first, then name) and one
+  `groupRows`; `AgentRouteEfficiency` mirrors `AgentModelEfficiency`; `--route` is refused
+  without `--efficiency`; no MCP tool (agent-reading RPCs stay off MCP). Proof:
+  `TestGetAgentEfficiencyRoutes` (two routes plus a reported, hook and transcript packet; per-route
+  replies, errors, tokens, calls; the filter), `TestAgentTapEfficiency` (lines, JSON, flag),
+  `TestGetAgentEfficiencyAllocs` unchanged at 7 allocs/op, `BenchmarkGetAgentEfficiency` 444 to
+  449 us before and 457 to 462 us after.
 
 ## One SSE reader (issue 704, 2026-12-04)
 
@@ -687,6 +835,110 @@ oversize case, which is the intended bound change, and passes on the new one. Ra
   `chatAgent.turn` adds input, output and cache-read tokens before it checks for a stream
   error, and `loop` sends one usage event for a failed turn. Test: `TestChatStreamShapes`
   (usage chunk, then a cut chunk).
+
+## Transcript backfill (chunk 4a, 2026-12-06)
+
+Asked: the efficiency table (`--efficiency`) should also cover sessions that ran without the
+tap. `ahto agent tap --backfill [--agent claude|codex] [--session ID]` reads the agent's own
+session files and adds them to the tap.
+
+### The two formats (checked 2026-12-06)
+
+- **Claude Code.** Source: code.claude.com/docs/en/sessions ("Where transcripts are stored")
+  and /claude-directory. Transcripts are JSONL at `<config dir>/projects/<project>/<session-id>.jsonl`,
+  the config dir being `CLAUDE_CONFIG_DIR` or `~/.claude`, `<project>` the working directory
+  with every non-alphanumeric character replaced by `-` (a name over 200 characters is cut and
+  given a suffix). Subagent transcripts are in `<session>/subagents/`. The location is
+  documented. **The record format is not**: the page says each line is "a message, a tool use
+  or result, a record of a request Claude Code sent the model, or a metadata entry", that the
+  format "is internal to Claude Code and changes between versions" and that scripts parsing
+  the files can break on any release. The reader therefore depends only on the members it
+  names and ignores every other, and a line it cannot read is skipped and counted. The members
+  are those of the Messages API inside the record's `message`: top level `type` (`assistant`,
+  `user`), `timestamp`, `isApiErrorMessage`; in `message` `id`, `model`, `usage`
+  (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`)
+  and `content`; in a block `type` (`tool_use`, `server_tool_use`, `mcp_tool_use`,
+  `tool_result`), `id`, `name`, `input`, `tool_use_id`, `is_error` and `content`'s size. The
+  Messages API shapes are documented (docs.anthropic.com, tool use); that Claude Code writes
+  them under `message` and may split one reply into several records with one `message.id` is
+  Claude Code's own behaviour, which this study could not observe (it reads no real
+  transcript), so the reader groups records by `message.id` and takes the last record's
+  `usage` whether a reply is one record or several. Fixtures are synthetic, built from these
+  names.
+- **Codex.** Source: openai/codex `main`, read through the GitHub API on 2026-12-06:
+  `codex-rs/rollout/src/recorder.rs` (`RolloutLineRef`: `timestamp`, optional `ordinal`, then
+  the item flattened; one JSON object per line, appended and flushed per item),
+  `codex-rs/history/src/rollout_payload.rs` (`RolloutItemWire`, `#[serde(tag = "type",
+  rename_all = "snake_case")]` with a `payload`), `codex-rs/protocol/src/models.rs`
+  (`ResponseItem`, `FunctionCallOutputPayload`) and `codex-rs/protocol/src/protocol.rs`
+  (`TokenUsage`, `TokenCountEvent`, `McpToolCallEndEvent`, `ExecCommandEndEvent`,
+  `PatchApplyEndEvent`, `TurnContextItem`, `SessionMeta`). Rollouts are
+  `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<UTC time>-<thread id>.jsonl` (`rollout_file_name.rs`),
+  `CODEX_HOME` defaulting to `~/.codex`. This is source, not a documented contract. The
+  reader names: `type` and `timestamp`; `session_meta` `id`; `turn_context` `model`;
+  `response_item` `function_call` (`name`, `namespace`, `arguments`, `call_id`),
+  `custom_tool_call` (`name`, `input`, `call_id`), `local_shell_call` (`call_id`) and the
+  `function_call_output` and `custom_tool_call_output` items (`call_id`, `output`'s size);
+  `event_msg` `token_count` (`info.last_token_usage`: `input_tokens`, `cached_input_tokens`,
+  `cache_write_input_tokens`, `output_tokens`; `info.total_token_usage.total_tokens`),
+  `mcp_tool_call_end` (`call_id`, `result`: `{"Err": ...}` or `{"Ok": {"is_error"}}`),
+  `exec_command_end` (`call_id`, `exit_code`) and `patch_apply_end` (`call_id`, `success`). A
+  `function_call_output` carries no success flag on the wire (`success` is not serialized),
+  so a failure comes from the matching end event, posted as a second result report of the
+  same `call_id` (the efficiency table merges reports of one call by `call_id`). Codex has no
+  Skill tool: a skill it loads is a file read, and only its OpenTelemetry log reports it
+  (chunk 3), so a rollout makes no skill load.
+
+### Design
+
+- **CLI only reads files.** `agenttap.Backfill` (`src/agenttap/transcript_read.go`) lives in
+  the `agenttap` package, not a subpackage, because it reuses the package's own in-place
+  JSON walker, `ToolCall`, `argHash`, `CallKind` and `SkillName`, none exported; exporting
+  them to a new package would widen the API for one caller. The server never opens a file:
+  the reader is called from `cli/tap_backfill.go` only.
+- **Per line, bounded, no tree.** `Backfill.Read` takes lines with `bufio.Reader.ReadSlice` on a
+  pooled 4 MiB buffer (`MaxTranscriptLine`); a longer line is skipped and counted and the rest
+  of it dropped, then the read goes on. Each line is walked member by member into byte slices
+  of the named members; there is no `map[string]any` and no struct holding content. A line
+  costs 0 allocations once the buffers are grown (`TestBackfillScanAllocs`).
+- **Packets.** A reply (Claude: the records of one `message.id`; Codex: up to a `token_count`
+  that changed the total) gives a `model_response` with the model and the four token counts,
+  then its calls (`tool_call`, `mcp_call`, `skill_load`) with `call_id`, size and `ArgsHash`
+  from the same `argHash` the wire path uses (`raw` over a Claude input, `quoted` over a Codex
+  argument string), then, as they come, `tool_result`s with `call_id`, the size in bytes of
+  the output as written, the failed flag and the name of the call they answer. The response is
+  emitted before its calls, so the efficiency scan finds the turn when it reaches the call. The
+  turn is the reply's number in the session. The packet builder `Packet.setCall` is now shared
+  with the wire path in `tap.go`.
+- **Wire.** The CLI posts NDJSON, one `WireLine` per packet, to `POST /tap/transcript/packets`
+  on the tap's loopback listener, in posts under half of `MaxHook` (1 MiB, the hooks route's
+  bound; the server refuses a longer body, with or without a length, and a line over 64 KiB).
+  `transcript` is reserved beside `hooks` and `otlp`: no route may take it, and the provider of
+  every such packet is `transcript`. The server takes only agents `claude` and `codex`, kinds
+  `model_response`, `tool_call`, `mcp_call`, `skill_load` (name checked by `SkillName`) and
+  `tool_result`, and a post from a page (an `Origin` header) is refused. A failure is a
+  boolean the server turns into the fixed `ToolFailed` text, so the wire has no field that can
+  carry an agent's text. It replies `{"packets":N,"skipped":M}`.
+- **Dedup.** The CLI asks the gateway, through `ListAgentTraffic` filtered by `session` (page
+  size 1), whether the tap already holds the session, from the wire or an earlier backfill,
+  and skips it. A session whose packets left the 4096-packet ring is not seen as held and is
+  read again; a Codex session id from the file name may differ from the one the wire route
+  saw, then both are held.
+- **Which sessions.** The newest 20 by modification time (`--sessions N`): Claude's in the
+  current directory's project, Codex's rollouts anywhere. `--session ID` finds one session,
+  for Claude in any project. It prints sessions read, sessions already in the tap, packets sent
+  and lines skipped, never content. It runs once, on request, and never watches.
+
+### Privacy rule
+
+Kept: the model; tokens in, out, cache read and cache write; tool and MCP calls with `call_id`
+and name (an MCP tool's server comes from its `mcp__server__tool` name, or from a Codex
+namespace); results with the failed flag and the size in bytes; skill loads (a Skill call whose
+skill name `SkillName` accepts). Arguments are kept only as the 64-bit hash. A prompt, a
+reply, a tool's input, a tool's output and an error's text are never read into a field, kept
+or sent. `user.email`, `user.id`, `user.account_id` and `auth_mode` are never read. Proof: every
+fixture line carries `content-marker-4a` in a prompt, reply, input, output or error, and the
+tests find it in no packet field, no wire line and no server log.
 
 ## UI (2026-12-06)
 

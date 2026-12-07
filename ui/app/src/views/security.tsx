@@ -24,6 +24,7 @@ import {
   gradedCount,
   heatLevel,
   int,
+  LEVEL_TEXT,
   maintenanceCheck,
   ownershipCheck,
   osvEcosystems,
@@ -39,6 +40,7 @@ import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
+import type { FeedState } from "../gen/ahto/security/v1/security_pb.ts";
 import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
 import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
 
@@ -146,7 +148,7 @@ function useSafety(here: At, now: number) {
     codeCheck(p),
   ];
   const checks = useChecks(p, upkeepChecks, now);
-  return { up, posture, p, state, checks, level: safety(checks).level };
+  return { up, posture, p, state, checks, level: safety(checks, p?.feeds).level };
 }
 
 /** The code lens's Security tab: the Security lens's verdict and headline numbers, each opening the lens. */
@@ -219,7 +221,7 @@ export default function Security({ here }: { here: At }) {
       badge={
         <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
           <LevelIcon className="size-3.5" aria-hidden />
-          {levelWord(checks)}
+          {levelWord(checks, p?.feeds)}
         </span>
       }
       meta={
@@ -264,9 +266,9 @@ export default function Security({ here }: { here: At }) {
 }
 
 /** The badge's word: the safety level, or the count of checks still reading. */
-function levelWord(checks: readonly Check[]) {
-  const s = safety(checks);
-  if (s.level !== "unchecked") return s.level === "risk" ? "At risk" : s.level === "watch" ? "Needs attention" : "Looks safe";
+function levelWord(checks: readonly Check[], feeds?: FeedState) {
+  const s = safety(checks, feeds);
+  if (s.level !== "unchecked") return LEVEL_TEXT[s.level];
   return checks.some((c) => c.answer === "Reading…") ? "Checking…" : "Not checked";
 }
 

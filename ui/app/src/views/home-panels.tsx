@@ -21,11 +21,14 @@ import { useNow } from "../pages.tsx";
 import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
 import { homeRepos, usePins } from "../pins.ts";
 import {
+  feedNotice,
+  feedsState,
   feedsCheck,
   findingsCheck,
   gradeLetter,
   LEVEL_TEXT,
   postureNumbers,
+  underFeeds,
   SEVERITIES,
   severityCounts,
   type Level,
@@ -38,7 +41,7 @@ import { AgentMark, useAgents } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import { GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
 
 // ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
@@ -190,7 +193,7 @@ function KFindings({ repos }: { repos: RepoLake[] }) {
 function KKev({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
   const s = postureSum(all.data);
-  const level: Level | undefined = !all.data ? undefined : !s.graded.length ? "unchecked" : s.kev ? "risk" : "good";
+  const level: Level | undefined = !all.data ? undefined : !s.graded.length ? "unchecked" : underFeeds(s.kev ? "risk" : "good", feedPosture(all.data)?.feeds);
   return (
     <Kpi
       label="Known exploited"
@@ -210,7 +213,7 @@ function KSync({ repos }: { repos: RepoLake[] }) {
     <Kpi
       label="In sync"
       value={`${num(fine)}/${num(repos.length)}`}
-      level={s.failed ? "watch" : "good"}
+      level={s.failed ? "watch" : s.syncing ? undefined : "good"}
       sub={s.syncing ? `${s.syncing} syncing now` : s.failed ? `${plural(s.failed, "repository", "repositories")} failed last time` : s.next ? `next sync ${untilText(s.next, now)}` : "no sync scheduled"}
     />
   );
@@ -239,7 +242,7 @@ function KCrashes() {
       label="Crashes"
       value={r.data ? num(total) : r.error ? "—" : "…"}
       level={r.data ? (total ? "watch" : "good") : undefined}
-      sub={r.error ? "The Debugger did not answer" : `${plural(groups.length, "kind", "kinds")} of panic kept`}
+      sub={r.error ? "Could not read the Debugger" : `${plural(groups.length, "kind", "kinds")} of panic kept`}
       onOpen={go(debuggerAt("crashes"))}
     />
   );
@@ -247,18 +250,32 @@ function KCrashes() {
 
 const GRADES = ["A", "B", "C", "D", "E", "F"];
 
+/** The first posture whose advisory feeds never synced or are stale (the grades beside it cannot be trusted), if any. */
+const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
+  const state = feedsState((all ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds }] : [])))?.feeds;
+  return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
+};
+
+/** The repositories' feeds state as one, the same one the Security lens reads (the postures are cached, so no
+ *  new request): what the feeds tiles, Lowest grade and Known exploited agree on. */
+function useFeedState(repos: RepoLake[]) {
+  const all = usePostures(repos);
+  return feedsState((all.data ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds, synced: ms(x.p.feedsSynced) }] : [])));
+}
+
 function KGrades({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
   const letters = (all.data ?? []).map((x) => (x.p ? gradeLetter(x.p.grade) : "")).filter(Boolean);
   const worst = [...GRADES].reverse().find((g) => letters.includes(g)) ?? "";
-  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) ? "watch" : "good";
+  const notice = feedPosture(all.data);
+  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) || notice ? "watch" : "good";
   const spread = GRADES.map((g) => [g, letters.filter((l) => l === g).length] as const).filter(([, n]) => n);
   return (
     <Kpi
       label="Lowest grade"
       value={all.data ? worst || "—" : "…"}
       level={all.data ? level : undefined}
-      sub={spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures"}
+      sub={[spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -267,14 +284,15 @@ function KGrades({ repos }: { repos: RepoLake[] }) {
 function KSources({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const check = feeds ? feedsCheck(feeds, now) : null;
+  const state = useFeedState(repos);
+  const check = feeds ? feedsCheck(feeds, now, state) : null;
   const ok = feeds?.filter((f) => f.status !== "failed").length ?? 0;
   return (
     <Kpi
       label="Advisory feeds"
       value={feeds ? `${ok}/${feeds.length}` : error ? "—" : "…"}
       level={check?.level}
-      sub={check ? check.answer : error ? "The feeds did not answer" : "Reading the feeds"}
+      sub={check ? check.answer : error ? "Could not read the feeds" : "Reading the feeds"}
       onOpen={go(advisoriesAt(repos))}
     />
   );
@@ -287,7 +305,7 @@ function PCommits({ repos }: { repos: RepoLake[] }) {
   const shown = pts.slice(-36);
   const total = shown.reduce((n, p) => n + p.value, 0);
   return (
-    <Panel title="Commits by month" description={pts.length ? `${num(total)} in the last ${shown.length} months` : undefined} aside={<More href="#/history">History</More>} pad>
+    <Panel title="Commits by month" description={pts.length ? `${num(total)} in the last ${plural(shown.length, "month")}` : undefined} aside={<More href="#/history">History</More>} pad>
       {shown.length > 1 ? <Trend points={shown} what="commits" partial height={150} /> : <Quiet>Not enough history for a chart yet.</Quiet>}
     </Panel>
   );
@@ -324,32 +342,35 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
       {!all.data ? (
         <Quiet>Reading the postures…</Quiet>
       ) : (
-        <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
-          {rows.map(({ repo, p, error }) => {
-            const n = postureNumbers(p);
-            const check = findingsCheck(n);
-            const letter = p ? gradeLetter(p.grade) : "";
-            return (
-              <li key={repo}>
-                <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
-                  {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                    <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
-                      {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+        <>
+        <FeedsBanner posture={feedPosture(rows)} className="mb-2" />
+          <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
+            {rows.map(({ repo, p, error }) => {
+              const n = postureNumbers(p);
+              const check = findingsCheck(n);
+              const letter = p ? gradeLetter(p.grade) : "";
+              return (
+                <li key={repo}>
+                  <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
+                    {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
+                      <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
+                        {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+                      </span>
                     </span>
-                  </span>
-                  {n && letter ? (
-                    <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
-                      {num(n.findings)}
-                      {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
-                    </span>
-                  ) : null}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
+                    {n && letter ? (
+                      <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
+                        {num(n.findings)}
+                        {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
+                      </span>
+                    ) : null}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </Panel>
   );
@@ -363,7 +384,7 @@ function PRuns() {
   return (
     <Panel title="Agent runs" description={runs.length ? `the latest ${runs.length}` : undefined} aside={debug ? <More href={debuggerAt("runs")}>Debugger</More> : null} pad>
       {r.error ? (
-        <Quiet>The gateway did not list its agent runs.</Quiet>
+        <Quiet>Could not read the agent runs. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the runs…</Quiet>
       ) : !runs.length ? (
@@ -421,7 +442,7 @@ function PAgents() {
       pad
     >
       {list.error ? (
-        <Quiet>The gateway did not list its agents.</Quiet>
+        <Quiet>Could not read the agents. Reload the page to try again.</Quiet>
       ) : !list.data ? (
         <Quiet>Reading the agents…</Quiet>
       ) : !agents.length ? (
@@ -588,7 +609,7 @@ function PAdvisories({ repos }: { repos: RepoLake[] }) {
   const shown = r.data ?? r.last;
   return (
     <Panel title="Most likely to be exploited" description="by EPSS, every ecosystem" aside={<More href={advisoriesAt(repos)}>Advisories</More>}>
-      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
+      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
     </Panel>
   );
 }
@@ -598,7 +619,7 @@ function PKev({ repos }: { repos: RepoLake[] }) {
   const shown = r.data ?? r.last;
   return (
     <Panel title="Known exploited, newest" aside={<More href={withQuery(advisoriesAt(repos), { kev: "1" })}>All</More>}>
-      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
+      {r.error && !shown ? <Quiet>Could not read the advisory feeds. Reload the page to try again.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
     </Panel>
   );
 }
@@ -606,11 +627,12 @@ function PKev({ repos }: { repos: RepoLake[] }) {
 function PSources({ repos }: { repos: RepoLake[] }) {
   const now = useNow(60_000);
   const { feeds, error } = useFeeds();
-  const check = feeds ? feedsCheck(feeds, now) : null;
+  const state = useFeedState(repos);
+  const check = feeds ? feedsCheck(feeds, now, state) : null;
   return (
     <Panel title="Advisory feeds" description={check?.answer} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
       {error && !feeds ? (
-        <Quiet>The feeds did not answer.</Quiet>
+        <Quiet>Could not read the feeds. Reload the page to try again.</Quiet>
       ) : !feeds ? (
         <Quiet>Reading the feeds…</Quiet>
       ) : !feeds.length ? (
@@ -638,7 +660,7 @@ function PTasks() {
   return (
     <Panel title="Tasks" description={r.data ? `${num(open.length)} open of ${num(tasks.length)}` : undefined} aside={<More href="#/tasks">Tasks</More>} pad>
       {r.error ? (
-        <Quiet>The task list did not answer.</Quiet>
+        <Quiet>Could not read the tasks. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the tasks…</Quiet>
       ) : !tasks.length ? (
@@ -668,7 +690,7 @@ function PFunctions() {
   return (
     <Panel title="Functions" description={r.data ? `${all.length - added.length} built in · ${added.length} added` : undefined} aside={<More href="#/functions">Functions</More>} pad>
       {r.error ? (
-        <Quiet>The functions did not answer.</Quiet>
+        <Quiet>Could not read the functions. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the functions…</Quiet>
       ) : (
@@ -697,7 +719,7 @@ function PCrashes() {
       {!on ? (
         <Quiet>The Debugger is off on this gateway, so its crashes are not shown here.</Quiet>
       ) : r.error ? (
-        <Quiet>The Debugger did not answer.</Quiet>
+        <Quiet>Could not read the Debugger. Reload the page to try again.</Quiet>
       ) : !r.data ? (
         <Quiet>Reading the crashes…</Quiet>
       ) : !groups.length ? (

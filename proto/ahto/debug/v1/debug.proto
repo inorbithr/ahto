@@ -197,9 +197,9 @@ service DebugService {
   // Says how well the agents use the tools they are offered, over the packets the tap
   // keeps: per tool, MCP server and skill tool, how often requests offered it, how often
   // replies called it, how often it was offered and not called, what its definition cost
-  // in bytes, and the tokens around its calls; per model, the summary of its replies. It
-  // fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
-  // see this rpc.
+  // in bytes, the tokens around its calls, and its results, errors, latency percentiles
+  // and retries; per model, the summary of its replies. It fails with FAILED_PRECONDITION
+  // on a gateway that runs no agent tap. MCP clients never see this rpc.
   rpc GetAgentEfficiency(GetAgentEfficiencyRequest) returns (GetAgentEfficiencyResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/efficiency"};
@@ -984,6 +984,10 @@ message GetAgentEfficiencyRequest {
   string agent = 1;
   // Only this session's packets; empty counts every session.
   string session = 2;
+  // Only the packets that came through this tap route (the provider: anthropic, openai,
+  // codex, xai or local/<agent>); empty counts every route. Packets an agent reported
+  // itself, hooks and transcripts are no route, so a route filter leaves them out.
+  string route = 3;
 }
 
 // GetAgentEfficiencyResponse is the output of GetAgentEfficiency.
@@ -1003,6 +1007,13 @@ message GetAgentEfficiencyResponse {
   int64 cut_requests = 6;
   // True when there were more tools or models than rows given.
   bool rows_cut = 7;
+  // Tool results whose call_id matches no call counted: their call is out of the ring
+  // or the filter, or came from another session. A result with no call_id counts here.
+  int64 unmatched_results = 8;
+  // One row per tap route, the most replies first, at most 32. The packets agents
+  // reported themselves (otlp), hooks and transcripts are sources, not routes: they make
+  // no row.
+  repeated AgentRouteEfficiency routes = 9;
 }
 
 // How the agents used one tool, MCP server or skill tool.
@@ -1029,12 +1040,39 @@ message AgentToolEfficiency {
   // reply that asked for the call and of the next reply in its session; 0 when it was
   // never called.
   int64 tokens_around_p50 = 9;
+  // Results of its calls, matched by call_id. A result the wire, OTLP and a hook all
+  // report counts once.
+  int64 results = 10;
+  // Results the agent or the tool marked failed.
+  int64 errors = 11;
+  // Latency percentiles by nearest rank over the results that carry one, in
+  // microseconds; 0 when none did.
+  int64 latency_p50_us = 12;
+  int64 latency_p95_us = 13;
+  int64 latency_p99_us = 14;
+  // Calls that ran it again with the same arguments, in the same session, within 3
+  // turns of an earlier call. Calls are compared by a hash of their arguments; the
+  // arguments are never kept.
+  int64 retries = 15;
+  // Skill loads the agent reported itself over OpenTelemetry, on the skill tool's row
+  // only. They are not added to called: a load the wire also showed as a call of the
+  // skill tool would count twice. A reported load keeps the skill's name only when the
+  // agent sends a real one.
+  int64 loaded = 16;
 }
 
 // How one model answered.
 message AgentModelEfficiency {
   // The model the replies named; empty when they named none.
   string model = 1;
+  // Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
+  AgentTrafficSummary summary = 2;
+}
+
+// How one tap route answered.
+message AgentRouteEfficiency {
+  // The route's name, the packet's provider: anthropic, openai, codex, xai or local/<agent>.
+  string route = 1;
   // Its replies and the calls they asked for. Percentiles cover its last 1,024 replies.
   AgentTrafficSummary summary = 2;
 }

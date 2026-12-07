@@ -5,9 +5,11 @@
 // and its numbers are also written as text or a table.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleHelp } from "lucide-react";
+import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
 import type { ReactNode } from "react";
+import type { FeedState } from "../gen/ahto/security/v1/security_pb.ts";
 import { useSize } from "../parts.tsx";
-import { heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, type Check, type Level, type SeverityKey } from "../security-data.ts";
+import { feedNotice, heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, type Check, type Level, type SeverityKey } from "../security-data.ts";
 import { num } from "../format.ts";
 import { LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, pct, pctText, TipRow, useTip } from "../charts.tsx";
 
@@ -345,3 +347,22 @@ export const Scope = ({ children }: { children: ReactNode }) => (
     <span className="text-pretty">{children}</span>
   </span>
 );
+
+/** The notice over a grade the advisory feeds cannot back: grey while they never synced, amber when stale, the
+ *  fix command beside the reason. Nothing for synced feeds or a posture that does not say (security-data.ts feedNotice). */
+export function FeedsBanner({ posture, className }: { posture: { feeds: FeedState; feedsSynced?: Timestamp } | null; className?: string }) {
+  const n = posture ? feedNotice(posture.feeds, posture.feedsSynced ? timestampMs(posture.feedsSynced) : undefined) : null;
+  if (!n) return null;
+  const Icon = LEVEL_ICON[n.level];
+  return (
+    <div role="status" data-feeds={n.level} className={cn("bg-card flex items-start gap-3 rounded-xl border p-3.5", className)} style={{ borderColor: LEVEL_COLOR[n.level] }}>
+      <Icon className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[n.level])} aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className={cn("text-[13px] font-medium", LEVEL_TEXT_CLASS[n.level])}>{n.title}</div>
+        <p className="text-muted-foreground mt-0.5 text-[12.5px] text-pretty">
+          {n.text} <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-[12px] select-all">{n.command}</code>.
+        </p>
+      </div>
+    </div>
+  );
+}

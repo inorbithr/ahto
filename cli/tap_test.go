@@ -426,12 +426,27 @@ func TestAgentTapTurn(t *testing.T) {
 func TestAgentTapEfficiency(t *testing.T) {
 	gw, tap := tapGateway(t)
 	tapCall(t, tap)
+	// A pushed result whose call_id matches no call in the window.
+	orphan := &agenttap.Packet{Time: time.Now(), Kind: agenttap.KindToolResult, Dir: agenttap.DirIn}
+	agenttap.SetField(&orphan.Agent, "codex")
+	agenttap.SetField(&orphan.Session, "s1")
+	agenttap.SetField(&orphan.CallID, "call_x")
+	tap.Ring().Push(orphan)
+	// A skill load the agent reported over OTLP: loaded on the Skill row, never called.
+	load := &agenttap.Packet{Time: time.Now(), Kind: agenttap.KindSkillLoad, Dir: agenttap.DirOut}
+	agenttap.SetField(&load.Agent, "claude")
+	agenttap.SetField(&load.Provider, agenttap.OTLPProvider)
+	agenttap.SetField(&load.Name, "pdf")
+	tap.Ring().Push(load)
 
 	out, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nall, seq 1 to 2: 1 replies") {
+	if !strings.Contains(out, "\nm: 1 replies, 0 errors") || !strings.Contains(out, "\nroute anthropic: 1 replies, 0 errors") ||
+		strings.Contains(out, "route otlp") || !strings.Contains(out, "\nall, seq 1 to 4: 1 replies") ||
+		!strings.Contains(out, "RESULTS") || !strings.Contains(out, "RETRIES") || !strings.Contains(out, "LOADED") ||
+		!strings.Contains(out, "\n1 tool results matched no call in the window\n") {
 		t.Errorf("text:\n%s", out)
 	}
 
@@ -443,10 +458,40 @@ func TestAgentTapEfficiency(t *testing.T) {
 		Models []struct {
 			Model string `json:"model"`
 		} `json:"models"`
-		ToSeq string `json:"to_seq"`
+		Routes []struct {
+			Route string `json:"route"`
+		} `json:"routes"`
+		Tools []struct {
+			Name   string `json:"name"`
+			Called string `json:"called"`
+			Loaded string `json:"loaded"`
+		} `json:"tools"`
+		ToSeq            string `json:"to_seq"`
+		UnmatchedResults string `json:"unmatched_results"`
 	}
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" || doc.ToSeq != "2" {
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Models) != 1 || doc.Models[0].Model != "m" ||
+		doc.ToSeq != "4" || doc.UnmatchedResults != "1" || len(doc.Routes) != 1 || doc.Routes[0].Route != "anthropic" {
 		t.Errorf("json %q: %+v %v", out, doc, err)
+	}
+	loaded := 0
+	for _, r := range doc.Tools {
+		if r.Loaded != "0" { // the JSON carries every count, zeros too
+			loaded++
+			if r.Name != agenttap.SkillTool || r.Loaded != "1" || r.Called != "0" {
+				t.Errorf("row %+v: want only the Skill row loaded once and never called", r)
+			}
+		}
+	}
+	if loaded != 1 {
+		t.Errorf("json %q: %d rows loaded, want the Skill row", out, loaded)
+	}
+
+	out, err = runCLI(t, "", "agent", "tap", "--gateway", gw, "--efficiency", "--route", "codex")
+	if err != nil || strings.Contains(out, "route anthropic") || !strings.Contains(out, "all, seq 0 to 0: 0 replies") {
+		t.Errorf("--route codex: %q %v", out, err)
+	}
+	if _, err := runCLI(t, "", "agent", "tap", "--gateway", gw, "--route", "codex"); err == nil || !strings.Contains(err.Error(), "--route") {
+		t.Errorf("--route without --efficiency: %v", err)
 	}
 
 	for _, args := range [][]string{{"-f"}, {"--name", "Read"}, {"--kind", "tool_call"}, {"--session", "s1", "--turn", "1"}, {"--", "true"}} {
@@ -529,7 +574,9 @@ func errString(err error) string {
 func TestCodexOTel(t *testing.T) {
 	none := func() []byte { return nil }
 	got := codexOTel("127.0.0.1:7", []string{"/usr/local/bin/codex", "exec", "hi"}, none)
-	want := []string{"/usr/local/bin/codex", "-c", `otel.trace_exporter={otlp-http={endpoint="http://127.0.0.1:7/v1/traces",protocol="binary"}}`, "exec", "hi"}
+	want := []string{"/usr/local/bin/codex",
+		"-c", `otel.trace_exporter={otlp-http={endpoint="http://127.0.0.1:7/v1/traces",protocol="binary"}}`,
+		"-c", `otel.exporter={otlp-http={endpoint="http://127.0.0.1:7/v1/logs",protocol="binary"}}`, "exec", "hi"}
 	if !slices.Equal(got, want) {
 		t.Errorf("args %q, want %q", got, want)
 	}
@@ -539,7 +586,7 @@ func TestCodexOTel(t *testing.T) {
 		}
 	}
 	cfg := func(s string) func() []byte { return func() []byte { return []byte(s) } }
-	if got := codexOTel("127.0.0.1:7", []string{"codex"}, cfg("model = \"gpt-5-codex\"\n[otel]\nenvironment = \"dev\"\n")); len(got) != 3 {
+	if got := codexOTel("127.0.0.1:7", []string{"codex"}, cfg("model = \"gpt-5-codex\"\n[otel]\nenvironment = \"dev\"\n")); len(got) != 5 {
 		t.Errorf("an [otel] table without a trace exporter: %q", got)
 	}
 	for _, c := range []struct {
@@ -556,16 +603,19 @@ func TestCodexOTel(t *testing.T) {
 		{"own --config=", "127.0.0.1:7", []string{"codex", "--config=otel.trace_exporter=none"}, none},
 		{"own trace exporter", "127.0.0.1:7", []string{"codex"}, cfg("[otel]\ntrace_exporter = \"none\"\n")},
 		{"own trace exporter table", "127.0.0.1:7", []string{"codex"}, cfg("[otel.trace_exporter.otlp-http]\nendpoint = \"x\"\n")},
+		{"own log exporter", "127.0.0.1:7", []string{"codex"}, cfg("[otel]\nexporter = \"none\"\n")},
+		{"own log exporter table", "127.0.0.1:7", []string{"codex"}, cfg("[otel.exporter.otlp-http]\nendpoint = \"x\"\n")},
+		{"own -c exporter", "127.0.0.1:7", []string{"codex", "-c", "otel.exporter=none"}, none},
 		{"config unreadable", "127.0.0.1:7", []string{"codex"}, cfg("[otel\n")},
 	} {
 		if got := codexOTel(c.otlp, c.args, c.config); !slices.Equal(got, c.args) {
 			t.Errorf("%s: args %q, want them unchanged", c.name, got)
 		}
 	}
-	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c"}, none); len(got) != 4 {
+	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c"}, none); len(got) != 6 {
 		t.Errorf("a trailing -c: %q", got)
 	}
-	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c", "model=x"}, none); len(got) != 5 {
+	if got := codexOTel("127.0.0.1:7", []string{"codex", "-c", "model=x"}, none); len(got) != 7 {
 		t.Errorf("another -c override: %q", got)
 	}
 }

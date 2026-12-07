@@ -104,6 +104,9 @@ type Packet struct {
 	Latency          time.Duration
 	TTFT             time.Duration
 	Bytes            int64
+	// On a call: a hash of its arguments (argHash), so a retry with the same arguments
+	// can be told apart; 0 when it had none. The arguments are never kept.
+	ArgsHash uint64
 
 	// On a model response: what the turn's request spent its context on. Tools is shared
 	// with every turn that offered the same tools and never changed.
@@ -121,6 +124,26 @@ func (p *Packet) Reset() {
 	hs, body := p.Headers[:0], p.Body[:0]
 	agent, provider, session, model, name, server, call, errb := p.Agent[:0], p.Provider[:0], p.Session[:0], p.Model[:0], p.Name[:0], p.Server[:0], p.CallID[:0], p.Error[:0]
 	*p = Packet{Agent: agent, Provider: provider, Session: session, Model: model, Name: name, Server: server, CallID: call, Error: errb, Headers: hs, Body: body}
+}
+
+// Reported says whether the agent reported p itself over OpenTelemetry, rather than the
+// tap reading it off the wire. A reported skill load can be the same load as a Skill call
+// the wire showed, so the two are counted apart.
+func (p *Packet) Reported() bool { return string(p.Provider) == OTLPProvider }
+
+// OnRoute reports whether the packet came through a tap route to a model provider
+// (anthropic, openai, codex, xai or local/<agent>), not from a source that is no route:
+// what an agent reported itself, Claude Code's hooks, a transcript read from disk, or a
+// packet with no provider.
+func (p *Packet) OnRoute() bool {
+	if len(p.Provider) == 0 {
+		return false
+	}
+	switch string(p.Provider) {
+	case OTLPProvider, HooksRoute, TranscriptProvider:
+		return false
+	}
+	return true
 }
 
 // AddHeader keeps a header, its value masked when probe.Secret matches its name. A

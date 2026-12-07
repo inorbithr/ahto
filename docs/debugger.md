@@ -83,6 +83,7 @@ reads them, and with sign-in on only an admin, as with the [agent runs](agents.m
 |---|---|
 | `GET /v1/debug/agent/traffic` | the calls, newest first, with P50, P95 and P99, the routes and the address the tap listens on |
 | `GET /v1/debug/agent/traffic/watch` | each call as it ends; `from_seq` continues a list without a gap |
+| `GET /v1/debug/agent/efficiency` | per tool, MCP server and skill tool: how often it was offered, called and left unused, with its results, errors, latency and retries |
 
 ### Watch it from the command line
 
@@ -113,15 +114,71 @@ The turn's span names the provider in `gen_ai.provider.name` (`anthropic`, `open
 `openai` and `codex` routes, `x_ai`; none for a model on this machine) and carries
 `gen_ai.usage.cache_write.input_tokens` when the reply wrote to the prompt cache.
 
-`hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it sends
-to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook (or its
-event), with how long it took and `error`, `cancelled` or `blocked` when it did not pass; an
-`mcp_connect` is an MCP server connecting, named by its status (`connected`, `failed`), with
-the plugin or server name when Claude says it and the error code when it failed. Only these
-two events become calls. Claude's other events stay in the logs (`debug_list_logs`) of the
-local store, with the attributes Claude puts on every event, the signed-in account included,
-for the store's retention. Events that arrive on the remote intake are never turned into
-calls.
+### Backfill from the agents' own session files
+
+`ahto agent tap --backfill` adds sessions that ran without the tap, so `--efficiency` covers
+them. It reads, once and on request (it never watches files), the newest 20 sessions
+(`--sessions N`) of Claude Code in this directory's project (`CLAUDE_CONFIG_DIR` or
+`~/.claude`, `projects/<project>/*.jsonl`) and of Codex (`CODEX_HOME` or `~/.codex`,
+`sessions/**/rollout-*.jsonl`), or one with `--session ID`; `--agent claude|codex` narrows it.
+The CLI reads the files and posts packets to the gateway's tap over loopback; the gateway never
+reads a file in your home directory. A session the tap already holds is skipped.
+
+It keeps the model, the tokens (in, out, cache read and write), each tool, MCP and skill call
+with its `call_id`, name and a hash of its arguments, and each result with its size in bytes
+and whether it failed. It never keeps or sends a prompt, a reply, a tool's input or output or
+an error's text. The packets have provider `transcript`. It prints how many sessions, packets
+and skipped lines (too long, or not JSON) it handled. Claude Code does not document its
+transcript records and may change them; Codex's come from its source. Codex has no Skill tool,
+so a Codex backfill has no skill loads.
+
+`ahto agent tap --efficiency` says how well the agents use the tools they are offered, over the
+calls the tap keeps (`--agent`, `--session` and `--route` narrow it). A row per tool, MCP server and skill
+tool says how often requests offered it, how often replies called it, how often it was offered
+and not called, its definition's size in bytes and the tokens around its calls. It also says:
+
+- `RESULTS` and `ERRORS`: the results matched to its calls by `call_id`. A result the wire, a
+  hook and OTLP all report counts once, and fails when any of them says it failed.
+- `P50`, `P95` and P99 (in `-o json`): nearest-rank percentiles of the results' latency, from
+  the hook or OTLP report that timed the tool.
+- `RETRIES`: calls of the same tool with the same arguments in the same session, within 3
+  turns of the one before, the same turn included (two identical calls side by side do the
+  work twice). The tap keeps a 64-bit hash of each call's arguments for this,
+  never the arguments.
+- `LOADED`: on the `Skill` row only, the skill loads the agent reported itself over
+  OpenTelemetry. They are kept apart from `CALLED`: a load the model asked for with the Skill
+  tool shows on the wire as a call and in the agent's report as a load, and a skill a slash
+  command loads shows only as a load. Neither is counted twice, and the summary's tool calls
+  leave reported loads out.
+
+A result whose `call_id` matches no call the tap still keeps is counted under the table, not
+dropped.
+
+Under the table come a line per model, then a line per route, `route <name>: <summary>`, then
+the summary of all. A route is the tap path the traffic used, the packet's provider:
+`anthropic`, `openai`, `codex`, `xai` or `local/<agent>`, the most replies first. What an agent
+reported itself over OpenTelemetry (`otlp`), Claude Code's hooks and a transcript backfill
+are sources, not routes: they make no route line. `--route <name>` counts only that route's
+packets (it leaves the sources out too), and works with `--efficiency` only. `-o json` carries
+the same lines as `routes`.
+
+`hook` and `mcp_connect` come from Claude Code's own OpenTelemetry log events, which it
+sends to the OTLP receiver on `--otlp-listen`: a `hook` is one hook run, named by the hook
+(or its event), with how long it took and `error`, `cancelled` or `blocked` when it did not
+pass; an `mcp_connect` is an MCP server connecting, named by its status (`connected`,
+`failed`), with the plugin or server name when Claude says it and the error code when it
+failed. A `claude_code.tool_result` event becomes a `tool_result` packet with provider
+`otlp` and agent `claude`: the tool (an MCP tool is already named `mcp__<server>__<tool>`,
+so its server is taken from the name), the run's `tool_use_id` as `call_id`, how long it
+ran, the size of what it returned and whether it failed. What the tool was given and the
+failure's text are never read. A `claude_code.skill_activated` event becomes a `skill_load`
+packet with provider `otlp`, counted under `LOADED`. Its `skill.name` is kept only when it is
+a real name: Claude Code reports a user's or a plugin's skill as `custom_skill` unless tool
+details are on, and ahto never turns them on, so such a load carries no name. Only these four
+events become packets. Claude's other events
+stay in the logs (`debug_list_logs`) of the local store, with the attributes Claude puts on
+every event, the signed-in account included, for the store's retention. Events that arrive
+on the remote intake are never turned into calls.
 
 Claude Code's HTTP hooks give a second `tool_result` for each tool it runs, posted to
 `/tap/hooks/claude` after the run (`PostToolUse`) or its failure (`PostToolUseFailure`): the
@@ -141,9 +198,14 @@ packet with provider `otlp` and agent `codex`: the tool (an MCP tool named
 server (none for a tool in `functions` or in no namespace), the `call_id`, how long it ran, the
 size of what it returned and whether it failed. What the tool was given, what it returned, the
 error text and the signed-in identity are never read, and the event is taken off its span, so
-the trace store does not keep it either. A person who points Codex's log export at the receiver
-as well sends the same event as a log record; it is held to the same rule: it becomes the same
-packet and is not stored, and Codex's other log records are stored as before. Events on the
+the trace store does not keep it either. Codex logs its `codex.skill_invocation` event only to
+its log export, which `ahto agent tap` also points at the receiver. With the tap on, that record
+becomes a `skill_load` packet with provider `otlp` and agent `codex`, in the session
+`conversation.id`, named by `skill.name` when that is a real skill name; it counts as `loaded`
+on the `Skill` row, as Claude's does. Nothing else of the record is read (`user.id`,
+`user.account_id`, `auth_mode` and the model never reach a packet). Every other Codex log
+record from the loopback, a `codex.tool_result` included (the trace export already counts it),
+is dropped and not stored, so Codex's identity fields stay out of the log store. Events on the
 remote intake, and from other services, stay as they are.
 
 `ahto agent tap -- <agent> [args...]` runs the agent with its base URL on the tap, passes its
@@ -151,9 +213,10 @@ input and output through, prints its calls on stderr while it runs and the summa
 exits, and exits with the agent's code. The agent gets `ANTHROPIC_BASE_URL` on the tap, which
 Claude reads; `codex` also gets `openai_base_url` on `/tap/codex/` when it is signed in with ChatGPT and on `/tap/openai/`
 with an API key, and `grok` (Grok Build) gets `GROK_XAI_API_BASE_URL` on `/tap/xai`.
-`codex` also gets `-c otel.trace_exporter` pointed at the OTLP receiver's `/v1/traces`, so its
-tool results show up, unless you pass your own `otel` override or your `config.toml` already
-sets a trace exporter; ahto sets none of Codex's content options.
+`codex` also gets `-c otel.trace_exporter` pointed at the OTLP receiver's `/v1/traces` and
+`-c otel.exporter` at its `/v1/logs`, so its tool results and skill loads show up, unless you
+pass your own `otel` override or your `config.toml` already sets either exporter; ahto sets
+none of Codex's content options.
 `claude` also gets its OpenTelemetry log export pointed at the OTLP receiver
 (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, the logs endpoint, a one-second
 export interval, and `OTEL_METRICS_EXPORTER=none` unless you set one), so its hook runs and MCP

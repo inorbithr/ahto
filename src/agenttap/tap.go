@@ -84,7 +84,7 @@ func NewTap(ctx context.Context, ring *Ring, routes []Route, o Options) (*Tap, e
 	t.hooks.New = func() any { return new(hook) }
 	go t.reader(ctx)
 	for _, r := range routes {
-		if r.Name == "" || r.Name == Local || r.Name == HooksRoute || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
+		if r.Name == "" || r.Name == Local || r.Name == HooksRoute || r.Name == OTLPProvider || r.Name == TranscriptProvider || routeLen(r.Name) != len(r.Name) || strings.Contains(r.Name, ".") ||
 			t.routes[r.Name] != nil {
 			t.Close()
 			return nil, fmt.Errorf("agenttap: route name %q is empty, repeated, reserved or not one path segment", r.Name)
@@ -185,8 +185,12 @@ func (t *Tap) Routes() []string { return slices.Sorted(maps.Keys(t.routes)) }
 func (t *Tap) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rest, ok := strings.CutPrefix(req.URL.Path, "/tap/")
 	name := rest[:routeLen(rest)]
-	if ok && name == HooksRoute {
+	switch {
+	case ok && name == HooksRoute:
 		t.serveHook(w, req, rest[len(name):])
+		return
+	case ok && name == TranscriptProvider:
+		t.serveTranscript(w, req, rest[len(name):])
 		return
 	}
 	p := t.routes[name]
@@ -430,20 +434,27 @@ func (t *Tap) response(x *exchange) {
 
 	for i := range d.Tools {
 		tc := &d.Tools[i]
-		kind := CallKind(tc.Name, tc.Server)
-		name := tc.Name
-		if kind == KindSkillLoad && len(tc.Skill) > 0 {
-			name = tc.Skill
-		}
-		p := x.packet(kind, DirIn)
+		p := x.packet(KindToolCall, DirIn)
 		p.Time = end
 		SetField(&p.Model, model)
-		SetField(&p.Name, name)
-		SetField(&p.Server, tc.Server)
-		SetField(&p.CallID, tc.ID)
-		p.Bytes = tc.ArgBytes
+		p.setCall(tc)
 		t.ring.Push(p)
 	}
+}
+
+// setCall sets p to the packet of the call tc: its kind, the skill's name for a skill
+// load, the server, the call id, the size of the arguments and their hash.
+func (p *Packet) setCall(tc *ToolCall) {
+	p.Kind = CallKind(tc.Name, tc.Server)
+	name := tc.Name
+	if p.Kind == KindSkillLoad && len(tc.Skill) > 0 {
+		name = tc.Skill
+	}
+	SetField(&p.Name, name)
+	SetField(&p.Server, tc.Server)
+	SetField(&p.CallID, tc.ID)
+	p.Bytes = tc.ArgBytes
+	p.ArgsHash = tc.args.Sum()
 }
 
 // ToolFailed is the error of a tool result the agent marked failed; what the tool

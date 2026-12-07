@@ -2,7 +2,10 @@ package agenttap
 
 import (
 	"bytes"
+	"encoding/binary"
+	"math/bits"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -42,12 +45,13 @@ func (f Format) String() string {
 
 // ToolCall is one tool the model called in a turn. The arguments are counted, not kept.
 type ToolCall struct {
-	Index    int    // the content block, output item or tool call index the provider gave it
-	ID       []byte // the provider's call id
-	Name     []byte // the tool's name as the model called it
-	Server   []byte // the MCP server, from the provider's field or the mcp__server__tool name
-	Skill    []byte // the skill a call of SkillTool loads, from its input
-	ArgBytes int64  // decoded bytes of the arguments
+	Index    int     // the content block, output item or tool call index the provider gave it
+	ID       []byte  // the provider's call id
+	Name     []byte  // the tool's name as the model called it
+	Server   []byte  // the MCP server, from the provider's field or the mcp__server__tool name
+	Skill    []byte  // the skill a call of SkillTool loads, from its input
+	ArgBytes int64   // decoded bytes of the arguments
+	args     argHash // the arguments' hash
 
 	input []byte // a streamed SkillTool call's input so far, up to skillInput bytes
 }
@@ -71,13 +75,143 @@ func CallKind(name, server []byte) Kind {
 	}
 }
 
+// argHash hashes a call's arguments as decode reads them, over the JSON text without the
+// whitespace outside strings, so the same arguments hash alike however they were spaced or
+// split into deltas. It takes the text 8 bytes at a time: a string's run up to its next
+// quote or backslash is found with bytes.IndexByte and mixed in whole words, and only the
+// bytes outside strings go one at a time. Only the hash is kept, never the arguments.
+type argHash struct {
+	sum, word uint64 // mixed words, the bytes not yet a whole word (first byte lowest)
+	size      uint64 // bytes hashed
+	str, esc  bool   // inside a string, after its backslash
+}
+
+const (
+	argK1 = 0x9e3779b97f4a7c15
+	argK2 = 0xc2b2ae3d27d4eb4f
+)
+
+// argMix mixes one 8-byte word into h.
+func argMix(h, w uint64) uint64 {
+	return bits.RotateLeft64(h^w*argK1, 31) * argK2
+}
+
+// Sum is the hash of the arguments read so far, or 0 when none were.
+func (a *argHash) Sum() uint64 {
+	if a.size == 0 {
+		return 0
+	}
+	h := a.sum
+	if a.size&7 != 0 {
+		h = argMix(h, a.word)
+	}
+	h = argMix(h, a.size)
+	h ^= h >> 33
+	h *= argK2
+	h ^= h >> 29
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+// raw hashes JSON text as it is.
+func (a *argHash) raw(v []byte) {
+	q := -1 // where the next '"' is at or after i, once looked for
+	for i := 0; i < len(v); {
+		if a.str && !a.esc {
+			if q < i {
+				if q = bytes.IndexByte(v[i:], '"'); q < 0 {
+					q = len(v)
+				} else {
+					q += i
+				}
+			}
+			end := q
+			if k := bytes.IndexByte(v[i:end], '\\'); k >= 0 {
+				end = i + k
+			}
+			a.add(v[i:end])
+			if i = end; i == len(v) {
+				return
+			}
+		}
+		a.byte(v[i])
+		i++
+	}
+}
+
+// quoted hashes the JSON text a JSON string value holds, its escapes decoded.
+func (a *argHash) quoted(v []byte) {
+	s, ok := rawString(v)
+	if !ok {
+		return
+	}
+	var buf [utf8.UTFMax]byte
+	for len(s) > 0 {
+		k := bytes.IndexByte(s, '\\')
+		if k < 0 {
+			a.raw(s)
+			return
+		}
+		a.raw(s[:k])
+		r, w := escape(s[k:])
+		if w == 0 {
+			a.raw(s[k:])
+			return
+		}
+		a.raw(buf[:utf8.EncodeRune(buf[:], r)])
+		s = s[k+w:]
+	}
+}
+
+// byte hashes one byte of JSON text, keeping track of strings and dropping the whitespace
+// outside them.
+func (a *argHash) byte(c byte) {
+	switch {
+	case a.esc:
+		a.esc = false
+	case a.str:
+		a.esc, a.str = c == '\\', c != '"'
+	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		return
+	case c == '"':
+		a.str = true
+	}
+	a.put(c)
+}
+
+// put adds one byte to the pending word, mixing it in once it is whole.
+func (a *argHash) put(c byte) {
+	a.word |= uint64(c) << (8 * (a.size & 7))
+	if a.size++; a.size&7 == 0 {
+		a.sum, a.word = argMix(a.sum, a.word), 0
+	}
+}
+
+// add hashes a run of a string's bytes, whole words at a time once the pending word is
+// full.
+func (a *argHash) add(p []byte) {
+	for len(p) > 0 && a.size&7 != 0 {
+		a.put(p[0])
+		p = p[1:]
+	}
+	for ; len(p) >= 8; p = p[8:] {
+		a.sum = argMix(a.sum, binary.LittleEndian.Uint64(p))
+		a.size += 8
+	}
+	for _, c := range p {
+		a.put(c)
+	}
+}
+
 // skill reads the skill's name from a SkillTool call's full input.
 func (tc *ToolCall) skill(input []byte) {
 	if string(tc.Name) != SkillTool || len(tc.Server) > 0 {
 		return
 	}
 	set(&tc.Skill, member(input, "skill"))
-	if !skillName(tc.Skill) {
+	if !SkillName(tc.Skill) {
 		tc.Skill = tc.Skill[:0]
 	}
 }
@@ -86,14 +220,15 @@ func (tc *ToolCall) skill(input []byte) {
 // plugin's name before it with a colon.
 const maxSkill = 128
 
-// skillName says whether s can be a skill's name: letters, digits, '-', '_', '.' and ':'
-// only, at most maxSkill bytes. Anything else a model puts in the input is not kept.
-func skillName(s []byte) bool {
+// SkillName says whether s can be a skill's name: letters, digits, '-', '_', '.' and ':'
+// only, at most maxSkill bytes. Anything else a model puts in the input, or an agent in
+// its telemetry, is not kept.
+func SkillName[T ~string | ~[]byte](s T) bool {
 	if len(s) == 0 || len(s) > maxSkill {
 		return false
 	}
-	for _, c := range s {
-		switch {
+	for i := range len(s) {
+		switch c := s[i]; {
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '-', c == '_', c == '.', c == ':':
 		default:
 			return false
