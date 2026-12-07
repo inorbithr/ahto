@@ -229,3 +229,37 @@ func BenchmarkArgHash(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkSkipString finds the end of one string: a long plain system prompt, a tool
+// result with the escapes code carries, and the short keys every object has.
+func BenchmarkSkipString(b *testing.B) {
+	for _, c := range []struct{ name, s string }{
+		{"long", `"` + strings.Repeat("You are a coding agent. ", 200) + `"`},
+		{"escaped", `"` + strings.Repeat(`func main() {\n\tfmt.Println(\"hi\")\n}\n`, 50) + `"`},
+		{"key", `"input_schema"`},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			v := []byte(c.s)
+			b.SetBytes(int64(len(v)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if skipString(v, 0) != len(v) {
+					b.Fatal("string end")
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkSkipValue skips a whole request body, the walk the decoders make over a value
+// they do not read.
+func BenchmarkSkipValue(b *testing.B) {
+	v := []byte(requestBody(50))
+	b.SetBytes(int64(len(v)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if skipValue(v, 0) != len(v) {
+			b.Fatal("value end")
+		}
+	}
+}
