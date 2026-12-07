@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -201,5 +202,53 @@ func TestRunSlicesReleaseTheLock(t *testing.T) {
 	st, err := Run(t.Context(), l2, RunOptions{})
 	if err != nil || st.Parsed != 1 {
 		t.Fatalf("resumed run: %+v, %v; want the 1 blob left", st, err)
+	}
+}
+
+// A run checks the free space before each slice and stops with an error that names the
+// data folder and the bytes, instead of failing with ENOSPC hours in (the public demo,
+// 2026-12-07: 4.4 million files, then "no space left on device"). The slice published
+// before the disk filled stays, and a run again parses only the rest.
+func TestRunStopsEarlyWhenTheDiskIsFull(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	crawlOwn(t, l, s, "a.go", "b.go", "c.go", "d.go", "e.go")
+
+	// No room at all: nothing is written.
+	seq := l.Current().Seq
+	none := func(string) (uint64, bool) { return 0, true }
+	st, err := Run(t.Context(), l, RunOptions{Slice: 2, Free: none})
+	if !errors.Is(err, ErrNoSpace) || st.Parsed != 0 || l.Current().Seq != seq {
+		t.Fatalf("no room: %+v, %v, manifest %d -> %d; want ErrNoSpace and nothing written", st, err, seq, l.Current().Seq)
+	}
+	for _, want := range []string{l.Store().Root().Name(), "free", "needs about"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not say %q", err, want)
+		}
+	}
+
+	// Room for the first slice only: it is published, the second is refused.
+	calls := 0
+	filling := func(string) (uint64, bool) {
+		calls++
+		if calls == 1 {
+			return 1 << 40, true
+		}
+		return 0, true
+	}
+	st, err = Run(t.Context(), l, RunOptions{Slice: 2, Free: filling})
+	if !errors.Is(err, ErrNoSpace) || st.Parsed != 2 {
+		t.Fatalf("disk filling: %+v, %v; want 2 parsed, then ErrNoSpace", st, err)
+	}
+	if n := parsedBlobs(t, l); n != 2 {
+		t.Fatalf("%d blobs kept, want the first slice's 2", n)
+	}
+	// A system that does not say what is free does not stop the run; it continues with the
+	// 3 blobs that are left.
+	st, err = Run(t.Context(), l, RunOptions{Slice: 2, Free: func(string) (uint64, bool) { return 0, false }})
+	if err != nil || st.Parsed != 3 {
+		t.Fatalf("resumed run: %+v, %v; want the 3 blobs left", st, err)
 	}
 }

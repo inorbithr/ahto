@@ -59,8 +59,10 @@ type RefreshOptions struct {
 // fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
 // up the parse tables. A gateway that is stopping cancels ctx: then the step it was in
 // logs one info line and the steps after it do not start. It returns true when o.Yield
-// stopped the parse with blobs left.
-func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) (yielded bool) {
+// stopped the parse with blobs left. A parse that fails (a full disk, a read error) is
+// returned as err after it is logged: the crawl is published and the slices parsed before
+// the failure stay, but the caller must not report the sync as done.
+func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) (yielded bool, err error) {
 	report := func(p crawl.Progress) {
 		if o.Progress != nil {
 			o.Progress(p)
@@ -75,10 +77,10 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		return true
 	}
 	if !o.ParseOnly && !refreshDerived(ctx, l, report, stopped, logger) {
-		return false
+		return false, nil
 	}
 	if !l.Settings().Parse.Enabled || o.NoParse {
-		return false
+		return false, nil
 	}
 	report(crawl.Progress{Stage: crawl.StageParse, Done: o.ParseBase, Total: o.ParseBase, Detail: "new source files"})
 	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes, Repos: o.Repos, Slice: o.Slice}
@@ -98,19 +100,19 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	st, err := parse.Run(ctx, l, ro)
 	if errors.Is(err, parse.ErrYield) {
 		logger.Info().Int64("parsed", st.Parsed).Dur("took", st.Duration).Msg("crawl: gave the lake back between parse slices; the rest of the source files continue after the queued jobs")
-		return true
+		return true, nil
 	}
 	if err != nil {
 		if !stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
-			logger.Warn().Err(err).Msg("crawl: parsing the source files failed; run ahto parse")
+			logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parsing the source files failed; the slices published before stay; run ahto parse")
 		}
-		return false
+		return false, fmt.Errorf("parsing the source files failed: %w", err)
 	}
 	if st.Parsed > 0 || st.Skipped > 0 {
 		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
 			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new source files")
 	}
-	return false
+	return false, nil
 }
 
 // refreshDerived runs the steps of Refresh before the parse; false when ctx ended in one.
@@ -240,7 +242,11 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	if len(ro.Repos) == 0 && res.RepoID != "" {
 		ro.Repos = []string{res.RepoID}
 	}
-	if Refresh(ctx, l, ro, logger) {
+	yielded, err := Refresh(ctx, l, ro, logger)
+	if err != nil {
+		return res, err
+	}
+	if yielded {
 		return res, ErrYielded
 	}
 	return res, nil
