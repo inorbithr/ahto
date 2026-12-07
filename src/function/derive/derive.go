@@ -192,36 +192,40 @@ type candidate struct {
 	lang  string   // the go-enry language, from file_versions or the first path's extension
 }
 
-// candidatesQuery lists every regular file blob of the lake with its size, its paths and
-// its language: file_versions has the language, tree_files the files of the commits
-// file_versions does not cover.
-func candidatesQuery(allPaths bool) string {
+// candidatesQuery lists the regular file blobs of one range of blob ids with their size,
+// paths and language, in blob order: query.FileBlobsSQL has the files, file_versions the
+// language and tree_files the files of the commits file_versions does not cover.
+func candidatesQuery(bucket query.BlobRange, allPaths bool) string {
 	paths := "[min(f.path)]"
 	if allPaths {
 		paths = "list(DISTINCT f.path ORDER BY f.path)"
 	}
-	return `WITH f AS (
-  SELECT blob_oid, path, language FROM file_versions WHERE mode IN ('100644', '100755')
-  UNION ALL
-  SELECT oid, path, NULL FROM tree_files
-    WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
+	return `WITH f AS (` + query.FileBlobsSQL(bucket, "", "") + `)
 SELECT f.blob_oid, any_value(b.size), ` + paths + `, min(f.language)
-FROM f JOIN blobs b ON b.blob_oid = f.blob_oid
+FROM f JOIN blobs b ON b.blob_oid = f.blob_oid AND ` + bucket.SQL("b.blob_oid") + `
 GROUP BY f.blob_oid ORDER BY f.blob_oid`
 }
 
+// candidates lists the blobs a function may run over, in blob order. It reads the lake in
+// ranges of blob ids (query.Engine.BlobRanges), so the query's tables hold a part of it
+// and a large lake does not run lake.limits.query_memory out.
 func candidates(ctx context.Context, l *lake.Lake, allPaths bool) ([]*candidate, error) {
 	e, err := query.Open(ctx, l)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(ctx, candidatesQuery(allPaths))
+	ranges, err := e.BlobRanges(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("derive: list the blobs: %w", err)
 	}
-	out := make([]*candidate, 0, len(res.Rows))
-	for _, row := range res.Rows {
+	return listCandidates(ctx, e, ranges, allPaths)
+}
+
+// listCandidates reads the candidates of each of the ranges, in order.
+func listCandidates(ctx context.Context, e *query.Engine, ranges []query.BlobRange, allPaths bool) ([]*candidate, error) {
+	var out []*candidate
+	each := func(row []any) error {
 		c := &candidate{oid: git.OID(row[0].(string))}
 		c.size, _ = row[1].(int64)
 		if ps, ok := row[2].([]any); ok {
@@ -236,6 +240,10 @@ func candidates(ctx context.Context, l *lake.Lake, allPaths bool) ([]*candidate,
 			c.lang, _ = enry.GetLanguageByExtension(c.paths[0])
 		}
 		out = append(out, c)
+		return nil
+	}
+	if err := e.EachInRanges(ctx, ranges, func(b query.BlobRange) string { return candidatesQuery(b, allPaths) }, each); err != nil {
+		return nil, fmt.Errorf("derive: list the blobs: %w", err)
 	}
 	return out, nil
 }

@@ -4629,6 +4629,50 @@ Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive
 lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and
 left them apart; the range helpers in `src/query/buckets.go` are the part they can share (issue 1100).
 
+## The derive stage lists file blobs in ranges, with the code the parse stage uses (2026-12-07, issue 1100)
+
+Asked: `candidatesQuery` and `candidates` in `src/function/derive/derive.go` listed every file blob of the lake and
+grouped and sorted them in one query, as the parse stage did until the section above. Installing a function (or any
+derive run with an `on_blob` function present) on a large lake could run `lake.limits.query_memory` out. The section
+above left this as a follow-up.
+
+Found: the two stages held the same CTE twice in two spellings (the file blobs of `file_versions`, plus the
+`tree_files` blobs no file version has, mode `100644` or `100755`), and only the parse stage read in ranges. A grep of
+`src/` for `file_versions` next to `tree_files` finds no other copy.
+
+Decided: one implementation, in `src/query/buckets.go`.
+
+- `FileBlobsSQL(range)` is the CTE body both stages use: `blob_oid`, `path`, `language`, `is_generated`, each table
+  limited to the range. Derive reads `blob_oid`, `path` and `language`; the parse stage adds its extension fallback and
+  language filter on top, which selects the same rows as its two separate filters did, because every extension it knows
+  maps to a language it parses.
+- `Engine.BlobRanges` counts the blobs and `tree_files` rows, reads the memory limit and returns the ranges
+  (`BucketCount`, `BlobBuckets`); `Engine.EachBlobRange` and `Engine.EachInRanges` run one query per range and hand
+  each row to a callback. Both stages call them. A lake that fits is one query, as before.
+- Derive's result is unchanged: the same candidates in the same order (each range is ordered by blob id and the ranges
+  are in order). Only the memory a query holds changes.
+
+Built: `candidatesQuery(range, allPaths)`, `candidates` and `listCandidates` in `src/function/derive/derive.go`;
+`TestCandidatesInRanges` in `src/function/derive/candidates_test.go` (a fixture lake with a full crawl and a shallow one,
+so both halves of the CTE are read, compared row by row with a copy of the old single query, in 8 ranges and through
+`candidates`).
+
+Query shape: a first version of `FileBlobsSQL` emitted every file row of both tables and the parse stage filtered on top,
+so the anti-join and `regexp_extract` ran over all `tree_files` rows and the parse listing was slower than main's.
+`FileBlobsSQL(range, onVersions, onTrees)` now takes an optional condition for each half, applied inside the half before
+the anti-join: the parse stage passes its language and extension filters, derive passes none. One CTE stays shared and
+the rows selected are the same.
+
+Proof (2026-12-07, one machine, `lake.limits.query_memory` set per run, a lake of 300,000 blobs in one commit, all
+parsed; three runs each, seconds and peak RSS from `time -l`). Derive is run for a function that matches by path (every
+path of every blob in a list), the larger query. At 64MiB the old derive listing ran out of memory and the ranged one
+passed (0.39 s, 288 MB). At 128MiB: old 0.28 s and 415 to 450 MB, ranged 0.37 to 0.42 s and 270 to 290 MB. At 2GiB: old
+0.17 s and 485 to 495 MB, ranged 0.17 s and 436 to 443 MB. The parse listing is the same as main's: 0.34 to 0.37 s at
+128MiB and 0.08 s at 2GiB on both, peak RSS 230 to 255 MB. A smaller lake (10,845 blobs) fits in one range and pays
+about 60 ms for the count and the memory read; skipping that count when the memory limit alone says one range is enough
+is left for later. A lake of several hundred thousand blobs with deep history, as the parse section used, was not
+rebuilt for derive.
+
 ## A sync parses its own repository's blobs, in slices (2026-12-07, issue 1110)
 
 Asked: on the public demo a scheduled sync of one small repository (about 2,000 files) entered the parse stage with

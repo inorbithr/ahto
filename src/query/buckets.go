@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 
 	"github.com/inorbithr/ahto/src/lake"
@@ -41,6 +42,64 @@ func BucketCount(blobs, treeFiles, memory int64) int {
 		n *= 2
 	}
 	return n
+}
+
+// BlobRanges is the ranges to read the blobs of the lake in, in blob order: as many as
+// BucketCount says for the number of blobs and tree_files rows and the engine's memory limit.
+func (e *Engine) BlobRanges(ctx context.Context) ([]BlobRange, error) {
+	res, err := e.SQL(ctx, "SELECT (SELECT count(*) FROM blobs), (SELECT count(*) FROM tree_files)")
+	if err != nil {
+		return nil, err
+	}
+	blobs, _ := res.Rows[0][0].(int64)
+	treeFiles, _ := res.Rows[0][1].(int64)
+	return BlobBuckets(BucketCount(blobs, treeFiles, e.EngineMemory(ctx))), nil
+}
+
+// EachBlobRange runs the query q gives for each range of BlobRanges in order and hands fn
+// the rows one at a time, so the tables DuckDB builds hold a part of the lake and the
+// rows of the ranges in order are in blob order when q orders them by blob id. A lake that
+// fits is one query.
+func (e *Engine) EachBlobRange(ctx context.Context, q func(BlobRange) string, fn func(row []any) error) error {
+	ranges, err := e.BlobRanges(ctx)
+	if err != nil {
+		return err
+	}
+	return e.EachInRanges(ctx, ranges, q, fn)
+}
+
+// EachInRanges is EachBlobRange over the given ranges.
+func (e *Engine) EachInRanges(ctx context.Context, ranges []BlobRange, q func(BlobRange) string, fn func(row []any) error) error {
+	for _, b := range ranges {
+		if err := e.Each(ctx, q(b), nil, fn); err != nil {
+			return fmt.Errorf("%s: %w", b, err)
+		}
+	}
+	return nil
+}
+
+// FileBlobsSQL is the body of a CTE that lists the regular files of the lake in a range
+// of blob ids, one row per file and blob: blob_oid, path, language and is_generated.
+// file_versions has the language and whether a scan found the file generated;
+// tree_files has the files of the commits file_versions does not cover (a shallow crawl
+// writes no file_versions), with no language (NULL) and not generated.
+//
+// onVersions and onTrees are optional conditions ("" for none) that keep fewer rows of
+// each half, in the columns of that table (path and language for file_versions, path for
+// tree_files). They are applied inside the half, before the anti-join of the tree_files
+// half, so a stage that wants a few kinds of file does not read the rest.
+func FileBlobsSQL(bucket BlobRange, onVersions, onTrees string) string {
+	cond := func(c string) string {
+		if c == "" {
+			return ""
+		}
+		return " AND (" + c + ")"
+	}
+	return `SELECT blob_oid, path, language, is_generated FROM file_versions
+    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("blob_oid") + cond(onVersions) + `
+  UNION ALL
+  SELECT oid, path, NULL, false FROM tree_files
+    WHERE mode IN ('100644', '100755') AND ` + bucket.SQL("oid") + cond(onTrees) + ` AND oid NOT IN (SELECT blob_oid FROM file_versions WHERE ` + bucket.SQL("blob_oid") + `)`
 }
 
 // EngineMemory is the memory limit the engine runs with, in bytes, 0 when it cannot say.
