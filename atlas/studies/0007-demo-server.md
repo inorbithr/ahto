@@ -1963,6 +1963,20 @@ of one per unit (the advisories and speed services had the same gap).
   show P95 figures, no "No results yet" and no unrendered template text. Public safety ran
   clean.
 
+## Demo at 82628e3e and fresh speed files with explain_symbol (2026-12-07)
+
+- **Demo.** main 82628e3e (`v0.2.0-26-g82628e3e`, with #1074: explain_symbol builds the
+  tree and definitions once) deployed. demo.ahto.dev `/`, `/docs` and `/api/healthz` and
+  ahto.dev `/` answered 200, and the API served that version. Public safety ran.
+- **speed/mac.json.** A manual speed pass on the Mac from main 82628e3e (`speed-publish.sh`
+  into a local file, checked, then placed with a backup of the old file). It adds the
+  `explain_symbol` row: median 0.614 s, 100 rows. The Mac's load average was about 7 during
+  the run, so these figures are slower than the nightly pass, which waits for an idle Mac.
+  A first attempt from a build without `-tags=duckdb_arrow` failed on three rows; the
+  publish step refused it, so no partial file reached the site.
+- **speed/server.json.** `ahto-speed.service` started once on the server after the deploy;
+  it finished with success at 05:43 UTC and wrote the `explain_symbol` row: median 1.314 s.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
