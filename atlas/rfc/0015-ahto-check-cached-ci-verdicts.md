@@ -346,3 +346,74 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
 - Other writers: `scripts/dev-all.sh` builds to a fixed `$TMPDIR/ahto-dev-gateway` (one dev
   session at a time; not run by any gate), the rest (`build:light`, `rekey-live.sh`,
   `sandbox-image.sh`) build into private temporary directories.
+
+## Update 2026-12-07: parallel checks and src/webui/dist (issue 1163)
+
+- Asked: `check-full` failed at random on unchanged code. `build:race:test` failed with "a build or
+  an exec hit ETXTBSY or failed" after the rename fix above, and `vet` failed with
+  `src/webui/webui.go:28:2: open src/webui/dist/<file>: no such file or directory` for many files.
+- Found: both come from one step in `scripts/build.sh`. Every run emptied `src/webui/dist`
+  (`find ... -exec rm -rf`) and copied `ui/app/dist` back (`cp -R`). The `build`, `write-gate:probe`
+  and `ingest-gate:probe` checks run it, and `build:race:test` runs it 30 times. So a reader
+  (`go vet`, `go build`, which embed `all:dist`: list the files, then open each) saw files vanish,
+  and two parallel copies failed against each other (`cp: cannot create directory
+  'src/webui/dist/./assets': File exists`), which the race test reported under its generic
+  ETXTBSY message. The message hid the cause: the test only grepped for busy, fail and error.
+  The binary renames of the update above were sound and stay. The `go vet` run itself writes
+  nothing; it is a victim.
+- Decided: one function, `sync_webui` in `scripts/lib/webui-sync.sh`, used by `scripts/build.sh`
+  and by the test. It never empties the directory: it copies the app to a staging directory
+  beside `src/webui/dist`, renames each file into place only when it differs (a reader sees the
+  old or the new file), and removes a file the new build no longer has last. Without a built app
+  it still clears the directory as before. Not chosen: an `after` order in `ci/checks.json` (it
+  orders starts, not ends, and `build` itself is a writer), a lock (readers do not take it), a
+  retry in the reader (hides the race, forbidden by the issue). Known limit: a build whose asset
+  names changed removes the old names, so a reader that listed them just before can still miss
+  one; that happens only when `ui/app/dist` changed between two builds in one checkout, never in
+  a fresh CI checkout.
+- Built: `sync_webui`; `scripts/build-race-test.sh` gets a first part that runs two parallel
+  copies on scratch directories for N rounds with three list-and-open reader loops and then
+  checks stale-file removal, and its failure output also greps "cannot" and "no such". The
+  second part (ETXTBSY loops) is unchanged.
+- Proof (Linux build server, 48 cores, 2026-12-07): the old copy under the new test failed 10 of
+  10 runs ("cp: cannot create directory", "reader: ./assets/...vanished"); with the fix the same test passed 10 of
+  10 runs (the old copy under the final test failed 5 of 5). A loop that ran `build:race:test`, `scripts/build.sh` and `go vet
+  ./src/webui` together with a built app in `ui/app/dist` failed `build:race:test` in 5 of 8
+  iterations and `build.sh` once on main.
+- Review addition (same day): the `ui` check (`mise run ui:ci`, `pnpm build`) builds `ui/app/dist`
+  inside check-full, and Vite empties that directory first. A `build.sh` that started then found no
+  `index.html` and, in the first version, wiped `src/webui/dist` under a running `go vet`: the
+  likely source of the vet failure that the loop could not reproduce. `sync_webui` now leaves the
+  embed directory alone when there is no built app; `mise run clean` empties it. The test removes
+  the app before each round and runs `sync_webui` against it with the readers going. Known limit:
+  `cp` can still fail or copy a half-written app if it starts while Vite is writing; that fails
+  or embeds a partial app in a check binary only, never in a release (fresh checkout, the UI built
+  first).
+
+## Update 2026-12-08: TestBuildWithWrapper and the VCS stamp (issue 1168)
+
+- Asked: `TestBuildWithWrapper` (`src/debug/rewrite/toolexec`) failed at random in the `test`
+  check, twice on 2026-12-07, with only `--- FAIL` in the log. A rerun passed.
+- Found (CI run 47935186760, 2026-12-07): the failing assertion was "second build compiled
+  again". Exactly one package was compiled again, the app's `main` package; every dependency
+  came from the cache. The go tool puts the main package's build info, including
+  `vcs.modified` from `git status --porcelain`, into that package's compile cache key
+  (`buildActionID` in cmd/go). The test builds the app several times against the repository
+  checkout, and parallel checks write files in the same checkout while `check-full` runs (the
+  web app sync of 1163, `dist/ahto` of 1132). When `git status` flipped between the first and
+  the last build, the key changed and `main` compiled again. The commit differs on every CI
+  run, so no earlier build had the new key cached.
+- Why the log said little: a failed cache check printed the whole `-x` log, thousands of
+  lines, and the run helpers printed no command or exit code.
+- Decided: the test's go builds use `-buildvcs=false`. The test checks that the wrapper keeps
+  cache keys stable; the VCS stamp is not what it tests. No retry. Every failed command now
+  reports its command line, directory, exit code and combined output (`mustRun`), and a failed
+  cache check lists only the compile lines.
+- Proof (Linux build server, 2026-12-07, `go test -race -count=1 -run TestBuildWithWrapper`
+  in a loop, GOFLAGS as in `mise.toml`, a new empty commit before each run so the main package
+  has no cached key, and a neighbour that creates and removes an untracked file in the checkout
+  every 0.7 s): main failed 39 of 50 runs, all "second build compiled again"; the same loop
+  with the fix failed 0 of 50. Without the neighbour, main passed 50 of 50: the race needs a
+  writer in the checkout. Loops with no new commit per run did not reproduce it (the cache
+  already held both variants), nor did four loops with a parallel `go build ./...` on another
+  GOCACHE.

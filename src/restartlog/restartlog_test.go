@@ -144,3 +144,24 @@ func TestBadRecord(t *testing.T) {
 		t.Errorf("report = %+v", rep)
 	}
 }
+
+// A record is a running gateway's only while its beat is fresh and its process exists.
+func TestRecordedListen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), File)
+	c := &clock{time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}
+	r, _, err := Begin(path, Options{Now: c.now, Cgroup: func() sysmem.Cgroup { return sysmem.Cgroup{} }, Listen: "127.0.0.1:9000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Abandon() // killed: no clean stop
+	up := func(int) bool { return true }
+	if got := RecordedListen(path, c.t.Add(2*time.Second), up); got != "127.0.0.1:9000" {
+		t.Errorf("fresh record: %q", got)
+	}
+	if got := RecordedListen(path, c.t.Add(time.Minute), up); got != "" {
+		t.Errorf("record a minute after the last beat: %q", got)
+	}
+	if got := RecordedListen(path, c.t.Add(time.Second), func(int) bool { return false }); got != "" {
+		t.Errorf("record of a process that is gone: %q", got)
+	}
+}
