@@ -51,6 +51,9 @@ type RefreshOptions struct {
 	// Marks, when set, remembers the repositories whose parse finished for a snapshot, so
 	// Run skips the parse of an unchanged sync without listing the repository's blobs.
 	Marks *ParseMarks
+	// beforeRefresh is set by tests only: called each time a run goes on to the parse
+	// stage instead of skipping it by a mark.
+	beforeRefresh func()
 	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
 	// not set) and the steps after it: crawl.StageDerive (the read models, the logins, then
 	// the functions with the blobs run of those to run), then crawl.StageParse with the
@@ -276,6 +279,9 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 // refreshMarked is Refresh for the crawl res, and marks the snapshot as parsed when the
 // parse ran to its end: not yielded, not failed, not cut short by ctx, parsing on.
 func refreshMarked(ctx context.Context, l *lake.Lake, ro RefreshOptions, res crawl.Result, logger zerolog.Logger) (bool, error) {
+	if ro.beforeRefresh != nil {
+		ro.beforeRefresh()
+	}
 	yielded, err := Refresh(ctx, l, ro, logger)
 	if err == nil && !yielded && ctx.Err() == nil && !ro.NoParse && l.Settings().Parse.Enabled {
 		ro.Marks.Set(res)

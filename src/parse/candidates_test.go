@@ -3,6 +3,8 @@ package parse
 import (
 	"context"
 	"errors"
+	"math"
+	"math/big"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -352,5 +354,20 @@ func TestMeasureHistory(t *testing.T) {
 	}
 	if h, err = measure(t.Context(), l); err != nil || !h.Mixed {
 		t.Errorf("after a run without syntax_nodes: %+v, %v; want Mixed", h, err)
+	}
+}
+
+// TestAsInt64: the history query's sums are read whatever integer type the driver returns,
+// and anything else is reported, not read as zero.
+func TestAsInt64(t *testing.T) {
+	for _, v := range []any{int64(7), int32(7), int16(7), int8(7), 7, uint8(7), uint16(7), uint32(7), uint64(7), big.NewInt(7)} {
+		if n, ok := asInt64(v); !ok || n != 7 {
+			t.Errorf("asInt64(%T) = %d, %v; want 7, true", v, n, ok)
+		}
+	}
+	for _, v := range []any{nil, "7", 7.0, uint64(math.MaxUint64), new(big.Int).Lsh(big.NewInt(1), 70)} {
+		if _, ok := asInt64(v); ok {
+			t.Errorf("asInt64(%T %v) read an integer, want false", v, v)
+		}
 	}
 }

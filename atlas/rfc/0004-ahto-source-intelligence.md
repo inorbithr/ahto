@@ -4809,11 +4809,14 @@ slice, the earlier ones stay), and is now returned as a failed job; there is no 
 continuation queued in memory is lost on restart, and an unchanged sync does not finish a partial parse.
 
 Follow-up (2026-12-07, refs 1115, 1116): the merge gate of the check above found two faults. The factor 4 overestimated
-by about 10 times (the real syntax_nodes output of a 48,000 blob lake was about 0.3 of the source bytes), and
+by about 10 times (the gate measured, per source byte, 0.85 with syntax_nodes and 0.25 without on a 75,000 blob lake; the
+first check measured 0.93 and 0.23 on ahto's own history), and
 `min_free_bytes: 0` still left the estimate in force. Now the estimate is the slice's source bytes times the ratio of the
 lake's own published parse files (manifest bytes over the source bytes in `parse_status`) with 25 percent headroom; without
 history it is 1 with syntax_nodes and 0.5 without (measured on a 6,373 file lake: 0.93 and 0.23). `min_free_bytes` stays
 the one rule: positive is the reserve, 0 is no reserve, negative turns the check off. Tests: `TestCheckSpaceEstimate`.
+The gate also measured the cost of the listing on a Linux-sized lake: a listing with a partial parse took 4.3 s with a 1.63 GB
+peak, and already-parsed repositories took 0.6 to 1.4 s each, once per restart.
 
 ## An unchanged sync finishes a partial parse, and a shutdown does not fail the job (2026-12-07, issue 1114)
 

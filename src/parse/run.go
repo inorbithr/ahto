@@ -9,6 +9,7 @@ import (
 	"iter"
 	"maps"
 	"math"
+	"math/big"
 	"runtime"
 	"slices"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/semaphore"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
@@ -351,9 +353,10 @@ var ErrNoSpace = errors.New("parse: not enough free disk space")
 
 // Without history a slice is estimated at defaultNodeRatio (with syntax_nodes) or
 // defaultRowRatio (without) bytes written per byte of source. Measured on 2026-12-07 on a
-// lake of 6,373 source files (113.6 MB): 0.93 with syntax_nodes and 0.23 without; the public
-// demo's 48,000-blob lake wrote about 0.3. The defaults sit above those with room to spare,
-// and a lake with history uses its own ratio times spaceHeadroom instead.
+// lake of 6,373 source files (113.6 MB): 0.93 with syntax_nodes and 0.23 without. The merge
+// gate measured 0.85 with syntax_nodes and 0.25 without on a 75,000-blob lake. The defaults
+// sit above those with room to spare, and a lake with history uses its own ratio times
+// spaceHeadroom instead.
 const (
 	defaultNodeRatio = 1.0
 	defaultRowRatio  = 0.5
@@ -416,16 +419,47 @@ func measure(ctx context.Context, l *lake.Lake) (History, error) {
 		return h, err
 	}
 	if len(res.Rows) == 1 {
-		switch v := res.Rows[0][0].(type) {
-		case int64:
-			h.Source = v
+		src, ok := asInt64(res.Rows[0][0])
+		nodes, ok2 := asInt64(res.Rows[0][1])
+		if !ok || !ok2 {
+			return h, fmt.Errorf("parse: history query returned %T and %T, not integers", res.Rows[0][0], res.Rows[0][1])
 		}
+		h.Source = src
 		// parse_status.nodes counts the tree's nodes whether or not syntax_nodes kept them.
-		if v, ok := res.Rows[0][1].(int64); ok {
-			h.Mixed = nodeRows < v
-		}
+		h.Mixed = nodeRows < nodes
 	}
 	return h, nil
+}
+
+// asInt64 reads any integer type DuckDB can return for a sum, or reports false.
+func asInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int32:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int8:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case uint16:
+		return int64(n), true
+	case uint32:
+		return int64(n), true
+	case uint64:
+		if n <= math.MaxInt64 {
+			return int64(n), true
+		}
+	case *big.Int:
+		if n != nil && n.IsInt64() {
+			return n.Int64(), true
+		}
+	}
+	return 0, false
 }
 
 // spaceCheck estimates what the slices of one run write. It measures the lake's history
@@ -449,7 +483,10 @@ func (c *spaceCheck) factor(ctx context.Context, l *lake.Lake, o RunOptions, nod
 		if nodes {
 			c.ratio = defaultNodeRatio
 		}
-		if h, err := get(ctx); err == nil {
+		h, err := get(ctx)
+		if err != nil {
+			log.Warn().Err(err).Msg("parse: the lake's history could not be read; the free-space estimate uses the default ratio")
+		} else {
 			if r, ok := h.Ratio(nodes); ok {
 				c.ratio = max(r*spaceHeadroom, minRatio)
 				if nodes && h.Mixed {

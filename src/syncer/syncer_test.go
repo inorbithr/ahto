@@ -831,8 +831,8 @@ func TestShutdownInsideAParseSlice(t *testing.T) {
 
 // TestUnchangedSyncCostWithAParsedSnapshot: once a process has finished the parse of a
 // snapshot, an unchanged sync does not list the repository's blobs. On a repository of 3,000
-// files the unchanged Run is timed with the listing (parse-only pass, as in the first
-// version of #1120) and with the mark; the times are logged.
+// files the unchanged Run is counted, and timed for the log, with the listing (parse-only
+// pass, as in the first version of #1120) and with the mark; only the count is asserted.
 func TestUnchangedSyncCostWithAParsedSnapshot(t *testing.T) {
 	src := gittest.Init(t)
 	const files = 3000
@@ -865,8 +865,10 @@ func TestUnchangedSyncCostWithAParsedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.SkipUnchanged = true
-	timeRun := func(ro RefreshOptions) time.Duration {
-		var best time.Duration
+	// run is the best of 5 unchanged syncs; listed counts how often one went on to list
+	// the blobs (the parse stage) instead of being skipped by the mark.
+	run := func(ro RefreshOptions) (best time.Duration, listed int) {
+		ro.beforeRefresh = func() { listed++ }
 		for i := range 5 {
 			t0 := time.Now()
 			if _, err := Run(t.Context(), l, in2, o, ro, zerolog.Nop()); err != nil {
@@ -876,12 +878,16 @@ func TestUnchangedSyncCostWithAParsedSnapshot(t *testing.T) {
 				best = d
 			}
 		}
-		return best
+		return best, listed
 	}
-	list, mark := timeRun(RefreshOptions{}), timeRun(RefreshOptions{Marks: &marks})
+	list, listedWithout := run(RefreshOptions{})
+	mark, listedWith := run(RefreshOptions{Marks: &marks})
 	t.Logf("unchanged sync of %d files, best of 5: %s with the listing, %s with the mark", files, list, mark)
-	if mark >= list {
-		t.Fatalf("the mark did not make the unchanged sync cheaper: %s against %s", mark, list)
+	if listedWithout != 5 {
+		t.Fatalf("without a mark %d of 5 unchanged syncs listed the blobs, want all 5", listedWithout)
+	}
+	if listedWith != 0 {
+		t.Fatalf("with the mark %d of 5 unchanged syncs still listed the blobs, want none", listedWith)
 	}
 }
 
