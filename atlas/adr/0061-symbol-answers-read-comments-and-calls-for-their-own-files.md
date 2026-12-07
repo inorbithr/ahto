@@ -287,3 +287,9 @@ host, which is why the gate has to decide. `BenchmarkAgentChangePaths/ahto` (exp
 path, the shared sections; it now asserts at least 6 rows, since it ran as a 1 ms
 failure-shaped answer before) main mean 95.0, median 89.4, min 85.7; branch mean 91.4, median
 90.1, min 85.3: no change.
+
+Decision, 2026-12-07 (second gate hold, +6.5% on the cold arm): the two columns are computed only
+when the caller passes `signatures=yes` (default `no`). Without it `impact` builds the same query
+as before this change plus two NULL constants, so the plan does not grow for a default call. The
+columns stay in the result in both cases. `exported` rides in the definitions table at no
+measurable cost. Numbers are in the pull request.

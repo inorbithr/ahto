@@ -82,7 +82,7 @@ These 16 are what a bare `/mcp` lists. Agents answering questions about code and
 | `function_call` | Calls a function by name: a built-in or one you added. |
 | `explain_symbol` | A symbol's definition, callers, callees, tests, commits and owners. |
 | `explain_change` | Why the code is as it is: what a diff or paths change, with commits and owners. |
-| `impact` | What a diff, paths or a symbol reach: callers, dependents and tests. Each changed symbol carries its `signature` (cut at 300 bytes), and `exported` flag. |
+| `impact` | What a diff, paths or a symbol reach: callers, dependents and tests. With `signatures=yes` each changed symbol carries its `signature` (cut at 300 bytes) and `exported` flag; by default both are empty, which keeps the call fast. |
 | `relevant_tests` | The tests to run for a change, with the command for each. |
 | `hot_files` | The most changed files over the last N commits or a time range. |
 

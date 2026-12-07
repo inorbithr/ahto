@@ -2084,7 +2084,7 @@ func helper(n int) int { return n }
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
-	rows, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts"})
+	rows, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts", "signatures": "yes"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2097,6 +2097,16 @@ func helper(n int) int { return n }
 	} {
 		if !has(rows, want) {
 			t.Errorf("impact has no row %v in\n%v", want, rows)
+		}
+	}
+	// Without signatures=yes the two columns are empty on every row.
+	plain, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range plain {
+		if r["signature"] != "" || r["exported"] != "" {
+			t.Errorf("impact without signatures=yes has symbol columns: %v", r)
 		}
 	}
 	for _, r := range rows {
