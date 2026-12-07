@@ -1878,8 +1878,12 @@ of one per unit (the advisories and speed services had the same gap).
   that is never ready, a closed port, settings without `protocol.listen`, and the config
   argument reaching `ahto`. Against a throwaway real `ahto serve` on a free port it
   printed `gateway ready after 0.5 s`, on bash 5 and on bash 3.2 (whole seconds there).
-- **Not proven live.** The first demo deploy with this change proves it on the server and
-  records the time here.
+- **Proven live (2026-12-07).** The deploy of main ca7f03eb (`v0.2.0-15-gca7f03eb`,
+  finished 01:42:59 UTC) printed `gateway ready after 23.2 s` on the server, then
+  `ahto version v0.2.0-15-gca7f03eb`. The operator's readiness check after it answered 200
+  on its first try, and demo.ahto.dev `/`, `/docs` and `/api/healthz` and ahto.dev answered
+  200. Since 073b45a2 it carries #1059 to #1062 (tests and docs for the tap's JSON scanner,
+  and the 073b45a2 record) and #1063 (this wait). Public safety was clean over both sites.
 
 ## Not done
 
