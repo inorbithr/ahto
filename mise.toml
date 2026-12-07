@@ -346,6 +346,12 @@ run = "scripts/actionlint.sh"
 description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
 run = "scripts/apt-probe-test.sh"
 
+# Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
+# (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
+[tasks."deploy:wait:test"]
+description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
+run = "scripts/wait-ready-test.sh"
+
 # Proves the release scripts (#646): verify-sums.sh (good, empty, bad and --exact sums) and gate.sh
 # (run=true or false, names only) and winget.sh with the MSI ProductCode (#624). Needs GNU sha256sum, which the CI image has. Run by the
 # release:test entry of ci/checks.json when a release script or the release workflow changes.

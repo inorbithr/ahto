@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deploy.sh sends this checkout to a server set up by demo-server.sh, builds ahto there and
-# restarts it (atlas/studies/0007-demo-server.md). The host is an argument, never written
-# in the repository.
+# restarts it, then waits up to 60 s for the gateway to answer /readyz (scripts/wait-ready.sh)
+# and fails when it does not (atlas/studies/0007-demo-server.md). The host is an argument,
+# never written in the repository.
 #
 #   scripts/deploy.sh root@<host>         source, build, restart ahto
 #   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
@@ -35,6 +36,5 @@ install -m 0755 dist/ahto /usr/local/bin/ahto.new
 mv /usr/local/bin/ahto.new /usr/local/bin/ahto
 rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
-sleep 1
-systemctl is-active ahto
+AHTO=/usr/local/bin/ahto scripts/wait-ready.sh /etc/ahto/ahto.yaml
 /usr/local/bin/ahto --version"

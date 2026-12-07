@@ -1824,9 +1824,9 @@ of one per unit (the advisories and speed services had the same gap).
 - **Public safety.** Clean after both deploys over the demo and ahto.dev: only loopback,
   documentation and this-network addresses, masked emails and placeholder paths, all
   dismissed.
-- **Follow-up.** The deploy's own health probe runs before the restarted gateway listens and
-  reads 502; a short wait for `/api/readyz` before the live checks would remove the false
-  alarm.
+- **Follow-up (closed 2026-12-07, see "The deploy waits for the gateway" below).** The
+  deploy's own health probe runs before the restarted gateway listens and reads 502; a short
+  wait for `/api/readyz` before the live checks would remove the false alarm.
 
 ## Demo 82cbca66 (2026-12-06)
 
@@ -1859,6 +1859,27 @@ of one per unit (the advisories and speed services had the same gap).
   ahto.dev. The served version (`/api/openapi.json`) is `v0.2.0-10-g073b45a2`.
 - **Public safety.** Clean over the demo and ahto.dev: only loopback, documentation and
   this-network addresses, masked emails and placeholder paths, all dismissed.
+
+## The deploy waits for the gateway (2026-12-07)
+
+- **Before.** `scripts/deploy.sh` restarted ahto, slept one second and checked only
+  `systemctl is-active`, which says the process runs, not that the gateway serves. The
+  gateway opens its port once the heads load, about 20 s on the demo (the 82cbca66 and
+  073b45a2 sections above), so any probe right after the deploy read 502.
+- **Now.** The remote step runs `scripts/wait-ready.sh /etc/ahto/ahto.yaml` after the
+  restart, in place of the sleep and the `is-active` check. It reads `protocol.listen` from
+  the settings in effect (`ahto config`, so the address is the one the role wrote and is
+  never in the repository; a wildcard host is reached over localhost), polls `GET /readyz`
+  every half second for up to 60 s (`READY_TIMEOUT`), prints `gateway ready after N s`, and
+  fails the deploy with the last answer when the gateway never answers 200.
+- **Proof.** `scripts/wait-ready-test.sh` (`mise run deploy:wait:test`, a `ci/checks.json`
+  entry) runs it against a fake gateway on loopback that answers 503 for its first 2 s,
+  then 200. It covers a delayed ready with its time, wildcard and empty hosts, a gateway
+  that is never ready, a closed port, settings without `protocol.listen`, and the config
+  argument reaching `ahto`. Against a throwaway real `ahto serve` on a free port it
+  printed `gateway ready after 0.5 s`, on bash 5 and on bash 3.2 (whole seconds there).
+- **Not proven live.** The first demo deploy with this change proves it on the server and
+  records the time here.
 
 ## Not done
 
