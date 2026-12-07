@@ -79,8 +79,8 @@ description = "Run ahto from source: mise run run -- --env staging config"
 run = "go run ./entrypoint"
 
 [tasks.dev]
-description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
-run = "go run ./entrypoint --env development --log-level debug serve"
+description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp) and the memory limits of scripts/lib/dev-limits.sh. Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
+run = ". scripts/lib/dev-limits.sh && dev_limits && go run ./entrypoint --env development --log-level debug serve"
 
 [tasks.serve]
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
@@ -348,6 +348,10 @@ run = "scripts/apt-probe-test.sh"
 
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
+[tasks."dev:limits:test"]
+description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
+run = "scripts/dev-limits-test.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"
