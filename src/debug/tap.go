@@ -63,10 +63,7 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 	var sl trafficSlab
 	resp.Packets = make([]*debugv1.AgentPacket, 0, min(size, trafficChunk))
 	var oldest uint64 // the oldest packet listed, once the page is full
-	scanBack(ring, hi, sc, func(p *agenttap.Packet) bool {
-		if !f.pass(p) {
-			return true
-		}
+	scanBack(ring, hi, sc, f.keep(), func(p *agenttap.Packet) bool {
 		resp.ToolSets = sc.add(p, &sl, size-len(resp.Packets), &resp.Packets, resp.ToolSets)
 		sc.stats.add(p)
 		if len(resp.Packets) == size {
@@ -85,15 +82,17 @@ func (s *Server) ListAgentTraffic(_ context.Context, req *debugv1.ListAgentTraff
 }
 
 // scanBack visits the ring's packets from seq hi down, newest first, a chunk at a time,
-// until visit says stop, the ring has nothing older, or the writer overtook the scan.
-func scanBack(ring *agenttap.Ring, hi uint64, sc *trafficScan, visit func(p *agenttap.Packet) bool) {
+// until visit says stop, the ring has nothing older, or the writer overtook the scan. With
+// a keep, the ring copies only the packets keep passes, so visit sees only those, and a
+// filtered list costs what it answers, not the whole ring.
+func scanBack(ring *agenttap.Ring, hi uint64, sc *trafficScan, keep func(*agenttap.Packet) bool, visit func(p *agenttap.Packet) bool) {
 	for hi >= 1 {
 		lo := uint64(1)
 		if hi > trafficChunk {
 			lo = hi - trafficChunk + 1
 		}
 		var dropped uint64
-		sc.buf, _, dropped = ring.Since(lo, sc.buf[:0])
+		sc.buf, _, dropped = ring.SinceKept(lo, hi, sc.buf[:0], keep)
 		for i := len(sc.buf) - 1; i >= 0; i-- {
 			if p := &sc.buf[i]; p.Seq <= hi && !visit(p) {
 				return
@@ -325,6 +324,14 @@ func newTrafficFilter(f *debugv1.AgentTrafficFilter) (trafficFilter, error) {
 		tf.kinds |= 1 << kind
 	}
 	return tf, nil
+}
+
+// keep is pass for the ring to run before it copies, nil when f passes every packet.
+func (f *trafficFilter) keep() func(*agenttap.Packet) bool {
+	if *f == (trafficFilter{}) {
+		return nil
+	}
+	return f.pass
 }
 
 func (f *trafficFilter) pass(p *agenttap.Packet) bool {

@@ -1,10 +1,12 @@
 package agenttap
 
 import (
-	"github.com/inorbithr/ahto/src/internal/racetest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/racetest"
 )
 
 func TestRing(t *testing.T) {
@@ -147,5 +149,68 @@ func BenchmarkRingSince(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		dst, _, _ = r.Since(r.Last()-63, dst)
+	}
+}
+
+// TestSinceKeptIsSinceThenFilter holds SinceKept to what copying with Since and filtering
+// after gives, on a ring that wrapped, for every bound and every dst capacity: the same
+// packets, the same next and the same dropped. keep sees only packets up to to.
+func TestSinceKeptIsSinceThenFilter(t *testing.T) {
+	r := NewRing(16)
+	var p Packet
+	for i := range 50 {
+		sample(&p, i)
+		SetField(&p.Session, []string{"a", "b", "c"}[i%3])
+		r.Push(&p)
+	}
+	keeps := map[string]func(*Packet) bool{
+		"all":  nil,
+		"b":    func(p *Packet) bool { return string(p.Session) == "b" },
+		"none": func(*Packet) bool { return false },
+	}
+	for name, keep := range keeps {
+		for _, from := range []uint64{0, 1, 34, 35, 40, 50, 51, 60} {
+			for _, to := range []uint64{0, 30, 40, 50, 70} {
+				for _, c := range []int{1, 3, 16} {
+					// The old way: copy every packet from from on, then bound and filter.
+					ref, sinceNext, wantDropped := r.Since(from, make([]Packet, 0, 64))
+					start := sinceNext - uint64(len(ref))
+					last := r.Last()
+					if to > 0 {
+						last = min(last, to)
+					}
+					var want []uint64
+					wantNext := max(start, last+1)
+					for i := range ref {
+						q := &ref[i]
+						if q.Seq > last || keep != nil && !keep(q) {
+							continue
+						}
+						want = append(want, q.Seq)
+						if len(want) == c { // a full dst: the ring stops looking here
+							wantNext = q.Seq + 1
+							break
+						}
+					}
+					var seen uint64
+					wrapped := keep
+					if keep != nil {
+						wrapped = func(q *Packet) bool {
+							seen = max(seen, q.Seq)
+							return keep(q)
+						}
+					}
+					out, next, dropped := r.SinceKept(from, to, make([]Packet, 0, c), wrapped)
+					got := make([]uint64, len(out))
+					for i := range out {
+						got[i] = out[i].Seq
+					}
+					if !slices.Equal(got, want) || next != wantNext || dropped != wantDropped || seen > last {
+						t.Errorf("%s from %d to %d cap %d: %v next %d dropped %d (keep saw up to %d); want %v next %d dropped %d (up to %d)",
+							name, from, to, c, got, next, dropped, seen, want, wantNext, wantDropped, last)
+					}
+				}
+			}
+		}
 	}
 }

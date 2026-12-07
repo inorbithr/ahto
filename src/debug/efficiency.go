@@ -44,17 +44,14 @@ func (s *Server) GetAgentEfficiency(_ context.Context, req *debugv1.GetAgentEffi
 	resp := new(debugv1.GetAgentEfficiencyResponse)
 	ring := t.Ring()
 	to := ring.Last()
-	for from := uint64(0); ; {
+	keep := f.keep()
+	// The ring copies only the packets f passes, up to to; an empty read means it looked at
+	// every packet up to to.
+	for from := uint64(0); to > 0; {
 		var next uint64
-		sc.buf, next, _ = ring.Since(from, sc.buf[:0])
+		sc.buf, next, _ = ring.SinceKept(from, to, sc.buf[:0], keep)
 		for i := range sc.buf {
 			p := &sc.buf[i]
-			if p.Seq > to {
-				break
-			}
-			if !f.pass(p) {
-				continue
-			}
 			if resp.FromSeq == 0 {
 				resp.FromSeq = p.Seq
 			}

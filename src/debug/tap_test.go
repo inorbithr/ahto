@@ -3,6 +3,7 @@ package debug
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -504,6 +505,137 @@ func BenchmarkListAgentTraffic(b *testing.B) {
 	for b.Loop() {
 		if _, err := s.ListAgentTraffic(b.Context(), req); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkListAgentTrafficFiltered lists one session's packets from a full ring of 100
+// sessions, the way `ahto agent tap --session` and the CLI's run summary ask: the answer is
+// 1% of the ring.
+func BenchmarkListAgentTrafficFiltered(b *testing.B) {
+	s, ring := newTapServer(b, trafficMaxPage)
+	for i := range trafficMaxPage {
+		p := replyPacket(uint64(i)) //nolint:gosec // i is below trafficMaxPage
+		agenttap.SetField(&p.Session, fmt.Sprintf("session-%02d", i%100))
+		ring.Push(p)
+	}
+	req := &debugv1.ListAgentTrafficRequest{Filter: &debugv1.AgentTrafficFilter{Session: "session-07"}}
+	b.ReportAllocs()
+	for b.Loop() {
+		out, err := s.ListAgentTraffic(b.Context(), req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(out.GetPackets()) != 41 {
+			b.Fatalf("listed %d packets, want 41", len(out.GetPackets()))
+		}
+	}
+}
+
+// mixedRing is a ring of 64 that has wrapped (200 packets pushed), with agents, sessions,
+// kinds, names and providers mixed so every filter keeps some packets and drops others.
+func mixedRing(t *testing.T) (*Server, *agenttap.Ring) {
+	t.Helper()
+	s, ring := newTapServer(t, 64)
+	for i := range 200 {
+		push(ring, agenttap.Kind(1+i%8), []string{"claude", "codex"}[i%2], func(p *agenttap.Packet) {
+			agenttap.SetField(&p.Session, fmt.Sprintf("s%d", i%5))
+			agenttap.SetField(&p.Name, []string{"Read", "Bash", ""}[i%3])
+			agenttap.SetField(&p.Provider, []string{"anthropic", "openai", agenttap.OTLPProvider, ""}[i%4])
+			p.Status = 200
+		})
+	}
+	return s, ring
+}
+
+// TestFilteredListIsCopyThenFilter holds a filtered list, which the ring now filters before
+// it copies, to the old way: copy the whole ring, then filter newest first. Every filter
+// kind, on a ring that wrapped, at a small and a full page, from the newest and from a
+// before_seq: the same packets, older_seq and next_seq.
+func TestFilteredListIsCopyThenFilter(t *testing.T) {
+	s, ring := mixedRing(t)
+	all, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 64))
+	filters := []*debugv1.AgentTrafficFilter{
+		{Session: "s2"},
+		{Agent: "codex"},
+		{Kinds: []string{"tool_call", "model_response"}},
+		{Name: "Bash"},
+		{Agent: "claude", Session: "s3", Name: "Read"},
+		{Session: "none"},
+		{},
+	}
+	for _, flt := range filters {
+		tf, err := newTrafficFilter(flt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, size := range []int32{3, trafficMaxPage} {
+			for _, before := range []uint64{0, 180, 150, 137} {
+				var want []uint64
+				var older uint64
+				for i := len(all) - 1; i >= 0; i-- {
+					p := &all[i]
+					if before > 0 && p.Seq >= before || !tf.pass(p) {
+						continue
+					}
+					want = append(want, p.Seq)
+					if len(want) == int(size) {
+						if p.Seq > all[0].Seq {
+							older = p.Seq
+						}
+						break
+					}
+				}
+				resp := list(t, s, &debugv1.ListAgentTrafficRequest{Filter: flt, PageSize: size, BeforeSeq: before})
+				if got := seqs(resp.GetPackets()); !slices.Equal(got, want) || resp.GetOlderSeq() != older || resp.GetNextSeq() != 201 {
+					t.Errorf("%v size %d before %d: %v older %d next %d; want %v older %d next 201",
+						flt, size, before, got, resp.GetOlderSeq(), resp.GetNextSeq(), want, older)
+				}
+			}
+		}
+	}
+}
+
+// TestFilteredEfficiencyIsCopyThenFilter holds the efficiency report, which the ring now
+// filters before it copies, to the report over a ring that holds only the packets the filter
+// passes, for the route, agent and session filters on a ring that wrapped. Only the Seqs
+// differ, since the second ring numbers its packets from 1, so they are checked on their own.
+func TestFilteredEfficiencyIsCopyThenFilter(t *testing.T) {
+	s, ring := mixedRing(t)
+	all, _, _ := ring.Since(0, make([]agenttap.Packet, 0, 64))
+	for _, req := range []*debugv1.GetAgentEfficiencyRequest{
+		{Route: "anthropic"},
+		{Route: agenttap.OTLPProvider},
+		{Agent: "codex"},
+		{Session: "s1"},
+		{Agent: "claude", Session: "s4", Route: "openai"},
+	} {
+		tf := trafficFilter{agent: req.GetAgent(), session: req.GetSession(), route: req.GetRoute()}
+		only, onlyRing := newTapServer(t, 64)
+		var from, to uint64
+		for i := range all {
+			if p := &all[i]; tf.pass(p) {
+				onlyRing.Push(p)
+				if from == 0 {
+					from = p.Seq
+				}
+				to = p.Seq
+			}
+		}
+		got, err := s.GetAgentEfficiency(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := only.GetAgentEfficiency(t.Context(), &debugv1.GetAgentEfficiencyRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.GetFromSeq() != from || got.GetToSeq() != to {
+			t.Errorf("%v: seqs %d..%d, want %d..%d", req, got.GetFromSeq(), got.GetToSeq(), from, to)
+		}
+		got.FromSeq, got.ToSeq, want.FromSeq, want.ToSeq = 0, 0, 0, 0
+		if !proto.Equal(got, want) {
+			t.Errorf("%v: the report differs from the one over only its packets:\n got %v\nwant %v", req, got, want)
 		}
 	}
 }

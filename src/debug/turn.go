@@ -44,7 +44,7 @@ func (s *Server) GetAgentTurn(_ context.Context, req *debugv1.GetAgentTurnReques
 	// session had a turn) is remembered here, and joins the turn below when it is of this
 	// session or names none, and its call id is one the turn's reply asked for.
 	var pushed uint64
-	scanBack(ring, ring.Last(), sc, func(p *agenttap.Packet) bool {
+	scanBack(ring, ring.Last(), sc, nil, func(p *agenttap.Packet) bool {
 		if pushed == 0 && unturned(p, session) {
 			pushed = p.Seq
 		}
