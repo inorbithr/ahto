@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -176,6 +177,7 @@ type agentSetup struct {
 	tok             *string
 	identity        bool     // the gateway asks every call for a sign-in
 	helper          string   // the command that prints the headers when identity is on
+	listen          string   // host:port of --mcp-url, which the helper and the proxy dial
 	proxy           []string // the command and arguments of the stdio proxy, for agents that cannot run a helper
 	member          bool     // the sessions are the agent credential's, not the node key's
 	claudeEntry     claudeEntry
@@ -369,7 +371,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if e.url != s.url {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
-	if s.identity && s.keptHelper(e.scope) != "" {
+	if h := s.keptHelper(e.scope); s.identity && h != "" && !s.staleHelper(h) {
 		return keep(" (it already has a headers helper)")
 	}
 	tok := ""
@@ -396,6 +398,20 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s", agent, e.scope, s.authName())
 	return true, nil
+}
+
+// staleHelper says whether h is an ahto mcp-headers command, as an older setup wrote it, whose
+// --listen is missing or is not the address of --mcp-url. A helper that is not ahto's is not stale.
+func (s *agentSetup) staleHelper(h string) bool {
+	f := strings.Fields(h)
+	if !slices.Contains(f, "mcp-headers") || s.listen == "" {
+		return false
+	}
+	got := ""
+	if i := slices.Index(f, "--listen"); i >= 0 && i+1 < len(f) {
+		got = strings.Trim(f[i+1], `'"`)
+	}
+	return got != s.listen
 }
 
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
@@ -457,10 +473,18 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
 	// another port than its own protocol.listen.
 	u, err := url.Parse(s.url)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return fmt.Errorf("--mcp-url %q has no host", s.url)
 	}
-	listen := " --listen " + shellQuote(u.Host) + role
+	port := u.Port()
+	if port == "" { // http://host/mcp is port 80, https://host/mcp is 443
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	s.listen = net.JoinHostPort(u.Hostname(), port)
+	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
 		s.helper = prefix + " ahto mcp-headers" + listen
 		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)

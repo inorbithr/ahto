@@ -251,6 +251,8 @@ Found and decided:
   docs/identity.md was wrong; its "When it applies" now has two conditions and says loopback
   callers need a session too. docs/gateway.md already said so.
 
-Built: `cli/setup.go` (helper and help text), tests `TestSetupHelperPrefixKeepsTheMCPURLPort` and
-`TestSetupClaudeEntryScope`, and the two docs pages. Seen but left: docs/debugger.md line 316
-says "On a loopback gateway nothing changes: no sign-in", true only without `authority.member`.
+Built: `cli/setup.go` (the helper's address from `--mcp-url`, with the scheme's default port when the URL has none; `refresh` replaces an `ahto mcp-headers` helper whose `--listen` is missing or differs, and leaves a helper ahto did not write alone; help text), tests
+`TestSetupHelperPrefixKeepsTheMCPURLPort`, `TestSetupHelperAddressFromTheURL`,
+`TestSetupRepairsAHelperWithTheWrongAddress` and `TestSetupClaudeEntryScope`, and the docs pages
+mcp.md, identity.md and debugger.md (which said a loopback gateway has no sign-in; it now says a
+session is needed when the node holds the authority log). Nothing was left unfixed.

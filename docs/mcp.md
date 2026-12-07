@@ -341,7 +341,10 @@ ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "d
 writes `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088` as the helper: the host and
 port of `--mcp-url`, so it dials the port the gateway was started on, not the container's
 `protocol.listen`. Without `--helper-prefix` the helper is this binary with the same `--listen`.
-`ahto mcp-proxy` for the other agents gets the same `--url`.
+`ahto mcp-proxy` for the other agents gets the same `--url`. A `--mcp-url` with no port means
+the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an
+older version wrote with no `--listen` or another one: its `ahto mcp-headers` helper is replaced,
+and a helper that is not `ahto mcp-headers` is left alone.
 
 `ahto setup` writes the Claude Code entry at user scope, like the skill and the other agents'
 entries: one gateway per machine, in every project. With `--agent-role owner` that puts a helper

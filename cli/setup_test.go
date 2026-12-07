@@ -408,6 +408,67 @@ func TestSetupClaudeEntryScope(t *testing.T) {
 	}
 }
 
+// The helper's address comes from --mcp-url: the port of the URL, or the scheme's default, a
+// bracketed IPv6 host stays bracketed, and a URL with no host is refused.
+func TestSetupHelperAddressFromTheURL(t *testing.T) {
+	for url, want := range map[string]string{
+		"http://127.0.0.1/mcp":      "--listen 127.0.0.1:80",
+		"https://localhost/mcp":     "--listen localhost:443",
+		"http://[::1]:8088/mcp":     "--listen '[::1]:8088'",
+		"http://127.0.0.1:8088/mcp": "--listen 127.0.0.1:8088",
+	} {
+		s, _, _ := fakeSetup(t, "claude")
+		s.url = url
+		if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || !strings.HasSuffix(s.helper, want) {
+			t.Errorf("%s: helper %q, want suffix %q (%v)", url, s.helper, want, err)
+		}
+	}
+	for _, bad := range []string{"not a url", "http:///mcp", "://x"} {
+		s, _, _ := fakeSetup(t, "claude")
+		s.url = bad
+		if err := s.chooseAuth(t.Context(), "on", ""); err == nil || !strings.Contains(err.Error(), "has no host") && !strings.Contains(err.Error(), "--mcp-url") {
+			t.Errorf("%q: want a clear error, got %v", bad, err)
+		}
+	}
+}
+
+// An entry written by an older setup has a helper with no --listen or another one than the
+// address of --mcp-url: setup replaces it in its scope. A helper that is not ahto mcp-headers
+// is left alone (#1128).
+func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name, helper string
+		replaced     bool
+	}{
+		{"no listen", "docker exec ahto ahto mcp-headers", true},
+		{"another port", "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member", true},
+		{"the same port", "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088", false},
+		{"not ahto's", "/usr/local/bin/my-headers", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, calls := fakeSetup(t, "claude")
+			s.url = "http://127.0.0.1:8088/mcp"
+			if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
+				t.Fatal(err)
+			}
+			entry, _ := json.Marshal(map[string]any{"type": "http", "url": s.url, "headersHelper": tc.helper})
+			if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(`{"mcpServers":{"ahto":`+string(entry)+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.capture = func(name string, args ...string) (string, error) {
+				*calls = append(*calls, name+" "+strings.Join(args, " "))
+				return claudeGet("User", s.url), nil
+			}
+			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(*calls) == 3 && strings.Contains((*calls)[2], "--listen 127.0.0.1:8088"); got != tc.replaced {
+				t.Errorf("replaced=%v, want %v: %q", got, tc.replaced, *calls)
+			}
+		})
+	}
+}
+
 func TestSetupChoosesAuth(t *testing.T) {
 	s, _, _ := fakeSetup(t, "claude")
 	s.probe = func(context.Context, string) (bool, error) { return true, nil }
@@ -533,8 +594,8 @@ func TestSetupAutoKeepsAnEntryWhenTheGatewayIsUnreachable(t *testing.T) {
 func TestSetupKeepsAnEntryThatHasAHelper(t *testing.T) {
 	for _, scope := range []string{"User", "Local"} {
 		s, out, calls := fakeSetup(t, "claude")
-		s.identity, s.helper, s.cwd = true, "host-binary mcp-headers", "/work/proj"
-		entry := `{"type":"http","url":"http://127.0.0.1:8080/mcp","headersHelper":"docker exec ahto ahto mcp-headers"}`
+		s.identity, s.helper, s.cwd, s.listen = true, "host-binary mcp-headers", "/work/proj", "127.0.0.1:8080"
+		entry := `{"type":"http","url":"http://127.0.0.1:8080/mcp","headersHelper":"docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080"}`
 		conf := `{"mcpServers":{"ahto":` + entry + `}}`
 		if scope == "Local" {
 			conf = `{"projects":{"/work/proj":{"mcpServers":{"ahto":` + entry + `}}}}`
