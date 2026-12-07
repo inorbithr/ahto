@@ -134,7 +134,10 @@ func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
 		nt, pt := p2pStatusTables(all)
 		err = printP2PStatus(cmd, w, all, nt, pt)
 		if err == nil && textOutput(cmd) && cmd.String("output") != "csv" {
-			err = printAuthorityLine(ctx, cmd, w)
+			err = printAddressNotes(ctx, c, w, all)
+			if err == nil {
+				err = printAuthorityLine(ctx, cmd, w)
+			}
 		}
 		if err == nil && len(failed) > 0 {
 			err = fmt.Errorf("p2p: no status for network %s", strings.Join(failed, ", "))
@@ -193,6 +196,39 @@ func p2pStatusTables(all []p2pNetworkStatus) (nets, peers table) {
 		}
 	}
 	return nets, peers
+}
+
+// printAddressNotes says what the tables leave out when a network cannot be reached from
+// outside: this node advertises only private, loopback or link-local addresses, or a
+// member has no address this node may dial. It asks GetSelf and ListMembers; a gateway
+// that does not answer them (an older one) adds nothing.
+func printAddressNotes(ctx context.Context, c p2pv1.P2PServiceClient, w io.Writer, all []p2pNetworkStatus) error {
+	for _, s := range all {
+		id := s.Network.GetId()
+		if s.Err != "" {
+			continue
+		}
+		if self, err := c.GetSelf(ctx, &p2pv1.GetSelfRequest{Network: id}); err == nil && self.GetPrivateOnly() {
+			if _, err := fmt.Fprintf(w, "\n%s: this node advertises only private addresses (%s); a peer outside its network cannot dial it. Set announce to an address they can reach (docs/p2p.md).\n",
+				id, strings.Join(self.GetAddrs(), ", ")); err != nil {
+				return err
+			}
+		}
+		ms, err := c.ListMembers(ctx, &p2pv1.ListMembersRequest{Network: id})
+		if err != nil {
+			continue
+		}
+		for _, m := range ms.GetMembers() {
+			if !m.GetNoDialableAddress() {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "\n%s: member %s (%s) has no dialable address: it announces only private, loopback or link-local addresses. It must set announce, or dial this node.\n",
+				id, records.Dash(m.GetName()), m.GetPeerId()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // printAuthorityLine says what a node outside authority.voters would otherwise leave
