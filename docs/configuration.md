@@ -88,6 +88,7 @@ lake:
     enabled: true          # parse the new source files after each crawl; --no-parse skips it once
     syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
     max_bytes: 4194304     # larger source files are skipped; at most 1 GiB
+    workers: 0             # parse workers; 0 is one per CPU, fewer when the memory limits hold fewer (256 MiB each)
     skip_generated: true   # skip generated source files
     min_free_bytes: 1073741824  # a parse slice stops with an error when its estimated output plus this does not fit in the data disk's free space; 0 keeps no reserve, negative turns the check off
   derive:
