@@ -79,9 +79,9 @@ fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get
 Two things come before every tag (since 2026-12-06: v0.1.9 was tagged without them, its
 macOS and light builds stamped `-dirty`, and nothing was published):
 
-1. **The overview.** The commit has `docs/releases/<tag>.md`, written as described in
-   [Release highlights](#release-highlights). The release's first job fails without it. Only a
-   pre-release tag, such as `v0.2.0-rc.1`, may go without one.
+1. **The overview.** The commit has the release's highlights, `docs/releases/<tag>.md`.
+   [Release highlights](#release-highlights) says what goes in it and which tags may go
+   without it.
 2. **A green rehearsal of that commit.** Run the release workflow by hand on `main` with the
    tag it will get. It runs every job that needs no secret the way the tag push will: the tag
    and overview check, the web app, every full and light build with its version check and
