@@ -561,3 +561,20 @@ Stays, with the reason:
   issue #572.
 
 No alert was dismissed; the ones above that stay remain visible on the page.
+
+### Dismissal (2026-12-07, owner-approved)
+
+The owner gave the explicit go to dismiss the file-level alerts if safe. The five file-level
+Token-Permissions and Pinned-Dependencies alerts are by-design and already-mitigated (verdict
+and evidence above and re-verified against `origin/main`: each workflow's `permissions:` is
+job-scoped least privilege; `Dockerfile.query-service`'s `AHTO_IMAGE` is an overridable ARG
+that deploy pins by digest; `deploy-check.sh`'s `apt-get` runs in a throwaway `ahto-role-check`
+container whose base is digest-pinned). They were dismissed on the code-scanning page as
+`won't fix`, each with a one-line evidence comment pointing here: #4 (`ci-image.yml`),
+#16 (`ci.yml` prune-cache), #18 (`release.yml` publish), #20 (`deploy-check.sh`),
+#22 (`Dockerfile.query-service`). The five structural, no-file alerts stay open by design:
+#2 Branch-Protection (gated — branch protection stays off until the owner says), #7 Code-Review,
+#8 Maintained (clears with repo age), #9 CII-Best-Practices (badge), #13 Vulnerabilities (the
+non-applicable kad-dht advisory, covered by VEX / issue #572). The standing posture is unchanged
+— alerts stay visible and none is dismissed without the owner's explicit approval; this records
+the one approved exception so a sweep does not re-flag or re-ask.
