@@ -104,7 +104,7 @@ answered from memory;
 `truncated`), as `git diff-tree -p` prints it; `path` keeps the changes under a path and
 `max_bytes` (default 1 MiB, at most 3 MiB, so the answer fits the gateway's 4 MiB message) cuts it at a whole line. `ahto show` prints it. To search diffs: the
 commits that changed a path are `history`, `changes_since` with `path` or the `path_changes`
-table, and the commits that added or removed an exact text are `introduced_by`.
+table, and the commits that added or removed an exact text are `introduced_by`; with `match=regex` its `text` is a regular expression (RE2, at most 1000 bytes, not empty-matching) and it lists the commits that change how many times it matches in a file, as `git log -S --pickaxe-regex`. An invalid pattern is `invalid_argument`.
 `changes_since` takes `rev` (a branch, tag, commit id or a short id) and gives the
 commits after it that are reachable from the head, newest first, merges left out: commit,
 time, author (no email), subject, body, the files and the paths. `path` keeps the commits
