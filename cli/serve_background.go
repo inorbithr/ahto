@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -276,6 +277,25 @@ func healthy(ctx context.Context, base string) bool {
 	return res.StatusCode == http.StatusOK
 }
 
+// verboseHealth is what the gateway at base says at /healthz?verbose.
+func verboseHealth(ctx context.Context, base string) (h struct {
+	RestartsRecent  int    `json:"restarts_recent"`
+	LastUncleanStop string `json:"last_unclean_stop"`
+}, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz?verbose", nil)
+	if err != nil {
+		return h, false
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return h, false
+	}
+	defer func() { _ = res.Body.Close() }()
+	return h, res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&h) == nil
+}
+
 // logTail is the last lines of the log from byte offset from, the start of this run.
 func logTail(path string, from int64) string {
 	b, err := os.ReadFile(path)
@@ -353,5 +373,12 @@ func serveStatus(ctx context.Context, cmd *ucli.Command) error {
 		up = time.Since(fi.ModTime()).Round(time.Second)
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, "ahto serve is running on %s (PID %d, up %s, lake %s)\nlog: %s\n", r.Listen, r.PID, up, r.Data, serveLogPath(dir, port))
+	if err != nil {
+		return err
+	}
+	// The restart record, from the server itself (/healthz?verbose). A loop shows here.
+	if h, ok := verboseHealth(ctx, "http://"+r.Listen); ok {
+		_, err = fmt.Fprintf(cmd.Root().Writer, "restarts_recent: %d\nlast_unclean_stop: %s\n", h.RestartsRecent, orNone(h.LastUncleanStop))
+	}
 	return err
 }
