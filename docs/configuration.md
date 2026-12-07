@@ -104,7 +104,10 @@ A stage of a run (a parse run's candidates, measure and Supersede, a derive, a c
 gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
 `stage_memory`, by default half of `query_memory`. The two limits together are held to half
 of the memory the process may use: when they are over, both are cut by the same factor (the
-default `query_memory: 50%` and its half share are 75%, so they run as 33% and 17%). That
+default `query_memory: 50%` and its half share are 75%, so they run as 33% and 17%), and one
+warning (`lake: query_memory and stage_memory are cut so both fit half of the host's memory`)
+says so once per process. A `stage_memory` larger than `query_memory` is allowed; raising it
+lowers the gateway engine's share once the two are over half of the host. That
 keeps the Go heap's derived limit at a quarter of the memory or more and a quarter free for
 what no budget counts (DuckDB past its limit, tree-sitter, stacks). Every engine also gets a
 thread count: `query_threads`, else one per CPU or fewer when its memory holds fewer at

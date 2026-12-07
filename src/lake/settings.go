@@ -12,7 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 	"github.com/inorbithr/ahto/src/git"
@@ -273,9 +276,25 @@ func (l Limits) budgets(total uint64) (query, stage int64, ok bool) {
 		}
 	}
 	if half := int64(total) / 2; total > 0 && q+st > half {
-		q, st = int64(float64(q)*float64(half)/float64(q+st)), int64(float64(st)*float64(half)/float64(q+st))
+		cutQ, cutSt := int64(float64(q)*float64(half)/float64(q+st)), int64(float64(st)*float64(half)/float64(q+st))
+		warnCut(q, cutQ, st, cutSt, total)
+		q, st = cutQ, cutSt
 	}
 	return q, st, true
+}
+
+// warned is the cuts already logged, so a process that asks for its budgets many times says it once.
+var warned sync.Map
+
+// warnCut logs, once per distinct cut, that query_memory and stage_memory were cut to fit half
+// of the host.
+func warnCut(q, cutQ, st, cutSt int64, total uint64) {
+	key := [5]int64{q, cutQ, st, cutSt, int64(total)}
+	if _, dup := warned.LoadOrStore(key, true); dup {
+		return
+	}
+	log.Warn().Int64("query_memory", q).Int64("query_memory_now", cutQ).Int64("stage_memory", st).Int64("stage_memory_now", cutSt).
+		Uint64("host_memory", total).Msg("lake: query_memory and stage_memory are cut so both fit half of the host's memory")
 }
 
 // DuckDBBytes is the memory the DuckDB engines of one process may take together: the engine

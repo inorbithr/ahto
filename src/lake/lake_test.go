@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
@@ -556,5 +557,33 @@ func TestManifestRejectsNonLocalPaths(t *testing.T) {
 	}
 	if _, err := decodeManifest(strings.NewReader(string(b)), "lake1"); err != nil {
 		t.Errorf("a local-path manifest was rejected: %v", err)
+	}
+}
+
+// When query_memory and stage_memory are cut to fit half of the host, one warning says so, once
+// per process; budgets that fit say nothing.
+func TestBudgetCutWarns(t *testing.T) {
+	const gib = 1 << 30
+	var out bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&out)
+	defer func() { log.Logger = old }()
+	warned.Clear()
+
+	(Limits{QueryMemory: "3GB"}).DuckDBBytes(10 * gib) // 4.5 GB of 5.4 GB: fits
+	if out.Len() != 0 {
+		t.Fatalf("a warning for budgets that fit: %s", out.String())
+	}
+	l := Limits{QueryMemory: "4GB"} // 4 GB and 2 GB are over half of 10 GiB
+	l.DuckDBBytes(10 * gib)
+	l.StageLimit(10 * gib)
+	l.QueryLimit(10 * gib)
+	if n := strings.Count(out.String(), "\n"); n != 1 {
+		t.Fatalf("%d warning lines, want 1: %q", n, out.String())
+	}
+	for _, want := range []string{`"level":"warn"`, `"query_memory":4000000000`, `"query_memory_now":3579139413`, `"stage_memory":2000000000`, `"stage_memory_now":1789569706`, "cut so both fit half"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("warning %q misses %s", out.String(), want)
+		}
 	}
 }
