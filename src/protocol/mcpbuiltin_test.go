@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 )
@@ -147,4 +149,42 @@ func TestMCPDirectBuiltinsNeedHook(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Errorf("without the hook: %+v, %v", res, err)
 	}
+}
+
+// function_call given the name of an MCP tool says it is a tool, not a function; a name no
+// tool has keeps the backend's own not_found.
+func TestFunctionCallToolNameHint(t *testing.T) {
+	stub := &fnNotFound{}
+	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
+	_, url := serveWith(t, Settings{WriteToken: "s3cret-write-token"}, Options{Local: []Local{fn}, Builtin: func(string) bool { return true }})
+	cs := connectTo(t, url+"/mcp")
+	call := func(name string) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError || len(res.Content) == 0 {
+			t.Fatalf("%s: want a tool error, got %+v", name, res)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	got := call("function_list")
+	for _, want := range []string{"not_found", "function_list is a tool, not a function", "call it directly", "function_list names the functions"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("tool name: %q lacks %q", got, want)
+		}
+	}
+	if got := call("no_such_thing"); strings.Contains(got, "is a tool") || !strings.Contains(got, "no function") {
+		t.Errorf("unknown name: %q", got)
+	}
+}
+
+// fnNotFound answers every Call with the not_found the function service gives.
+type fnNotFound struct {
+	functionv1.UnimplementedFunctionServiceServer
+}
+
+func (*fnNotFound) Call(_ context.Context, r *functionv1.CallRequest) (*functionv1.CallResponse, error) {
+	return nil, status.Errorf(codes.NotFound, "no function %q", r.GetName())
 }
