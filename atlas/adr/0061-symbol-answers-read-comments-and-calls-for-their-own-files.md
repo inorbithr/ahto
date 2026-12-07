@@ -206,3 +206,27 @@ share, still scanned the whole table, which is sorted by blob and not by name.
 - `explain_symbol`, `impact`, `explain_change`, `relevant_tests`, `symbol_history` and
   `similar_code` all build their rule through `addRule`, so all of them get it.
 - Measured in Study 0042, "The head symbols of a name".
+
+## Amendment, 2026-12-07: explain_symbol lists and scans the tree once, and only for the sections that use it
+
+A fresh `ahto function call explain_symbol name=ServeMux.Handle --repo golang/go` took a median of
+1252 ms (main d63e700b, loaded Mac). `section=definition` alone took about 580 ms, so a fixed
+floor of about 530 ms sat under every section, including the ones that read no uses or history.
+
+- Cause: the floor was the same work done three times in separate queries. `commitLangs`
+  listed the tree at the commit (`FindQuery`) and scanned it for the five language flags;
+  `files()` built the same `FindQuery` as CTE `f`; `defsOf` ran its own Arrow query over `d`
+  before the main query. The in-process caches (`langProbe`, `defProbe`) never hit on a fresh
+  CLI call.
+- `langsAndDefs` reads the language flags from `f` and the definitions' facts from `d` in one
+  Arrow query over the parts the call already holds (`f` is materialized once), and keeps each
+  answer in `langProbe` and `defProbe` under the keys `commitLangs` and `defsOf` use, so
+  `impact`, `relevant_tests` and a repeated call find them. `probeLangs` and `defsOf` share
+  the same `langsSelect` and `defsSelect` text.
+- The languages and the definitions' files only shape `addUses` (callers, references, tests)
+  and the history. When the sections asked for need neither (definition, doc, members), the
+  probe is not run at all.
+- Same rows, same order: byte-identical jsonl before and after for ServeMux.Handle,
+  Server.Close, Client.Do, `explain_change`, and the sections definition, doc, member,
+  caller, reference, test, history and co_change. Study 0055 has the numbers.
+- A one-shot command (`ahto function call`, `query sql`) no longer runs `warmHeads` for every repository of the lake: `swap` starts it only when `warming` is on (`Start`), as the flag's comment says. The full call went from 1310 ms to 1149 ms. Study 0055.

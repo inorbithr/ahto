@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -861,36 +862,38 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	addRule(p, r, c, call)
 	addDefinitions(p, call, 10)
-	l, err := commitLangs(ctx, r, c)
-	if err != nil {
-		return "", nil, err
-	}
-	if l.rs || l.js || hist {
-		d, err := defsOf(ctx, r, c, call, p)
-		if err != nil {
+	// The languages and the definitions' files only shape the uses and the history: a read of
+	// the definition, doc, members or the like alone needs neither.
+	callers, refs := want("caller", "test"), want("reference", "test")
+	var (
+		l langs
+		d defFacts
+	)
+	if callers || refs || hist {
+		if l, d, err = langsAndDefs(ctx, r, c, p); err != nil {
 			return "", nil, err
 		}
 		l.rs, l.js = l.rs && d.rs, l.js && d.js
-		if hist {
-			// h is the history of the definitions' own files, their paths written into the
-			// query as constants, so the scan of the changes reads only their row groups.
-			h, err := r.ChangesOfPathsQuery(ctx, c, d.paths)
-			if err != nil {
-				return "", nil, err
-			}
-			p.add("h", h)
-			addHistory(p, call)
-			// sc is the commits that changed the symbol; ha is every path those commits
-			// changed, so the co-changes are counted over the whole tree.
-			p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
-			p.sql("ha", r.ChangedPathsSQL("SELECT commit_oid FROM sc"))
-			if want("history") {
-				addBodies(p, "sc", "true", query.BodyCap)
-			}
+	}
+	if hist {
+		// h is the history of the definitions' own files, their paths written into the
+		// query as constants, so the scan of the changes reads only their row groups.
+		h, err := r.ChangesOfPathsQuery(ctx, c, d.paths)
+		if err != nil {
+			return "", nil, err
+		}
+		p.add("h", h)
+		addHistory(p, call)
+		// sc is the commits that changed the symbol; ha is every path those commits
+		// changed, so the co-changes are counted over the whole tree.
+		p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+		p.sql("ha", r.ChangedPathsSQL("SELECT commit_oid FROM sc"))
+		if want("history") {
+			addBodies(p, "sc", "true", query.BodyCap)
 		}
 	}
 	name, _, _, _ := symbolName(call)
-	addUses(p, r, c, l, want("caller", "test"), want("reference", "test"), name)
+	addUses(p, r, c, l, callers, refs, name)
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	branches := map[string]string{
 		"definition": `
@@ -1461,13 +1464,8 @@ type defFacts struct {
 // of the snapshot at c and the call alone, so the answer is kept for the three: an agent asks
 // about one name through explain, impact and tests.
 func defsOf(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (defFacts, error) {
-	// The key is the query and its arguments: tools build d differently from the same args.
-	q := p.with(`SELECT path,
-  coalesce(bool_or(container IS NULL AND ` + filerole.EndsWith("path", filerole.RustExts) + `), false),
-  coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
-FROM d GROUP BY path ORDER BY path`)
-	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
-	return probeOnce(defProbe, langKey{r.Position(), c, r.Snapshot, string(h[:])}, func() (defFacts, error) {
+	q := p.with(defsSelect)
+	return probeOnce(defProbe, defKey(r, c, p, q), func() (defFacts, error) {
 		rd, err := r.Arrow(ctx, query.Named{SQL: q, Args: p.args})
 		if err != nil {
 			return defFacts{}, err
@@ -1475,21 +1473,84 @@ FROM d GROUP BY path ORDER BY path`)
 		defer rd.Release()
 		var d defFacts
 		for rd.Next() {
-			b := rd.RecordBatch()
-			path, ok := b.Column(0).(interface{ Value(int) string })
-			rs, ok1 := b.Column(1).(*array.Boolean)
-			js, ok2 := b.Column(2).(*array.Boolean)
-			if !ok || !ok1 || !ok2 {
-				return defFacts{}, fmt.Errorf("explain: definitions read as %s", b.Schema())
-			}
-			for i := range int(b.NumRows()) {
-				// Value shares the batch's memory, which the reader frees on Release.
-				d.paths = append(d.paths, strings.Clone(path.Value(i)))
-				d.rs, d.js = d.rs || rs.Value(i), d.js || js.Value(i)
+			if err := d.read(rd.RecordBatch(), 0); err != nil {
+				return defFacts{}, err
 			}
 		}
 		return d, rd.Err()
 	})
+}
+
+// defsSelect is the facts of d, one row per path: the path and whether it holds a Rust and a
+// JS definition that is not a member.
+var defsSelect = `SELECT path,
+  coalesce(bool_or(container IS NULL AND ` + filerole.EndsWith("path", filerole.RustExts) + `), false),
+  coalesce(bool_or(container IS NULL AND ` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false)
+FROM d GROUP BY path ORDER BY path`
+
+// defKey is the key of the facts of q, the query defsSelect is in. The key is the query and its
+// arguments: tools build d differently from the same args.
+func defKey(r *query.Repo, c git.OID, p *parts, q string) langKey {
+	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
+	return langKey{r.Position(), c, r.Snapshot, string(h[:])}
+}
+
+// read adds the rows of b to d: the path, rs and js at the columns from, from+1 and from+2.
+// A row with no path (no definition) adds nothing.
+func (d *defFacts) read(b arrow.RecordBatch, from int) error {
+	path, ok := b.Column(from).(interface {
+		Value(int) string
+		IsNull(int) bool
+	})
+	rs, ok1 := b.Column(from + 1).(*array.Boolean)
+	js, ok2 := b.Column(from + 2).(*array.Boolean)
+	if !ok || !ok1 || !ok2 {
+		return fmt.Errorf("explain: definitions read as %s", b.Schema())
+	}
+	for i := range int(b.NumRows()) {
+		if path.IsNull(i) {
+			continue
+		}
+		// Value shares the batch's memory, which the reader frees on Release.
+		d.paths = append(d.paths, strings.Clone(path.Value(i)))
+		d.rs, d.js = d.rs || rs.Value(i), d.js || js.Value(i)
+	}
+	return nil
+}
+
+// langsAndDefs is commitLangs and defsOf for explain_symbol, read in one query over the tree f
+// and the definitions d the parts already hold, so the tree is listed and scanned once, not
+// once for each. Each answer is kept as commitLangs and defsOf keep it, so the next tool at
+// the commit (impact, tests) finds it, and both kept is no query at all.
+func langsAndDefs(ctx context.Context, r *query.Repo, c git.OID, p *parts) (langs, defFacts, error) {
+	lk, dk := langKey{pos: r.Position(), c: c}.String(), defKey(r, c, p, p.with(defsSelect)).String()
+	l, okl := langProbe.Get(lk)
+	d, okd := defProbe.Get(dk)
+	if okl && okd {
+		return l, d, nil
+	}
+	rd, err := r.Arrow(ctx, query.Named{SQL: p.with(`SELECT lg.*, dd.* FROM (` + langsSelect + ` FROM f) lg LEFT JOIN (` + defsSelect + `) dd ON true ORDER BY dd.path`), Args: p.args})
+	if err != nil {
+		return langs{}, defFacts{}, err
+	}
+	defer rd.Release()
+	l, d = langs{}, defFacts{}
+	for rd.Next() {
+		b := rd.RecordBatch()
+		if b.NumRows() == 0 {
+			continue
+		}
+		l = langsOf(b)
+		if err := d.read(b, 5); err != nil {
+			return langs{}, defFacts{}, err
+		}
+	}
+	if err := rd.Err(); err != nil {
+		return langs{}, defFacts{}, err
+	}
+	langProbe.Add(lk, l)
+	defProbe.Add(dk, d)
+	return l, d, nil
 }
 
 // defLangs narrows l, the languages of the tree, to those of the definitions d the uses are
@@ -1523,28 +1584,34 @@ func defFactsSize(d defFacts) int64 {
 	return n
 }
 
+// langsSelect is the languages of a table f of paths: one row, the five columns of langs.
+var langsSelect = `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
+  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
+  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false)`
+
+// langsOf is the langs of the first row of b, the columns of langsSelect.
+func langsOf(b arrow.RecordBatch) langs {
+	v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
+	return langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
+}
+
 func probeLangs(ctx context.Context, r *query.Repo, c git.OID) (langs, error) {
 	f, err := r.FindQuery(ctx, c, "", "")
 	if err != nil {
 		return langs{}, err
 	}
 	defer f.Release()
-	rd, err := r.Arrow(ctx, query.Named{SQL: `SELECT coalesce(bool_or(` + filerole.EndsWith("path", filerole.RustExts) + `), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.JSExtsSQL + `)), false),
-  coalesce(bool_or(` + manifestTestRow("path") + `), false), coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.CSharpExts) + `)), false),
-  coalesce(bool_or(` + extOf("path") + ` IN (` + filerole.ExtsSQL(filerole.JVMExts) + `)), false) FROM (` + f.SQL + `)`, Args: f.Args})
+	rd, err := r.Arrow(ctx, query.Named{SQL: langsSelect + ` FROM (` + f.SQL + `)`, Args: f.Args})
 	if err != nil {
 		return langs{}, err
 	}
 	defer rd.Release()
 	var l langs
 	for rd.Next() {
-		b := rd.RecordBatch()
-		if b.NumRows() == 0 {
-			continue
+		if b := rd.RecordBatch(); b.NumRows() > 0 {
+			l = langsOf(b)
 		}
-		v := func(i int) bool { col, ok := b.Column(i).(*array.Boolean); return ok && col.Len() > 0 && col.Value(0) }
-		l = langs{rs: v(0), js: v(1), manifest: v(2), cs: v(3), jvm: v(4)}
 	}
 	return l, rd.Err()
 }
