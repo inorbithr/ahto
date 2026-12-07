@@ -63,6 +63,17 @@ published are kept, and a later `ahto parse` continues. To allow a tighter disk,
 setting in the `lake.parse` section of the configuration, for example `min_free_bytes: 0`
 for no reserve.
 
+## Memory and workers
+
+A parse runs one worker per CPU, and each worker keeps tree-sitter's C memory, which sits
+outside the Go heap (`GOMEMLIMIT`) and outside DuckDB's `lake.limits.query_memory`. On a
+gateway with a memory cap, such as a systemd `MemoryMax` or a container limit, that memory
+adds up with the other two, so the worker count is the smaller of the CPUs and what the
+memory left over by those two limits holds, at 256 MiB per worker: a 10 GiB unit with
+`query_memory: 3GB` holds 10 workers, a 4 GiB host with the default `query_memory` 4. `lake.parse.workers` sets the count yourself;
+0, the default, derives it. A host without a limit, or with plenty of memory, keeps one
+worker per CPU. The source bytes in flight stay bounded by `lake.parse.max_bytes`.
+
 ## Syntax trees
 
 `ahto inspect --ast <ref>:<path>` prints the syntax tree of one file, and the `GetSyntax`

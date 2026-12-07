@@ -138,6 +138,10 @@ type Parse struct {
 	// MaxBytes is the largest blob parsed; a larger one gets parse_status skipped_size.
 	// Default 4 MiB, at most 1 GiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// Workers is how many blobs the parse stage parses at once. 0 derives it from the
+	// machine's memory and the CPUs (ParseWorkers): a parse worker keeps tree-sitter's C
+	// memory outside the Go heap and outside DuckDB's limit. Default 0.
+	Workers int `yaml:"workers"`
 	// SkipGenerated leaves out blobs go-enry marks generated (parse_status
 	// skipped_generated). Default true.
 	SkipGenerated bool `yaml:"skip_generated"`
@@ -239,6 +243,29 @@ func (l Limits) GoMemoryLimit(total uint64) int64 {
 		n -= q
 	}
 	return max(n, int64(total)/4)
+}
+
+// ParseWorkerBytes is the memory one parse worker keeps outside the Go heap and outside
+// DuckDB's limit: tree-sitter's C allocations and the allocator's arenas (atlas/studies/0007).
+const ParseWorkerBytes = 256 << 20
+
+// ParseWorkers is how many blobs the parse stage parses at once on a host with total bytes
+// of memory (sysmem.Total) and procs CPUs: lake.parse.workers when it is set, else procs,
+// less when the memory that Go's limit and query_memory leave free (GoMemoryLimit keeps a
+// quarter of total for what neither counts) holds fewer workers at ParseWorkerBytes each.
+// At least 1. Total 0 (unknown) gives procs.
+func (s Settings) ParseWorkers(procs int, total uint64) int {
+	if s.Parse.Workers > 0 {
+		return s.Parse.Workers
+	}
+	if total == 0 {
+		return max(procs, 1)
+	}
+	free := int64(total) - s.Limits.GoMemoryLimit(total)
+	if q, err := MemoryBytes(cmp.Or(s.Limits.QueryMemory, "50%"), total); err == nil && q > 0 {
+		free -= q
+	}
+	return max(1, min(procs, int(free/ParseWorkerBytes)))
 }
 
 // DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage
@@ -373,6 +400,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
+	}
+	if s.Parse.Workers < 0 {
+		errs = append(errs, fmt.Errorf("lake.parse.workers: %d is negative", s.Parse.Workers))
 	}
 	if !slices.Contains([]string{ContentBaseline, ContentAll, ContentNone}, s.Content.Scope) {
 		errs = append(errs, fmt.Errorf("lake.content.scope: %q is not baseline, all or none", s.Content.Scope))

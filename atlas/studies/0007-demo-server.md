@@ -2051,6 +2051,26 @@ The lake-wide backlog is no longer parsed by syncs. A sliced `ahto parse` can dr
 
 Not proven: a full day of scheduled syncs on the live unit with the new slicing, and the free-space margin once the backlog is drained.
 
+## A parse inside serve and the memory outside Go's limit (2026-12-07, #1118)
+
+What happened: at 16:09 UTC a scheduled sync parsing 904,206 source files of one repository took the demo process to 9.96 GB anonymous memory, and the kernel killed it (cap 10 GB, `GOMEMLIMIT=4GiB`, `query_memory: 3GB`, 8 CPUs, `syntax_nodes` off). With `GOMAXPROCS=4` the same kind of parse levelled at about 7 GB. The issue read the 3 GB difference as memory that grows with the parse workers and sits outside both limits.
+
+Measured on a build host (not the demo unit): torvalds/linux crawled with `--depth 250` (539,922 commits, 1,479,607 blobs, 1,089,849 source files parsed), `ahto parse` with `syntax_nodes` off in a systemd scope with `MemoryMax=10G`, `GOMEMLIMIT=4GiB`, `query_memory: 3GB`. RSS from `/proc` (RssAnon) once a second, Go heap from `GODEBUG=gctrace=1`:
+
+| Workers | Peak anonymous | Largest Go heap | Other (C, runtime) | Wall |
+|---|---|---|---|---|
+| 8 | 1.53 GiB | 1.10 GiB | about 0.4 GiB | 1660 s |
+| 5 | 1.38 GiB | 1.09 GiB | about 0.3 GiB | 2552 s |
+| 4 | 1.17 GiB | 0.87 GiB | about 0.3 GiB | 3344 s |
+
+The 5 and 4 worker runs shared the host with another parse, so their wall times are only a rough guide (an unshared bench is in the PR). Main consumer: the Go heap (table buffers, parquet row groups, trees converted to rows), 70 to 75% of the process. Tree-sitter's C memory and the allocator's arenas are about 0.3 to 0.4 GiB at 8 workers, 30 to 50 MiB per worker. Tree-sitter trees are bounded by `lake.parse.max_bytes` (the budget holds 4 MiB of source, about 200 MB of trees, for all workers together). Anonymous memory stayed flat over the 27 minute run: no leak. The cgroup's `memory.current` sat at the 10 GB cap in every run, but that is the page cache of the git objects read (RssFile is 0.1 GiB), which the kernel reclaims; it is not what the OOM killer counts.
+
+So the 3 GB did not reproduce here, and what grows with the workers is 30 to 90 MiB each. What the incident process had that these runs did not: a 190 GB lake whose DuckDB engine works over the large parsing tables (`query.Supersede` and the seen indexes at the end of each slice), the gateway's own indexes and queries, and DuckDB's threads, which `GOMAXPROCS` does not change. Whether DuckDB goes past `memory_limit` there with many threads is not measured and is a follow-up.
+
+Decision: the worker count is now the smallest of `lake.parse.workers` (0 derives), the CPUs and what the memory left by Go's limit and `query_memory` holds at 256 MiB per worker (`Settings.ParseWorkers`; at least 1). 256 MiB is five times the measured cost and covers one worker on a 4 MB file; the in-flight source budget stays `max_bytes`. On the demo unit it derives 8, so it does not cut the demo's parse, and it protects smaller hosts (a 4 GiB host gets 4). Fewer workers cost time, about 1.9x at half the workers on this parse, for 0.36 GiB less, so the default is not tightened without a measured gap. An operator who needs the 7 GB level sets `lake.parse.workers: 4`.
+
+Not proven: the demo unit's 9.96 GB, which these runs did not reproduce.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

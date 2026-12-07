@@ -47,7 +47,8 @@ type RunOptions struct {
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
-	// Workers is how many blobs are parsed at once. Default GOMAXPROCS.
+	// Workers is how many blobs are parsed at once. Default: lake.parse.workers, else
+	// GOMAXPROCS or fewer when the memory settings hold fewer (Settings.ParseWorkers).
 	Workers int
 	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
 	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
@@ -412,7 +413,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 
 	workers := o.Workers
 	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
+		workers = l.Settings().ParseWorkers(runtime.GOMAXPROCS(0), lake.HostMemory())
 	}
 	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
 	jobs := make(chan job, 4*workers)
