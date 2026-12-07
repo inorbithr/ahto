@@ -4587,30 +4587,43 @@ Decided: do the filtering in the query and do not hold the lake in it.
   superset of the exact test in `HAVING`, so the result is the same blobs, in the same order, as before; Go still checks
   the seen index. `ahto parse --rebuild` skips the filter.
 - The query runs once per range of blob ids (`query.BucketCount`: as few ranges as keep a range within the engine's
-  `memory_limit` at about 2.5 KB per blob, a power of two from 1 to 16, from `SELECT count(*) FROM blobs` and
-  `current_setting('memory_limit')`, which `Engine.EngineMemory` reads; `query.BlobBuckets`, `BlobRange.SQL` in `src/query/buckets.go`,
-  written so the derive stage can use them), and each result is read a row at a time (`Engine.Each`), so the tables
-  DuckDB builds hold a part of the lake. The ranges in order give the blobs in order. A first version always used 16
-  ranges; a review found it 3 to 9 times slower than one query where one fits, and one query alone failed 1 run in 4
-  at 256MB on a 420k-blob lake, while 4, 8 and 16 ranges never failed. So the count follows the lake against the
-  memory limit: 1 range at 2GB on the 420k lake (the speed of main), 8 at 256MB (the engine reports 244 MiB).
+  `memory_limit` at 5000 bytes per row, for the larger of the lake's `blobs` and `tree_files` rows, a power of two from 1
+  to 16; `Engine.EngineMemory` reads `current_setting('memory_limit')`; `query.BlobBuckets` and `BlobRange.SQL` are in
+  `src/query/buckets.go`, written so the derive stage can use them), and each result is read a row at a time
+  (`Engine.Each`), so the tables DuckDB builds hold a part of the lake. The ranges in order give the blobs in order.
+  History of the sizing: a first version always used 16 ranges, which a review found 3 to 9 times slower than one query
+  where one fits, while one query alone failed 1 run in 4 at 256MB on a 420k-blob lake. A second sized by 2500 bytes per
+  blob, which had no margin: on a lake of 930,000 blobs with kubernetes and node the branch still ran out of memory at
+  256MB (10 of 10, at the 16-range cap) and at 512MB (2 of 11), and the cost follows the `tree_files` rows too; a patch
+  at 5000 bytes passed 512MB 8 of 8. So 5000 per row, and the larger of the two counts.
 - Not done: scoping by repository. `blobs`, `file_versions` and `parse_status` are content-addressed and have no
   repository column; a blob seen in two repositories is parsed once, so "the blobs not parsed yet" is the right scope.
 
 Built: `candidatesQuery(bucket, rebuild)` and `candidates(ctx, l, rebuild)` in `src/parse/run.go`;
 `TestCandidatesOnlyNewBlobs` in `src/parse/candidates_test.go` (a second repository crawled after the first was parsed
 lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order, the same
-in 16 ranges as in one); `TestBucketCount` (lake size against memory) and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
+in 16 ranges as in one); `TestBucketCount` (the larger of blobs and tree_files rows, against memory) and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
 version and a generated-only skip stay covered by `TestReparse` and `TestRunSharedGeneratedBlob`.
 
-Proof (2026-12-07, a copy of a local lake of ten repositories: 420,510 blobs, 6.4 million `tree_files` rows, golang/go
-and tokio among them; the machine was at load 25 to 40, so each figure is the range of three runs, in seconds). List
-step on the parsed lake, `query_memory` 2GB / 256MB: main 0.5 to 6.3 / out of memory (3 of 3); branch 0.3 to 2.8 /
-1.9 to 4.2. With a repository of 41,876 parseable blobs added, seconds until the parse starts, 2GB / 256MB: main 8.6
-to 11.6 / out of memory (3 of 3); branch 10.1 to 22.0 (one slow run, the others 10.1 and 12.9) / 11.7 to 15.5. At 2GB the branch runs
-one query like main, so the two differ by the load, not by the code; at 256MB it reads 8 ranges and lists and parses
-everything, where main stops in the list step. A scratch gateway (`ahto serve --stdio`, its own data directory)
-answered `explain_symbol` for a function of the newly parsed repository.
+Proof, a Linux host with 48 cores (2026-12-07; golang/go, tokio and kubernetes crawled in: 829,319 blobs, 49,645
+`tree_files` rows, 597,036 parsed; then golang/tools added, 46,757 blobs). Seconds, three runs each, the value is the
+same in all three unless a range is shown.
+
+| | main, 256MB | branch, 256MB | main, 512MB | branch, 512MB | main, 2GB | branch, 2GB |
+| --- | --- | --- | --- | --- | --- | --- |
+| list step, parsed lake (whole `ahto parse` run) | out of memory | 3.1 | 1.46 | 1.50 | 1.27 | 0.63 |
+| time to parse start, new repository | not run | not run | 2.6 to 3.05 | 3.1 to 3.35 | 2.4 | 2.0 |
+
+At 2GB the branch reads 2 ranges and is faster than main; at
+512MB it reads 8 and costs about 0.5 s more; at 256MB it reads 16 and main fails. Peak RSS at the parse start, 512MB:
+main 550 to 590 MB, branch 450 MB; 2GB: main 1.0 GB, branch 0.7 GB.
+
+The measured floor: on this lake of about 830k blobs main needed 512MB and the branch 256MB. On the lake of 930,000
+blobs with kubernetes and node a review ran, main needed 1GB and the branch 512MB or more, a lake of that size needing
+512MB or more. Earlier on a local lake of 420,510 blobs and 6.4 million `tree_files` rows, with the 2500-byte sizing,
+main failed at 256MB and the branch got through; that margin did not hold on the larger lake, hence 5000.
+A scratch gateway (`ahto serve --stdio`, its own data directory) answered `explain_symbol` for a function of a newly
+parsed repository.
 
 Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive.go` also lists every file blob of the
 lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and

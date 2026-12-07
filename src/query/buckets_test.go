@@ -8,16 +8,17 @@ import (
 func TestBucketCount(t *testing.T) {
 	const mb = 1 << 20
 	for _, c := range []struct {
-		blobs, mem int64
-		want       int
+		blobs, treeFiles, mem int64
+		want                  int
 	}{
-		{0, 256 * mb, 1}, {9_000, 256 * mb, 1}, {90_000, 256 * mb, 1}, {420_510, 2048 * mb, 1}, {800_000, 2048 * mb, 1},
-		{420_510, 256 * mb, 4}, {250_000, 256 * mb, 4}, {110_000, 256 * mb, 2}, {420_510, 244 * mb, 8},
-		{420_510, 512 * mb, 2}, {420_510, 0, 8}, {9_000, 0, 1},
-		{5_000_000, 256 * mb, 16}, {1 << 40, 2048 * mb, 16}, {1000, 1, 16},
+		{0, 0, 256 * mb, 1}, {9_000, 20_000, 256 * mb, 1}, {50_000, 50_000, 256 * mb, 1}, // 256 MiB holds about 53,000 rows
+		{420_510, 420_510, 2048 * mb, 1}, {420_510, 0, 2048 * mb, 1}, {800_000, 800_000, 2048 * mb, 2}, {400_000, 400_000, 4096 * mb, 1},
+		{420_510, 0, 256 * mb, 8}, {100_000, 0, 256 * mb, 2}, {100_000, 0, 512 * mb, 1}, {930_000, 930_000, 512 * mb, 16},
+		{930_000, 0, 2048 * mb, 4}, {100_000, 6_400_000, 2048 * mb, 16}, {100_000, 6_400_000, 0, 16}, {9_000, 0, 0, 1},
+		{1 << 40, 0, 2048 * mb, 16}, {1000, 1000, 1, 16},
 	} {
-		if got := BucketCount(c.blobs, c.mem); got != c.want {
-			t.Errorf("BucketCount(%d blobs, %d MB) = %d, want %d", c.blobs, c.mem/mb, got, c.want)
+		if got := BucketCount(c.blobs, c.treeFiles, c.mem); got != c.want {
+			t.Errorf("BucketCount(%d blobs, %d tree_files, %d MB) = %d, want %d", c.blobs, c.treeFiles, c.mem/mb, got, c.want)
 		}
 	}
 }

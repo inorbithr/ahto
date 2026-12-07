@@ -398,12 +398,13 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 		out = append(out, c)
 		return nil
 	}
-	res, err := e.SQL(ctx, "SELECT count(*) FROM blobs")
+	res, err := e.SQL(ctx, "SELECT (SELECT count(*) FROM blobs), (SELECT count(*) FROM tree_files)")
 	if err != nil {
 		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
 	}
 	blobs, _ := res.Rows[0][0].(int64)
-	for _, b := range query.BlobBuckets(query.BucketCount(blobs, e.EngineMemory(ctx))) {
+	treeFiles, _ := res.Rows[0][1].(int64)
+	for _, b := range query.BlobBuckets(query.BucketCount(blobs, treeFiles, e.EngineMemory(ctx))) {
 		if err := e.Each(ctx, candidatesQuery(b, rebuild), nil, each); err != nil {
 			return nil, fmt.Errorf("parse: list the blobs to parse (%s): %w", b, err)
 		}

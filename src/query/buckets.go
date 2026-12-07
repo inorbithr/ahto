@@ -7,10 +7,13 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 )
 
-// BytesPerBlob is the memory DuckDB needs for each blob of a range that a listing over
-// every blob reads in one query, about: on 2026-12-07 a lake of 420,000 blobs sat at a
-// 256MB limit in one query.
-const BytesPerBlob = 2500
+// BytesPerBlob is the memory DuckDB needs for each row of the tables a listing over every
+// blob reads in one query, about: the blobs, or the tree_files rows when the lake has more.
+// 2500 had no margin. On 2026-12-07 a lake of 420,000 blobs sat at a 256MB limit in one
+// query, but a lake of 930,000 blobs with kubernetes and node, read in 16 ranges at 2500,
+// still ran out of memory at 256MB (10 of 10) and at 512MB (2 of 11), and the cost follows
+// the tree_files rows too. At 5000 a patch passed 512MB 8 of 8.
+const BytesPerBlob = 5000
 
 // DefaultBlobsPerBucket is the blobs one range holds when the memory limit is not known.
 const DefaultBlobsPerBucket = 100_000
@@ -22,18 +25,19 @@ const MaxBlobBuckets = 16
 // every id.
 type BlobRange struct{ Lo, Hi string }
 
-// BucketCount is how many ranges to read blobs rows in: as few as keep a range within
-// memory bytes (the engine's memory_limit, 0 when unknown) at BytesPerBlob each, a power of
-// two from 1 to MaxBlobBuckets. A lake that fits is read in one query, as a range costs a
-// pass over the tables; a larger one in several, so the tables DuckDB builds hold a part
-// of it.
-func BucketCount(blobs, memory int64) int {
+// BucketCount is how many ranges to read blobs in: as few as keep a range within memory
+// bytes (the engine's memory_limit, 0 when unknown) at BytesPerBlob a row, for the larger of
+// the lake's blobs and tree_files rows, a power of two from 1 to MaxBlobBuckets. A lake that
+// fits is read in one query, as a range costs a pass over the tables; a larger one in
+// several, so the tables DuckDB builds hold a part of it.
+func BucketCount(blobs, treeFiles, memory int64) int {
+	rows := max(blobs, treeFiles)
 	per := int64(DefaultBlobsPerBucket)
 	if memory > 0 {
 		per = max(memory/BytesPerBlob, 1)
 	}
 	n := 1
-	for n < MaxBlobBuckets && int64(n)*per < blobs {
+	for n < MaxBlobBuckets && int64(n)*per < rows {
 		n *= 2
 	}
 	return n
