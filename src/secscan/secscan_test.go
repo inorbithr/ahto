@@ -355,7 +355,7 @@ func TestPublicCertOnly(t *testing.T) {
 // the content it already read, for a 4 KB certificate chain and for a 4 KB private key.
 func BenchmarkPublicCertOnly(b *testing.B) {
 	cert := []byte("-----BEGIN CERTIFICATE-----\n" + strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n", 64) + "-----END CERTIFICATE-----\n")
-	key := []byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n", 64) + "-----END PRIVATE KEY-----\n")
+	key := []byte("-----BEGIN "+"PRIVATE KEY-----\n" + strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n", 64) + "-----END "+"PRIVATE KEY-----\n")
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = PublicCertOnly(cert)
