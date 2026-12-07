@@ -543,3 +543,20 @@ Found by an MCP retest of main on 2026-12-02 (issues 300 and 302), decided and b
 - **Error details** use the proto field names (`task_ids`, `parent_id`) on every surface, like the
   body; `FromError` is the one place details are encoded. This changes the REST details, which
   were camelCase.
+
+## One flag for every gateway client (2026-12-07, issue 1140)
+
+- **Asked.** `ahto task` had no `--listen`, so a gateway on another port than `protocol.listen`
+  (`ahto serve --listen 127.0.0.1:8088` with no settings file) was reachable only through
+  `AHTO_PROTOCOL_LISTEN`. `mcp-headers` took `--listen`, the gRPC clients took `--gateway`.
+- **Found.** Two flags and five copies of "settings to dial address" (`withGateway`,
+  `withTasks`, `gatewayBase`, `mcp-headers`, `mcp-proxy`), each with its own default and
+  wildcard-host rule.
+- **Decided.** One flag, `--listen`, with `--gateway` kept as its alias (`gatewayFlag`), and one
+  resolver, `gatewayTarget` (`--listen`, else `protocol.listen`, else the default, wildcard host
+  on 127.0.0.1). Naming a gateway with either spelling skips the local store or lake, as
+  `--gateway` did.
+- **Built.** `task`, `agent`, `decide`, `agent tap`, `query` (with `--remote`), `self-review`,
+  `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers` and `mcp-proxy` take
+  the flag. `mcp-proxy` is new to it. A test dials `task tree --listen` against a settings file
+  that names another address.

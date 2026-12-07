@@ -93,11 +93,22 @@ service:
 # The P2P port, off by default. Turn it on to join or serve a P2P network (docs/p2p.md,
 # docs/networking.md). It opens containerPort `port` on TCP and UDP (QUIC) and adds a
 # second Service, `<fullname>-p2p`, whose type and annotations are set here. Set the same
-# port in config.p2p (listen) and, when peers reach this pod by an outside address, config.p2p
-# announce (the LoadBalancer or node address); 4100 is the ahto default.
+# port in config.p2p (listen); 4100 is the ahto default.
+#
+# A pod knows only its private pod address, which a peer outside the cluster cannot dial. For
+# those peers set the address they can reach, the LoadBalancer's or the node's, here:
+#   announceHost: 203.0.113.10        # an IP or a DNS name; the chart announces QUIC and TCP on it
+#   announcePort: 30410               # only when it differs from `port` (a NodePort)
+#   announce: [/ip4/203.0.113.10/tcp/30410]   # or the full multiaddrs, which win over announceHost
+# Either one becomes config.p2p.announce. With it set, the pod advertises only those addresses
+# to members outside, never its pod address. Leave all three empty only when every member runs
+# inside the cluster (or dials this one).
 p2p:
   enabled: false
   port: 4100
+  announceHost: ""
+  announcePort: 0
+  announce: []
   service:
     type: ClusterIP
     annotations: {}

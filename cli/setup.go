@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +24,6 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
-	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/ui"
 )
@@ -68,7 +66,9 @@ func SetupCommand() *ucli.Command {
 			"gateway with the same sign-in. --agent-role says whose rights those sessions carry: member (the\n" +
 			"default) is an agent credential of its own, a device key admitted as a member, that reads and cannot\n" +
 			"write; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
-			"--helper-prefix \"docker exec ahto\".\n" +
+			"--helper-prefix \"docker exec ahto\" (the helper still dials the host and port of --mcp-url).\n" +
+			"Claude Code's entry is written at user scope, so every project has it; with --agent-role owner that\n" +
+			"is the owner's rights everywhere, so add it at local scope by hand to keep it to one folder.\n" +
 			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
 			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
 			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
@@ -94,11 +94,7 @@ func SetupCommand() *ucli.Command {
 			cfg, _ := config.FromContext[Settings](ctx)
 			url := cmd.String("mcp-url")
 			if url == "" {
-				listen := cfg.Protocol.Listen
-				if listen == "" {
-					listen = protocol.DefaultListen
-				}
-				url = "http://" + gatewayAddr(listen) + "/mcp"
+				url = "http://" + listenTarget(cfg.Protocol.Listen) + "/mcp"
 			}
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -174,6 +170,7 @@ type agentSetup struct {
 	tok             *string
 	identity        bool     // the gateway asks every call for a sign-in
 	helper          string   // the command that prints the headers when identity is on
+	listen          string   // host:port of --mcp-url, which the helper and the proxy dial
 	proxy           []string // the command and arguments of the stdio proxy, for agents that cannot run a helper
 	member          bool     // the sessions are the agent credential's, not the node key's
 	claudeEntry     claudeEntry
@@ -367,8 +364,13 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if e.url != s.url {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
-	if s.identity && s.keptHelper(e.scope) != "" {
-		return keep(" (it already has a headers helper)")
+	if h := s.keptHelper(e.scope); s.identity && h != "" {
+		switch kind, why := s.checkHelper(h); kind {
+		case helperCurrent:
+			return keep(" (it already has a headers helper)")
+		case helperOther:
+			return keep(" (it has a headers helper, kept: " + why + ")")
+		}
 	}
 	tok := ""
 	if !s.identity {
@@ -394,6 +396,58 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s", agent, e.scope, s.authName())
 	return true, nil
+}
+
+// helperKind says what refresh does with a stored helper h when identity is on.
+type helperKind int
+
+const (
+	helperCurrent helperKind = iota // ahto's shape, the right address and role: keep
+	helperStale                     // ahto's shape and role, a missing or other address: replace
+	helperOther                     // another command or shape, or another role: keep, and say why
+)
+
+// checkHelper reads h against the helper this run would write. It is ahto's only when it is
+// `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
+// `--member`, and nothing else, where <head> is the new helper's own. The role is never
+// changed: a helper with another --member setting is kept.
+func (s *agentSetup) checkHelper(h string) (helperKind, string) {
+	i := strings.Index(s.helper, " mcp-headers")
+	if i < 0 || s.listen == "" {
+		return helperOther, "it cannot be compared with the one ahto would write"
+	}
+	rest, ok := strings.CutPrefix(h, s.helper[:i+len(" mcp-headers")])
+	if !ok || (rest != "" && rest[0] != ' ') {
+		return helperOther, "its command is not " + s.helper[:i+len(" mcp-headers")] + ", so it is not one ahto wrote"
+	}
+	f := strings.Fields(rest)
+	got := ""
+	if len(f) > 0 && f[0] == "--listen" && len(f) > 1 {
+		got, f = strings.Trim(f[1], `'"`), f[2:]
+	} else if len(f) > 0 && strings.HasPrefix(f[0], "--listen=") {
+		got, f = strings.Trim(strings.TrimPrefix(f[0], "--listen="), `'"`), f[1:]
+	}
+	member := len(f) > 0 && f[0] == "--member"
+	if member {
+		f = f[1:]
+	}
+	if len(f) > 0 {
+		return helperOther, "it has more than --listen and --member (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
+	}
+	if want := strings.Contains(s.helper, " --member"); member != want {
+		return helperOther, "its --member setting differs from this run's (" + s.roleName(member) + " there, " + s.roleName(want) + " here); setup never changes the role"
+	}
+	if got != s.listen {
+		return helperStale, ""
+	}
+	return helperCurrent, ""
+}
+
+func (s *agentSetup) roleName(member bool) string {
+	if member {
+		return "member"
+	}
+	return "owner"
 }
 
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
@@ -451,20 +505,25 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	if s.member {
 		proxy = append(proxy, "--member")
 	}
+	// The helper dials the gateway at the host and port of --mcp-url, with or without a
+	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
+	// another port than its own protocol.listen.
+	addr, err := urlDialAddr(s.url)
+	if err != nil {
+		return fmt.Errorf("--mcp-url %w", err)
+	}
+	s.listen = addr
+	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
-		s.helper = prefix + " ahto mcp-headers" + role
+		s.helper = prefix + " ahto mcp-headers" + listen
 		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)
 		return nil
-	}
-	u, err := url.Parse(s.url)
-	if err != nil || u.Host == "" {
-		return fmt.Errorf("--mcp-url %q has no host", s.url)
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "ahto"
 	}
-	s.helper = shellQuote(exe) + " mcp-headers --listen " + shellQuote(u.Host) + role
+	s.helper = shellQuote(exe) + " mcp-headers" + listen
 	s.proxy = append([]string{exe}, proxy...)
 	return nil
 }
@@ -480,13 +539,14 @@ func shellQuote(w string) string {
 // probeIdentity asks the gateway whose MCP endpoint is mcpURL for a sign-in challenge,
 // which needs no key: an answer means identity is on, a refusal that identity is off.
 func probeIdentity(ctx context.Context, mcpURL string) (bool, error) {
-	u, err := url.Parse(mcpURL)
-	if err != nil || u.Host == "" {
-		return false, fmt.Errorf("--mcp-url %q has no host", mcpURL)
+	addr, err := urlDialAddr(mcpURL)
+	if err != nil {
+		return false, fmt.Errorf("--mcp-url %w", err)
 	}
+	scheme, _, _ := strings.Cut(strings.ToLower(mcpURL), "://")
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err = identity.CallJSON(ctx, http.MethodPost, u.Scheme+"://"+u.Host+"/v1/identity/signin/challenge", "",
+	_, err = identity.CallJSON(ctx, http.MethodPost, scheme+"://"+addr+"/v1/identity/signin/challenge", "",
 		&identityv1.CreateSignInChallengeRequest{}, &identityv1.CreateSignInChallengeResponse{})
 	var se *identity.StatusError
 	switch {

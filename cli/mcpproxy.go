@@ -15,7 +15,6 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
-	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // MCPProxyCommand is `ahto mcp-proxy`: an MCP server on stdio that forwards every message
@@ -32,37 +31,34 @@ func MCPProxyCommand() *ucli.Command {
 			"otherwise), and prints the answers on stdout. ahto setup writes it as the MCP server of an agent\n" +
 			"that cannot run a command for headers. --member signs in with the agent credential (reads only).",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
+			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<--listen or protocol.listen>/mcp)"},
+			listenFlag,
 			memberFlag,
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			u := cmd.String("url")
 			if u == "" {
-				listen := cfg.Protocol.Listen
-				if listen == "" {
-					listen = protocol.DefaultListen
-				}
-				u = "http://" + gatewayAddr(listen) + "/mcp"
+				u = "http://" + gatewayTarget(cfg, cmd) + "/mcp"
 			}
-			p, err := newMCPProxy(u, func(ctx context.Context) (map[string]string, error) {
-				return mcpHeaders(ctx, cfg, mcpURLHost(u), cmd.Bool("member"))
-			})
+			p, err := newMCPProxy(u, nil)
 			if err != nil {
 				return err
+			}
+			addr, err := urlDialAddr(u)
+			if err != nil {
+				return fmt.Errorf("--url %w", err)
+			}
+			p.headers = func(ctx context.Context) (map[string]string, error) {
+				return proxyHeaders(ctx, cfg, addr, cmd.Bool("member"))
 			}
 			return p.serve(ctx, cmd.Root().Reader, cmd.Root().Writer)
 		},
 	}
 }
 
-func mcpURLHost(mcpURL string) string {
-	u, _ := url.Parse(mcpURL)
-	if u == nil {
-		return ""
-	}
-	return u.Host
-}
+// proxyHeaders makes the headers for the gateway at addr; a test replaces it.
+var proxyHeaders = mcpHeaders
 
 type mcpProxy struct {
 	url     string

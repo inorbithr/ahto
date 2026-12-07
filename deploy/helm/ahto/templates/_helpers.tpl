@@ -72,3 +72,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/name: {{ include "ahto.name" . }}-query-service
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/* The ahto.yaml: .Values.config, with p2p.announce set from p2p.announce or p2p.announceHost when either is given. Peers outside the cluster dial what a pod announces, so a pod that announces nothing is known only by its private pod address. */}}
+{{- define "ahto.config" -}}
+{{- $cfg := deepCopy .Values.config -}}
+{{- $ann := list -}}
+{{- if .Values.p2p.announce -}}
+{{- $ann = .Values.p2p.announce -}}
+{{- else if .Values.p2p.announceHost -}}
+{{- $host := toString .Values.p2p.announceHost -}}
+{{- $port := int (default .Values.p2p.port .Values.p2p.announcePort) -}}
+{{- $proto := "dns" -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $host -}}{{- $proto = "ip4" -}}{{- else if contains ":" $host -}}{{- $proto = "ip6" -}}{{- end -}}
+{{- $ann = list (printf "/%s/%s/udp/%d/quic-v1" $proto $host $port) (printf "/%s/%s/tcp/%d" $proto $host $port) -}}
+{{- end -}}
+{{- if $ann -}}
+{{- $p2p := default dict $cfg.p2p -}}
+{{- $_ := set $p2p "announce" $ann -}}
+{{- $_ := set $cfg "p2p" $p2p -}}
+{{- end -}}
+{{- toYaml $cfg -}}
+{{- end }}
