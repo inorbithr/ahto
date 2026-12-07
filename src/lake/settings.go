@@ -217,16 +217,19 @@ func (l Limits) SearchBytes() int64 {
 func HostMemory() uint64 { return sysmem.Total() }
 
 // GoMemoryLimit is the soft limit for the Go heap on a host with total bytes of memory
-// (sysmem.Total: the machine's, or its cgroup's memory.max): 90% of it, less the memory
+// (sysmem.Total: the machine's, or its cgroup's memory.max): 75% of it, less the memory
 // DuckDB may take for its queries (query_memory), which lives outside the Go heap, and
-// never less than a quarter of total. 0 when total is unknown. The indexes, the caches and
+// never less than a quarter of total. 0 when total is unknown. The quarter of total that
+// stays free is for what neither budget counts: DuckDB past its memory_limit, cgo
+// (tree-sitter, index builds) and stacks. search_memory is not taken off: the code and
+// search indexes are Go heap, so they sit under this limit. The indexes, the caches and
 // the garbage between collections all sit under it; without it the heap grows to twice its
 // live size, whatever the host holds.
 func (l Limits) GoMemoryLimit(total uint64) int64 {
 	if total == 0 {
 		return 0
 	}
-	n := int64(total) / 10 * 9
+	n := int64(total) / 4 * 3
 	if q, err := MemoryBytes(cmp.Or(l.QueryMemory, "50%"), total); err == nil && q > 0 {
 		n -= q
 	}

@@ -177,26 +177,34 @@ func TestSearchBytes(t *testing.T) {
 	}
 }
 
-// The Go heap's soft limit is 90% of the host's memory less query_memory, at least a
-// quarter of it; 0 when the host's memory is unknown.
+// The Go heap's soft limit is 75% of the host's memory less query_memory, at least a
+// quarter of it; 0 when the host's memory is unknown. Go plus query_memory leaves at least
+// 20% of the host free for DuckDB's overshoot, cgo and stacks (the 10 GiB unit with
+// query_memory 4GB that the kernel killed four times on 2026-12-07).
 func TestGoMemoryLimit(t *testing.T) {
 	const gib = 1 << 30
-	nine := func(total int64) int64 { return total / 10 * 9 }
+	three4 := func(total int64) int64 { return total / 4 * 3 }
 	for _, c := range []struct {
 		query string
 		total uint64
 		want  int64
 	}{
-		{"4GB", 10 * gib, nine(10*gib) - 4_000_000_000},
-		{"50%", 10 * gib, nine(10*gib) - 5*gib},
+		{"4GB", 10 * gib, three4(10*gib) - 4_000_000_000},
+		{"50%", 10 * gib, three4(10*gib) - 5*gib},
 		{"95%", 10 * gib, 10 * gib / 4},
-		{"", 8 * gib, nine(8*gib) - 4*gib},
+		{"", 8 * gib, three4(8*gib) - 4*gib},
 		{"4GB", 0, 0},
 		{"64GB", 10 * gib, 10 * gib / 4}, // query_memory above the host: the floor
 	} {
 		if got := (Limits{QueryMemory: c.query}).GoMemoryLimit(c.total); got != c.want {
 			t.Errorf("GoMemoryLimit(query %q, total %d) = %d, want %d", c.query, c.total, got, c.want)
 		}
+	}
+	// The demo case: Go plus DuckDB's budget leaves at least a fifth of the unit free.
+	const total = 10 * gib
+	go4 := (Limits{QueryMemory: "4GB"}).GoMemoryLimit(total)
+	if used := go4 + 4_000_000_000; used > int64(total)/5*4 {
+		t.Errorf("Go %d plus query 4GB = %d leaves under 20%% of %d", go4, used, total)
 	}
 }
 

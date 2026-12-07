@@ -110,7 +110,7 @@ Builds run one at a time and make room first: a build evicts the other repositor
 indexes before it reads, so the indexes held and the one being built stay within
 `search_memory`. Shares such as `50%` are shares of the memory the process may use, the
 cgroup's `memory.max` when it is lower than the machine's. With no `GOMEMLIMIT` the gateway
-sets the Go heap's soft limit to 90% of that memory less `query_memory` and logs it once
+sets the Go heap's soft limit to 75% of that memory less `query_memory` and logs it once
 (`startup: Go memory limit set from the host's memory`); a `GOMEMLIMIT` you set wins
 ([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
 

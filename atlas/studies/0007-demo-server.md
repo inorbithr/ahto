@@ -1998,6 +1998,18 @@ Memory over the first ten minutes, sampled every 30 s (anonymous memory of the u
 
 Not proven: a full day without a restart, and a heavy search arriving during the start.
 
+## Demo OOM kills under History pages (2026-12-07)
+
+What happened: the demo unit (systemd `MemoryMax` 10G, `lake.limits.query_memory` 4GB, no `GOMEMLIMIT`) was killed by the kernel OOM killer four times on 2026-12-07, at 10:47, 11:42, 11:48 and 12:09 UTC; anonymous memory was 9.8 GB at the last. Triggers: people opening the History and Upkeep pages on large repositories (the `source_stream_history` and `source_get_upkeep` calls, about 15 s each), and the code and search index builds that run after a restart.
+
+Cause: `Limits.GoMemoryLimit` gave 90% of 10 GiB less 4GB, 5.66 GB. Go 5.66 GB plus DuckDB 4 GB is 9.66 GB of 10, so about 0.34 GB was left for DuckDB past its `memory_limit`, cgo (tree-sitter, search index builds) and stacks.
+
+Mitigation on the host: `query_memory` 3GB and `GOMEMLIMIT=4GiB`. Nine parallel history, upkeep and activity REST calls on linux, node and rust then peaked at 6.9 GB anonymous memory with no kill.
+
+Fix: `GoMemoryLimit` is now 75% of the memory the process may use less `query_memory`, still never below a quarter (RFC 0043, Startup memory under a host limit, Decided 1). Go plus `query_memory` leaves at least 20% free; on this unit the limit is 4.05 GB. `search_memory` is Go heap, so it is not taken off. Once deployed, the host override can go.
+
+Not proven: the change under the same load on the live unit.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
