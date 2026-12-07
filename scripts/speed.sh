@@ -280,6 +280,10 @@ if [[ ${ROWS:-all} == all ]]; then
 		"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10" "$(timing bash -c "$g_co")")" \
 		"$(timing "$A" --lake "$L" --log-level error function call co_changes "path=$F" limit=10)")
 
+	say "explain_symbol"
+	explain_symbol=$(row "$(lines fn explain_symbol name=ServeMux.Handle -o jsonl)" "ahto function call explain_symbol name=ServeMux.Handle" null \
+		"$(timing "$A" --lake "$L" --log-level error function call explain_symbol name=ServeMux.Handle)")
+
 	say "hot_spots"
 	g_hot="git -C '$M' log --first-parent --format= --name-only $PIN | sort | uniq -c | sort -rn | head -10"
 	hot_spots=$(row "$(lines fn hot_files limit=10 -o jsonl)" "ahto function call hot_files limit=10" \
@@ -363,6 +367,7 @@ else # ROWS=tools: only the tool rows below (a quick check, not a document to pu
 	author_commits=null
 	owners_12m=null
 	co_change=null
+	explain_symbol=null
 	hot_spots=null
 	dir_reviewers=null
 	security_fixes=null
@@ -460,6 +465,7 @@ $repos_cost
 "author_commits":$author_commits,
 "owners_12m":$owners_12m,
 "co_change":$co_change,
+"explain_symbol":$explain_symbol,
 "hot_spots":$hot_spots,
 "dir_reviewers":$dir_reviewers,
 "security_fixes":$security_fixes,
