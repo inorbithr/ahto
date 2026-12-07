@@ -179,6 +179,11 @@ type Limits struct {
 	// crawl process and the gateway each open an engine, and DuckDB's own default of 80%
 	// let a big derive run the machine out of memory (atlas/studies/0007).
 	QueryMemory string `yaml:"query_memory"`
+	// QueryThreads is how many threads each DuckDB engine uses. 0 derives it (EngineThreads):
+	// one per CPU, fewer when the engine's memory holds fewer at EngineThreadBytes each. Every
+	// engine uses all cores otherwise, and DuckDB's memory in a heavy step grows with its threads
+	// (atlas/studies/0007). Default 0.
+	QueryThreads int `yaml:"query_threads"`
 	// QueryTime is the longest one SQL query a client sends may run in public mode
 	// (gateway.public); a longer timeout the query asks for is cut to it. Off public mode a
 	// query keeps its own timeout, at most query.MaxSelectTime. Default 10 seconds.
@@ -229,7 +234,8 @@ func HostMemory() uint64 { return sysmem.Total() }
 
 // GoMemoryLimit is the soft limit for the Go heap on a host with total bytes of memory
 // (sysmem.Total: the machine's, or its cgroup's memory.max): 75% of it, less the memory
-// DuckDB may take for its queries (query_memory), which lives outside the Go heap, and
+// DuckDB may take (DuckDBBytes: query_memory for the engine that answers queries and the
+// share of it for the one stage engine next to it), which lives outside the Go heap, and
 // never less than a quarter of total. 0 when total is unknown. The quarter of total that
 // stays free is for what neither budget counts: DuckDB past its memory_limit, cgo
 // (tree-sitter, index builds) and stacks. search_memory is not taken off: the code and
@@ -240,11 +246,56 @@ func (l Limits) GoMemoryLimit(total uint64) int64 {
 	if total == 0 {
 		return 0
 	}
-	n := int64(total) / 4 * 3
-	if q, err := MemoryBytes(cmp.Or(l.QueryMemory, "50%"), total); err == nil && q > 0 {
-		n -= q
-	}
+	n := int64(total)/4*3 - l.DuckDBBytes(total)
 	return max(n, int64(total)/4)
+}
+
+// DuckDBBytes is the memory the DuckDB engines of one process may take together: the engine
+// that answers queries (query_memory) and the one stage engine that runs next to it (a parse
+// run's candidates, measure and Supersede, a derive, a compaction), which is a
+// MaintenanceMemory share of it. Stage engines of one run open one after another, never two
+// at once. 0 when query_memory is not a size or a share.
+func (l Limits) DuckDBBytes(total uint64) int64 {
+	q, err := MemoryBytes(cmp.Or(l.QueryMemory, "50%"), total)
+	if err != nil || q <= 0 {
+		return 0
+	}
+	return q + q/MaintenanceDivisor
+}
+
+// MaintenanceDivisor makes the memory of a stage engine: query_memory divided by it.
+const MaintenanceDivisor = 2
+
+// MaintenanceMemory is the memory_limit of an engine a stage (parse, derive, compaction,
+// gc) opens next to the one that answers queries: query_memory divided by MaintenanceDivisor
+// as a size, "" when query_memory is empty or not a size (DuckDB's own default then).
+func (l Limits) MaintenanceMemory(total uint64) string {
+	q, err := MemoryBytes(l.QueryMemory, total)
+	if l.QueryMemory == "" || err != nil || q <= 0 {
+		return l.QueryMemory
+	}
+	return fmt.Sprintf("%dKiB", max(q/MaintenanceDivisor/1024, 1))
+}
+
+// EngineThreadBytes is the memory one DuckDB thread gets in EngineThreads.
+const EngineThreadBytes = 256 << 20
+
+// EngineThreads is how many threads a DuckDB engine with the memory limit memory (a size or
+// a share of total, "" for none) uses on procs CPUs, and which rule chose it: "setting"
+// (lake.limits.query_threads), "unknown memory" (no usable limit: procs), "memory" (the
+// limit holds fewer threads than procs at EngineThreadBytes each) or "cpus". At least 1.
+func (l Limits) EngineThreads(procs int, memory string, total uint64) (int, string) {
+	if l.QueryThreads > 0 {
+		return l.QueryThreads, "setting"
+	}
+	n, err := MemoryBytes(memory, total)
+	if memory == "" || err != nil || n <= 0 {
+		return max(procs, 1), "unknown memory"
+	}
+	if t := int(n / EngineThreadBytes); t < procs {
+		return max(1, t), "memory"
+	}
+	return max(procs, 1), "cpus"
 }
 
 // ParseWorkerBytes is the memory one parse worker keeps outside the Go heap and outside
@@ -406,6 +457,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
+	}
+	if s.Limits.QueryThreads < 0 {
+		errs = append(errs, fmt.Errorf("lake.limits.query_threads: %d is negative", s.Limits.QueryThreads))
 	}
 	if s.Parse.Workers < 0 {
 		errs = append(errs, fmt.Errorf("lake.parse.workers: %d is negative", s.Parse.Workers))

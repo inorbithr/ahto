@@ -85,7 +85,7 @@ type Resolved struct {
 // and appends the answers to author_logins. A noreply address names its login itself
 // and is not asked. A failure of f keeps the answers it gave and stops.
 func ResolveLogins(ctx context.Context, l *lake.Lake, f LoginFunc) ([]Resolved, error) {
-	e, err := open(ctx, l, true, "")
+	e, err := open(ctx, l, true, "", l.Settings().Limits.MaintenanceMemory(lake.HostMemory()))
 	if err != nil {
 		return nil, err
 	}

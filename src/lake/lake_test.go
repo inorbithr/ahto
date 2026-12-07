@@ -189,10 +189,12 @@ func TestGoMemoryLimit(t *testing.T) {
 		total uint64
 		want  int64
 	}{
-		{"4GB", 10 * gib, three4(10*gib) - 4_000_000_000},
-		{"50%", 10 * gib, three4(10*gib) - 5*gib},
+		// query_memory for the gateway's engine, and half of it more for the stage engine.
+		{"4GB", 10 * gib, 10 * gib / 4}, // 6 GB for DuckDB takes more than the host leaves: the floor
+		{"3GB", 10 * gib, three4(10*gib) - 4_500_000_000},
+		{"20%", 20 * gib, three4(20*gib) - 6*gib},
 		{"95%", 10 * gib, 10 * gib / 4},
-		{"", 8 * gib, three4(8*gib) - 4*gib},
+		{"", 8 * gib, 8 * gib / 4}, // the default 50% and its share are 6 GiB of 8
 		{"4GB", 0, 0},
 		{"64GB", 10 * gib, 10 * gib / 4}, // query_memory above the host: the floor
 	} {
@@ -202,9 +204,9 @@ func TestGoMemoryLimit(t *testing.T) {
 	}
 	// The demo case: Go plus DuckDB's budget leaves at least a fifth of the unit free.
 	const total = 10 * gib
-	go4 := (Limits{QueryMemory: "4GB"}).GoMemoryLimit(total)
-	if used := go4 + 4_000_000_000; used > int64(total)/5*4 {
-		t.Errorf("Go %d plus query 4GB = %d leaves under 20%% of %d", go4, used, total)
+	go3 := (Limits{QueryMemory: "3GB"}).GoMemoryLimit(total)
+	if used := go3 + (Limits{QueryMemory: "3GB"}).DuckDBBytes(total); used > int64(total)/5*4 {
+		t.Errorf("Go %d plus DuckDB 3GB and its stage share = %d leaves under 20%% of %d", go3, used, total)
 	}
 }
 
@@ -227,9 +229,11 @@ func TestParseWorkers(t *testing.T) {
 	}{
 		{"unknown memory", with("3GB", 0), 8, 0, 0, 8, "unknown memory"},
 		{"big host", with("50%", 0), 48, 247 * gib, 0, 48, "cpus"},
-		// 10 GiB: Go 7.5 GiB less 3 GB is 5.05 GB, DuckDB 3 GB, so 2.5 GiB stay free: 10 workers.
+		// 10 GiB: Go 7.5 GiB less 4.5 GB (the gateway's engine and the stage share) is 3.3 GiB, the
+		// gateway's engine 3 GB, so 3.9 GiB stay free for workers (a stage engine does not run
+		// while they parse): 15 workers.
 		{"demo unit, 8 CPUs", with("3GB", 0), 8, 10 * gib, 0, 8, "cpus"},
-		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 0, 10, "memory"},
+		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 0, 15, "memory"},
 		{"4 GiB host", with("50%", 0), 64, 4 * gib, 0, 4, "memory"},
 		{"query takes most", with("95%", 0), 8, 10 * gib, 0, 1, "memory"},
 		{"tiny host", with("50%", 0), 8, 1 * gib, 0, 1, "memory"},
@@ -244,6 +248,64 @@ func TestParseWorkers(t *testing.T) {
 		if got != c.want || rule != c.rule {
 			t.Errorf("%s: ParseWorkers = %d by %q, want %d by %q", c.name, got, rule, c.want, c.rule)
 		}
+	}
+}
+
+// The DuckDB thread count follows the engine's memory: fewer threads when the limit holds
+// fewer at EngineThreadBytes each, the CPUs when it holds enough, and
+// lake.limits.query_threads over both.
+func TestEngineThreads(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		name    string
+		threads int
+		memory  string
+		procs   int
+		total   uint64
+		want    int
+		rule    string
+	}{
+		{"no limit", 0, "", 48, 247 * gib, 48, "unknown memory"},
+		{"bad limit", 0, "lots", 48, 247 * gib, 48, "unknown memory"},
+		{"demo engine, 48 CPUs", 0, "3GB", 48, 247 * gib, 11, "memory"},
+		{"demo stage engine, 48 CPUs", 0, "1464844KiB", 48, 247 * gib, 5, "memory"},
+		{"demo engine, 8 CPUs", 0, "3GB", 8, 10 * gib, 8, "cpus"},
+		{"share of the host", 0, "50%", 64, 8 * gib, 16, "memory"},
+		{"tiny limit", 0, "64MiB", 8, 10 * gib, 1, "memory"},
+		{"setting wins", 2, "3GB", 48, 247 * gib, 2, "setting"},
+		{"setting above memory", 32, "256MiB", 8, 10 * gib, 32, "setting"},
+	} {
+		got, rule := (Limits{QueryThreads: c.threads}).EngineThreads(c.procs, c.memory, c.total)
+		if got != c.want || rule != c.rule {
+			t.Errorf("%s: EngineThreads = %d by %q, want %d by %q", c.name, got, rule, c.want, c.rule)
+		}
+	}
+	if err := (Settings{Limits: Limits{QueryThreads: -1}}).Validate(); err == nil || !strings.Contains(err.Error(), "query_threads") {
+		t.Errorf("a negative query_threads: %v", err)
+	}
+}
+
+// A stage engine gets half of query_memory, as a size; the gateway's engine and that share
+// are what GoMemoryLimit leaves free for DuckDB.
+func TestMaintenanceMemory(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		query string
+		total uint64
+		want  string
+	}{
+		{"3GB", 10 * gib, "1464843KiB"},
+		{"4GiB", 10 * gib, "2097152KiB"},
+		{"50%", 8 * gib, "2097152KiB"},
+		{"", 8 * gib, ""},
+	} {
+		if got := (Limits{QueryMemory: c.query}).MaintenanceMemory(c.total); got != c.want {
+			t.Errorf("MaintenanceMemory(%q, %d) = %q, want %q", c.query, c.total, got, c.want)
+		}
+	}
+	l := Limits{QueryMemory: "3GB"}
+	if got := l.DuckDBBytes(10 * gib); got != 4_500_000_000 {
+		t.Errorf("DuckDBBytes = %d, want 4.5 GB", got)
 	}
 }
 

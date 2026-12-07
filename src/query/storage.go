@@ -106,7 +106,7 @@ func onRun(ctx context.Context, l *lake.Lake, r *lake.Run) (*maintenance, error)
 	if err != nil {
 		return nil, err
 	}
-	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"))
+	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"), l.Settings().Limits.MaintenanceMemory(lake.HostMemory()))
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +638,7 @@ var seenSources = map[lake.SeenKind]string{
 // fileversion index exactly the hashes of the file_versions keys, and the diffed index
 // every commit that has changes and only commits of the lake. It returns the problems.
 func VerifySeen(ctx context.Context, l *lake.Lake) ([]string, error) {
-	e, err := open(ctx, l, true, "")
+	e, err := open(ctx, l, true, "", l.Settings().Limits.MaintenanceMemory(lake.HostMemory()))
 	if err != nil {
 		return nil, err
 	}

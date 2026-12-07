@@ -210,7 +210,7 @@ GROUP BY f.blob_oid ORDER BY f.blob_oid`
 // ranges of blob ids (query.Engine.BlobRanges), so the query's tables hold a part of it
 // and a large lake does not run lake.limits.query_memory out.
 func candidates(ctx context.Context, l *lake.Lake, allPaths bool) ([]*candidate, error) {
-	e, err := query.Open(ctx, l)
+	e, err := query.OpenStage(ctx, l)
 	if err != nil {
 		return nil, err
 	}

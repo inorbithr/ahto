@@ -71,6 +71,7 @@ lake:
     max_path_bytes: 4096         # a longer path is flagged
     max_tree_entries: 1000000    # a larger tree fails the crawl
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
+    query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
@@ -97,6 +98,15 @@ lake:
 
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
+
+A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction)
+opens its DuckDB engine next to the one that answers queries, one at a time, with half of
+`query_memory`, so the two together are 1.5 times `query_memory`; the Go heap's derived limit
+leaves room for both. Every engine also gets a thread count: `query_threads`, else one per CPU
+or fewer when its memory holds fewer at 256 MiB each (a 3GB engine gets 11 on a big machine, the
+half share 5). Without a cap DuckDB uses every core, and a step such as Supersede takes more
+memory the more threads it has. Each process logs one `query: engine threads` line per
+distinct choice, with the threads, the CPUs, the memory limit and the rule (`chosen_by`).
 
 `answer_memory` bounds the caches that keep answers in memory (built-in function answers,
 wasm function results, the source state cache, kept scans, lapses and Arrow answers),
