@@ -88,6 +88,16 @@ pub struct GetInfoResponse {
     /// instead of keeping its own list.
     #[prost(message, repeated, tag="16")]
     pub parsed_languages: ::prost::alloc::vec::Vec<ParsedLanguage>,
+    /// How many times serve started in the last ten minutes with no clean stop in between,
+    /// not counting this start. 3 or more is a restart loop (a kill by the kernel, a crash,
+    /// a supervisor that restarts it). 0 after a clean stop, and for a gateway with no data
+    /// folder to keep the record in.
+    #[prost(int32, tag="17")]
+    pub restarts_recent: i32,
+    /// When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
+    /// empty when the last stop was clean or there is none on record.
+    #[prost(string, tag="18")]
+    pub last_unclean_stop: ::prost::alloc::string::String,
 }
 /// ParsedLanguage is one language the build parses.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

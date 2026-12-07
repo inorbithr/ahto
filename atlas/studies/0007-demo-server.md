@@ -2125,7 +2125,6 @@ Found: `serve` kept no record of its starts. The one cgroup reader is `src/inter
 Decided: `src/restartlog` keeps one JSON file beside the lake (`serve-starts.json`): at most 16 start times since the last clean stop, a heartbeat (3 s) with the last cgroup `memory.current`, `memory.max` and `oom_kill`, written through a temporary file and a rename (`atomicfile`). A clean stop (the signal that ends `serve`, not a failure) empties it. A start that finds 3 or more starts within 10 minutes logs one ERR line; the cause is the cgroup `oom_kill` rise if there is one, else the last run seen at 90% or more of its limit (the case of a cgroup made anew), else on Linux that there is no container limit, with `--memory` and the three limit settings named. `sysmem` gained `OwnCgroup` (limit, `memory.current`, `oom_kill`) and the old limit reader is a view of it, so there is still one reader. `GetInfoResponse` gained `restarts_recent` (17) and `last_unclean_stop` (18).
 
 Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` lines, the docs (getting started, configuration, the compose file with `mem_limit`). Not done: the owner's local update script (item 4 of the issue), which writes only a log line when it rolls back.
-||||||| ba2c311f
 
 ### A client finds the gateway's port (2026-12-07, #1150)
 
