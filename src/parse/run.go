@@ -370,8 +370,8 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 
 // candidates lists the blobs a run may have to parse, in blob order: those the lake has
 // no parse_status row for, or an old one (every blob with rebuild). It reads the lake in
-// ranges of blob ids, as many as query.BucketCount says for the lake's size (one for a small
-// lake), and keeps one row per blob that may need parsing, so its memory does not grow
+// ranges of blob ids, as many as query.BucketCount says for the lake's size and the engine's memory limit (one
+// when the lake fits), and keeps one row per blob that may need parsing, so its memory does not grow
 // with the lake: a blob parsed already is never listed.
 func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, error) {
 	e, err := query.Open(ctx, l)
@@ -403,7 +403,7 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
 	}
 	blobs, _ := res.Rows[0][0].(int64)
-	for _, b := range query.BlobBuckets(query.BucketCount(blobs)) {
+	for _, b := range query.BlobBuckets(query.BucketCount(blobs, e.EngineMemory(ctx))) {
 		if err := e.Each(ctx, candidatesQuery(b, rebuild), nil, each); err != nil {
 			return nil, fmt.Errorf("parse: list the blobs to parse (%s): %w", b, err)
 		}

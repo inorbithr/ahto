@@ -4586,28 +4586,31 @@ Decided: do the filtering in the query and do not hold the lake in it.
   version of its language, or one skipped as generated while a path is not. That test reads one row at a time and is a
   superset of the exact test in `HAVING`, so the result is the same blobs, in the same order, as before; Go still checks
   the seen index. `ahto parse --rebuild` skips the filter.
-- The query runs once per range of blob ids (`query.BucketCount`: about one range per 100,000 blobs, a power of
-  two from 1 to 16, from `SELECT count(*) FROM blobs`; `query.BlobBuckets`, `BlobRange.SQL` in `src/query/buckets.go`,
+- The query runs once per range of blob ids (`query.BucketCount`: as few ranges as keep a range within the engine's
+  `memory_limit` at about 2.5 KB per blob, a power of two from 1 to 16, from `SELECT count(*) FROM blobs` and
+  `current_setting('memory_limit')`, which `Engine.EngineMemory` reads; `query.BlobBuckets`, `BlobRange.SQL` in `src/query/buckets.go`,
   written so the derive stage can use them), and each result is read a row at a time (`Engine.Each`), so the tables
   DuckDB builds hold a part of the lake. The ranges in order give the blobs in order. A first version always used 16
-  ranges; a review found it 3 to 9 times slower than one query on a small lake, and one query alone failed 1 run in 4
-  at 256MB on a 420k-blob lake, while 4, 8 and 16 ranges never failed.
+  ranges; a review found it 3 to 9 times slower than one query where one fits, and one query alone failed 1 run in 4
+  at 256MB on a 420k-blob lake, while 4, 8 and 16 ranges never failed. So the count follows the lake against the
+  memory limit: 1 range at 2GB on the 420k lake (the speed of main), 8 at 256MB (the engine reports 244 MiB).
 - Not done: scoping by repository. `blobs`, `file_versions` and `parse_status` are content-addressed and have no
   repository column; a blob seen in two repositories is parsed once, so "the blobs not parsed yet" is the right scope.
 
 Built: `candidatesQuery(bucket, rebuild)` and `candidates(ctx, l, rebuild)` in `src/parse/run.go`;
 `TestCandidatesOnlyNewBlobs` in `src/parse/candidates_test.go` (a second repository crawled after the first was parsed
 lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order, the same
-in 16 ranges as in one); `TestBucketCount` and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
+in 16 ranges as in one); `TestBucketCount` (lake size against memory) and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
 version and a generated-only skip stay covered by `TestReparse` and `TestRunSharedGeneratedBlob`.
 
 Proof (2026-12-07, a copy of a local lake of ten repositories: 420,510 blobs, 6.4 million `tree_files` rows, golang/go
 and tokio among them; the machine was at load 25 to 40, so each figure is the range of three runs, in seconds). List
-step on the parsed lake, `query_memory` 2GB / 256MB: main 0.6 to 3.2 / out of memory (3 of 3); branch 1.3 to 1.7 /
-1.2 to 1.7. With a repository of 41,876 parseable blobs added, seconds until the parse starts, 2GB / 256MB: main 5.4
-to 8.7 / out of memory (3 of 3); branch 8.2 to 11.3 / 7.7 to 13.5. At 256MB the branch lists the blobs and parses them
-all; main stops in the list step. Counted rows of the lake: 420k blobs gives 8 ranges. A scratch gateway
-(`ahto serve --stdio`, its own data directory) answered `explain_symbol` for a function of the newly parsed repository.
+step on the parsed lake, `query_memory` 2GB / 256MB: main 0.5 to 6.3 / out of memory (3 of 3); branch 0.3 to 2.8 /
+1.9 to 4.2. With a repository of 41,876 parseable blobs added, seconds until the parse starts, 2GB / 256MB: main 8.6
+to 11.6 / out of memory (3 of 3); branch 10.1 to 22.0 (one slow run, the others 10.1 and 12.9) / 11.7 to 15.5. At 2GB the branch runs
+one query like main, so the two differ by the load, not by the code; at 256MB it reads 8 ranges and lists and parses
+everything, where main stops in the list step. A scratch gateway (`ahto serve --stdio`, its own data directory)
+answered `explain_symbol` for a function of the newly parsed repository.
 
 Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive.go` also lists every file blob of the
 lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and

@@ -6,9 +6,18 @@ import (
 )
 
 func TestBucketCount(t *testing.T) {
-	for blobs, want := range map[int64]int{0: 1, 9_000: 1, 100_000: 1, 100_001: 2, 250_000: 4, 420_510: 8, 800_000: 8, 800_001: 16, 5_000_000: 16, 1 << 40: 16} {
-		if got := BucketCount(blobs); got != want {
-			t.Errorf("BucketCount(%d) = %d, want %d", blobs, got, want)
+	const mb = 1 << 20
+	for _, c := range []struct {
+		blobs, mem int64
+		want       int
+	}{
+		{0, 256 * mb, 1}, {9_000, 256 * mb, 1}, {90_000, 256 * mb, 1}, {420_510, 2048 * mb, 1}, {800_000, 2048 * mb, 1},
+		{420_510, 256 * mb, 4}, {250_000, 256 * mb, 4}, {110_000, 256 * mb, 2}, {420_510, 244 * mb, 8},
+		{420_510, 512 * mb, 2}, {420_510, 0, 8}, {9_000, 0, 1},
+		{5_000_000, 256 * mb, 16}, {1 << 40, 2048 * mb, 16}, {1000, 1, 16},
+	} {
+		if got := BucketCount(c.blobs, c.mem); got != c.want {
+			t.Errorf("BucketCount(%d blobs, %d MB) = %d, want %d", c.blobs, c.mem/mb, got, c.want)
 		}
 	}
 }

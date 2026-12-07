@@ -1,10 +1,19 @@
 package query
 
-import "strconv"
+import (
+	"context"
+	"strconv"
 
-// BlobsPerBucket is how many blobs one range of blob ids holds, about, when a listing over
-// every blob of the lake is read a range at a time.
-const BlobsPerBucket = 100_000
+	"github.com/inorbithr/ahto/src/lake"
+)
+
+// BytesPerBlob is the memory DuckDB needs for each blob of a range that a listing over
+// every blob reads in one query, about: on 2026-12-07 a lake of 420,000 blobs sat at a
+// 256MB limit in one query.
+const BytesPerBlob = 2500
+
+// DefaultBlobsPerBucket is the blobs one range holds when the memory limit is not known.
+const DefaultBlobsPerBucket = 100_000
 
 // MaxBlobBuckets is the most ranges a listing is cut into: one per first hex digit.
 const MaxBlobBuckets = 16
@@ -13,14 +22,33 @@ const MaxBlobBuckets = 16
 // every id.
 type BlobRange struct{ Lo, Hi string }
 
-// BucketCount is how many ranges to read blobs rows in: about one per BlobsPerBucket,
-// rounded to a power of two, from 1 to MaxBlobBuckets. A small lake is read in one query
-// (a range costs a pass over the tables); a large one in several, so the tables DuckDB
-// builds hold a part of it.
-func BucketCount(blobs int64) int {
+// BucketCount is how many ranges to read blobs rows in: as few as keep a range within
+// memory bytes (the engine's memory_limit, 0 when unknown) at BytesPerBlob each, a power of
+// two from 1 to MaxBlobBuckets. A lake that fits is read in one query, as a range costs a
+// pass over the tables; a larger one in several, so the tables DuckDB builds hold a part
+// of it.
+func BucketCount(blobs, memory int64) int {
+	per := int64(DefaultBlobsPerBucket)
+	if memory > 0 {
+		per = max(memory/BytesPerBlob, 1)
+	}
 	n := 1
-	for n < MaxBlobBuckets && int64(n)*BlobsPerBucket < blobs {
+	for n < MaxBlobBuckets && int64(n)*per < blobs {
 		n *= 2
+	}
+	return n
+}
+
+// EngineMemory is the memory limit the engine runs with, in bytes, 0 when it cannot say.
+func (e *Engine) EngineMemory(ctx context.Context) int64 {
+	res, err := e.SQL(ctx, "SELECT current_setting('memory_limit')")
+	if err != nil || len(res.Rows) != 1 {
+		return 0
+	}
+	s, _ := res.Rows[0][0].(string)
+	n, err := lake.MemoryBytes(s, 0)
+	if err != nil {
+		return 0
 	}
 	return n
 }
