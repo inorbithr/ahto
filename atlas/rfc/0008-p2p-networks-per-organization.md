@@ -1459,3 +1459,55 @@ After the change, same recipe: 4 of 90 failed and 4 more skipped (a lapse with n
 Other load levels gave 0 and 9 of 90 on the way, so the figure follows the machine load. The
 remaining failures lapse under a steady leader view at a tiny process stall; they are not
 explained and are filed as a follow-up. The test now takes about 18 s.
+
+## Test note: lapses under a steady leader come from slow log fsyncs (2026-12-07, issues #1094, #1095)
+
+Asked: find out whether the remaining `TestRenewalKeepsLeases` lapses (about 4 in 90 under load,
+leader view steady, a renewal stream hung to its L/4 deadline) and the `TestLeasePartition`
+failure ("the majority lost its lease") are a product bug in `Lease.run`, `Layer.cut` or
+`Layer.redial`, or starvation.
+
+Found (timing logs, not committed; GOMAXPROCS=2, 6 processes at once, `-race`, load average 20 to
+45, a macOS development machine):
+
+- `cut` takes microseconds and `redial` clears a map entry; no lock is held across network I/O in
+  `Lease`. `run` retries after L/16, `ask` and `applied` each wait at most L/4, so one hung round
+  plus its retry fits inside the L/2 left, as designed.
+- In the lapsing runs the leader's `Barrier` took 2.3 to 3.4 s, while the process stall was under
+  120 ms. The `Barrier` timeout bounds only the enqueue, not the commit. The commit waits for two
+  `Store.StoreLogs` batches (leader, then follower), each ending in `f.Sync()`, and the logged sync
+  times in the same runs were 0.5 to 1.6 s (15 of 17 over 50 ms in one batch). Three stores share
+  one disk in the test process. The follower's stream then hit L/4 (2.5 s), the retry started late,
+  and the lease ran out at L.
+- With the log sync turned off in a scratch build, the same recipe lost 0 leases in 60 runs; with
+  it, 3 in 78 lost one (4 of 90 reported in #1094).
+- `TestLeasePartition` on the fast cluster (150 ms timeouts, L = 2 s, so a round gets 500 ms) cannot
+  hold a round across one 0.9 s fsync, and under this load it mostly fails to elect at all
+  (76 of 90 runs before the change, "a leader" timeout at the first election).
+
+Decided: no product bug. A lease is signed only after a committed `Barrier`, so a commit that
+takes longer than L/4 costs the round; that is the lease rule, not a defect, and a slow disk or
+scheduler is outside what the lease can fix. Changing the L/4 or L/16 constants was not proven
+useful and is left alone.
+
+Built, test only: `syncLog` is the one call that syncs an appended log batch; the package's
+`TestMain` swaps it for a no-op so the disk is out of the commit path of the lease and Raft tests,
+and `TestStoreSyncsEachBatch` proves the Store still syncs every batch through it. `TestLeasePartition`
+runs on the real cluster (`clusterOf(..., true)`, Raft defaults, `LeaseTerm`), as `TestRenewalKeepsLeases`
+does since #1096. `TestLeasePartition` also skips, naming the cause, when the majority's lapse follows a Raft term
+change or a member that lost sight of the new leader; a lapse under a steady leader still fails.
+A lapse under a steady, unstarved cluster still fails both tests.
+
+After the change, same recipe (3 loops on the old binary and 3 on the new at once, so the load is
+the same): `TestLeasePartition` lost the majority lease in 4 of 45 runs before and 1 of 38 after
+(that run, before the steady-leader skip was added). The fast cluster failed 76 of 90 runs of an
+earlier batch at a load average of 45, at the first election. For `TestRenewalKeepsLeases` the
+counts are small: 0 of 15 before and 0 of 17 after at that load, against 3 of 78 earlier with the
+sync and 0 of 60 with it off; they show the direction, not a rate. `go test -race -count=3
+./src/p2p/authority/` passes at a load average of about 20. One earlier package run failed
+`TestLeaseFailover` (a leader after 1.02 s, limit 1 s) under the same load; that fixed limit is a
+separate flake, filed as a follow-up.
+
+Hand-rolled poll loops left as they are (none sits in a test touched here): `lease_test.go:377`
+and the `measureFailover` loop; `transport_test.go:215` (`converge`), `:299`, `:403`, `:506` and
+`:511`. Each is a candidate for `testwait.Eventually` when its test is next changed.
