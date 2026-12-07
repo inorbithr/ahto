@@ -53,6 +53,16 @@ A blob is parsed once, and parsed again only in two cases:
 Either way the new rows and the dropped ones are published together, so a blob never
 counts twice. `ahto parse` reports how many blobs it parsed again as `reparsed`.
 
+## Free disk space
+
+Before each slice of a parse, ahto estimates what the slice will write (about four times its
+source bytes with `syntax_nodes`, once without) and stops with an error that names the data
+folder if the free space is below that estimate plus `lake.parse.min_free_bytes` (default
+1 GiB). A host with less than about 1 GiB free therefore refuses to parse. Slices already
+published are kept, and a later `ahto parse` continues. To allow a tighter disk, lower the
+setting in the `lake.parse` section of the configuration, for example `min_free_bytes: 0`
+for no reserve.
+
 ## Syntax trees
 
 `ahto inspect --ast <ref>:<path>` prints the syntax tree of one file, and the `GetSyntax`

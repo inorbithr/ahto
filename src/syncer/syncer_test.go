@@ -592,8 +592,9 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 
 // TestParseFailureFailsTheJob: a sync whose parse step fails is a failed job with the
 // error, not done (the public demo, 2026-12-07: "no space left on device" in the parse, and
-// the job was listed done with status published). The crawl stays published, and the same
-// job's next run, with room again, parses what the failed one did not.
+// the job was listed done with status published). The crawl stays published, and the
+// error says so. That the next run continues is TestRunStopsEarlyWhenTheDiskIsFull in
+// src/parse.
 func TestParseFailureFailsTheJob(t *testing.T) {
 	src := gittest.Init(t)
 	for i := range 3 {
@@ -609,7 +610,7 @@ func TestParseFailureFailsTheJob(t *testing.T) {
 	}
 	y.Start()
 	j = wait(t, y, j.ID)
-	if j.State != StateFailed || !strings.Contains(j.Error, "parsing the source files failed") || !strings.Contains(j.Error, "not enough free disk space") {
+	if j.State != StateFailed || !strings.Contains(j.Error, "crawl published; parsing the source files failed") || !strings.Contains(j.Error, "not enough free disk space") {
 		t.Fatalf("job %s, error %q; want failed with the parse error", j.State, j.Error)
 	}
 	if j.Result != nil && j.Result.Status == crawl.StatusPublished {

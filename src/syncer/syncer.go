@@ -106,7 +106,7 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		if !stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
 			logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parsing the source files failed; the slices published before stay; run ahto parse")
 		}
-		return false, fmt.Errorf("parsing the source files failed: %w", err)
+		return false, fmt.Errorf("crawl published; parsing the source files failed: %w", err)
 	}
 	if st.Parsed > 0 || st.Skipped > 0 {
 		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
