@@ -1,0 +1,7 @@
+p2p:
+  enabled: true
+  port: 4100
+  announceHost: 203.0.113.10
+  announcePort: 30410
+  service:
+    type: NodePort
