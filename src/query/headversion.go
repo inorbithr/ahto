@@ -107,7 +107,44 @@ func makefileVersion(b []byte) string {
 
 // headVer is the version of a commit and where it came from: eco and name say which version
 // ranges apply to it (see byVersion).
-type headVer struct{ version, eco, name string }
+type headVer struct {
+	version, eco, name string
+	// perPackage says the repository's tags are named per package (api-v1.2.0 next to v3.0.0),
+	// so a bare version tag may belong to another package than a range's.
+	perPackage bool
+	// floor says version is only a lower bound: the highest release tag reached, or the tag
+	// left when a declared file was not trusted. The true version may be higher, so a floor
+	// can clear a range only through a fixed event at or below it (see byVersion).
+	floor bool
+}
+
+// preRelease says v carries a real pre-release marker (7.4.0-rc6, 2.1.0-dev.3, 1.0.0-beta+x):
+// a version that sorts below a release not yet made. A hyphen alone is not one: 1.2.3-1, 1.2.3-r1
+// and 1.2.3-ubuntu2 are post-release or packaging suffixes. deps.Compare may rank them below
+// 1.2.3, but they are not pre-releases of an unreleased 1.2.3, so trusting them less is the safe side.
+func preRelease(v string) bool { return preMarker.MatchString(v) }
+
+var preMarker = regexp.MustCompile(`(?i)^v?\d+(\.\d+)*-(alpha|beta|rc|pre|preview|dev|snapshot|canary|nightly)([.0-9+-]|$)`)
+
+// perPackageTag says a tag name carries a version but is not a plain release tag: a package's
+// own (api-v1.2.0, pkg@1.2.0, pkg/v1.2.0).
+func perPackageTag(name string) bool {
+	return releaseText(name) == "" && tagVersion.MatchString(name)
+}
+
+var tagVersion = regexp.MustCompile(`\d+\.\d+`)
+
+// samePackage says a range's package name is this repository's: the name the repository is
+// shown by, or its last path element.
+func (r *Repo) samePackage(pkg string) bool {
+	pkg = strings.ToLower(strings.TrimSpace(pkg))
+	name := strings.ToLower(strings.TrimSuffix(r.Row.DisplayName, ".git"))
+	if pkg == "" || name == "" {
+		return false
+	}
+	base := name[strings.LastIndex(name, "/")+1:]
+	return pkg == name || pkg == base || strings.HasSuffix(pkg, "/"+base) || strings.HasSuffix(name, "/"+pkg)
+}
 
 // headVersion is the version of the repository at commit, and whether it is known. A version a
 // top-level file declares counts only when it is a pre-release (7.4.0-rc6, 2.1.0-dev: below the
@@ -119,10 +156,12 @@ type headVer struct{ version, eco, name string }
 // without being selected. Neither: false, and the commit ranges decide alone.
 func (r *Repo) headVersion(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), g *graph, s *reached) (headVer, bool, error) {
 	var tags []string // the release tags the commit reaches
-	best := ""
+	best, perPackage := "", false
 	err := r.e.Each(ctx, `SELECT name, coalesce(peeled_oid, target_oid) FROM refs
 WHERE snapshot_id = ? AND name LIKE 'refs/tags/%'`, []any{r.Snapshot}, func(row []any) error {
-		v := releaseText(strings.TrimPrefix(str(row[0]), "refs/tags/"))
+		tag := strings.TrimPrefix(str(row[0]), "refs/tags/")
+		perPackage = perPackage || perPackageTag(tag)
+		v := releaseText(tag)
 		if id, ok := g.ids[str(row[1])]; v != "" && ok && s.has(id) {
 			tags = append(tags, v)
 			if best == "" || deps.Compare("", v, best) > 0 {
@@ -156,13 +195,26 @@ WHERE snapshot_id = ? AND name LIKE 'refs/tags/%'`, []any{r.Snapshot}, func(row 
 			if v == "" {
 				continue
 			}
-			if strings.Contains(v, "-") || slices.ContainsFunc(tags, func(t string) bool { return deps.Compare("", t, v) == 0 }) {
-				return headVer{v, vf.eco, name}, true, nil
+			if preRelease(v) || slices.ContainsFunc(tags, func(t string) bool { return deps.Compare("", t, v) == 0 }) {
+				return headVer{version: v, eco: vf.eco, name: name}, true, nil
 			}
 			break // a release the tags do not name: the file may be ahead of the commit
 		}
 	}
-	return headVer{best, "", ""}, best != "", nil
+	return headVer{version: best, perPackage: perPackage, floor: true}, best != "", nil
+}
+
+// fixedBelow says every interval of rg has ended at or below v: rg's last event is a fixed
+// one and v is not below the highest fixed value.
+func fixedBelow(eco, v string, rg *deps.Range) bool {
+	last, top := "", ""
+	for _, e := range rg.Events {
+		last = e.Kind
+		if e.Kind == "fixed" && (top == "" || deps.Compare(eco, e.Value, top) > 0) {
+			top = e.Value
+		}
+	}
+	return last == "fixed" && top != "" && deps.Compare(eco, v, top) >= 0
 }
 
 // byVersion applies the version ranges of the advisories ids, which the commit ranges
@@ -205,6 +257,13 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(ids, " "
 				head.name != "" && !strings.EqualFold(str(row[5]), head.name)) {
 				return nil
 			}
+			// A SEMVER range holds no package check of its own, so it judges a version only
+			// when the version is that package's: a file that names another package, or a bare
+			// tag in a repository whose tags are per package, does not meet it.
+			if str(row[3]) == "SEMVER" && (head.name != "" && !strings.EqualFold(str(row[5]), head.name) ||
+				head.perPackage && !r.samePackage(str(row[5]))) {
+				return nil
+			}
 			rg = &deps.Range{Type: str(row[3])}
 			byRange[k], eco[k] = rg, str(row[4])
 			order = append(order, k)
@@ -220,7 +279,10 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(ids, " "
 	has, open := map[string]bool{}, map[string]bool{} // has applicable ranges; one holds the version
 	for _, k := range order {
 		has[k.id] = true
-		if in, _ := deps.Affected(eco[k], head.version, []deps.Range{*byRange[k]}, nil); in {
+		in, _ := deps.Affected(eco[k], head.version, []deps.Range{*byRange[k]}, nil)
+		// A floor is below the true version, so being under "introduced" or between fixes proves
+		// nothing: only a fixed event at or below the floor, the last one the range has, clears.
+		if in || head.floor && !fixedBelow(eco[k], head.version, byRange[k]) {
 			open[k.id] = true
 		}
 	}
