@@ -13,10 +13,12 @@ func TestVersionFiles(t *testing.T) {
 		{"VERSION", "latest\n", ""},
 		{"package.json", `{"name":"x","version":"2.1.0-rc1"}`, "2.1.0-rc1"},
 		{"Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.9.3\"\n", "0.9.3"},
+		{"Cargo.toml", "[workspace]\nmembers = [\"a\"]\n[workspace.dependencies]\nversion = \"9.9.9\"\n", ""},
+		{"Cargo.toml", "[dependencies]\nversion = \"9.9.9\"\n[package]\nname = \"x\"\nversion = \"0.9.3\"\n[dev-dependencies]\nversion = \"8.8.8\"\n", "0.9.3"},
 	} {
 		for _, vf := range versionFiles {
-			if vf.name == c.file {
-				if got := vf.version([]byte(c.body)); got != c.want {
+			if vf.file == c.file {
+				if got, _ := vf.read([]byte(c.body)); got != c.want {
 					t.Errorf("%s %q = %q, want %q", c.file, c.body, got, c.want)
 				}
 			}

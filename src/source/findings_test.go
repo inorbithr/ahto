@@ -207,9 +207,12 @@ func TestCommitFindings(t *testing.T) {
 func TestVersionRangesDecide(t *testing.T) {
 	kernelHead := "VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc2\nNAME = Test\n"
 	kernelStable := "VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 5\nEXTRAVERSION =\nNAME = Test\n"
-	type vers struct{ eco, lo, old, above string } // the records' ranges for the project
-	kernel := vers{"Linux", "6.19.0", "7.2.10", "7.3.0"}
-	lib := vers{"npm", "1.0.0", "2.0.5", "3.0.0"}
+	type vers struct{ eco, rt, pkg, lo, old, above string } // the records' ranges for the project
+	kernel := vers{"Linux", "ECOSYSTEM", "Kernel", "6.19.0", "7.2.10", "7.3.0"}
+	lib := vers{"npm", "ECOSYSTEM", "p", "1.0.0", "2.0.5", "3.0.0"}
+	libSemver := vers{"npm", "SEMVER", "p", "1.0.0", "2.0.5", "3.0.0"}
+	fixedAtHead := vers{"npm", "ECOSYSTEM", "p", "1.0.0", "2.1.0", "3.0.0"}
+	debian := vers{"Debian:12", "ECOSYSTEM", "p", "1.0.0", "2.0.5", "3.0.0"}
 	// 0101 fixed below the head (the demo's shape); 0102 open, no fix; 0103 fixed above the
 	// head; 0104 a record with commit ranges only.
 	all := "0101 0102 0103 0104"
@@ -223,10 +226,16 @@ func TestVersionRangesDecide(t *testing.T) {
 		{"kernel mainline head, Makefile 7.3-rc", kernel, map[string]string{"Makefile": kernelHead}, "", "0102 0103 0104"},
 		{"kernel stable head 7.2.5", kernel, map[string]string{"Makefile": kernelStable}, "", all},
 		{"kernel, no version known", kernel, nil, "", all},
-		{"library main after a release branch backport", lib, map[string]string{"package.json": `{"name":"lib","version":"2.1.0"}`}, "", "0102 0103 0104"},
-		{"library release branch before the backport", lib, map[string]string{"package.json": `{"name":"lib","version":"2.0.1"}`}, "", all},
-		{"library, version from a release tag", lib, nil, "v2.1.0", "0102 0103 0104"},
-		{"library, tag that is no release", lib, nil, "nightly", all},
+		{"library main bumped to a pre-release after a backport", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-dev"}`}, "", "0102 0103 0104"},
+		{"library file names a release a tag names", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "v2.1.0", "0102 0103 0104"},
+		{"library file is ahead of the commit: release 2.1.0, no tag", fixedAtHead, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "", all},
+		{"library release branch before the backport", lib, map[string]string{"package.json": `{"name":"p","version":"2.0.1-dev"}`}, "", all},
+		{"library pre-release 2.1.0-rc1 before its release", fixedAtHead, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc1"}`}, "", all},
+		{"monorepo root file against another package's range", lib, map[string]string{"package.json": `{"name":"root","version":"2.1.0-rc1"}`}, "", all},
+		{"a distro's range against an upstream version", debian, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc1"}`}, "", all},
+		{"version from a release tag, SEMVER ranges", libSemver, nil, "v2.1.0", "0102 0103 0104"},
+		{"version from a release tag, ECOSYSTEM ranges do not apply", lib, nil, "v2.1.0", all},
+		{"tag that is no release", libSemver, nil, "nightly", all},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w0 := gittest.Init(t)
@@ -245,7 +254,7 @@ func TestVersionRangesDecide(t *testing.T) {
 			rec := func(id, git, eco string) string {
 				affected := `{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + git + `]}]}`
 				if eco != "" {
-					affected += `,{"package":{"name":"p","ecosystem":"` + c.v.eco + `"},"ranges":[{"type":"ECOSYSTEM","events":[` + eco + `]}]}`
+					affected += `,{"package":{"name":"` + c.v.pkg + `","ecosystem":"` + c.v.eco + `"},"ranges":[{"type":"` + c.v.rt + `","events":[` + eco + `]}]}`
 				}
 				return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
 "modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z","affected":[` + affected + `]}`
