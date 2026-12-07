@@ -882,3 +882,23 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     published for v0.2.0.
   - Both are recorded on issue #897.
 - **Not proven yet.** A real `brew install` of v0.2.0 waits on the formula merge.
+
+### The release highlights rule written once (2026-12-07)
+
+- **Found.** The rule for the release overview, `docs/releases/<tag>.md` (what goes in it, that
+  the release's first job fails without it, and that a pre-release may go without it), was
+  written twice in `docs/development.md`: in full under "Release highlights", and again in step
+  1 of "Two things come before every tag". `README.md` carries no release-note guidance, only
+  install links to the latest release.
+- **Changed.** Step 1 now names the file and links to "Release highlights", which is the one
+  place for the rule. The rule itself is unchanged.
+- **Also written more than once, reported, not changed:**
+  - That a pre-release may go without highlights: "Release highlights" in
+    `docs/development.md`, the comment above the `tag` job in `.github/workflows/release.yml`,
+    and the `case` in that job, which enforces it.
+  - What the highlights hold: "Release highlights" and the same comment in `release.yml`.
+  - What makes a tag a pre-release (a `-` after the version): `scripts/checktag.sh` (the form
+    it accepts), "Release highlights", and the `*-*` tests in `release.yml` (`tag` job, image
+    `:latest`), `scripts/winget.sh` and the winget job's `if` in `release.yml`.
+  - That a pre-release gets no MSI or winget manifest: `scripts/winget.sh`, `release.yml`,
+    `.github/workflows/windows.yml` and this ADR's review section.
