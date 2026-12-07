@@ -639,3 +639,41 @@ func TestFilteredEfficiencyIsCopyThenFilter(t *testing.T) {
 		}
 	}
 }
+
+// TestTrafficFilterPass holds each clause of trafficFilter.pass on its own, a match and a
+// miss per field, since the equivalence tests above use pass as their oracle. The packet is a
+// Bash tool call by claude in session s1 on the anthropic route.
+func TestTrafficFilterPass(t *testing.T) {
+	pkt := func(provider string) *agenttap.Packet {
+		p := &agenttap.Packet{Kind: agenttap.KindToolCall}
+		agenttap.SetField(&p.Agent, "claude")
+		agenttap.SetField(&p.Session, "s1")
+		agenttap.SetField(&p.Name, "Bash")
+		agenttap.SetField(&p.Provider, provider)
+		return p
+	}
+	onRoute, otlp := pkt("anthropic"), pkt(agenttap.OTLPProvider)
+	for _, tc := range []struct {
+		name string
+		f    trafficFilter
+		p    *agenttap.Packet
+		want bool
+	}{
+		{"none", trafficFilter{}, onRoute, true},
+		{"session match", trafficFilter{session: "s1"}, onRoute, true},
+		{"session miss", trafficFilter{session: "s2"}, onRoute, false},
+		{"agent match", trafficFilter{agent: "claude"}, onRoute, true},
+		{"agent miss", trafficFilter{agent: "codex"}, onRoute, false},
+		{"kind match", trafficFilter{kinds: 1<<agenttap.KindToolCall | 1<<agenttap.KindHook}, onRoute, true},
+		{"kind miss", trafficFilter{kinds: 1 << agenttap.KindModelRequest}, onRoute, false},
+		{"name match", trafficFilter{name: "Bash"}, onRoute, true},
+		{"name miss", trafficFilter{name: "Read"}, onRoute, false},
+		{"route match", trafficFilter{route: "anthropic"}, onRoute, true},
+		{"route miss", trafficFilter{route: "openai"}, onRoute, false},
+		{"route off the routes", trafficFilter{route: agenttap.OTLPProvider}, otlp, false},
+	} {
+		if got := tc.f.pass(tc.p); got != tc.want {
+			t.Errorf("%s: pass = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
