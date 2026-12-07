@@ -2345,7 +2345,7 @@ Found, per arm (54 runs each):
 | files_git | 94.4% | 0.0227 | 7.4 | 13.6 |
 | files_git_ahto | 100% | 0.0266 | 7.1 | 12.3 |
 
-- Lookup family, ahto alone: 6.2 s mean (7.8 s in the previous run), 0.0106 USD a try
+- Lookup family, ahto alone: 6.2 s mean (7.8 s in the 2026-12-03 run), 0.0106 USD a try
   (was 0.023), 1.08 tool calls a try (was 1.58).
 - cross_repo family: files_git 50% right (on one task it counted 19 authors where the
   answer is 20), ahto alone 100%. ahto alone cost 0.0157 USD and 8.7 s a try, files_git
@@ -2356,6 +2356,6 @@ Found, per arm (54 runs each):
 
 Not done:
 
-- Two cross_repo tasks are too few for a rate; the 50% is one wrong answer in the
-  files_git arm.
+- Two cross_repo tasks are too few for a rate; the 50% is one question files_git got
+  wrong on all three seeds.
 - The home page tiles read the summary file on the server; this PR does not place it.
