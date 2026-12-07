@@ -25,6 +25,25 @@ func (g *Gateway) Lookup(name string) (*transcode.Rpc, bool) {
 	return rpc, ok
 }
 
+// toolHint rewrites the not_found of function_call when the name it was given is an MCP tool
+// (an agent calls function_call with "source_list_authors"): the tool is called directly, and
+// function_list names the functions. Any other error, and a name no tool has, pass unchanged.
+func (g *Gateway) toolHint(rpc *transcode.Rpc, req proto.Message, err error) error {
+	if rpc.FullMethod() != functionCall || status.Code(err) != codes.NotFound {
+		return err
+	}
+	m := req.ProtoReflect()
+	f := m.Descriptor().Fields().ByName("name")
+	if f == nil {
+		return err
+	}
+	name := m.Get(f).String()
+	if tool, ok := g.Lookup(name); !ok || tool.Tool != name {
+		return err
+	}
+	return status.Errorf(codes.NotFound, "%s is a tool, not a function: call it directly; function_list names the functions", name)
+}
+
 // Collected is the answer of Call for a server stream.
 type Collected struct {
 	Items []json.RawMessage `json:"items"`
@@ -54,12 +73,12 @@ func (g *Gateway) Call(ctx context.Context, surface string, rpc *transcode.Rpc, 
 	if !rpc.Streaming() {
 		stream, err := g.Invoke(ctx, surface, rpc, req)
 		if err != nil {
-			return nil, err
+			return nil, g.toolHint(rpc, req, err)
 		}
 		defer stream.Close()
 		out, err := stream.Recv()
 		if err != nil {
-			return nil, err
+			return nil, g.toolHint(rpc, req, err)
 		}
 		if surface == SurfaceMCP {
 			return mcpJSON(out)
