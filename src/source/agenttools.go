@@ -20,7 +20,6 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
-	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testcmd"
 )
@@ -988,26 +987,6 @@ const memberBranch = `
     row_number() OVER (ORDER BY m.path, m.start_line, m.name)
   FROM mb m JOIN symbols s ON s.blob_oid = m.blob_oid AND s.idx = m.idx LEFT JOIN mbt t ON t.blob_oid = m.blob_oid`
 
-// languageSQL is the SQL of the language ahto parses a path column as (parse.LanguageOf, by
-// extension), NULL for a file it does not parse. It is a constant map looked up by
-// extension: a CASE with a WHEN per extension costs milliseconds to plan on every call.
-func languageSQL(col string) string {
-	var b strings.Builder
-	b.WriteString("(MAP {")
-	first := true
-	for _, lang := range parse.Languages() {
-		for _, ext := range parse.ExtensionsOf(lang) {
-			if !first {
-				b.WriteString(", ")
-			}
-			first = false
-			b.WriteString("'" + ext + "': '" + lang + "'")
-		}
-	}
-	b.WriteString("})[lower(" + extOf(col) + ")]")
-	return b.String()
-}
-
 // cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
 // rn), with the columns extra (an expression list led by a comma) after the five: the first limit rows of each section, and after a section cut short one more row,
 // whose name is the section and whose detail says how many rows were left out. A row
@@ -1353,7 +1332,7 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	// read for those rows' files and not for every changed file.
 	p.sql("sxr", `SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call))
 	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM sxr)`)
-	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, x.exported, `+languageSQL("x.path")+` AS language
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, x.exported, nullif(language_of(x.path), '') AS language
 FROM sxr x
 LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
 	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
