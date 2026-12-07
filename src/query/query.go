@@ -250,6 +250,20 @@ var functions = []duckdb.Function{
 // a trailing opening brace. An empty line (the file text is not held) gives the name and the
 // parsed signature, as stored.
 func DeclSignature(line, name, signature string) string {
+	return capSignature(declSignature(line, name, signature))
+}
+
+// maxSignature is the most bytes of a signature answered: a minified file has one huge line.
+const maxSignature = 300
+
+func capSignature(s string) string {
+	if len(s) <= maxSignature {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxSignature], "") + "..."
+}
+
+func declSignature(line, name, signature string) string {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return name + signature

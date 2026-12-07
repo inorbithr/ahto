@@ -2084,6 +2084,14 @@ func helper(n int) int { return n }
 	}
 }
 
+func TestDeclSignatureCap(t *testing.T) {
+	t.Parallel()
+	got := query.DeclSignature("var a = function f(){"+strings.Repeat("x", 5000), "f", "")
+	if len(got) > 310 || !strings.HasSuffix(got, "...") {
+		t.Errorf("long line gave %d bytes", len(got))
+	}
+}
+
 func TestDeclSignature(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ line, name, sig, want string }{
@@ -2091,6 +2099,8 @@ func TestDeclSignature(t *testing.T) {
 		{"type Server struct {", "Server", "", "type Server struct"},
 		{"export const f = (a) => a;", "f", "(a)", "export const f = (a) => a;"},
 		{"", "f", "(a)", "f(a)"},
+		{"func Open(a int) error {\r", "Open", "(a int) error", "func Open(a int) error"},
+		{"type T struct {\r", "T", "", "type T struct"},
 	} {
 		if got := query.DeclSignature(c.line, c.name, c.sig); got != c.want {
 			t.Errorf("DeclSignature(%q, %q, %q) = %q, want %q", c.line, c.name, c.sig, got, c.want)
