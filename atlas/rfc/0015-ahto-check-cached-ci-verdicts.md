@@ -380,3 +380,12 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   10 runs (the old copy under the final test failed 5 of 5). A loop that ran `build:race:test`, `scripts/build.sh` and `go vet
   ./src/webui` together with a built app in `ui/app/dist` failed `build:race:test` in 5 of 8
   iterations and `build.sh` once on main.
+- Review addition (same day): the `ui` check (`mise run ui:ci`, `pnpm build`) builds `ui/app/dist`
+  inside check-full, and Vite empties that directory first. A `build.sh` that started then found no
+  `index.html` and, in the first version, wiped `src/webui/dist` under a running `go vet`: the
+  likely source of the vet failure that the loop could not reproduce. `sync_webui` now leaves the
+  embed directory alone when there is no built app; `mise run clean` empties it. The test removes
+  the app before each round and runs `sync_webui` against it with the readers going. Known limit:
+  `cp` can still fail or copy a half-written app if it starts while Vite is writing; that fails
+  or embeds a partial app in a check binary only, never in a release (fresh checkout, the UI built
+  first).

@@ -41,6 +41,11 @@ wrc=0
 w=0
 while [ "$w" -lt "$rounds" ]; do
 	w=$((w + 1))
+	# a UI rebuild: Vite empties ui/app/dist first, and a build.sh that starts then finds no
+	# index.html; it must leave the embedded app alone
+	rm -rf "$web/dist"
+	mkdir -p "$web/dist"
+	sync_webui "$web/dist" "$web/embed" 2>"$web/sync0.$w.err"
 	mkwebapp "$w"
 	sync_webui "$web/dist" "$web/embed" 2>"$web/sync1.$w.err" &
 	s1=$!

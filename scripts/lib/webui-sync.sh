@@ -1,7 +1,9 @@
 # shellcheck shell=sh
 # sync_webui <built-app-dir> <embed-dir> : put the built web app into the directory
-# src/webui embeds (scripts/build.sh, scripts/build-race-test.sh). Only the placeholder
-# (.keep) stays when there is no build.
+# src/webui embeds (scripts/build.sh, scripts/build-race-test.sh). With no built app (no
+# index.html: none was built, or Vite is rebuilding and has emptied its output directory) it
+# leaves the embed directory as it is: wiping it then would pull the files from under a running
+# go vet. `mise run clean` empties it.
 #
 # Other tasks read the embed directory while this runs (go vet and go build embed it) and other
 # copies of this function run in parallel (the build, build:race:test and gate probe checks), so
@@ -12,7 +14,6 @@
 # "cp: cannot create directory" between two builds (CI 2026-12-07, #1163).
 sync_webui() {
 	if [ ! -f "$1/index.html" ]; then
-		find "$2" -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
 		return 0
 	fi
 	# the staging directory is a sibling of the embed directory: embed would pick it up inside
