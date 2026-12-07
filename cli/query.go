@@ -108,7 +108,7 @@ func viaGatewayQuery(cmd *ucli.Command) (bool, error) {
 	if cmd.IsSet("timeout") && cmd.Duration("timeout") < 0 {
 		return false, errors.New("--timeout must not be negative")
 	}
-	if cmd.String("gateway") != "" || cmd.Bool("remote") {
+	if gatewayDialed(cmd) || cmd.Bool("remote") {
 		return true, nil
 	}
 	if cmd.IsSet("limit") || cmd.IsSet("timeout") {

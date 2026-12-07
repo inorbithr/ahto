@@ -44,15 +44,7 @@ func MCPHeadersCommand() *ucli.Command {
 		Flags: []ucli.Flag{listenFlag, memberFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			addr := cfg.Protocol.Listen
-			if cmd.IsSet("listen") {
-				addr = cmd.String("listen")
-			}
-			if addr == "" {
-				addr = protocol.DefaultListen
-			}
-			addr = gatewayAddr(addr)
-			h, err := mcpHeaders(ctx, cfg, addr, cmd.Bool("member"))
+			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), cmd.Bool("member"))
 			if err != nil {
 				return err
 			}
