@@ -1344,7 +1344,7 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	changeSections(c, call, p, target, false)
 	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them.
 	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM d)`)
-	p.sql("sx", `SELECT x.rn, decl_signature(t.ls[x.line], x.name, coalesce(x.signature, '')) AS signature, s.exported, `+languageSQL("x.path")+` AS language
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, s.exported, `+languageSQL("x.path")+` AS language
 FROM (SELECT *, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d) x
 JOIN (SELECT blob_oid, idx, exported FROM symbols WHERE blob_oid IN (SELECT blob_oid FROM d)) s ON s.blob_oid = x.blob_oid AND s.idx = x.idx LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
 	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",

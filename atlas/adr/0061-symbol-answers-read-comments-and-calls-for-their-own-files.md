@@ -249,7 +249,7 @@ are unchanged (`explain_change` is unchanged). `signature` is the SQL scalar
 `decl_signature(line, name, signature)` (`query.DeclSignature`): the text of the
 declaration's name line before the name, the name, and the stored signature; when the
 signature does not follow the name on that line (an arrow function, a type) it is the line
-trimmed of a trailing brace. No parser change, so no re-parse of any lake. `exported` is the
+trimmed of a trailing brace. When the file text is not held (blob_contents covers the baseline commit's tree only by default) it is the name and the stored parameters and results, such as `Open(ctx context.Context) error`; found on a scratch gateway, where the first version answered NULL there. No parser change, so no re-parse of any lake. `exported` is the
 stored flag. `language` is the parse language of the extension (`parse.LanguageOf`, as a SQL
 CASE). The lines come from `blob_contents` and `symbols` read for the changed files only
 (`blob_oid IN (SELECT blob_oid FROM d)`), as this ADR asks. Tests: `TestImpactSymbolSignature`

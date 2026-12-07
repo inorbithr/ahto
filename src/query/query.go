@@ -247,11 +247,12 @@ var functions = []duckdb.Function{
 // signature (type parameters, parameters and results, whitespace collapsed). The line is
 // the declaration's name line; when the signature does not follow the name there (an arrow
 // function, a type, a multi-line header) the line itself is answered, trimmed and without
-// a trailing opening brace. An empty line gives the parsed signature alone.
+// a trailing opening brace. An empty line (the file text is not held) gives the name and the
+// parsed signature, as stored.
 func DeclSignature(line, name, signature string) string {
 	line = strings.TrimSpace(line)
 	if line == "" {
-		return signature
+		return name + signature
 	}
 	if signature != "" {
 		for i := strings.LastIndex(line, name); i >= 0; i = strings.LastIndex(line[:i], name) {

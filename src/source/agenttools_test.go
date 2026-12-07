@@ -2090,7 +2090,7 @@ func TestDeclSignature(t *testing.T) {
 		{"func (s *Server) Open(ctx context.Context) error {", "Open", "(ctx context.Context) error", "func (s *Server) Open(ctx context.Context) error"},
 		{"type Server struct {", "Server", "", "type Server struct"},
 		{"export const f = (a) => a;", "f", "(a)", "export const f = (a) => a;"},
-		{"", "f", "(a)", "(a)"},
+		{"", "f", "(a)", "f(a)"},
 	} {
 		if got := query.DeclSignature(c.line, c.name, c.sig); got != c.want {
 			t.Errorf("DeclSignature(%q, %q, %q) = %q, want %q", c.line, c.name, c.sig, got, c.want)
