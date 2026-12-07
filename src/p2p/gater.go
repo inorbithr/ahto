@@ -150,13 +150,23 @@ type gater struct {
 	// secured, when set, runs after the gater let a secured peer in. Tests use it to hold
 	// a connection between the gater and its registration.
 	secured func(peer.ID)
+	// addrOK, when set, says whether an address may be dialed (see dialableFor).
+	addrOK atomic.Pointer[func(ma.Multiaddr) bool]
 }
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
 
-func (g *gater) InterceptPeerDial(id peer.ID) bool                 { return g.allowed(id) }
-func (g *gater) InterceptAddrDial(id peer.ID, _ ma.Multiaddr) bool { return g.allowed(id) }
-func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool       { return true }
+func (g *gater) InterceptPeerDial(id peer.ID) bool { return g.allowed(id) }
+func (g *gater) InterceptAddrDial(id peer.ID, a ma.Multiaddr) bool {
+	if !g.allowed(id) {
+		return false
+	}
+	if ok := g.addrOK.Load(); ok != nil {
+		return (*ok)(a)
+	}
+	return true
+}
+func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool { return true }
 func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
 	ok := g.allowed(id)
 	if ok && g.secured != nil {

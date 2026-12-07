@@ -240,6 +240,15 @@ func TestTaskCommandGateway(t *testing.T) {
 	if out := ahto("--gateway", lis.Addr().String(), "list", "-o", "csv"); !strings.Contains(out, id+",backlog,3,-,through the gateway") {
 		t.Errorf("list through --gateway:\n%s", out)
 	}
+	// --listen is the same flag: `task tree --listen <addr>` dials that address, though
+	// protocol.listen names another one and the store here is held.
+	other := strings.Replace(conf, lis.Addr().String(), "127.0.0.1:1", 1)
+	if out, err := runCLI(t, other, "task", "tree", "--listen", lis.Addr().String(), "-o", "csv"); err != nil || !strings.Contains(out, "through the gateway") {
+		t.Errorf("tree through --listen: %v\n%s", err, out)
+	}
+	if _, err := runCLI(t, other, "task", "tree", "-o", "csv"); err == nil {
+		t.Error("tree without --listen reached the gateway at protocol.listen 127.0.0.1:1")
+	}
 	if _, err := st.GetTask(t.Context(), &taskv1.GetTaskRequest{Id: id}); err != nil {
 		t.Errorf("the gateway's store lacks the task: %v", err)
 	}

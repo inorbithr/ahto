@@ -2125,3 +2125,34 @@ Found: `serve` kept no record of its starts. The one cgroup reader is `src/inter
 Decided: `src/restartlog` keeps one JSON file beside the lake (`serve-starts.json`): at most 16 start times since the last clean stop, a heartbeat (3 s) with the last cgroup `memory.current`, `memory.max` and `oom_kill`, written through a temporary file and a rename (`atomicfile`). A clean stop (the signal that ends `serve`, not a failure) empties it. A start that finds 3 or more starts within 10 minutes logs one ERR line; the cause is the cgroup `oom_kill` rise if there is one, else the last run seen at 90% or more of its limit (the case of a cgroup made anew), else on Linux that there is no container limit, with `--memory` and the three limit settings named. `sysmem` gained `OwnCgroup` (limit, `memory.current`, `oom_kill`) and the old limit reader is a view of it, so there is still one reader. `GetInfoResponse` gained `restarts_recent` (17) and `last_unclean_stop` (18).
 
 Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` lines, the docs (getting started, configuration, the compose file with `mem_limit`). Not done: the owner's local update script (item 4 of the issue), which writes only a log line when it rolls back.
+||||||| ba2c311f
+
+## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
+
+Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the
+laptop's log said `member not reached` on every start with a raw list of dials, among them its
+own `127.0.0.1:4100` (`dial to self attempted`) and the pod's private address (timeout). The link
+existed only because the pod dialed in. `self` reported `reachability: unknown`. The pod
+advertised its pod address and loopback; the laptop stored both.
+
+Found in code (src/p2p): `announce` already replaced the advertised list through libp2p's
+`AddrsFactory`, and the chart already took `config.p2p.announce`; nothing filtered what a peer told
+us. libp2p's `manet` helpers had loopback, IPv6 link-local and unspecified checks; IPv4 link-local
+was the only gap (one `netip` check next to them). No second address-filtering implementation was
+found in the repo.
+
+Decided: one filter (`localOnly` in addrs.go over `manet`) used three ways.
+1. The connection gater refuses to dial a loopback or link-local address, or one of the node's own
+   addresses, unless the node has no other address of its own (a loopback-only node, a client), so
+   existing single-host setups and tests keep working. The peerstore is pruned of such addresses
+   before a member dial, and loading or saving `<id>.addrs` drops them.
+2. A node without `announce` advertises its addresses minus loopback and link-local when it has
+   others; with `announce` it advertises those only (already so; now tested). The chart gained
+   `p2p.announceHost`, `p2p.announcePort` and `p2p.announce`, which it writes into the config.
+3. `GetSelf.private_only` and `ListMembers.no_dialable_address` (new proto fields), a note in
+   `ahto p2p status`, and one `no dialable address known` reason in the `member not reached` log.
+
+Not decided here: relay (`/p2p-circuit`) as a fallback, and reading the Service address from the
+cluster; neither is built. Built and proven: unit tests for the filter, the self-dial refusal and the
+announce test in src/p2p/addrs_test.go, a two-node run on a Linux host, `helm lint` and
+`helm template` for the new values (`ci/p2p-announce-values.yaml`).

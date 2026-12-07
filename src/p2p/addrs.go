@@ -5,13 +5,86 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	manet "github.com/multiformats/go-multiaddr/net"
 )
+
+// localOnly is an address no other host can use: loopback, link-local (169.254/16,
+// fe80::/10) or unspecified. libp2p's manet helpers say loopback, IPv6 link-local and
+// unspecified; IPv4 link-local is the one they lack.
+func localOnly(a ma.Multiaddr) bool {
+	if manet.IsIPLoopback(a) || manet.IsIP6LinkLocal(a) || manet.IsIPUnspecified(a) {
+		return true
+	}
+	if v, err := a.ValueForProtocol(ma.P_IP4); err == nil {
+		ip, err := netip.ParseAddr(v)
+		return err == nil && ip.IsLinkLocalUnicast()
+	}
+	return false
+}
+
+// hasIP reports whether a starts with an IP address; /p2p-circuit, the relay listener, has none.
+func hasIP(a ma.Multiaddr) bool {
+	_, err4 := a.ValueForProtocol(ma.P_IP4)
+	_, err6 := a.ValueForProtocol(ma.P_IP6)
+	return err4 == nil || err6 == nil
+}
+
+// withoutLocal is addrs without the local-only ones, or addrs as they are when nothing
+// else is left: a node that listens on loopback only (a test, a single-host setup) still
+// tells its peers where it is.
+func withoutLocal(addrs []ma.Multiaddr) []ma.Multiaddr {
+	out := make([]ma.Multiaddr, 0, len(addrs))
+	for _, a := range addrs {
+		if !localOnly(a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return addrs
+	}
+	return out
+}
+
+// dialableFor returns the test a node applies to every address it would dial: an address
+// of the node itself is refused (a peer that listens on 127.0.0.1:4100 means a different
+// 127.0.0.1:4100 to every other host), and so is a local-only one, unless the node itself
+// has no other address to dial from (it listens on loopback only, or not at all).
+// own lists the node's own addresses, listen and announced.
+//
+// configured lists the addresses the operator set (bootstrap): those stay dialable, even
+// on loopback, because the operator chose them. Only addresses learned from peers (identify,
+// the DHT) are filtered; nil means none are configured.
+func dialableFor(own, configured func() []ma.Multiaddr) func(ma.Multiaddr) bool {
+	return func(a ma.Multiaddr) bool {
+		addrs := own()
+		if slices.ContainsFunc(addrs, a.Equal) {
+			return false
+		}
+		if !localOnly(a) || (configured != nil && slices.ContainsFunc(configured(), a.Equal)) {
+			return true
+		}
+		// A node with no address of its own beyond loopback may dial loopback.
+		return !slices.ContainsFunc(addrs, func(o ma.Multiaddr) bool { return hasIP(o) && !localOnly(o) })
+	}
+}
+
+// dialable is addrs filtered by ok.
+func dialable(addrs []ma.Multiaddr, ok func(ma.Multiaddr) bool) []ma.Multiaddr {
+	out := make([]ma.Multiaddr, 0, len(addrs))
+	for _, a := range addrs {
+		if ok(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // savedAddrTTL is how long a loaded address stays in the peerstore. A dial that
 // reaches the member replaces it with the connection's own address.
@@ -55,7 +128,7 @@ func (nd *Node) loadAddrs() {
 		var addrs []ma.Multiaddr
 		var keep []string
 		for _, s := range strs {
-			if a, err := ma.NewMultiaddr(s); err == nil {
+			if a, err := ma.NewMultiaddr(s); err == nil && nd.dialOK(a) {
 				addrs = append(addrs, a)
 				keep = append(keep, s)
 			}
@@ -83,7 +156,7 @@ func (nd *Node) saveAddrs() {
 		if m.ID == nd.h.ID() || !m.Live(now) {
 			continue
 		}
-		if addrs := nd.h.Peerstore().Addrs(m.ID); len(addrs) > 0 {
+		if addrs := nd.DialableAddrs(m.ID); len(addrs) > 0 {
 			strs := make([]string, len(addrs))
 			for i, a := range addrs {
 				strs[i] = a.String()
@@ -108,4 +181,30 @@ func (nd *Node) saveAddrs() {
 		return
 	}
 	nd.wrote = b
+}
+
+// privateOnly reports whether addrs holds no address a host outside this one's network
+// could dial: every one is private, loopback or link-local. No addresses at all, such as
+// a client's, is not private only: there is nothing to report.
+func privateOnly(addrs []ma.Multiaddr) bool {
+	return len(addrs) > 0 && !slices.ContainsFunc(addrs, manet.IsPublicAddr)
+}
+
+// DialableAddrs are the addresses this node would dial for id, from its peerstore. A
+// loopback or link-local address a peer reported about itself is not one, and neither is
+// the node's own.
+func (nd *Node) DialableAddrs(id peer.ID) []ma.Multiaddr {
+	return dialable(nd.h.Peerstore().Addrs(id), nd.dialOK)
+}
+
+// pruneAddrs drops the peerstore addresses of id that this node may not dial, so the
+// dial path and the addrs file never see them. It reports how many dialable ones remain.
+func (nd *Node) pruneAddrs(id peer.ID) int {
+	all := nd.h.Peerstore().Addrs(id)
+	ok := dialable(all, nd.dialOK)
+	if len(ok) != len(all) {
+		nd.h.Peerstore().ClearAddrs(id)
+		nd.h.Peerstore().AddAddrs(id, ok, savedAddrTTL)
+	}
+	return len(ok)
 }
