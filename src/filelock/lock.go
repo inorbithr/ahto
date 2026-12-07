@@ -67,7 +67,7 @@ func Lock(ctx context.Context, f *os.File, wait time.Duration) error {
 			}
 			note = time.Now()
 		}
-		pause := poll/2 + rand.N(poll) // poll/2 to 3*poll/2
+		pause := poll/2 + rand.N(poll) //nolint:gosec // jitter for a poll, not a secret
 		if err := tick.Sleep(ctx, min(pause, time.Until(deadline))); err != nil {
 			return err
 		}
