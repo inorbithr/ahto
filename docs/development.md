@@ -94,6 +94,13 @@ gh workflow run release.yml --ref main -f tag=v0.2.0   # the rehearsal; wait unt
 git tag -a v0.2.0 -m "ahto v0.2.0" && git push origin v0.2.0
 ```
 
+A third check runs inside the tag push: the `image` job walks a new agent's path against the
+image before it pushes it (`mise run agent:path`, which is `scripts/deploy-check.sh agent-path`):
+a container with sign-in on, `ahto setup` with `--helper-prefix`, the helper's session, every
+example of the installed skill, a restart and `ahto task`. `agent-path.yml` runs the same on an
+image built from `main` every night. It needs Docker, so run it on a Linux machine with
+`AHTO_IMAGE=<image> mise run agent:path`, not on a Mac.
+
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
 It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and these
