@@ -81,6 +81,10 @@ names the tool). `function_call` also reaches them, but it is not needed.
    commits that changed these files (`history`) and who wrote them (`owner`). A name alone
    answers as `explain_symbol`.
 
+   ```json explain_change
+   {"repository": "<id>", "name": "Server.Close"}
+   ```
+
 ## Which tool, when
 
 | Question | Tool |

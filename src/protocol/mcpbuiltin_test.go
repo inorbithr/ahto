@@ -220,7 +220,7 @@ func TestSkillExamplesCall(t *testing.T) {
 		},
 	})
 	session := connectTo(t, url+"/mcp")
-	fill := strings.NewReplacer("<id>", "r1", "<git diff output>", "diff --git a/a.go b/a.go\\n", "<git rev-parse HEAD>", "0123456789abcdef0123456789abcdef01234567")
+	fill := strings.NewReplacer("<id>", "r1", "<git diff output>", "diff --git a/a.go b/a.go\\n--- a/a.go\\n+++ b/a.go\\n@@ -1,2 +1,2 @@\\n package a\\n-var x = 1\\n+var x = 2\\n", "<git rev-parse HEAD>", "0123456789abcdef0123456789abcdef01234567")
 	for _, m := range examples {
 		tool := strings.TrimSpace(m[1])
 		if tool == "" {
@@ -235,6 +235,10 @@ func TestSkillExamplesCall(t *testing.T) {
 		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil || res.IsError {
 			t.Errorf("%s %v: %+v, %v", tool, args, res, err)
+		}
+		// The real gateway refuses a diff without a hunk, which the stub does not check.
+		if d, ok := stub.last(t).GetArgs()["diff"]; ok && (!strings.Contains(d, "\n@@ ") || !strings.Contains(d, "\n+")) {
+			t.Errorf("%s: the diff has no hunk with a changed line: %q", tool, d)
 		}
 	}
 }
