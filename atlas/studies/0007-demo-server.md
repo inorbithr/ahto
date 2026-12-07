@@ -1951,6 +1951,18 @@ of one per unit (the advisories and speed services had the same gap).
   site file unchanged, no reload. `https://ahto.dev/`, `/proof/`, `/benchmarks/`, `/compare/`
   and `https://demo.ahto.dev/` answered 200; no "No results yet". Public safety ran clean.
 
+## Site deploy of 8ffcfbc (2026-12-07)
+
+- **Shipped.** ahto-site main 8ffcfbc at 05:25 UTC: every benchmark page shows P50, P95 and
+  P99 seconds, and `/benchmarks/` reads `bench/latest.json` on each request like `/proof/`.
+- **Caddy.** The site file changed (`/benchmarks/` joined the template paths), so it was
+  backed up, validated and reloaded.
+- **Checks.** `speed/`, `bench/` and `release/` present before the rsync, copied to a dated
+  backup, excluded from it, present after. `https://ahto.dev/`, `/proof/`, `/benchmarks/`,
+  `/compare/` and `https://demo.ahto.dev/` answered 200; `/`, `/proof/` and `/benchmarks/`
+  show P95 figures, no "No results yet" and no unrendered template text. Public safety ran
+  clean.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
