@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -758,11 +759,135 @@ func TestShutdownDoesNotFailTheJob(t *testing.T) {
 	}
 	y.Close() // the shutdown cancels the job
 	sj, _ = y.Job(sj.ID)
-	if sj.State == StateFailed || sj.Error != "" {
-		t.Fatalf("a shutdown failed the job: %+v", sj)
+	if sj.Active() || sj.State != StateFailed || sj.Error != ErrStopped.Error() {
+		t.Fatalf("a job cut short by the shutdown is %+v, want a finished job with the stopped error", sj)
 	}
-	if _, ok := y.failed[repo.RepoID]; ok {
+	y.mu.Lock()
+	_, delayed := y.failed[repo.RepoID]
+	y.mu.Unlock()
+	if delayed {
 		t.Fatal("a shutdown set the retry delay")
+	}
+}
+
+// TestShutdownInsideAParseSlice: the cancel comes while the parse runs, not while the job
+// waits. The job ends with the stopped error and no retry delay; the slices published stay,
+// and a sync of the next process finishes the parse.
+func TestShutdownInsideAParseSlice(t *testing.T) {
+	src := gittest.Init(t)
+	for i := range 40 {
+		name := "f" + strconv.Itoa(i) + ".go"
+		if err := os.WriteFile(filepath.Join(src, name), []byte("package p\n\nfunc F"+strconv.Itoa(i)+"() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, src, "add", "-A")
+	gittest.Git(t, src, "commit", "-q", "-m", "c")
+	s := settings(t)
+	y, err := New(s, Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(y.Close)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	cut := false
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Microsecond) {
+		cur, _ := y.Job(j.ID)
+		if !cur.Active() {
+			break
+		}
+		if st := cur.Step; st != nil && st.Name == crawl.StageParse && st.Done >= 2 {
+			y.cancel()
+			cut = true
+			break
+		}
+	}
+	y.wg.Wait()
+	j, _ = y.Job(j.ID)
+	if !cut || j.State != StateFailed || j.Error != ErrStopped.Error() {
+		if !cut {
+			t.Skipf("the parse ended before the cancel could land: %+v", j)
+		}
+		t.Fatalf("job cut inside the parse is %+v, want failed with the stopped error", j)
+	}
+	y.mu.Lock()
+	_, delayed := y.failed[j.Repo]
+	y.mu.Unlock()
+	if delayed {
+		t.Fatal("a shutdown inside the parse set the retry delay")
+	}
+	if n := parsedBlobs(t, y); n == 0 || n >= 40 {
+		t.Fatalf("%d blobs parsed, want some but not all of 40", n)
+	}
+	y2 := newSyncer(t, s)
+	y2.Start()
+	sj, err := y2.Sync(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj = wait(t, y2, sj.ID); sj.State != StateDone || parsedBlobs(t, y2) != 40 {
+		t.Fatalf("the next process's sync is %+v with %d blobs parsed, want done and 40", sj, parsedBlobs(t, y2))
+	}
+}
+
+// TestUnchangedSyncCostWithAParsedSnapshot: once a process has finished the parse of a
+// snapshot, an unchanged sync does not list the repository's blobs. On a repository of 3,000
+// files the unchanged Run is timed with the listing (parse-only pass, as in the first
+// version of #1120) and with the mark; the times are logged.
+func TestUnchangedSyncCostWithAParsedSnapshot(t *testing.T) {
+	src := gittest.Init(t)
+	const files = 3000
+	for i := range files {
+		d := filepath.Join(src, "d"+strconv.Itoa(i%30))
+		_ = os.MkdirAll(d, 0o750)
+		if err := os.WriteFile(filepath.Join(d, "f"+strconv.Itoa(i)+".go"), []byte("package p\n\nfunc F"+strconv.Itoa(i)+"() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, src, "add", "-A")
+	gittest.Git(t, src, "commit", "-q", "-m", "c")
+	s := settings(t)
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marks ParseMarks
+	first, err := Run(t.Context(), l, in[0], crawl.Options{}, RefreshOptions{Marks: &marks}, zerolog.Nop())
+	if err != nil || !marks.Done(first) {
+		t.Fatalf("first run: %+v, %v; want the snapshot marked parsed", first, err)
+	}
+	_, in2, o, err := Again(l, first.RepoID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SkipUnchanged = true
+	timeRun := func(ro RefreshOptions) time.Duration {
+		var best time.Duration
+		for i := range 5 {
+			t0 := time.Now()
+			if _, err := Run(t.Context(), l, in2, o, ro, zerolog.Nop()); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(t0); i == 0 || d < best {
+				best = d
+			}
+		}
+		return best
+	}
+	list, mark := timeRun(RefreshOptions{}), timeRun(RefreshOptions{Marks: &marks})
+	t.Logf("unchanged sync of %d files, best of 5: %s with the listing, %s with the mark", files, list, mark)
+	if mark >= list {
+		t.Fatalf("the mark did not make the unchanged sync cheaper: %s against %s", mark, list)
 	}
 }
 

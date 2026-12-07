@@ -165,6 +165,7 @@ type Syncer struct {
 	// a sync writes no crawl_runs row (crawl.Options.SkipUnchanged), so Next counts from
 	// whichever is later. It is lost on a restart, which costs one fetch per repository.
 	checked map[string]time.Time
+	marks   ParseMarks // the snapshots whose parse finished
 	queue   chan string
 	write   chan struct{} // the write slot: jobs and Remove take it in turn
 	waiting atomic.Int32  // callers of OpenWrite that wait for the write slot
@@ -472,14 +473,8 @@ func (y *Syncer) run(id string) {
 		y.requeue(id)
 		return
 	}
-	if err != nil && y.ctx.Err() != nil {
-		// The gateway is stopping: that is not a failure of the job and must not delay its
-		// next scheduled run. The job reads as queued, as it does between parse slices;
-		// the next sync of the repository finds the blobs left and parses them.
-		y.update(j, func(j *job) { j.State, j.Stage, j.Step, j.Error = StateQueued, "waiting", nil, "" })
-		y.opt.Logger.Info().Str("job", id).Str("repository", j.RepoName).Msg("sync: job stopped by the shutdown; the next sync continues it")
-		return
-	}
+	// A cancel from the gateway's shutdown, not an error that came with it (a full disk).
+	stopped := err != nil && y.ctx.Err() != nil && errors.Is(err, context.Canceled)
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -490,6 +485,13 @@ func (y *Syncer) run(id string) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
 		if res.RepoID != "" {
 			j.Repo, j.RepoName = res.RepoID, res.Repository
+		}
+		if stopped {
+			// The gateway is stopping. The job has no state of its own for that: it ends
+			// as failed, with its own error, but it is not a failure of the repository, so
+			// it sets no retry delay and the next sync continues the work.
+			j.State, j.Error = StateFailed, ErrStopped.Error()
+			return
 		}
 		if err != nil {
 			j.State, j.Error = StateFailed, err.Error()
@@ -573,10 +575,10 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			j.Step = &Step{Name: p.Stage, Done: p.Done, Total: p.Total, Detail: p.Detail, Started: started}
 		})
 	}
-	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait}
+	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait, Marks: &y.marks}
 	if resume {
 		ro.ParseOnly, ro.ParseBase, ro.Repos = true, base, []string{prev.RepoID}
-		yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
+		yielded, err := refreshMarked(y.ctx, l, ro, prev, y.opt.Logger)
 		if err != nil {
 			return prev, err
 		}
