@@ -2337,16 +2337,33 @@ copy-on-write copy of the lake. 162 runs (18 tasks x 3 seeds x 3 arms), 3.26 USD
 sha256 `be5066ed8f7a8bb17ca261062311dee12616ed3ec7b03461d9587914d01afdde`) is what ahto.dev's
 /benchmarks, /proof and the front page render; the raw runs are archived on the Linux box.
 
-Found, per arm (54 runs each):
+The run is two summary files. The lookup-only file holds 144 runs (16 questions x 3 seeds x
+3 arms), `measured_at` 2026-12-07T04:38:21Z, 2.75 USD. The cross_repo runs are 18 (2 tasks x
+3 seeds x 3 arms), 0.51 USD. The combined file holds the 162 at 2026-12-07T04:43:28Z.
 
-| Arm | Right | USD a try | Mean (s) | P95 (s) |
-|---|---|---|---|---|
-| ahto_only | 100% | 0.0111 | 6.5 | 10.0 |
-| files_git | 94.4% | 0.0227 | 7.4 | 13.6 |
-| files_git_ahto | 100% | 0.0266 | 7.1 | 12.3 |
+Found, per arm. The summary file has no sd, so that column of the 2026-12-05 and
+2026-12-06 sections is left out; "Tool calls" is the file's mean tool calls a run, not the
+turns of those sections. Cost is USD a run; tokens are means a run (input is uncached).
 
-- Lookup family, ahto alone: 6.2 s mean (7.8 s in the 2026-12-03 run), 0.0106 USD a try
-  (was 0.023), 1.08 tool calls a try (was 1.58).
+Lookup only (48 runs an arm):
+
+| Arm | n | Right | Mean (s) | Median | P95 | P99 | Tool calls | Cost | Output tokens | Input tokens |
+|---|---|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 6.7 | 6.1 | 9.8 | 10.5 | 1.17 | 0.0218 | 344 | 4,100 |
+| files, git and ahto | 48 | 48/48 | 6.6 | 5.8 | 9.7 | 13.0 | 1.25 | 0.0250 | 350 | 4,669 |
+| ahto alone | 48 | 48/48 | 6.2 | 6.0 | 8.0 | 10.0 | 1.08 | 0.0106 | 356 | 1,406 |
+
+Combined, lookup and cross_repo (54 runs an arm):
+
+| Arm | n | Right | Mean (s) | Median | P95 | P99 | Tool calls | Cost | Output tokens | Input tokens |
+|---|---|---|---|---|---|---|---|---|---|---|
+| files and git | 54 | 51/54 (94.4%) | 7.4 | 6.6 | 13.6 | 18.9 | 1.31 | 0.0227 | 385 | 4,188 |
+| files, git and ahto | 54 | 54/54 | 7.1 | 6.1 | 12.3 | 13.8 | 1.39 | 0.0266 | 380 | 4,944 |
+| ahto alone | 54 | 54/54 | 6.5 | 6.0 | 10.0 | 11.0 | 1.15 | 0.0111 | 369 | 1,498 |
+
+- Lookup family, ahto alone: 6.2 s mean and 0.0106 USD a run, against 7.77 s and 0.0230 USD
+  in the earlier-build run of the section "Public rerun on main (2026-12-03 ...)". The study
+  records no earlier tool calls a run for that run, so none is compared with 1.08.
 - cross_repo family: files_git 50% right (on one task it counted 19 authors where the
   answer is 20), ahto alone 100%. ahto alone cost 0.0157 USD and 8.7 s a try, files_git
   0.0302 USD and 13.2 s.
