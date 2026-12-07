@@ -88,6 +88,7 @@ lake:
     enabled: true          # parse the new source files after each crawl; --no-parse skips it once
     syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
     max_bytes: 4194304     # larger source files are skipped; at most 1 GiB
+    workers: 0             # parse workers; 0 is one per CPU, fewer when the memory limits hold fewer (256 MiB each)
     skip_generated: true   # skip generated source files
     min_free_bytes: 1073741824  # a parse slice stops with an error when its estimated output plus this does not fit in the data disk's free space; 0 keeps no reserve, negative turns the check off
   derive:
@@ -101,6 +102,8 @@ engine, and at 80% a large derive could run the machine out of memory.
 wasm function results, the source state cache, kept scans, lapses and Arrow answers),
 together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
 entry counts still apply; `0MiB` turns the byte bound off ([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
+
+The development scripts (`mise run dev`, `mise run dev:all`) set `GOMEMLIMIT=2GiB`, `query_memory` 2GB and `search_memory` 512MiB through the `AHTO_LAKE_LIMITS_*` variables unless you set them, because a dev gateway on a large lake reached 20 GB ([development](development.md#the-web-app)).
 
 `search_memory` bounds the indexes of search: the text files of each repository's
 head, read once after a crawl, so `source_search` finds code lines in memory in a few
