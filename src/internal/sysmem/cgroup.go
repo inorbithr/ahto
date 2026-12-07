@@ -1,8 +1,9 @@
 package sysmem
 
 import (
+	"io"
 	"os"
-	"path/filepath"
+	pathpkg "path"
 	"strconv"
 	"strings"
 )
@@ -19,14 +20,22 @@ func cgroupLimitIn(root, self string) uint64 {
 	if path == "" {
 		return 0
 	}
+	// os.Root keeps every read under root, whatever the cgroup file says.
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = r.Close() }()
 	var lowest uint64
-	for dir := filepath.Join(root, filepath.Clean("/"+path)); strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
-		if b, err := os.ReadFile(filepath.Join(dir, "memory.max")); err == nil {
+	for dir := strings.TrimPrefix(pathpkg.Clean("/"+path), "/"); ; dir = pathpkg.Dir(dir) {
+		if f, err := r.Open(pathpkg.Join(dir, "memory.max")); err == nil {
+			b, _ := io.ReadAll(io.LimitReader(f, 64))
+			_ = f.Close()
 			if n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil && n > 0 && (lowest == 0 || n < lowest) {
 				lowest = n
 			}
 		}
-		if dir == root {
+		if dir == "." || dir == "" {
 			break
 		}
 	}

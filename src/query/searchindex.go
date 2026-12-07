@@ -64,11 +64,17 @@ func (x *SearchIndex) CacheSize() int64 { return x.size + 64 }
 var errSearchIndexBig = errors.New("search index: the head's rows are larger than the limit")
 
 // sizer counts what a build holds and says when it outgrows limit (0 is no limit).
-type sizer struct{ n, limit int64 }
+type sizer struct {
+	n, limit int64
+	reserve  func(int64) bool
+}
 
 func (s *sizer) add(n int) error {
 	s.n += int64(n)
 	if s.limit > 0 && s.n > s.limit {
+		return errSearchIndexBig
+	}
+	if s.reserve != nil && !s.reserve(s.n) {
 		return errSearchIndexBig
 	}
 	return nil
@@ -96,9 +102,10 @@ func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, erro
 }
 
 // BuildSearchIndex reads the files, symbols and first-parent commits of head. When the rows
-// hold more than limit bytes (0 is no limit) it returns an index with TooBig set.
-func (r *Repo) BuildSearchIndex(ctx context.Context, head git.OID, limit int64) (*SearchIndex, error) {
-	sz := &sizer{limit: limit}
+// hold more than limit bytes (0 is no limit), or when reserve (nil is none) refuses the bytes
+// held so far, it returns an index with TooBig set.
+func (r *Repo) BuildSearchIndex(ctx context.Context, head git.OID, limit int64, reserve func(int64) bool) (*SearchIndex, error) {
+	sz := &sizer{limit: limit, reserve: reserve}
 	x := &SearchIndex{}
 	err := r.buildFiles(ctx, x, head, sz)
 	if err == nil {

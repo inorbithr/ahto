@@ -387,10 +387,13 @@ anything set the Go memory limit from the cgroup?
 2. `sysmem.Total` is the lower of the machine's memory and the cgroup's, so every share
    (`query_memory`, `answer_memory`, `search_memory`) means a share of what the process may
    use.
-3. A build gets the room `search_memory` leaves. Before it reads anything it evicts the
-   other repositories' indexes (and the older index of its own kind) until it fits, and the
-   other kind's index of the same repository narrows its limit. An index that does not fit is
-   `too_big` before its memory is held.
+3. A build gets the room `search_memory` leaves, by its real size. It evicts nothing when it
+   starts: as the text it holds grows past what is known to fit, it evicts the oldest
+   indexes of other repositories just far enough (`Server.indexReserver`), and when even
+   that is not enough the index is `too_big` before more memory is held. Indexes that fit
+   with the build stay. The other kind's index of the same repository narrows the limit.
+   (A first version reserved the 75% worst case up front and evicted three 200 MB indexes
+   in 1 GiB for a build that had not started; the gate caught it.)
 4. One slot (`Server.heavy`) serves every index build and every repository's security warm,
    so they never run on top of each other.
 
@@ -402,12 +405,13 @@ anything set the Go memory limit from the cgroup?
 (`src/source/posture.go`). Tests: the cgroup parser, `GoMemoryLimit`, `setGoMemoryLimit`,
 the room made before a build, and builds running one at a time.
 
-Measured on a Linux host under a cgroup scope, three repositories (about 100 MB of
-indexes in all), main against the branch: with the default limits the peak is the same
-(max RSS 1.34 GB on both); with `search_memory: 64MiB`, `query_memory: 512MB` and a 1.5 GB
-cap the peak was 1.06 GB on main and 0.94 GB on the branch, and the log named a Go limit of
-0.9 GB, read from the scope's cap. Both stayed up. The local repositories are too small to
-show the demo's multi-gigabyte peak; that is not proven.
+Measured on a Linux build host under a cgroup scope (not the demo), three repositories
+(about 100 MB of indexes in all), main against the branch, max RSS: default limits and a
+12 GB cap 1.22 GB on main, 1.31 GB on the branch; `search_memory: 64MiB`, `query_memory:
+512MB` and a 1.5 GB cap 1.04 GB on main, 1.03 GB on the branch. These are equal within
+noise: the repositories are too small for the builds to matter. What the runs show is that
+the branch reads the scope's cap (a Go limit of 0.9 GB for the 1.5 GB scope) and serves the
+code search. The demo's multi-gigabyte peak is not proven.
 
 ### Still open
 

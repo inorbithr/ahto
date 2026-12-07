@@ -192,6 +192,7 @@ func TestGoMemoryLimit(t *testing.T) {
 		{"95%", 10 * gib, 10 * gib / 4},
 		{"", 8 * gib, nine(8*gib) - 4*gib},
 		{"4GB", 0, 0},
+		{"64GB", 10 * gib, 10 * gib / 4}, // query_memory above the host: the floor
 	} {
 		if got := (Limits{QueryMemory: c.query}).GoMemoryLimit(c.total); got != c.want {
 			t.Errorf("GoMemoryLimit(query %q, total %d) = %d, want %d", c.query, c.total, got, c.want)

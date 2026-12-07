@@ -67,7 +67,7 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 	}
 	r := st.repos[repoID]
 	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
-	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	x, err := r.BuildSearchIndex(t.Context(), head, 0, nil)
 	if err != nil || x.TooBig {
 		t.Fatalf("build: %v too big %v", err, x != nil && x.TooBig)
 	}
@@ -106,7 +106,7 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 			}
 		}
 	}
-	if small, err := r.BuildSearchIndex(ctx, head, 100); err != nil || !small.TooBig {
+	if small, err := r.BuildSearchIndex(ctx, head, 100, nil); err != nil || !small.TooBig {
 		t.Errorf("an index over its limit: %v too big %v", err, small != nil && small.TooBig)
 	}
 }
@@ -625,7 +625,7 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/z_api.rs" {
 		t.Errorf("SearchSymbols probe = %v, %v; want c/src/z_api.rs first", hits, err)
 	}
-	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	x, err := r.BuildSearchIndex(t.Context(), head, 0, nil)
 	if err != nil || x.TooBig {
 		t.Fatalf("build: %v", err)
 	}
@@ -757,7 +757,7 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/d.rs" {
 		t.Errorf("SearchSymbols memb = %v, %v; want c/src/d.rs first", hits, err)
 	}
-	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	x, err := r.BuildSearchIndex(t.Context(), head, 0, nil)
 	if err != nil || x.TooBig {
 		t.Fatalf("build: %v", err)
 	}
@@ -776,38 +776,65 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 	}
 }
 
-// A build gets the room search_memory leaves, and makes it first: it evicts the indexes of
-// other repositories before it allocates, and the other kind's index of its own repository
-// takes its share off the limit. Before, every build was cut at 75% of search_memory alone,
-// so the held indexes and the build together passed the bound.
-func TestIndexLimitMakesRoomBeforeABuild(t *testing.T) {
+// A build evicts only as its real size needs room: indexes that fit together with it stay,
+// and one that does not fit evicts the oldest first, then is too_big when even that is not
+// enough. Before, a build evicted down to search_memory less its 75% worst case before it had
+// read anything, so 3 x 200 MB held in 1 GiB lost two for a build that had not started.
+func TestIndexReserverEvictsOnlyAsTheBuildGrows(t *testing.T) {
 	t.Parallel()
+	const mb = 1 << 20
 	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	srv.codeIndexes = newWholeLRU(codeIndexEntries, 1000)
-	srv.codeIndexBytes, srv.codeIndexLimit = 1000, 750
-	other := codeIndexKey("b", "c1")
-	srv.codeIndexes.add(other, &codeIndex{text: make([]byte, 600)})
-	held := func(key string) bool { _, ok := srv.codeIndexes.get(key); return ok }
-	if got := srv.indexLimit("a", "codeindex"); got != 750 {
-		t.Fatalf("limit = %d, want 750", got)
+	srv.codeIndexes = newWholeLRU(codeIndexEntries, 1024*mb)
+	srv.codeIndexBytes, srv.codeIndexLimit = 1024*mb, 768*mb
+	keys := []string{codeIndexKey("r1", "c"), codeIndexKey("r2", "c"), codeIndexKey("r3", "c")}
+	fill := func() {
+		for _, k := range keys {
+			srv.codeIndexes.add(k, sized(200*mb))
+		}
 	}
-	if held(other) {
-		t.Fatal("the index of another repository stayed: 600 held and 750 to build pass 1000")
+	held := func() (n int) {
+		for _, k := range keys {
+			if _, ok := srv.codeIndexes.c.Peek(k); ok {
+				n++
+			}
+		}
+		return n
 	}
-	// A's code index of 300 bytes stays and narrows the search index's limit.
-	srv.codeIndexes.add(codeIndexKey("a", "c1"), &codeIndex{text: make([]byte, 236)}) // 300 with its 64
-	got := srv.indexLimit("a", "searchindex")
-	if got > 1000-300 || got < 600 {
-		t.Fatalf("search limit = %d, want about 700 (search_memory less the code index)", got)
+	fill()
+	if got := srv.indexLimit("r4", "codeindex"); got != 768*mb || held() != 3 {
+		t.Fatalf("limit = %d, held = %d: a build that has read nothing evicted", got, held())
 	}
-	if !held(codeIndexKey("a", "c1")) {
-		t.Fatal("the code index of the same repository was evicted for its search index")
+	reserve := srv.indexReserver("r4", "codeindex")
+	if !reserve(100*mb) || held() != 3 {
+		t.Fatalf("a 100 MB build evicted: held = %d", held())
+	}
+	// 500 MB needs 600+500 > 1024: the oldest goes, then it fits.
+	if !reserve(500*mb) || held() != 2 {
+		t.Fatalf("a 500 MB build: held = %d, want 2", held())
+	}
+	if _, ok := srv.codeIndexes.c.Peek(keys[0]); ok {
+		t.Fatal("the oldest index was not the one evicted")
+	}
+	// More than all of search_memory does not fit with everything gone.
+	if reserve(1025*mb) || held() != 0 {
+		t.Fatalf("a build over search_memory was accepted or left %d held", held())
+	}
+	// The other kind's index of the same repository takes its share off the limit.
+	fill()
+	srv.codeIndexes.add(codeIndexKey("r4", "c"), sized(300*mb))
+	if got := srv.indexLimit("r4", "searchindex"); got > 724*mb || got < 700*mb {
+		t.Fatalf("search limit = %d, want about 724 MB", got)
 	}
 }
+
+// sized is a cached value that weighs n bytes without allocating them.
+type sized int64
+
+func (s sized) cacheSize() int64 { return int64(s) }
 
 // Index builds and security warms run one at a time. Before, a search that started a build
 // and the warm's own build ran on top of each other.
