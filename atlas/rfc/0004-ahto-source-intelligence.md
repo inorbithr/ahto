@@ -4807,3 +4807,29 @@ Not done: an ENOSPC that comes from the writer in the middle of a slice is still
 slice, the earlier ones stay), and is now returned as a failed job; there is no injectable writer. Guidance for
 `lake.parse.syntax_nodes` on very large lakes (point 3 of the issue) is not written. Belongs to the continuation issue: a
 continuation queued in memory is lost on restart, and an unchanged sync does not finish a partial parse.
+
+## An unchanged sync finishes a partial parse, and a shutdown does not fail the job (2026-12-07, issue 1114)
+
+Asked: sync jobs live in memory, so a queued parse continuation is lost when the gateway restarts, and a parse that
+failed (a full disk, section above) is not resumed either. The next sync of that repository finds nothing new, `Fresh`
+skips the steps after the crawl, and the rest of the backlog stays unparsed until `ahto parse` or a sync with new
+commits. Also: a gateway stop in the middle of a parse left the job `failed` and delayed its next scheduled run by up to
+`retryAfter` (10 minutes).
+
+Found: the parse stage already lists a repository's own unparsed blobs (`parse.candidates` with `Repos`, the seen index
+and `parse_status`), and returns at once when the list is empty. There is no second check to write.
+
+Decided:
+
+- `syncer.Run`: when the sync is `Fresh`, it still runs `Refresh` with `ParseOnly` (no read models, no functions) for the
+  repository. The check is the parse stage's own listing. With nothing left no parse runs and nothing is published. The
+  job's own continuation branch for an unchanged push (`crawl` in `jobs.go`) now relies on `Run` for it, so the parse is
+  not started twice.
+- Jobs stay in memory. The unchanged-sync resume covers the restart case: the repository's next sync, scheduled or
+  manual, continues from the seen index, losing only the job's progress counts.
+- A job whose error comes with a cancelled syncer context (gateway shutdown) is put back to `queued` with no error and
+  does not set `retryAfter`. No new state was added. A real error, including `ErrNoSpace`, stays `failed`.
+
+Built: `TestUnchangedSyncFinishesAPartialParse`, `TestUnchangedSyncWithNothingLeftSkipsTheParse` (logs the cost of the
+check), `TestShutdownDoesNotFailTheJob`, `TestParseErrorOfAScheduledSyncStaysFailed` in `src/syncer/syncer_test.go`.
+On a 3-blob fixture the check adds about 25 ms to an unchanged sync (52 ms against 27 ms).

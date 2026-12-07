@@ -82,7 +82,11 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return false, nil
 	}
-	report(crawl.Progress{Stage: crawl.StageParse, Done: o.ParseBase, Total: o.ParseBase, Detail: "new source files"})
+	if !o.ParseOnly || o.ParseBase > 0 {
+		// A parse-only pass of an unchanged sync may find nothing to do: it shows the step
+		// when the parse reports its first count.
+		report(crawl.Progress{Stage: crawl.StageParse, Done: o.ParseBase, Total: o.ParseBase, Detail: "new source files"})
+	}
 	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes, Repos: o.Repos, Slice: o.Slice}
 	if o.Progress != nil {
 		ro.Progress = func(done, total int64) {
@@ -232,15 +236,18 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
 	}
 	CompactSmall(ctx, l, logger)
-	if Fresh(l, res) {
-		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
-		// three every 300 s for nothing (an MCP play, 2026-11-27).
-		return res, nil
-	}
 	// A crawl with no repository id leaves Repos empty, and the parse stage then reads the
 	// whole lake, as ahto parse does.
 	if len(ro.Repos) == 0 && res.RepoID != "" {
 		ro.Repos = []string{res.RepoID}
+	}
+	if Fresh(l, res) {
+		// Nothing new to derive or link: a scheduled sync of golang/go re-ran all of it
+		// every 300 s for nothing (an MCP play, 2026-11-27). The parse still looks for
+		// blobs of the repository it has not parsed (the parse stage's own listing, which
+		// is empty and cheap when none is left): a parse that a restart, a failure or a
+		// full disk cut short is finished by the next sync, new commits or not.
+		ro.ParseOnly = true
 	}
 	yielded, err := Refresh(ctx, l, ro, logger)
 	if err != nil {
@@ -252,10 +259,9 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	return res, nil
 }
 
-// Fresh is whether the steps after crawl res have nothing to do: the crawl found nothing
-// new and the read models match the lake. A Refresh that failed before is caught up by
-// the next crawl that finds something, by ahto crawl, or by ahto storage derive and
-// ahto parse.
+// Fresh is whether the steps after crawl res before the parse have nothing to do: the
+// crawl found nothing new and the read models match the lake. The parse is not one of
+// them: Run lists the repository's unparsed blobs even then.
 func Fresh(l *lake.Lake, res crawl.Result) bool {
 	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
 }

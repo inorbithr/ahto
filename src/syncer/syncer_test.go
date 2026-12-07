@@ -620,3 +620,182 @@ func TestParseFailureFailsTheJob(t *testing.T) {
 		t.Fatal("the crawl was not published")
 	}
 }
+
+// threeBlobs is a repository of three Go files, so a parse has three blobs to do.
+func threeBlobs(t *testing.T) string {
+	t.Helper()
+	src := gittest.Init(t)
+	for i := range 3 {
+		gittest.Commit(t, src, "f"+string(rune('a'+i))+".go", "package p\n\nfunc F() {}\n// "+string(rune('a'+i))+"\n", "c")
+	}
+	return src
+}
+
+// TestUnchangedSyncFinishesAPartialParse (#1114): a parse that stopped (here a full disk;
+// a gateway restart loses the queued continuation the same way) leaves blobs unparsed, and
+// a sync that finds no new commits used to skip the parse, so they stayed until ahto parse.
+// It parses them now, and a sync after that, with nothing left, does not parse or publish.
+func TestUnchangedSyncFinishesAPartialParse(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	s.Parse.MinFree = 1 << 60 // the parse stops before its first slice
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	if j = wait(t, y, j.ID); j.State != StateFailed {
+		t.Fatalf("add finished as %+v, want failed", j)
+	}
+	if n := parsedBlobs(t, y); n != 0 {
+		t.Fatalf("%d blobs parsed, want none", n)
+	}
+	y.settings.Parse.MinFree = 0 // room again
+	j, err = y.Sync(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
+		t.Fatalf("sync finished as %+v, want done and unchanged", j)
+	}
+	if n := parsedBlobs(t, y); n != 3 {
+		t.Fatalf("%d blobs parsed after an unchanged sync, want the 3 left", n)
+	}
+}
+
+// TestUnchangedSyncWithNothingLeftSkipsTheParse: the extra check of an unchanged sync is the
+// parse stage's own listing of the repository's unparsed blobs. With none left no parse
+// runs, nothing is published, and the check is cheap (the time is logged).
+func TestUnchangedSyncWithNothingLeftSkipsTheParse(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || parsedBlobs(t, y) != 3 {
+		t.Fatalf("add finished as %+v", j)
+	}
+	y.Close()
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	_, in, o, err := Again(l, j.Repo, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SkipUnchanged = true // as a scheduled sync: no crawl run row
+	var out strings.Builder
+	var parseSteps int
+	ro := RefreshOptions{Progress: func(p crawl.Progress) {
+		if p.Stage == crawl.StageParse && p.Total > 0 {
+			parseSteps++
+		}
+	}}
+	run := func(ro RefreshOptions) (crawl.Result, time.Duration) {
+		t0 := time.Now()
+		res, err := Run(t.Context(), l, in, o, ro, zerolog.New(&out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, time.Since(t0)
+	}
+	seq := l.Current().Seq
+	var with, without time.Duration
+	const n = 5
+	for range n {
+		res, d := run(ro)
+		with += d
+		if res.Status != crawl.StatusUnchanged {
+			t.Fatalf("status %s, want unchanged", res.Status)
+		}
+		_, d = run(RefreshOptions{NoParse: true})
+		without += d
+	}
+	if parseSteps != 0 || strings.Contains(out.String(), "parsed the new source files") {
+		t.Fatalf("a parse ran with nothing left: %d steps, log:\n%s", parseSteps, out.String())
+	}
+	if l.Current().Seq != seq {
+		t.Fatalf("the lake was published (seq %d, was %d) with nothing to parse", l.Current().Seq, seq)
+	}
+	t.Logf("unchanged sync, mean of %d: %s with the check, %s without (%s for the check)", n, with/n, without/n, (with-without)/n)
+}
+
+// TestShutdownDoesNotFailTheJob: a gateway that stops cancels the running job. That is not
+// a failure: the job is not failed, and the schedule is not delayed by retryAfter.
+func TestShutdownDoesNotFailTheJob(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	repo, err := y.Find(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.write <- struct{}{} // the write slot is taken: the next job waits for it
+	sj, err := y.sync(repo, TriggerSchedule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for y.waiting.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	y.Close() // the shutdown cancels the job
+	sj, _ = y.Job(sj.ID)
+	if sj.State == StateFailed || sj.Error != "" {
+		t.Fatalf("a shutdown failed the job: %+v", sj)
+	}
+	if _, ok := y.failed[repo.RepoID]; ok {
+		t.Fatal("a shutdown set the retry delay")
+	}
+}
+
+// TestParseErrorOfAScheduledSyncStaysFailed: a real parse error, here the full disk, still
+// fails the job and delays its next scheduled run, also when the sync found no new commits.
+func TestParseErrorOfAScheduledSyncStaysFailed(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	s.Parse.MinFree = 1 << 60
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = wait(t, y, j.ID)
+	repo, err := y.Find(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj, err := y.sync(repo, TriggerSchedule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj = wait(t, y, sj.ID)
+	if sj.State != StateFailed || !strings.Contains(sj.Error, "not enough free disk space") {
+		t.Fatalf("scheduled sync finished as %+v, want failed with the disk error", sj)
+	}
+	y.mu.Lock()
+	_, delayed := y.failed[repo.RepoID]
+	y.mu.Unlock()
+	if !delayed {
+		t.Fatal("a failed scheduled sync did not set the retry delay")
+	}
+}

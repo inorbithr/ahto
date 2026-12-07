@@ -472,6 +472,14 @@ func (y *Syncer) run(id string) {
 		y.requeue(id)
 		return
 	}
+	if err != nil && y.ctx.Err() != nil {
+		// The gateway is stopping: that is not a failure of the job and must not delay its
+		// next scheduled run. The job reads as queued, as it does between parse slices;
+		// the next sync of the repository finds the blobs left and parses them.
+		y.update(j, func(j *job) { j.State, j.Stage, j.Step, j.Error = StateQueued, "waiting", nil, "" })
+		y.opt.Logger.Info().Str("job", id).Str("repository", j.RepoName).Msg("sync: job stopped by the shutdown; the next sync continues it")
+		return
+	}
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -582,20 +590,9 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		ro.ParseBase = base
 	}
 	res, err := Run(y.ctx, l, in, o, ro, y.opt.Logger)
-	if resumed && err == nil {
-		if res.Status == crawl.StatusUnchanged {
-			// Nothing new: Run skipped the steps after the crawl, but the parse the job
-			// began is not finished. The first pass's result stands.
-			res = prev
-			ro.ParseOnly, ro.Repos = true, []string{prev.RepoID}
-			yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
-			if err != nil {
-				return res, err
-			}
-			if yielded {
-				return res, ErrYielded
-			}
-		}
+	if resumed && (err == nil || errors.Is(err, ErrYielded)) && res.Status == crawl.StatusUnchanged {
+		// Nothing new: Run only parsed what was left, and the first pass's result stands.
+		res = prev
 	}
 	return res, err
 }
