@@ -15,7 +15,9 @@
   for the symbol, `impact` and `relevant_tests` with the diff or the name, then run the
   commands `relevant_tests` gives; `explain_change` for why code is as it is. No `git log`,
   `git blame`, `grep -r` or `find` when an ahto tool answers: the shell is for build, test,
-  format and edits. `source_get_file` with line ranges, never a whole file. An answer over
+  format and edits. ahto answers from crawled commits: read the checkout for files you changed
+  this session, pass `diff` to `impact` and `relevant_tests`, pass `commit` (`git rev-parse HEAD`) off the
+  default branch. Examples use the direct tool shape. `source_get_file` with line ranges, never a whole file. An answer over
   `max_bytes` says `_truncated`: call again with `skip` set to `next_skip`.
 - **Test against the running gateway first,** then read the code. A change to a tool is done
   when a call to the gateway proves it.
