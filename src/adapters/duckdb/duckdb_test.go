@@ -334,7 +334,7 @@ func TestOpenStoreLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var threads int
 	var mem string
 	if err := db.QueryRowContext(t.Context(), "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &mem); err != nil {
