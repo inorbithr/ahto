@@ -2090,11 +2090,11 @@ Measured 1, a Linux test host (48 CPUs): torvalds/linux at depth 1 through a rat
 
 The peak there is the Go heap at its limit, and the runs differ by more than main and head do. That lake is too small for Supersede to matter.
 
-Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: golang/go at depth 1 crawled and parsed once (12,238 Go blobs, 36 MB of parse tables), then every parse table file copied 640 times under new blob ids with a scratch tool, 27.3 GB of parse tables, 4 tables of 7 over a GB. A second sync after the Go parse version was raised parses every Go blob again and runs Supersede over all of it, inside `ahto serve`, with a query every two seconds. (This forces the reparse by a version bump, not by `--rebuild`; the code path is the same, the blobs are listed as reparsed.) Peak anonymous memory of the scope, and the time of the parse stage (`crawl: parsed ... took`, which includes Supersede):
+Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: golang/go at depth 1 crawled and parsed once (12,238 Go blobs, 36 MB of parse tables), then every parse table file copied 640 times under new blob ids with a scratch tool, 27.3 GB of parse tables. A second sync after the Go parse version was raised parses every Go blob again and runs Supersede over all of it, inside `ahto serve`, with a query every two seconds. (This forces the reparse by a version bump, not by `--rebuild`; the code path is the same, the blobs are listed as reparsed.) Peak anonymous memory of the scope, and the time of the parse stage (`crawl: parsed ... took`, which includes Supersede):
 
 | Case | Peak anon (GiB) | Parse stage (s) | Outcome |
 |---|---|---|---|
-| main | 3.93, 3.87 | 6.4, 5.8 | done; 6 of 10 queries refused in one run |
+| main | 3.93, 3.87 | 6.4, 5.8 | done; 6 queries refused in one run |
 | head, default share (1.4 GB, 5 threads) | 2.56, 3.27 | 9.3, 8.6 | done; every query answered |
 | head, `stage_memory: 700MB` (2 threads) | 2.58 | 16.8 | done |
 | head, `stage_memory: 350MB` (1 thread) | 2.52 | 25.9 | done |
