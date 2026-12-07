@@ -68,7 +68,7 @@ A write that would break a rule is refused with FAILED_PRECONDITION. The status 
 | `dependency_cycle` | a `depends_on` link that closes a loop, or a self link | no |
 | `missing` | a parent, task or link target that is not there | no |
 | `state` | adding a task already `done` or `dropped` | no |
-| `parent_closed` | adding a task under a `done` or `dropped` parent | no |
+| `parent_closed` | adding an open task under a `done` or `dropped` parent, or moving one there (a done or dropped task may move under a closed parent) | no |
 
 The forced op keeps the reason and the guards it skipped, so the history says who forced what.
 The structural guards keep the tree a tree and are never skipped.
@@ -582,8 +582,11 @@ Found 2026-12-07 on image d33a14f2 by calling the task tools over MCP.
   (`Refusal`, `FAILED_PRECONDITION`, task id of the parent); not forceable, because `AddTask`
   has no `force_reason`, and the way out is one `SetState` that reopens the parent with a reason.
   No documented flow adds under a done parent (every test and the import path keep working). A dropped
-  parent is refused too: it is closed work as well. Moving an open task under a closed parent is not
-  checked yet (follow-up). (5) `ListNext` sets its `hint` when nothing is open; `GetChain`,
+  parent is refused too: it is closed work as well. MoveTask is checked too (2026-12-07, issue #1160): the same
+  `openParent` guard runs when an open task moves under a closed parent, so there is one rule, not two.
+  `MoveTaskRequest` has no `force_reason`, like `AddTask`, so the guard is not forceable; a reorder
+  under the same parent is not a new placement and passes, and a done or dropped task may move under a
+  closed parent. The test sits next to the AddTask one in `TestGuards`. (5) `ListNext` sets its `hint` when nothing is open; `GetChain`,
   `ListLate` and `PlanTasks` get the same `hint` field with one shared text (`allDoneHint`).
 - **Built.** `src/task` (guard, miss hours, hint), `proto/ahto/task/v1/task.proto` and the generated
   SDK, tests in `src/task/store_test.go`.

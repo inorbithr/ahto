@@ -162,6 +162,21 @@ func TestGuards(t *testing.T) {
 	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "late", ParentId: project.GetId()}); guardOf(err) != ruleParentClosed || forceable[ruleParentClosed] {
 		t.Fatalf("add under a done parent: %v", err)
 	}
+	// The same guard holds a move: an open task does not go under a done parent, and nothing forces it.
+	loose := add(t, st, "", "loose")
+	if _, err := st.MoveTask(ctx, &taskv1.MoveTaskRequest{Id: loose.GetId(), ParentId: project.GetId()}); guardOf(err) != ruleParentClosed {
+		t.Fatalf("move under a done parent: %v", err)
+	}
+	if got, err := st.GetTask(ctx, &taskv1.GetTaskRequest{Id: loose.GetId()}); err != nil || got.GetTask().GetParentId() != "" {
+		t.Fatalf("a refused move changed the task: %v %v", got, err)
+	}
+	// A done task may be filed under a done parent.
+	if _, err := setState(st, ctx, loose.GetId(), taskv1.State_STATE_DONE, evidence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MoveTask(ctx, &taskv1.MoveTaskRequest{Id: loose.GetId(), ParentId: project.GetId()}); err != nil {
+		t.Fatalf("move a done task under a done parent: %v", err)
+	}
 	if forceable[ruleMoveCycle] || forceable[ruleDependencyCycle] {
 		t.Fatal("cycle rules must not be forceable")
 	}
