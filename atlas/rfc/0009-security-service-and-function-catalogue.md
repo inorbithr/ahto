@@ -1120,44 +1120,50 @@ keeps both findings. Tests: `TestPublicCertOnly`, `TestKeyFixtures` (cert-only `
 selftest copy give no finding; the private keys in `certs/` and `selftests/` behave as before).
 Not changed: `.crt`, `.cer`, `.der` are not sensitive-file names, so they never had a by-name hit.
 
-## Kernel records whose only fix is a stable backport (2026-12-07)
+## Version ranges decide when the head's version is known (2026-12-07)
 
 Asked: the public demo graded torvalds/linux at its head D because of three `vulnerable_commit`
 findings (CVE-2026-98941, CVE-2026-98938, CVE-2026-68086). Each fix commit is on a stable branch
-and has diverged from the head; two commit messages say the fix is not needed in mainline.
+and has diverged from the head; two commit messages say the fix is not needed in mainline. Then:
+the rule must be the same for every repository, not a kernel case.
 
 Found (records read from the public OSV vulns endpoint, 2026-12-07): each record has one GIT range
 (introduced = a mainline commit, fixed = one stable commit) and one ECOSYSTEM range for package
 `Kernel` with release numbers (introduced 6.19.0, 6.18.0 and 5.4.0; fixed 7.2.10, 7.2.10 and 7.1.4).
-No `last_affected`, no `limit`, no unaffected marker, no mainline fix commit or version;
-`database_specific` holds only the converter's source. The evaluator, `MatchCommits` in
-`src/query/commitvuln.go` (the only GIT range evaluator; the advisory detail code only lists
-events), follows the OSV rules: introduced reached, no fixed commit reached. A stable fix is never
-reached from mainline, so the head was reported. A first fix judged the fix commit as a backport
-"the lake has"; that does not fire in production: the demo crawls torvalds/linux master only, and
-all three stable fix commits are missing from its lake. It was dropped.
+No `last_affected`, no `limit`, no unaffected marker, no mainline fix commit or version.
+`MatchCommits` (`src/query/commitvuln.go`, the only GIT range evaluator) followed the OSV rule
+"introduced reached, no fixed commit reached". A release branch's backport is never reached from
+another branch, and a crawl of the default branch does not hold it (the demo's lake lacks all
+three), so the head was reported. Two earlier attempts were dropped: "the lake has the backport"
+cannot fire on such a crawl, and a kernel-only check broke the one-rule requirement.
 
-Decided: for a kernel range (`kernelKey`, mirrors folded) the commit ranges are checked against the
-kernel release of the head. The release is VERSION, PATCHLEVEL, SUBLEVEL and EXTRAVERSION of the
-top-level `Makefile` at the commit, read through the blob access `Analyse` already has. The
-advisory's ECOSYSTEM ranges for `Linux` are then applied with OSV's rule: affected in
-[introduced, fixed), releases ordered by number and an -rc before its release (`deps.ParseKernel`).
-A match by GIT range is dropped only when the advisory has such ranges and none holds the release.
-Interpretation of the records, written down on purpose: the CNA's conversion merges the series of a
-flaw into one range from the first affected release to the newest stable fix, and gives no
-mainline fix version. So a head on a newer series than every listed fix (mainline 7.3-rc against
-"fixed 7.2.10") counts as fixed. This assumes a stable fix was in mainline before the head; it is
-wrong only for a head in the -rc window before the mainline fix lands. A head on an older stable
-line than the fix (7.2.5 against "fixed 7.2.10") stays affected. The same literal rule over-reports for a head on a stable line that was fixed earlier than the
-merged end (a 6.6.x head against "introduced 5.4.0, fixed 7.1.4"): it is called affected. It never
-under-reports below the merged end.
-Kept as before: an advisory with no ECOSYSTEM range, a head whose release cannot be read (no
-Makefile, a lost blob), a real open flaw (no fix, or a fix above the head), and every
-non-kernel repository.
+Decided: for any repository, when an advisory that matched by commit range also has version ranges
+(ECOSYSTEM or SEMVER) and the head's version is known, the version ranges decide: the match stays
+only if one range holds the version (OSV's [introduced, fixed), compared by `deps.Compare` in the
+range's ecosystem; the kernel's -rc-before-release is an ordering rule there, `deps.ParseKernel`).
+Otherwise (no version range, or the version unknown) the commit ranges decide as before. The
+version ranges can clear a commit match but not make one, so the set of candidates stays the
+advisories whose commit ranges name the repository, and the introducing commit still has to be in
+the history. The head's version comes from one function, `headVersion` (`src/query/headversion.go`):
+first a declared file at the top of the tree (`versionFiles`: a kernel-style `Makefile`, `VERSION`,
+`package.json`, `Cargo.toml`), then the highest release tag the head reaches. The file is tried
+first because it names the commit itself; a tag is a floor, cut before the commits that follow
+it. The crawl's refs table lists every advertised tag with the commit it peels to even when the
+crawl took the default branch only, so tags work without being selected. The demo's linux head
+resolves from its Makefile (VERSION 7, PATCHLEVEL 4, SUBLEVEL 0, EXTRAVERSION -rc6) to 7.4.0-rc6.
 
-Built: `deps.Linux`, `deps.ParseKernel` and the `kernel` comparison rule; `kernelVersion` and
-`kernelByVersion` in `MatchCommits`, which now takes the blob reader. Tests: `TestKernelByVersion`
-(mainline 7.3-rc gives no demo-shape finding; open, fixed-at-7.3.0 and GIT-only records stay;
-stable 7.2.5, no Makefile and a non-kernel repository report the demo shape; an MCP
-`security_list_findings` call in each) and `TestCompareKernel`. Cost: one Makefile read per
-kernel head that has a kernel GIT hit, plus one query on the hit advisories' ranges.
+Interpretation of the records, on purpose: the kernel CNA's conversion merges the series of a flaw
+into one range from the first affected release to the newest stable fix and gives no mainline fix
+version, so a head on a newer series than every listed fix (7.4.0-rc6 against "fixed 7.2.10") is
+fixed. That holds unless the head is in the -rc window before the mainline fix lands. A head on an
+older line than the fix (7.2.5 against "fixed 7.2.10") stays affected. A head on a stable line
+fixed earlier than the merged end (a 6.6.x head against "introduced 5.4.0, fixed 7.1.4") is
+still called affected: over-reported, never under-reported. When one advisory lists several
+packages, any range that holds the version keeps it.
+
+Built: `headVersion`, `versionFiles` and `byVersion` in `src/query/headversion.go`; `MatchCommits`
+calls `byVersion`; `deps.Linux`, `deps.ParseKernel` and the `kernel` rule in `deps.Compare`.
+Tests: `TestVersionRangesDecide` (a kernel mainline head, a kernel stable head, no known version,
+a library main after a release-branch backport, a library release branch before it, a version from
+a release tag, a tag that is no release; each makes an MCP `security_list_findings` call),
+`TestVersionFiles` and `TestCompareKernel`.

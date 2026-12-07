@@ -23,11 +23,9 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/advisory"
-	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -200,80 +198,76 @@ func TestCommitFindings(t *testing.T) {
 	}
 }
 
-// TestKernelByVersion is the shape of the kernel CNA's records (seen on the demo on
-// 2026-12-07): one GIT range, introduced on the mainline, fixed by one stable backport that a
-// mainline crawl does not hold, and one ECOSYSTEM range of kernel releases. The head's
-// release comes from its Makefile. Mainline 7.3-rc is past "fixed 7.2.10", a stable head
-// 7.2.5 is not, a real open flaw stays, and another repository is not judged by releases.
-func TestKernelByVersion(t *testing.T) {
-	rc := "VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc2\nNAME = Test\n"
-	stable := "VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 5\nEXTRAVERSION =\nNAME = Test\n"
-	// 0101 the demo's shape; 0102 open: no fix; 0103 fixed at 7.3.0, above the 7.3-rc head;
-	// 0104 only a GIT range; 0105 an ECOSYSTEM range that starts above the head.
+// TestVersionRangesDecide: an advisory's version ranges (ECOSYSTEM) decide a commit range
+// match when the head's version is known, for any repository. The kernel's records (seen on
+// the demo on 2026-12-07) list a stable backport as the fixed commit, which a crawl of the
+// default branch never holds; a release branch's backport in any project is the same. The
+// version comes from a declared file (Makefile, package.json), else the highest release tag
+// the head reaches. Unknown version: the commit ranges decide alone.
+func TestVersionRangesDecide(t *testing.T) {
+	kernelHead := "VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc2\nNAME = Test\n"
+	kernelStable := "VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 5\nEXTRAVERSION =\nNAME = Test\n"
+	type vers struct{ eco, lo, old, above string } // the records' ranges for the project
+	kernel := vers{"Linux", "6.19.0", "7.2.10", "7.3.0"}
+	lib := vers{"npm", "1.0.0", "2.0.5", "3.0.0"}
+	// 0101 fixed below the head (the demo's shape); 0102 open, no fix; 0103 fixed above the
+	// head; 0104 a record with commit ranges only.
+	all := "0101 0102 0103 0104"
 	for _, c := range []struct {
-		name     string
-		kernel   bool
-		makefile string
-		want     string
+		name  string
+		v     vers
+		files map[string]string
+		tag   string
+		want  string
 	}{
-		{"mainline 7.3-rc", true, rc, "0102 0103 0104"},
-		{"stable branch 7.2.5", true, stable, "0101 0102 0103 0104"},
-		{"no Makefile", true, "", "0101 0102 0103 0104"},
-		{"not the kernel", false, rc, "0101 0102 0103 0104"},
+		{"kernel mainline head, Makefile 7.3-rc", kernel, map[string]string{"Makefile": kernelHead}, "", "0102 0103 0104"},
+		{"kernel stable head 7.2.5", kernel, map[string]string{"Makefile": kernelStable}, "", all},
+		{"kernel, no version known", kernel, nil, "", all},
+		{"library main after a release branch backport", lib, map[string]string{"package.json": `{"name":"lib","version":"2.1.0"}`}, "", "0102 0103 0104"},
+		{"library release branch before the backport", lib, map[string]string{"package.json": `{"name":"lib","version":"2.0.1"}`}, "", all},
+		{"library, version from a release tag", lib, nil, "v2.1.0", "0102 0103 0104"},
+		{"library, tag that is no release", lib, nil, "nightly", all},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w0 := gittest.Init(t)
 			gittest.Commit(t, w0, "a.c", "int a;\n", "base")
 			intro := gittest.Commit(t, w0, "b.c", "int b;\n", "introduce the flaw")
+			if c.tag != "" {
+				gittest.Git(t, w0, "tag", c.tag)
+			}
 			head := gittest.Commit(t, w0, "d.c", "int d;\n", "head")
-			if c.makefile != "" {
-				head = gittest.Commit(t, w0, "Makefile", c.makefile, "version")
+			for name, body := range c.files {
+				head = gittest.Commit(t, w0, name, body, "version")
 			}
-			gittest.Git(t, w0, "tag", "v2")
-			missing := strings.Repeat("d", 40) // a stable backport the crawl does not hold
+			gittest.Git(t, w0, "tag", "nightly-head")
+			missing := strings.Repeat("d", 40) // a release branch's backport the crawl does not hold
 			repoURL := "file://" + w0
-			if c.kernel {
-				repoURL = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
-			}
 			rec := func(id, git, eco string) string {
 				affected := `{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + git + `]}]}`
 				if eco != "" {
-					affected += `,{"package":{"name":"Kernel","ecosystem":"Linux"},"ranges":[{"type":"ECOSYSTEM","events":[` + eco + `]}]}`
+					affected += `,{"package":{"name":"p","ecosystem":"` + c.v.eco + `"},"ranges":[{"type":"ECOSYSTEM","events":[` + eco + `]}]}`
 				}
 				return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
 "modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z","affected":[` + affected + `]}`
 			}
 			fixedGit := `{"introduced":"` + intro + `"},{"fixed":"` + missing + `"}`
 			recs := map[string]string{
-				"a.json": rec("GIT-2026-0101", fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.2.10"}`),
-				"b.json": rec("GIT-2026-0102", fixedGit, `{"introduced":"6.19.0"}`),
-				"c.json": rec("GIT-2026-0103", fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.3.0"}`),
+				"a.json": rec("GIT-2026-0101", fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.old+`"}`),
+				"b.json": rec("GIT-2026-0102", fixedGit, `{"introduced":"`+c.v.lo+`"}`),
+				"c.json": rec("GIT-2026-0103", fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.above+`"}`),
 				"d.json": rec("GIT-2026-0104", fixedGit, ""),
 			}
 			// AHTO_BENCH_KERNEL=n adds n records of the demo's shape and logs the cold time of
 			// the head's findings (a bench of the kernel step, not a check).
 			n, _ := strconv.Atoi(os.Getenv("AHTO_BENCH_KERNEL"))
 			for i := range n {
-				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.2.10"}`)
+				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.old+`"}`)
 			}
 			osvFeed(t, "osv:GIT", recs)
 			var s lake.Settings
 			s.SetDefaults()
 			s.Dir = filepath.Join(t.TempDir(), "lake")
-			if c.kernel { // crawl the local copy as the kernel's mirror
-				l := laketest.OpenWrite(t, s)
-				in, err := crawl.ResolveInputs(s, []string{w0})
-				if err != nil {
-					t.Fatal(err)
-				}
-				in[0].Remote.IdentityKey = "github.com/torvalds/linux"
-				if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"*"}}}); err != nil {
-					t.Fatal(err)
-				}
-				_ = l.Close()
-			} else {
-				crawlInto(t, s, w0, false)
-			}
+			crawlInto(t, s, w0, false)
 			f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
 				local, err := src.Security().Local()
 				if err != nil {
