@@ -59,11 +59,8 @@ for k, r in d["rows"].items():
     assert r["median_s"] is not None, f"row {k} has no time"
     if r.get("git"):
         assert r["git"]["median_s"] is not None, f"row {k} git has no time"
-text = open(sys.argv[1]).read()
-assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text), "an address"
-assert not re.search(r"/(Users|home|root|private|var)/", text), "a path"
-assert "@" not in text, "an email"
 PY
+"$root/scripts/lib/clean-json.py" "$tmp"
 
 if [[ -n ${OUT:-} ]]; then
 	cp "$tmp" "$OUT.tmp"

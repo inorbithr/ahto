@@ -1,0 +1,9 @@
+[Unit]
+Description=run the ahto agent benchmark every night, after the speed pass (off until the claude CLI is on the host)
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
