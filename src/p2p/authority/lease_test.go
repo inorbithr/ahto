@@ -183,21 +183,10 @@ func TestLeasePartition(t *testing.T) {
 	lead := leader(t, rest...)
 	apply(t, lead, fr...)
 	term := raftTerm(rest)
-	steady := func() string { // why the majority's lead was not steady since the commit, or ""
-		if now := raftTerm(rest); now != term {
-			return fmt.Sprintf("Raft term %d to %d", term, now)
-		}
-		for _, m := range rest {
-			if addr, _ := m.g.LeaderWithID(); string(addr) != lead.nd.ID().String() {
-				return fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)
-			}
-		}
-		return ""
-	}
 	var churn string
 	for old.le.clock() < cut+LeaseTerm {
 		if churn == "" {
-			churn = steady()
+			churn = unsteady(rest, lead, term)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -209,7 +198,7 @@ func TestLeasePartition(t *testing.T) {
 			// A lease lapses by design when no leader answers for a term; an election, or a member
 			// that lost sight of the leader, is a starved scheduler, not a lease fault (#1095).
 			if churn == "" {
-				churn = steady()
+				churn = unsteady(rest, lead, term)
 			}
 			if churn != "" {
 				t.Skipf("no steady leader after the cut (%s): %s lost its lease, which proves nothing about the lease", churn, m.nd.ID())
