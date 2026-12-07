@@ -4807,3 +4807,10 @@ Not done: an ENOSPC that comes from the writer in the middle of a slice is still
 slice, the earlier ones stay), and is now returned as a failed job; there is no injectable writer. Guidance for
 `lake.parse.syntax_nodes` on very large lakes (point 3 of the issue) is not written. Belongs to the continuation issue: a
 continuation queued in memory is lost on restart, and an unchanged sync does not finish a partial parse.
+
+Follow-up (2026-12-07, refs 1115, 1116): the merge gate of the check above found two faults. The factor 4 overestimated
+by about 10 times (the real syntax_nodes output of a 48,000 blob lake was about 0.3 of the source bytes), and
+`min_free_bytes: 0` still left the estimate in force. Now the estimate is the slice's source bytes times the ratio of the
+lake's own published parse files (manifest bytes over the source bytes in `parse_status`) with 25 percent headroom; without
+history it is 1 with syntax_nodes and 0.5 without (measured on a 6,373 file lake: 0.93 and 0.23). `min_free_bytes` stays
+the one rule: positive is the reserve, 0 is no reserve, negative turns the check off. Tests: `TestCheckSpaceEstimate`.
