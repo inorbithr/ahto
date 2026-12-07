@@ -325,7 +325,7 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   gate runs it). Each `mise run` builds on its own, so up to three `scripts/build.sh` write the
   same dist/ahto while a probe execs it. `go build -o` writes an existing target in place (it
   only renames when its work dir is on the same filesystem, which CI's /tmp is not), so the
-  write opens dist/ahto while another process executes it: ETXTBSY. Reproduced on nevio-server
+  write opens dist/ahto while another process executes it: ETXTBSY. Reproduced on a Linux build server
   with two parallel builds and four exec loops: the old script fails ("open dist/ahto-light:
   text file busy" and exec of a half-written file) within 15 rounds.
 - Decided: `scripts/build.sh` builds each target to `<target>.tmp.<pid>` in the same directory
@@ -341,7 +341,7 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
 - Built: the rename in `scripts/build.sh`, `scripts/build-race-test.sh` (the `build:race:test`
   task and check: rounds of two parallel light builds with a different stamped key each, four exec
   loops, the Go work dir on another filesystem when /dev/shm exists; fails on "text file busy").
-  Proof on nevio-server: old script FAIL, new script ok; `mise run ingest-gate:probe` and
+  Proof on a Linux build server: old script FAIL, new script ok; `mise run ingest-gate:probe` and
   `write-gate:probe` pass together.
 - Other writers: `scripts/dev-all.sh` builds to a fixed `$TMPDIR/ahto-dev-gateway` (one dev
   session at a time; not run by any gate), the rest (`build:light`, `rekey-live.sh`,
