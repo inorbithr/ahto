@@ -17,8 +17,8 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/identity"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -194,7 +194,7 @@ func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lake.LockFile(ctx, f, time.Minute); err != nil {
+	if err := filelock.Lock(ctx, f, time.Minute); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("another ahto process is admitting the agent credential: %w", err)
 	}

@@ -1394,6 +1394,28 @@ branch was open, main landed the same split as `sendReload` (`cli/reload_unix_te
 `sendReload` stub only returns an error. No other `cli` test uses `syscall.Kill`. Not changed: the server's
 SIGHUP reload, and `.github/workflows/windows.yml` (#786).
 
+## One lock for the members log file (2026-12-07, issue 1081)
+
+Found: a node's `saveLocked` read the log file, merged, and renamed its own copy over it. An
+admin command that wrote the file between the read and the rename lost its entry (seen as a flaky
+`TestMembers` "a cuts b off", 7 of 200 runs under load). The admin writers had the same shape:
+`signEntry` (admit, revoke, the gateway's AdmitMember), `ca init` (genesis) and `join` (the
+genesis of a joined network) each read the file, then wrote it back with no lock.
+
+Decided: every writer of `<id>.members` takes one exclusive lock around its read, merge and write
+(`p2p.WithLogLock`), and the node's save is `Log.SaveMerged`, the one read, merge and write.
+The lock is on a sidecar file, `<id>.members.lock`, because the rename that replaces the log
+would drop a lock held on it. The lock is the lake's flock (unix) and LockFileEx (Windows)
+code, moved from `src/lake` to `src/filelock` so `p2p` does not import the lake and its
+database; the lake, the bundle fetch and the agent key lock use that one package. Admin writers
+read the file under the lock and add to what they read, so they merge and never overwrite.
+flock queues no waiter, so a writer that locked again at once could starve one that waited (the
+race test timed out after the 30 second wait, 3 runs in 30 under load). `filelock.Lock` now polls
+after 1 ms, doubling to a 20 ms cap with random spread (it was a fixed 100 ms), and a log writer
+pauses 5 ms after it released the lock so a waiter takes it first. The lake, the bundle fetch and
+the agent key get the shorter poll too. `TestLogFileWritersLoseNothing` races the node's save
+(with a pause between saves, as a node has) against admin writes and fails without the lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
+by rename and a reader sees a whole old or a whole new file.
 ## Test note: the admin's file write can be lost to a node save (2026-12-07)
 
 Main CI on 714db9f7 failed `TestMembers` at "a cuts b off" once in 40 runs. With GOMAXPROCS=2 and
@@ -1405,4 +1427,4 @@ save finds (issue 408, `TestMembersRevokeTakenInBySave`); the lost write is the 
 save's read and its rename. Decided: the test writes and reloads again until the node holds the
 entries (`adminSave`, on `testwait.Eventually`), as an admin re-running a command would. After the
 change: 0 of 200 fail. The cross-process window itself is a product gap (an admin append can be
-lost to a node save); it needs a file lock shared with the admin tool and is filed as a follow-up.
+lost to a node save); the section above closes it with a file lock.

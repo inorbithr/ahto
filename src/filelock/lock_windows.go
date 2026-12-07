@@ -1,6 +1,6 @@
 //go:build windows
 
-package lake
+package filelock
 
 import (
 	"os"
@@ -20,7 +20,7 @@ func tryLock(f *os.File) (busy bool, err error) {
 	return err == windows.ERROR_LOCK_VIOLATION, err
 }
 
-// unlock releases the lock; closing the file releases it too.
-func unlock(f *os.File) error {
+// Unlock releases the lock; closing the file releases it too.
+func Unlock(f *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &windows.Overlapped{OffsetHigh: lockOffsetHigh})
 }
