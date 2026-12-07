@@ -1327,14 +1327,12 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 		return "", nil, err
 	}
 	changeSections(c, call, p, target, false)
-	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them.
-	// sxr is the kept symbol rows only (the first limit of the section), so the file text is
-	// read for those rows' files and not for every changed file.
-	p.sql("sxr", `SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call))
-	p.sql("sxt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM sxr)`)
-	p.sql("sx", `SELECT x.rn, decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) AS signature, x.exported, nullif(language_of(x.path), '') AS language
-FROM sxr x
-LEFT JOIN sxt t ON t.blob_oid = x.blob_oid`)
+	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them, for
+	// the kept rows only (the first limit of the section), so the file text is read for their
+	// files and not for every changed file.
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce((SELECT string_split(b.text, chr(10))[x.line] FROM blob_contents b WHERE b.blob_oid = x.blob_oid), ''), x.name, coalesce(x.signature, '')) AS signature,
+  x.exported, nullif(language_of(x.path), '') AS language
+FROM (SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call)+`) x`)
 	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
 		", sx.signature, sx.exported, sx.language", "signature", "exported", "language"), nil, nil
 }
