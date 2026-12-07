@@ -2376,3 +2376,196 @@ Not done:
 - Two cross_repo tasks are too few for a rate; the 50% is one question files_git got
   wrong on all three seeds.
 - The home page tiles read the summary file on the server; this PR does not place it.
+
+## Diagnosis of the 2026-12-07 run from its saved runs (2026-12-07, no new runs, no spend)
+
+Asked: why do the three arms of the 2026-12-07 run differ as they do. Four questions: what
+the input tokens of each arm are made of, why the question about authors in both golang/go and
+tokio (cross_repo-go-tokio-02) was answered wrongly by files_git on all three tries, why
+files_git + ahto costs more than files_git, and what exactly the arms were configured with.
+No agent was started and nothing was bought: everything below is read from the run's own
+file of 162 runs, one JSON line each (usage, tool calls, a 300-byte cut of each tool result,
+the reply's last 600 bytes). The file's sha256 is
+`603b38c1b8db2d338f295f7bb06b851608cdeac67478b5e9e92a460f99d9f9a4`; it is the "combined" file of
+the section above, and its arm numbers equal the published ones (94.4 / 100 / 100 % right, 0.0227 /
+0.0266 / 0.0111 USD, 4,188 / 4,944 / 1,498 input tokens). The section above says the raw runs
+are archived on the Linux box; they were not there (2026-12-07). The file was found in the
+scratch folder of the session that ran the bench, on the machine that ran it, and was copied
+to the operator's own archive. It is not in the repository because its traces carry local
+repository paths. The nightly job keeps its runs under `<archive>/<date>/runs.jsonl`
+(atlas/adr/0065), which is where a run's file should be kept.
+
+New command, so the numbers can be redone from any runs file: `bench history diagnose -in
+runs.jsonl [-tries]`. It reads saved runs only.
+
+### 1. What the input tokens are
+
+What a run records. `InputTokens` is the uncached input and the tokens written to the cache
+together (src/agent/claude.go adds the CLI's `input_tokens` and `cache_creation_input_tokens`);
+`CachedTokens` is what was read from the cache. Over the 162 runs, least squares of each run's
+recorded cost on its three token counts gives 4.0 USD per million input tokens, 10.0 per
+million output tokens and 0.10 per million cache-read tokens, with no run more than 0.000005
+USD off. So a token counted as input costs 40 times a cached one, and the cost of a run is
+nearly all its input metric: git only 4,188 x 4.0 = 0.0168 of 0.0227 USD; ahto only 1,498 x 4.0
+= 0.0060 of 0.0111. Of the 0.0116 USD gap between those two arms, 0.0108 is the input metric,
+0.0007 the cached tokens and 0.0002 the output. The section above calls input "uncached"; it
+also holds cache writes.
+
+What the saved data cannot give. The runs do not record the system prompt, the tool
+definitions or the tool results as separate token counts, and the trace cuts each result to
+300 bytes. So the split below is an estimate from the runs' arithmetic: a run with one tool
+call makes two model calls, and the second repeats the first one's prompt plus the call and its
+result, so tokens read (input + cached) = 2 x prompt + call + result. For runs whose result is
+short enough to be saved whole (git only 19, git + ahto 12, ahto only 2 runs) that gives the
+prompt every call carries (system prompt, tool definitions and the question), and it is tight:
+10,847 to 10,947 tokens for git only, 14,395 to 14,480 for git + ahto, 7,160 to 7,181 for
+ahto only (the ahto only figure rests on two runs).
+
+| Arm | Prompt every call carries | Tokens read per try: mean (min-max) | Of them, the prompt | Input metric: mean (min-max) | Cached: mean |
+|---|---|---|---|---|---|
+| files_git | 10,887 | 25,692 (21,744-56,807) | 98 % (93-100 %) | 4,188 (3,319-6,754) | 21,504 |
+| files_git_ahto | 14,441 | 34,889 (28,847-64,748) | 98 % (89-100 %) | 4,944 (3,524-14,485) | 29,945 |
+| ahto_only | 7,181 | 16,082 (14,152-26,499) | 94 % (81-100 %) | 1,498 (4-8,136) | 14,584 |
+
+Reading it:
+
+- The prompt dominates what the model reads, in every arm: 94 to 98 % of the tokens read in a
+  try is the prompt repeated at each call. The model's calls and the tool results are the other
+  2 to 6 %, a mean 0.4 to 0.7 thousand tokens a try.
+- ahto_only has a prompt 3,700 tokens (34 %) smaller than files_git. files_git + ahto has 3,550
+  more than files_git: that is what ahto's 17 core tool definitions, its short instructions and
+  the one-sentence addition of that arm cost. ahto_only has no `Bash`, `Read`, `Grep` or `Glob`
+  (`--tools ""`); what those and their sandbox add to the prompt is the 3,700.
+- The hypothesis that the ahto only arm saves input because it carries no shell or file tool
+  definitions holds for the prompt (7.2 thousand tokens against 10.9) and only in part for the
+  input metric. The input metric counts cache misses, and the two arms differ by a factor of 2.8
+  (4,188 against 1,498), not 1.5. On the 41 files_git tries with one tool call, the first
+  call's prompt was missing from the cache by a mean 3,700 tokens (3,229 to 6,031); the call and
+  result added a mean 300. So about 90 % of the files_git input metric is prompt that was not
+  cached, not what the answers returned. On the 46 ahto_only tries with one tool call the first
+  call's miss was a mean 460 tokens and the call and result a mean 830.
+- The cache floor decides it. In 19 of the 54 ahto_only tries the input metric is under 100
+  tokens (the minimum is 4): the whole conversation was read from the cache, because the same
+  question had been asked, with the same tool calls and results, a moment before. None of the 54
+  files_git tries or the 54 files_git + ahto tries is under 3,300. ahto_only's input metric
+  by try number is 2,948 for the first try of a question and 656 and 889 for the second and
+  third; files_git's is 5,049, 3,714 and 3,802. The saved data does not show why the git
+  arms never get the full hit. Their prompt may hold more that differs between runs (a
+  sandboxed shell names its own folders), but that is a reading, not something these runs prove.
+- So much of ahto only's lower input is harness and cache state, not ahto's answers: the answers
+  are a small part of either arm's tokens. What ahto's answers save is calls: 1.15 a try
+  against 1.31.
+
+Not verifiable from the saved runs: the split of the prompt into the CLI's own system prompt
+and the tool definitions (no run records them apart); the 7,181 for ahto only to better than a
+few hundred tokens; why the git arms never reach the cache floor. The CLI's own prompt and its
+version are not recorded; section 4 says what the bench sets.
+
+### 2. Question 18, authors in both repositories (cross_repo-go-tokio-02)
+
+files_git answered 19 on all three tries; the answer is 20; ahto only and files_git + ahto
+answered 20 on all six. The 17 other questions were right on all tries in every arm.
+
+Why the git tries failed. All three counted author emails, as the prompt tells them to ("tell
+people apart by author email, after a repository's own .mailmap"), and none read the question as
+names. They took `git log --no-merges --format=%ae`, `sort -u`, and `comm -12` on the two
+lists. The emails were compared exactly as written, so two spellings that differ only in
+letter case counted as two people. golang/go has 3,000 distinct author emails written exactly
+and 2,991 once lower-cased. The grader (`crossTruth`, src/bench/history/truth.go) is plain git
+and lower-cases every email before it counts; so does the author_email column ahto's queries
+read, which is why the ahto tries, which ran a join or an intersect, got 20. In one files_git
+try the second command printed 3,000, 3,000 and 2,991 (exact, exact, lower-cased) side by side
+and the try answered from the exact lists. Another said "I compared emails exactly as written,
+without normalizing case". Neither answer was careless; the question did not say.
+
+Hypothesis check. "Ambiguous on name against email": did not hold, every try matched on email
+and the prompt already says so. "The checker's rule matches ahto's": held in effect and not by
+design. The checker does not use ahto, it uses git, and the two give 20 because both lower-case
+emails; the prompt never told the agent that rule. The ambiguity is letter case in an email.
+
+Decided: add the rule to the question, and change nothing else. The old question stays as it
+was, with its runs. A new task `cross_repo-go-tokio-03` is the same pair of repositories at the
+same pins with one more sentence, "Count two author emails that differ only in letter case as
+the same person." It carries `supersedes: cross_repo-go-tokio-02`. A bench run no longer asks the
+old question unless it is named (`-only cross_repo-go-tokio-02`); the report lists both, the
+old one marked `superseded_by`, with its 0 of 3 for files_git still shown, and the arm totals
+count every run in the file, so the old result stays in them. No ahto tool, built-in function or
+other question changed. The new question has no runs yet (no spend was allowed); the next
+nightly run asks it. The grader is unchanged and still git.
+
+### 3. Why files_git + ahto costs more than files_git (0.0266 against 0.0227 USD)
+
+Tool calls by tool, from the saved runs (54 tries an arm):
+
+| Arm | Calls | By tool |
+|---|---|---|
+| files_git | 71 | Bash 50, Grep 18, Read 3 |
+| files_git_ahto | 75 | Bash 21, Grep 15, Read 3, source_run_query 15, source_list_repositories 8, source_list_history 6, source_list_authors 5, source_get_file_summary 2 |
+| ahto_only | 62 | source_search 14, source_get_file 12, hot_files 6, source_list_authors 6, source_list_history 6, source_get_file_summary 6, source_run_query 6, source_list_repositories 4, function_call 1, source_find_files 1 |
+
+In files_git + ahto, 22 tries used ahto tools only and 32 used shell or file tools only. No try
+used both. The first call of 32 tries was a shell or file tool, although the arm is told to
+call ahto first. Per question (table below) the choice is nearly constant: on 16 of 18
+questions all three tries chose the same kind; two questions mixed. Choosing the shell cost
+nothing in answers: those tries passed. The extra cost is in the prompt and the calls:
+
+- The 32 tries that used only shell and file tools cost 0.0253 USD against 0.0226 for files_git
+  on the same question and try (+0.0027): the same tools, 3,550 more prompt tokens per call
+  (cached read 28,006 against 19,481, input 4,689 against 4,243), mean calls 1.22 against 1.12.
+  That is the price of carrying ahto's tool definitions and not using them.
+- The 22 tries that used only ahto tools cost 0.0283 against 0.0091 for ahto_only on the same
+  question and try, and 0.0229 for files_git. Same ahto tools, but a prompt of 14.4 thousand
+  tokens against 7.2, and 1.64 calls against 1.23: eight of these tries listed
+  repositories, and two cross_repo tries wrote a query that did not parse (`both` is a keyword)
+  and ran it again.
+- Together: 32 x 0.0027 and 22 x (0.0283 - 0.0229) make about the 0.0039 mean difference.
+
+Hypothesis check. "Calls both tools": no, not once. "Picks the wrong one first": it picks the
+shell on 59 % of tries against the instruction to call ahto first, but those tries are not wrong in
+answer and cost more than files_git only by the prompt. "Just pays for extra tool definitions":
+held for the shell tries; the ahto tries also pay for an extra call. The arm is cheaper than
+files_git only when it behaves as ahto only does, and it would need ahto's tools alone to match it.
+
+Tools used per try, files_git + ahto (`s_` is `source_`; cost is the mean of three tries in USD):
+
+| Question | Try 1 | Try 2 | Try 3 | files_git / files_git_ahto |
+|---|---|---|---|---|
+| cross_repo-go-tokio-01 | s_list_repositories > s_run_query | same | same | 0.0302 / 0.0368 |
+| cross_repo-go-tokio-02 | s_list_repositories > s_run_query > s_run_query | same | same | 0.0301 / 0.0419 |
+| lookup-go-01 | Grep | Grep | Grep | 0.0205 / 0.0326 |
+| lookup-go-02 | Bash > Bash | Bash > Bash | Bash > Bash > Bash | 0.0301 / 0.0321 |
+| lookup-go-03 | s_run_query | s_list_authors | s_list_authors > s_run_query | 0.0215 / 0.0235 |
+| lookup-go-04 | Bash | Grep | Grep | 0.0215 / 0.0229 |
+| lookup-go-05 | s_list_history | s_list_history | s_list_history | 0.0183 / 0.0210 |
+| lookup-go-06 | Bash | Bash | Bash | 0.0188 / 0.0205 |
+| lookup-go-07 | Grep | Grep | Grep | 0.0240 / 0.0252 |
+| lookup-go-08 | Read | Read | Read | 0.0204 / 0.0219 |
+| lookup-tokio-01 | Grep | Grep | Grep | 0.0206 / 0.0232 |
+| lookup-tokio-02 | s_run_query > s_run_query > s_list_repositories | Bash | s_run_query > s_run_query > s_list_repositories | 0.0185 / 0.0304 |
+| lookup-tokio-03 | s_list_authors | s_list_authors | s_list_authors | 0.0192 / 0.0213 |
+| lookup-tokio-04 | Bash > Bash | Grep > Bash | Bash > Bash | 0.0249 / 0.0296 |
+| lookup-tokio-05 | s_list_history | s_list_history | s_list_history | 0.0232 / 0.0218 |
+| lookup-tokio-06 | s_get_file_summary | s_get_file_summary | Bash | 0.0184 / 0.0237 |
+| lookup-tokio-07 | Grep | Grep | Grep | 0.0276 / 0.0281 |
+| lookup-tokio-08 | Bash | Bash | Bash | 0.0217 / 0.0214 |
+
+(`bench history diagnose -tries` prints the same for every arm.)
+
+### 4. The baseline, published
+
+`docs/bench-baseline.md` lists each arm's tools and allow and deny rules, the text appended to the
+system prompt, the question prompt word for word, the model, the 25 tool rounds and 600 seconds a
+run, no per-run dollar limit, and how dollars are priced: the `claude` CLI's `total_cost_usd`,
+at the rates the runs' own costs imply (4.0, 10.0 and 0.10 USD per million input, output and
+cache-read tokens for this run). It also lists ahto's 17 tool definitions as the arms see them.
+Nothing in it is typed by hand: `bench history config [-in runs] [-mcp URL]` writes it from the
+constants the arms are built from, and a test fails when the page's arm sections or limits
+differ from the code. `bench history report -json -mcp URL` puts the same data in
+`bench/latest.json` as `config` (a new field of v1), and `scripts/bench-publish.sh` passes
+`-mcp`, so the site's next nightly file carries it. The site does not render it yet. The CLI's
+own default system prompt is the base of every arm and is not in this repository; its text and
+version are not recorded in the runs, so the page says so.
+
+Built: `config.go`, `diagnose.go`, the `supersedes` and `fold_case` task fields and the
+`superseded_by` question field, `cross_repo-go-tokio-03` in cross.json, tests for each. Left
+out: a run of the new question (no spend was allowed); the site page that shows `config`.

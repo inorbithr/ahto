@@ -72,6 +72,12 @@ var filesDeny = []string{
 	"Bash(git worktree:*)", "Bash(git stash:*)", "Bash(git update-ref:*)", "Bash(git replace:*)",
 }
 
+// The run flags' defaults, also what the published configuration says (config.go).
+const (
+	defaultMaxTurns = 25
+	defaultTimeout  = 10 * time.Minute
+)
+
 // Record is one run, one JSON line.
 type Record struct {
 	Task    string         `json:"task"`
@@ -171,8 +177,8 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.IntVar(&o.Seeds, "seeds", 5, "runs per task and arm")
 	fs.StringVar(&only, "only", "", "task ids or families to run")
 	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
-	fs.IntVar(&o.MaxTurns, "max-turns", 25, "tool rounds per run")
-	fs.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "per run")
+	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
+	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -745,18 +751,13 @@ func withParam(raw, key, value string, keep bool) (string, error) {
 
 // listTools reads ahto's tools and which of them only read, from their annotations.
 func listTools(ctx context.Context, endpoint string) ([]string, map[string]bool, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+	tools, _, err := serveTools(ctx, endpoint)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = cs.Close() }()
 	var names []string
 	ro := map[string]bool{}
-	for t, err := range cs.Tools(ctx, nil) {
-		if err != nil {
-			return nil, nil, err
-		}
+	for _, t := range tools {
 		names = append(names, t.Name)
 		ro[t.Name] = t.Annotations != nil && t.Annotations.ReadOnlyHint
 	}
@@ -767,6 +768,29 @@ func listTools(ctx context.Context, endpoint string) ([]string, map[string]bool,
 		}
 	}
 	return names, ro, nil
+}
+
+// serveTools is the tools ahto's MCP lists at endpoint, with their descriptions and schemas,
+// and the instructions it gives a client on connecting.
+func serveTools(ctx context.Context, endpoint string) ([]*mcp.Tool, string, error) {
+	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = cs.Close() }()
+	instructions := ""
+	if r := cs.InitializeResult(); r != nil {
+		instructions = r.Instructions
+	}
+	var tools []*mcp.Tool
+	for t, err := range cs.Tools(ctx, nil) {
+		if err != nil {
+			return nil, "", err
+		}
+		tools = append(tools, t)
+	}
+	return tools, instructions, nil
 }
 
 // readDone reads the runs already recorded.

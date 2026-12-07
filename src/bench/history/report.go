@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 
 // cmdReport sums the runs up per arm and family, with a paired bootstrap interval for
 // each pair of arms. Tasks are the clusters: the seeds of one task are not independent.
-func cmdReport(args []string, stdout io.Writer) error {
+func cmdReport(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	in := fs.String("in", "history-runs.jsonl", "the runs")
 	k := fs.Int("k", 5, "k of pass^k")
@@ -26,6 +27,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 	index := fs.String("index", "", "how long ahto took to index the repositories, printed on its own line")
 	asJSON := fs.Bool("json", false, "write the "+docSchema+" document the site reads as bench/latest.json, not the tables")
 	tasks := fs.String("tasks", "", "the tasks, for -json's questions (default the embedded set)")
+	mcpURL := fs.String("mcp", "", "with -json, ahto's MCP: the document then carries the baseline configuration with ahto's tool definitions")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -42,7 +44,16 @@ func cmdReport(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		out, err := json.MarshalIndent(r.document(ts), "", " ")
+		d := r.document(ts)
+		if *mcpURL != "" {
+			defs, notes, err := ToolDefs(ctx, *mcpURL)
+			if err != nil {
+				return err
+			}
+			c := BuildConfig(recs, defs, notes)
+			d.Config = &c
+		}
+		out, err := json.MarshalIndent(d, "", " ")
 		if err != nil {
 			return err
 		}
@@ -332,6 +343,7 @@ type benchDoc struct {
 	Arms       []armDoc    `json:"arms"`
 	Families   []perArmDoc `json:"families"`
 	Questions  []perArmDoc `json:"questions"`
+	Config     *Config     `json:"config,omitempty"` // the baseline, when report -mcp is given
 }
 
 type armDoc struct {
@@ -373,6 +385,10 @@ type questionHead struct {
 	Repo     string `json:"repo"`
 	Commit   string `json:"commit"`
 	Question string `json:"question"`
+	// Supersedes and SupersededBy tie a reworded question to the one it replaces; both
+	// stay listed with their runs.
+	Supersedes   string `json:"supersedes,omitempty"`
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // perArmDoc is a JSON object of fixed fields (head) followed by one field per arm, in
@@ -445,11 +461,13 @@ func (r summary) document(ts []Task) benchDoc {
 		}
 		d.Families = append(d.Families, e)
 	}
+	old := SupersededBy(ts)
 	for _, t := range ts {
 		if !r.tasks[t.ID] {
 			continue
 		}
-		e := perArmDoc{head: questionHead{ID: t.ID, Family: t.Family, Repo: t.Repo, Commit: t.Commit[:min(12, len(t.Commit))], Question: t.Question()}}
+		e := perArmDoc{head: questionHead{ID: t.ID, Family: t.Family, Repo: t.Repo, Commit: t.Commit[:min(12, len(t.Commit))], Question: t.Question(),
+			Supersedes: t.Supersedes, SupersededBy: old[t.ID]}}
 		for _, arm := range r.arms {
 			if s := r.byTask[arm][t.ID]; s != nil {
 				e.arms = append(e.arms, arm)

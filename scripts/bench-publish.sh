@@ -42,7 +42,7 @@ say "runs go to $runs, capped at \$$MAX_USD"
 
 tmp=$(mktemp "$(dirname "$OUT")/latest.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
-"$BENCH" history report -in "$runs" -json >"$tmp"
+"$BENCH" history report -in "$runs" -mcp "$MCP" -json >"$tmp" # -mcp adds the baseline configuration
 
 # A clean report: the schema, a whole-second UTC measured_at (the site hides a file whose
 # measured_at is not, atlas/studies/0007, 2026-12-05), and the checks speed-publish.sh makes.
