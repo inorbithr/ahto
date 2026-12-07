@@ -297,7 +297,7 @@ jobs:
     needs: [tag, web-app]
     permissions:
       contents: read
-    uses: $/.github/workflows/windows.yml
+    uses: ./.github/workflows/windows.yml
     with:
       web-app: true
       version: ${{ needs.tag.outputs.tag }}
