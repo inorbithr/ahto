@@ -146,6 +146,28 @@ it does; a new `repeated string grants` field joins `GrantRoleRequest`, `CreateI
 and `Grant`, holding the dotted names. When both are set the request means their union.
 `Role` stays as it is; its comments are updated.
 
+#### Revoking what an invite or a join gave
+
+`RevokeRole` finds only `KindGrant` entries (`src/identity/roles.go:127`), but the bits a person
+gets from a `KindInvite` and its `KindJoin` (`snapshot.go:907`) are a grant too, and agent presets
+use invites. So:
+
+- `KindUngrant` may name the hash of a join entry as well as a grant entry; apply removes that
+  join's bits from the principal, as it does a grant's;
+- `RevokeRole` takes either a grant id or a pair (principal, grant name): "revoke bit X" writes
+  one ungrant for every grant and join of that principal that holds X, so a bit cannot survive
+  in a source the caller did not know about;
+- `ListPersons` shows each bit with the entry it came from.
+
+This needs one new rule in `apply` (an ungrant of a join), so it is the one change that is gated:
+the entry is written only once the log's minimum reader is the new version (open decision D2,
+which changes: see there). Old nodes refuse an ungrant of a join as a bad entry, so a log never
+forks on it.
+
+`AddCredential` lets a person add a sibling credential; a revoke of one credential leaves the
+others live, and each carries the person's grants. A revoke of the person, not of one credential,
+is the way to remove an agent's rights. The docs say so, and `ListPersons` shows every credential.
+
 #### Versioning and migration
 
 - **Old logs verify unchanged.** Apply already accepts any bit pattern under 32 bits, so every
@@ -155,10 +177,12 @@ and `Grant`, holding the dotted names. When both are set the request means their
 - **Existing entries keep their meaning.** A `ROLE_ADMIN` entry is bit 0, a `ROLE_MEMBER`
   entry is bit 1. A person who holds only those is checked exactly as today.
 - **Reader version.** The newest is 5 (`admitReader`, `logv2.go:110-113`; `KindMinReader`
-  fences older nodes). This RFC recommends no new reader version (open decision D2), because a
-  node that does not know a bit fails closed, as the next section shows.
+  fences older nodes). The new bits alone need no new reader version, because a node that does not know a bit fails
+  closed, as the next section shows. The ungrant of a join (above) is a new apply rule: it needs
+  reader 6 and a `VerifyVersion` bump (open decision D2).
 - **The checkpoint** stores roles as a varint of the set (`src/p2p/checkpoint.go:348-362`), so a
   new bit needs no checkpoint change.
+- **Reader 6 for the ungrant of a join only.** Entries before it replay as they did.
 - **Validation at write, not at apply.** The service refuses a request that names an unknown
   grant or bits in the reserved range 5 to 15. `apply` stays permissive, so a log never fails to
   load because of a grant a newer node wrote.
@@ -202,12 +226,12 @@ How the 151 rpcs map (the table is generated into `docs/grants.md`, see "Docs"):
 | Need | Rpcs |
 |---|---|
 | `NEED_PUBLIC` | `CreateSignInChallenge`, `VerifySignIn`, `CreateOneTimeCode`, `AcceptInvite`, as today (`open`) |
-| `NEED_SESSION` | `GetSession`, `SignOut`, `SignQuorumRequest`, `RevokeSession`, `AddCredential`, and the member's own identity reads |
-| `NEED_READ` | every `ReadOnly` rpc outside the admin set: tasks, source, function reads, security, deps reads, `ListSettings` |
-| `NEED_TASKS_WRITE` | `AddTask`, `UpdateTask`, `MoveTask`, `SetState`, `AddLink`, `RemoveLink`, `AddComment`, `RemoveTask`, `PlanTasks`, `Import` |
+| `NEED_SESSION` | exactly: `GetSession`, `SignOut`, `SignQuorumRequest`, `RevokeSession`, `AddCredential`, and the identity reads a member makes of itself (`GetPerson` and `ListCredentials` of its own person, `ListSessions`; the build lists them by name in the table). `ListInvites`, `ListWorkloads`, `ListGuardians`, `ListAuditEvents` and `ExportAuditEvents` are pinned to `NEED_ADMIN`, not here. |
+| `NEED_READ` | every `ReadOnly` rpc outside the admin set: tasks (`PlanTasks` is a GET with `NO_SIDE_EFFECTS`, so it is a read), source (`ListFolders` reads the server's file system and is declared a read, as today), function reads, security, deps reads, `ListSettings`, `GetInfo` |
+| `NEED_TASKS_WRITE` | `AddTask`, `UpdateTask`, `MoveTask`, `SetState`, `AddLink`, `RemoveLink`, `AddComment` |
 | `NEED_SOURCE_WRITE` | `AddRepository`, `SyncRepository`, `SetSyncSchedule`, function `Add`, security and deps sync |
-| `NEED_RUNS_DISPATCH` | the `AgentService` rpcs (7) |
-| `NEED_ADMIN` | the rest of identity, `UpdateSettings`, `p2p`, `decide`, the debug service, `RemoveRepository`, function `Remove` |
+| `NEED_RUNS_DISPATCH` | the `AgentService` rpcs (7), and `FunctionService.Call` (see below). Reads of runs are limited to the caller's own runs (see "Runs"). |
+| `NEED_ADMIN` | the rest of identity (including `ListInvites`, `ListWorkloads`, `ListGuardians`, the audit reads), `UpdateSettings`, `p2p`, `decide`, the debug service (today 7 of its 20 rpcs are admin only: the rest are reads and stay `NEED_READ`; the table pins each), `RemoveRepository`, function `Remove`, `RemoveTask` (removes a subtree) and `Import` (merges foreign operations and can forge actor names) |
 
 Today `UpdateSettings`, the removals and the function and security writes are denied to a
 member only because they are not read-only. The option makes each of them a stated choice. The
@@ -215,15 +239,36 @@ choices that are not obvious are open decisions (open decision D4).
 
 A request-dependent case stays in code and is named in the rpc's comment, not hidden in a list:
 
-- `FunctionService.Call` declares `NEED_READ`; `Authorize` keeps the existing rule that a call
-  of anything but a built-in function needs `runs.dispatch` (today: `ChangesNothing` with the
-  `Builtin` hook, `mcpbuiltin.go:214`).
+- `FunctionService.Call` declares `NEED_RUNS_DISPATCH`, the stronger need, and the code lowers
+  it to `read` for a function the `Builtin` hook names (today: `ChangesNothing` with that hook,
+  `mcpbuiltin.go:214`). The failure direction is closed: a code path that forgets to lower it
+  leaves the stronger need. A test requires that a read-only credential is refused on a wasm
+  function call and passes on a built-in.
 - `VerifySignIn` with a one-time code and `CreateOneTimeCode` stay loopback only (`local`,
   `authorize.go:238`); the option says `NEED_PUBLIC`, the loopback rule stays in code because
   it reads the request's oneof.
 - `RekeyCA` by a guardian's own key proves the step without a session (`rekeyByKey`,
   `authorize.go:90`); the option says `NEED_ADMIN`, the guardian path stays.
 - `yours` (a member's identity calls name only that member) stays, for `NEED_SESSION` rpcs.
+
+#### What `source.write` reaches
+
+It is broader than it looks, and the grant says so in `docs/grants.md`. `AddRepository` takes any
+git URL, an scp-like ssh address, or a folder on the server; `function_add` takes a fetch URL and
+a `replace` flag. A holder can therefore make the node fetch from an address it chooses (egress,
+and server-side request forgery against its own network), index files on the server, and replace
+a function other callers run. The guards that exist stay in force under the grant and have a
+test each: a local folder is `PermissionDenied` while the gateway accepts remote clients
+(`protocol.allow_remote`), and the fetch follows no redirect to another host. A grant `source.write`
+is for an agent whose owner accepts that reach; `member` stays the default.
+
+#### Runs
+
+`runs.dispatch` lets a holder start a run. It does not let it read every run: the run table keeps
+prompts, tool calls and answers. Reads of runs are limited to the caller's own (the person the
+run was started by), as `Standing` and `SetRuns` (`cli/settings.go:406`) treat only an admin as
+seeing all. `GetRun`, `ListRuns` and `WatchRuns` filter by the run's starter for a non-admin; the
+build adds the starter filter where it does not exist.
 
 #### The test that fails when an rpc has none
 
@@ -234,9 +279,21 @@ cannot merge without one. Three more checks in the same file:
 
 1. `NEED_READ` implies `ReadOnly(rpc)`, and a `ReadOnly` rpc declares `NEED_READ`,
    `NEED_SESSION`, `NEED_PUBLIC` or `NEED_ADMIN` (a read that is admin only). A write that says
-   `NEED_READ` is the escalation this RFC exists to prevent.
+   `NEED_READ` is the escalation this RFC exists to prevent. A write grant on a `ReadOnly` rpc
+   is refused by the same test, which is why `PlanTasks` (a GET, `NO_SIDE_EFFECTS`) is a read.
+   `FunctionService.Call` is the one named exception, listed in the test.
 2. Every `Need` value has a row in the grants table.
 3. The generated `docs/grants.md` is current (the same pattern as the api catalog count).
+4. The public-visitor list and the `NEED_SESSION` list are enumerated in the test, so adding
+   one is a visible change.
+
+The differential test of chunk 1 is deleted with the lists in chunk 2. After that the only
+guard against a wrong need is review, so the generated table (`docs/grants.md`) is part of the
+security review of every change that touches an rpc's option.
+
+A backend served by reflection carries the option as unknown bytes until it is parsed. The
+reader re-parses it the way `hints` does (`mcp.go:416`), and an rpc whose option cannot be read
+is treated as `NEED_ADMIN`, never as open.
 
 `buf lint` cannot require an option, which is why this is a Go test.
 
@@ -249,17 +306,35 @@ scoped roles. The last `switch` (`authorize.go:141-151`) becomes one rule:
 need   = option of the rpc (Need)
 held   = bits of the credential: network-wide union, plus scoped grants whose glob matches
          the resolved repository
-allow  = need == PUBLIC
-      or held has network.admin
-      or need == SESSION and yours(...)
-      or need maps to a bit and held has it
-      or the request-dependent rule above
+no session:
+  allow  = need == PUBLIC, or the public-visitor rule: the gateway is public, the rpc is not
+           identity, its need is READ, and it changes nothing (today `authorize.go:98`:
+           `s.Public && !own && !adminOnly(m) && ChangesNothing`), nothing else
+a live session:
+  allow  = held has network.admin
+        or need == SESSION and yours(...)
+        or need maps to a bit and held has it
+        or the request-dependent rule above
 ```
 
 The four name lists and the inline names disappear. `Standing` and `Recheck`
 (`authorize.go:159-190`) ask the same table: `Recheck` now asks "may this caller still use
 `runs.dispatch`", where today it asks for admin on the agent service. Scoped grants work for any
 write grant on an rpc that has a `repo` field; the pinned repository id logic is unchanged.
+
+Streams: `Authorize` runs once, when a call or stream opens (`src/protocol/invoke.go:100`).
+`Recheck` exists only for agent dispatch (`src/agent/dispatch.go:480`), so today a revoked
+member's open `WatchTasks` keeps running. The design adds a gateway-level recheck for every
+streaming rpc: the stream holds its `need` and its credential, and the gateway asks the current
+snapshot again on each message sent and at least once every 30 seconds when idle (the same
+bound as a revoke's reach). It ends with `UNAUTHENTICATED` when the credential is no longer
+live, and with `PERMISSION_DENIED: needs ...` when the grant is gone. The agent-only `Recheck`
+folds into it. Test plan item 4 covers it.
+
+On a remote node the snapshot is only as fresh as the node's last sync, and a node whose lease
+lapsed answers `Unavailable` for remote calls (`errLease`). The bound for a revoke or an ungrant
+to take effect is therefore: the entry's sync to the node, plus the stream recheck interval.
+The RFC states that bound in `docs/identity.md` and does not promise less.
 
 `Authorize` returns the person today. It returns the person and the grant it relied on
 (`protocol.Options.Authorize` gains a second result), so the stream can log it (see P7).
@@ -318,7 +393,8 @@ The record of use:
 - a new `call.write` journal note for an allowed call whose need is a write grant other than
   `network.admin` (task writes, source writes, dispatches), with person, credential, rpc and
   grant. Reads are not journaled (volume); admin calls are already entries of the log or audit.
-  Whether to journal them is open decision D7. Secrets stay out, as the journal rules say.
+  Whether to journal them is open decision D7. Call arguments stay out of the journal, as do secrets: it holds person, credential, rpc, grant
+  and outcome only.
 
 ### P8. The TLA+ changes
 
@@ -340,12 +416,14 @@ Variables:
 - `reader[n]`: the version `n` claims, `Old` or `New`, where `Old` ignores the new bits;
 - `calls`: the set of `[node, credential, need, allowed]` the model has served, as history.
 
-Actions: `Grant`, `Ungrant`, `RevokeCredential`, `Invite`, `Join`, `Sync` (append a prefix of
+Actions: `Grant`, `Ungrant`, `UngrantJoin`, `RevokeCredential`, `Invite`, `Join`, `Sync` (append a prefix of
 another node's log), `Call`.
 
 Invariants (each has a cfg that breaks it when the rule is removed, as the other specs do):
 
-1. `OnlyAdminGrants`: every grant and ungrant entry is signed by an admin at its index.
+1. `OnlyAuthorsGrant`: every grant and ungrant entry is signed by the CA or a key it delegated
+   (`snapshot.go:670`). Whether the person who asked is a `network.admin` is checked at the
+   gateway, not by the log; the spec models both and states the gap.
 2. `NoEscalation`: a call is allowed on node `n` only when `held[n][p]` covers its need or
    `network.admin`, so no grant is created by a call.
 3. `AdminKept`: some live credential holds `network.admin`, after any entry (the last-admin
@@ -385,6 +463,27 @@ invite, a revoked person, a node on an old build, a node that replays a log.
 | **Sign-in session outlives a demotion.** | Authorize reads the snapshot on every call, so an ungrant is effective on the next call on that node, and on others after the entry syncs. Long streams: `Recheck` (P4). |
 | **The node key as owner stays powerful.** | `--agent-role owner` is unchanged and still means the whole network. The docs say it is for administering the network and nothing else. |
 
+## Security review (2026-12-07)
+
+A review of this RFC found the points below. Each is answered in the text.
+
+| Finding | Answer |
+|---|---|
+| High: authorization runs once per stream, so a revoked member's open `WatchTasks` keeps running | A gateway-level recheck on every stream, with a stated bound (P4); test plan item 4 |
+| Medium: bits from an invite or join cannot be revoked | The ungrant takes a join, and "revoke bit X" removes every source of X (P2) |
+| Medium: `source.write` reaches egress, server files and function replacement | Documented; the folder and redirect guards stay under the grant with tests (P3) |
+| Medium: `FunctionService.Call` declared as a read | Declared `runs.dispatch`, lowered by the built-in hook; a test for a wasm call (P3) |
+| Medium: `RemoveTask` and `Import` under `tasks.write` | Kept `network.admin` (D4) |
+| Medium: `runs.dispatch` reads every run | Reads limited to the caller's own runs (P3, "Runs") |
+| Medium: the new rule drops the public-visitor branch | Restated in P4 |
+| Medium: the public and session lists are implicit | Enumerated; identity list and audit reads pinned to admin; the generated table stays under review after the differential test goes (P3) |
+| Low: spec invariant 1 | Restated: the log checks the CA or a delegate, the gateway checks admin (P8) |
+| Low: `PlanTasks` is a read | Moved to `NEED_READ` (P3) |
+| Low: debug service and `ListFolders` | Pinned in the table (P3) |
+| Low: a sibling credential outlives a credential revoke | Documented; revoke the person (P2) |
+| Low: stale grants on a remote node during a lease outage | The bound is stated (P4) |
+| Low: reflection-served options are unknown bytes | Re-parsed like `hints`, and a failure is `NEED_ADMIN` (P3) |
+
 ## Docs
 
 - `docs/mcp.md` (sign-in section): `tasks` is the path for an agent that moves tasks; `owner`
@@ -414,7 +513,10 @@ quick targeted run on the author's machine.
    fewer rights, never more; a checkpoint round-trips the bits; replayed and re-ordered grant
    entries are refused.
 4. **Revocation**: a person with `tasks.write` is revoked, and the next call and an open
-   `WatchTasks` stream end; a re-admitted person holds no grant.
+   `WatchTasks` stream end within the recheck bound (P4); a re-admitted person holds no grant; a
+   grant that came from an invite is revoked by "revoke bit X"; a sibling credential is shown.
+   A read-only credential is refused on a wasm function call; a `runs.dispatch` holder sees only
+   its own runs.
 5. **GetInfo and tools**: `GetInfo.grants` for each preset; `tools/list` omits what the session
    may not call and a direct call is still refused with the text.
 6. **Setup**: `--agent-role tasks` writes the entry with `--grants tasks`, makes
@@ -437,7 +539,8 @@ quick targeted run on the author's machine.
    the grants table and `docs/grants.md`. No behaviour change: `Authorize` still decides as
    today, and a second test proves the option gives the same answer as the old lists for
    every rpc and role (a differential test, deleted with the lists in chunk 2).
-2. `Authorize` reads the option; the lists go; refusal text; the grant in the result.
+2. `Authorize` reads the option; the lists go; refusal text; the grant in the result; the
+   stream recheck (P4).
 3. API and log: grant names on `GrantRole`, `CreateInvite`, `Grant`; `rolePB`; log tests.
 4. Setup, `mcp-headers`, `mcp-proxy`, docs, skill.
 5. `GetInfo.grants`, tool list, call log and journal.
@@ -468,12 +571,12 @@ Each has options and a recommendation. None is decided here.
 - Recommendation: A. It keeps the log literal and lets a write-only credential exist (an
   agent that only reports). The presets cover the usual case.
 
-### D2. Fence old nodes with a new reader version?
+### D2. Fence old nodes with a new reader version, and gate the ungrant of a join?
 
 - A. No fence. Old nodes fail closed (less access, never more).
 - B. Write `KindMinReader 6` when the first new grant is made, so an old node authorizes nothing
   until upgraded.
-- Recommendation: A. B turns an upgrade lag into an outage for every member on the old node,
+- Recommendation: A for the new bits. The ungrant of a join is a new `apply` rule and needs reader 6 in any case (see "Revoking what an invite or a join gave"); that is a fence for old nodes on that one entry, written only when it is first used. B turns an upgrade lag into an outage for every member on the old node,
   and the fail-closed result already holds. Revisit if a later grant could widen on an old node.
 
 ### D3. Do write grants honour a repository scope?
@@ -481,7 +584,7 @@ Each has options and a recommendation. None is decided here.
 - A. Network-wide only for `tasks.write`; `source.write` already scopes by glob where the
   request has `repo`.
 - B. Add a resource to task requests (the task's `repository_id`) and scope `tasks.write` too.
-- Recommendation: A now, B as a follow-up issue. B changes the task requests in `task.proto`, and the
+- Recommendation: A now, B as a follow-up issue. Either way the journal keeps call arguments out. B changes the task requests in `task.proto`, and the
   forge sync (RFC 0046) reads the same field.
 
 ### D4. Which grant do the doubtful rpcs need?
@@ -489,9 +592,9 @@ Each has options and a recommendation. None is decided here.
 `runs.dispatch` rpcs (admin today), `decide`, `UpdateSettings`, the removals
 (`RemoveRepository`, function `Remove`, `RemoveTask`), `ListFolders`.
 
-- A. As the table above: settings, `decide`, p2p, debug and removals of repositories and
-  functions stay `network.admin`; `AgentService` is `runs.dispatch`; `RemoveTask` is
-  `tasks.write` (history keeps it).
+- A. As the table above: settings, `decide`, p2p, debug, removals of repositories and
+  functions, `RemoveTask` (it removes a subtree) and `Import` (it merges foreign operations and
+  can forge actor names) stay `network.admin`; `AgentService` is `runs.dispatch`.
 - B. Everything not named by the issue stays `network.admin`, and `runs.dispatch` is added only
   when asked.
 - Recommendation: A for the table, but ship `runs.dispatch` as defined and unused by any preset
