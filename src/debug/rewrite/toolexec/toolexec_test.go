@@ -28,14 +28,30 @@ func moduleRoot(t *testing.T) string {
 	return root
 }
 
+// gobuild runs go build in root and answers its output. -buildvcs=false: the go tool
+// stamps the main package with git's revision and dirty flag, and that stamp is part of
+// the compile's cache key. A neighbour writing a file in the checkout between two builds
+// flipped the flag and made the "second build is a cache hit" check compile again (#1168).
 func gobuild(t *testing.T, root string, env []string, args ...string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", append([]string{"build", "-tags=duckdb_arrow"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "go", append([]string{"build", "-buildvcs=false", "-tags=duckdb_arrow"}, args...)...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), env...)
+	return mustRun(t, cmd)
+}
+
+// mustRun runs cmd and fails the test with what a CI log needs to read the failure: the
+// command line, the directory, the exit code and the combined output (the go tool's and
+// the wrapper's stderr).
+func mustRun(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("go build %v: %v\n%s", args, err, out)
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		t.Fatalf("command %q in %s: %v (exit %d)\n%s", cmd.Args, cmd.Dir, err, code, out)
 	}
 	return string(out)
 }
@@ -93,6 +109,18 @@ func newReceiver(t *testing.T, line int, files ...string) *receiver {
 	return r
 }
 
+// compileLines keeps the lines of a go build -x log that run the compiler, the part that
+// says which package was built again. The full log is thousands of lines.
+func compileLines(out string) string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "/compile ") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
 func workLine(t *testing.T) int {
 	b, err := os.ReadFile("testdata/app/work.go")
 	if err != nil {
@@ -108,13 +136,10 @@ func workLine(t *testing.T) int {
 }
 
 func runApp(t *testing.T, bin string, r *receiver) string {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), bin)
 	cmd.Env = append(os.Environ(), "AHTO_TEST_ENDPOINT="+r.srv.URL)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(mustRun(t, cmd))
 }
 
 // The wrapper builds an app whose probe fires on the line it was set on, with the
@@ -160,14 +185,12 @@ func TestBuildWithWrapper(t *testing.T) {
 	// vet runs with the wrapper too and passes.
 	cmd := exec.CommandContext(t.Context(), "go", "vet", "-tags=duckdb_arrow", "-toolexec", wrapper, appPkg)
 	cmd.Dir, cmd.Env = root, append(os.Environ(), env...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("vet: %v\n%s", err, out)
-	}
+	mustRun(t, cmd)
 
 	// Same inputs, same cache keys: the second build runs no compile.
 	out := gobuild(t, root, env, "-toolexec", wrapper, "-x", "-o", filepath.Join(dir, "app2"), appPkg)
 	if strings.Contains(out, "/compile ") {
-		t.Errorf("second build compiled again:\n%s", out)
+		t.Errorf("second build compiled again (%d compile lines):\n%s", strings.Count(out, "/compile "), compileLines(out))
 	}
 }
 
@@ -303,14 +326,10 @@ func TestBuildWithReplace(t *testing.T) {
 
 	tidy := exec.CommandContext(t.Context(), "go", "mod", "tidy")
 	tidy.Dir = app
-	if out, err := tidy.CombinedOutput(); err != nil {
-		t.Fatalf("go mod tidy: %v\n%s", err, out)
-	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags=duckdb_arrow", "-toolexec", wrapper, "-o", filepath.Join(dir, "bin"), ".")
+	mustRun(t, tidy)
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-tags=duckdb_arrow", "-toolexec", wrapper, "-o", filepath.Join(dir, "bin"), ".")
 	cmd.Dir, cmd.Env = app, append(os.Environ(), "AHTO_PROBE_PACKAGES=")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	mustRun(t, cmd)
 	r := newReceiver(t, workLine(t), "work.go", "dwork.go")
 	// Work(4) = 6 and dep.Work(3) = 3.
 	if got := runApp(t, filepath.Join(dir, "bin"), r); got != "9" {
