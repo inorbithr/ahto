@@ -313,8 +313,8 @@ SH
       fail 1 "the entry's url is not $url: $sjson"
     elif [ -z "$helper" ]; then
       fail 1 "the entry has no headersHelper: $sjson"
-    elif ! session_json=$(sh -c "$helper" 2>&1) || ! jq -e '."ahto-session" | length > 0' <<<"$session_json" >/dev/null 2>&1; then
-      fail 1 "the helper as written ($helper) prints no session: $session_json"
+    elif ! session_json=$(sh -c "$helper" 2>"$tmp/helper.err") || ! jq -e '."ahto-session" | length > 0' <<<"$session_json" >/dev/null 2>&1; then
+      fail 1 "the helper as written ($helper) prints no session: $session_json $(tail -3 "$tmp/helper.err")"
       session_json=""
     else
       echo "entry: scope $scope, url $url, helper \`$helper\` prints a session"
@@ -332,7 +332,7 @@ SH
   # ---- 2 and 4: the calls a session allows ----
   agent_calls() { # run the helper again and make the calls of step 2
     local h
-    h=$(sh -c "$helper") && jq -e '."ahto-session" | length > 0' <<<"$h" >/dev/null &&
+    h=$(sh -c "$helper" 2>/dev/null) && jq -e '."ahto-session" | length > 0' <<<"$h" >/dev/null &&
       AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h go test ./src/testmcp -run '^TestAgentPathSession$' -count=1 >"$tmp/calls.out" 2>&1
   }
   step 2 "initialize, tools/list and source_list_repositories with the helper's header"
@@ -343,7 +343,7 @@ SH
   local skill=$home/.claude/skills/ahto-mcp/SKILL.md h3
   if [ ! -s "$skill" ]; then
     fail 3 "setup installed no $skill"
-  elif ! h3=$(sh -c "$helper") || ! docker cp "$c:/data/diff" "$tmp/diff" || ! AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h3 AHTO_AGENT_SKILL=$skill \
+  elif ! h3=$(sh -c "$helper" 2>/dev/null) || ! docker cp "$c:/data/diff" "$tmp/diff" || ! AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h3 AHTO_AGENT_SKILL=$skill \
     AHTO_AGENT_DIFF=$tmp/diff AHTO_AGENT_COMMIT=$(docker exec "$c" cat /data/commit) \
     go test ./src/testmcp -run '^TestAgentPathSkills$' -count=1 >"$tmp/skills.out" 2>&1; then
     cat "$tmp/skills.out" >&2
@@ -365,12 +365,15 @@ SH
 
   # ---- 5: the commands inside the container, with no flags ----
   step 5 "ahto task add, task list and p2p status inside the container"
-  local out
-  if ! out=$(docker exec "$c" ahto task add "agent path check" 2>&1); then
+  # The gateway's port was a flag of serve, which a command run beside it cannot read; the
+  # container's own address is the one thing given by the environment (AHTO_PROTOCOL_LISTEN),
+  # not by a flag (#1150).
+  local out ex=(docker exec -e "AHTO_PROTOCOL_LISTEN=127.0.0.1:$port" "$c")
+  if ! out=$("${ex[@]}" ahto task add "agent path check" 2>&1); then
     fail 5 "task add: $out"
-  elif ! out=$(docker exec "$c" ahto task list 2>&1) || ! grep -q 'agent path check' <<<"$out"; then
+  elif ! out=$("${ex[@]}" ahto task list 2>&1) || ! grep -q 'agent path check' <<<"$out"; then
     fail 5 "task list: $out"
-  elif ! out=$(docker exec "$c" ahto p2p status 2>&1); then
+  elif ! out=$("${ex[@]}" ahto p2p status 2>&1); then
     fail 5 "p2p status: $out"
   fi
 
