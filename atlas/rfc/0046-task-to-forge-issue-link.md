@@ -45,7 +45,7 @@ Each claim of the issue was checked. File and line are on that commit.
 | `src/forge` "reads public answers only", is the one place ahto asks GitHub REST for JSON; `Client.token()` and `HasToken()` exist; no POST or PATCH | Confirmed, with one nuance: `graphql.go` already sends one authenticated POST (a GraphQL read of commit authors), so "no POST" holds for REST writes only. The token is `GitHubToken`, else `GH_TOKEN`, else `GITHUB_TOKEN`. | `src/forge/forge.go:1-4, 73-113`, `src/forge/graphql.go:24-25, 68-76` |
 | Rate limits are known | `status()` turns a 403 or 429 with `X-RateLimit-Remaining: 0` or a `Retry-After` into `ErrRateLimited` and drops the reset time. No retry anywhere in `forge`. | `src/forge/forge.go:141-153` |
 | `ahto task` "has no `--listen`, so it needs `AHTO_PROTOCOL_LISTEN`" | **Partly wrong.** `ahto task` has `--gateway host:port` (shared `gatewayFlag`), and with the store held by a running `serve` it falls back to the gateway at `protocol.listen`. The environment variable is one way to set that setting, not the only one. The link to #1128 was not checked. | `cli/task.go:38-45, 679-692`, `cli/agent.go:358-363` |
-| The glob is "the same glob form as `agents.dispatch.repos`" | Confirmed: `path.Match` over the normalized `host/path` key, no `**`, via `src/internal/repoglob`; `agents.dispatch.repos` checks with `repoglob.Any` and validates each glob at start. | `src/agent/dispatch.go:367`, `src/agent/settings.go:86-90, 618`, `src/internal/repoglob/repoglob.go` |
+| The glob is "the same glob form as `agents.dispatch.repos`" | Confirmed: `path.Match` over the normalized `host/path` key, no `**`, via `src/internal/repoglob`; `agents.dispatch.repos` checks with `repoglob.Any` and validates each glob at start. | `src/agent/dispatch.go:374`, `src/agent/settings.go:86-90, 618`, `src/internal/repoglob/repoglob.go` |
 | The issue is filed "on the repository of `repository_id`" | **Gap.** `repository_id` is the catalog id (`RepoID`), not `host/path`. The glob matches the identity key. The two are joined by `source.Server.ResolveRepo(name) (id, key, ok)`, and `forge.githubRepo` wants `host/path`. | `src/source/source.go:695-708`, `src/forge/github.go:20` |
 | A label such as `gh-1128` is the only link today | Not checked beyond the proto, which has no other field. | |
 
@@ -273,7 +273,7 @@ tasks:
   last 30 days; a closed link is read one pass in twelve (to catch a reopen). Reads are
   conditional (`If-None-Match` with the stored ETag); an authenticated 304 does not count
   against the primary limit. With a token, up to 50 issues go in one GraphQL query (the
-  `loginBatch` pattern in `graphql.go`).
+  `loginBatch` pattern in `graphql.go`, with its own batch size).
 - **One backoff rule, per repository.** The failures that retry are a rate limit (403 or 429
   with `X-RateLimit-Remaining: 0` or a `Retry-After`), a 5xx and a transport error. The wait is
   the larger of the forge's `Retry-After` or `X-RateLimit-Reset`, and an exponential from 1
