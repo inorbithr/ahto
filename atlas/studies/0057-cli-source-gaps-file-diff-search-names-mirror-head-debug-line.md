@@ -32,3 +32,11 @@ Issue 1122 lists five gaps. For each: is it real, what already exists, and what 
 ## What was built
 
 src/git (Patch, SetHead), src/crawl (pointHead), src/source (commit_diff), cli (cat, show, search, repo list IDENTITY column, the log line), docs/commands.md, docs/querying.md, docs/lake.md. Tests: TestMirrorHead, TestCatPrintsAFile, TestShowPrintsACommitAndItsDiff, TestSearchFindsCommitsAndCode, TestRepoListShowsTheIdentityKey, TestConfigLoadedLineOnlyWhenAsked.
+
+## 2026-12-07 addendum: regular-expression pickaxe (issue #1122, point 2)
+
+Asked: the last open part of point 2, commits that added or removed text matching a regex. Found: `IntroducedByQuery` (src/query/history.go) already reads every changed blob through one cat-file stream and counts the text in the old and new blob, so it is the only pickaxe; no second diff-search code exists (`commit_diff` prints a diff, `search` finds by message).
+
+Decided: extend `introduced_by` with a `match` choice param, `exact` (default, unchanged path) or `regex`. Regex counts matches with Go RE2 (linear time, no backtracking) in place of bytes.Count, so the semantics are git log -S --pickaxe-regex: a commit counts when the match count in a file changes. DuckDB regexp_matches was not used, because the function reads blobs, not hunk text in the lake. Guards: pattern at most 1000 bytes, an empty-matching pattern is refused (every commit would count), an uncompilable one is `invalid_argument`, the call context (query timeout) is checked per blob and the existing limit stops the scan. Not built: git -G (changed-line matching).
+
+Built: the `match` param, the tests (literal regex equals exact and git; invalid patterns refused), docs/querying.md and docs/commands.md. Bench and MCP smoke numbers are in the PR.

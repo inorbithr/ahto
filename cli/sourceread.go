@@ -64,7 +64,7 @@ func SearchCommand() *ucli.Command {
 		Usage: "find files, symbols, commits, people and code lines",
 		Description: "Every word must match, ignoring case, as source_search finds them. --kind picks what to find. " +
 			"A commit hit is a commit whose message holds the words (fix commits: `search --kind commit fix`). " +
-			"To find the commits whose diff added or removed an exact text, call `function call introduced_by text=...`.",
+			"To find the commits whose diff added or removed an exact text, call `function call introduced_by text=...` (add `match=regex` for a regular expression).",
 		Category:  "Ask the lake",
 		ArgsUsage: "<words...>",
 		Flags: []ucli.Flag{
