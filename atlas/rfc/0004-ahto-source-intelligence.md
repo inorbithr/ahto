@@ -4854,3 +4854,67 @@ Built: `TestUnchangedSyncFinishesAPartialParse`, `TestUnchangedSyncWithNothingLe
 repository, best of 5: 60 ms with the listing, 25 ms with the mark. The listing grows with the lake's blob tables (the
 repository's own part is scoped by `own`, but the seen index and `parse_status` are read lake-wide), so on a lake of
 millions of blobs it is seconds a sync under the write lock; the mark removes it for every unchanged sync after the first.
+
+## Compaction sorts a big table in ranges (2026-12-07, issue 1165)
+
+### Asked
+
+On a demo-sized lake (27 GB of parse tables, 1.1 GB of path_changes) the compaction of
+path_changes ran out of memory at the full and at the half memory share, logged a warning
+and left the table in thousands of small files (#1165, measured in #1145's review on
+2026-12-07). Find what needs more than the share and make it fit, without raising the share.
+Keep the rows and their order.
+
+### Found
+
+- `maintenance.rewrite` (compaction, gc) and `derivePathChanges` (rebuild) both sorted the
+  whole table in one `COPY (SELECT ... ORDER BY key)`, and `maintenance.export` then checked
+  the staged files with two `row_number()` windows over every row. The sort reads every file
+  at once and holds a sort run per DuckDB thread, so the memory it needs grows with the
+  table's rows, not with its files. Other tables compact the same way; none had a ranged
+  path. The only ranged code in the lake is `BlobRange`/`BucketCount` (buckets.go), cut by
+  hex digit for the blob tables, which does not fit path_changes: its first sort column is
+  the path.
+- Reproduced on a Linux host in a 10 GB scope with 8 CPUs, `GOMEMLIMIT=4GiB`, 4,000 to 5,500
+  files, a synthetic path_changes (`TestCompactPathChangesMemory`: 70-character subjects, 5%
+  raw paths, repeated keys). 7.3 M rows, 1.1 GB, 5,408 files: `Out of Memory Error: failed to
+  pin block of size 256.0 KiB (953.6 MiB/953.6 MiB used)` at `query_memory` 1000MB and 700MB,
+  success at 1500MB and 3GB. 22 M rows, 3.1 GB, 5,500 files: the same error at 1500MB (1.3
+  GiB used, the figure #1145 saw), success at 3GB.
+- The check windows and the sort both scale with the rows of the table, so a table twice the
+  size fails at twice the memory; the failure is early (8 to 26 s), in the sort.
+
+### Decided
+
+- Cut the sort into ranges of the table's first sort column: sample the column (100,000
+  rows), take quantiles as cuts, and sort, write and check each range alone. The ranges in
+  order are in key order, a value never spans two ranges and the last range holds the NULLs
+  (they sort last), so the output equals the one-sort output row for row.
+- The number of ranges comes from the engine's memory limit and the table's compressed bytes
+  per row at `SortBytesPerRow` (10): rows per range = memory / (bytes per row x 10), at
+  least 250,000, at most 64 ranges. A table that fits stays one sort, as before, with one
+  extra `current_setting('memory_limit')` query. The size is not raised and no setting is
+  added; #1145's engine settings are untouched.
+- One implementation (`exportSorted`) serves compaction, gc and the path_changes rebuild.
+  Its first sort column must be text; otherwise it sorts in one go.
+- Cost: a range is a pass over the table's files, and each range writes its own last file,
+  so a ranged table ends as a few more files (4 to 24 here) than one sort would write (2).
+
+### Built
+
+- `exportSorted`, `sortCuts` and `sortedSource` in `src/query/storage.go`; `rewrite` and
+  `derivePathChanges` call it. `docs/lake.md` says so.
+- `TestCompactPathChangesRowForRow`: 9,000 rows in 90 files, with repeated keys, NULL paths
+  and ties, compacted in at least five ranges; the table equals the input stable-sorted by
+  (path, path_raw, commit_oid), row for row. `TestCompactPathChangesMemory` (skipped unless
+  `AHTO_COMPACT_ROWS` is set) builds and compacts the large table for the measurement.
+- Peak anonymous memory of the scope (sampled every 100 ms) and wall time, main against the
+  fix, same lakes:
+
+| Lake | query_memory | main | fix |
+|---|---|---|---|
+| 7.3 M rows, 1.1 GB | 1000MB | out of memory (1.54 GiB anon) | done, 1.24 GiB, 12 files |
+| 7.3 M rows, 1.1 GB | 1500MB | done, 2.09 GiB, 47 s | done, 1.64 GiB, 35 s |
+| 7.3 M rows, 1.1 GB | 3GB | done, 3.41 GiB, 33 s | done, 2.74 GiB, 20 s |
+| 22 M rows, 3.1 GB | 1500MB | out of memory (2.36 GiB anon) | done, 1.69 GiB |
+| 22 M rows, 3.1 GB | 3GB | done, 3.68 GiB, 169 s | done, 2.80 GiB, 65 s |
