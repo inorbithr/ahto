@@ -59,7 +59,7 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 	}
 	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
-		x, err := r.BuildSearchIndex(ctx, commit, s.codeIndexLimit)
+		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"))
 		if err != nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: search index build failed")
 			return nil, fmt.Errorf("search index of %s failed", r.Row.DisplayName)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -556,5 +557,26 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 				t.Errorf("GetAgentTurn: %v, want denied", err)
 			}
 		})
+	}
+}
+
+// With no GOMEMLIMIT the gateway sets the Go heap's limit from the host's memory, leaving
+// room for query_memory; with GOMEMLIMIT set it leaves the owner's value alone.
+func TestSetGoMemoryLimit(t *testing.T) {
+	const gib = 1 << 30
+	l := lake.Limits{QueryMemory: "4GB"}
+	var got int64
+	set := func(n int64) int64 { got = n; return 0 }
+	setGoMemoryLimit(l, 10*gib, true, set)
+	if got != 0 {
+		t.Fatalf("GOMEMLIMIT set: the limit was changed to %d", got)
+	}
+	setGoMemoryLimit(l, 0, false, set)
+	if got != 0 {
+		t.Fatalf("unknown host memory: the limit was changed to %d", got)
+	}
+	setGoMemoryLimit(l, 10*gib, false, set)
+	if want := l.GoMemoryLimit(10 * gib); got != want || got <= 0 || got >= 10*gib {
+		t.Fatalf("limit = %d, want %d under the host's 10 GiB", got, want)
 	}
 }

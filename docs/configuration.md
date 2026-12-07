@@ -106,6 +106,13 @@ head, read once after a crawl, so `source_search` finds code lines in memory in 
 milliseconds instead of running `git grep` on every call. It also holds the files,
 symbols, commits and authors of the head, which answer those kinds without a query. One repository whose text is larger
 than it keeps using `git grep`; `0MiB` turns the indexes off ([design](../atlas/adr/0045-code-search-reads-an-in-memory-index-of-the-head-before-git-grep.md)).
+Builds run one at a time and make room first: a build evicts the other repositories'
+indexes before it reads, so the indexes held and the one being built stay within
+`search_memory`. Shares such as `50%` are shares of the memory the process may use, the
+cgroup's `memory.max` when it is lower than the machine's. With no `GOMEMLIMIT` the gateway
+sets the Go heap's soft limit to 90% of that memory less `query_memory` and logs it once
+(`startup: Go memory limit set from the host's memory`); a `GOMEMLIMIT` you set wins
+([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.

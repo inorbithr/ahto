@@ -1,0 +1,15 @@
+//go:build linux
+
+package sysmem
+
+import "os"
+
+// CgroupLimit is the lowest cgroup v2 memory.max from this process's cgroup up to the
+// root, in bytes; 0 when there is none ("max", cgroup v1, or no cgroup files).
+func CgroupLimit() uint64 {
+	self, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return 0
+	}
+	return cgroupLimitIn("/sys/fs/cgroup", string(self))
+}

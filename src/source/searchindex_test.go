@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
@@ -770,5 +773,81 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 		if got, _ := x.Symbols([]string{c.word}, 10); len(got) != 2 || got[0].Path != c.want {
 			t.Errorf("index %s = %v; want %s first", c.word, got, c.want)
 		}
+	}
+}
+
+// A build gets the room search_memory leaves, and makes it first: it evicts the indexes of
+// other repositories before it allocates, and the other kind's index of its own repository
+// takes its share off the limit. Before, every build was cut at 75% of search_memory alone,
+// so the held indexes and the build together passed the bound.
+func TestIndexLimitMakesRoomBeforeABuild(t *testing.T) {
+	t.Parallel()
+	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.codeIndexes = newWholeLRU(codeIndexEntries, 1000)
+	srv.codeIndexBytes, srv.codeIndexLimit = 1000, 750
+	other := codeIndexKey("b", "c1")
+	srv.codeIndexes.add(other, &codeIndex{text: make([]byte, 600)})
+	held := func(key string) bool { _, ok := srv.codeIndexes.get(key); return ok }
+	if got := srv.indexLimit("a", "codeindex"); got != 750 {
+		t.Fatalf("limit = %d, want 750", got)
+	}
+	if held(other) {
+		t.Fatal("the index of another repository stayed: 600 held and 750 to build pass 1000")
+	}
+	// A's code index of 300 bytes stays and narrows the search index's limit.
+	srv.codeIndexes.add(codeIndexKey("a", "c1"), &codeIndex{text: make([]byte, 236)}) // 300 with its 64
+	got := srv.indexLimit("a", "searchindex")
+	if got > 1000-300 || got < 600 {
+		t.Fatalf("search limit = %d, want about 700 (search_memory less the code index)", got)
+	}
+	if !held(codeIndexKey("a", "c1")) {
+		t.Fatal("the code index of the same repository was evicted for its search index")
+	}
+}
+
+// Index builds and security warms run one at a time. Before, a search that started a build
+// and the warm's own build ran on top of each other.
+func TestIndexBuildsRunOneAtATime(t *testing.T) {
+	t.Parallel()
+	srv, err := New(parsedLake(t, searchFixture(t)), "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := t.Context()
+	if err := srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var running, peak atomic.Int32
+	build := func(context.Context) (any, error) {
+		n := running.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		time.Sleep(50 * time.Millisecond)
+		running.Add(-1)
+		return make([]byte, 10), nil
+	}
+	var wg sync.WaitGroup
+	for _, k := range []string{"a", "b", "c"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := srv.index(ctx, st, k+"1", k, k, true, build); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Fatalf("%d builds ran at once, want 1", peak.Load())
 	}
 }

@@ -177,6 +177,28 @@ func TestSearchBytes(t *testing.T) {
 	}
 }
 
+// The Go heap's soft limit is 90% of the host's memory less query_memory, at least a
+// quarter of it; 0 when the host's memory is unknown.
+func TestGoMemoryLimit(t *testing.T) {
+	const gib = 1 << 30
+	nine := func(total int64) int64 { return total / 10 * 9 }
+	for _, c := range []struct {
+		query string
+		total uint64
+		want  int64
+	}{
+		{"4GB", 10 * gib, nine(10*gib) - 4_000_000_000},
+		{"50%", 10 * gib, nine(10*gib) - 5*gib},
+		{"95%", 10 * gib, 10 * gib / 4},
+		{"", 8 * gib, nine(8*gib) - 4*gib},
+		{"4GB", 0, 0},
+	} {
+		if got := (Limits{QueryMemory: c.query}).GoMemoryLimit(c.total); got != c.want {
+			t.Errorf("GoMemoryLimit(query %q, total %d) = %d, want %d", c.query, c.total, got, c.want)
+		}
+	}
+}
+
 // A second writer gets ErrLocked at once, or after lock_timeout; a reader is not
 // blocked.
 func TestLockExclusive(t *testing.T) {
