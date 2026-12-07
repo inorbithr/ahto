@@ -328,7 +328,20 @@ func (f *fakeP2P) GetSelf(_ context.Context, r *p2pv1.GetSelfRequest) (*p2pv1.Ge
 	if r.GetNetwork() == "noself" {
 		return nil, status.Error(codes.Internal, "self store down")
 	}
+	if r.GetNetwork() == "priv" {
+		return &p2pv1.GetSelfResponse{Network: "priv", Addrs: []string{"/ip4/10.0.0.5/tcp/4100"}, PrivateOnly: true}, nil
+	}
 	return &p2pv1.GetSelfResponse{Network: r.GetNetwork()}, nil
+}
+
+func (f *fakeP2P) ListMembers(_ context.Context, r *p2pv1.ListMembersRequest) (*p2pv1.ListMembersResponse, error) {
+	if r.GetNetwork() != "priv" {
+		return &p2pv1.ListMembersResponse{}, nil
+	}
+	return &p2pv1.ListMembersResponse{Members: []*p2pv1.Member{
+		{PeerId: "12D3KooWpod", Name: "pod", Live: true, NoDialableAddress: true},
+		{PeerId: "12D3KooWok", Name: "ok", Live: true},
+	}}, nil
 }
 
 func (f *fakeP2P) ListPeers(_ context.Context, r *p2pv1.ListPeersRequest) (*p2pv1.ListPeersResponse, error) {
@@ -402,8 +415,22 @@ func TestP2PStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := good.selfs.Load(); n != 0 {
-		t.Errorf("text output called GetSelf %d times", n)
+	// It says when this node advertises only private addresses and which members have no
+	// dialable address, instead of leaving the tables to look healthy.
+	privOut, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{nets: []*p2pv1.Network{{Id: "priv", PeerId: "12D3KooWme"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"advertises only private addresses (/ip4/10.0.0.5/tcp/4100)", "set announce", "member pod (12D3KooWpod) has no dialable address"} {
+		if !strings.Contains(privOut, want) {
+			t.Errorf("status lacks %q:\n%s", want, privOut)
+		}
+	}
+	if strings.Contains(privOut, "member ok") {
+		t.Errorf("status flags a member with an address:\n%s", privOut)
+	}
+	if n := good.selfs.Load(); n != int32(len(good.nets)) {
+		t.Errorf("text output called GetSelf %d times, want once per network for the address notes", n)
 	}
 	for _, want := range []string{"acme", "12D3KooWacme", "beta", "12D3KooWbeta", "github.com/acme/* (read)", "laptop-1", "inbound", "12 ms"} {
 		if !strings.Contains(out, want) {

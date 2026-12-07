@@ -50,17 +50,45 @@ func UICommand() *ucli.Command {
 	}
 }
 
-var listenFlag = &ucli.StringFlag{Name: "listen", Usage: "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"}
+var listenFlag = gatewayFlag("")
+
+// gatewayFlag is the one flag of a command that dials a running gateway: --listen, with
+// --gateway kept as its older name. usage says what it replaces, and is the default text
+// when empty.
+func gatewayFlag(usage string) ucli.Flag {
+	if usage == "" {
+		usage = "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"
+	}
+	return &ucli.StringFlag{Name: "listen", Aliases: []string{"gateway"}, Usage: usage}
+}
+
+// gatewayDialed reports whether the person named a gateway with --listen (or --gateway).
+func gatewayDialed(cmd *ucli.Command) bool { return cmd.IsSet("listen") }
+
+// gatewayListen is the address of the gateway a client command calls, as written:
+// --listen, else protocol.listen.
+func gatewayListen(cfg Settings, cmd *ucli.Command) string {
+	if gatewayDialed(cmd) {
+		return cmd.String("listen")
+	}
+	return cfg.Protocol.Listen
+}
+
+// gatewayTarget is gatewayListen as this machine dials it: the default when empty, a
+// wildcard host on 127.0.0.1. Every client command turns its settings into an address here.
+func gatewayTarget(cfg Settings, cmd *ucli.Command) string {
+	addr := gatewayListen(cfg, cmd)
+	if addr == "" {
+		addr = protocol.DefaultListen
+	}
+	return gatewayAddr(addr)
+}
 
 // gatewayBase is the running gateway as this machine reaches it: --listen, else
 // protocol.listen.
 func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	addr := cfg.Protocol.Listen
-	if cmd.IsSet("listen") {
-		addr = cmd.String("listen")
-	}
-	return loopbackURL(addr)
+	return loopbackURL(gatewayListen(cfg, cmd))
 }
 
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the

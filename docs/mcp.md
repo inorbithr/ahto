@@ -335,12 +335,27 @@ the owner's rights, which whoever can run the helper then has too.
 For a gateway in a container, the key and config are inside it, so the helper must run there:
 
 ```sh
-cd <the project>                  # a local-scope entry belongs to the folder you ran it in
 ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto"
 ```
 
-writes `docker exec ahto ahto mcp-headers` as the helper. Without `--helper-prefix` the helper
-is this binary with `--listen` set to the host and port of `--mcp-url`.
+writes `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088` as the helper: the host and
+port of `--mcp-url`, so it dials the port the gateway was started on, not the container's
+`protocol.listen`. Without `--helper-prefix` the helper is this binary with the same `--listen`.
+`ahto mcp-proxy` for the other agents gets the same `--url`. A `--mcp-url` with no port means
+the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an older version wrote with no `--listen`, or another
+one: the helper is replaced in its scope. Only the exact shape setup writes is touched:
+`<prefix> ahto mcp-headers` (or this binary's path), then an optional `--listen` (also as
+`--listen=...`), then an optional `--member`, and nothing else. A helper of your own, one with
+another prefix (such as `ssh box ahto mcp-headers`) or one with more flags is kept, and setup
+says so. The role is never changed: a helper whose `--member` differs from the `--agent-role` of
+this run is kept, and setup says what differs; remove the entry to change the role.
+
+`ahto setup` writes the Claude Code entry at user scope, like the skill and the other agents'
+entries: one gateway per machine, in every project. With `--agent-role owner` that puts a helper
+with the owner's rights in every project that has no `ahto` entry of its own. To keep it to one
+folder, add it by hand at local scope from that folder (see below) with the same
+`headersHelper`; an entry that already exists in the local or user scope is replaced in that
+scope, and `ahto setup` leaves one in another scope alone.
 
 #### Register by hand
 
