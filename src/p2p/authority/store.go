@@ -33,6 +33,11 @@ var (
 	crcTable    = crc32.MakeTable(crc32.Castagnoli)
 )
 
+// syncLog makes an appended batch durable. It is a variable only so the tests of lease and
+// Raft timing can take the disk out of the commit path: on a loaded laptop one fsync of the
+// log takes up to 1.6 s, longer than a lease round (#1094).
+var syncLog = func(f *os.File) error { return f.Sync() }
+
 // Store is Raft's log and stable store. The log is a file of framed, checksummed records,
 // appended and synced once per batch, and held in memory as a contiguous run; a torn tail
 // is cut on open. The stable keys are one file, rewritten whole on each Set. Deleting logs, which
@@ -203,7 +208,7 @@ func (s *Store) StoreLogs(logs []*raft.Log) error {
 		s.err = err
 		return err
 	}
-	if err := s.f.Sync(); err != nil {
+	if err := syncLog(s.f); err != nil {
 		s.err = err
 		return err
 	}

@@ -191,10 +191,8 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	var stall atomic.Int64           // the longest gap between two looks of the watcher, in ns
 	var churn atomic.Pointer[string] // why the leader was not steady, once it was not
 	steady := func() {
-		for _, m := range ms {
-			if addr, _ := m.g.LeaderWithID(); string(addr) != l.nd.ID().String() {
-				churn.CompareAndSwap(nil, new(fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)))
-			}
+		if why := unsteady(ms, l, term); why != "" {
+			churn.CompareAndSwap(nil, &why)
 		}
 	}
 	go func() {
@@ -216,9 +214,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		// A lease lapses by design when no leader answers for over half a term. A member that
 		// lost sight of the leader, or an election, in the window is a starved scheduler
 		// (#1086), not a renewal fault: only a lapse under a steady leader fails the test.
-		if now := raftTerm(ms); now != term {
-			churn.CompareAndSwap(nil, new(fmt.Sprintf("Raft term %d to %d", term, now)))
-		}
+		steady()
 		if why := churn.Load(); why != nil {
 			t.Skipf("no steady leader in the window (%s): %s lost its lease, which proves nothing about renewal", *why, m.nd.ID())
 		}
@@ -231,6 +227,20 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		}
 		testwait.Eventually(t, m.nd.ID().String()+" a lease under epoch 2", func() bool { return m.le.Leased() && grantEpoch(m) == 2 })
 	}
+}
+
+// unsteady says why the lead of lead was not steady since Raft term term, or "" when it was:
+// an election moved the term, or a member of ms does not see lead as its leader.
+func unsteady(ms []*member, lead *member, term uint64) string {
+	if now := raftTerm(ms); now != term {
+		return fmt.Sprintf("Raft term %d to %d", term, now)
+	}
+	for _, m := range ms {
+		if addr, _ := m.g.LeaderWithID(); string(addr) != lead.nd.ID().String() {
+			return fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)
+		}
+	}
+	return ""
 }
 
 // raftTerm is the highest Raft term of ms; it moves only when an election starts.

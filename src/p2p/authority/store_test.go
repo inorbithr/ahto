@@ -128,6 +128,18 @@ func TestStoreRoundTrip(t *testing.T) {
 	checkLogs(t, openStore(t, root), 20, 21)
 }
 
+// Every appended batch goes through syncLog, the one place the tests take the disk out of.
+func TestStoreSyncsEachBatch(t *testing.T) {
+	root := openRoot(t, t.TempDir())
+	s := openStore(t, root)
+	if err := s.StoreLogs(logs(1, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := synced.Load(s.f.Name()); !ok {
+		t.Fatal("a batch of logs was stored and its file never synced")
+	}
+}
+
 func TestStoreTornTail(t *testing.T) {
 	dir := t.TempDir()
 	root := openRoot(t, dir)
