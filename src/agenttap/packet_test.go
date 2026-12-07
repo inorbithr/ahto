@@ -1,11 +1,18 @@
 package agenttap
 
 import (
-	"github.com/inorbithr/ahto/src/internal/racetest"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/sdk/go/probe"
+	"github.com/inorbithr/ahto/src/internal/jsonmask"
+	"github.com/inorbithr/ahto/src/internal/racetest"
 )
 
 func TestKindAndDir(t *testing.T) {
@@ -120,6 +127,89 @@ func TestPacketZeroAlloc(t *testing.T) {
 	sample(&p, 1)
 	if n := testing.AllocsPerRun(100, func() { sample(&p, 2) }); n != 0 {
 		t.Errorf("filling a used packet allocates %v times", n)
+	}
+}
+
+// TestKnownHeadersAgreeWithSecret: for every name the switch knows, in canonical,
+// lower, upper and mixed case, secretHeader equals probe.Secret. So the switch cannot say
+// "not secret" for a name probe.Secret calls secret: that would be a difference.
+func TestKnownHeadersAgreeWithSecret(t *testing.T) {
+	for _, n := range knownHeaders {
+		mixed := []byte(strings.ToLower(n))
+		for i := 0; i < len(mixed); i += 2 {
+			if mixed[i] >= 'a' && mixed[i] <= 'z' {
+				mixed[i] -= 'a' - 'A'
+			}
+		}
+		for _, f := range []string{n, strings.ToLower(n), strings.ToUpper(n), string(mixed)} {
+			if got, want := secretHeader(f), probe.Secret(f); got != want {
+				t.Errorf("secretHeader(%q) = %v, probe.Secret = %v", f, got, want)
+			}
+		}
+	}
+}
+
+// TestKnownHeadersListIsTheSwitch: knownHeaders names exactly the case strings of
+// secretHeader's switch, so the test above covers every name the switch answers.
+func TestKnownHeadersListIsTheSwitch(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "packet.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if fn, ok := n.(*ast.FuncDecl); ok && fn.Name.Name == "secretHeader" {
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CaseClause); ok {
+					for _, e := range c.List {
+						v, _ := strconv.Unquote(e.(*ast.BasicLit).Value)
+						cases = append(cases, v)
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
+	want := slices.Clone(knownHeaders[:])
+	slices.Sort(cases)
+	slices.Sort(want)
+	if !slices.Equal(cases, want) {
+		t.Errorf("switch cases %q, knownHeaders %q", cases, want)
+	}
+}
+
+// TestAddHeaderFallbackMasks: secret-looking names outside the switch still mask, and a
+// plain one outside it keeps its value.
+func TestAddHeaderFallbackMasks(t *testing.T) {
+	var p Packet
+	for _, n := range []string{"x-custom-token", "X-Goog-Api-Key", "x-session-secret", "X-cUsToM-ToKeN"} {
+		p.Headers = p.Headers[:0]
+		p.AddHeader(n, "Bearer abc123")
+		if got := string(p.Headers[0].Value); got != "Bearer "+jsonmask.Masked {
+			t.Errorf("%s value = %q, want masked", n, got)
+		}
+	}
+	p.Headers = p.Headers[:0]
+	p.AddHeader("X-Request-Plain", "keep-me")
+	if got := string(p.Headers[0].Value); got != "keep-me" {
+		t.Errorf("plain header value = %q", got)
+	}
+}
+
+func TestAddHeaderZeroAlloc(t *testing.T) {
+	if racetest.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	var p Packet
+	p.AddHeader("User-Agent", "x")
+	if n := testing.AllocsPerRun(100, func() {
+		p.Headers = p.Headers[:0]
+		p.AddHeader("User-Agent", "x")
+		p.AddHeader("Authorization", "Bearer k")
+		p.AddHeader("X-Custom-Token", "k")
+	}); n != 0 {
+		t.Errorf("AddHeader allocates %v times", n)
 	}
 }
 
