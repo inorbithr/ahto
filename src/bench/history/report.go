@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/inorbithr/ahto/src/agenttap"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -146,7 +147,7 @@ func (s *armStats) percentile(pct int) float64 {
 	}
 	v := slices.Clone(s.secs)
 	slices.Sort(v)
-	return v[max(1, (pct*n+99)/100)-1]
+	return v[agenttap.Rank(n, pct)]
 }
 
 // passes counts a task's passing runs.
