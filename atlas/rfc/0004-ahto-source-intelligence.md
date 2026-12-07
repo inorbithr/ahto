@@ -4563,3 +4563,47 @@ SetDefaults plus temp dir plus `OpenWrite` steps in about 60 other test sites (s
 src/function/derive, other src/query files) that also set fields on the settings before the open; they are a follow-up.
 `queryservice/metadata_test.go` still checks the Close error and opens by hand. Test-only, so no bench or MCP smoke.
 Built: 8 files, what each test checks is unchanged.
+
+## The parse stage lists only the blobs it may have to parse (2026-12-07)
+
+Asked: a crawl of one new repository into a demo lake of eight repositories (golang/go among them) fetched, published
+and derived, then the parse stage failed with `parse: list the blobs to parse: out of memory error` at
+`lake.limits.query_memory` 2500MB and again at 1500MB, within about three seconds either way. A long-running gateway
+runs the same stage on each sync that finds new commits, so it can feed restarts for memory.
+
+Found: `candidates` in `src/parse/run.go` ran one SQL statement that grouped every blob of `file_versions` (and the
+`tree_files` blobs no file version has), joined `blobs` and a grouped copy of all of `parse_status`, and sorted the
+result. It returned every blob of the lake as rows, and Go dropped the parsed ones afterwards with the seen index. The
+cost followed the size of the lake, not of the crawl. The gateway's sync takes the same path (`syncer.Run`,
+`syncer.Refresh`, `parse.Run`, no `Repos`), as does `ahto parse`. Reproduced on 2026-12-07 on a copy of a local lake of
+ten repositories (420,510 blobs, 6.4 million `tree_files` rows, golang/go and tokio among them) with a repository added:
+`query_memory` 256MB failed on main with the same message ("could not allocate block of size 256.0 KiB (243.9 MiB/244.1
+MiB used)"), 512MB and above passed.
+
+Decided: do the filtering in the query and do not hold the lake in it.
+
+- A blob leaves the query only when it may need parsing: it has no `parse_status` row, one older than the extraction
+  version of its language, or one skipped as generated while a path is not. That test reads one row at a time and is a
+  superset of the exact test in `HAVING`, so the result is the same blobs, in the same order, as before; Go still checks
+  the seen index. `ahto parse --rebuild` skips the filter.
+- The query runs once for each of the 16 ranges of the blob id's first hex digit, and each result is read a row at a
+  time (`Engine.Each`), so the tables DuckDB builds hold a sixteenth of the lake. The ranges in order give the blobs in
+  order.
+- Not done: scoping by repository. `blobs`, `file_versions` and `parse_status` are content-addressed and have no
+  repository column; a blob seen in two repositories is parsed once, so "the blobs not parsed yet" is the right scope.
+
+Built: `candidatesQuery(bucket, rebuild)` and `candidates(ctx, l, rebuild)` in `src/parse/run.go`;
+`TestCandidatesOnlyNewBlobs` in `src/parse/candidates_test.go` (a second repository crawled after the first was parsed
+lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order).
+
+Proof (same lake copy, a repository of 41,876 parseable blobs added, machine under heavy load so durations vary by a
+factor of two): `query_memory` 256MB, main fails in the list step in under a second; the branch parses all 41,876 blobs.
+512MB, peak RSS main 1.66 GB, branch 1.36 GB (another pair 1.15 and 1.48 GB; the parse itself dominates). The list step
+alone on the parsed lake: main 0.6 to 1.3 s when it fits and a failure at 256MB; branch 1.8 to 5 s at any limit, peak RSS
+about 600 MB against 770 to 880 MB. The listing is slower on a lake this size because it reads the tables sixteen times;
+it no longer grows in memory with the lake. A scratch gateway (`ahto serve --stdio`, its own data directory) answered
+`explain_symbol` for a function of the newly parsed repository.
+
+Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive.go` also lists every file blob of the
+lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and
+left them apart; the bucketed read here is the part they could share.

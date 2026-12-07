@@ -10,6 +10,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,7 +70,7 @@ type Stats struct {
 // true when its row says it was skipped as generated: a path added later that is not
 // generated makes it stale. tip is true for a blob at a ref tip or a
 // head a crawl selected (any tree_files row names it).
-func candidatesQuery() string {
+func candidatesQuery(bucket string, rebuild bool) string {
 	var langs, exts []string
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
@@ -80,26 +81,75 @@ func candidatesQuery() string {
 		byExt += " WHEN e = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
 	}
 	byExt += " END"
+	// need is the extraction version that parses a language today (versionOf in SQL).
+	need := func(col string) string {
+		s := "CASE " + col
+		for _, l := range Languages() {
+			s += " WHEN " + duckdb.QuoteText(l) + " THEN " + strconv.Itoa(versionOf(l))
+		}
+		return s + " ELSE " + strconv.Itoa(TreeSitterVersion) + " END"
+	}
+	in := func(col string) string { return bucketRange(col, bucket) }
+	// Only the blobs that may need parsing leave the query: n names the blobs with no
+	// parse_status row, or one older than need(), or skipped as generated while a path
+	// is not. It reads each row alone, so it is a superset of the exact test in HAVING
+	// (the group's language is one of its rows' languages). Without it the query would
+	// group and sort every blob of the lake, which ran a 2.5 GB limit out on a lake of
+	// eight repositories (2026-12-07). A rebuild parses every blob and skips n.
+	semi, having, tipOf := "", "", "(SELECT DISTINCT oid FROM tree_files WHERE "+in("oid")+")"
+	if !rebuild {
+		semi = " AND v.blob_oid IN (SELECT blob_oid FROM n)"
+		having = ` HAVING any_value(p.version) IS NULL OR any_value(p.version) < (` + need("min(v.language)") + `)
+  OR (bool_or(p.skipped_generated) AND NOT bool_and(v.is_generated))`
+		tipOf = "(SELECT DISTINCT oid FROM tree_files WHERE " + in("oid") + " AND oid IN (SELECT blob_oid FROM n))"
+	}
+	nCTE := ""
+	if !rebuild {
+		nCTE = `,
+n AS (
+  SELECT DISTINCT f.blob_oid FROM f LEFT JOIN p ON p.blob_oid = f.blob_oid
+  WHERE p.blob_oid IS NULL OR p.version < (` + need("f.language") + `)
+    OR (p.skipped_generated AND NOT f.is_generated))`
+	}
 	return `WITH p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
     bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
-  FROM parse_status GROUP BY blob_oid),
-g AS (
+  FROM parse_status WHERE ` + in("blob_oid") + ` GROUP BY blob_oid),
+f AS (
   SELECT blob_oid, is_generated, language FROM (
     SELECT blob_oid, is_generated, coalesce(language, ` + byExt + `) AS language
     FROM (SELECT blob_oid, is_generated, language, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM file_versions
-      WHERE mode IN ('100644', '100755')))
+      WHERE mode IN ('100644', '100755') AND ` + in("blob_oid") + `))
   WHERE language IN (` + strings.Join(langs, ", ") + `)
   UNION ALL
   SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
-    WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
-  WHERE e IN (` + strings.Join(exts, ", ") + `))
+    WHERE mode IN ('100644', '100755') AND ` + in("oid") + ` AND oid NOT IN (SELECT blob_oid FROM file_versions WHERE ` + in("blob_oid") + `))
+  WHERE e IN (` + strings.Join(exts, ", ") + `))` + nCTE + `
 SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
   min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
   bool_or(p.skipped_generated) AS skipped_generated
-FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
-LEFT JOIN (SELECT DISTINCT oid FROM tree_files) t ON t.oid = v.blob_oid
-GROUP BY v.blob_oid ORDER BY v.blob_oid`
+FROM f v JOIN blobs b ON b.blob_oid = v.blob_oid AND ` + in("b.blob_oid") + ` LEFT JOIN p ON p.blob_oid = v.blob_oid
+LEFT JOIN ` + tipOf + ` t ON t.oid = v.blob_oid
+WHERE true` + semi + `
+GROUP BY v.blob_oid` + having + `
+ORDER BY v.blob_oid`
+}
+
+// blobBuckets splits the blob ids into 16 ranges by their first hex digit. candidates
+// runs the query once per range, so the tables DuckDB builds hold a sixteenth of the lake,
+// and the ranges in order give the blobs in order.
+const blobBuckets = "0123456789abcdef"
+
+// bucketRange is the SQL that keeps the ids of col that start with the hex digit bucket.
+func bucketRange(col, bucket string) string {
+	hi := string(rune(bucket[0] + 1))
+	if bucket == "9" {
+		hi = "a"
+	}
+	if bucket == "f" {
+		hi = "g"
+	}
+	return "(" + col + " >= '" + bucket + "' AND " + col + " < '" + hi + "')"
 }
 
 type candidate struct {
@@ -166,7 +216,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil || len(repos) == 0 {
 		return st, err
 	}
-	cands, err := candidates(ctx, l)
+	cands, err := candidates(ctx, l, o.Rebuild)
 	if err != nil || len(cands) == 0 {
 		st.Duration = time.Since(t0)
 		return st, err
@@ -328,18 +378,18 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 	return want, nil
 }
 
-func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
+// candidates lists the blobs a run may have to parse, in blob order: those the lake has
+// no parse_status row for, or an old one (every blob with rebuild). It reads the lake one
+// range of blob ids at a time and keeps one row per blob that may need parsing, so its
+// memory does not grow with the lake: a blob parsed already is never listed.
+func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, error) {
 	e, err := query.Open(ctx, l)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(ctx, candidatesQuery())
-	if err != nil {
-		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
-	}
-	out := make([]candidate, 0, len(res.Rows))
-	for _, row := range res.Rows {
+	var out []candidate
+	each := func(row []any) error {
 		c := candidate{oid: git.OID(row[0].(string))}
 		if v, ok := row[1].(int64); ok {
 			c.size = v
@@ -355,6 +405,12 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 			c.stale = true
 		}
 		out = append(out, c)
+		return nil
+	}
+	for _, b := range blobBuckets {
+		if err := e.Each(ctx, candidatesQuery(string(b), rebuild), nil, each); err != nil {
+			return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+		}
 	}
 	return out, nil
 }
