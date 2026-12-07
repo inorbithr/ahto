@@ -19,10 +19,11 @@ const (
 	HotSpot     = "hot_spot"     // which file changed most in a window
 	Lookup      = "lookup"       // Study 0009's first test: one fact a grep or a git log finds
 	Cross       = "cross_repo"   // a question that needs two or more repositories (RFC 0031, 2026-12-01)
+	// Hard and HeldOut are in hard.go.
 )
 
 // Families in report order.
-var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup, Cross}
+var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup, Cross, Hard, HeldOut}
 
 // Kinds of ownership task.
 const (
@@ -70,6 +71,8 @@ type Task struct {
 	Until string `json:"until,omitempty"`
 	Last  int    `json:"last,omitempty"` // lookup recent_hot: the last N non-merge commits
 	Lang  string `json:"lang,omitempty"` // lookup: "rust" for a Rust repository; empty is Go
+	Line  int    `json:"line,omitempty"` // held_out line_author: the line number
+	Max   int    `json:"max,omitempty"`  // hard co_change: commits that change more files than this do not count
 
 	With []RepoAt `json:"with,omitempty"` // cross_repo: the other repositories, each at its pin
 }
@@ -101,6 +104,12 @@ func (t Task) Fields() []string {
 	}
 	if t.Family == Cross && t.Kind == SharedPeople {
 		return []string{"count"}
+	}
+	switch t.Family {
+	case Hard:
+		return hardFields(t.Kind)
+	case HeldOut:
+		return heldFields(t.Kind)
 	}
 	return []string{t.field()}
 }
@@ -136,6 +145,9 @@ func (t Task) Question() string {
 	case Lookup:
 		q, _, _ := strings.Cut(lookupQuestion(t), "\n")
 		return q
+	case Hard, HeldOut:
+		q, _, _ := strings.Cut(t.setQuestion(), "\n")
+		return q
 	case Cross:
 		if t.Kind == SharedPeople {
 			return fmt.Sprintf("How many people authored at least one non-merge commit in each of the repositories %s?", t.repoNames())
@@ -143,6 +155,14 @@ func (t Task) Question() string {
 		return fmt.Sprintf("Of the people who authored at least one non-merge commit in each of the repositories %s, who authored the most non-merge commits in all of them together?", t.repoNames())
 	}
 	return ""
+}
+
+// setQuestion is the hard or held-out question, then a newline and how to answer.
+func (t Task) setQuestion() string {
+	if t.Family == Hard {
+		return hardQuestion(t)
+	}
+	return heldQuestion(t)
 }
 
 // Prompt is what every arm is asked, word for word: the pin, the Question, and how to answer.
@@ -178,6 +198,9 @@ func (t Task) Prompt() string {
 	case Lookup:
 		_, rest, _ := strings.Cut(lookupQuestion(t), "\n")
 		b.WriteString("\n" + rest)
+	case Hard, HeldOut:
+		_, rest, _ := strings.Cut(t.setQuestion(), "\n")
+		b.WriteString("\n" + rest)
 	}
 	keys := make([]string, 0, len(t.Fields()))
 	for _, f := range t.Fields() {
@@ -201,9 +224,17 @@ var embeddedLookup []byte
 //go:embed cross.json
 var embeddedCross []byte
 
+// hard.json and heldout.json are picked by hand (hard.go) and checked by `bench history check`.
+//
+//go:embed hard.json
+var embeddedHard []byte
+
+//go:embed heldout.json
+var embeddedHeldOut []byte
+
 // LoadTasks reads tasks from a file, or the embedded sets when path is empty.
 func LoadTasks(path string) ([]Task, error) {
-	raws := [][]byte{embedded, embeddedLookup, embeddedCross}
+	raws := [][]byte{embedded, embeddedLookup, embeddedCross, embeddedHard, embeddedHeldOut}
 	if path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {

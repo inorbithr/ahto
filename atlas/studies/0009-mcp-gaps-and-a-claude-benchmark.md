@@ -2376,3 +2376,71 @@ Not done:
 - Two cross_repo tasks are too few for a rate; the 50% is one question files_git got
   wrong on all three seeds.
 - The home page tiles read the summary file on the server; this PR does not place it.
+
+## A hard set and a held-out set for the History bench (2026-12-07, written and checked, not run)
+
+Asked: two new question sets for the History bench, written and checked by script only, with
+no agent run and no spend. Each answer comes from plain git at a pinned commit
+(`src/bench/history/truth.go` style, no ahto code), and the existing 62 questions, ahto's
+tools and its built-in functions are untouched.
+
+Sets, kept apart in the data and in every report:
+
+| Set | Where | Questions | Repositories |
+|---|---|---|---|
+| tuned | `lookup.json`, `cross.json` (18); the older `tasks.json` families (44) | 18 (62 with the older families) | golang/go, tokio-rs/tokio |
+| hard | `hard.json`, family `hard` | 11 | golang/go, tokio-rs/tokio |
+| held out | `heldout.json`, family `held_out`, ids `held_out-*` | 10 | spf13/cobra, BurntSushi/ripgrep (new to the bench) |
+
+Pins: golang/go `c58fec1c4493` (2026-11-30), tokio-rs/tokio `d64421a1fcd5` (2026-12-02),
+spf13/cobra `adbc88139018` (2026-07-10, 1,106 commits), BurntSushi/ripgrep `3e85c6c148fd`
+(2026-11-24, 2,381 commits). The checks ran on a build server against bare mirrors laid out
+as the lake lays them out (`git/<id>.git`); `bench history check` passes for all 21 new
+questions and the 62 older ones, each with exactly one accepted answer set.
+
+Hard set (11), the kind an agent with only git and a shell needs about ten turns for:
+
+- `impact` (3): how many functions of a Go package reach a function by calls, at any depth.
+  Truth parses the package's non-test files with the standard library's `go/parser` at the
+  pin and walks callers by name (`x.f()` counts as a call of every `f`). A name that must be
+  followed and is declared twice gives no truth, so each answer rests on one reading only.
+  `net/http` could not be used: the pin holds syntax the parser rejects.
+- `introduced` (3): the oldest commit that raised a file's count of a string, anywhere in the
+  repository, renames not detected (`git log --reverse --no-renames -S`). The three strings
+  sit in files that were moved later, so a log limited to the current path gives a wrong id.
+- `who_to_ask` (3): the author with the most non-merge commits under a directory since
+  2026-01-01, by committer date. Identity rule: author email after the repository's
+  `.mailmap`; the answer may be the name or the email. The margin is 5 to 20 commits.
+- `co_change` (2): the other directory changed in the most commits that touch a directory,
+  commits that change more than 20 files left out, a directory counted once per commit.
+
+Held-out set (10), questions a developer asks: commit count of a file, the commit that
+deleted a file, a file's first path before a rename, who wrote a line (blame), how many people
+committed since a date, the file of a directory changed most since a date, the commit that
+first added a dependency to a manifest, the commit whose message holds a phrase, the commit
+that created a file, who last changed a file. Truths reuse the bench's git readers
+(`firstAdded`, `regression`, `securityFix`, `people`) under questions written on their own.
+Author questions state the same email-after-mailmap rule.
+
+How the held-out set was kept blind: the questions were chosen from what one asks of a
+repository (history, ownership, deletions, renames, dependencies, messages) before the
+author opened ahto's tool descriptions, the built-in function list, the MCP catalog or the
+docs that list them; only the bench's own sources (`task.go`, `truth.go`, `check.go`, `make.go`,
+`lookup.go` and the JSON files) were read. The set was committed before any of those were
+opened. Its repositories are ones the bench, the demo and the tuning work had not used. It
+is reported on its own and is not to be used to tune tools: a failure there is a finding to
+file, and a fix to a tool is checked on the tuned set, not by rerunning the held-out one
+until it passes. Caveat: the author knew the tuned kinds (`lookup.go`), so the held-out
+kinds differ in wording and rule but overlap in idea (a first-added file, a hot file).
+
+What was built: `hard.go` (kinds, questions, truths), the families `hard` and `held_out` in
+`Families` (left out of `PickedFamilies`, so `make` never rewrites them), `hard.json`,
+`heldout.json`, a `dir` answer field, `peopleArgs` and `peopleTruth` extracted from the
+ownership code for reuse, and `hard_test.go` (a hand-checked repository for every kind).
+The two new repositories carry lake ids of their own (`01a30000-...c0b2` for cobra, `...a1b3`
+for ripgrep); a lake that is to run them must ingest the repositories under those ids.
+
+Estimate, nothing run: 21 questions x 3 tries x 3 arms (files_git, files_git_ahto,
+ahto_only) is 189 agent tries: 33 hard and 30 held out per arm, so 99 and 90 over three arms. With two arms it is 126. Earlier lookup runs cost 0.011 to 0.025
+USD and about 1.2 tool calls a try; ten-turn hard tries are likely to cost several times
+that, so a rough 10 to 25 USD for 189 tries, to be replaced by a measured figure.

@@ -89,6 +89,10 @@ func TruthOf(ctx context.Context, lake string, t Task) (Truth, error) {
 		return m.lookup(ctx, t)
 	case Cross:
 		return crossTruth(ctx, lake, t)
+	case Hard:
+		return m.hardTruth(ctx, t)
+	case HeldOut:
+		return m.heldTruth(ctx, t)
 	}
 	return Truth{}, fmt.Errorf("unknown family %q", t.Family)
 }
@@ -102,7 +106,13 @@ type person struct {
 // people reads the authors of a file's commits: mailmapped email to every name and email
 // it was written as, and raw email to mailmapped email.
 func (m mirror) people(ctx context.Context, path string) (map[string]*person, map[string]string, []string, error) {
-	args := []string{"log", "--no-merges", "--format=%aE%x00%aN%x00%ae%x00%an", m.commit}
+	return m.peopleArgs(ctx, path)
+}
+
+// peopleArgs is people with more git log arguments, such as --since=.
+func (m mirror) peopleArgs(ctx context.Context, path string, extra ...string) (map[string]*person, map[string]string, []string, error) {
+	args := append([]string{"log", "--no-merges", "--format=%aE%x00%aN%x00%ae%x00%an"}, extra...)
+	args = append(args, m.commit)
 	if path != "" { // no path: the whole history
 		args = append(args, "--", path)
 	}
@@ -177,6 +187,12 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 			counts[k]++
 		}
 	}
+	return peopleTruth(byKey, blamed, counts), nil
+}
+
+// peopleTruth accepts the names and emails of the people with the highest count: those the
+// log named (byKey) and, for a key it did not name, the names blame gave it.
+func peopleTruth(byKey map[string]*person, blamed map[string]map[string]bool, counts map[string]int) Truth {
 	top, n, next := winners(counts)
 	tr := Truth{Count: n, Next: next}
 	for _, k := range top {
@@ -192,7 +208,7 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 		}
 	}
 	sort.Strings(tr.Accept)
-	return tr, nil
+	return tr
 }
 
 // crossTruth reads every repository of a cross_repo task with plain git, each at its own
@@ -392,6 +408,14 @@ func acceptsField(field string, accept []string, answer string) bool {
 		}
 		for _, id := range accept {
 			if strings.HasPrefix(id, a) {
+				return true
+			}
+		}
+		return false
+	case "dir": // a directory: no leading ./ or / and no trailing /
+		a = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(a, "./"), "/"), "/")
+		for _, p := range accept {
+			if strings.ToLower(p) == a {
 				return true
 			}
 		}
