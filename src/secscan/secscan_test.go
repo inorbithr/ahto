@@ -328,3 +328,37 @@ func TestCertificateIsNotSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicCertOnly(t *testing.T) {
+	cert := "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+	for name, c := range map[string]struct {
+		data string
+		want bool
+	}{
+		"one certificate":    {cert, true},
+		"a chain":            {cert + cert, true},
+		"trusted":            {"-----BEGIN TRUSTED CERTIFICATE-----\nAAAA\n-----END TRUSTED CERTIFICATE-----\n", true},
+		"key":                {"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", false},
+		"rsa key":            {"-----BEGIN RSA PRIVATE KEY-----\nAAAA\n", false},
+		"certificate + key":  {cert + "-----BEGIN EC PRIVATE KEY-----\nAAAA\n", false},
+		"encrypted key":      {"-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n", false},
+		"empty":              {"", false},
+		"prose about a cert": {"a certificate", false},
+	} {
+		if got := PublicCertOnly([]byte(c.data)); got != c.want {
+			t.Errorf("%s: PublicCertOnly = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// BenchmarkPublicCertOnly is what the scan adds to a by-name key-file hit: a look through
+// the content it already read, for a 4 KB certificate chain and for a 4 KB private key.
+func BenchmarkPublicCertOnly(b *testing.B) {
+	cert := []byte("-----BEGIN CERTIFICATE-----\n" + strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n", 64) + "-----END CERTIFICATE-----\n")
+	key := []byte("-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n", 64) + "-----END PRIVATE KEY-----\n")
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = PublicCertOnly(cert)
+		_ = PublicCertOnly(key)
+	}
+}

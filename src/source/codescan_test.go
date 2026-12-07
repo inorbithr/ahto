@@ -234,6 +234,10 @@ func TestKeyFixtures(t *testing.T) {
 	gittest.Commit(t, w, "web/fixtures/cert.crt", key, "under fixtures")
 	gittest.Commit(t, w, "tools/testing/selftests/sgx/sign_key.pem", key, "kernel selftest key")
 	gittest.Commit(t, w, "certs/signing_key.pem", key, "product signing key, no tests")
+	// A public certificate is never a finding, in a product folder or a test one.
+	cert := "-----BEGIN CERTIFICATE-----\nMIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n-----END CERTIFICATE-----\n"
+	gittest.Commit(t, w, "certs/ca.pem", cert, "public certificate")
+	gittest.Commit(t, w, "tools/testing/selftests/sgx/ca.pem", cert, "public certificate in selftests")
 	gittest.Git(t, w, "tag", "v1")
 	// The sync must not reach the real feeds (a 222 MB npm zip among them): a hang, #824.
 	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0101","modified":"2026-11-01T10:00:00Z",
