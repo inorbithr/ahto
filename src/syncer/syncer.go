@@ -197,6 +197,8 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 		// three every 300 s for nothing (an MCP play, 2026-11-27).
 		return res, nil
 	}
+	// A crawl with no repository id leaves Repos empty, and the parse stage then reads the
+	// whole lake, as ahto parse does.
 	if len(ro.Repos) == 0 && res.RepoID != "" {
 		ro.Repos = []string{res.RepoID}
 	}

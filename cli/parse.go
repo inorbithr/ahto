@@ -59,12 +59,23 @@ func ParseCommand() *ucli.Command {
 			}
 			defer func() { _ = l.Close() }()
 			// A long run publishes slice by slice and gives the write lock back between
-			// slices, so a sync or another parse that waits for it runs in the gap.
+			// slices. A writer that waits for it polls every 1 to 20 ms (filelock), so the
+			// gap lasts lockGap; the run then takes the lock again in its turn, waiting up
+			// to the lock timeout (a minute when none is set) behind the writer that got it.
 			between := func(ctx context.Context) (*lake.Lake, error) {
 				if err := l.Close(); err != nil {
 					return nil, err
 				}
-				next, err := lake.Open(ctx, cfg.Lake, lake.Write)
+				select {
+				case <-time.After(lockGap):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				again := cfg.Lake
+				if again.LockTimeout <= 0 {
+					again.LockTimeout = time.Minute
+				}
+				next, err := lake.Open(ctx, again, lake.Write)
 				if err != nil {
 					return nil, err
 				}
@@ -99,6 +110,10 @@ func ParseCommand() *ucli.Command {
 		},
 	}
 }
+
+// lockGap is how long ahto parse leaves the write lock free between slices: long enough
+// for a waiting writer to poll for it (filelock polls every 1 to 20 ms).
+const lockGap = 100 * time.Millisecond
 
 // printParseStats prints what a parse run did: a line of counts, then the rows written
 // per table.

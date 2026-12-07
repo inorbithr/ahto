@@ -169,7 +169,7 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 			log.Warn().Str("repository", res.Repository).Msg(res.Warning)
 		}
 		results = append(results, res)
-		if res.RepoID != "" {
+		if res.RepoID != "" { // none: the parse stage falls back to the whole lake
 			repos = append(repos, res.RepoID)
 		}
 		if every, _ := syncEvery(cmd); every != nil && res.RepoID != "" {
