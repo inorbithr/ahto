@@ -879,7 +879,7 @@ Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: i
 file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
 `filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
 
-Not done: the `generic-secret` rule still reads key names and prose as secrets; (`pem-file` flagging public certificates was closed 2026-12-07, see the last section) `ScanCode` calls `filerole.Of` with `generated=false` because the
+Not done: the `generic-secret` rule still reads key names and prose as secrets (`pem-file` on public certificates was closed 2026-12-07, see the last section); `ScanCode` calls `filerole.Of` with `generated=false` because the
 generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
 not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
 skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
