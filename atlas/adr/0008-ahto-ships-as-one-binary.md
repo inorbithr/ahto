@@ -881,7 +881,11 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     The object store credentials of the release environment are refused, so neither is
     published for v0.2.0.
   - Both are recorded on issue #897.
-- **Not proven yet.** A real `brew install` of v0.2.0 waits on the formula merge.
+- **Proven (2026-12-07).** The formula PR was merged in the tap at 03:24 UTC. On macOS arm64,
+  `brew upgrade inorbithr/tap/ahto` went from 0.1.8 to 0.2.0, Homebrew's `ahto --version`
+  prints `ahto version v0.2.0`, and `ahto doctor` reports git, lake and DuckDB v2.0.1 ok. The
+  tap token's rights and the object store credentials stay open on #897, so the next release's
+  tap PR, apt repository and crawl bundle still wait on them.
 
 ### The release highlights rule written once (2026-12-07)
 
