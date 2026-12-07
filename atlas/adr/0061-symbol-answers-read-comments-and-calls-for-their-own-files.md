@@ -255,3 +255,20 @@ CASE). The lines come from `blob_contents` and `symbols` read for the changed fi
 (`blob_oid IN (SELECT blob_oid FROM d)`), as this ADR asks. Tests: `TestImpactSymbolSignature`
 (Go pointer-receiver method, generic function, unexported function; TypeScript exported and
 not) and `TestDeclSignature`. Latency against main is in the pull request.
+
+Follow-up, 2026-12-07 (gate review: `BenchmarkAgentImpact/ahto` was +13.6% over main, limit 5%).
+Found by timing variants of the query on a shared 48-core host (alternating runs of a main build
+and a branch build, `-benchtime 20x`): reading `exported` through a second scan of `symbols`
+cost several ms (now carried in the definitions table, `symbolCols`/`nsymCols`, at no
+measurable cost); the language as a CASE with a WHEN per extension cost about 4 ms to plan
+(now the SQL scalar `language_of`, which calls `parse.LanguageOf` through the hook
+`query.LanguageOf` that package parse sets, since parse imports query); the file text was
+split for every changed file (now only for the files of the kept rows, the first `limit` of the
+symbol section). The signature is cut at 300 bytes (`query.DeclSignature`), so a minified
+line cannot make a huge cell; CRLF line ends are trimmed. Result: about +6% on the cold arm
+(main mean 71.7 ms, branch 76.2 ms over 12 alternating runs, a loaded host), not under 5%.
+A second try that computed the three columns inside the symbol branch of the shared change
+sections (`changeSections`) measured no better (+6% to +8%) and was dropped; the simpler
+`sx` part stays. A trivial `sx` with no text, language or signature costs about +3%, so the
+rest is the extra part in the plan. `explain_change` is pinned by `testdata/explain_change.golden`
+(byte-identical rows), and `BenchmarkAgentChangePaths` benches the shared sections on a path.

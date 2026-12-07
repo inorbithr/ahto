@@ -1273,7 +1273,7 @@ func notFound(c git.OID, call function.BuiltinCall, target int, unless string) (
 // changed symbols, their callers (outside the changed files, unless the target is a
 // symbol), the tests that reach them, the co-changed files and, when explain, the
 // commits that changed these files (history) and their authors (owner).
-func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, explain, extra bool) {
+func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, explain bool) {
 	nf, args := notFound(c, call, target, "")
 	// The tests of a changed directory that reach no changed symbol come after the ones that
 	// do (a directory can hold 19 test files of which 2 reach the change), or not at all.
@@ -1286,24 +1286,10 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	if target == targetSymbol {
 		callers = "callers"
 	}
-	symbolRows := `
+	sql := nf + `
+  UNION ALL
   SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
-    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d`
-	if extra {
-		// The symbol rows also carry signature, exported and language (impact). The file text is
-		// read for the files of the kept rows (the first limit) only: the others are counted, not shown.
-		n := limit(call)
-		p.sql("sym", `SELECT *, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d`)
-		p.sql("symt", `SELECT blob_oid, string_split(text, chr(10)) AS ls FROM blob_contents WHERE blob_oid IN (SELECT blob_oid FROM sym WHERE rn <= `+n+`)`)
-		symbolRows = `
-  SELECT 1, 'symbol', x.path, x.line, coalesce(x.container || '.', '') || x.name, x.kind || coalesce(' ' || x.signature, ''),
-    CASE WHEN x.rn <= ` + n + ` THEN decl_signature(coalesce(t.ls[x.line], ''), x.name, coalesce(x.signature, '')) END,
-    x.exported, nullif(language_of(x.path), ''), x.rn
-  FROM sym x LEFT JOIN symt t ON t.blob_oid = x.blob_oid`
-		// The other sections have NULL in the three columns, before rn.
-		nf = "SELECT o, section, path, line, name, detail, NULL::VARCHAR AS signature, NULL::BOOLEAN AS exported, NULL::VARCHAR AS language, rn FROM (" + nf + ")"
-	}
-	rest := `
+    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, ` + symbolKeys("") + `) FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
     row_number() OVER (ORDER BY near, ` + isTest("path") + `, ` + callerKeys + `)
@@ -1319,7 +1305,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   FROM (` + query.CoChangeSQL("h", "touched", "SELECT path FROM chg") + `)`
 	if explain {
 		addBodies(p, "h", "path IN (SELECT path FROM chg)", query.BodyCap)
-		rest += `
+		sql += `
   UNION ALL
   SELECT 5, 'history', min(path), NULL, ` + query.HideEmailsSQL("author_name") + `,
     left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
@@ -1331,13 +1317,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
     row_number() OVER (ORDER BY ` + ownerKeys + `)
   FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
 	}
-	if extra {
-		rest = `
-  UNION ALL
-  SELECT o, section, path, line, name, detail, NULL::VARCHAR, NULL::BOOLEAN, NULL::VARCHAR, rn
-  FROM (` + strings.TrimPrefix(rest, "\n  UNION ALL\n") + `) r(o, section, path, line, name, detail, rn)`
-	}
-	p.sql("u", nf+"\n  UNION ALL"+symbolRows+rest, args...)
+	p.sql("u", sql, args...)
 }
 
 // impact is impact.
@@ -1346,8 +1326,15 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	if err != nil {
 		return "", nil, err
 	}
-	changeSections(c, call, p, target, false, true)
-	return cutOver(call, ", signature, exported, language", "", ", u.signature, u.exported, u.language", "signature", "exported", "language"), nil, nil
+	changeSections(c, call, p, target, false)
+	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them, for
+	// the kept rows only (the first limit of the section), so the file text is read for their
+	// files and not for every changed file.
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce((SELECT string_split(b.text, chr(10))[x.line] FROM blob_contents b WHERE b.blob_oid = x.blob_oid), ''), x.name, coalesce(x.signature, '')) AS signature,
+  x.exported, nullif(language_of(x.path), '') AS language
+FROM (SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call)+`) x`)
+	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
+		", sx.signature, sx.exported, sx.language", "signature", "exported", "language"), nil, nil
 }
 
 // explainChange is explain_change: explain_symbol for a name alone, else the impact of
@@ -1360,7 +1347,7 @@ func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if err != nil {
 		return "", nil, err
 	}
-	changeSections(c, call, p, target, true, false)
+	changeSections(c, call, p, target, true)
 	return cut(call, ", NULL::VARCHAR AS matched"), nil, nil
 }
 
