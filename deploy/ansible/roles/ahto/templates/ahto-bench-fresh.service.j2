@@ -1,0 +1,14 @@
+[Unit]
+Description=alert when the published bench/latest.json is older than {{ ahto_bench_max_age_min }} minutes
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+# find prints the file only while it is newer than the limit; no output (or no file) fails.
+ExecStart=/bin/sh -c 'test -n "$(find /srv/ahto-site/bench/latest.json -mmin -{{ ahto_bench_max_age_min }} 2>/dev/null)"'
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

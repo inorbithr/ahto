@@ -879,8 +879,7 @@ Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: i
 file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
 `filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
 
-Not done: the `generic-secret` rule still reads key names and prose as secrets; `pem-file`
-flags public certificates; `ScanCode` calls `filerole.Of` with `generated=false` because the
+Not done: the `generic-secret` rule still reads key names and prose as secrets (`pem-file` on public certificates was closed 2026-12-07, see the last section); `ScanCode` calls `filerole.Of` with `generated=false` because the
 generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
 not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
 skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
@@ -1082,3 +1081,41 @@ when the server says synced.
 One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
 posture list; Home's lowest-grade tile adds the title and loses its green.
 Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.
+
+## Key files in kernel selftest folders (2026-12-07)
+
+Asked: the public demo listed a critical `private-key` finding (CWE-321) for
+`github.com/torvalds/linux` at `tools/testing/selftests/sgx/sign_key.pem`, seen 2026-12-07. It is
+a signing key the selftests carry; it is not a leak and should be set aside, not counted.
+
+Found: `filerole.KeyFixture` asks `IsTest(p, true)`, whose folder list is `tests?`, `testdata`,
+`fixtures` and the like. `testing/` and `selftests/` are not in it, and no test file in the folder
+names the key (the sgx Makefile does), so neither path rule (a) nor the same-folder rule (b) above
+held. The findings cache is the in-memory `kept` LRU in `src/source`, keyed by repository and
+commit, with no version constant: a gateway restart (every deploy) rescans on first use, so no
+bump is needed. Public certificates: no content rule reports `-----BEGIN CERTIFICATE-----` as a secret (the
+`private-key` rule needs `PRIVATE KEY`; `TestCertificateIsNotSecret`). The by-name `pem-file` rule,
+however, flagged every `.pem` file, certificates included, at medium.
+
+Decided: a key or certificate file under a `selftests?/`, `kselftests?/`, `testing/`,
+`testsuites?/`, `unit-?tests?/` or `testcases?/` folder is a fixture. The list is one regexp,
+`keyFixtureDir` in `src/filerole/role.go`, read only by `KeyFixture`. It is deliberately not part
+of `testPath` or `nonProductTest`: golang/go's `src/testing/` is shipped code and a source file
+there stays graded. A key in a product folder (`certs/signing_key.pem`) stays graded.
+
+Built: `keyFixtureDir` and the `KeyFixture` change; tests `TestKeyFixture` (new rows),
+`TestKeyFixtureDirNotForSource`, `TestKeyFixtures` (kernel path set aside, `certs/` key graded) and
+`TestCertificateIsNotSecret`. Scan benchmarks unchanged (`BenchmarkFixtureKeys` about 7.9 ms
+before and after on 100,000 files; `BenchmarkKeyFile` about 30 ns).
+
+Same day, certificates: a `.pem` whose content holds a CERTIFICATE block and no `PRIVATE KEY` block
+of any kind (`secscan.PublicCertOnly`) is no longer a `pem-file` finding, in a product or a test
+folder: a public certificate in a repository is normal. `ScanCode` holds the by-name `pem-file` hit
+until the content it already reads for the secret rules is in hand, then drops it for a
+certificate-only file; a file it cannot read (too big, binary, lost blob) keeps the by-name hit as
+before, and every other by-name rule is emitted at once. No second read pass. Cost: two substring
+searches over a `.pem` file's bytes, about 3.3 us for a 4 KB file (`BenchmarkPublicCertOnly`), paid
+only by `.pem` files; `BenchmarkFixtureKeys` unchanged (about 7.8 ms). A `.pem` with a private key
+keeps both findings. Tests: `TestPublicCertOnly`, `TestKeyFixtures` (cert-only `certs/ca.pem` and a
+selftest copy give no finding; the private keys in `certs/` and `selftests/` behave as before).
+Not changed: `.crt`, `.cer`, `.der` are not sensitive-file names, so they never had a by-name hit.

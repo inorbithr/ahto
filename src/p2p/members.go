@@ -3,6 +3,7 @@ package p2p
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -595,7 +597,57 @@ func LoadLog(path, network string, ca ed25519.PublicKey, fingerprint string) (*L
 	return l, nil
 }
 
-// Save writes the log to path, one JSON entry per line.
+// logLockWait is how long a writer of the log file waits for another one to finish its
+// read, merge and write, which takes a few milliseconds.
+const logLockWait = 30 * time.Second
+
+// logLockYield is how long a writer pauses after it released the lock, so one waiting for it
+// takes the lock before the writer can take it again.
+const logLockYield = 5 * time.Millisecond
+
+// WithLogLock runs fn holding the exclusive lock of the log file at path, the one lock every
+// writer of that file takes: the node's save and each admin command. A writer reads the
+// file, adds to what it read and writes it back inside fn, so no other writer's entry can
+// land between its read and its rename and be lost. The lock is on a file of its own,
+// path plus ".lock", because the rename that replaces the log would drop a lock held on it.
+// fn must not call WithLogLock or SaveMerged for the same path.
+func WithLogLock(path string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // beside the log, in the data folder
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = f.Close() // closing releases the lock
+		// A holder that locks again at once would win every race against a waiter, as
+		// flock queues no one, so it lets the waiters in first.
+		time.Sleep(logLockYield)
+	}()
+	if err := filelock.Lock(context.Background(), f, logLockWait); err != nil {
+		return fmt.Errorf("p2p: another process is writing %s: %w", path, err)
+	}
+	return fn()
+}
+
+// SaveMerged writes the log to path after taking in the entries the file holds that l does
+// not, all under the lock of WithLogLock. It returns how many entries it took from the
+// file and how many l held when it wrote, which is at least what the file holds. It is the
+// one read, merge and write of the log file.
+func (l *Log) SaveMerged(path string) (added int, saved uint64, err error) {
+	err = WithLogLock(path, func() error {
+		if on, err := ReadEntries(path); err == nil {
+			added, _ = l.Merge(on)
+		}
+		saved = l.Len()
+		return l.Save(path)
+	})
+	return added, saved, err
+}
+
+// Save writes the log to path, one JSON entry per line, without the lock: a caller that
+// reads the file first holds WithLogLock around the read and this write, or uses SaveMerged.
 func (l *Log) Save(path string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
@@ -116,12 +117,18 @@ func (l *Lake) open(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("lake: %w", err)
 		}
-		if err := lock(ctx, f, l.settings.LockTimeout); err != nil {
-			_ = f.Close()
+		if err := filelock.Lock(ctx, f, l.settings.LockTimeout); err != nil {
+			defer func() { _ = f.Close() }()
+			if errors.Is(err, filelock.ErrBusy) {
+				if pid := filelock.Holder(f); pid != "" {
+					return fmt.Errorf("%w (pid %s holds it)", ErrLocked, pid)
+				}
+				return ErrLocked
+			}
 			return err
 		}
 		l.lock = f
-		markHolder(f)
+		filelock.MarkHolder(f)
 		for _, d := range []string{manifestDir, gitDir, dataDir, indexDir, runsDir, tmpDir} {
 			if err := l.root.MkdirAll(d, 0o750); err != nil {
 				return fmt.Errorf("lake: %w", err)
@@ -209,7 +216,7 @@ func emptyManifest(lakeID string) Manifest {
 func (l *Lake) Close() error {
 	var errs []error
 	if l.lock != nil {
-		errs = append(errs, unlock(l.lock), l.lock.Close())
+		errs = append(errs, filelock.Unlock(l.lock), l.lock.Close())
 		l.lock = nil
 	}
 	if l.store != nil {

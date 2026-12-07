@@ -134,14 +134,19 @@ func BenchmarkOf(b *testing.B) {
 
 func TestKeyFixture(t *testing.T) {
 	for p, want := range map[string]string{
-		"web/fixtures/cert.crt":                 AsideTests,
-		"src/crypto/x509/testdata/a.pem":        AsideTests,
-		"tests/server.key":                      AsideTests,
-		"src/crypto/x509/platform_root_key.pem": "", // only a test in its folder gives it away
-		"certs/server.pem":                      "",
-		"app/id_rsa":                            "",
-		"fixtures/id_ed25519":                   AsideTests,
-		"internal/fixtures/db.go":               "", // not a key file
+		"web/fixtures/cert.crt":                    AsideTests,
+		"src/crypto/x509/testdata/a.pem":           AsideTests,
+		"tests/server.key":                         AsideTests,
+		"src/crypto/x509/platform_root_key.pem":    "", // only a test in its folder gives it away
+		"certs/server.pem":                         "",
+		"app/id_rsa":                               "",
+		"fixtures/id_ed25519":                      AsideTests,
+		"internal/fixtures/db.go":                  "",         // not a key file
+		"tools/testing/selftests/sgx/sign_key.pem": AsideTests, // the kernel's selftest key
+		"tools/testing/kselftest/a.key":            AsideTests,
+		"tests/unittests/ca.crt":                   AsideTests,
+		"certs/signing_key.pem":                    "", // a product folder stays graded
+		"testing/sign_key.go":                      "", // golang/go's src/testing is code, not a key file
 	} {
 		if got := KeyFixture(p); got != want {
 			t.Errorf("KeyFixture(%q) = %q; want %q", p, got, want)
@@ -323,6 +328,16 @@ func TestRustExtHelpers(t *testing.T) {
 	for p, want := range map[string]string{"src/a_test.rs": RunnerRust, "src/a.rs": "", "src/a_test.rss": ""} {
 		if got := TestRunner(p); got != want {
 			t.Errorf("TestRunner(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+// TestKeyFixtureDirNotForSource: the key-only folders do not widen the test rules, so a
+// source file under testing/ or selftests/ (golang/go's src/testing) stays product code.
+func TestKeyFixtureDirNotForSource(t *testing.T) {
+	for _, p := range []string{"src/testing/testing.go", "tools/testing/selftests/x/main.c"} {
+		if NonProduct(p) != "" || testPath.MatchString(p) {
+			t.Errorf("%s is graded code, got NonProduct %q", p, NonProduct(p))
 		}
 	}
 }

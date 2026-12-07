@@ -193,7 +193,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	steady := func() {
 		for _, m := range ms {
 			if addr, _ := m.g.LeaderWithID(); string(addr) != l.nd.ID().String() {
-				churn.CompareAndSwap(nil, ptr(fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)))
+				churn.CompareAndSwap(nil, new(fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)))
 			}
 		}
 	}
@@ -217,7 +217,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		// lost sight of the leader, or an election, in the window is a starved scheduler
 		// (#1086), not a renewal fault: only a lapse under a steady leader fails the test.
 		if now := raftTerm(ms); now != term {
-			churn.CompareAndSwap(nil, ptr(fmt.Sprintf("Raft term %d to %d", term, now)))
+			churn.CompareAndSwap(nil, new(fmt.Sprintf("Raft term %d to %d", term, now)))
 		}
 		if why := churn.Load(); why != nil {
 			t.Skipf("no steady leader in the window (%s): %s lost its lease, which proves nothing about renewal", *why, m.nd.ID())
@@ -232,8 +232,6 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		testwait.Eventually(t, m.nd.ID().String()+" a lease under epoch 2", func() bool { return m.le.Leased() && grantEpoch(m) == 2 })
 	}
 }
-
-func ptr[T any](v T) *T { return &v }
 
 // raftTerm is the highest Raft term of ms; it moves only when an election starts.
 func raftTerm(ms []*member) (top uint64) {

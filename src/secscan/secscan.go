@@ -405,6 +405,14 @@ func Path(p string) (Hit, bool) {
 	return Hit{}, false
 }
 
+// PublicCertOnly says whether data is a PEM file of public certificates only: it holds a
+// CERTIFICATE block and no PRIVATE KEY block of any kind (RSA, EC, OpenSSH, encrypted). A
+// by-name key-file hit (pem-file) does not apply to it: a certificate is public by design.
+func PublicCertOnly(data []byte) bool {
+	return (bytes.Contains(data, []byte("-----BEGIN CERTIFICATE-----")) || bytes.Contains(data, []byte("-----BEGIN TRUSTED CERTIFICATE-----"))) &&
+		!bytes.Contains(data, []byte("PRIVATE KEY"))
+}
+
 // found is one secret the secret rules matched: the rule, the whole match, the secret's
 // span in it, the name it is assigned to (a byName rule) and the span of the second half
 // of a pair (a pair rule).

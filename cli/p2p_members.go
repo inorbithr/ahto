@@ -505,20 +505,26 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 		return fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, n.CA, keyPath, ca)
 	}
 	logPath := s.LogPath(n)
-	l, err := p2p.LoadLog(logPath, n.ID, nil, n.Fingerprint)
+	var l *p2p.Log
+	// Read and, when the log is empty, started under the file's lock.
+	err = p2p.WithLogLock(logPath, func() error {
+		var err error
+		if l, err = p2p.LoadLog(logPath, n.ID, nil, n.Fingerprint); err != nil {
+			return err
+		}
+		switch {
+		case l.Len() == 0:
+			if _, err := l.Add(key, p2p.Entry{Action: p2p.ActGenesis, Key: ca}); err != nil {
+				return err
+			}
+			return l.Save(logPath)
+		case l.CA() != ca:
+			return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	switch {
-	case l.Len() == 0:
-		if _, err := l.Add(key, p2p.Entry{Action: p2p.ActGenesis, Key: ca}); err != nil {
-			return err
-		}
-		if err := l.Save(logPath); err != nil {
-			return err
-		}
-	case l.CA() != ca:
-		return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
 	}
 	founded, next := "", ""
 	if n.Authority.Member {
@@ -666,6 +672,19 @@ func signEntry(s p2p.Settings, n p2p.Network, keyPath string, id peer.ID, e p2p.
 		return signed{}, err
 	}
 	logPath := s.LogPath(n)
+	var res signed
+	// The log is read, added to and written back under the file's lock, so a node's save
+	// or another admin command cannot land between and be lost.
+	err = p2p.WithLogLock(logPath, func() error {
+		var err error
+		res, err = signEntryHeld(s, n, key, id, e, hook, logPath)
+		return err
+	})
+	return res, err
+}
+
+// signEntryHeld is the body of signEntry, run holding the lock of the log file at logPath.
+func signEntryHeld(s p2p.Settings, n p2p.Network, key crypto.PrivKey, id peer.ID, e p2p.Entry, hook signHook, logPath string) (signed, error) {
 	l, err := openLog(logPath, n)
 	if err != nil {
 		return signed{}, err
