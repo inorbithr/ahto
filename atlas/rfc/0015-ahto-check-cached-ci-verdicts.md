@@ -376,7 +376,7 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   checks stale-file removal, and its failure output also greps "cannot" and "no such". The
   second part (ETXTBSY loops) is unchanged.
 - Proof (Linux build server, 48 cores, 2026-12-07): the old copy under the new test failed 10 of
-  10 runs ("cp: cannot create directory", "reader: ./assets/...vanished"); see the PR for the
-  numbers with the fix. A loop that ran `build:race:test`, `scripts/build.sh` and `go vet
+  10 runs ("cp: cannot create directory", "reader: ./assets/...vanished"); with the fix the same test passed 10 of
+  10 runs (the old copy under the final test failed 5 of 5). A loop that ran `build:race:test`, `scripts/build.sh` and `go vet
   ./src/webui` together with a built app in `ui/app/dist` failed `build:race:test` in 5 of 8
   iterations and `build.sh` once on main.
