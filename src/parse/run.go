@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -44,6 +45,9 @@ type RunOptions struct {
 	// Free reports the bytes free on the disk that holds dir; nil asks the system
 	// (diskfree.Free). A test hands in a fake.
 	Free func(dir string) (free uint64, ok bool)
+	// History reports what the lake's published parse runs wrote, for the free-space
+	// estimate; nil measures the lake. A test hands in a fake.
+	History func(ctx context.Context) (History, error)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
@@ -312,6 +316,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if slice <= 0 {
 		slice = DefaultSlice
 	}
+	var space spaceCheck
 	for _, todo := range [][]candidate{tips, rest} {
 		for len(todo) > 0 {
 			n := min(slice, len(todo))
@@ -319,7 +324,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			if progress != nil {
 				progress = func(d, _ int64) { o.Progress(done+d, total) }
 			}
-			if err := checkSpace(l, o, todo[:n], st.SyntaxNodes); err != nil {
+			if err := checkSpace(ctx, l, o, &space, todo[:n], st.SyntaxNodes); err != nil {
 				st.Duration = time.Since(t0)
 				return st, err
 			}
@@ -344,20 +349,129 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 // for the next slice. The slices published before it stay.
 var ErrNoSpace = errors.New("parse: not enough free disk space")
 
-// nodeFactor and rowFactor estimate the bytes a slice writes per byte of source: the
-// parsing tables with syntax_nodes (golang/go: 3.1 GB of syntax_nodes for 191,272 Go blobs,
-// some 16 KB a blob, and a Go file averages a few KB) and without it.
+// Without history a slice is estimated at defaultNodeRatio (with syntax_nodes) or
+// defaultRowRatio (without) bytes written per byte of source. Measured on 2026-12-07 on a
+// lake of 6,373 source files (113.6 MB): 0.93 with syntax_nodes and 0.23 without; the public
+// demo's 48,000-blob lake wrote about 0.3. The defaults sit above those with room to spare,
+// and a lake with history uses its own ratio times spaceHeadroom instead.
 const (
-	nodeFactor = 4
-	rowFactor  = 1
+	defaultNodeRatio = 1.0
+	defaultRowRatio  = 0.5
+	spaceHeadroom    = 1.25
+	minRatio         = 0.05 // a lake of huge source and few table bytes cannot make the estimate near zero
 )
 
+// History is what the lake's published parse runs wrote: the bytes of the parsing tables
+// (Tables, syntax_nodes apart), the bytes of syntax_nodes, and the source bytes they were
+// parsed from.
+type History struct {
+	Tables, Nodes, Source int64
+	// Mixed is true when some parsed blobs have no syntax_nodes rows (a run without them),
+	// so the measured ratio is lower than a run with them will write.
+	Mixed bool
+}
+
+// Ratio is the bytes written per source byte that h measured for a run with or without
+// syntax_nodes, and false when h cannot tell (no parsed source yet, or no syntax_nodes
+// written when the run wants them).
+func (h History) Ratio(nodes bool) (float64, bool) {
+	out := h.Tables
+	if nodes {
+		out += h.Nodes
+	}
+	if h.Source <= 0 || out <= 0 || nodes && h.Nodes <= 0 {
+		return 0, false
+	}
+	return float64(out) / float64(h.Source), true
+}
+
+// measure reads History from the lake: the file sizes of the manifest, and the source bytes
+// of the blobs parse_status says were parsed.
+func measure(ctx context.Context, l *lake.Lake) (History, error) {
+	var h History
+	var nodeRows int64
+	for table, files := range l.Current().Tables {
+		if !slices.Contains(lake.ParseTables, table) {
+			continue
+		}
+		for _, f := range files {
+			if table == lake.TableSyntaxNodes {
+				h.Nodes += f.Bytes
+				nodeRows += f.Rows
+			} else {
+				h.Tables += f.Bytes
+			}
+		}
+	}
+	if h.Tables == 0 {
+		return h, nil
+	}
+	e, err := query.Open(ctx, l)
+	if err != nil {
+		return h, err
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(ctx, "SELECT coalesce(sum(bytes), 0)::BIGINT, coalesce(sum(nodes), 0)::BIGINT FROM parse_status WHERE status IN ('"+lake.ParseOK+"', '"+lake.ParseSyntaxError+"')")
+	if err != nil {
+		return h, err
+	}
+	if len(res.Rows) == 1 {
+		switch v := res.Rows[0][0].(type) {
+		case int64:
+			h.Source = v
+		}
+		// parse_status.nodes counts the tree's nodes whether or not syntax_nodes kept them.
+		if v, ok := res.Rows[0][1].(int64); ok {
+			h.Mixed = nodeRows < v
+		}
+	}
+	return h, nil
+}
+
+// spaceCheck estimates what the slices of one run write. It measures the lake's history
+// once, when the first slice needs it.
+type spaceCheck struct {
+	ratio float64
+	known bool
+}
+
+// factor is the bytes a slice writes per source byte: the lake's measured ratio with
+// headroom, else the default for the run's syntax_nodes setting. A lake that cannot be
+// measured gets the default: the check is a guard, not a reason to stop.
+func (c *spaceCheck) factor(ctx context.Context, l *lake.Lake, o RunOptions, nodes bool) float64 {
+	if !c.known {
+		c.known = true
+		get := o.History
+		if get == nil {
+			get = func(ctx context.Context) (History, error) { return measure(ctx, l) }
+		}
+		c.ratio = defaultRowRatio
+		if nodes {
+			c.ratio = defaultNodeRatio
+		}
+		if h, err := get(ctx); err == nil {
+			if r, ok := h.Ratio(nodes); ok {
+				c.ratio = max(r*spaceHeadroom, minRatio)
+				if nodes && h.Mixed {
+					c.ratio = max(c.ratio, defaultNodeRatio)
+				}
+			}
+		}
+	}
+	return c.ratio
+}
+
 // checkSpace stops a run before a slice that the disk of the data folder cannot take:
-// the slice's source bytes times the factor, plus lake.parse.min_free_bytes, against the
-// bytes free. A full disk used to show only two hours in, as ENOSPC while writing the run
-// files (the public demo, 2026-12-07). When the system does not say how much is free the
-// run goes on.
-func checkSpace(l *lake.Lake, o RunOptions, todo []candidate, nodes bool) error {
+// the slice's source bytes times the written-per-source ratio (measured from the lake's own
+// published runs, else a default), plus lake.parse.min_free_bytes, against the bytes free.
+// A negative lake.parse.min_free_bytes turns the check off; 0 keeps no reserve and refuses a
+// slice only when the estimate itself does not fit. A full disk used to show only two hours
+// in, as ENOSPC while writing the run files (the public demo, 2026-12-07). When the system
+// does not say how much is free the run goes on.
+func checkSpace(ctx context.Context, l *lake.Lake, o RunOptions, c *spaceCheck, todo []candidate, nodes bool) error {
+	if l.Settings().Parse.MinFree < 0 {
+		return nil
+	}
 	dir := l.Store().Root().Name()
 	free := o.Free
 	if free == nil {
@@ -368,18 +482,15 @@ func checkSpace(l *lake.Lake, o RunOptions, todo []candidate, nodes bool) error 
 		return nil
 	}
 	var src int64
-	for _, c := range todo {
-		src += c.size
+	for _, cand := range todo {
+		src += cand.size
 	}
-	factor := int64(rowFactor)
-	if nodes {
-		factor = nodeFactor
-	}
-	reserve := max(l.Settings().Parse.MinFree, 0)
-	need := uint64(src*factor) + uint64(reserve) //nolint:gosec // sizes are not negative
+	tables := int64(math.Ceil(float64(src) * c.factor(ctx, l, o, nodes)))
+	reserve := l.Settings().Parse.MinFree
+	need := uint64(tables) + uint64(reserve) //nolint:gosec // sizes are not negative
 	if avail < need {
 		return fmt.Errorf("%w: the next slice of %d source files (%d bytes) needs about %d bytes in %s (%d for its tables, %d kept free), and %d are free; free space or set lake.parse.min_free_bytes lower, then run ahto parse again: the slices already published are kept",
-			ErrNoSpace, len(todo), src, need, dir, src*factor, reserve, avail)
+			ErrNoSpace, len(todo), src, need, dir, tables, reserve, avail)
 	}
 	return nil
 }

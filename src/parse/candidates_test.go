@@ -252,3 +252,105 @@ func TestRunStopsEarlyWhenTheDiskIsFull(t *testing.T) {
 		t.Fatalf("resumed run: %+v, %v; want the 3 blobs left", st, err)
 	}
 }
+
+// The free-space estimate follows what the lake's own parse runs wrote, not a fixed factor
+// (2026-12-07: a 48,000 blob lake wrote about 0.3 of its source bytes with syntax_nodes, and
+// the factor 4 refused slices the disk could take), and lake.parse.min_free_bytes loosens it.
+func TestCheckSpaceEstimate(t *testing.T) {
+	open := func(minFree int64) *lake.Lake {
+		var s lake.Settings
+		s.SetDefaults()
+		s.Parse.MinFree = minFree
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		return laketest.OpenWrite(t, s)
+	}
+	todo := []candidate{{size: 600}, {size: 400}} // 1000 source bytes
+	run := func(minFree int64, free uint64, h History, nodes bool) error {
+		t.Helper()
+		o := RunOptions{
+			Free:    func(string) (uint64, bool) { return free, true },
+			History: func(context.Context) (History, error) { return h, nil },
+		}
+		return checkSpace(t.Context(), open(minFree), o, &spaceCheck{}, todo, nodes)
+	}
+	// History says 0.3 written per source byte: 1000 bytes need 375 with the headroom, where
+	// the old factor 4 needed 4000.
+	measured := History{Tables: 100, Nodes: 200, Source: 1000}
+	if err := run(0, 400, measured, true); err != nil {
+		t.Errorf("a slice that fits the measured estimate was refused: %v", err)
+	}
+	if err := run(0, 370, measured, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("a slice over the measured estimate was allowed: %v", err)
+	}
+	// The reserve is added to the estimate.
+	if err := run(100, 400, measured, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("375 + 100 kept free does not fit 400, got %v", err)
+	}
+	// No history: the defaults, 1 with syntax_nodes and 0.5 without.
+	if err := run(0, 1000, History{}, true); err != nil {
+		t.Errorf("default with syntax_nodes: %v", err)
+	}
+	if err := run(0, 999, History{}, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("default with syntax_nodes: 999 free for 1000 needed, got %v", err)
+	}
+	if err := run(0, 500, History{}, false); err != nil {
+		t.Errorf("default without syntax_nodes: %v", err)
+	}
+	if err := run(0, 499, History{}, false); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("default without syntax_nodes: 499 free for 500 needed, got %v", err)
+	}
+	// History written without syntax_nodes says nothing about a run with them.
+	if err := run(0, 999, History{Tables: 100, Source: 1000}, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("tables-only history was used for a syntax_nodes run: %v", err)
+	}
+	// Mixed history (some blobs parsed without syntax_nodes) blends to 0.58, which with the
+	// headroom is 0.73; a run with syntax_nodes needs about 0.93, so it gets at least 1.
+	mixed := History{Tables: 100, Nodes: 480, Source: 1000, Mixed: true}
+	if err := run(0, 999, mixed, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("mixed history under-estimated a syntax_nodes run: %v", err)
+	}
+	if err := run(0, 1000, mixed, true); err != nil {
+		t.Errorf("mixed history, 1000 needed: %v", err)
+	}
+	if err := run(0, 100, History{Tables: 10, Source: 1000}, false); err != nil {
+		t.Errorf("the floor of 0.05 needs 50: %v", err)
+	}
+	if err := run(0, 49, History{Tables: 10, Source: 1000}, false); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("a tiny ratio was not floored: %v", err)
+	}
+	// A negative min_free_bytes turns the check off, whatever is free.
+	if err := run(-1, 0, measured, true); err != nil {
+		t.Errorf("the off switch did not skip the check: %v", err)
+	}
+}
+
+// measure reads the ratio from a lake's published files: its manifest and parse_status.
+func TestMeasureHistory(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	crawlOwn(t, l, s, "a.go", "b.go")
+	h, err := measure(t.Context(), l)
+	if err != nil || h.Tables != 0 || h.Source != 0 {
+		t.Fatalf("before a parse: %+v, %v; want no history", h, err)
+	}
+	if _, err := Run(t.Context(), l, RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h, err = measure(t.Context(), l)
+	if err != nil || h.Tables <= 0 || h.Nodes <= 0 || h.Source <= 0 {
+		t.Fatalf("after a parse: %+v, %v; want tables, nodes and source bytes", h, err)
+	}
+	if _, ok := h.Ratio(true); !ok || h.Mixed {
+		t.Errorf("a syntax_nodes-only history: %+v", h)
+	}
+	// A run without syntax_nodes over new blobs makes the history mixed.
+	crawlOwn(t, l, s, "c.go")
+	if _, err := Run(t.Context(), l, RunOptions{NoSyntaxNodes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = measure(t.Context(), l); err != nil || !h.Mixed {
+		t.Errorf("after a run without syntax_nodes: %+v, %v; want Mixed", h, err)
+	}
+}
