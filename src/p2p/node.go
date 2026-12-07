@@ -75,6 +75,8 @@ type Node struct {
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 
+	dialOK func(ma.Multiaddr) bool // an address this node may dial (dialableFor)
+
 	addrsMu sync.Mutex
 	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
 	wrote   []byte               // the addrs file as last read or written; under addrsMu
@@ -88,6 +90,7 @@ type Status struct {
 	Listen       []ma.Multiaddr // what the host listens on
 	Addrs        []ma.Multiaddr // what it tells others
 	Reachability string         // unknown, public or private, from AutoNAT
+	PrivateOnly  bool           // Addrs holds no public address: a peer outside this network cannot dial it
 	Bootstrap    map[peer.ID]bool
 	Peers        int
 	Routing      int    // peers in the DHT routing table, 0 with the DHT off
@@ -181,7 +184,11 @@ func New(s Settings, n Network) (*Node, error) {
 			}
 			ann = append(ann, m)
 		}
+		// Only the announced addresses leave this node: the pod's private address and
+		// loopback stay out of what members outside the cluster learn.
 		opts = append(opts, libp2p.AddrsFactory(func([]ma.Multiaddr) []ma.Multiaddr { return ann }))
+	} else {
+		opts = append(opts, libp2p.AddrsFactory(withoutLocal))
 	}
 	if *s.NAT.PortMap {
 		opts = append(opts, libp2p.NATPortMap())
@@ -210,6 +217,12 @@ func New(s Settings, n Network) (*Node, error) {
 		}))
 	}
 	h, err := libp2p.New(opts...)
+	if err == nil {
+		nd.dialOK = dialableFor(func() []ma.Multiaddr {
+			return append(h.Network().ListenAddresses(), h.Addrs()...)
+		})
+		g.addrOK.Store(&nd.dialOK)
+	}
 	if err != nil {
 		cancel()
 		if nd.dht != nil {
@@ -784,6 +797,7 @@ func (nd *Node) Self() Status {
 		Mode:         nd.s.Mode,
 		Listen:       nd.h.Network().ListenAddresses(),
 		Addrs:        nd.h.Addrs(),
+		PrivateOnly:  privateOnly(nd.h.Addrs()),
 		Reachability: reachName(nd.reach),
 		Bootstrap:    maps.Clone(nd.boot),
 		Peers:        len(nd.h.Network().Peers()),
