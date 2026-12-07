@@ -43,6 +43,14 @@ func (r *Ring) Push(p *Packet) uint64 {
 // nothing dropped. A from past the newest packet (a ring that started again) reads on
 // from the newest.
 func (r *Ring) Since(from uint64, dst []Packet) (out []Packet, next, dropped uint64) {
+	return r.SinceKept(from, 0, dst, nil)
+}
+
+// SinceKept is Since for a reader that wants only some packets, up to Seq to (0: the
+// newest). keep sees each packet in place, under the ring's lock, and only the packets it
+// keeps are copied into dst; a nil keep keeps them all. keep must not hold on to the packet
+// or anything in it after it returns. next is the Seq after the last packet looked at.
+func (r *Ring) SinceKept(from, to uint64, dst []Packet, keep func(*Packet) bool) (out []Packet, next, dropped uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	oldest := uint64(1)
@@ -57,12 +65,21 @@ func (r *Ring) Since(from uint64, dst []Packet) (out []Packet, next, dropped uin
 	case from > r.last+1:
 		from = r.last + 1
 	}
-	out = dst[:0]
-	for seq := from; seq <= r.last && len(out) < cap(out); seq++ {
-		out = out[:len(out)+1]
-		r.slots[(seq-1)%uint64(len(r.slots))].copyTo(&out[len(out)-1])
+	last := r.last
+	if to > 0 {
+		last = min(last, to)
 	}
-	return out, from + uint64(len(out)), dropped
+	out = dst[:0]
+	seq := from
+	for ; seq <= last && len(out) < cap(out); seq++ {
+		s := &r.slots[(seq-1)%uint64(len(r.slots))]
+		if keep != nil && !keep(s) {
+			continue
+		}
+		out = out[:len(out)+1]
+		s.copyTo(&out[len(out)-1])
+	}
+	return out, seq, dropped
 }
 
 // Last is the Seq of the newest packet, 0 while the ring is empty.
