@@ -4586,24 +4586,29 @@ Decided: do the filtering in the query and do not hold the lake in it.
   version of its language, or one skipped as generated while a path is not. That test reads one row at a time and is a
   superset of the exact test in `HAVING`, so the result is the same blobs, in the same order, as before; Go still checks
   the seen index. `ahto parse --rebuild` skips the filter.
-- The query runs once for each of the 16 ranges of the blob id's first hex digit, and each result is read a row at a
-  time (`Engine.Each`), so the tables DuckDB builds hold a sixteenth of the lake. The ranges in order give the blobs in
-  order.
+- The query runs once per range of blob ids (`query.BucketCount`: about one range per 100,000 blobs, a power of
+  two from 1 to 16, from `SELECT count(*) FROM blobs`; `query.BlobBuckets`, `BlobRange.SQL` in `src/query/buckets.go`,
+  written so the derive stage can use them), and each result is read a row at a time (`Engine.Each`), so the tables
+  DuckDB builds hold a part of the lake. The ranges in order give the blobs in order. A first version always used 16
+  ranges; a review found it 3 to 9 times slower than one query on a small lake, and one query alone failed 1 run in 4
+  at 256MB on a 420k-blob lake, while 4, 8 and 16 ranges never failed.
 - Not done: scoping by repository. `blobs`, `file_versions` and `parse_status` are content-addressed and have no
   repository column; a blob seen in two repositories is parsed once, so "the blobs not parsed yet" is the right scope.
 
 Built: `candidatesQuery(bucket, rebuild)` and `candidates(ctx, l, rebuild)` in `src/parse/run.go`;
 `TestCandidatesOnlyNewBlobs` in `src/parse/candidates_test.go` (a second repository crawled after the first was parsed
-lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order).
+lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order, the same
+in 16 ranges as in one); `TestBucketCount` and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
+version and a generated-only skip stay covered by `TestReparse` and `TestRunSharedGeneratedBlob`.
 
-Proof (same lake copy, a repository of 41,876 parseable blobs added, machine under heavy load so durations vary by a
-factor of two): `query_memory` 256MB, main fails in the list step in under a second; the branch parses all 41,876 blobs.
-512MB, peak RSS main 1.66 GB, branch 1.36 GB (another pair 1.15 and 1.48 GB; the parse itself dominates). The list step
-alone on the parsed lake: main 0.6 to 1.3 s when it fits and a failure at 256MB; branch 1.8 to 5 s at any limit, peak RSS
-about 600 MB against 770 to 880 MB. The listing is slower on a lake this size because it reads the tables sixteen times;
-it no longer grows in memory with the lake. A scratch gateway (`ahto serve --stdio`, its own data directory) answered
-`explain_symbol` for a function of the newly parsed repository.
+Proof (2026-12-07, a copy of a local lake of ten repositories: 420,510 blobs, 6.4 million `tree_files` rows, golang/go
+and tokio among them; the machine was at load 25 to 40, so each figure is the range of three runs, in seconds). List
+step on the parsed lake, `query_memory` 2GB / 256MB: main 0.6 to 3.2 / out of memory (3 of 3); branch 1.3 to 1.7 /
+1.2 to 1.7. With a repository of 41,876 parseable blobs added, seconds until the parse starts, 2GB / 256MB: main 5.4
+to 8.7 / out of memory (3 of 3); branch 8.2 to 11.3 / 7.7 to 13.5. At 256MB the branch lists the blobs and parses them
+all; main stops in the list step. Counted rows of the lake: 420k blobs gives 8 ranges. A scratch gateway
+(`ahto serve --stdio`, its own data directory) answered `explain_symbol` for a function of the newly parsed repository.
 
 Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive.go` also lists every file blob of the
 lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and
-left them apart; the bucketed read here is the part they could share.
+left them apart; the range helpers in `src/query/buckets.go` are the part they can share (issue 1100).

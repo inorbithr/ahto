@@ -2,12 +2,14 @@ package parse
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The listing of the blobs to parse names the blobs of the repository crawled since the
@@ -60,5 +62,28 @@ func TestCandidatesOnlyNewBlobs(t *testing.T) {
 		if all[i-1].oid >= all[i].oid {
 			t.Fatalf("candidates not in blob order at %d", i)
 		}
+	}
+
+	// Read in 16 ranges, the same blobs come back in the same order as in one.
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	var ids []string
+	for _, b := range query.BlobBuckets(16) {
+		if err := e.Each(t.Context(), candidatesQuery(b, true), nil, func(row []any) error {
+			ids = append(ids, row[0].(string))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var want []string
+	for _, c := range all {
+		want = append(want, string(c.oid))
+	}
+	if !slices.Equal(ids, want) {
+		t.Errorf("16 ranges %v, one range %v", ids, want)
 	}
 }

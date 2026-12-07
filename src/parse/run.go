@@ -70,7 +70,14 @@ type Stats struct {
 // true when its row says it was skipped as generated: a path added later that is not
 // generated makes it stale. tip is true for a blob at a ref tip or a
 // head a crawl selected (any tree_files row names it).
-func candidatesQuery(bucket string, rebuild bool) string {
+//
+// bucket limits every table the query reads to one range of blob ids, so candidates can
+// read the lake a range at a time. Unless rebuild is set only the blobs that may need
+// parsing are returned: those with no parse_status row, a row older than the extraction
+// version of their language, or one skipped as generated while a path is not (CTE n, read
+// a row at a time, so a superset of the exact test in HAVING). With rebuild every blob of
+// the range is returned.
+func candidatesQuery(bucket query.BlobRange, rebuild bool) string {
 	var langs, exts []string
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
@@ -89,7 +96,7 @@ func candidatesQuery(bucket string, rebuild bool) string {
 		}
 		return s + " ELSE " + strconv.Itoa(TreeSitterVersion) + " END"
 	}
-	in := func(col string) string { return bucketRange(col, bucket) }
+	in := bucket.SQL
 	// Only the blobs that may need parsing leave the query: n names the blobs with no
 	// parse_status row, or one older than need(), or skipped as generated while a path
 	// is not. It reads each row alone, so it is a superset of the exact test in HAVING
@@ -133,23 +140,6 @@ LEFT JOIN ` + tipOf + ` t ON t.oid = v.blob_oid
 WHERE true` + semi + `
 GROUP BY v.blob_oid` + having + `
 ORDER BY v.blob_oid`
-}
-
-// blobBuckets splits the blob ids into 16 ranges by their first hex digit. candidates
-// runs the query once per range, so the tables DuckDB builds hold a sixteenth of the lake,
-// and the ranges in order give the blobs in order.
-const blobBuckets = "0123456789abcdef"
-
-// bucketRange is the SQL that keeps the ids of col that start with the hex digit bucket.
-func bucketRange(col, bucket string) string {
-	hi := string(rune(bucket[0] + 1))
-	if bucket == "9" {
-		hi = "a"
-	}
-	if bucket == "f" {
-		hi = "g"
-	}
-	return "(" + col + " >= '" + bucket + "' AND " + col + " < '" + hi + "')"
 }
 
 type candidate struct {
@@ -379,9 +369,10 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 }
 
 // candidates lists the blobs a run may have to parse, in blob order: those the lake has
-// no parse_status row for, or an old one (every blob with rebuild). It reads the lake one
-// range of blob ids at a time and keeps one row per blob that may need parsing, so its
-// memory does not grow with the lake: a blob parsed already is never listed.
+// no parse_status row for, or an old one (every blob with rebuild). It reads the lake in
+// ranges of blob ids, as many as query.BucketCount says for the lake's size (one for a small
+// lake), and keeps one row per blob that may need parsing, so its memory does not grow
+// with the lake: a blob parsed already is never listed.
 func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, error) {
 	e, err := query.Open(ctx, l)
 	if err != nil {
@@ -407,9 +398,14 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 		out = append(out, c)
 		return nil
 	}
-	for _, b := range blobBuckets {
-		if err := e.Each(ctx, candidatesQuery(string(b), rebuild), nil, each); err != nil {
-			return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+	res, err := e.SQL(ctx, "SELECT count(*) FROM blobs")
+	if err != nil {
+		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+	}
+	blobs, _ := res.Rows[0][0].(int64)
+	for _, b := range query.BlobBuckets(query.BucketCount(blobs)) {
+		if err := e.Each(ctx, candidatesQuery(b, rebuild), nil, each); err != nil {
+			return nil, fmt.Errorf("parse: list the blobs to parse (%s): %w", b, err)
 		}
 	}
 	return out, nil
