@@ -444,7 +444,8 @@ func (y *Syncer) run(id string) {
 	if !ok || j.State != StateQueued {
 		return
 	}
-	y.update(j, func(j *job) { j.State, j.Stage = StateRunning, "waiting"
+	y.update(j, func(j *job) {
+		j.State, j.Stage = StateRunning, "waiting"
 		if j.Started.IsZero() {
 			j.Started = time.Now().UTC()
 		}
