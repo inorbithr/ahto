@@ -485,7 +485,7 @@ func (c *spaceCheck) factor(ctx context.Context, l *lake.Lake, o RunOptions, nod
 		}
 		h, err := get(ctx)
 		if err != nil {
-			log.Debug().Err(err).Msg("parse: the lake's history could not be read; the free-space estimate uses the default ratio")
+			log.Warn().Err(err).Msg("parse: the lake's history could not be read; the free-space estimate uses the default ratio")
 		} else {
 			if r, ok := h.Ratio(nodes); ok {
 				c.ratio = max(r*spaceHeadroom, minRatio)
