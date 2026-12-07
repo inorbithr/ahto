@@ -1412,3 +1412,16 @@ read the file under the lock and add to what they read, so they merge and never 
 `TestLogFileWritersLoseNothing` races the node's save against admin writes and fails without the
 lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
 by rename and a reader sees a whole old or a whole new file.
+||||||| 714db9f7
+## Test note: the admin's file write can be lost to a node save (2026-12-07)
+
+Main CI on 714db9f7 failed `TestMembers` at "a cuts b off" once in 40 runs. With GOMAXPROCS=2 and
+six test processes at once it failed 7 of 200 runs. In every failing run `ReloadLog` added 0
+entries: the test (playing the admin tool) wrote the revoke over the log file, and a sync-driven
+`saveLog` of the node, which had read the file just before, renamed its older copy over it. So the
+revoke was never in the node and nothing was there to cut. The node already takes in an entry a
+save finds (issue 408, `TestMembersRevokeTakenInBySave`); the lost write is the window between that
+save's read and its rename. Decided: the test writes and reloads again until the node holds the
+entries (`adminSave`, on `testwait.Eventually`), as an admin re-running a command would. After the
+change: 0 of 200 fail. The cross-process window itself is a product gap (an admin append can be
+lost to a node save); the section above closes it with a file lock.
