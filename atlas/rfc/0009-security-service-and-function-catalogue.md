@@ -1119,3 +1119,64 @@ only by `.pem` files; `BenchmarkFixtureKeys` unchanged (about 7.8 ms). A `.pem` 
 keeps both findings. Tests: `TestPublicCertOnly`, `TestKeyFixtures` (cert-only `certs/ca.pem` and a
 selftest copy give no finding; the private keys in `certs/` and `selftests/` behave as before).
 Not changed: `.crt`, `.cer`, `.der` are not sensitive-file names, so they never had a by-name hit.
+
+## Version ranges decide when the head's version is known (2026-12-07)
+
+Asked: the public demo graded torvalds/linux at its head D because of three `vulnerable_commit`
+findings (CVE-2026-98941, CVE-2026-98938, CVE-2026-68086). Each fix commit is on a stable branch
+and has diverged from the head; two commit messages say the fix is not needed in mainline.
+Requirement: one rule for every repository; release-branch backports are common in many projects.
+
+Found (records read from the public OSV vulns endpoint, 2026-12-07): each record has one GIT range
+(introduced = a mainline commit, fixed = one stable commit) and one ECOSYSTEM range for package
+`Kernel` with release numbers (introduced 6.19.0, 6.18.0 and 5.4.0; fixed 7.2.10, 7.2.10 and 7.1.4).
+No `last_affected`, no `limit`, no unaffected marker, no mainline fix commit or version.
+`MatchCommits` (`src/query/commitvuln.go`, the only GIT range evaluator) followed the OSV rule
+"introduced reached, no fixed commit reached". A release branch's backport is never reached from
+another branch, and a crawl of the default branch does not hold it (the demo's lake lacks all
+three), so the head was reported. Earlier attempts were dropped: "the lake has the backport"
+cannot fire on such a crawl, and a repository-specific check broke the one-rule requirement.
+
+Decided: when an advisory that matched by commit range also has version ranges that apply to the
+repository, and the head's version is known, those ranges decide: the match stays only if one holds
+the version (OSV's [introduced, fixed), compared by `deps.Compare` in the range's ecosystem; the
+kernel's -rc-before-release is an ordering rule there, `deps.ParseKernel`). Otherwise the commit
+ranges decide as before. The version ranges can clear a commit match but not make one, so the
+candidates stay the advisories whose commit ranges name the repository and the introducing commit
+still has to be in the history.
+
+Which version (`headVersion`, `src/query/headversion.go`): a version declared by a top-level file
+(`versionFiles`: a kernel-style `Makefile`, `VERSION`, `package.json`, `Cargo.toml` `[package]`)
+counts only when it is a pre-release (7.4.0-rc6, 2.1.0-dev sort below the release they name, so a
+fix in that release is still ahead of the commit) or when a release tag the commit reaches names the
+same version. A project often bumps its file right after a release, before that release's fixes are
+in. Otherwise the highest release tag the commit reaches counts, a floor. Neither: the commit ranges
+decide. The refs table lists every advertised tag with the commit it peels to even when the crawl
+took the default branch only, so tags work unselected. The demo's linux head resolves from its
+Makefile (VERSION 7, PATCHLEVEL 4, SUBLEVEL 0, EXTRAVERSION -rc6) to 7.4.0-rc6, with or without
+tags in the lake.
+
+Which ranges apply: SEMVER ranges, and ECOSYSTEM ranges whose ecosystem is the one the version came
+from (Makefile: Linux; package.json: npm; Cargo.toml: crates.io) and, when the file names its
+package, whose package is that name. A tag or a `VERSION` file is judged by SEMVER ranges only. A
+distro's range (Debian, Alpine, Ubuntu) never judges an upstream version. With no applicable range
+the match stays.
+
+Notes. Only the root files are read: a monorepo's root version is not another package's version,
+hence the package-name check. The limits: a head on a stable line fixed earlier than the merged end
+of a range (a 6.6.x head against "introduced 5.4.0, fixed 7.1.4") is still called affected, which
+over-reports and never under-reports; when one advisory lists several packages any applicable
+range that holds the version keeps it. The CNA's conversion merges the series of a flaw into one
+range up to the newest stable fix and gives no mainline fix version, so a head on a newer series
+than every fix is called fixed. Checked on 2,322 real kernel records (2026-12-07): their ranges are
+per series, and the -rc window (a head before the mainline fix lands, with only a stable fix
+listed) arises only for old snapshots or stable-only records.
+
+Built: `headVersion`, `versionFiles` and `byVersion` in `src/query/headversion.go`; `MatchCommits`
+calls `byVersion`; the version text check is `deps.IsVersion`; `deps.Linux`, `deps.ParseKernel` and
+the `kernel` rule in `deps.Compare`. Tests: `TestVersionRangesDecide` (a kernel mainline head, a
+kernel stable head, no known version, a library main bumped to a pre-release, a file naming a tagged
+release, a file ahead of the commit with no tag, a pre-release before its release, a monorepo
+root file against another package's range, a distro range, a version from a tag with SEMVER and
+with ECOSYSTEM ranges, a tag that is no release; each makes an MCP `security_list_findings` call),
+`TestVersionFiles` and `TestCompareKernel`.

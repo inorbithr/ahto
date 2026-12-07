@@ -116,7 +116,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 	for i := range a.Findings {
 		a.Findings[i].Aside = setAside(a.Findings[i].Paths)
 	}
-	commits, err := r.MatchCommits(ctx, commit)
+	commits, err := r.MatchCommits(ctx, commit, read)
 	if err != nil {
 		return nil, err
 	}
