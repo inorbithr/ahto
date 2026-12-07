@@ -389,3 +389,31 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   `cp` can still fail or copy a half-written app if it starts while Vite is writing; that fails
   or embeds a partial app in a check binary only, never in a release (fresh checkout, the UI built
   first).
+
+## Update 2026-12-08: TestBuildWithWrapper and the VCS stamp (issue 1168)
+
+- Asked: `TestBuildWithWrapper` (`src/debug/rewrite/toolexec`) failed at random in the `test`
+  check, twice on 2026-12-07, with only `--- FAIL` in the log. A rerun passed.
+- Found (CI run 47935186760, 2026-12-07): the failing assertion was "second build compiled
+  again". Exactly one package was compiled again, the app's `main` package; every dependency
+  came from the cache. The go tool puts the main package's build info, including
+  `vcs.modified` from `git status --porcelain`, into that package's compile cache key
+  (`buildActionID` in cmd/go). The test builds the app several times against the repository
+  checkout, and parallel checks write files in the same checkout while `check-full` runs (the
+  web app sync of 1163, `dist/ahto` of 1132). When `git status` flipped between the first and
+  the last build, the key changed and `main` compiled again. The commit differs on every CI
+  run, so no earlier build had the new key cached.
+- Why the log said little: a failed cache check printed the whole `-x` log, thousands of
+  lines, and the run helpers printed no command or exit code.
+- Decided: the test's go builds use `-buildvcs=false`. The test checks that the wrapper keeps
+  cache keys stable; the VCS stamp is not what it tests. No retry. Every failed command now
+  reports its command line, directory, exit code and combined output (`mustRun`), and a failed
+  cache check lists only the compile lines.
+- Proof (Linux build server, 2026-12-07, `go test -race -count=1 -run TestBuildWithWrapper`
+  in a loop, GOFLAGS as in `mise.toml`, a new empty commit before each run so the main package
+  has no cached key, and a neighbour that creates and removes an untracked file in the checkout
+  every 0.7 s): main failed 39 of 50 runs, all "second build compiled again"; the same loop
+  with the fix failed 0 of 50. Without the neighbour, main passed 50 of 50: the race needs a
+  writer in the checkout. Loops with no new commit per run did not reproduce it (the cache
+  already held both variants), nor did four loops with a parallel `go build ./...` on another
+  GOCACHE.
