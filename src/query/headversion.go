@@ -112,11 +112,16 @@ type headVer struct {
 	// perPackage says the repository's tags are named per package (api-v1.2.0 next to v3.0.0),
 	// so a bare version tag may belong to another package than a range's.
 	perPackage bool
+	// floor says version is only a lower bound: the highest release tag reached, or the tag
+	// left when a declared file was not trusted. The true version may be higher, so a floor
+	// can clear a range only through a fixed event at or below it (see byVersion).
+	floor bool
 }
 
 // preRelease says v carries a real pre-release marker (7.4.0-rc6, 2.1.0-dev.3, 1.0.0-beta+x):
-// a version that sorts below the release it names. A hyphen alone is not one: 1.2.3-1, 1.2.3-r1
-// and 1.2.3-ubuntu2 are post-release or packaging suffixes that do not sort below 1.2.3.
+// a version that sorts below a release not yet made. A hyphen alone is not one: 1.2.3-1, 1.2.3-r1
+// and 1.2.3-ubuntu2 are post-release or packaging suffixes. deps.Compare may rank them below
+// 1.2.3, but they are not pre-releases of an unreleased 1.2.3, so trusting them less is the safe side.
 func preRelease(v string) bool { return preMarker.MatchString(v) }
 
 var preMarker = regexp.MustCompile(`(?i)^v?\d+(\.\d+)*-(alpha|beta|rc|pre|preview|dev|snapshot|canary|nightly)([.0-9+-]|$)`)
@@ -196,7 +201,20 @@ WHERE snapshot_id = ? AND name LIKE 'refs/tags/%'`, []any{r.Snapshot}, func(row 
 			break // a release the tags do not name: the file may be ahead of the commit
 		}
 	}
-	return headVer{best, "", "", perPackage}, best != "", nil
+	return headVer{version: best, perPackage: perPackage, floor: true}, best != "", nil
+}
+
+// fixedBelow says every interval of rg has ended at or below v: rg's last event is a fixed
+// one and v is not below the highest fixed value.
+func fixedBelow(eco, v string, rg *deps.Range) bool {
+	last, top := "", ""
+	for _, e := range rg.Events {
+		last = e.Kind
+		if e.Kind == "fixed" && (top == "" || deps.Compare(eco, e.Value, top) > 0) {
+			top = e.Value
+		}
+	}
+	return last == "fixed" && top != "" && deps.Compare(eco, v, top) >= 0
 }
 
 // byVersion applies the version ranges of the advisories ids, which the commit ranges
@@ -261,7 +279,10 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(ids, " "
 	has, open := map[string]bool{}, map[string]bool{} // has applicable ranges; one holds the version
 	for _, k := range order {
 		has[k.id] = true
-		if in, _ := deps.Affected(eco[k], head.version, []deps.Range{*byRange[k]}, nil); in {
+		in, _ := deps.Affected(eco[k], head.version, []deps.Range{*byRange[k]}, nil)
+		// A floor is below the true version, so being under "introduced" or between fixes proves
+		// nothing: only a fixed event at or below the floor, the last one the range has, clears.
+		if in || head.floor && !fixedBelow(eco[k], head.version, byRange[k]) {
 			open[k.id] = true
 		}
 	}

@@ -1175,12 +1175,19 @@ listed) arises only for old snapshots or stable-only records.
 Two edges closed (2026-12-07, issue 1106; both only keep more findings). A file's version counts as
 a pre-release only with a real marker (alpha, beta, rc, pre, preview, dev, snapshot, canary,
 nightly, as `-rc6` or `-dev.3`); a hyphen alone does not, because a post-release or packaging suffix
-(`1.2.3-1`, `1.2.3-r1`) does not sort below its release, so such a file may be ahead of the commit.
+(`1.2.3-1`, `1.2.3-r1`) is no pre-release of an unreleased version (`deps.Compare` may rank it below
+`1.2.3`, but the file may still be ahead of the commit), so trusting it less is the safe side.
 A SEMVER range has no package check of its own, so it now judges a version only when the version
 can be that package's: a file that names another package never meets it, and a bare release tag
 meets it only when the repository's tags are repository-wide (no tag that carries a version in a
 per-package name such as `api-v1.2.0`) or the range's package is the repository's own name (the
 name it is shown by or its last path element). Unsure: the match stays.
+A version that is only a floor (the highest reachable release tag, also what is left when a file is
+not trusted) never clears a range through `introduced`: the true version may be higher. It clears
+a range only when the range's last event is a fixed one and the floor is at or above its highest
+fixed value; below `introduced` or between fixes the finding stays. Loose and equal to before, a
+possible follow-up: `samePackage` also accepts the repository's last path element, and a trusted
+file without a package name meets every applicable range.
 
 Built: `headVersion`, `versionFiles` and `byVersion` in `src/query/headversion.go`; `MatchCommits`
 calls `byVersion`; the version text check is `deps.IsVersion`; `deps.Linux`, `deps.ParseKernel` and

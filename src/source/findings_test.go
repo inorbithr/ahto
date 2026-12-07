@@ -243,8 +243,17 @@ func TestVersionRangesDecide(t *testing.T) {
 		{"VERSION file with a post-release suffix 2.1.0-2 is not trusted", libSemver, map[string]string{"VERSION": "2.1.0-2\n"}, "", all},
 		{"pre-release dev.3 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-dev.3"}`}, "", "0102 0103 0104"},
 		{"pre-release beta2 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-beta2"}`}, "", "0102 0103 0104"},
+		{"marker in capitals -RC1 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-RC1"}`}, "", "0102 0103 0104"},
+		{"bare marker -rc still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc"}`}, "", "0102 0103 0104"},
+		{"-devel is no marker", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-devel"}`}, "", all},
+		{"-predicate is no marker", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-predicate"}`}, "", all},
+		// A tag floor never clears a range through "introduced": the true version may be higher.
+		{"untrusted file 2.1.0-1, tag floor 1.9.0 below introduced 2.0.0", vers{"npm", "SEMVER", "p", "2.0.0", "2.5.0", "3.0.0"}, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "v1.9.0", all},
+		{"plain file 2.1.0 without its tag, tag floor 1.9.0 below introduced 2.0.0", vers{"npm", "SEMVER", "p", "2.0.0", "2.5.0", "3.0.0"}, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "v1.9.0", all},
+		{"untrusted file 2.1.0-1, tag floor 2.1.0 above fixed 2.0.5 still clears", libSemver, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "v2.1.0", "0102 0103 0104"},
 		// Per-package tags in a monorepo: a bare v3.0.0 may be another package's.
 		{"monorepo with per-package tags, SEMVER range of package p", libSemver, nil, "v2.1.0 p-v1.2.0", all},
+		{"pkg@1.2.0 tag is per-package", libSemver, nil, "v2.1.0 p@1.2.0", all},
 		{"monorepo with per-package tags, range names the repository", vers{"npm", "SEMVER", "@repo", "1.0.0", "2.0.5", "3.0.0"}, nil, "v2.1.0 p-v1.2.0", "0102 0103 0104"},
 		{"SEMVER range of another package than the file names", libSemver, map[string]string{"package.json": `{"name":"root","version":"2.1.0-rc1"}`}, "", all},
 		{"repository-wide tags, SEMVER range still decides", libSemver, nil, "v2.1.0 v2.0.0", "0102 0103 0104"},

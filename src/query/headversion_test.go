@@ -25,3 +25,17 @@ func TestVersionFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestPreReleaseAndPerPackageTag(t *testing.T) {
+	for v, want := range map[string]bool{"7.4.0-rc6": true, "2.1.0-RC1": true, "2.1.0-rc": true, "2.1.0-dev.3": true, "1.0.0-beta+x": true,
+		"1.2.3-1": false, "1.2.3-r1": false, "2.1.0-devel": false, "2.1.0-predicate": false, "1.2.3": false} {
+		if got := preRelease(v); got != want {
+			t.Errorf("preRelease(%q) = %v, want %v", v, got, want)
+		}
+	}
+	for tag, want := range map[string]bool{"pkg@1.2.0": true, "api-v1.2.0": true, "pkg/v1.2.0": true, "v1.2.0": false, "nightly": false} {
+		if got := perPackageTag(tag); got != want {
+			t.Errorf("perPackageTag(%q) = %v, want %v", tag, got, want)
+		}
+	}
+}
