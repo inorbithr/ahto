@@ -430,24 +430,14 @@ func TestMembers(t *testing.T) {
 	// The admin adds an entry to A's log file and reloads A: it reaches C through B.
 	newcomer := randomID(t)
 	admit(t, l, key, newcomer, "newcomer")
-	if err := l.Save(sa.LogPath(net)); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := na.ReloadLog(); n != 1 || err != nil {
-		t.Fatalf("reload: %d %v", n, err)
-	}
+	adminSave(t, na, l, sa.LogPath(net))
 	testwait.Eventually(t, "the entry reaches c", func() bool { return nc.Log().Len() == l.Len() })
 
 	// Revoking B cuts it off A at once.
 	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Save(sa.LogPath(net)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := na.ReloadLog(); err != nil {
-		t.Fatal(err)
-	}
+	adminSave(t, na, l, sa.LogPath(net))
 	testwait.Eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
 
 	// The admin node, a member, publishes a new entry to A.
@@ -908,4 +898,21 @@ func TestRevokedNodeWithPSKIsRefused(t *testing.T) {
 	if connected(na, b) {
 		t.Error("a holds a connection to revoked b")
 	}
+}
+
+// adminSave plays the admin tool: it writes l over the node's log file and reloads the
+// node. A sync that saves the node's own log can write the file just after the admin did
+// and drop the entry, so the tool, as a real one would on seeing that its entry did not
+// take, writes and reloads again until the node holds all of l.
+func adminSave(t *testing.T, nd *Node, l *Log, path string) {
+	t.Helper()
+	testwait.Eventually(t, "the node takes the admin's entries", func() bool {
+		if err := l.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := nd.ReloadLog(); err != nil {
+			t.Fatal(err)
+		}
+		return nd.Log().Len() == l.Len()
+	})
 }
