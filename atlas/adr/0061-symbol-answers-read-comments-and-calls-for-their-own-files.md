@@ -272,3 +272,11 @@ sections (`changeSections`) measured no better (+6% to +8%) and was dropped; the
 `sx` part stays. A trivial `sx` with no text, language or signature costs about +3%, so the
 rest is the extra part in the plan. `explain_change` is pinned by `testdata/explain_change.golden`
 (byte-identical rows), and `BenchmarkAgentChangePaths` benches the shared sections on a path.
+
+Decision, 2026-12-07 (speed first): the `language` column is dropped from `impact`; it keeps
+`signature` and `exported`. Computing the language in SQL cost 3 to 4 ms of a 72 ms call
+whichever way it was written (a CASE with a WHEN per extension: about 4 ms; a constant map: about
+2.5 ms; a Go scalar `language_of`: about the same, and the build-time hook it needed), and a
+client can tell the language from the path's extension. `language_of`, the hook
+`query.LanguageOf` and the `parse` init that set it are removed; nothing else used them.
+Numbers for the shipped design are in the pull request.

@@ -304,7 +304,7 @@ func BenchmarkAgentChange(b *testing.B) {
 // the commits that changed the file with their subjects and authors, and who wrote its
 // lines now.
 func BenchmarkAgentChangePaths(b *testing.B) {
-	benchArms(b, "explain_change", map[string]string{"paths": benchTargetPath}, 2, func(b *testing.B, w string) {
+	benchArms(b, "explain_change", map[string]string{"paths": benchTargetPath}, 6, func(b *testing.B, w string) {
 		benchGit(b, w, "log", "--no-merges", "-s", "--format=%H %an %at %s", "--", benchTargetPath)
 		benchGit(b, w, "blame", "--porcelain", benchTargetPath)
 	})

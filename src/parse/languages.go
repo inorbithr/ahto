@@ -4,8 +4,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/inorbithr/ahto/src/query"
 )
 
 // extensions maps a file extension to the go-enry name of its language, as
@@ -42,8 +40,6 @@ func LanguageOf(p string) string {
 	}
 	return lang
 }
-
-func init() { query.LanguageOf = LanguageOf }
 
 // Supported is whether ahto parses the file at path p.
 func Supported(p string) bool { return LanguageOf(p) != "" }

@@ -96,14 +96,13 @@ func (s *Server) agentTools() []function.Builtin {
 				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
 				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match. " +
-				"A symbol row also carries signature, exported and language, so a caller can pick targets without parsing the file again.",
+				"A symbol row also carries signature and exported, so a caller can pick targets without parsing the file again.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: append(append(append([]function.Param{}, changeParams...), function.Param{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
 				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"}), sectionLimit(50)),
 			Columns: append(append([]function.Col{}, sectionCols...),
 				function.Col{Name: "signature", Type: function.Text, Description: "symbol rows: the declaration as written up to its body, for example func (s *Server) Open(ctx context.Context, name string) (*Engine, error); the declaration line alone for a type; empty on other rows"},
-				function.Col{Name: "exported", Type: function.Bool, Description: "symbol rows: whether the symbol is visible outside its file or package by its language's rule (Go upper-case first letter, TypeScript and JavaScript export or default export); empty on other rows"},
-				function.Col{Name: "language", Type: function.Text, Description: "symbol rows: the language of the file, such as Go or TypeScript; empty on other rows"}),
+				function.Col{Name: "exported", Type: function.Bool, Description: "symbol rows: whether the symbol is visible outside its file or package by its language's rule (Go upper-case first letter, TypeScript and JavaScript export or default export); empty on other rows"}),
 		}, agentQuery(impact)),
 		s.lake(function.Builtin{
 			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
@@ -1331,10 +1330,10 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	// the kept rows only (the first limit of the section), so the file text is read for their
 	// files and not for every changed file.
 	p.sql("sx", `SELECT x.rn, decl_signature(coalesce((SELECT string_split(b.text, chr(10))[x.line] FROM blob_contents b WHERE b.blob_oid = x.blob_oid), ''), x.name, coalesce(x.signature, '')) AS signature,
-  x.exported, nullif(language_of(x.path), '') AS language
+  x.exported
 FROM (SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call)+`) x`)
-	return cutOver(call, ", signature, exported, language", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
-		", sx.signature, sx.exported, sx.language", "signature", "exported", "language"), nil, nil
+	return cutOver(call, ", signature, exported", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
+		", sx.signature, sx.exported", "signature", "exported"), nil, nil
 }
 
 // explainChange is explain_change: explain_symbol for a name alone, else the impact of

@@ -2051,7 +2051,7 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	}
 }
 
-// TestImpactSymbolSignature checks the signature, exported and language that an impact
+// TestImpactSymbolSignature checks the signature and exported that an impact
 // symbol row carries: a Go method with a pointer receiver, a generic function, an
 // unexported function, and TypeScript functions with and without export.
 func TestImpactSymbolSignature(t *testing.T) {
@@ -2089,18 +2089,18 @@ func helper(n int) int { return n }
 		t.Fatal(err)
 	}
 	for _, want := range []map[string]string{
-		{"section": "symbol", "name": "Server.Open", "language": "Go", "exported": "true", "signature": "func (s *Server) Open(ctx context.Context, name string) (*Engine, error)"},
-		{"section": "symbol", "name": "Map", "language": "Go", "exported": "true", "signature": "func Map[T any, U any](xs []T, f func(T) U) []U"},
-		{"section": "symbol", "name": "helper", "language": "Go", "exported": "false", "signature": "func helper(n int) int"},
-		{"section": "symbol", "name": "add", "language": "TypeScript", "exported": "true", "signature": "export function add(a: number, b: number): number"},
-		{"section": "symbol", "name": "hidden", "language": "TypeScript", "exported": "false"},
+		{"section": "symbol", "name": "Server.Open", "exported": "true", "signature": "func (s *Server) Open(ctx context.Context, name string) (*Engine, error)"},
+		{"section": "symbol", "name": "Map", "exported": "true", "signature": "func Map[T any, U any](xs []T, f func(T) U) []U"},
+		{"section": "symbol", "name": "helper", "exported": "false", "signature": "func helper(n int) int"},
+		{"section": "symbol", "name": "add", "exported": "true", "signature": "export function add(a: number, b: number): number"},
+		{"section": "symbol", "name": "hidden", "exported": "false"},
 	} {
 		if !has(rows, want) {
 			t.Errorf("impact has no row %v in\n%v", want, rows)
 		}
 	}
 	for _, r := range rows {
-		if r["section"] != "symbol" && (r["signature"] != "" || r["exported"] != "" || r["language"] != "") {
+		if r["section"] != "symbol" && (r["signature"] != "" || r["exported"] != "") {
 			t.Errorf("impact row outside the symbol section has symbol columns: %v", r)
 		}
 	}

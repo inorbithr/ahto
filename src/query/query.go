@@ -228,10 +228,6 @@ func Open(ctx context.Context, l *lake.Lake) (*Engine, error) {
 	return open(ctx, l, false, "")
 }
 
-// LanguageOf is parse.LanguageOf: the language ahto parses a path as, "" for none. Package
-// parse sets it (it imports this package), so language_of can call it.
-var LanguageOf = func(string) string { return "" }
-
 // functions are the Go functions every query may call.
 var functions = []duckdb.Function{
 	// file_role(path, language, generated) is the role src/filerole gives a file, the
@@ -239,11 +235,6 @@ var functions = []duckdb.Function{
 	// crawled before the column was. A NULL argument gives NULL.
 	duckdb.Scalar3("file_role", func(_ context.Context, path, language string, generated bool) (string, error) {
 		return filerole.Of(path, language, generated), nil
-	}),
-	// language_of(path) is LanguageOf(path), empty for a file ahto does not parse. A SQL CASE
-	// over every extension costs milliseconds to plan on each call.
-	duckdb.Scalar1("language_of", func(_ context.Context, path string) (string, error) {
-		return LanguageOf(path), nil
 	}),
 	// decl_signature(line, name, signature) is the declaration as written, up to its body: see DeclSignature.
 	duckdb.Scalar3("decl_signature", func(_ context.Context, line, name, signature string) (string, error) {
