@@ -1119,3 +1119,34 @@ only by `.pem` files; `BenchmarkFixtureKeys` unchanged (about 7.8 ms). A `.pem` 
 keeps both findings. Tests: `TestPublicCertOnly`, `TestKeyFixtures` (cert-only `certs/ca.pem` and a
 selftest copy give no finding; the private keys in `certs/` and `selftests/` behave as before).
 Not changed: `.crt`, `.cer`, `.der` are not sensitive-file names, so they never had a by-name hit.
+
+## Kernel records whose only fix is a stable backport (2026-12-07)
+
+Asked: the public demo graded torvalds/linux at its head D because of three `vulnerable_commit`
+findings (CVE-2026-98941, CVE-2026-98938, CVE-2026-68086). Each fix commit is on a stable branch
+and has diverged from the head; two commit messages say the fix is not needed in mainline.
+
+Found (records read from the public OSV vulns endpoint, 2026-12-07): each record has one GIT range
+(introduced = a mainline commit, fixed = one stable commit) and one ECOSYSTEM range for package
+`Kernel` with stable release numbers (for example introduced 6.19.0, fixed 7.2.10). There is no
+`last_affected`, no `limit`, no unaffected marker and no mainline fix commit; `database_specific`
+holds only the converter's source. So nothing in the record says mainline is unaffected. The
+evaluator, `MatchCommits` in `src/query/commitvuln.go` (the only GIT range evaluator; the advisory
+detail code only lists the events), follows the OSV rules: introduced reached, no fixed commit
+reached. A stable-only fix is never reached from mainline, so the head was reported.
+
+Decided: on a range whose repo is the Linux kernel (`kernelKey`, mirrors folded), a fixed commit
+that the lake has, that the commit does not reach, and that does not descend from the commit, is a
+backport on another line and does not by itself keep the finding open. Kept open: a fix the lake
+does not have (the real, still open mainline flaw), a fix that descends from the commit (a fix
+still to come), a range with no fix, and every non-kernel repository. Why scoped: the kernel CNA
+writes stable fixes only, but for other projects a fix on a release branch alone does mean the
+default branch is still open. Cost of the choice: a repository that is a stable branch whose record
+lists only another branch's fix is now not reported; the ECOSYSTEM version ranges could settle that
+later.
+
+Built: the `stableOnly` check in `MatchCommits` (one extra reach set per distinct fix commit, cached
+with the existing reach sets); tests `TestKernelStableOnlyFix` (kernel and non-kernel, backport,
+missing fix, fix ahead, no fix; an MCP `security_list_findings` call) fail before and pass after.
+2,004 kernel records on a tiny repo: cold findings at the head about 40-60 ms after, 50-75 ms before
+(noisy machine, no regression).

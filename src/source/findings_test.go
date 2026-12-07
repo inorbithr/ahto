@@ -7,10 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
@@ -18,9 +23,11 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -190,6 +197,124 @@ func TestCommitFindings(t *testing.T) {
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 5 ||
 		p.GetByKind()[1].GetCount() != 1 || p.GetAdvisories() != 1 {
 		t.Fatalf("posture = %v", &p)
+	}
+}
+
+// TestKernelStableOnlyFix is the shape of the kernel CNA's records (seen on the demo on
+// 2026-12-07): one GIT range, introduced on the mainline, fixed by one stable backport that
+// the mainline head does not have. The head is not made vulnerable by it. A kernel range
+// whose fix is unknown to the lake, or lies ahead of the commit, or is missing, stays open,
+// and so does a stable-only fix on a repository that is not the kernel.
+func TestKernelStableOnlyFix(t *testing.T) {
+	for _, kernel := range []bool{true, false} {
+		t.Run(fmt.Sprint("kernel=", kernel), func(t *testing.T) {
+			w0 := gittest.Init(t)
+			gittest.Commit(t, w0, "a.c", "int a;\n", "base")
+			intro := gittest.Commit(t, w0, "b.c", "int b;\n", "introduce the flaw")
+			gittest.Git(t, w0, "tag", "v1")
+			gittest.Git(t, w0, "checkout", "-q", "-b", "stable")
+			backport := gittest.Commit(t, w0, "b.c", "int b = 0;\n", "backport on stable")
+			gittest.Git(t, w0, "tag", "v1.0.1")
+			gittest.Git(t, w0, "checkout", "-q", "main")
+			ahead := gittest.Commit(t, w0, "c.c", "int c;\n", "mainline fix")
+			head := gittest.Commit(t, w0, "d.c", "int d;\n", "head")
+			gittest.Git(t, w0, "tag", "v2")
+			missing := strings.Repeat("d", 40)
+			repoURL := "file://" + w0
+			if kernel {
+				repoURL = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+			}
+			rec := func(id, events string) string {
+				return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
+"affected":[{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + events + `]}]},
+{"package":{"name":"Kernel","ecosystem":"Linux"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"6.19.0"},{"fixed":"7.2.10"}]}]}]}`
+			}
+			recs := map[string]string{
+				// The demo's shape: the only fix is a stable backport.
+				"a.json": rec("GIT-2026-0101", `{"introduced":"`+intro+`"},{"fixed":"`+backport+`"}`),
+				// A real open kernel flaw: the fix is not in the lake yet.
+				"b.json": rec("GIT-2026-0102", `{"introduced":"`+intro+`"},{"fixed":"`+missing+`"}`),
+				// Fixed by a commit ahead of intro: open there, fixed at the head.
+				"c.json": rec("GIT-2026-0103", `{"introduced":"`+intro+`"},{"fixed":"`+ahead+`"}`),
+				// No fix at all.
+				"d.json": rec("GIT-2026-0104", `{"introduced":"`+intro+`"}`),
+			}
+			// AHTO_BENCH_KERNEL=n adds n stable-only records and logs the cold time of the
+			// head's findings (a bench of the kernel step, not a check).
+			n, _ := strconv.Atoi(os.Getenv("AHTO_BENCH_KERNEL"))
+			for i := range n {
+				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), `{"introduced":"`+intro+`"},{"fixed":"`+backport+`"}`)
+			}
+			osvFeed(t, "osv:GIT", recs)
+			var s lake.Settings
+			s.SetDefaults()
+			s.Dir = filepath.Join(t.TempDir(), "lake")
+			if kernel { // crawl the local copy as the kernel's mirror
+				l := laketest.OpenWrite(t, s)
+				in, err := crawl.ResolveInputs(s, []string{w0})
+				if err != nil {
+					t.Fatal(err)
+				}
+				in[0].Remote.IdentityKey = "github.com/torvalds/linux"
+				if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"*"}}}); err != nil {
+					t.Fatal(err)
+				}
+				_ = l.Close()
+			} else {
+				crawlInto(t, s, w0, false)
+			}
+			f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+				local, err := src.Security().Local()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return []protocol.Local{local}, nil
+			})
+			if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+				t.Fatalf("sync: %d %s", code, body)
+			}
+			var repos sourcev1.ListRepositoriesResponse
+			f.rest(t, "/v1/source/repositories", nil, &repos)
+			repo := repos.GetRepositories()[0].GetId()
+			at := func(commit string) string {
+				var fl securityv1.ListFindingsResponse
+				f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {commit}}, &fl)
+				var out []string
+				for _, x := range fl.GetFindings() {
+					out = append(out, strings.TrimPrefix(x.GetAdvisory().GetId(), "GIT-2026-"))
+				}
+				slices.Sort(out)
+				return strings.Join(out, " ")
+			}
+			wantHead, wantIntro := "0101 0102 0104", "0101 0102 0103 0104"
+			if kernel { // at the head 0101 is stable-only; at intro the backport descends from it
+				wantHead = "0102 0104"
+			}
+			start := time.Now()
+			got := at(head)
+			if n > 0 {
+				t.Logf("kernel=%v records=%d findings at the head: %v", kernel, n+4, time.Since(start))
+				return
+			}
+			// The MCP tool answers the same: a fixture advisory, a tiny repo, one call.
+			session := mcpSession(t, f.url, "", nil)
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "security_list_findings",
+				Arguments: map[string]any{"repo": repo, "commit": head}})
+			if err != nil || res.IsError || len(res.Content) == 0 {
+				t.Fatalf("security_list_findings: %v %v", err, res)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			if kernel == strings.Contains(text, "GIT-2026-0101") || !strings.Contains(text, "GIT-2026-0102") {
+				t.Errorf("security_list_findings at the head (kernel=%v) = %s", kernel, text)
+			}
+			if got != wantHead {
+				t.Errorf("at the head = %q, want %q", got, wantHead)
+			}
+			if got := at(intro); got != wantIntro {
+				t.Errorf("at the introducing commit = %q, want %q", got, wantIntro)
+			}
+		})
 	}
 }
 

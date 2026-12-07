@@ -68,6 +68,16 @@ var repoAliases = map[string]string{
 	"kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable": "linux",
 }
 
+// kernelKey is the canonical key of the Linux kernel (repoAliases). Its CNA writes one GIT
+// range per record whose fixed events are the stable branches' backports; the mainline fix is
+// a different commit the record does not list, or no fix is needed there (checked
+// 2026-12-07 on CVE-2026-98941, CVE-2026-98938 and CVE-2026-68086: one range, one stable
+// fix, no mainline or unaffected marker). So on a kernel range a fix on a diverged line
+// (the lake has it, it is not reached from the commit and it does not descend from it) is
+// no sign that the commit lacks a fix. A fix that descends from the commit, a fix the lake
+// does not have, and a range with no fix keep the finding open.
+const kernelKey = "linux"
+
 // canonicalKey is an identity key (git.NormalizeURL) as GIT ranges are matched: lower case,
 // mirrors folded (repoAliases), and the Go project's other repositories on
 // go.googlesource.com as their github.com/golang copies.
@@ -108,6 +118,7 @@ func (r *Repo) repoKeys(ctx context.Context) (map[string]bool, error) {
 // gitRange is one GIT range of an affected entry, its events by kind.
 type gitRange struct {
 	eco, pkg                     string
+	kernel                       bool // the range names the Linux kernel's repository
 	introduced, fixed, last, lim []string
 }
 
@@ -145,13 +156,13 @@ func (r *Repo) MatchCommits(ctx context.Context, commit git.OID) ([]Finding, err
 	}
 	ranges := map[rangeKey]*gitRange{}
 	var order []rangeKey
-	err = r.e.Each(ctx, `SELECT advisory_id, affected_idx, range_idx, ecosystem, package, event, value FROM advisory_events
+	err = r.e.Each(ctx, `SELECT advisory_id, affected_idx, range_idx, ecosystem, package, event, value, repo FROM advisory_events
 WHERE range_type = 'GIT' AND repo IN (SELECT unnest(string_split(?, ' ')))
 ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " ")}, func(row []any) error {
 		k := rangeKey{row[0].(string), asInt64(row[1]), asInt64(row[2])}
 		rg := ranges[k]
 		if rg == nil {
-			rg = &gitRange{eco: str(row[3]), pkg: str(row[4])}
+			rg = &gitRange{eco: str(row[3]), pkg: str(row[4]), kernel: rangeRepoKey(str(row[7])) == kernelKey}
 			ranges[k] = rg
 			order = append(order, k)
 		}
@@ -189,6 +200,28 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 		}
 		return false, nil
 	}
+	// stableOnly says whether every fix of a kernel range is a commit this lake has, that
+	// reaches nothing of commit's history and does not descend from commit: a backport on
+	// another line. See kernelKey.
+	stableOnly := func(fixed []string) (bool, error) {
+		if len(fixed) == 0 {
+			return false, nil
+		}
+		cid, ok := g.ids[string(commit)]
+		if !ok {
+			return false, nil
+		}
+		for _, f := range fixed {
+			if _, known := g.ids[f]; !known || reached(f) {
+				return false, nil
+			}
+			_, fs, err := r.reach(ctx, git.OID(f))
+			if err != nil || fs == nil || fs.has(cid) {
+				return false, err // a fix still to come here (it descends from commit)
+			}
+		}
+		return true, nil
+	}
 	type hit struct {
 		eco, pkg, introduced string
 		fixed                []string
@@ -217,6 +250,15 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 				return nil, err
 			}
 			if !ok {
+				continue
+			}
+		}
+		if rg.kernel {
+			so, err := stableOnly(rg.fixed)
+			if err != nil {
+				return nil, err
+			}
+			if so {
 				continue
 			}
 		}
