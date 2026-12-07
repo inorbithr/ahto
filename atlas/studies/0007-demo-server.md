@@ -2115,6 +2115,16 @@ Sync wall time 30 s on main, 27 s on head. Neither was OOM-killed. Both hit the 
 
 Not proven: the 9.96 GB of the demo, and compaction or derive on a real large lake under half of `query_memory` (compaction fails at 3GB too on this one).
 
+## The small stores keep DuckDB's defaults (2026-12-08, #1170)
+
+Asked: after #1145 every lake engine takes its threads from `Limits.EngineThreads` and a memory limit from the budgets, but the task store, the run table and the debug store open through `adapters/duckdb.OpenStore` with `Threads: 0` and no memory limit. They keep DuckDB's defaults: a thread per host core and 80% of host memory.
+
+Found in the code (2026-12-08): `OpenStore` has three callers, `task.Open`, `runs.Open` and `debug.Open` (opened in cli/settings.go and cli/task.go, plus the remote-ingest open). None of the three packages knows `lake`, and `lake` does not import the DuckDB adapter, so the rule is passed in rather than imported.
+
+Decision: `Limits.StoreEngine` (src/lake/settings.go) is the one rule for a store. Memory is the query budget (`budgets`, so cut with the stage share) divided by `StoreDivisor` (8), at least 128 MiB. Threads are `EngineThreads` for that memory, at most `StoreMaxThreads` (4), so even `query_threads: 32` does not give a metadata store 32. A 10 GiB host with the default `query_memory` gives a store 436906KiB and 1 thread; a large host gives 4. The cli computes it once (`storeLimits`) and hands it to each store as `Settings.Limits` (`duckdb.StoreLimits`, not a YAML key); `OpenStore` applies it at open. A zero `StoreLimits` still leaves DuckDB's defaults, which is what tests and `query_memory` that is not a size get.
+
+Built: `TestStoreEngine` (the rule), `TestOpenStoreLimits` (a store opened under 2 threads and 256MiB reports `current_setting('threads')` 2 and its memory limit).
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

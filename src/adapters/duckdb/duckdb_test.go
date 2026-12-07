@@ -323,3 +323,24 @@ func TestInstallAndSecret(t *testing.T) {
 		t.Fatalf("secret %s of type %s: %s", name, typ, text)
 	}
 }
+
+// A store opened with StoreLimits reports them back: the threads and memory_limit it was
+// given, not DuckDB's defaults (one thread per core, 80% of host memory).
+func TestOpenStoreLimits(t *testing.T) {
+	db, _, err := duckdb.OpenStore(t.Context(), duckdb.StoreFile{
+		Name: "task", Migrations: "tasks", Key: "tasks.path", Path: filepath.Join(t.TempDir(), "s.duckdb"),
+		Limits: duckdb.StoreLimits{Threads: 2, MemoryLimit: "256MiB"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var threads int
+	var mem string
+	if err := db.QueryRowContext(t.Context(), "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &mem); err != nil {
+		t.Fatal(err)
+	}
+	if threads != 2 || mem != "256.0 MiB" {
+		t.Errorf("threads = %d, memory_limit = %q, want 2 and 256.0 MiB", threads, mem)
+	}
+}

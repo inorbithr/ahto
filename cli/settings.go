@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	rtdebug "runtime/debug"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
@@ -348,6 +350,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 	if cmd.Name != "serve" {
 		return task.NewServer(nil, nil), peer, func() {}
 	}
+	cfg.Tasks.Limits = storeLimits(cfg)
 	st, err := task.Open(ctx, cfg.Tasks, o)
 	if err != nil {
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
@@ -370,6 +373,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	if cmd.Name != "serve" {
 		return func() {}
 	}
+	cfg.Runs.Limits = storeLimits(cfg)
 	st, err := runs.Open(ctx, cfg.Runs, runs.Options{})
 	if err != nil {
 		log.Warn().Err(err).Msg("the run table is not open; agent runs answer UNAVAILABLE")
@@ -545,6 +549,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 			}
 			// allow_remote: the debug service stays closed (every read refused), but the
 			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
+			cfg.Debug.Limits = storeLimits(cfg)
 			stop, err := remoteIngest(ctx, cfg.Debug, tok)
 			return srv, stop, err
 		}
@@ -606,6 +611,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		}
 		stops = append(stops, tapStop)
 	}
+	cfg.Debug.Limits = storeLimits(cfg)
 	st, err := debug.Open(ctx, cfg.Debug)
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
@@ -696,6 +702,13 @@ func otlpListen(ctx context.Context, cmd *ucli.Command, st *debug.Store) (string
 // taskOptions are what the node gives its task store: with p2p on and its key there, ops
 // carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
 // open the store with them.
+// storeLimits are the threads and memory the small DuckDB stores (tasks, runs, debug) open
+// with: lake.Limits.StoreEngine, the one rule beside the lake engines' (EngineThreads).
+func storeLimits(cfg Settings) duckdb.StoreLimits {
+	t, m := cfg.Lake.Limits.StoreEngine(runtime.GOMAXPROCS(0), lake.HostMemory())
+	return duckdb.StoreLimits{Threads: t, MemoryLimit: m}
+}
+
 func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {

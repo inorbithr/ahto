@@ -56,7 +56,7 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "task", Migrations: "tasks", Key: "tasks.path", Path: s.Path})
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "task", Migrations: "tasks", Key: "tasks.path", Path: s.Path, Limits: s.Limits})
 	if err != nil {
 		return nil, err
 	}
