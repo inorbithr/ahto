@@ -191,8 +191,9 @@ func TestPromptAsksQuestion(t *testing.T) {
 		}
 		seen[task.Family+task.Kind] = true
 	}
-	// ownership has two kinds, lookup one per LookupKinds, cross_repo one per CrossKinds
-	if len(seen) != len(Families)+1+len(LookupKinds)-1+len(CrossKinds)-1 {
+	// ownership has two kinds, lookup one per LookupKinds, cross_repo one per CrossKinds, hard
+	// one per HardKinds and held_out one per HeldKinds
+	if len(seen) != len(Families)+1+len(LookupKinds)-1+len(CrossKinds)-1+len(HardKinds)-1+len(HeldKinds)-1 {
 		t.Errorf("the embedded tasks cover %v", seen)
 	}
 }
