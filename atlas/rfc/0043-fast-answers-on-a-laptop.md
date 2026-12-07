@@ -451,6 +451,14 @@ Issues #1088, #1089 and #1090, found while bounding startup memory above.
 `src/source/codeindex.go` (two passes), `src/source/source.go` (`swap`, `retire`,
 `warmAuthors`). Tests: `TestCodeIndexTextIsOneExactArray`, `TestCodeIndexTextAllocatedOnce`,
 `TestWarmAuthorsRunsAtMostLimitAtOnce`, `TestWarmUpWaitsForOldEngine`. The text allocation and
-the author cap follow draft PR #1099 (it asks the reserver for the room before allocating,
-and caps the warmers at four); this change supersedes it and adds #1089.
+the author cap come from draft PR #1099 (the two-pass size read and the cap of four warmers);
+this change supersedes it, drops its up-front reservation (summing binary blobs could evict other
+repositories' indexes for room the text never takes) and adds #1089. Each kept blob still asks
+the reserver for its own room.
+
+Bench of the final head (2026-12-07, a Linux build host, a 4.4 GB lake of six public
+repositories, GOMEMLIMIT=2500MiB, query_memory 2GB, search_memory 512MiB, alternating runs):
+ready 3.6-4.0 s against main's 3.2-6.0 s; peak RSS 2,618-2,706 MB against 2,670-2,877 MB;
+code index build of loki 1,523 ms against 2,238 ms, consul 466 against 545 ms, cli 154 against
+199 ms. The code index output is byte-identical to main's on five repositories.
 
