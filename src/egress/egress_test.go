@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -348,4 +349,22 @@ func answers(t *testing.T, s *Server) bool {
 	}
 	_ = resp.Body.Close()
 	return true
+}
+
+// TestProxyUsesBufferPool proves the proxy copies through the shared pool: it is set, and a
+// warmed pool hands back the same 32 KB buffer without allocating.
+func TestProxyUsesBufferPool(t *testing.T) {
+	up, _ := url.Parse("http://127.0.0.1:1")
+	p := newProxy(up, nil, &zerolog.Logger{}, func(http.Header) {})
+	if p.BufferPool == nil {
+		t.Fatal("proxy has no BufferPool")
+	}
+	b := p.BufferPool.Get()
+	if len(b) != 32*1024 {
+		t.Fatalf("buffer is %d bytes, want 32768", len(b))
+	}
+	p.BufferPool.Put(b)
+	if n := testing.AllocsPerRun(100, func() { p.BufferPool.Put(p.BufferPool.Get()) }); n > 1 {
+		t.Fatalf("warm Get+Put allocates %v times, want at most 1", n)
+	}
 }

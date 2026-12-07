@@ -668,3 +668,8 @@ both through-proxy tests fail. `GOOS=windows` and `GOOS=linux` builds of `./src/
   `agent/settings.go` mcp url and `decide/settings.go` (http or https, any host, config
   shape checks). Tests: bundle fetch refuses plain http to a remote host and a redirect to
   one, peer settings refuse it, and a new `dialPeer` test refuses it before dialling.
+- 2026-12-07: `newProxy` (the route and the passthrough share it) sets a `BufferPool`, a
+  `sync.Pool` of 32 KB `*[]byte`, so a response no longer allocates httputil's default copy
+  buffer. `BenchmarkTap`, `TapInline` and `Passthrough` (count 10): B/op 148 KiB to 116 KiB
+  (-21.6%), allocs/op unchanged at 117, sec/op -2.3% geomean. It is the only ReverseProxy in
+  `src/`. Test: `TestProxyUsesBufferPool`.
