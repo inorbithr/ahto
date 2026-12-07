@@ -270,19 +270,31 @@ ORDER BY f.path`, args, func(row []any) error {
 			cs.Skipped++
 			continue // a vendored copy's key or call belongs to the project it came from
 		}
-		if h, ok := secscan.Path(f.path); ok {
-			add(f, h)
+		// A by-name hit is emitted at once, except pem-file: a certificate-only file is
+		// not one, and the content read below says so, so that hit waits for it (no second read).
+		pathHit, hasPath := secscan.Path(f.path)
+		flush := func() {
+			if hasPath {
+				add(f, pathHit)
+				hasPath = false
+			}
+		}
+		if hasPath && pathHit.RuleID != "pem-file" {
+			flush()
 		}
 		if skipRead(f.path, f.role) || f.binary || f.size > MaxCodeFileBytes {
+			flush()
 			cs.Skipped++
 			continue
 		}
 		if cs.Files >= MaxCodeFiles || cs.Bytes >= MaxCodeBytes {
+			flush()
 			cs.Truncated = true
 			break
 		}
 		data, err := read(f.oid)
 		if err != nil {
+			flush()
 			if ctx.Err() != nil {
 				break
 			}
@@ -290,9 +302,14 @@ ORDER BY f.path`, args, func(row []any) error {
 			continue
 		}
 		if len(data) > MaxCodeFileBytes || secscan.Binary(data) {
+			flush()
 			cs.Skipped++
 			continue
 		}
+		if hasPath && secscan.PublicCertOnly(data) {
+			hasPath = false // a public certificate is normal in a repository
+		}
+		flush()
 		cs.Files++
 		cs.Bytes += int64(len(data))
 		f.data = data
