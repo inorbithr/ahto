@@ -299,6 +299,17 @@ func BenchmarkAgentChange(b *testing.B) {
 	})
 }
 
+// BenchmarkAgentChangePaths is explain_change on the target's file, the change sections
+// (symbols, callers, tests, co-change, history, owner) that impact shares, against git:
+// the commits that changed the file with their subjects and authors, and who wrote its
+// lines now.
+func BenchmarkAgentChangePaths(b *testing.B) {
+	benchArms(b, "explain_change", map[string]string{"paths": benchTargetPath}, 2, func(b *testing.B, w string) {
+		benchGit(b, w, "log", "--no-merges", "-s", "--format=%H %an %at %s", "--", benchTargetPath)
+		benchGit(b, w, "blame", "--porcelain", benchTargetPath)
+	})
+}
+
 // BenchmarkAgentSince is changes_since from the commit 300 before HEAD against git: the
 // commits since it with author, time, subject and body, and the files each changed.
 func BenchmarkAgentSince(b *testing.B) {

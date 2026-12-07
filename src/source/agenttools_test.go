@@ -628,6 +628,28 @@ func TestAgentTools(t *testing.T) {
 		}
 	}
 
+	// explain_change shares the change sections with impact: its rows are pinned in
+	// testdata/explain_change.golden (rewrite with AHTO_UPDATE_GOLDEN=1).
+	var golden strings.Builder
+	for _, args := range []map[string]string{{"diff": diff}, {"paths": "pkg/a/b.go"}, {"paths": "pkg/a/a.go", "limit": "1"}, {"paths": "no/such.go"}, {"diff": diff, "tests": "direct"}} {
+		fmt.Fprintf(&golden, "%v\n", args)
+		for _, r := range must(runTool(t, f, "explain_change", args)) {
+			fmt.Fprintf(&golden, "  %v\n", r)
+		}
+	}
+	if os.Getenv("AHTO_UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile("testdata/explain_change.golden", []byte(golden.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile("testdata/explain_change.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if golden.String() != string(want) {
+		t.Errorf("explain_change rows changed:\n%s\nwant:\n%s", golden.String(), want)
+	}
+
 	// relevant_tests: the test that calls Open with the command that runs it, and the other
 	// test files beside the change.
 	rows = must(runTool(t, f, "relevant_tests", map[string]string{"name": "Open"}))

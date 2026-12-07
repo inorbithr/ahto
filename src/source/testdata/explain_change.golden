@@ -1,0 +1,66 @@
+map[diff:diff --git a/pkg/a/a.go b/pkg/a/a.go
+--- a/pkg/a/a.go
++++ b/pkg/a/a.go
+@@ -12,3 +12,4 @@ func Open(name string, mode int) error {
+ 	helper()
++	fmt.Print("x")
+ 	fmt.Println(name)
+ 	strings.TrimSpace(name)
+]
+  map[detail:function (name string, mode int) error line:10 name:Open path:pkg/a/a.go section:symbol]
+  map[detail:import call line:5 name:main path:cmd/main.go section:caller]
+  map[detail:package call line:10 name:Use path:pkg/a/b.go section:caller]
+  map[detail:package call line:5 name:TestOpen path:pkg/a/a_test.go section:caller]
+  map[detail:calls Open, in a changed directory path:pkg/a/a_test.go section:test]
+  map[detail:in a changed directory path:pkg/a/a0_test.go section:test]
+  map[detail:in a changed directory path:pkg/a/b_test.go section:test]
+  map[detail:1 of 4 commits that changed these path:pkg/a/mode.go section:co_change]
+  map[detail:d9f949d89995 at 2026-01-02: helper name:ahto test path:pkg/a/a.go section:history]
+  map[detail:4a4bdcb11879 at 2026-01-02: Open takes a mode (CVE-2026-0042) name:ahto test path:pkg/a/a.go section:history]
+  map[detail:6170b8a6a361 at 2026-01-02: Open prints <[email hidden]> name:ahto test path:pkg/a/a.go section:history]
+  map[detail:96ea069fede5 at 2026-01-02: add Open name:ahto test path:pkg/a/a.go section:history]
+  map[detail:4 change(s), last 2026-01-02, the only author name:ahto test section:owner]
+map[paths:pkg/a/b.go]
+  map[detail:function () line:10 name:Use path:pkg/a/b.go section:symbol]
+  map[detail:function (name string) error line:13 name:Copy path:pkg/a/b.go section:symbol]
+  map[detail:function (name string) line:22 name:Near path:pkg/a/b.go section:symbol]
+  map[detail:in a changed directory path:pkg/a/a0_test.go section:test]
+  map[detail:in a changed directory path:pkg/a/a_test.go section:test]
+  map[detail:in a changed directory path:pkg/a/b_test.go section:test]
+  map[detail:1 of 2 commits that changed these path:pkg/a/b_test.go section:co_change]
+  map[detail:56f576d4ea1b at 2026-01-02: Use and its test name:ahto test path:pkg/a/b.go section:history]
+  map[detail:570350310eac at 2026-01-02: add b name:ahto test path:pkg/a/b.go section:history]
+  map[detail:2 change(s), last 2026-01-02, the only author name:ahto test section:owner]
+map[limit:1 paths:pkg/a/a.go]
+  map[detail:function (name string, mode int) error line:10 name:Open path:pkg/a/a.go section:symbol]
+  map[detail:3 more of 4; raise limit to see them name:symbol section:more]
+  map[detail:import call of Open at pkg/a/a.go:10 line:5 name:main path:cmd/main.go section:caller]
+  map[detail:6 more of 7; raise limit to see them name:caller section:more]
+  map[detail:calls Open, in a changed directory path:pkg/a/a_test.go section:test]
+  map[detail:2 more of 3; raise limit to see them name:test section:more]
+  map[detail:1 of 4 commits that changed these path:pkg/a/mode.go section:co_change]
+  map[detail:d9f949d89995 at 2026-01-02: helper name:ahto test path:pkg/a/a.go section:history]
+  map[detail:3 more of 4; raise limit to see them name:history section:more]
+  map[detail:4 change(s), last 2026-01-02, the only author name:ahto test section:owner]
+map[paths:no/such.go]
+  map[detail:no such file at the commit path:no/such.go section:not_found]
+map[diff:diff --git a/pkg/a/a.go b/pkg/a/a.go
+--- a/pkg/a/a.go
++++ b/pkg/a/a.go
+@@ -12,3 +12,4 @@ func Open(name string, mode int) error {
+ 	helper()
++	fmt.Print("x")
+ 	fmt.Println(name)
+ 	strings.TrimSpace(name)
+ tests:direct]
+  map[detail:function (name string, mode int) error line:10 name:Open path:pkg/a/a.go section:symbol]
+  map[detail:import call line:5 name:main path:cmd/main.go section:caller]
+  map[detail:package call line:10 name:Use path:pkg/a/b.go section:caller]
+  map[detail:package call line:5 name:TestOpen path:pkg/a/a_test.go section:caller]
+  map[detail:calls Open path:pkg/a/a_test.go section:test]
+  map[detail:1 of 4 commits that changed these path:pkg/a/mode.go section:co_change]
+  map[detail:d9f949d89995 at 2026-01-02: helper name:ahto test path:pkg/a/a.go section:history]
+  map[detail:4a4bdcb11879 at 2026-01-02: Open takes a mode (CVE-2026-0042) name:ahto test path:pkg/a/a.go section:history]
+  map[detail:6170b8a6a361 at 2026-01-02: Open prints <[email hidden]> name:ahto test path:pkg/a/a.go section:history]
+  map[detail:96ea069fede5 at 2026-01-02: add Open name:ahto test path:pkg/a/a.go section:history]
+  map[detail:4 change(s), last 2026-01-02, the only author name:ahto test section:owner]
