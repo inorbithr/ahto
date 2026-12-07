@@ -102,7 +102,7 @@ func needed(bytes int64) uint64 {
 func (f *Fetcher) checkSpace(dir string, bytes int64) error {
 	free := f.Free
 	if free == nil {
-		free = func(d string) (uint64, bool) { _, fr, ok := diskfree.Usage(d); return fr, ok }
+		free = diskfree.Free
 	}
 	avail, ok := free(dir)
 	if !ok || bytes <= 0 {

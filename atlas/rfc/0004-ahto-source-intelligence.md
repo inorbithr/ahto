@@ -4773,3 +4773,37 @@ in the end. With `othersWait` forced to false the second job starts after the fi
 
 Not done: jobs live in memory, so a queued continuation is forgotten when the gateway restarts, and the next sync of
 an unchanged repository does not parse the rest (the schedule's `Fresh` skip); `ahto parse` catches it up. A job that yields on every slice behind a steady stream of webhooks parses slowly; the slice is the knob.
+
+## A parse that fails fails the sync job, and a parse checks free space first (2026-12-07, issue 1115)
+
+Asked: on the public demo a scheduled sync parsed a 4.4 million file backlog for about two hours, then failed with
+`no space left on device` while writing its run files. The log had `crawl: parsing the source files failed; run ahto
+parse`, but the job was listed `done` with status `published`, and the next sync parsed the same backlog from zero.
+
+Found: `syncer.Refresh` logged a parse error and returned nothing, so `syncer.Run` and the job loop saw a clean crawl.
+`ahto crawl` ignored it too. The slices of the section above already publish one by one, so what a failed run had
+published was kept; the repeat from zero was the backlog not being scoped (#1110) and one publish per pass, both done.
+`src/internal/diskfree` already asks the system for free space (nodestats and `ahto bundle fetch` use it).
+
+Decided:
+
+- `Refresh` returns `(yielded bool, err error)`. A parse failure is logged as before and returned as `parsing the source
+  files failed: ...`. `Run` returns it with the crawl's result, so the job takes the existing `failed` state with the
+  error text; the crawl stays published. A stop for a gateway shutdown is returned too (the job is failed, not done).
+  `ahto crawl` adds it to the command's errors after printing its table. The derive steps still only log: their tables
+  fall back to the base tables and the next sync catches them up.
+- `parse.Run` calls `checkSpace` before every slice: the slice's source bytes times 4 with syntax_nodes (1 without,
+  golang/go measured about 16 KB of syntax_nodes per Go blob) plus `lake.parse.min_free_bytes` (default 1 GiB) against the
+  bytes free on the disk of the lake's data folder. Short of it, the run returns `parse.ErrNoSpace` with the folder, the
+  bytes needed, the part kept free and the bytes free, and says the published slices are kept. When the system does not say
+  how much is free the run goes on. The factor is an estimate, not a bound; the reserve covers the rest.
+- `diskfree.Free(dir)` is the one `func(dir) (free, ok)` and `bundle` uses it instead of its own wrapper.
+  `parse.RunOptions.Free` is the test hook.
+
+Built: `TestRunStopsEarlyWhenTheDiskIsFull` (`src/parse`: no room writes nothing; room for one slice keeps that slice;
+the run after it parses the 3 left) and `TestParseFailureFailsTheJob` (`src/syncer`: the job is `failed` with the error).
+
+Not done: an ENOSPC that comes from the writer in the middle of a slice is still the error of that slice (it aborts the
+slice, the earlier ones stay), and is now returned as a failed job; there is no injectable writer. Guidance for
+`lake.parse.syntax_nodes` on very large lakes (point 3 of the issue) is not written. Belongs to the continuation issue: a
+continuation queued in memory is lost on restart, and an unchanged sync does not finish a partial parse.

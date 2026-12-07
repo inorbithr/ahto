@@ -73,7 +73,7 @@ func parsedLake(t *testing.T, w string) lake.Settings {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
 	l := laketest.OpenWrite(t, s)
-	syncer.Refresh(t.Context(), l, syncer.RefreshOptions{}, zerolog.Nop())
+	_, _ = syncer.Refresh(t.Context(), l, syncer.RefreshOptions{}, zerolog.Nop())
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}

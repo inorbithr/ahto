@@ -181,8 +181,11 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 	if len(results) > 0 {
 		syncer.CompactSmall(ctx, l, log.Logger)
 		// The read models and the parse tables follow the published crawl; a failure
-		// leaves them behind until ahto storage derive or ahto parse runs.
-		syncer.Refresh(ctx, l, syncer.RefreshOptions{Repos: repos, NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
+		// leaves them behind until ahto storage derive or ahto parse runs. A parse that fails
+		// (a full disk) is an error of the command: its slices stay, ahto parse continues.
+		if _, err := syncer.Refresh(ctx, l, syncer.RefreshOptions{Repos: repos, NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger); err != nil {
+			errs = append(errs, err)
+		}
 		view.close()
 		t := table{Header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {

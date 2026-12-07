@@ -89,6 +89,7 @@ lake:
     syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
     max_bytes: 4194304     # larger source files are skipped; at most 1 GiB
     skip_generated: true   # skip generated source files
+    min_free_bytes: 1073741824  # a parse slice stops with an error when it would leave the data disk less free than this
   derive:
     tag_trees: false       # also write tree_files for tags the crawl did not select, when their commit is in the lake
 ```

@@ -568,7 +568,11 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	ro := RefreshOptions{Progress: progress, Slice: y.opt.ParseSlice, Yield: y.othersWait}
 	if resume {
 		ro.ParseOnly, ro.ParseBase, ro.Repos = true, base, []string{prev.RepoID}
-		if Refresh(y.ctx, l, ro, y.opt.Logger) {
+		yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
+		if err != nil {
+			return prev, err
+		}
+		if yielded {
 			return prev, ErrYielded
 		}
 		return prev, nil
@@ -584,7 +588,11 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 			// began is not finished. The first pass's result stands.
 			res = prev
 			ro.ParseOnly, ro.Repos = true, []string{prev.RepoID}
-			if Refresh(y.ctx, l, ro, y.opt.Logger) {
+			yielded, err := Refresh(y.ctx, l, ro, y.opt.Logger)
+			if err != nil {
+				return res, err
+			}
+			if yielded {
 				return res, ErrYielded
 			}
 		}

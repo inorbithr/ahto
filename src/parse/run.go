@@ -20,6 +20,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -40,6 +41,9 @@ type RunOptions struct {
 	// lake the next slice writes to. An error ends the run; the slices published stay.
 	// It may return ErrYield to stop after the slice.
 	Between func(ctx context.Context) (*lake.Lake, error)
+	// Free reports the bytes free on the disk that holds dir; nil asks the system
+	// (diskfree.Free). A test hands in a fake.
+	Free func(dir string) (free uint64, ok bool)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
@@ -315,6 +319,10 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			if progress != nil {
 				progress = func(d, _ int64) { o.Progress(done+d, total) }
 			}
+			if err := checkSpace(l, o, todo[:n], st.SyntaxNodes); err != nil {
+				st.Duration = time.Since(t0)
+				return st, err
+			}
 			if err := runOnce(ctx, l, o, &st, runner, homes, todo[:n], old, progress); err != nil {
 				return st, err
 			}
@@ -330,6 +338,50 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	}
 	st.Duration = time.Since(t0)
 	return st, nil
+}
+
+// ErrNoSpace is what a parse run returns when the data folder's disk has too little room
+// for the next slice. The slices published before it stay.
+var ErrNoSpace = errors.New("parse: not enough free disk space")
+
+// nodeFactor and rowFactor estimate the bytes a slice writes per byte of source: the
+// parsing tables with syntax_nodes (golang/go: 3.1 GB of syntax_nodes for 191,272 Go blobs,
+// some 16 KB a blob, and a Go file averages a few KB) and without it.
+const (
+	nodeFactor = 4
+	rowFactor  = 1
+)
+
+// checkSpace stops a run before a slice that the disk of the data folder cannot take:
+// the slice's source bytes times the factor, plus lake.parse.min_free_bytes, against the
+// bytes free. A full disk used to show only two hours in, as ENOSPC while writing the run
+// files (the public demo, 2026-12-07). When the system does not say how much is free the
+// run goes on.
+func checkSpace(l *lake.Lake, o RunOptions, todo []candidate, nodes bool) error {
+	dir := l.Store().Root().Name()
+	free := o.Free
+	if free == nil {
+		free = diskfree.Free
+	}
+	avail, ok := free(dir)
+	if !ok {
+		return nil
+	}
+	var src int64
+	for _, c := range todo {
+		src += c.size
+	}
+	factor := int64(rowFactor)
+	if nodes {
+		factor = nodeFactor
+	}
+	reserve := max(l.Settings().Parse.MinFree, 0)
+	need := uint64(src*factor) + uint64(reserve) //nolint:gosec // sizes are not negative
+	if avail < need {
+		return fmt.Errorf("%w: the next slice of %d source files (%d bytes) needs about %d bytes in %s (%d for its tables, %d kept free), and %d are free; free space or set lake.parse.min_free_bytes lower, then run ahto parse again: the slices already published are kept",
+			ErrNoSpace, len(todo), src, need, dir, src*factor, reserve, avail)
+	}
+	return nil
 }
 
 // openSeen opens the seen index "parsed" of one hash format that manifest m names, nil

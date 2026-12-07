@@ -328,7 +328,7 @@ func TestRefreshStopped(t *testing.T) {
 	var out strings.Builder
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	Refresh(ctx, l, RefreshOptions{}, zerolog.New(&out))
+	_, _ = Refresh(ctx, l, RefreshOptions{}, zerolog.New(&out))
 	if strings.Contains(out.String(), `"level":"warn"`) || !strings.Contains(out.String(), "crawl: stopped while") {
 		t.Fatalf("a stopped refresh logged:\n%s", out.String())
 	}
@@ -587,5 +587,36 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	}
 	if n, want := parsedBlobs(t, y), int64(1+1+8+40); n != want {
 		t.Fatalf("parsed %d blobs, want %d", n, want)
+	}
+}
+
+// TestParseFailureFailsTheJob: a sync whose parse step fails is a failed job with the
+// error, not done (the public demo, 2026-12-07: "no space left on device" in the parse, and
+// the job was listed done with status published). The crawl stays published, and the
+// error says so. That the next run continues is TestRunStopsEarlyWhenTheDiskIsFull in
+// src/parse.
+func TestParseFailureFailsTheJob(t *testing.T) {
+	src := gittest.Init(t)
+	for i := range 3 {
+		gittest.Commit(t, src, "f"+string(rune('a'+i))+".go", "package p\n\nfunc F() {}\n// "+string(rune('a'+i))+"\n", "c")
+	}
+	s := settings(t)
+	s.Parse.MinFree = 1 << 60 // more than any disk has free: the parse stops before its first slice
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	j = wait(t, y, j.ID)
+	if j.State != StateFailed || !strings.Contains(j.Error, "crawl published; parsing the source files failed") || !strings.Contains(j.Error, "not enough free disk space") {
+		t.Fatalf("job %s, error %q; want failed with the parse error", j.State, j.Error)
+	}
+	if j.Result != nil && j.Result.Status == crawl.StatusPublished {
+		t.Fatalf("a failed job still reports status %s", j.Result.Status)
+	}
+	if y.lakeSeq(t) == 0 {
+		t.Fatal("the crawl was not published")
 	}
 }

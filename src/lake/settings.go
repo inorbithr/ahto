@@ -141,6 +141,11 @@ type Parse struct {
 	// SkipGenerated leaves out blobs go-enry marks generated (parse_status
 	// skipped_generated). Default true.
 	SkipGenerated bool `yaml:"skip_generated"`
+	// MinFree is the free space the data folder's disk must keep beyond what a parse slice is
+	// estimated to write (about the slice's source bytes times 4 with syntax_nodes, 1 without).
+	// A slice that would leave less stops the run with an error before it writes anything,
+	// and the slices already published stay. Default 1 GiB; 0 keeps no reserve.
+	MinFree int64 `yaml:"min_free_bytes"`
 }
 
 // store is the parquet adapter's settings for a lake at dir.
@@ -318,7 +323,7 @@ func (s *Settings) SetDefaults() {
 		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait, SlowCall: DefaultSlowCall}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
-	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
+	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true, MinFree: 1 << 30}
 	s.SyncInterval = DefaultSyncInterval
 	s.Security = Security{FeedMaxAge: DefaultFeedMaxAge, FirstSync: true}
 }
@@ -362,6 +367,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.QueryWait < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_wait: %s is negative", s.Limits.QueryWait))
+	}
+	if s.Parse.MinFree < 0 {
+		errs = append(errs, fmt.Errorf("lake.parse.min_free_bytes: %d is negative", s.Parse.MinFree))
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
