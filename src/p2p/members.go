@@ -601,6 +601,10 @@ func LoadLog(path, network string, ca ed25519.PublicKey, fingerprint string) (*L
 // read, merge and write, which takes a few milliseconds.
 const logLockWait = 30 * time.Second
 
+// logLockYield is how long a writer pauses after it released the lock, so one waiting for it
+// takes the lock before the writer can take it again.
+const logLockYield = 5 * time.Millisecond
+
 // WithLogLock runs fn holding the exclusive lock of the log file at path, the one lock every
 // writer of that file takes: the node's save and each admin command. A writer reads the
 // file, adds to what it read and writes it back inside fn, so no other writer's entry can
@@ -615,7 +619,12 @@ func WithLogLock(path string, fn func() error) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }() // closing releases the lock
+	defer func() {
+		_ = f.Close() // closing releases the lock
+		// A holder that locks again at once would win every race against a waiter, as
+		// flock queues no one, so it lets the waiters in first.
+		time.Sleep(logLockYield)
+	}()
 	if err := filelock.Lock(context.Background(), f, logLockWait); err != nil {
 		return fmt.Errorf("p2p: another process is writing %s: %w", path, err)
 	}

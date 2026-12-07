@@ -3,7 +3,9 @@ package p2p
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestLogFileWritersLoseNothing: the node's save and an admin write race on one log file.
@@ -21,21 +23,28 @@ func TestLogFileWritersLoseNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	const admins = 40
+	// The node saves when its log changed, which is seldom; the loop here saves every few
+	// milliseconds, far more often than a real node, with a pause as a real one has.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	var saveErr atomic.Value
 	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
 				return
-			default:
+			case <-time.After(2 * time.Millisecond):
 			}
 			if _, _, err := node.SaveMerged(path); err != nil {
-				t.Error(err)
+				saveErr.Store(err)
 				return
 			}
 		}
 	})
+	// The saver is stopped and joined on every way out, so it never logs after the test.
+	var once sync.Once
+	finish := func() { once.Do(func() { close(stop); wg.Wait() }) }
+	defer finish()
 	for i := range admins {
 		id := randomID(t)
 		err := WithLogLock(path, func() error {
@@ -49,11 +58,14 @@ func TestLogFileWritersLoseNothing(t *testing.T) {
 			return l.Save(path)
 		})
 		if err != nil {
+			finish()
 			t.Fatalf("admin write %d: %v", i, err)
 		}
 	}
-	close(stop)
-	wg.Wait()
+	finish()
+	if err, _ := saveErr.Load().(error); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := node.SaveMerged(path); err != nil {
 		t.Fatal(err)
 	}

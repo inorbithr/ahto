@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"strconv"
 	"time"
@@ -16,8 +17,14 @@ import (
 	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
-// lockPoll is how often a waiting writer tries the lock again.
-const lockPoll = 100 * time.Millisecond
+// A waiting writer tries the lock again after pollMin, then after twice as long each time
+// up to pollMax, each wait cut or stretched by up to half at random. flock does not queue
+// waiters, so a short first poll and a low cap keep a waiter from missing the gaps a busy
+// holder leaves, and the random spread keeps two waiters from always trying together.
+const (
+	pollMin = time.Millisecond
+	pollMax = 20 * time.Millisecond
+)
 
 // lockNote is how often a waiting writer says it is still waiting.
 const lockNote = 5 * time.Minute
@@ -33,6 +40,7 @@ func Lock(ctx context.Context, f *os.File, wait time.Duration) error {
 	start := time.Now()
 	deadline := start.Add(wait)
 	var note time.Time
+	poll := pollMin
 	for {
 		busy, err := tryLock(f)
 		if err == nil {
@@ -59,9 +67,11 @@ func Lock(ctx context.Context, f *os.File, wait time.Duration) error {
 			}
 			note = time.Now()
 		}
-		if err := tick.Sleep(ctx, min(lockPoll, time.Until(deadline))); err != nil {
+		pause := poll/2 + rand.N(poll) // poll/2 to 3*poll/2
+		if err := tick.Sleep(ctx, min(pause, time.Until(deadline))); err != nil {
 			return err
 		}
+		poll = min(poll*2, pollMax)
 	}
 }
 

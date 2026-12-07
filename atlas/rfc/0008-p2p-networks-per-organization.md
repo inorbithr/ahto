@@ -1409,8 +1409,12 @@ would drop a lock held on it. The lock is the lake's flock (unix) and LockFileEx
 code, moved from `src/lake` to `src/filelock` so `p2p` does not import the lake and its
 database; the lake, the bundle fetch and the agent key lock use that one package. Admin writers
 read the file under the lock and add to what they read, so they merge and never overwrite.
-`TestLogFileWritersLoseNothing` races the node's save against admin writes and fails without the
-lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
+flock queues no waiter, so a writer that locked again at once could starve one that waited (the
+race test timed out after the 30 second wait, 3 runs in 30 under load). `filelock.Lock` now polls
+after 1 ms, doubling to a 20 ms cap with random spread (it was a fixed 100 ms), and a log writer
+pauses 5 ms after it released the lock so a waiter takes it first. The lake, the bundle fetch and
+the agent key get the shorter poll too. `TestLogFileWritersLoseNothing` races the node's save
+(with a pause between saves, as a node has) against admin writes and fails without the lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
 by rename and a reader sees a whole old or a whole new file.
 ## Test note: the admin's file write can be lost to a node save (2026-12-07)
 
