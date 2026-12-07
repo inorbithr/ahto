@@ -1922,6 +1922,23 @@ of one per unit (the advisories and speed services had the same gap).
 - **Not done.** The 2026-12-05 numbers come back only from a new history bench run, which
   costs model calls and waits for the owner's go.
 
+## Bench run of 2026-12-07 and site deploy of ab74b38 (2026-12-07)
+
+- **Bench file.** A new History bench run (main d63e700b, which reports P50, P95 and P99
+  seconds per arm; 144 runs, all right, 2.75 USD, `measured_at` 2026-12-07T04:38:21Z)
+  replaced the 2026-12-03 file restored above, at 04:40 UTC. The 2026-12-03 file is in a
+  dated backup on the server. The raw runs and the report are kept in a dated folder outside
+  `/srv/ahto-site`, so no site deploy can reach them. Checked before install: the sha256 of
+  both files as sent, schema `ahto.bench.history/v1`, whole-second `measured_at`, and no
+  paths, addresses or emails in the published file. The run itself, with its figures per arm, goes into study 0009.
+- **Site.** ahto-site main ab74b38 deployed at 04:41 UTC. Before the rsync `speed/`, `bench/`
+  and `release/` were present and copied to a dated backup; the rsync excluded all three, and
+  afterwards all three were present with `bench/latest.json` unchanged. The Caddy site file was
+  unchanged, so Caddy was not reloaded.
+- **Checks.** `https://ahto.dev/`, `/proof/`, `/benchmarks/`, `/compare/` and
+  `https://demo.ahto.dev/` answered 200; `/`, `/proof/` and `/benchmarks/` show results and no
+  "No results yet". Public safety ran clean.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
