@@ -12,7 +12,7 @@ ahto keeps every commit, file, author and symbol of your repositories as tables 
 disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
 no cloud, nothing uploaded.
 
-**[Live demo](https://demo.ahto.dev)** · [Quick start](#quick-start) · [All commands](docs/commands.md)
+**[Live demo](https://demo.ahto.dev)** · [Quick start](docs/getting-started.md) · [All commands](docs/commands.md)
 
 <!-- private:start -->
 <picture>
@@ -88,40 +88,14 @@ ahto history gotypes/weave.go                        # the commits that changed 
 ahto serve                                           # the web app at http://127.0.0.1:8080, API below /api
 ```
 
-These are the commands most people need. Every other command, with its flags, is in
-[commands](docs/commands.md).
-
-Start with `ahto setup`: without it your coding agents do not see ahto. It registers the
-MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code and installs the
-`ahto-mcp` skill (`--dry-run` changes nothing). Agents reach it while `ahto serve` runs.
-SQL stays one command away: `ahto query sql "select count(*) from commits"`
-([querying](docs/querying.md)).
-
-The install checks the release archive against its `SHA256SUMS` and puts the binary in
-`~/.local/bin`. A package manager works too, and none of these needs Go; they are
-available from the first release that publishes them, until then use the line above:
-
-```sh
-brew install inorbithr/tap/ahto          # Homebrew, macOS and Linux, amd64 and arm64
-# Debian and Ubuntu, amd64 and arm64
-sudo curl -fsSL https://lake.ahto.dev/apt/ahto.gpg -o /usr/share/keyrings/ahto.gpg
-echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] https://lake.ahto.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/ahto.list
-sudo apt update && sudo apt install ahto
-```
-
-<!-- private:start -->
-On Windows, run this in PowerShell:
-
-```powershell
-irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
-```
-<!-- private:end -->
-
-On Windows, download `get.ps1` from the newest release and run it with `.\get.ps1` in
-PowerShell. The package manager upgrades its own install (`brew upgrade ahto`, `apt upgrade`); `ahto upgrade` is for the
-one-line install. [Getting started](docs/getting-started.md) has the rest: prerequisites,
-building from source, upgrading and the write token. [Development](docs/development.md)
-covers building and testing.
+These are the commands most people need. [Getting started](docs/getting-started.md) is the same path
+with each step explained: install (also with Homebrew, apt and the Windows installer), add a repository,
+open the web app, connect a coding agent. Start with `ahto setup`: without it your coding agents do not
+see ahto. It registers the MCP server with Claude Code, Codex, Grok Build, Gemini CLI, Cursor and VS Code
+and installs the `ahto-mcp` skill (`--dry-run` changes nothing); [the MCP page](docs/mcp.md) says what
+the tools do. SQL stays one command away: `ahto query sql "select count(*) from commits"`
+([querying](docs/querying.md)). Every other command is in [commands](docs/commands.md);
+[Development](docs/development.md) covers building and testing.
 <!-- private:start -->
 To run ahto in a container instead, see [Docker](docs/getting-started.md#docker).
 <!-- private:end -->
@@ -206,13 +180,12 @@ says when files are parsed again.
 
 | Group | Pages |
 |---|---|
-| Start | [Getting started](docs/getting-started.md), [Quick start](#quick-start), [What you get](#what-you-get), [How to](docs/how-to.md) |
-| Use ahto | [Querying](docs/querying.md), [Parsing](docs/parsing.md), [Languages](#languages), [The lake](docs/lake.md), [Commands](docs/commands.md) |
-| Agents and tools | [Agents](docs/agents.md), [Checks and the build cache](docs/checks.md), [Debugger](docs/debugger.md) |
-| API | [The API](#the-api), [The gateway](docs/gateway.md) |
-| Security and access | [Security](docs/security.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
-| Run and operate | [Configuration](docs/configuration.md), [Networking and peers](docs/networking.md), [Organizations](docs/p2p.md), [Storage adapters](docs/adapters.md) |
-| Project | [Development](docs/development.md), [Formal specs](docs/specs.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
+| Start | [Getting started](docs/getting-started.md), [What you get](#what-you-get), [How to](docs/how-to.md) |
+| MCP and APIs | [The MCP server](docs/mcp.md), [The gateway](docs/gateway.md), [The API](#the-api) |
+| Core features | [Querying](docs/querying.md), [Parsing](docs/parsing.md), [Languages](#languages), [The lake](docs/lake.md), [Security](docs/security.md), [Agents](docs/agents.md), [Checks and the build cache](docs/checks.md), [Commands](docs/commands.md) |
+| Configuration | [Configuration](docs/configuration.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
+| Operations | [Networking and peers](docs/networking.md), [Organizations](docs/p2p.md), [Storage adapters](docs/adapters.md), [Debugger](docs/debugger.md) |
+| Development | [Development](docs/development.md), [Formal specs](docs/specs.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
 
 ## Licence
 

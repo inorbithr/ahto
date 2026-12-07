@@ -47,6 +47,9 @@ var coreTools = []string{
 	"function_call", "explain_symbol", "explain_change", "impact", "relevant_tests", "hot_files",
 }
 
+// CoreToolNames are the tools a bare /mcp lists (besides describe_tools), for the docs test.
+func CoreToolNames() []string { return slices.Clone(coreTools) }
+
 // maxViews bounds the views the gateway keeps. Past it, a view is built for its
 // request and dropped after: its session works, but hears no list_changed.
 const maxViews = 64

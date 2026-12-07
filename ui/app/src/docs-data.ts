@@ -14,7 +14,7 @@
 import { slugify } from "./slug.ts";
 
 export type DocSource = { file: string; text: string };
-export type DocGroup = "start" | "use" | "tools" | "api" | "security" | "operate" | "project";
+export type DocGroup = "start" | "api" | "use" | "config" | "operate" | "project";
 export type DocPage = {
   /** "" for the overview, else the last part of its address. */
   slug: string;
@@ -30,36 +30,33 @@ export type DocPage = {
 
 const README = "README.md";
 /** README sections the docs leave out: the sidebar lists the pages and the files. */
-const SKIP = new Set(["contents", "more"]);
+const SKIP = new Set(["contents", "more", "quick-start"]);
 /** Each group's name in the sidebar (views/docs.tsx) and in the prerendered pages (seo.ts). */
 export const GROUP_NAMES: Record<DocGroup, string> = {
   start: "Start",
-  use: "Use ahto",
-  tools: "Agents and tools",
-  api: "API",
-  security: "Security and access",
-  operate: "Run and operate",
-  project: "Project",
+  api: "MCP and APIs",
+  use: "Core features",
+  config: "Configuration",
+  operate: "Operations",
+  project: "Development",
 };
 /** One line per group, for the overview's cards. */
 export const GROUP_BLURBS: Record<DocGroup, string> = {
-  start: "Install ahto, crawl a repository and ask a first question.",
-  use: "Query the lake, read the parsed code and look after your data.",
-  tools: "Run coding agents, skip CI checks that did not change and take traces.",
-  api: "One port, every surface: MCP, REST, gRPC and more.",
-  security: "Advisories and findings, sign-in, and logins for private repositories.",
-  operate: "Settings, closed networks of your own machines and storage adapters.",
+  start: "Install ahto, add a repository, connect an agent and ask a first question.",
+  api: "The MCP server for coding agents, and the REST, gRPC and other APIs on the same port.",
+  use: "Query the lake, read the parsed code, check security, and run agents and checks.",
+  config: "Settings, sign-in, and logins for private repositories.",
+  operate: "Closed networks of your own machines, storage adapters and the debugger.",
   project: "Build and test ahto, check its protocol specs, and its licence.",
 };
 /** The groups in sidebar order, each with its pages' slugs in reading order. The README's sections and the
  *  docs/*.md files both use these slugs; the group a page is in never changes its address. */
 export const LAYOUT: [DocGroup, string[]][] = [
-  ["start", ["", "getting-started", "quick-start", "what-you-get", "how-to"]],
-  ["use", ["querying", "parsing", "languages", "lake", "commands"]],
-  ["tools", ["agents", "checks", "debugger"]],
-  ["api", ["the-api", "gateway"]],
-  ["security", ["security", "identity", "private-repositories"]],
-  ["operate", ["configuration", "networking", "p2p", "adapters"]],
+  ["start", ["", "getting-started", "what-you-get", "how-to"]],
+  ["api", ["mcp", "gateway", "the-api"]],
+  ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "checks", "commands"]],
+  ["config", ["configuration", "identity", "private-repositories"]],
+  ["operate", ["networking", "p2p", "adapters", "debugger"]],
   ["project", ["development", "specs", "licence"]],
 ];
 export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);

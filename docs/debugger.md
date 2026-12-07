@@ -16,7 +16,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://ahto.internal:4318 OTEL_EXPORTER_OTLP_HEADER
 
 It takes `POST /v1/traces`, `/v1/logs` and `/v1/sites` only, each with `Authorization: Bearer <token>`; a missing or wrong token is 401. It reads nothing back, opens no other rpc, and works with `protocol.allow_remote`, where the debug service stays closed (reading needs a loopback gateway). The token is plain HTTP on the wire: put TLS in front. The Helm chart exposes it with `debugIngest.enabled`; the Docker image only with the variables above. Not in public mode.
 
-A workload can send its own short-lived token instead of the shared one, when the gateway has sign-in (an identity network). Admit the workload's node key with `AdmitWorkload` (no role is needed), then on that node run `ahto debug-token` (`--ttl`, 10 minutes by default, 1 hour at most) and set `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(ahto debug-token)"`; the token is signed with the node key and the intake checks it against the membership log, so a revoke or an expiry ends that sender alone. Refresh the header before it expires (restart the exporter or reread a file). The shared token keeps working beside it. Design: RFC 0021, "Per-sender intake credential".
+A workload can send its own short-lived token instead of the shared one, when the gateway has sign-in (an identity network). Admit the workload's node key with `AdmitWorkload` (no role is needed), then on that node run `ahto debug-token` (`--ttl`, 10 minutes by default, 1 hour at most) and set `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $(ahto debug-token)"`; the token is signed with the node key and the intake checks it against the membership log, so a revoke or an expiry ends that sender alone. Refresh the header before it expires (restart the exporter or reread a file). The shared token keeps working beside it. Design: [the debugger RFC](../atlas/rfc/0021-debugger-backend-otlp-ingest-crashes-and-code-mapping.md), "Per-sender intake credential".
 
 A sender token has no clock-skew leeway: it is refused once its expiry has passed on the gateway's clock, so a sender whose clock runs fast fails closed (mint with a shorter `--ttl` only if its clock is slow; fix the clock otherwise).
 
@@ -176,7 +176,7 @@ packet with provider `otlp`, counted under `LOADED`. Its `skill.name` is kept on
 a real name: Claude Code reports a user's or a plugin's skill as `custom_skill` unless tool
 details are on, and ahto never turns them on, so such a load carries no name. Only these four
 events become packets. Claude's other events
-stay in the logs (`ahto debug logs`) of the local store, with the attributes Claude puts on
+stay in the logs (`debug_list_logs`) of the local store, with the attributes Claude puts on
 every event, the signed-in account included, for the store's retention. Events that arrive
 on the remote intake are never turned into calls.
 

@@ -99,13 +99,13 @@ engine, and at 80% a large derive could run the machine out of memory.
 `answer_memory` bounds the caches that keep answers in memory (built-in function answers,
 wasm function results, the source state cache, kept scans, lapses and Arrow answers),
 together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
-entry counts still apply; `0MiB` turns the byte bound off (RFC 0043).
+entry counts still apply; `0MiB` turns the byte bound off ([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
 
 `search_memory` bounds the indexes of search: the text files of each repository's
 head, read once after a crawl, so `source_search` finds code lines in memory in a few
 milliseconds instead of running `git grep` on every call. It also holds the files,
 symbols, commits and authors of the head, which answer those kinds without a query. One repository whose text is larger
-than it keeps using `git grep`; `0MiB` turns the indexes off (ADR 0045).
+than it keeps using `git grep`; `0MiB` turns the indexes off ([design](../atlas/adr/0045-code-search-reads-an-in-memory-index-of-the-head-before-git-grep.md)).
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
@@ -140,7 +140,7 @@ tasks:
 ## Self-review
 
 `ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the
-owner turns it on, after the spot check of the top five agrees (RFC 0040). Then it files the top
+someone turns it on, after the spot check of the top five agrees ([design](../atlas/rfc/0040-the-self-review-suite-senses-ranks-and-files-ahto-s-own-back.md)). Then it files the top
 tasks like `--write-tasks`.
 
 ```yaml

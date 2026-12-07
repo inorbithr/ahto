@@ -81,12 +81,12 @@ test("the README is the overview and one page per section; each page has a group
     p.map((x) => [x.slug, x.group, x.title]),
     [
       ["", "start", "ahto"],
-      ["install", "use", "Install"],
       ["gateway", "api", "The gateway"],
-      ["configuration", "operate", "Configuration"],
+      ["install", "use", "Install"],
+      ["configuration", "config", "Configuration"],
     ],
   );
-  const install = p[1].text;
+  const install = p[2].text;
   assert.match(install, /^# Install\n/);
   assert.match(install, /\n## Check\n/);
   assert.doesNotMatch(install, /secret|private:/);
@@ -95,7 +95,7 @@ test("the README is the overview and one page per section; each page has a group
 });
 
 test("links lead to the page that holds the heading; other repository files keep only their text", () => {
-  const [, install, gateway, config] = pages();
+  const [, gateway, install, config] = pages();
   assert.match(install.text, /\[the gateway\]\(\/docs\/gateway#the-source-service\)/);
   assert.match(install.text, /\[Configuration\]\(\/docs\/configuration\)/);
   assert.match(config.text, /\[more\]\(\/docs\/gateway\)/);
@@ -141,7 +141,7 @@ test("llms.txt lists each page's Markdown with its summary, and the API", () => 
   assert.match(txt, /\(\/docs\/api\)/);
   assert.match(txt, /\(\/api\/llms\.txt\)/);
   const full = llmsFull(p);
-  assert.match(full, /\(From \/docs\/install\)\n\n---\n\n# The gateway/);
+  assert.match(full, /\(From \/docs\/gateway\)\n\n---\n\n# Install/);
   assert.equal(docUrl(""), "/docs");
   assert.equal(docMdUrl(""), "/docs/index.md");
 });
@@ -170,4 +170,11 @@ test("the README's More table lists every page of LAYOUT in LAYOUT's groups", ()
     const got = [...rows[i][2].matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((h) => !h.startsWith("atlas/")).map(slugOf);
     assert.deepEqual(got, slugs.filter((s) => s), `README More row "${GROUP_NAMES[g]}" differs from LAYOUT`);
   });
+});
+
+test("the docs read start, MCP, core features, configuration, operations, development; one start page", () => {
+  assert.deepEqual(GROUP_ORDER, ["start", "api", "use", "config", "operate", "project"]);
+  const first = LAYOUT.find(([g]) => g === "api")![1][0];
+  assert.equal(first, "mcp");
+  assert.ok(!LAYOUT.flatMap(([, s]) => s).includes("quick-start"), "Quick start is part of Getting started");
 });

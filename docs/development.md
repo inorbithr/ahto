@@ -12,7 +12,7 @@ mise run ci             # check, then the build; the same thing the CI workflow 
 mise run proto          # regenerate sdk/go/ from proto/
 mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs network access to buf.build)
 mise run bench          # benchmarks with allocation counts
-mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
+mise run bench:agent    # the agent built-ins against git: cold, cached and git ([design](../atlas/rfc/0042-agent-tools-round-2.md))
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
 mise run release        # dist/ahto-<os>-<arch>.tar.gz for linux and darwin, with SHA256SUMS
@@ -33,7 +33,7 @@ library only and builds without cgo.
 `scripts/get.sh` is what `curl ... | sh` runs ([getting started](getting-started.md#install)):
 it picks the archive for this machine, checks it against `SHA256SUMS`, unpacks it, puts the binary in `~/.local/bin`
 without sudo, then runs `ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`
-([set up coding agents](gateway.md#set-up-coding-agents)); `--claude` does the same for Claude
+([set up coding agents](mcp.md#more-about-ahto-setup)); `--claude` does the same for Claude
 Code only. `--dry-run` says every step and changes nothing. On a terminal it draws a progress
 bar for the download and colours its steps (`NO_COLOR=1` turns colour off); piped into a log it
 writes the same steps as plain lines.

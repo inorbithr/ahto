@@ -328,4 +328,4 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 ## Not built yet
 
 - Enforcing `share` on the paths that move repositories and lake data over the network
-  (RFC 0008 chunk 5). Dispatched runs are enforced.
+  ([design](../atlas/rfc/0008-p2p-networks-per-organization.md), chunk 5). Dispatched runs are enforced.

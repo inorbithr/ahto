@@ -95,7 +95,7 @@ description = "Print the MCP tools the gateway would list, as JSON"
 run = "go run ./entrypoint --log-level error mcp-tools"
 
 [tasks."mcp:add"]
-description = "ahto setup from this checkout: register the gateway as \"ahto\" with every coding agent found (Claude Code, Codex, Gemini CLI, Cursor, VS Code), with its write token, and install its skill"
+description = "ahto setup from this checkout: register the gateway as \"ahto\" with every coding agent found (Claude Code, Codex, Grok Build, Gemini CLI, Cursor, VS Code), with its write token, and install its skill"
 run = "go run ./entrypoint --log-level error setup"
 
 [tasks.release]
