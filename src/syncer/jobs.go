@@ -530,8 +530,6 @@ func (y *Syncer) requeue(id string) {
 	}
 }
 
-// othersWait is whether a job or a caller of OpenWrite waits for the lake: the running
-// parse gives it back between slices then.
 // yield is RefreshOptions.Yield: asked after each published slice, it first calls the
 // hook a test sets to act at the slice boundary.
 func (y *Syncer) yield() bool {
@@ -541,6 +539,8 @@ func (y *Syncer) yield() bool {
 	return y.othersWait()
 }
 
+// othersWait is whether a job or a caller of OpenWrite waits for the lake: the running
+// parse gives it back between slices then.
 func (y *Syncer) othersWait() bool { return len(y.queue) > 0 || y.waiting.Load() > 0 }
 
 func (y *Syncer) crawl(j *job) (crawl.Result, error) {
