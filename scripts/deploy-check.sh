@@ -280,7 +280,11 @@ YAML
     ahto crawl /data/proj >/dev/null' || { echo "the sample repository was not crawled" >&2; exit 1; }
   docker run -d --name "$c" -v "$v:/data" -p "127.0.0.1:$port:$port" "$img" serve --listen "0.0.0.0:$port" --no-ui --otlp-listen off >/dev/null
   local up=
-  for _ in $(seq 90); do curl -fs -o /dev/null "http://127.0.0.1:$port/healthz" && { up=1; break; }; sleep 1; done
+  # Up is the sign-in answering, not /healthz: the authority starts after the listener does.
+  for _ in $(seq 120); do
+    docker exec "$c" ahto mcp-headers --listen "127.0.0.1:$port" --member 2>/dev/null | grep -q ahto-session && { up=1; break; }
+    sleep 1
+  done
   [ -n "$up" ] || { docker logs --tail 30 "$c" >&2; echo "the gateway did not come up" >&2; exit 1; }
 
   # ---- 1: ahto setup, with the image's own binary and a stand-in claude ----
@@ -336,7 +340,7 @@ SH
       AHTO_AGENT_URL=$url AHTO_AGENT_HEADERS=$h go test ./src/testmcp -run '^TestAgentPathSession$' -count=1 >"$tmp/calls.out" 2>&1
   }
   step 2 "initialize, tools/list and source_list_repositories with the helper's header"
-  agent_calls || { cat "$tmp/calls.out" >&2; fail 2 "the calls did not answer with the helper's session"; }
+  agent_calls || { cat "$tmp/calls.out" >&2 2>/dev/null || true; fail 2 "the calls did not answer with the helper's session"; }
 
   # ---- 3: the examples of the skill setup installed ----
   step 3 "every JSON example of the installed SKILL.md on the real gateway, with a real id, diff and commit"
@@ -356,7 +360,7 @@ SH
   docker restart "$c" >/dev/null
   until agent_calls; do
     if [ $((SECONDS - start)) -ge 60 ]; then
-      cat "$tmp/calls.out" >&2
+      cat "$tmp/calls.out" >&2 2>/dev/null || true
       fail 4 "no answer 60 s after the restart"
       break
     fi
