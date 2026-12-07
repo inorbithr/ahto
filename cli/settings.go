@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	rtdebug "runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -767,10 +768,28 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 	})
 }
 
+// setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
+// host's memory, which a systemd MemoryMax or a container limit lowers, unless GOMEMLIMIT
+// is set: the Go runtime reads no cgroup file, so a gateway under a 10 GiB unit let its
+// heap grow past it and the kernel killed it. It logs the limit once.
+func setGoMemoryLimit(l lake.Limits, total uint64, envSet bool, set func(int64) int64) {
+	if envSet {
+		return
+	}
+	n := l.GoMemoryLimit(total)
+	if n <= 0 {
+		return
+	}
+	set(n)
+	log.Info().Int64("go_memory_limit", n).Uint64("host_memory", total).Str("query_memory", l.QueryMemory).
+		Msg("startup: Go memory limit set from the host's memory")
+}
+
 // backends opens the source service over the lake and the function service over its
 // functions folder, with the built-ins of the source service. The gateway serves both;
 // `ahto function` calls the function service in this process. closeBack closes both.
 func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source.Server, fns *function.Server, closeBack func(), err error) {
+	setGoMemoryLimit(cfg.Lake.Limits, lake.HostMemory(), os.Getenv("GOMEMLIMIT") != "", rtdebug.SetMemoryLimit)
 	src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger)
 	if err != nil {
 		return nil, nil, nil, err

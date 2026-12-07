@@ -224,11 +224,18 @@ func (s *Server) warm(st *state) {
 		if _, ok := s.kept.get(done); ok {
 			continue
 		}
+		// One repository at a time across every warm, and never beside an index build: the
+		// scan of a large repository and an index build each hold their working set.
+		release, err := s.acquireHeavy(s.ctx)
+		if err != nil {
+			return
+		}
 		start := time.Now()
 		a, _, err := x.analyse(s.ctx, row.RepoID, "")
 		if err == nil {
 			_, err = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
 		}
+		release()
 		if err == nil {
 			s.kept.add(done, true)
 		}

@@ -119,7 +119,7 @@ func (ib *indexBuilder) bloom(b []byte) []uint64 {
 // buildCodeIndex reads the text files of commit in the mirror at dir. It skips what git
 // grep -I skips: symlinks, submodules, and blobs with a NUL in their first 8,000 bytes. A head whose
 // text passes limit bytes is a tooBig index.
-func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64) (*codeIndex, error) {
+func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64, reserve func(int64) bool) (*codeIndex, error) {
 	type entry struct {
 		path string
 		oid  git.OID
@@ -174,6 +174,9 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 				return nil
 			}
 			if ib.limit > 0 && int64(len(x.text)+len(b)) > ib.limit {
+				return errIndexTooBig
+			}
+			if reserve != nil && !reserve(int64(len(x.text)+len(b))) {
 				return errIndexTooBig
 			}
 			blobs[info.OID] = &blob{off: len(x.text), size: len(b), bloom: ib.bloom(b)}
@@ -337,6 +340,11 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	st.users.Add(1)
 	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
+		release, err := s.acquireHeavy(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		return build(ctx)
 	}, func(v any) {
 		s.codeIndexes.add(key, v)
@@ -366,6 +374,84 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	return f.wait(ctx, what, nil)
 }
 
+// acquireHeavy waits for the one slot of heavy startup work (Server.heavy) and returns what
+// frees it.
+func (s *Server) acquireHeavy(ctx context.Context) (func(), error) {
+	select {
+	case s.heavy <- struct{}{}:
+		return func() { <-s.heavy }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// indexLimit is the most bytes a build of an index of repo may hold: search_memory less
+// what the other kind's index of the same repository holds, so the two never pass the bound
+// between them, and at most codeIndexLimit (room for the paths and filters). It evicts
+// nothing: the indexes held stay until the build really needs their room (indexReserver).
+func (s *Server) indexLimit(repo, kind string) int64 {
+	if s.codeIndexes == nil || s.codeIndexBytes <= 0 {
+		return s.codeIndexLimit
+	}
+	same, _ := s.heldIndexes(repo, kind)
+	return max(min(s.codeIndexLimit, s.codeIndexBytes-same), 1)
+}
+
+type heldIndex struct {
+	key  string
+	size int64
+}
+
+// heldIndexes is the bytes the other kind's index of repo holds, and the other indexes (of
+// other repositories, and of repo's own kind, which the build replaces), oldest first.
+func (s *Server) heldIndexes(repo, kind string) (same int64, others []heldIndex) {
+	s.codeIndexes.c.Oldest(func(key string, v any) bool {
+		k, r, _ := strings.Cut(key, "\x00")
+		r, _, _ = strings.Cut(r, "\x00")
+		if r == repo && k != kind {
+			same += sizeOf(v)
+		} else {
+			others = append(others, heldIndex{key, sizeOf(v)})
+		}
+		return true
+	})
+	return same, others
+}
+
+// indexReserver is what a build calls with the text it holds so far, before it grows past
+// what is known to fit. It evicts the oldest indexes of other repositories only as far as
+// the real size needs, and says false when the build does not fit even with all of them
+// gone: then the index is too_big before more memory is held. Indexes that fit together
+// with the build stay. Nil without a byte bound.
+func (s *Server) indexReserver(repo, kind string) func(int64) bool {
+	if s.codeIndexes == nil || s.codeIndexBytes <= 0 {
+		return nil
+	}
+	var fits int64 // the size already known to fit
+	return func(total int64) bool {
+		if total <= fits {
+			return true
+		}
+		same, others := s.heldIndexes(repo, kind)
+		held := same
+		for _, h := range others {
+			held += h.size
+		}
+		for _, h := range others {
+			if held+total <= s.codeIndexBytes {
+				break
+			}
+			s.codeIndexes.del(h.key)
+			held -= h.size
+		}
+		if held+total > s.codeIndexBytes {
+			return false
+		}
+		fits = s.codeIndexBytes - held
+		return true
+	}
+}
+
 // codeIndex is the code index of r at commit when it is built, else nil (see index).
 func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*codeIndex, error) {
 	if s.codeIndexes == nil {
@@ -377,7 +463,7 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	}
 	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
-		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.codeIndexLimit)
+		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex"))
 		if err != nil {
 			// The git error names the mirror's directory: the log has it, the client not.
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")

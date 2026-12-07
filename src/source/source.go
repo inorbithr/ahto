@@ -106,6 +106,11 @@ type Server struct {
 	slotMu         sync.Mutex
 	slots          map[string]string // the key each slot of codeIndexes holds (index)
 	codeIndexLimit int64
+	codeIndexBytes int64 // search_memory itself, the bound codeIndexLimit leaves room in (indexLimit)
+	// heavy lets one memory-heavy startup step run at a time: an index build or a
+	// repository's security warm. Without it a new manifest's warm, a search that starts a
+	// build and the warm already running each hold their working set at once.
+	heavy chan struct{}
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -187,11 +192,11 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
+		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
-		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+		srv.codeIndexes, srv.codeIndexLimit, srv.codeIndexBytes = newWholeLRU(codeIndexEntries, n), n-n/4, n // room for the paths and filters
 	}
 	return srv, nil
 }

@@ -103,7 +103,7 @@ func BenchmarkCodeIndex(b *testing.B) {
 		}
 		b.ResetTimer()
 		for range b.N {
-			if _, err := buildCodeIndex(b.Context(), srv.runner, dir, head, 0); err != nil {
+			if _, err := buildCodeIndex(b.Context(), srv.runner, dir, head, 0, nil); err != nil {
 				b.Fatal(err)
 			}
 		}

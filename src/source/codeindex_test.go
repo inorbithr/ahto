@@ -57,7 +57,7 @@ func codeIndexFixture(t *testing.T) (*git.Runner, string, git.OID) {
 func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
 	t.Parallel()
 	r, dir, head := codeIndexFixture(t)
-	x, err := buildCodeIndex(t.Context(), r, dir, head, 0)
+	x, err := buildCodeIndex(t.Context(), r, dir, head, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
 func TestCodeIndexTooBig(t *testing.T) {
 	t.Parallel()
 	r, dir, head := codeIndexFixture(t)
-	x, err := buildCodeIndex(t.Context(), r, dir, head, 100)
+	x, err := buildCodeIndex(t.Context(), r, dir, head, 100, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

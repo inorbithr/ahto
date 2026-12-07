@@ -348,3 +348,73 @@ tens of thousands of them.
     6.67 s mean against 6.68 s for files and git, 0.0179 against 0.0231 USD a run, 2.35
     turns (was 2.60). Study 0009, section "Symbol answers that read only their own files".
   - Follow-up: D5 (have the warm-up build what explain_symbol's first call reads) is still open.
+
+## Startup memory under a host limit (2026-12-07)
+
+### Asked
+
+A public demo gateway runs under a service manager with a memory cap (10 GiB on a 15 GiB
+host), `query_memory: 4GB` and the default `search_memory` (1GiB), over seven repositories
+from golang/go to nodejs/node. After every start the kernel killed it within about two and
+a half minutes, in the middle of the code and search index builds, and it restarted in a
+loop. Does `search_memory` bound the indexes, what is the peak while one builds, and does
+anything set the Go memory limit from the cgroup?
+
+### Found (code at 10447c76, 2026-12-07)
+
+- `search_memory` bounded what the cache kept, not what a build held. Each build was cut
+  at 75% of it on its own (`Server.codeIndexLimit`, `src/source/source.go`), so node's code
+  index (612 MB) and search index (405 MB) both passed. The cache evicted older repositories
+  only after the new index was stored, so held indexes and the build coexisted in memory.
+  The code text also grows by `append`, which holds the old and the new array while it
+  copies.
+- The warm ran one repository at a time, but nothing kept a second warm (a new manifest),
+  a search that starts a build, or `indexHeads` from running beside it; a security warm of
+  a large repository (35 to 45 s for the largest) and an index build held their working sets
+  together.
+- Go sets no memory limit from a cgroup, and ahto set none. The heap grew to twice its live
+  size past `search_memory`, the answer caches and the garbage of the builds, outside the
+  4 GB DuckDB takes.
+- `sysmem.Total` read `MemTotal`, so `query_memory: 50%` and the other shares were shares of
+  the host's 15 GiB, not of the 10 GiB the unit allowed.
+
+### Decided
+
+1. At startup, with no `GOMEMLIMIT`, the gateway sets the Go soft limit to 90% of the
+   memory it may use (the machine's, or its cgroup v2 `memory.max`, the lowest up the tree),
+   less `query_memory`, never below a quarter of it. One log line names it. An owner's
+   `GOMEMLIMIT` wins.
+2. `sysmem.Total` is the lower of the machine's memory and the cgroup's, so every share
+   (`query_memory`, `answer_memory`, `search_memory`) means a share of what the process may
+   use.
+3. A build gets the room `search_memory` leaves, by its real size. It evicts nothing when it
+   starts: as the text it holds grows past what is known to fit, it evicts the oldest
+   indexes of other repositories just far enough (`Server.indexReserver`), and when even
+   that is not enough the index is `too_big` before more memory is held. Indexes that fit
+   with the build stay. The other kind's index of the same repository narrows the limit.
+   (A first version reserved the 75% worst case up front and evicted three 200 MB indexes
+   in 1 GiB for a build that had not started; the gate caught it.)
+4. One slot (`Server.heavy`) serves every index build and every repository's security warm,
+   so they never run on top of each other.
+
+### Built
+
+`src/internal/sysmem` (`CgroupLimit`, `Total`), `lake.Limits.GoMemoryLimit` and
+`lake.HostMemory`, `setGoMemoryLimit` in `cli/settings.go`, `Server.indexLimit` and
+`Server.acquireHeavy` in `src/source/codeindex.go`, the slot in the security warm
+(`src/source/posture.go`). Tests: the cgroup parser, `GoMemoryLimit`, `setGoMemoryLimit`,
+the room made before a build, and builds running one at a time.
+
+Measured on a Linux build host under a cgroup scope (not the demo), three repositories
+(about 100 MB of indexes in all), main against the branch, max RSS: default limits and a
+12 GB cap 1.22 GB on main, 1.31 GB on the branch; `search_memory: 64MiB`, `query_memory:
+512MB` and a 1.5 GB cap 1.04 GB on main, 1.03 GB on the branch. These are equal within
+noise: the repositories are too small for the builds to matter. What the runs show is that
+the branch reads the scope's cap (a Go limit of 0.9 GB for the 1.5 GB scope) and serves the
+code search. The demo's multi-gigabyte peak is not proven.
+
+### Still open
+
+The append of the code text holds the old and new array while it grows (a size known
+before the read would allocate once). A new manifest opens a second DuckDB engine while the
+old one drains, so `query_memory` can count twice for a moment. Each is a follow-up.
