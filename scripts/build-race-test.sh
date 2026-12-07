@@ -12,6 +12,14 @@ rounds="${1:-15}"
 scripts/build.sh >/dev/null # the first binary exists, so the loops have something to run
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
+# go build -o renames its result into place only when its work dir is on the same filesystem as
+# the target, else it copies over the target in place (the CI case: /tmp and the checkout are
+# different mounts). Put the work dir on another filesystem when /dev/shm exists, to hit that case.
+if [ -d /dev/shm ] && [ -z "${GOTMPDIR:-}" ]; then
+	GOTMPDIR="$(mktemp -d /dev/shm/ahto-build-race.XXXXXX)"
+	export GOTMPDIR
+	trap 'rm -rf "$out" "$GOTMPDIR"' EXIT
+fi
 loops=""
 for n in 1 2 3 4; do
 	(
@@ -25,9 +33,11 @@ rc=0
 i=0
 while [ "$i" -lt "$rounds" ]; do
 	i=$((i + 1))
-	scripts/build.sh >"$out/a$i.log" 2>&1 &
+	# a different stamped key per build, so each one links a new file: go build leaves an
+	# unchanged output alone, and only a changed one is written over the target.
+	AHTO_BUNDLE_KEY="ed25519:a$i" scripts/build.sh >"$out/a$i.log" 2>&1 &
 	a=$!
-	scripts/build.sh >"$out/b$i.log" 2>&1 &
+	AHTO_BUNDLE_KEY="ed25519:b$i" scripts/build.sh >"$out/b$i.log" 2>&1 &
 	b=$!
 	wait "$a" || rc=1
 	wait "$b" || rc=1
