@@ -20,9 +20,8 @@ const Usage = `bench history: the History bench
   bench history check  [-lake DIR] [-tasks FILE]           compute every task's truth;
                                                            fail on any without one
   bench history run    [flags]                             run the arms, one JSON line per run
-  bench history claude-code [flags]                        the claude_code and claude_code_ahto arms: the
-                                                           questions asked inside Claude Code (claude -p) on
-                                                           a subscription; see atlas/rfc/0031
+  bench history claude-code [flags]                        the claude-code arms (billing guard),
+                                                           see atlas/rfc/0031
   bench history report [-in FILE] [-tasks FILE] [-json]    pass@1, pass^k, tokens, time,
                                                            dollars, paired CIs; -json writes
                                                            the ahto.bench.history/v1 document
