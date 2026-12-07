@@ -200,57 +200,67 @@ func TestCommitFindings(t *testing.T) {
 	}
 }
 
-// TestKernelStableOnlyFix is the shape of the kernel CNA's records (seen on the demo on
-// 2026-12-07): one GIT range, introduced on the mainline, fixed by one stable backport that
-// the mainline head does not have. The head is not made vulnerable by it. A kernel range
-// whose fix is unknown to the lake, or lies ahead of the commit, or is missing, stays open,
-// and so does a stable-only fix on a repository that is not the kernel.
-func TestKernelStableOnlyFix(t *testing.T) {
-	for _, kernel := range []bool{true, false} {
-		t.Run(fmt.Sprint("kernel=", kernel), func(t *testing.T) {
+// TestKernelByVersion is the shape of the kernel CNA's records (seen on the demo on
+// 2026-12-07): one GIT range, introduced on the mainline, fixed by one stable backport that a
+// mainline crawl does not hold, and one ECOSYSTEM range of kernel releases. The head's
+// release comes from its Makefile. Mainline 7.3-rc is past "fixed 7.2.10", a stable head
+// 7.2.5 is not, a real open flaw stays, and another repository is not judged by releases.
+func TestKernelByVersion(t *testing.T) {
+	rc := "VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc2\nNAME = Test\n"
+	stable := "VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 5\nEXTRAVERSION =\nNAME = Test\n"
+	// 0101 the demo's shape; 0102 open: no fix; 0103 fixed at 7.3.0, above the 7.3-rc head;
+	// 0104 only a GIT range; 0105 an ECOSYSTEM range that starts above the head.
+	for _, c := range []struct {
+		name     string
+		kernel   bool
+		makefile string
+		want     string
+	}{
+		{"mainline 7.3-rc", true, rc, "0102 0103 0104"},
+		{"stable branch 7.2.5", true, stable, "0101 0102 0103 0104"},
+		{"no Makefile", true, "", "0101 0102 0103 0104"},
+		{"not the kernel", false, rc, "0101 0102 0103 0104"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			w0 := gittest.Init(t)
 			gittest.Commit(t, w0, "a.c", "int a;\n", "base")
 			intro := gittest.Commit(t, w0, "b.c", "int b;\n", "introduce the flaw")
-			gittest.Git(t, w0, "tag", "v1")
-			gittest.Git(t, w0, "checkout", "-q", "-b", "stable")
-			backport := gittest.Commit(t, w0, "b.c", "int b = 0;\n", "backport on stable")
-			gittest.Git(t, w0, "tag", "v1.0.1")
-			gittest.Git(t, w0, "checkout", "-q", "main")
-			ahead := gittest.Commit(t, w0, "c.c", "int c;\n", "mainline fix")
 			head := gittest.Commit(t, w0, "d.c", "int d;\n", "head")
+			if c.makefile != "" {
+				head = gittest.Commit(t, w0, "Makefile", c.makefile, "version")
+			}
 			gittest.Git(t, w0, "tag", "v2")
-			missing := strings.Repeat("d", 40)
+			missing := strings.Repeat("d", 40) // a stable backport the crawl does not hold
 			repoURL := "file://" + w0
-			if kernel {
+			if c.kernel {
 				repoURL = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 			}
-			rec := func(id, events string) string {
+			rec := func(id, git, eco string) string {
+				affected := `{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + git + `]}]}`
+				if eco != "" {
+					affected += `,{"package":{"name":"Kernel","ecosystem":"Linux"},"ranges":[{"type":"ECOSYSTEM","events":[` + eco + `]}]}`
+				}
 				return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
-"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
-"affected":[{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + events + `]}]},
-{"package":{"name":"Kernel","ecosystem":"Linux"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"6.19.0"},{"fixed":"7.2.10"}]}]}]}`
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z","affected":[` + affected + `]}`
 			}
+			fixedGit := `{"introduced":"` + intro + `"},{"fixed":"` + missing + `"}`
 			recs := map[string]string{
-				// The demo's shape: the only fix is a stable backport.
-				"a.json": rec("GIT-2026-0101", `{"introduced":"`+intro+`"},{"fixed":"`+backport+`"}`),
-				// A real open kernel flaw: the fix is not in the lake yet.
-				"b.json": rec("GIT-2026-0102", `{"introduced":"`+intro+`"},{"fixed":"`+missing+`"}`),
-				// Fixed by a commit ahead of intro: open there, fixed at the head.
-				"c.json": rec("GIT-2026-0103", `{"introduced":"`+intro+`"},{"fixed":"`+ahead+`"}`),
-				// No fix at all.
-				"d.json": rec("GIT-2026-0104", `{"introduced":"`+intro+`"}`),
+				"a.json": rec("GIT-2026-0101", fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.2.10"}`),
+				"b.json": rec("GIT-2026-0102", fixedGit, `{"introduced":"6.19.0"}`),
+				"c.json": rec("GIT-2026-0103", fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.3.0"}`),
+				"d.json": rec("GIT-2026-0104", fixedGit, ""),
 			}
-			// AHTO_BENCH_KERNEL=n adds n stable-only records and logs the cold time of the
-			// head's findings (a bench of the kernel step, not a check).
+			// AHTO_BENCH_KERNEL=n adds n records of the demo's shape and logs the cold time of
+			// the head's findings (a bench of the kernel step, not a check).
 			n, _ := strconv.Atoi(os.Getenv("AHTO_BENCH_KERNEL"))
 			for i := range n {
-				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), `{"introduced":"`+intro+`"},{"fixed":"`+backport+`"}`)
+				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), fixedGit, `{"introduced":"6.19.0"},{"fixed":"7.2.10"}`)
 			}
 			osvFeed(t, "osv:GIT", recs)
 			var s lake.Settings
 			s.SetDefaults()
 			s.Dir = filepath.Join(t.TempDir(), "lake")
-			if kernel { // crawl the local copy as the kernel's mirror
+			if c.kernel { // crawl the local copy as the kernel's mirror
 				l := laketest.OpenWrite(t, s)
 				in, err := crawl.ResolveInputs(s, []string{w0})
 				if err != nil {
@@ -277,25 +287,20 @@ func TestKernelStableOnlyFix(t *testing.T) {
 			var repos sourcev1.ListRepositoriesResponse
 			f.rest(t, "/v1/source/repositories", nil, &repos)
 			repo := repos.GetRepositories()[0].GetId()
-			at := func(commit string) string {
-				var fl securityv1.ListFindingsResponse
-				f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {commit}}, &fl)
-				var out []string
-				for _, x := range fl.GetFindings() {
-					out = append(out, strings.TrimPrefix(x.GetAdvisory().GetId(), "GIT-2026-"))
-				}
-				slices.Sort(out)
-				return strings.Join(out, " ")
-			}
-			wantHead, wantIntro := "0101 0102 0104", "0101 0102 0103 0104"
-			if kernel { // at the head 0101 is stable-only; at intro the backport descends from it
-				wantHead = "0102 0104"
-			}
+			var fl securityv1.ListFindingsResponse
 			start := time.Now()
-			got := at(head)
+			f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {head}}, &fl)
 			if n > 0 {
-				t.Logf("kernel=%v records=%d findings at the head: %v", kernel, n+4, time.Since(start))
+				t.Logf("%s records=%d findings at the head: %v", c.name, n+4, time.Since(start))
 				return
+			}
+			var out []string
+			for _, x := range fl.GetFindings() {
+				out = append(out, strings.TrimPrefix(x.GetAdvisory().GetId(), "GIT-2026-"))
+			}
+			slices.Sort(out)
+			if got := strings.Join(out, " "); got != c.want {
+				t.Errorf("findings = %q, want %q", got, c.want)
 			}
 			// The MCP tool answers the same: a fixture advisory, a tiny repo, one call.
 			session := mcpSession(t, f.url, "", nil)
@@ -305,14 +310,10 @@ func TestKernelStableOnlyFix(t *testing.T) {
 				t.Fatalf("security_list_findings: %v %v", err, res)
 			}
 			text := res.Content[0].(*mcp.TextContent).Text
-			if kernel == strings.Contains(text, "GIT-2026-0101") || !strings.Contains(text, "GIT-2026-0102") {
-				t.Errorf("security_list_findings at the head (kernel=%v) = %s", kernel, text)
-			}
-			if got != wantHead {
-				t.Errorf("at the head = %q, want %q", got, wantHead)
-			}
-			if got := at(intro); got != wantIntro {
-				t.Errorf("at the introducing commit = %q, want %q", got, wantIntro)
+			for _, id := range []string{"0101", "0102", "0103", "0104"} {
+				if strings.Contains(text, "GIT-2026-"+id) != strings.Contains(" "+c.want+" ", " "+id+" ") {
+					t.Errorf("security_list_findings: %s presence wrong in %s", id, text)
+				}
 			}
 		})
 	}

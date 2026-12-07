@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -68,14 +69,7 @@ var repoAliases = map[string]string{
 	"kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable": "linux",
 }
 
-// kernelKey is the canonical key of the Linux kernel (repoAliases). Its CNA writes one GIT
-// range per record whose fixed events are the stable branches' backports; the mainline fix is
-// a different commit the record does not list, or no fix is needed there (checked
-// 2026-12-07 on CVE-2026-98941, CVE-2026-98938 and CVE-2026-68086: one range, one stable
-// fix, no mainline or unaffected marker). So on a kernel range a fix on a diverged line
-// (the lake has it, it is not reached from the commit and it does not descend from it) is
-// no sign that the commit lacks a fix. A fix that descends from the commit, a fix the lake
-// does not have, and a range with no fix keep the finding open.
+// kernelKey is the canonical key of the Linux kernel (repoAliases). See kernelByVersion.
 const kernelKey = "linux"
 
 // canonicalKey is an identity key (git.NormalizeURL) as GIT ranges are matched: lower case,
@@ -129,9 +123,10 @@ type gitRange struct {
 // itself, and, when the range has limit events, is reached from one of them. A fixed
 // commit the lake does not have is not in this history, so it fixes nothing here. Ranges
 // are picked in SQL by their repo URL first, then decided against one reach set of commit.
-// An advisory is one finding however many of its ranges hold commit; advisories of one
+// On the kernel's repository the commit ranges are then checked against the kernel release
+// of the commit (kernelByVersion). An advisory is one finding however many of its ranges hold commit; advisories of one
 // flaw fold by alias as dependency findings do.
-func (r *Repo) MatchCommits(ctx context.Context, commit git.OID) ([]Finding, error) {
+func (r *Repo) MatchCommits(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) ([]Finding, error) {
 	keys, err := r.repoKeys(ctx)
 	if err != nil {
 		return nil, err
@@ -200,31 +195,10 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 		}
 		return false, nil
 	}
-	// stableOnly says whether every fix of a kernel range is a commit this lake has, that
-	// reaches nothing of commit's history and does not descend from commit: a backport on
-	// another line. See kernelKey.
-	stableOnly := func(fixed []string) (bool, error) {
-		if len(fixed) == 0 {
-			return false, nil
-		}
-		cid, ok := g.ids[string(commit)]
-		if !ok {
-			return false, nil
-		}
-		for _, f := range fixed {
-			if _, known := g.ids[f]; !known || reached(f) {
-				return false, nil
-			}
-			_, fs, err := r.reach(ctx, git.OID(f))
-			if err != nil || fs == nil || fs.has(cid) {
-				return false, err // a fix still to come here (it descends from commit)
-			}
-		}
-		return true, nil
-	}
 	type hit struct {
 		eco, pkg, introduced string
 		fixed                []string
+		kernel               bool // a range of the kernel's repository held commit
 	}
 	hits := map[string]*hit{}
 	var ids []string
@@ -253,15 +227,6 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 				continue
 			}
 		}
-		if rg.kernel {
-			so, err := stableOnly(rg.fixed)
-			if err != nil {
-				return nil, err
-			}
-			if so {
-				continue
-			}
-		}
 		h := hits[k.id]
 		if h == nil {
 			h = &hit{eco: rg.eco, pkg: rg.pkg, introduced: intro}
@@ -270,11 +235,15 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 		} else if h.introduced == "0" && intro != "0" {
 			h.introduced = intro
 		}
+		h.kernel = h.kernel || rg.kernel
 		for _, f := range rg.fixed {
 			if !slices.Contains(h.fixed, f) {
 				h.fixed = append(h.fixed, f)
 			}
 		}
+	}
+	if ids, err = r.kernelByVersion(ctx, commit, read, ids, func(id string) bool { return hits[id].kernel }); err != nil {
+		return nil, err
 	}
 	if len(ids) == 0 {
 		return nil, nil
@@ -339,4 +308,88 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 	}
 	slices.SortStableFunc(out, CompareRisk)
 	return out, nil
+}
+
+var kernelMakeVar = regexp.MustCompile(`(?m)^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)[ \t]*[:?]?=[ \t]*([^\s#]*)`)
+
+// kernelVersion is the kernel release of the top-level Makefile at commit, as 7.3.0-rc2
+// (VERSION.PATCHLEVEL.SUBLEVEL and EXTRAVERSION). ok is false when there is no Makefile
+// that names a version, or it cannot be read.
+func (r *Repo) kernelVersion(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) (string, bool, error) {
+	if read == nil {
+		return "", false, nil
+	}
+	files, _, err := r.FilesMatching(ctx, commit, `^Makefile$`)
+	if err != nil || len(files) != 1 {
+		return "", false, err
+	}
+	b, err := read(files[0].OID)
+	if err != nil {
+		return "", false, nil //nolint:nilerr // a lost blob: the GIT ranges decide
+	}
+	v := map[string]string{}
+	for _, m := range kernelMakeVar.FindAllSubmatch(b[:min(len(b), 8192)], -1) {
+		if _, seen := v[string(m[1])]; !seen {
+			v[string(m[1])] = string(m[2])
+		}
+	}
+	if v["VERSION"] == "" || v["PATCHLEVEL"] == "" {
+		return "", false, nil
+	}
+	sub := v["SUBLEVEL"]
+	if sub == "" {
+		sub = "0"
+	}
+	return v["VERSION"] + "." + v["PATCHLEVEL"] + "." + sub + v["EXTRAVERSION"], true, nil
+}
+
+// kernelByVersion drops, from the advisories ids that a kernel GIT range matched, those
+// whose own ECOSYSTEM ranges (package Kernel, the kernel's releases) do not hold the
+// kernel release the commit's Makefile names. Why: the kernel CNA lists stable backports
+// as the fixed commits of its GIT range, and a mainline crawl never holds them, so the
+// commit ranges alone call every mainline head open (the demo, 2026-12-07). The release
+// ranges are OSV's own: the head is affected when it falls in [introduced, fixed), a
+// -rc release before its release, so mainline 7.3-rc is past "fixed 7.2.10". The
+// records' ranges end at the newest stable fix and carry no mainline fix version, so a
+// head on a newer series than every fix counts as fixed (see atlas/rfc/0009). Kept as
+// before: an advisory with no ECOSYSTEM range, a head whose release cannot be read, and
+// every advisory of another repository.
+func (r *Repo) kernelByVersion(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), ids []string, kernel func(string) bool) ([]string, error) {
+	if !slices.ContainsFunc(ids, kernel) {
+		return ids, nil
+	}
+	ver, ok, err := r.kernelVersion(ctx, commit, read)
+	if err != nil || !ok {
+		return ids, err
+	}
+	type rangeKey struct {
+		id            string
+		affected, idx int64
+	}
+	byRange := map[rangeKey]*deps.Range{}
+	var order []rangeKey
+	err = r.e.Each(ctx, `SELECT advisory_id, affected_idx, range_idx, event, value FROM advisory_events
+WHERE range_type = 'ECOSYSTEM' AND ecosystem = ? AND advisory_id IN (SELECT unnest(string_split(?, ' ')))
+ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{deps.Linux, strings.Join(ids, " ")}, func(row []any) error {
+		k := rangeKey{row[0].(string), asInt64(row[1]), asInt64(row[2])}
+		rg := byRange[k]
+		if rg == nil {
+			rg = &deps.Range{Type: "ECOSYSTEM"}
+			byRange[k] = rg
+			order = append(order, k)
+		}
+		rg.Events = append(rg.Events, deps.Event{Kind: str(row[3]), Value: strings.TrimSpace(str(row[4]))})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	has, open := map[string]bool{}, map[string]bool{} // has release ranges; one holds ver
+	for _, k := range order {
+		has[k.id] = true
+		if in, _ := deps.Affected(deps.Linux, ver, []deps.Range{*byRange[k]}, nil); in {
+			open[k.id] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return kernel(id) && has[id] && !open[id] }), nil
 }

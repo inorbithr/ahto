@@ -1128,25 +1128,36 @@ and has diverged from the head; two commit messages say the fix is not needed in
 
 Found (records read from the public OSV vulns endpoint, 2026-12-07): each record has one GIT range
 (introduced = a mainline commit, fixed = one stable commit) and one ECOSYSTEM range for package
-`Kernel` with stable release numbers (for example introduced 6.19.0, fixed 7.2.10). There is no
-`last_affected`, no `limit`, no unaffected marker and no mainline fix commit; `database_specific`
-holds only the converter's source. So nothing in the record says mainline is unaffected. The
-evaluator, `MatchCommits` in `src/query/commitvuln.go` (the only GIT range evaluator; the advisory
-detail code only lists the events), follows the OSV rules: introduced reached, no fixed commit
-reached. A stable-only fix is never reached from mainline, so the head was reported.
+`Kernel` with release numbers (introduced 6.19.0, 6.18.0 and 5.4.0; fixed 7.2.10, 7.2.10 and 7.1.4).
+No `last_affected`, no `limit`, no unaffected marker, no mainline fix commit or version;
+`database_specific` holds only the converter's source. The evaluator, `MatchCommits` in
+`src/query/commitvuln.go` (the only GIT range evaluator; the advisory detail code only lists
+events), follows the OSV rules: introduced reached, no fixed commit reached. A stable fix is never
+reached from mainline, so the head was reported. A first fix judged the fix commit as a backport
+"the lake has"; that does not fire in production: the demo crawls torvalds/linux master only, and
+all three stable fix commits are missing from its lake. It was dropped.
 
-Decided: on a range whose repo is the Linux kernel (`kernelKey`, mirrors folded), a fixed commit
-that the lake has, that the commit does not reach, and that does not descend from the commit, is a
-backport on another line and does not by itself keep the finding open. Kept open: a fix the lake
-does not have (the real, still open mainline flaw), a fix that descends from the commit (a fix
-still to come), a range with no fix, and every non-kernel repository. Why scoped: the kernel CNA
-writes stable fixes only, but for other projects a fix on a release branch alone does mean the
-default branch is still open. Cost of the choice: a repository that is a stable branch whose record
-lists only another branch's fix is now not reported; the ECOSYSTEM version ranges could settle that
-later.
+Decided: for a kernel range (`kernelKey`, mirrors folded) the commit ranges are checked against the
+kernel release of the head. The release is VERSION, PATCHLEVEL, SUBLEVEL and EXTRAVERSION of the
+top-level `Makefile` at the commit, read through the blob access `Analyse` already has. The
+advisory's ECOSYSTEM ranges for `Linux` are then applied with OSV's rule: affected in
+[introduced, fixed), releases ordered by number and an -rc before its release (`deps.ParseKernel`).
+A match by GIT range is dropped only when the advisory has such ranges and none holds the release.
+Interpretation of the records, written down on purpose: the CNA's conversion merges the series of a
+flaw into one range from the first affected release to the newest stable fix, and gives no
+mainline fix version. So a head on a newer series than every listed fix (mainline 7.3-rc against
+"fixed 7.2.10") counts as fixed. This assumes a stable fix was in mainline before the head; it is
+wrong only for a head in the -rc window before the mainline fix lands. A head on an older stable
+line than the fix (7.2.5 against "fixed 7.2.10") stays affected. The same literal rule over-reports for a head on a stable line that was fixed earlier than the
+merged end (a 6.6.x head against "introduced 5.4.0, fixed 7.1.4"): it is called affected. It never
+under-reports below the merged end.
+Kept as before: an advisory with no ECOSYSTEM range, a head whose release cannot be read (no
+Makefile, a lost blob), a real open flaw (no fix, or a fix above the head), and every
+non-kernel repository.
 
-Built: the `stableOnly` check in `MatchCommits` (one extra reach set per distinct fix commit, cached
-with the existing reach sets); tests `TestKernelStableOnlyFix` (kernel and non-kernel, backport,
-missing fix, fix ahead, no fix; an MCP `security_list_findings` call) fail before and pass after.
-2,004 kernel records on a tiny repo: cold findings at the head about 40-60 ms after, 50-75 ms before
-(noisy machine, no regression).
+Built: `deps.Linux`, `deps.ParseKernel` and the `kernel` comparison rule; `kernelVersion` and
+`kernelByVersion` in `MatchCommits`, which now takes the blob reader. Tests: `TestKernelByVersion`
+(mainline 7.3-rc gives no demo-shape finding; open, fixed-at-7.3.0 and GIT-only records stay;
+stable 7.2.5, no Makefile and a non-kernel repository report the demo shape; an MCP
+`security_list_findings` call in each) and `TestCompareKernel`. Cost: one Makefile read per
+kernel head that has a kernel GIT hit, plus one query on the hit advisories' ranges.
