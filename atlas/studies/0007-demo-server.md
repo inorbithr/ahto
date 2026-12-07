@@ -1939,6 +1939,18 @@ of one per unit (the advisories and speed services had the same gap).
   `https://demo.ahto.dev/` answered 200; `/`, `/proof/` and `/benchmarks/` show results and no
   "No results yet". Public safety ran clean.
 
+## Site deploy of 5beb3ac (2026-12-07)
+
+- **Shipped.** ahto-site main 5beb3ac at 04:56 UTC: the "Several repositories" limits on
+  `/proof/` are read from the bench file. Earlier the same morning `bench/latest.json` was
+  replaced by the report over all 162 runs of 2026-12-07 (the 144 lookup runs above plus 18
+  cross-repository runs); the raw runs of both parts are kept in the dated folder outside
+  `/srv/ahto-site`.
+- **Checks.** `speed/`, `bench/` and `release/` present before the rsync, copied to a dated
+  backup, excluded from it, present after; `bench/latest.json` unchanged by the deploy. Caddy
+  site file unchanged, no reload. `https://ahto.dev/`, `/proof/`, `/benchmarks/`, `/compare/`
+  and `https://demo.ahto.dev/` answered 200; no "No results yet". Public safety ran clean.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
