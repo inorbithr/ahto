@@ -35,9 +35,10 @@ type RunOptions struct {
 	// means DefaultSlice.
 	Slice int
 	// Between, when set, is called after each published slice while blobs remain. It may
-	// close l and open the lake again (ahto parse does, so a writer that waits for the
-	// lock gets it); it returns the lake the next slice writes to. An error ends the run;
-	// the slices published stay. It may return ErrYield to stop after the slice.
+	// close l, wait a moment, and open the lake again (ahto parse does, so a writer that
+	// polls for the lock gets it in the gap and the run waits its turn); it returns the
+	// lake the next slice writes to. An error ends the run; the slices published stay.
+	// It may return ErrYield to stop after the slice.
 	Between func(ctx context.Context) (*lake.Lake, error)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
@@ -288,6 +289,19 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
+	// The mirrors' objects are listed once for the whole run, not for each slice.
+	want := make([]git.OID, 0, len(tips)+len(rest))
+	for _, c := range tips {
+		want = append(want, c.oid)
+	}
+	for _, c := range rest {
+		want = append(want, c.oid)
+	}
+	homes, err := l.LocateBlobs(ctx, runner, repos, want)
+	if err != nil {
+		return st, fmt.Errorf("parse: %w", err)
+	}
+	want = nil
 	total, done := int64(len(tips)+len(rest)), int64(0)
 	slice := o.Slice
 	if slice <= 0 {
@@ -300,7 +314,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			if progress != nil {
 				progress = func(d, _ int64) { o.Progress(done+d, total) }
 			}
-			if err := runOnce(ctx, l, o, &st, runner, repos, todo[:n], old, progress); err != nil {
+			if err := runOnce(ctx, l, o, &st, runner, homes, todo[:n], old, progress); err != nil {
 				return st, err
 			}
 			done += int64(n)
@@ -334,7 +348,7 @@ func openSeen(l *lake.Lake, m lake.Manifest, format string) (*lake.Seen, error) 
 // runOnce parses todo in one lake run and publishes it. old is the seen indexes as Run
 // began, which say what was parsed before; the indexes it merges into are the current ones,
 // which also hold what an earlier runOnce of the same Run published.
-func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, repos []string, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
+func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
 	set := l.Settings().Parse
 	r, err := l.Begin(ctx)
 	if err != nil {
@@ -358,7 +372,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		wg.Go(func() { ws[i].run(ctx, jobs, cancel, inFlight) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, progress)
+	readErr := feed(ctx, l, runner, homes, todo, set, inFlight, jobs, progress)
 	close(jobs)
 	wg.Wait()
 
@@ -466,7 +480,7 @@ func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool)
 
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
-func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
+func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
 	for _, c := range todo {
 		left[c.oid] = c
@@ -500,7 +514,7 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 		}
 		return true, nil
 	}
-	err := l.EachBlob(ctx, runner, repos, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
+	err := l.ReadBlobs(ctx, runner, homes, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
 		w, err := inFlight.take(ctx, int64(len(b)))
 		if err != nil {
 			return err
