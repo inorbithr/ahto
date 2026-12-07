@@ -27,6 +27,7 @@ import {
   findingsCheck,
   feedFailed,
   gradeLetter,
+  LEVELS,
   LEVEL_TEXT,
   postureNumbers,
   underFeeds,
@@ -42,7 +43,7 @@ import { AgentMark, useAgents } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import { FeedsBanner, GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
 
 // ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
@@ -249,34 +250,32 @@ function KCrashes() {
   );
 }
 
-const GRADES = ["A", "B", "C", "D", "E", "F"];
-
-/** The first posture whose advisory feeds never synced or are stale (the grades beside it cannot be trusted), if any. */
+/** The first posture whose advisory feeds never synced or are stale (the status beside it cannot be trusted), if any. */
 const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
   const state = feedsState((all ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds }] : [])))?.feeds;
   return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
 };
 
 /** The repositories' feeds state as one, the same one the Security lens reads (the postures are cached, so no
- *  new request): what the feeds tiles, Lowest grade and Known exploited agree on. */
+ *  new request): what the feeds tiles, Security status and Known exploited agree on. */
 function useFeedState(repos: RepoLake[]) {
   const all = usePostures(repos);
   return feedsState((all.data ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds, synced: ms(x.p.feedsSynced) }] : [])));
 }
 
-function KGrades({ repos }: { repos: RepoLake[] }) {
+function KStatus({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
-  const letters = (all.data ?? []).map((x) => (x.p ? gradeLetter(x.p.grade) : "")).filter(Boolean);
-  const worst = [...GRADES].reverse().find((g) => letters.includes(g)) ?? "";
+  const levels = (all.data ?? []).filter((x) => x.p && gradeLetter(x.p.grade)).map((x) => findingsCheck(postureNumbers(x.p)).level);
   const notice = feedPosture(all.data);
-  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) || notice ? "watch" : "good";
-  const spread = GRADES.map((g) => [g, letters.filter((l) => l === g).length] as const).filter(([, n]) => n);
+  const worst = levels.length ? worstOf(levels) : "unchecked";
+  const level: Level = worst === "good" && notice ? "watch" : worst;
+  const spread = LEVELS.map((l) => [l, levels.filter((x) => x === l).length] as const).filter(([, n]) => n);
   return (
     <Kpi
-      label="Lowest grade"
-      value={all.data ? worst || "—" : "…"}
+      label="Security status"
+      value={all.data ? (levels.length ? LEVEL_TEXT[level] : "—") : "…"}
       level={all.data ? level : undefined}
-      sub={[spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? "No repository checked yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -320,7 +319,7 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
       {!all.data ? (
         <Quiet>Reading the postures…</Quiet>
       ) : !s.graded.length ? (
-        <Quiet>No repository graded yet. Security grades one from its manifests once the advisory feeds are in.</Quiet>
+        <Quiet>No repository checked yet. Security checks one from its manifests once the advisory feeds are in.</Quiet>
       ) : (
         <div className="flex flex-col gap-3">
           <p className="text-[12.5px]">
@@ -349,18 +348,18 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
             {rows.map(({ repo, p, error }) => {
               const n = postureNumbers(p);
               const check = findingsCheck(n);
-              const letter = p ? gradeLetter(p.grade) : "";
+              const checked = !!p && !!gradeLetter(p.grade);
               return (
                 <li key={repo}>
                   <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
-                    {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                    {checked ? <StatusMark level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
-                        {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
+                        {error ? "Not read" : checked ? LEVEL_TEXT[check.level] : check.answer}
                       </span>
                     </span>
-                    {n && letter ? (
+                    {n && checked ? (
                       <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
                         {num(n.findings)}
                         {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
@@ -800,7 +799,7 @@ export const BOXES: Record<string, BoxDef> = {
   "k:lake": { title: "Lake size", kind: "kpi", Body: KLake },
   "k:repos": { title: "Repositories", kind: "kpi", Body: KRepos },
   "k:crashes": { title: "Crashes", kind: "kpi", Body: KCrashes },
-  "k:grades": { title: "Lowest grade", kind: "kpi", Body: KGrades },
+  "k:grades": { title: "Security status", kind: "kpi", Body: KStatus },
   "k:sources": { title: "Advisory feeds", kind: "kpi", Body: KSources },
   "p:commits": { title: "Commits by month", kind: "panel", Body: PCommits },
   "p:security": { title: "Findings by severity", kind: "panel", Body: PSecurity },

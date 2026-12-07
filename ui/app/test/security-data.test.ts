@@ -192,7 +192,7 @@ test("findingsCheck: the posture's grade as a level, A and B good, C and D watch
   assert.deepEqual([1, 2, 3, 4, 5, 6, 0].map((g) => findingsCheck(p(g)).level), ["good", "good", "watch", "watch", "risk", "risk", "unchecked"]);
   assert.equal(findingsCheck(null).level, "unchecked");
   assert.deepEqual([findingsCheck(p(6, 10, 2)).answer, findingsCheck(p(1)).answer], ["10 findings, 2 exploited", "No known flaws"]);
-  assert.equal(findingsCheck(p(5, 4)).why, "grade E: why · 1 have a known fix");
+  assert.equal(findingsCheck(p(5, 4)).why, "why · 1 have a known fix");
   assert.deepEqual(monthFacets([{ value: "2023-12", count: "38" }, { value: "junk", count: 1 }, { value: "2024-01", count: 2n }]), [
     { start: Date.UTC(2023, 11, 1), count: 38 },
     { start: Date.UTC(2024, 0, 1), count: 2 },

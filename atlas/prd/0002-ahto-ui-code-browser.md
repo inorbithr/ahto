@@ -5038,6 +5038,26 @@ selftest key listed as a critical private key (an engine fix made elsewhere).
 - The demo's `started_at` moved eight times in 20 minutes and some loads got 502 or 503; the Linux Findings count
   also went from 5 to 3 (a newer build was deployed), so some of it was a redeploy.
 
+**Two product decisions, 2026-12-07** (added to this chunk): (A) the UI shows no letter grade anywhere, only the
+status ("Needs attention" with the checks to look at, or the all-clear); the API keeps its grade field. (B) every tab
+of the repository page and of the Security lens is in the address, survives a reload and works with Back and Forward,
+by the one existing `?tab=` scheme.
+- Found (A): the letter was drawn in `GradeMark` (Security Overview, Home's posture list), counted in Home's "Lowest
+  grade" tile, and written in the verdict line ("Grade E: ...") and in the Graded findings check ("grade E: ..."). The
+  code lens's Security summary reuses `Verdict`, so it had it too.
+- Found (B): the Security lens's tabs already were `?tab=` links. The repository Overview's tabs (Overview, Activity,
+  Hot spots, People, Security) were component state: a reload went back to Overview and Back did not undo a tab.
+- Decided: one `StatusMark` (the level's icon, colour and words) replaces `GradeMark`; the Home tile "Lowest grade"
+  is "Security status" (worst level, count per level; the saved layout key is unchanged); the grade's reason text
+  stays, the letter goes. The Overview's tabs use `overviewTabAt` / `overviewTabHref` in `code-route.ts`, over
+  `withQuery` and `useHashQuery`; a month pick still moves Overview to Activity without a history entry.
+- Built and proven: `test/code-route.test.ts` (tab address round trips, unknown tab, other query values kept; the
+  Security tabs drop the open advisory) and `test/security-data.test.ts` (the check's `why`). In headless Chrome on
+  the local public gateway, each Overview tab and each Security tab changed the address, a reload kept it, and Back and
+  Forward walked them; Home's Security and health tab and the Security Overview show no letter.
+- Not changed: the grade enum and `grade` field in the API, the CLI and `docs/*.md` (they describe the API); the
+  screenshots `docs/images/*-go-security.webp` are older captures and may still show a letter (to retake).
+
 **Decided:** a read keeps showing the last table but says "Reading…" in the panel header while it loads, and shows
 `ReadFailed` (the same card as everywhere, with Try again) when it fails, for the Findings, Dependencies and
 Advisories tabs; `useRead` keeps each key's own error so the previous question's failure is never shown for the

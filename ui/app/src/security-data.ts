@@ -417,7 +417,7 @@ export function findingsCheck(p: { grade: number; gradeReason: string; findings:
   // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
   const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
-  const why = [`grade ${g}: ${p.gradeReason}`, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
+  const why = [p.gradeReason, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
   return { ...base, level, answer, why };
 }
 

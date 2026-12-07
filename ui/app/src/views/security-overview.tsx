@@ -21,7 +21,6 @@ import {
   feedsCheck,
   FINDING_KINDS,
   findingsCheck,
-  gradeLetter,
   postureNumbers,
   int,
   kindCounts,
@@ -39,7 +38,7 @@ import type { Finding, GetPostureResponse, ListFindingsResponse } from "../sourc
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
 import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
-import { FeedsBanner, GradeMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, StatusMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
 import { type At } from "./workbench.tsx";
@@ -298,18 +297,17 @@ export function checkHref(base: string, key: string, byKind: Record<string, numb
   }
 }
 
-/** The verdict: the grade, the safety level over every check, and each check's answer, each opening its
+/** The verdict: the safety status over every check, and each check's answer, each opening its
  *  evidence in the Security lens at `base`. Shared by this tab and the code lens's Security summary. */
 export function Verdict({ posture: p, checks, base }: { posture: GetPostureResponse | null; checks: readonly Check[]; base: string }) {
   const s = safety(checks, p?.feeds);
   const byKind = kindCounts(p?.byKind ?? []);
-  const letter = p ? gradeLetter(p.grade) : "";
   return (
     <>
     <FeedsBanner posture={p} />
       <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="flex items-center gap-4">
-          <GradeMark letter={letter} level={checks[0]?.level ?? "unchecked"} size={84} />
+          <StatusMark level={s.level} size={84} />
           <SafetyRing checks={checks} level={s.level} size={118} />
         </div>
         <div className="flex min-w-0 flex-col justify-center gap-1.5">
@@ -318,7 +316,7 @@ export function Verdict({ posture: p, checks, base }: { posture: GetPostureRespo
             {verdict(s.level, s.counts)}
           </span>
           <span className="text-[13px] text-pretty">
-            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
+            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `${p.gradeReason}.` : null}
           </span>
           <span className="text-muted-foreground text-[12px]">
             {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}

@@ -22,7 +22,7 @@ import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "../charts.tsx";
 import City from "./city.tsx";
-import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
+import { formatCode, monthOf, OVERVIEW_TABS, overviewTabAt, overviewTabHref, withMonth, type Lens, type OverviewTab } from "../code-route.ts";
 import { bytesText, dayText, num, plural } from "../format.ts";
 import {
   Avatar,
@@ -36,6 +36,7 @@ import {
   type PersonFacts,
   ReadFailed,
   tabClass,
+  useHashQuery,
   useHoverPanel,
 } from "../parts.tsx";
 import {
@@ -253,8 +254,6 @@ const monthText = (ms: number) =>
 // hot spots come from the newest 400 commits with their files, one StreamHistory asking for paths (useChanges;
 // the GetCommit walk on a lake without it); the months from GetActivity.
 
-const TABS = ["Overview", "Activity", "Hot spots", "People", "Security"] as const;
-type Tab = (typeof TABS)[number];
 
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
 const timestampMsOr = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : 0);
@@ -327,7 +326,16 @@ const YEAR_CHIPS = 5;
 
 function Overview({ here }: { here: At }) {
   const play = usePlay();
-  const [tab, setTab] = useState<Tab>("Overview");
+  // The tab is in the address (`?tab=`): a link, a reload and Back and Forward land on it.
+  const { hash: addr, set: setQuery } = useHashQuery();
+  const tab: OverviewTab = overviewTabAt(addr);
+  const setTab = (t: OverviewTab) => {
+    if (t !== tab) location.hash = overviewTabHref(location.hash, t);
+  };
+  /** A picked month lists its commits on Activity, without a new history entry. */
+  const toActivity = () => {
+    if (overviewTabAt(location.hash) === "Overview") setQuery({ tab: "activity" });
+  };
   const [year, setYear] = useState<number | null>(() => {
     const m = monthOf(location.hash);
     return m === null ? null : yearOf(m);
@@ -340,7 +348,7 @@ function Overview({ here }: { here: At }) {
       setMonthState(m);
       if (m !== null) {
         setYear(yearOf(m));
-        setTab((t) => (t === "Overview" ? "Activity" : t));
+        toActivity();
       }
     };
     read();
@@ -356,7 +364,7 @@ function Overview({ here }: { here: At }) {
     if (m === month) return setMonth(null);
     setMonth(m);
     setYear(yearOf(m));
-    setTab((t) => (t === "Overview" ? "Activity" : t));
+    toActivity();
   };
   const pickYear = (y: number | null) => {
     setYear(y);
@@ -463,7 +471,7 @@ function Overview({ here }: { here: At }) {
   return (
     <div className="flex h-full flex-col overflow-auto">
       <div className="bg-background top-0 z-10 flex shrink-0 flex-wrap items-end gap-1 border-b px-4 sm:sticky">
-        {TABS.map((t) => (
+        {OVERVIEW_TABS.map((t) => (
           <button
             key={t}
             type="button"
