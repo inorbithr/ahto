@@ -680,3 +680,16 @@ func TestClaudeCostOnlyForAnthropic(t *testing.T) {
 		}
 	}
 }
+
+// ProjectOnly loads the project's settings and nothing of the user's; Isolated still wins.
+func TestClaudeProjectOnlySettings(t *testing.T) {
+	a := newClaude(Config{Auth: AuthSubscription, Model: "m1"}, nil, true)
+	args := a.args(Task{ProjectOnly: true}, false)
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "project" {
+		t.Errorf("project only: %v", args)
+	}
+	args = a.args(Task{ProjectOnly: true, Isolated: true}, false)
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "" || slices.Contains(args[i+1:], "--setting-sources") {
+		t.Errorf("isolated wins: %v", args)
+	}
+}

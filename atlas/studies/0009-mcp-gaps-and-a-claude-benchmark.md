@@ -2376,3 +2376,57 @@ Not done:
 - Two cross_repo tasks are too few for a rate; the 50% is one question files_git got
   wrong on all three seeds.
 - The home page tiles read the summary file on the server; this PR does not place it.
+
+## The claude-code arms: a billing-guarded harness (2026-12-07)
+
+Asked: add a bench arm that runs the History questions inside Claude Code itself (headless
+`claude -p`), with ahto registered and without, on a subscription login only, and build and test
+the harness without making any `claude -p` call: the owner confirms billing first.
+
+Found (code read 2026-12-07):
+
+- The plain git and ahto arms already run through the `claude -p` driver in `src/agent` with an
+  allow-list environment (`childenv`), so no key of the shell reaches it. They are sandboxed, use
+  four tools and a clone from the lake. They do not check the login, make a first call, or stop at
+  a limit. The new arms add that guard and a fresh checkout per try; they reuse the questions, the
+  grader, `makeClones`, `linkClones`, `checkClone`, `todo` and the report.
+- `ahto setup` registers the server with `claude mcp add` and copies the ahto-mcp skill to
+  `~/.claude/skills`. A try has no user config (the user's hooks and memory would leak in), so the
+  arm passes the MCP with `--mcp-config` and writes the skill to the checkout's `.claude/skills`,
+  loaded with the new `--setting-sources project`.
+- `claude auth status` prints JSON with `loggedIn`, `authMethod` (`claude.ai` for a subscription),
+  `apiProvider` and `subscriptionType`; the harness reads only those four fields (Claude Code
+  2.1.337, checked 2026-12-07; no model call).
+- The planned hard and held-out sets (about 10 questions each) are in another PR and not merged.
+
+Decided: the arms are `claude_code` and `claude_code_ahto`, run by `bench history claude-code`,
+not by `run`, so a default run can never bill a subscription. Tools: Claude Code's own set, with
+only Bash, Read, Grep, Glob (and ahto's read tools) allowed and the web denied, so the answer comes
+from the checkout or ahto. The demo gateway is named by repository (`?repo=golang/go`), since a
+gateway's ids are its own.
+
+Built: `src/bench/history/claudecode.go` (guard, first-call gate, marker, estimate, sequential
+resumable run, limit stop, per-try line), `execute` split out of `bench.run`, `Task.ProjectOnly` in
+`src/agent`, `skills.Write`, a footnote and a `usd_note` for notional dollars in the report. Tests
+use a shell script as the claude CLI and hand-written stream-json fixtures
+(`src/bench/history/testdata`); no test calls the real CLI.
+
+Run estimate (one `claude -p` run per question, arm and try):
+
+| Set | Questions | Tries | Arms | Runs |
+|---|---|---|---|---|
+| Embedded set (tasks, lookup, cross_repo) | 62 | 3 | 2 | 372 |
+| New hard set (planned) | about 10 | 3 | 2 | about 60 |
+| New held-out set (planned) | about 10 | 3 | 2 | about 60 |
+| Hard and held-out together | about 20 | 3 | 2 | about 120 |
+
+The first call adds 1 run. Each try is capped at 25 tool rounds and 10 minutes. No token or
+subscription-usage figure is estimated here: none exists for these arms until the first runs.
+
+Not proven: no `claude -p` call was made against the real CLI on purpose, so the project-only
+settings load of the skill, the `stream-json` `rate_limit` wording of a real limit, and the
+demo gateway's repository coverage are not confirmed live.
+
+An early draft of the tests used a wrong binary path in the try runner, so a first test run called the
+installed `claude` for a few tiny tries (subscription login, no key in the environment). It is
+fixed: the binary is passed through, and every test now puts a failing `claude` first on PATH.

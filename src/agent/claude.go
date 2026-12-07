@@ -157,6 +157,8 @@ func (a *claudeAgent) args(t Task, vm bool) []string {
 	}
 	if t.Isolated {
 		args = append(args, "--setting-sources", "")
+	} else if t.ProjectOnly && !vm {
+		args = append(args, "--setting-sources", "project")
 	}
 	if sandboxed {
 		args = append(args, "--settings", sandboxSettings)

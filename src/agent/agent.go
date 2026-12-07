@@ -99,6 +99,9 @@ type Task struct {
 	Allow    []string // tools (or patterns such as "Bash(git log:*)") allowed without asking
 	Deny     []string // tools it may not use, built-in or MCP ("mcp__ahto__task_add_task")
 	Isolated bool     // load no user, project or local settings: no CLAUDE.md, hooks or plugins
+	// ProjectOnly loads the project's settings and skills (Dir's .claude and CLAUDE.md) and
+	// nothing of the user's: no user hooks, plugins or memory. Isolated wins over it.
+	ProjectOnly bool
 	// Sandboxed runs the claude CLI's Bash in its OS sandbox: writes only to Dir and the
 	// temp folder, no network, and no unsandboxed escape. Bash then runs without asking;
 	// Allow and Deny still decide every other tool.

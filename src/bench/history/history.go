@@ -20,6 +20,9 @@ const Usage = `bench history: the History bench
   bench history check  [-lake DIR] [-tasks FILE]           compute every task's truth;
                                                            fail on any without one
   bench history run    [flags]                             run the arms, one JSON line per run
+  bench history claude-code [flags]                        the claude_code and claude_code_ahto arms: the
+                                                           questions asked inside Claude Code (claude -p) on
+                                                           a subscription; see atlas/rfc/0031
   bench history report [-in FILE] [-tasks FILE] [-json]    pass@1, pass^k, tokens, time,
                                                            dollars, paired CIs; -json writes
                                                            the ahto.bench.history/v1 document
@@ -56,6 +59,8 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdCheck(ctx, args[1:], stdout)
 	case "run":
 		err = cmdRun(ctx, args[1:], stdout, stderr)
+	case "claude-code":
+		err = cmdClaudeCode(ctx, args[1:], stdout, stderr)
 	case "report":
 		err = cmdReport(args[1:], stdout)
 	case "grade":
