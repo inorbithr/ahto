@@ -4739,12 +4739,17 @@ Decided:
   The repository still has one visible job (`ActiveJob`, `sync`, `Sync` return it). When it runs again it opens the lake,
   parses the rest from the seen index and finishes as done with the first pass's result. Step counts continue from the
   blobs done, over the whole job's total.
-- A push or change that arrives while the continuation is queued (`follow`) clears `resume`: the job then crawls first,
-  then parses what is left, so the new commits are not missed and no second job appears.
+- A push or change that arrives while the continuation is queued (`follow`) sets `recrawl`: the job then crawls first,
+  then parses what is left, so the new commits are not missed and no second job appears. If that crawl is unchanged
+  (`Fresh` skips the steps after it), the job still runs the parse with `ParseOnly`, and keeps the first pass's result;
+  the gate found 155 of 162 blobs parsed without this. The step counts continue from `ParseBase` on this path too.
+- An add job has no repository until its crawl publishes; on a yield it takes `Repo` and `RepoName` from the crawl's
+  result, so `follow` and `ActiveJob` find the queued continuation and a push does not make a second job.
 - `Options.ParseSlice` sets the slice (default `parse.DefaultSlice`, 50,000 blobs).
 
 Built: `TestParseYieldsToQueuedJob` in `src/syncer/syncer_test.go`: a long job (6 Go blobs, slice 1) and a queued second
 job; the second starts before the first finishes, the repository has one job, the counts only rise, 7 blobs are parsed
 in the end. With `othersWait` forced to false the second job starts after the first finished and the test fails.
 
-Not done: a job that yields on every slice behind a steady stream of webhooks parses slowly; the slice is the knob.
+Not done: jobs live in memory, so a queued continuation is forgotten when the gateway restarts, and the next sync of
+an unchanged repository does not parse the rest (the schedule's `Fresh` skip); `ahto parse` catches it up. A job that yields on every slice behind a steady stream of webhooks parses slowly; the slice is the knob.
