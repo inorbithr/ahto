@@ -37,7 +37,7 @@ func TaskCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "task",
 		Usage:       "list, add, change and plan the tasks of this node",
-		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
+		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at --listen or protocol.listen.",
 		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
@@ -675,15 +675,15 @@ func pages(page func(token string) (string, error)) error {
 // withTasks calls fn with the task service. It opens the store in this process, as
 // `ahto function` opens the lake, with the options `ahto serve` gives it. When another
 // process holds the file, most likely a running gateway, it calls that gateway's gRPC
-// port at protocol.listen; --gateway names the gateway and skips the store.
+// port at protocol.listen; --listen (or --gateway) names the gateway and skips the store.
 func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServiceClient) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
-	if addr := cmd.String("gateway"); addr != "" {
-		return plain(viaGateway(ctx, cfg, addr, fn))
+	if gatewayDialed(cmd) {
+		return plain(viaGateway(ctx, cfg, gatewayTarget(cfg, cmd), fn))
 	}
 	st, openErr := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
 	if openErr != nil {
-		addr := gatewayAddr(cfg.Protocol.Listen)
+		addr := gatewayTarget(cfg, cmd)
 		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
 			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))

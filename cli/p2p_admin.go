@@ -67,13 +67,13 @@ func serveAdmin(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Serv
 	return func() {}
 }
 
-// withP2PGateway is withGateway for P2PService. Without --gateway and with
+// withP2PGateway is withGateway for P2PService. Without --listen and with
 // protocol.allow_remote it asks the admin gateway on loopback first (the main port leaves
 // P2PService out when it has no sign-in); when nothing listens there (sign-in is on, or
 // the admin listener is off) it asks the main gateway as withGateway does.
 func withP2PGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
-	if addr := adminAddr(cfg, false); addr != "" && cmd.String("gateway") == "" {
+	if addr := adminAddr(cfg, false); addr != "" && !gatewayDialed(cmd) {
 		if h, p, err := net.SplitHostPort(addr); err == nil {
 			actx := ctx
 			if t := adminWriteToken(cfg); t != "" {

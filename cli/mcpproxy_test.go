@@ -155,3 +155,34 @@ func TestMCPProxyNonObjectLines(t *testing.T) {
 		t.Errorf("last %s, gateway calls %d", lines[7], calls.Load())
 	}
 }
+
+// A --url with no port is dialed on the scheme's default port, as setup writes it: the
+// headers are made for 127.0.0.1:80, not the bare host.
+func TestMCPProxyDialsDefaultPort(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var asked []string
+	old := proxyHeaders
+	proxyHeaders = func(_ context.Context, _ Settings, addr string, _ bool) (map[string]string, error) {
+		asked = append(asked, addr)
+		return map[string]string{}, nil
+	}
+	t.Cleanup(func() { proxyHeaders = old })
+	for url, want := range map[string]string{
+		"http://127.0.0.1/mcp":      "127.0.0.1:80",
+		"https://127.0.0.1/mcp":     "127.0.0.1:443",
+		"http://127.0.0.1:8088/mcp": "127.0.0.1:8088",
+		"http://[::1]/mcp":          "[::1]:80",
+	} {
+		asked = nil
+		var in, out bytes.Buffer
+		in.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n")
+		cmd := MCPProxyCommand()
+		cmd.Reader, cmd.Writer = &in, &out
+		if err := cmd.Run(t.Context(), []string{"mcp-proxy", "--url", url}); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) == 0 || asked[0] != want {
+			t.Errorf("--url %s: headers asked for %v, want %s", url, asked, want)
+		}
+	}
+}

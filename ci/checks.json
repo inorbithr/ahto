@@ -35,6 +35,7 @@
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "build:race:test", "run": "mise run build:race:test", "inputs": ["scripts/build.sh", "scripts/build-race-test.sh", "@go", "mise.toml"], "needs": ["go"]},
     {"name": "build:light", "run": "mise run build:light", "inputs": ["@go", "mise.toml"], "needs": ["go"]},
     {"name": "write-gate:probe", "run": "mise run write-gate:probe", "inputs": ["@go"], "needs": ["go"]},
     {"name": "ingest-gate:probe", "run": "mise run ingest-gate:probe", "inputs": ["@go"], "needs": ["go"]},

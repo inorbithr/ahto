@@ -203,7 +203,7 @@ func (nd *Node) dialMembers(ctx context.Context) {
 			delete(nd.tried, m.ID) // it dialed this node, or a lookup reached it, while the run waited
 			continue
 		}
-		known := len(nd.h.Peerstore().Addrs(m.ID)) > 0
+		known := nd.pruneAddrs(m.ID) > 0
 		if !known {
 			if routable == 0 {
 				routable = -1
@@ -226,6 +226,10 @@ func (nd *Node) dialMembers(ctx context.Context) {
 			if t.fails == 1 {
 				ev = nd.lg.Info()
 			}
+			if nd.pruneAddrs(m.ID) == 0 {
+				// The raw dial list names every address tried; the reason is shorter.
+				err = errNoDialable
+			}
 			ev.Err(err).Str("network", nd.n.ID).Str("peer", m.ID.String()).Str("name", m.Name).
 				Int("routing", nd.RoutingTableSize()).Int("fails", t.fails).Dur("retry", t.wait).
 				Msg("p2p: member not reached")
@@ -236,6 +240,10 @@ func (nd *Node) dialMembers(ctx context.Context) {
 			Int("routing", nd.RoutingTableSize()).Msg(reachedMsg(known))
 	}
 }
+
+// errNoDialable is the reason a member is not reached when the only addresses known for
+// it are its pod or loopback ones, or none: it announces nothing another network can dial.
+var errNoDialable = errors.New("no dialable address known: the member announces only private, loopback or link-local addresses (set announce on it)")
 
 // reachedMsg is the log line for a member reached: known says the peerstore held an
 // address for it, so the dial needed no DHT lookup first. When every known address fails,
