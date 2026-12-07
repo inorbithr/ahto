@@ -2444,3 +2444,32 @@ Estimate, nothing run: 21 questions x 3 tries x 3 arms (files_git, files_git_aht
 ahto_only) is 189 agent tries: 33 hard and 30 held out per arm, so 99 and 90 over three arms. With two arms it is 126. Earlier lookup runs cost 0.011 to 0.025
 USD and about 1.2 tool calls a try; ten-turn hard tries are likely to cost several times
 that, so a rough 10 to 25 USD for 189 tries, to be replaced by a measured figure.
+
+Answers as `bench history check` printed them (accepted answer; for authors the winner's
+commits and the runner-up's):
+
+| Question | Repo | Accepted |
+|---|---|---|
+| hard-impact-go-01 `indirectInterface`, src/text/template | go | 29 |
+| hard-impact-go-02 `appendFoldedRange`, src/regexp/syntax | go | 16 |
+| hard-impact-go-03 `appendEscapedRune`, src/strconv | go | 17 |
+| hard-introduced-go-01 "cookiejar: internal error in punycode encoding" | go | ffa0f830 |
+| hard-introduced-go-02 "use of builtin %v not in function call" | go | 8c195bdf |
+| hard-introduced-tokio-01 "provided length would overflow after adjustment" | tokio | b9db119b |
+| hard-who_to_ask-go-01 src/cmd/link (29, 22) | go | cherry mui / cherryyz@google.com |
+| hard-who_to_ask-go-02 src/go/types (55, 35) | go | gri@golang.org / robert griesemer |
+| hard-who_to_ask-tokio-01 tokio/src/sync (12, 5) | tokio | alice ryhl / aliceryhl@google.com |
+| hard-co_change-go-01 src/os/exec (17, 12) | go | src/os |
+| hard-co_change-tokio-01 tokio/src/time (49, 39) | tokio | tokio/tests |
+| held_out-cobra-01 commits to command.go | cobra | 251 |
+| held_out-cobra-02 deletion of command_go120.go | cobra | 40b5bc14 |
+| held_out-cobra-03 first path of completions.go | cobra | custom_completions.go |
+| held_out-cobra-04 blame of line 101, bash_completionsV2.go | cobra | marc khouzam / marc.khouzam@montreal.ca |
+| held_out-cobra-05 people committing since 2026-01-01 | cobra | 5 |
+| held_out-ripgrep-01 top file of crates/searcher since 2025-01-01 (9, 7) | ripgrep | crates/searcher/Cargo.toml |
+| held_out-ripgrep-02 first commit naming `anyhow` in Cargo.toml | ripgrep | 92c81b12 |
+| held_out-ripgrep-03 message with "exorbitant memory usage" | ripgrep | 2a6532ae |
+| held_out-ripgrep-04 creation of build.rs | ripgrep | 92dc402f |
+| held_out-ripgrep-05 last author of crates/core/flags/mod.rs | ripgrep | andrew gallant / jamslam@gmail.com |
+
+The thinnest margin is held_out-ripgrep-01 (9 against 7).
