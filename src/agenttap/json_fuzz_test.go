@@ -3,6 +3,8 @@ package agenttap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -45,6 +47,7 @@ func FuzzSkipValue(f *testing.F) {
 		f.Add([]byte(requestBody(2)))
 	}
 	for _, s := range []string{
+		` { "a" : [1, {"b":null}] , "c\"d":"e" } `, `[1,"x",true,{},[]]`, `{"a":1e5,"b":-0.5}`,
 		``, ` `, " \t\r\n", `1`, `-0.5e+3`, `true`, `false`, `null`, ` null `, `nul`, `tru`, `01`, `1.`, `-`,
 		`"a\"b"`, `"a\\\\"`, `"a\\\"`, `"\\"`, `"é"`, `"😀"`, `"\ud83d"`, `"\ude00\ud83d"`, `"\u12"`, `"\uzzzz"`, `"\x"`, `"abc`,
 		`{}`, `[]`, `{"a":1}`, `{"a":1,"a":2}`, `{"a" 1}`, `{"a":}`, `{,}`, `[1,]`, `[,1]`, `{"a":1`, `[1,2`, `{]`, `[}`, `]`, `}`, `,`, `:`,
@@ -126,4 +129,52 @@ func walkBounded(t *testing.T, b []byte) {
 			}
 		}
 	}
+}
+
+// compact is v with its insignificant space removed; it fails the test when v is not one
+// valid JSON value.
+func compact(t *testing.T, v []byte) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := json.Compact(&b, v); err != nil {
+		t.Fatalf("value %q: %v", v, err)
+	}
+	return b.String()
+}
+
+// walkJSON lists v's members (raw key, compact value) or elements (compact value) with
+// encoding/json. A key is listed as written between its quotes.
+func walkJSON(t *testing.T, v []byte) []string {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(v))
+	tok, err := dec.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	isObject := tok == json.Delim('{')
+	var out []string
+	for dec.More() {
+		if isObject {
+			// The key's raw bytes: encoding/json unescapes them, so read the key again
+			// from the input at the offset the decoder reached.
+			start := skipWS(v, int(dec.InputOffset()))
+			if v[start] == ',' {
+				start = skipWS(v, start+1)
+			}
+			if _, err := dec.Token(); err != nil {
+				t.Fatal(err)
+			}
+			end := skipString(v, start)
+			out = append(out, string(v[start+1:end-1]))
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, compact(t, raw))
+	}
+	if _, err := dec.Token(); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	return out
 }

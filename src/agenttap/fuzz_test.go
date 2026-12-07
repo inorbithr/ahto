@@ -1,10 +1,7 @@
 package agenttap
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"reflect"
 	"testing"
@@ -125,102 +122,4 @@ func FuzzRawString(f *testing.F) {
 		}
 		checkString(t, v)
 	})
-}
-
-// FuzzWalk: the walkers read every valid object or array the way encoding/json does: the
-// same members and elements, in order, and never call it bad.
-func FuzzWalk(f *testing.F) {
-	for _, s := range []string{`{}`, `[]`, ` { "a" : [1, {"b":null}] , "c\"d":"e" } `, `[1,"x",true,{},[]]`, `{"a":1e5,"b":-0.5}`} {
-		f.Add([]byte(s))
-	}
-	f.Add([]byte(requestBody(2)))
-	f.Fuzz(func(t *testing.T, v []byte) {
-		if !json.Valid(v) {
-			return
-		}
-		i := skipWS(v, 0)
-		if skipValue(v, i) != len(bytes.TrimRight(v, " \t\r\n")) {
-			t.Fatalf("skipValue(%q) = %d", v, skipValue(v, i))
-		}
-		var got []string
-		switch v[i] {
-		case '{':
-			m, _ := object(v)
-			for {
-				k, val, ok := m.next()
-				if !ok {
-					break
-				}
-				got = append(got, string(k), compact(t, val))
-			}
-			if m.bad {
-				t.Fatalf("object(%q) went bad", v)
-			}
-		case '[':
-			e, _ := array(v)
-			for {
-				val, ok := e.next()
-				if !ok {
-					break
-				}
-				got = append(got, compact(t, val))
-			}
-			if e.bad {
-				t.Fatalf("array(%q) went bad", v)
-			}
-		default:
-			return
-		}
-		if want := walkJSON(t, v); !reflect.DeepEqual(got, want) {
-			t.Fatalf("walk(%q):\n got %q\nwant %q", v, got, want)
-		}
-	})
-}
-
-// compact is v with its insignificant space removed; it fails the test when v is not one
-// valid JSON value.
-func compact(t *testing.T, v []byte) string {
-	t.Helper()
-	var b bytes.Buffer
-	if err := json.Compact(&b, v); err != nil {
-		t.Fatalf("value %q: %v", v, err)
-	}
-	return b.String()
-}
-
-// walkJSON lists v's members (raw key, compact value) or elements (compact value) with
-// encoding/json. A key is listed as written between its quotes.
-func walkJSON(t *testing.T, v []byte) []string {
-	t.Helper()
-	dec := json.NewDecoder(bytes.NewReader(v))
-	tok, err := dec.Token()
-	if err != nil {
-		t.Fatal(err)
-	}
-	isObject := tok == json.Delim('{')
-	var out []string
-	for dec.More() {
-		if isObject {
-			// The key's raw bytes: encoding/json unescapes them, so read the key again
-			// from the input at the offset the decoder reached.
-			start := skipWS(v, int(dec.InputOffset()))
-			if v[start] == ',' {
-				start = skipWS(v, start+1)
-			}
-			if _, err := dec.Token(); err != nil {
-				t.Fatal(err)
-			}
-			end := skipString(v, start)
-			out = append(out, string(v[start+1:end-1]))
-		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, compact(t, raw))
-	}
-	if _, err := dec.Token(); err != nil && !errors.Is(err, io.EOF) {
-		t.Fatal(err)
-	}
-	return out
 }
