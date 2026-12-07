@@ -2067,3 +2067,31 @@ Not proven: a full day of scheduled syncs on the live unit with the new slicing,
 - The engine fixes for unknown authors (the 2026-11-27 section above): decoding non-UTF-8
   idents, `.mailmap`, and GitHub logins, then a re-crawl or backfill of all five
   repositories. Sent to the ahto session.
+
+## Dev gateway memory on a laptop (2026-12-07)
+
+Asked: `scripts/dev-all.sh` started the dev gateway with no limits on the default lake, which
+holds very large repositories, and it reached 20 GB more than once on a Mac.
+
+Found: the defaults are `query_memory` 50% of RAM for DuckDB, a Go soft limit of 75% of RAM
+less that, and `search_memory` 1GiB (docs/configuration.md). They suit a server; on a big
+Mac nothing stops the process. There is no development config file in the repository, and a
+`--config` layer is only read when passed, so a file would not reach `ahto serve --env
+development` by itself. Every setting has its own `AHTO_*` variable (`src/config/source.go`
+`Env`), so no new mechanism is needed. `mise run dev` (`go run ... --env development serve`)
+had the same gap; `mise run serve` is documented as "the settings as they are" and is left.
+
+Decided: `scripts/lib/dev-limits.sh` exports `GOMEMLIMIT=2GiB`,
+`AHTO_LAKE_LIMITS_QUERY_MEMORY=2GB` and `AHTO_LAKE_LIMITS_SEARCH_MEMORY=512MiB` unless the
+caller set them, and prints one line saying so. `dev-all.sh` and `mise run dev` source it.
+GOMEMLIMIT is needed as well: with it set, the gateway skips its own 75%-less-query_memory
+calculation (cli/settings.go).
+
+Built and proved: `scripts/dev-limits-test.sh` (`mise run dev:limits:test`) checks the
+defaults reach a child process, the caller's values win, the message is one line, both
+scripts source the helper, and `ahto config` reads both variables. Peak RSS (VmHWM) of the
+gateway started by the real script on a 15 GB lake with the Linux kernel, on a 247 GB Linux
+build host, under four code searches and two History-style listings: 1.94 GB with the limits
+against 2.40 GB with the old script. The host's memory is large, so the old defaults did not
+reach the Mac's 20 GB in this short workload; the limits are a ceiling, not a measured cure.
+The Mac's growth was not reproduced.

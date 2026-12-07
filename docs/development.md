@@ -231,6 +231,14 @@ mise run ui:build       # build it into ui/app/dist
 mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
 ```
 
+`mise run dev:all` and `mise run dev` start the gateway with memory limits
+(`scripts/lib/dev-limits.sh`): `GOMEMLIMIT=2GiB`, `lake.limits.query_memory` 2GB and
+`lake.limits.search_memory` 512MiB. A gateway with the server defaults, on a laptop whose
+default lake holds very large repositories, reached 20 GB. The script prints one line with
+the values it applied. To raise one, export it first, for example
+`GOMEMLIMIT=6GiB AHTO_LAKE_LIMITS_QUERY_MEMORY=4GB mise run dev:all`; a value already in your
+environment is kept. `mise run serve` and a plain `ahto serve` keep the defaults.
+
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.
 
