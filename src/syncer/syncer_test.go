@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -618,5 +619,333 @@ func TestParseFailureFailsTheJob(t *testing.T) {
 	}
 	if y.lakeSeq(t) == 0 {
 		t.Fatal("the crawl was not published")
+	}
+}
+
+// threeBlobs is a repository of three Go files, so a parse has three blobs to do.
+func threeBlobs(t *testing.T) string {
+	t.Helper()
+	src := gittest.Init(t)
+	for i := range 3 {
+		gittest.Commit(t, src, "f"+string(rune('a'+i))+".go", "package p\n\nfunc F() {}\n// "+string(rune('a'+i))+"\n", "c")
+	}
+	return src
+}
+
+// TestUnchangedSyncFinishesAPartialParse (#1114): a parse that stopped (here a full disk;
+// a gateway restart loses the queued continuation the same way) leaves blobs unparsed, and
+// a sync that finds no new commits used to skip the parse, so they stayed until ahto parse.
+// It parses them now, and a sync after that, with nothing left, does not parse or publish.
+func TestUnchangedSyncFinishesAPartialParse(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	s.Parse.MinFree = 1 << 60 // the parse stops before its first slice
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	if j = wait(t, y, j.ID); j.State != StateFailed {
+		t.Fatalf("add finished as %+v, want failed", j)
+	}
+	if n := parsedBlobs(t, y); n != 0 {
+		t.Fatalf("%d blobs parsed, want none", n)
+	}
+	y.settings.Parse.MinFree = 0 // room again
+	j, err = y.Sync(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
+		t.Fatalf("sync finished as %+v, want done and unchanged", j)
+	}
+	if n := parsedBlobs(t, y); n != 3 {
+		t.Fatalf("%d blobs parsed after an unchanged sync, want the 3 left", n)
+	}
+}
+
+// TestUnchangedSyncWithNothingLeftSkipsTheParse: the extra check of an unchanged sync is the
+// parse stage's own listing of the repository's unparsed blobs. With none left no parse
+// runs, nothing is published, and the check is cheap (the time is logged).
+func TestUnchangedSyncWithNothingLeftSkipsTheParse(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || parsedBlobs(t, y) != 3 {
+		t.Fatalf("add finished as %+v", j)
+	}
+	y.Close()
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	_, in, o, err := Again(l, j.Repo, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SkipUnchanged = true // as a scheduled sync: no crawl run row
+	var out strings.Builder
+	var parseSteps int
+	ro := RefreshOptions{Progress: func(p crawl.Progress) {
+		if p.Stage == crawl.StageParse && p.Total > 0 {
+			parseSteps++
+		}
+	}}
+	run := func(ro RefreshOptions) (crawl.Result, time.Duration) {
+		t0 := time.Now()
+		res, err := Run(t.Context(), l, in, o, ro, zerolog.New(&out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, time.Since(t0)
+	}
+	seq := l.Current().Seq
+	var with, without time.Duration
+	const n = 5
+	for range n {
+		res, d := run(ro)
+		with += d
+		if res.Status != crawl.StatusUnchanged {
+			t.Fatalf("status %s, want unchanged", res.Status)
+		}
+		_, d = run(RefreshOptions{NoParse: true})
+		without += d
+	}
+	if parseSteps != 0 || strings.Contains(out.String(), "parsed the new source files") {
+		t.Fatalf("a parse ran with nothing left: %d steps, log:\n%s", parseSteps, out.String())
+	}
+	if l.Current().Seq != seq {
+		t.Fatalf("the lake was published (seq %d, was %d) with nothing to parse", l.Current().Seq, seq)
+	}
+	t.Logf("unchanged sync, mean of %d: %s with the check, %s without (%s for the check)", n, with/n, without/n, (with-without)/n)
+}
+
+// TestShutdownDoesNotFailTheJob: a gateway that stops cancels the running job. That is not
+// a failure: the job is not failed, and the schedule is not delayed by retryAfter.
+func TestShutdownDoesNotFailTheJob(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	repo, err := y.Find(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.write <- struct{}{} // the write slot is taken: the next job waits for it
+	sj, err := y.sync(repo, TriggerSchedule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for y.waiting.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	y.Close() // the shutdown cancels the job
+	sj, _ = y.Job(sj.ID)
+	if sj.Active() || sj.State != StateFailed || sj.Error != ErrStopped.Error() {
+		t.Fatalf("a job cut short by the shutdown is %+v, want a finished job with the stopped error", sj)
+	}
+	y.mu.Lock()
+	_, delayed := y.failed[repo.RepoID]
+	y.mu.Unlock()
+	if delayed {
+		t.Fatal("a shutdown set the retry delay")
+	}
+}
+
+// TestShutdownInsideAParseSlice: the cancel comes while the parse runs, not while the job
+// waits. The job ends with the stopped error and no retry delay; the slices published stay,
+// and a sync of the next process finishes the parse.
+func TestShutdownInsideAParseSlice(t *testing.T) {
+	src := gittest.Init(t)
+	for i := range 40 {
+		name := "f" + strconv.Itoa(i) + ".go"
+		if err := os.WriteFile(filepath.Join(src, name), []byte("package p\n\nfunc F"+strconv.Itoa(i)+"() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, src, "add", "-A")
+	gittest.Git(t, src, "commit", "-q", "-m", "c")
+	s := settings(t)
+	y, err := New(s, Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(y.Close)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices := 0
+	y.afterSlice = func() { // runs on the job's goroutine, between two slices
+		if slices++; slices == 2 {
+			y.cancel()
+		}
+	}
+	y.Start()
+	y.wg.Wait()
+	j, _ = y.Job(j.ID)
+	if j.State == StateDone {
+		t.Skipf("the parse ended before the cancel could land: %+v", j)
+	}
+	if j.State != StateFailed || j.Error != ErrStopped.Error() {
+		t.Fatalf("job cut inside the parse is %+v, want failed with the stopped error", j)
+	}
+	y.mu.Lock()
+	_, delayed := y.failed[j.Repo]
+	y.mu.Unlock()
+	if delayed {
+		t.Fatal("a shutdown inside the parse set the retry delay")
+	}
+	if n := parsedBlobs(t, y); n == 0 || n >= 40 {
+		t.Fatalf("%d blobs parsed, want some but not all of 40", n)
+	}
+	y2 := newSyncer(t, s)
+	y2.Start()
+	sj, err := y2.Sync(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sj = wait(t, y2, sj.ID); sj.State != StateDone || parsedBlobs(t, y2) != 40 {
+		t.Fatalf("the next process's sync is %+v with %d blobs parsed, want done and 40", sj, parsedBlobs(t, y2))
+	}
+}
+
+// TestUnchangedSyncCostWithAParsedSnapshot: once a process has finished the parse of a
+// snapshot, an unchanged sync does not list the repository's blobs. On a repository of 3,000
+// files the unchanged Run is timed with the listing (parse-only pass, as in the first
+// version of #1120) and with the mark; the times are logged.
+func TestUnchangedSyncCostWithAParsedSnapshot(t *testing.T) {
+	src := gittest.Init(t)
+	const files = 3000
+	for i := range files {
+		d := filepath.Join(src, "d"+strconv.Itoa(i%30))
+		_ = os.MkdirAll(d, 0o750)
+		if err := os.WriteFile(filepath.Join(d, "f"+strconv.Itoa(i)+".go"), []byte("package p\n\nfunc F"+strconv.Itoa(i)+"() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, src, "add", "-A")
+	gittest.Git(t, src, "commit", "-q", "-m", "c")
+	s := settings(t)
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marks ParseMarks
+	first, err := Run(t.Context(), l, in[0], crawl.Options{}, RefreshOptions{Marks: &marks}, zerolog.Nop())
+	if err != nil || !marks.Done(first) {
+		t.Fatalf("first run: %+v, %v; want the snapshot marked parsed", first, err)
+	}
+	_, in2, o, err := Again(l, first.RepoID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SkipUnchanged = true
+	timeRun := func(ro RefreshOptions) time.Duration {
+		var best time.Duration
+		for i := range 5 {
+			t0 := time.Now()
+			if _, err := Run(t.Context(), l, in2, o, ro, zerolog.Nop()); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(t0); i == 0 || d < best {
+				best = d
+			}
+		}
+		return best
+	}
+	list, mark := timeRun(RefreshOptions{}), timeRun(RefreshOptions{Marks: &marks})
+	t.Logf("unchanged sync of %d files, best of 5: %s with the listing, %s with the mark", files, list, mark)
+	if mark >= list {
+		t.Fatalf("the mark did not make the unchanged sync cheaper: %s against %s", mark, list)
+	}
+}
+
+// TestParseErrorOfAScheduledSyncStaysFailed: a real parse error, here the full disk, still
+// fails the job and delays its next scheduled run, also when the sync found no new commits.
+func TestParseErrorOfAScheduledSyncStaysFailed(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	s.Parse.MinFree = 1 << 60
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = wait(t, y, j.ID)
+	repo, err := y.Find(t.Context(), j.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj, err := y.sync(repo, TriggerSchedule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sj = wait(t, y, sj.ID)
+	if sj.State != StateFailed || !strings.Contains(sj.Error, "not enough free disk space") {
+		t.Fatalf("scheduled sync finished as %+v, want failed with the disk error", sj)
+	}
+	y.mu.Lock()
+	_, delayed := y.failed[repo.RepoID]
+	y.mu.Unlock()
+	if !delayed {
+		t.Fatal("a failed scheduled sync did not set the retry delay")
+	}
+}
+
+// TestRemoveForgetsTheParseMark: a repository removed and added again has the same snapshot
+// id, so a mark that survived the removal would skip the listing after a re-add whose parse
+// stopped.
+func TestRemoveForgetsTheParseMark(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || !y.marks.Done(*j.Result) {
+		t.Fatalf("add finished as %+v, marked %v", j, j.Result != nil && y.marks.Done(*j.Result))
+	}
+	if _, err := y.Remove(t.Context(), j.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if y.marks.Done(*j.Result) {
+		t.Fatal("the mark survived the removal")
+	}
+	// Added again, the repository is marked again only by a parse that finishes.
+	if j, err = y.Add(AddRequest{URL: src}); err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || !y.marks.Done(*j.Result) {
+		t.Fatalf("re-add finished as %+v", j)
 	}
 }

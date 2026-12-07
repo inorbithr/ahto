@@ -4814,3 +4814,40 @@ by about 10 times (the real syntax_nodes output of a 48,000 blob lake was about 
 lake's own published parse files (manifest bytes over the source bytes in `parse_status`) with 25 percent headroom; without
 history it is 1 with syntax_nodes and 0.5 without (measured on a 6,373 file lake: 0.93 and 0.23). `min_free_bytes` stays
 the one rule: positive is the reserve, 0 is no reserve, negative turns the check off. Tests: `TestCheckSpaceEstimate`.
+
+## An unchanged sync finishes a partial parse, and a shutdown does not fail the job (2026-12-07, issue 1114)
+
+Asked: sync jobs live in memory, so a queued parse continuation is lost when the gateway restarts, and a parse that
+failed (a full disk, section above) is not resumed either. The next sync of that repository finds nothing new, `Fresh`
+skips the steps after the crawl, and the rest of the backlog stays unparsed until `ahto parse` or a sync with new
+commits. Also: a gateway stop in the middle of a parse left the job `failed` and delayed its next scheduled run by up to
+`retryAfter` (10 minutes).
+
+Found: the parse stage already lists a repository's own unparsed blobs (`parse.candidates` with `Repos`, the seen index
+and `parse_status`), and returns at once when the list is empty. There is no second check to write.
+
+Decided:
+
+- `syncer.Run`: when the sync is `Fresh`, it still runs `Refresh` with `ParseOnly` (no read models, no functions) for the
+  repository. The check is the parse stage's own listing; there is no second check to write.
+- Review found the listing costs real time under the write lock on a big lake, on every unchanged sync. `ParseMarks`
+  (in memory, `syncer.go`) remembers the snapshot id of each repository whose parse ran to its end in this process
+  (not yielded, not failed, not cut short, parsing on). An unchanged sync whose snapshot is marked skips the listing.
+  A restart empties the marks, so the first unchanged sync of each repository lists once, which is what finishes a parse
+  the restart cut short. The extraction version cannot move inside a process, so the snapshot is the whole key. Blobs no
+  mirror has are listed again by every parse run; a run that ended without error counts them as done, so they cost
+  nothing more until the snapshot changes. The marks were chosen over a marker in the manifest or `parse_status` because
+  those would need a schema change and be written on every crawl.
+- Jobs stay in memory. The unchanged-sync resume covers the restart case.
+- A job whose error comes with a cancelled syncer context and wraps `context.Canceled` (gateway shutdown) ends as
+  `failed` with the error `stopped: the gateway shut down` (`ErrStopped`) and sets no `retryAfter`. The job states have
+  no cancelled or stopped state, and `queued` would leave a job nothing runs, which `wait` and `follow` would take for
+  live. A parse cut by the cancel reports it as a git process error, so `Refresh` wraps it with `context.Canceled`,
+  unless it is the out-of-space error, which stays a plain failure.
+
+Built: `TestUnchangedSyncFinishesAPartialParse`, `TestUnchangedSyncWithNothingLeftSkipsTheParse`,
+`TestUnchangedSyncCostWithAParsedSnapshot`, `TestShutdownDoesNotFailTheJob`, `TestShutdownInsideAParseSlice`,
+`TestParseErrorOfAScheduledSyncStaysFailed` in `src/syncer/syncer_test.go`. Cost, unchanged sync of a 3,000 file
+repository, best of 5: 60 ms with the listing, 25 ms with the mark. The listing grows with the lake's blob tables (the
+repository's own part is scoped by `own`, but the seen index and `parse_status` are read lake-wide), so on a lake of
+millions of blobs it is seconds a sync under the write lock; the mark removes it for every unchanged sync after the first.
