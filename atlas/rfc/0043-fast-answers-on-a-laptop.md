@@ -380,10 +380,18 @@ anything set the Go memory limit from the cgroup?
 
 ### Decided
 
-1. At startup, with no `GOMEMLIMIT`, the gateway sets the Go soft limit to 90% of the
+1. At startup, with no `GOMEMLIMIT`, the gateway sets the Go soft limit to 75% of the
    memory it may use (the machine's, or its cgroup v2 `memory.max`, the lowest up the tree),
    less `query_memory`, never below a quarter of it. One log line names it. An owner's
-   `GOMEMLIMIT` wins.
+   `GOMEMLIMIT` wins. `search_memory` is not taken off: the code and search index text is
+   Go heap, so it stays inside this limit. The free quarter is for what no budget counts:
+   DuckDB past its `memory_limit`, cgo (tree-sitter, index builds) and stacks.
+   Note (2026-12-07): the first share was 90%. On a 10 GiB unit with `query_memory` 4GB that
+   gave a Go limit of 5.66 GB, so Go plus DuckDB was 9.66 GB and 0.34 GB was left; the
+   kernel OOM-killed the unit four times that day (anon-rss 9.8 GB at the last). With 75%
+   the limit is 4.05 GB, Go plus `query_memory` is 75% of the unit and 25% is free. A host
+   with `GOMEMLIMIT=4GiB` and `query_memory` 3GB, nine parallel history, upkeep and
+   activity calls peaked at 6.9 GB with no kill.
 2. `sysmem.Total` is the lower of the machine's memory and the cgroup's, so every share
    (`query_memory`, `answer_memory`, `search_memory`) means a share of what the process may
    use.
