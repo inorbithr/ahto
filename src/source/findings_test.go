@@ -236,19 +236,34 @@ func TestVersionRangesDecide(t *testing.T) {
 		{"version from a release tag, SEMVER ranges", libSemver, nil, "v2.1.0", "0102 0103 0104"},
 		{"version from a release tag, ECOSYSTEM ranges do not apply", lib, nil, "v2.1.0", all},
 		{"tag that is no release", libSemver, nil, "nightly", all},
+		// A hyphen alone is no pre-release: a packaging or post-release suffix does not sort
+		// below its release, so the file may be ahead of the commit (found 2026-12-07, #1106).
+		{"file with a packaging suffix 2.1.0-1 is not trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "", all},
+		{"file with a distro suffix 2.1.0-r1 is not trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-r1"}`}, "", all},
+		{"VERSION file with a post-release suffix 2.1.0-2 is not trusted", libSemver, map[string]string{"VERSION": "2.1.0-2\n"}, "", all},
+		{"pre-release dev.3 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-dev.3"}`}, "", "0102 0103 0104"},
+		{"pre-release beta2 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-beta2"}`}, "", "0102 0103 0104"},
+		// Per-package tags in a monorepo: a bare v3.0.0 may be another package's.
+		{"monorepo with per-package tags, SEMVER range of package p", libSemver, nil, "v2.1.0 p-v1.2.0", all},
+		{"monorepo with per-package tags, range names the repository", vers{"npm", "SEMVER", "@repo", "1.0.0", "2.0.5", "3.0.0"}, nil, "v2.1.0 p-v1.2.0", "0102 0103 0104"},
+		{"SEMVER range of another package than the file names", libSemver, map[string]string{"package.json": `{"name":"root","version":"2.1.0-rc1"}`}, "", all},
+		{"repository-wide tags, SEMVER range still decides", libSemver, nil, "v2.1.0 v2.0.0", "0102 0103 0104"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w0 := gittest.Init(t)
 			gittest.Commit(t, w0, "a.c", "int a;\n", "base")
 			intro := gittest.Commit(t, w0, "b.c", "int b;\n", "introduce the flaw")
-			if c.tag != "" {
-				gittest.Git(t, w0, "tag", c.tag)
+			for _, tag := range strings.Fields(c.tag) {
+				gittest.Git(t, w0, "tag", tag)
 			}
 			head := gittest.Commit(t, w0, "d.c", "int d;\n", "head")
 			for name, body := range c.files {
 				head = gittest.Commit(t, w0, name, body, "version")
 			}
 			gittest.Git(t, w0, "tag", "nightly-head")
+			if c.v.pkg == "@repo" { // the range's package is this repository
+				c.v.pkg = filepath.Base(w0)
+			}
 			missing := strings.Repeat("d", 40) // a release branch's backport the crawl does not hold
 			repoURL := "file://" + w0
 			rec := func(id, git, eco string) string {
