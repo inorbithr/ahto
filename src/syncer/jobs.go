@@ -520,11 +520,11 @@ func (y *Syncer) run(id string) {
 // not have finished anyway, and the next process syncs the repository again.
 func (y *Syncer) stoppedBy(err error) bool { return err != nil && y.ctx.Err() != nil }
 
-// stoppedText is the error of a stopped job: ErrStopped alone when the cancel itself was the
-// error, else ErrStopped with the cause after it, so a real failure (a full disk, a bad ref)
+// stoppedText is the error of a stopped job: ErrStopped alone when the error is the cancel (wrapped, or
+// a git child's text ending in it), else ErrStopped with the cause after it, so a real failure (a full disk, a bad ref)
 // that came just before the cancel is not lost. The run also logs the cause at warn.
 func stoppedText(err error) string {
-	if errors.Is(err, context.Canceled) && err.Error() == context.Canceled.Error() {
+	if errors.Is(err, context.Canceled) || strings.HasSuffix(err.Error(), context.Canceled.Error()) {
 		return ErrStopped.Error()
 	}
 	return ErrStopped.Error() + ": " + err.Error()
