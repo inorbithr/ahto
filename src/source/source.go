@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
+	"golang.org/x/sync/errgroup"
 )
 
 // PollInterval is how often the server looks for a new manifest.
@@ -130,9 +132,11 @@ type state struct {
 	// lakeID is the lake's id, the ids of every lake joined with "+" over several.
 	lakeID string
 	// at is every lake's id and manifest seq: the server reloads when it changes.
-	at      string
-	lakes   []*lake.Lake
-	engine  *query.Engine
+	at     string
+	lakes  []*lake.Lake
+	engine *query.Engine
+	// retired closes when retire has closed the engine and the lakes; nil where nothing waits for it.
+	retired chan struct{}
 	catalog *crawl.Catalog
 	// repos are the repositories that are not removed and have a snapshot, by id.
 	repos map[string]*query.Repo
@@ -350,7 +354,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		}
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -373,10 +377,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 			}
 		}
 	}
-	if st.engine, err = query.OpenLakes(ctx, ls); err != nil {
-		return fail(err)
-	}
-	if err := st.engine.LockDown(ctx); err != nil {
+	if st.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenLakes(ctx, ls) }); err != nil {
 		return fail(err)
 	}
 	for _, row := range st.catalog.Repos() {
@@ -423,7 +424,8 @@ func (s *Server) swap(st *state) {
 	if st.engine != nil {
 		// Repositories whose refs did not change keep the head_reach rows the state
 		// being replaced filled: the warm-up walks only the rest.
-		if old := s.peek(); old != nil {
+		old := s.peek()
+		if old != nil {
 			st.engine.InheritHeads(old.engine)
 		}
 		// A one-shot command (ahto function call, query sql) opens the lake on its first call
@@ -432,7 +434,18 @@ func (s *Server) swap(st *state) {
 		// section=definition, 2026-12-07, Study 0055). Only Start warms.
 		if s.warming.Load() {
 			st.users.Add(1) // retire waits for the warm-up as for a call
-			go s.warmHeads(st)
+			go func() {
+				// The warm-up is what fills the new engine's memory: it starts once the
+				// engine it replaces is closed, so the two do not both count against
+				// query_memory (#1089).
+				if old != nil && old.retired != nil {
+					select {
+					case <-old.retired:
+					case <-st.gone:
+					}
+				}
+				s.warmHeads(st)
+			}()
 		}
 	}
 	s.mu.Lock()
@@ -514,20 +527,16 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
-	var wg sync.WaitGroup
-	for _, r := range repos {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := r.WarmAuthors(ctx); err != nil && ctx.Err() == nil {
-				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
-			}
-		}()
-	}
+	// At most one warm-up per core runs at once, not one per repository (#1090).
+	warmed := make(chan struct{})
+	go func() { // the head index must not wait for the last of them
+		defer close(warmed)
+		s.warmAuthors(ctx, repos, authorWarmers(), (*query.Repo).WarmAuthors)
+	}()
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
-	wg.Wait()
+	<-warmed
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
 	// The head files are ready: a read waiting on them goes on now. The uses index (which
 	// head blobs call or refer to a name) is built after them, off that wait, since it only
@@ -603,6 +612,9 @@ func (st *state) closeIndexed() {
 
 // retire waits for the calls on the state, then closes its engine and lake.
 func (st *state) retire() {
+	if st.retired != nil {
+		defer close(st.retired)
+	}
 	st.users.Wait()
 	st.closeIndexed()
 	if st.engine != nil {
@@ -919,4 +931,38 @@ func PublicStatusOf(err error) error {
 		return status.Error(codes.Internal, "the query failed inside the service")
 	}
 	return st
+}
+
+// authorWarmers is how many repositories warm their authors at once: one per CPU, at most
+// four, so a host with many repositories does not start them all together (#1090).
+func authorWarmers() int { return max(1, min(runtime.GOMAXPROCS(0), 4)) }
+
+// warmAuthors runs warm on every repository, at most limit at a time (errgroup.SetLimit, as
+// depwatch does), and logs a failure that is not the state going away.
+func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int, warm func(*query.Repo, context.Context) error) {
+	var g errgroup.Group
+	g.SetLimit(limit)
+	for _, r := range repos {
+		g.Go(func() error {
+			if err := warm(r, ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+// openLocked opens an engine with open and locks it down (Engine.LockDown), closing it when
+// the lock fails; every engine a call reads is opened this way.
+func openLocked(ctx context.Context, open func() (*query.Engine, error)) (*query.Engine, error) {
+	e, err := open()
+	if err != nil {
+		return nil, err
+	}
+	if err := e.LockDown(ctx); err != nil {
+		_ = e.Close()
+		return nil, err
+	}
+	return e, nil
 }

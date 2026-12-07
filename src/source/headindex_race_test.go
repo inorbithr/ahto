@@ -1,7 +1,10 @@
 package source
 
 import (
+	"bytes"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,5 +100,59 @@ func TestReadBuildsHeadIndex(t *testing.T) {
 		if r.Name == "holders.part" || r.Name == "entries.tree" {
 			t.Fatalf("a read walked the tree (%s) instead of building the index", r.Name)
 		}
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A new state's warm-up, which fills its engine's memory, waits for the state it replaces
+// to close its engine, so the two engines do not both count against query_memory (#1089).
+func TestWarmUpWaitsForOldEngine(t *testing.T) {
+	f := serve(t, fixture(t))
+	var logs lockedBuffer
+	srv, err := New(f.s, "test", zerolog.New(&logs).Level(zerolog.DebugLevel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	old := srv.peek()
+	old.at = "" // so the next open sees a changed manifest
+	st, err := srv.open(t.Context())
+	if err != nil || st == nil {
+		t.Fatalf("open: %v %v", st, err)
+	}
+	old.users.Add(1) // a call in flight on the old state
+	srv.warming.Store(true)
+	srv.swap(st)
+	time.Sleep(500 * time.Millisecond)
+	if strings.Contains(logs.String(), "warm-up") {
+		t.Fatalf("the new engine warmed while the old one was open:\n%s", logs.String())
+	}
+	if old.retired == nil {
+		t.Fatal("the old state has no retired channel")
+	}
+	old.users.Done()
+	select {
+	case <-old.retired:
+	case <-time.After(time.Minute):
+		t.Fatal("the old state did not retire")
 	}
 }
