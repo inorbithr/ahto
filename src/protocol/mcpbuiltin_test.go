@@ -2,8 +2,6 @@ package protocol
 
 import (
 	"context"
-	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
