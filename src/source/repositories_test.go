@@ -21,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // The Repositories board: a query on the name, the orders, the pages, the state counts and
@@ -450,4 +451,37 @@ func TestRepoSummarySkipsEpochCommit(t *testing.T) {
 			t.Fatalf("Ann = %v, want 1 commit and no first or last time", a)
 		}
 	})
+}
+
+// TestLastFailureSkipsAShutdown: a job the shutdown cut short does not make a repository
+// need attention; a real failure does, until a later job is done (#1149).
+func TestLastFailureSkipsAShutdown(t *testing.T) {
+	stopped := syncer.Job{State: syncer.StateFailed, Error: syncer.ErrStopped.Error()}
+	failed := syncer.Job{State: syncer.StateFailed, Error: "fetch: no route"}
+	done := syncer.Job{State: syncer.StateDone}
+	running := syncer.Job{State: syncer.StateRunning}
+	for _, c := range []struct {
+		name string
+		jobs []syncer.Job // newest first
+		want string
+	}{
+		{"none", nil, ""},
+		{"stopped alone", []syncer.Job{stopped}, ""},
+		{"stopped after done", []syncer.Job{stopped, done}, ""},
+		{"stopped after a real failure", []syncer.Job{stopped, failed}, "fetch: no route"},
+		{"failed", []syncer.Job{failed, done}, "fetch: no route"},
+		{"done after failed", []syncer.Job{done, failed}, ""},
+		{"running over a failure", []syncer.Job{running, failed}, "fetch: no route"},
+	} {
+		if got := lastFailure(c.jobs); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestLastFailureStoppedWithCause(t *testing.T) {
+	stopped := syncer.Job{State: syncer.StateFailed, Error: syncer.ErrStopped.Error() + ": write blob: no space left on device"}
+	if got := lastFailure([]syncer.Job{stopped}); got != "" {
+		t.Fatalf("a stop with its cause counts as a failure: %q", got)
+	}
 }

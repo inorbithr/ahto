@@ -57,6 +57,10 @@ type Options struct {
 	Public bool
 	// Parsed are the languages the program parses, which GetInfo reports.
 	Parsed []*basev1.ParsedLanguage
+	// RestartsRecent and LastUncleanStop are the restart record GetInfo and /healthz?verbose
+	// report (internal/restartlog).
+	RestartsRecent  int
+	LastUncleanStop string
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -99,6 +103,7 @@ type Local struct {
 type Gateway struct {
 	settings   Settings
 	opts       Options
+	started    time.Time
 	writeToken string       // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends   []*backend   // base first, then by name; the slice never changes
 	pipe       *inproc.Pipe // the local services
@@ -162,7 +167,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
@@ -181,6 +186,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Parsed: opts.Parsed,
+			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
 		},
 		Files: files,
 	}}, opts.Local...)

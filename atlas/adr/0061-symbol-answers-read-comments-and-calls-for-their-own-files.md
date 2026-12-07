@@ -230,3 +230,66 @@ floor of about 530 ms sat under every section, including the ones that read no u
   Server.Close, Client.Do, `explain_change`, and the sections definition, doc, member,
   caller, reference, test, history and co_change. Study 0055 has the numbers.
 - A one-shot command (`ahto function call`, `query sql`) no longer runs `warmHeads` for every repository of the lake: `swap` starts it only when `warming` is on (`Start`), as the flag's comment says. The full call went from 1310 ms to 1149 ms. Study 0055.
+
+## Addendum 2026-12-07: impact symbol rows carry signature, exported and language
+
+Asked for: a tool that picks changed Go and TypeScript or JavaScript functions to probe
+needs, per changed symbol in `impact`, the declaration's signature, whether it is exported
+and its language, without parsing the file again.
+
+Found: `symbols` already holds `exported` (by language rule) and `signature`, but that
+signature is the parameters and results only (`(ctx context.Context) error`), without
+`func`, the receiver or the name. `explain_symbol` and `symbol_history` print that same
+column in their detail, and `explain_symbol` members print the declaration line from
+`blob_contents`. `file_versions.language` is not in the `f` CTE.
+
+Decided and built: `impact` has three more columns after `detail`: `signature`, `exported`,
+`language`, filled on `symbol` rows and empty elsewhere; every older column and the row order
+are unchanged (`explain_change` is unchanged). `signature` is the SQL scalar
+`decl_signature(line, name, signature)` (`query.DeclSignature`): the text of the
+declaration's name line before the name, the name, and the stored signature; when the
+signature does not follow the name on that line (an arrow function, a type) it is the line
+trimmed of a trailing brace. When the file text is not held (blob_contents covers the baseline commit's tree only by default) it is the name and the stored parameters and results, such as `Open(ctx context.Context) error`; found on a scratch gateway, where the first version answered NULL there. No parser change, so no re-parse of any lake. `exported` is the
+stored flag. `language` is the parse language of the extension (`parse.LanguageOf`, as a SQL
+CASE). The lines come from `blob_contents` and `symbols` read for the changed files only
+(`blob_oid IN (SELECT blob_oid FROM d)`), as this ADR asks. Tests: `TestImpactSymbolSignature`
+(Go pointer-receiver method, generic function, unexported function; TypeScript exported and
+not) and `TestDeclSignature`. Latency against main is in the pull request.
+
+Follow-up, 2026-12-07 (gate review: `BenchmarkAgentImpact/ahto` was +13.6% over main, limit 5%).
+Found by timing variants of the query on a shared 48-core host (alternating runs of a main build
+and a branch build, `-benchtime 20x`): reading `exported` through a second scan of `symbols`
+cost several ms (now carried in the definitions table, `symbolCols`/`nsymCols`, at no
+measurable cost); the language as a CASE with a WHEN per extension cost about 4 ms to plan
+(now the SQL scalar `language_of`, which calls `parse.LanguageOf` through the hook
+`query.LanguageOf` that package parse sets, since parse imports query); the file text was
+split for every changed file (now only for the files of the kept rows, the first `limit` of the
+symbol section). The signature is cut at 300 bytes (`query.DeclSignature`), so a minified
+line cannot make a huge cell; CRLF line ends are trimmed. Result: about +6% on the cold arm
+(main mean 71.7 ms, branch 76.2 ms over 12 alternating runs, a loaded host), not under 5%.
+A second try that computed the three columns inside the symbol branch of the shared change
+sections (`changeSections`) measured no better (+6% to +8%) and was dropped; the simpler
+`sx` part stays. A trivial `sx` with no text, language or signature costs about +3%, so the
+rest is the extra part in the plan. `explain_change` is pinned by `testdata/explain_change.golden`
+(byte-identical rows), and `BenchmarkAgentChangePaths` benches the shared sections on a path.
+
+Decision, 2026-12-07 (speed first): the `language` column is dropped from `impact`; it keeps
+`signature` and `exported`. Computing the language in SQL cost 3 to 4 ms of a 72 ms call
+whichever way it was written (a CASE with a WHEN per extension: about 4 ms; a constant map: about
+2.5 ms; a Go scalar `language_of`: about the same, and the build-time hook it needed), and a
+client can tell the language from the path's extension. `language_of`, the hook
+`query.LanguageOf` and the `parse` init that set it are removed; nothing else used them.
+Measured after the drop (16 alternating pairs of main and branch builds, `-benchtime 20x`, host
+load 21 to 24, so noisy): `BenchmarkAgentImpact/ahto` main mean 82.9 ms, median 75.5, min 71.9;
+branch mean 96.9, median 82.3, min 76.3; the best 8 of 16 average 73.9 against 78.7 ms (+6.5%).
+The language was therefore not the whole cost: dropping it did not bring the call under 5% on this
+host, which is why the gate has to decide. `BenchmarkAgentChangePaths/ahto` (explain_change on a
+path, the shared sections; it now asserts at least 6 rows, since it ran as a 1 ms
+failure-shaped answer before) main mean 95.0, median 89.4, min 85.7; branch mean 91.4, median
+90.1, min 85.3: no change.
+
+Decision, 2026-12-07 (second gate hold, +6.5% on the cold arm): the two columns are computed only
+when the caller passes `signatures=yes` (default `no`). Without it `impact` builds the same query
+as before this change plus two NULL constants, so the plan does not grow for a default call. The
+columns stay in the result in both cases. `exported` rides in the definitions table at no
+measurable cost. Numbers are in the pull request.
