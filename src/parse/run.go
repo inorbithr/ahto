@@ -78,16 +78,23 @@ type Stats struct {
 // a row at a time, so a superset of the exact test in HAVING). With rebuild every blob of
 // the range is returned.
 func candidatesQuery(bucket query.BlobRange, rebuild bool) string {
-	var langs, exts []string
+	var langs []string
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
 	}
-	byExt := "CASE"
+	// ext is the extension of a path; byExt the language of an extension (CASE on e).
+	const ext = `lower(regexp_extract(path, '\.[^./]+$'))`
+	var exts []string
+	byExt := func(e string) string {
+		s := "CASE"
+		for _, x := range Extensions() {
+			s += " WHEN " + e + " = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
+		}
+		return s + " END"
+	}
 	for _, x := range Extensions() {
 		exts = append(exts, duckdb.QuoteText(x))
-		byExt += " WHEN e = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
 	}
-	byExt += " END"
 	// need is the extraction version that parses a language today (versionOf in SQL).
 	need := func(col string) string {
 		s := "CASE " + col
@@ -118,20 +125,19 @@ n AS (
   WHERE p.blob_oid IS NULL OR p.version < (` + need("f.language") + `)
     OR (p.skipped_generated AND NOT f.is_generated))`
 	}
+	// Each half of the shared listing keeps only the files this stage parses, before its
+	// anti-join: file_versions by language (its own, else the extension's), tree_files by
+	// extension.
+	files := query.FileBlobsSQL(bucket,
+		"coalesce(language, "+byExt(ext)+") IN ("+strings.Join(langs, ", ")+")",
+		ext+" IN ("+strings.Join(exts, ", ")+")")
 	return `WITH p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
     bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
   FROM parse_status WHERE ` + in("blob_oid") + ` GROUP BY blob_oid),
 f AS (
-  SELECT blob_oid, is_generated, language FROM (
-    SELECT blob_oid, is_generated, coalesce(language, ` + byExt + `) AS language
-    FROM (SELECT blob_oid, is_generated, language, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM file_versions
-      WHERE mode IN ('100644', '100755') AND ` + in("blob_oid") + `))
-  WHERE language IN (` + strings.Join(langs, ", ") + `)
-  UNION ALL
-  SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
-    WHERE mode IN ('100644', '100755') AND ` + in("oid") + ` AND oid NOT IN (SELECT blob_oid FROM file_versions WHERE ` + in("blob_oid") + `))
-  WHERE e IN (` + strings.Join(exts, ", ") + `))` + nCTE + `
+  SELECT blob_oid, is_generated, coalesce(language, ` + byExt("e") + `) AS language
+  FROM (SELECT blob_oid, is_generated, language, ` + ext + ` AS e FROM (` + files + `)))` + nCTE + `
 SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
   min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
   bool_or(p.skipped_generated) AS skipped_generated
@@ -398,16 +404,8 @@ func candidates(ctx context.Context, l *lake.Lake, rebuild bool) ([]candidate, e
 		out = append(out, c)
 		return nil
 	}
-	res, err := e.SQL(ctx, "SELECT (SELECT count(*) FROM blobs), (SELECT count(*) FROM tree_files)")
-	if err != nil {
+	if err := e.EachBlobRange(ctx, func(b query.BlobRange) string { return candidatesQuery(b, rebuild) }, each); err != nil {
 		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
-	}
-	blobs, _ := res.Rows[0][0].(int64)
-	treeFiles, _ := res.Rows[0][1].(int64)
-	for _, b := range query.BlobBuckets(query.BucketCount(blobs, treeFiles, e.EngineMemory(ctx))) {
-		if err := e.Each(ctx, candidatesQuery(b, rebuild), nil, each); err != nil {
-			return nil, fmt.Errorf("parse: list the blobs to parse (%s): %w", b, err)
-		}
 	}
 	return out, nil
 }
