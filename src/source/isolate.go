@@ -230,8 +230,8 @@ var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, c
 	// The worker answers many statements: the kernel stops it at four times the most one
 	// statement may use, and it retires at half of that.
 	c.Life = 4 * cpuCap(max(timeout, query.MaxSelectTime), cpus)
-	n, err := lake.MemoryBytes(l.QueryMemory, sysmem.Total())
-	if l.QueryMemory == "" || err != nil || n <= 0 {
+	n := l.QueryBytes(sysmem.Total())
+	if n <= 0 {
 		return l.QueryMemory, c
 	}
 	n /= int64(workerSlots(l))

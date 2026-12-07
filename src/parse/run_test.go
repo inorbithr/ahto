@@ -429,14 +429,19 @@ func TestRunSharedGeneratedBlob(t *testing.T) {
 }
 
 // A parse run that supersedes old rows keeps one stage engine open at a time (candidates,
-// measure, Supersede in turn), each with the share of query_memory that MaintenanceMemory
-// gives, so the gateway's engine and the run's engine together stay within DuckDBBytes,
+// measure, Supersede in turn), each with the share that StageLimit gives (lake.limits.stage_memory, else half of query_memory), so the gateway's engine and the run's engine together stay within DuckDBBytes,
 // which GoMemoryLimit subtracts. Before, each engine had the whole query_memory.
 func TestRunEnginesWithinBudget(t *testing.T) {
+	for _, stage := range []string{"", "1GB"} {
+		t.Run("stage_memory="+stage, func(t *testing.T) { runEnginesWithinBudget(t, stage) })
+	}
+}
+
+func runEnginesWithinBudget(t *testing.T, stage string) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "main.go", mainGo, "main")
 	gittest.Commit(t, src, "other.go", "package other\n\nfunc Other() {}\n", "other")
-	l, s := newLake(t, src, func(s *lake.Settings) { s.Limits.QueryMemory = "3GB" })
+	l, s := newLake(t, src, func(s *lake.Settings) { s.Limits.QueryMemory = "3GB"; s.Limits.StageMemory = stage })
 	parser := parse.Parser
 	parse.Parser = "go/parser go1.0 v0"
 	if _, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil {
@@ -467,8 +472,8 @@ func TestRunEnginesWithinBudget(t *testing.T) {
 	if peak != 1 {
 		t.Errorf("%d engines open at once in a parse run, want 1", peak)
 	}
-	share := s.Limits.MaintenanceMemory(lake.HostMemory())
-	gateway, _ := lake.MemoryBytes(s.Limits.QueryMemory, lake.HostMemory())
+	share := s.Limits.StageLimit(lake.HostMemory())
+	gateway := s.Limits.QueryBytes(lake.HostMemory())
 	for _, m := range memory {
 		got, err := lake.MemoryBytes(m, 0)
 		if err != nil {

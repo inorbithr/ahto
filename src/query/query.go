@@ -229,16 +229,23 @@ func (e *Engine) makeMacros(ctx context.Context) error {
 // Open reads the lake's current manifest and opens an engine over it. A table with no
 // files is an empty view with its columns.
 func Open(ctx context.Context, l *lake.Lake) (*Engine, error) {
-	return open(ctx, l, false, "", l.Settings().Limits.QueryMemory)
+	return open(ctx, l, false, "", queryMemory(l))
 }
+
+// queryMemory is the memory_limit of the engine that answers queries.
+func queryMemory(l *lake.Lake) string { return l.Settings().Limits.QueryLimit(lake.HostMemory()) }
+
+// stageMemory is the memory_limit of an engine a stage opens next to it: the one place the
+// stage share is chosen (lake.limits.stage_memory, else half of query_memory).
+func stageMemory(l *lake.Lake) string { return l.Settings().Limits.StageLimit(lake.HostMemory()) }
 
 // OpenStage is Open for a stage of a run (the parse stage's candidates and measure): an
 // engine that opens next to the one that answers queries, so it gets the share of
-// lake.limits.query_memory that Limits.MaintenanceMemory gives, and a stage opens one at a
+// lake.limits.stage_memory that stageMemory gives, and a stage opens one at a
 // time. Together with the gateway's engine the two stay within what Limits.GoMemoryLimit
 // leaves for DuckDB.
 func OpenStage(ctx context.Context, l *lake.Lake) (*Engine, error) {
-	return open(ctx, l, false, "", l.Settings().Limits.MaintenanceMemory(lake.HostMemory()))
+	return open(ctx, l, false, "", stageMemory(l))
 }
 
 // functions are the Go functions every query may call.
@@ -328,7 +335,7 @@ func (v *lazyView) get() (string, error) {
 // gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
 // Every lake table is missing from it, and LockDown lets it read no file.
 func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
-	return openViews(ctx, map[string]*lazyView{}, s.Limits, s.Limits.QueryMemory, "")
+	return openViews(ctx, map[string]*lazyView{}, s.Limits, s.Limits.QueryLimit(lake.HostMemory()), "")
 }
 
 // openViews opens DuckDB with views as the lake's tables, and the run views, limited to
