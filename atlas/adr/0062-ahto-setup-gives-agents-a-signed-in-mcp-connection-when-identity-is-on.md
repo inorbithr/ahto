@@ -257,6 +257,36 @@ Built: `cli/setup.go` (the helper's address from `--mcp-url`, with the scheme's 
 mcp.md, identity.md and debugger.md (which said a loopback gateway has no sign-in; it now says a
 session is needed when the node holds the authority log). Nothing was left unfixed.
 
+## One check walks the whole path (2026-12-07, #1147)
+
+Asked: every problem found on 2026-12-07 (#1128, #1129, #1130, #1143, #1118) was on the path a new
+user's agent takes, and no check walked that path; features were tested, the path was not.
+
+Decided: one check, `scripts/deploy-check.sh agent-path` (`mise run agent:path`), against a
+gateway started from the image in a container with sign-in on (a one-node members network,
+`authority.member: true`) and the port given as a flag. Its five steps are `ahto setup
+--helper-prefix` with assertions on the entry (scope, url, and that the helper as written prints
+a session); `initialize`, `tools/list` and `source_list_repositories` with that helper's header;
+every JSON example of the SKILL.md that setup installed (so the skill of the image under test,
+not of the tree); a container restart and step 2 again within 60 s; `ahto task` and `ahto p2p
+status` inside the container with no flags. The MCP calls are Go tests in `src/testmcp`
+(`TestAgentPathSession`, `TestAgentPathSkills`), which reuse `CallSkillExamples`, the code
+`TestSkillExamplesCall` (#1143) now calls too, so the skill's examples have one extractor and one
+fence convention (```` ```json <tool> ````). The container steps extend `scripts/deploy-check.sh`
+beside `helm-kind`; no second harness. Every step runs and the last line names the failures; when
+step 1's helper does not work, steps 2 to 4 use the helper with the port by hand, so one defect
+is not reported four times.
+
+Wired in: the release workflow's `image` job runs it on the image before it is pushed (nothing is
+pushed when it fails), and `agent-path.yml` runs it on an image built from the tree every night,
+by hand, and when the script, `src/testmcp`, the skill or `cli/setup.go` change. The release
+rehearsal does not reach the `image` job, so it does not run it; the nightly does. It is not in
+`ci/checks.json`: that file's entries run on every pull request in the CI image, which has no
+Docker, so (like `helm-kind`) it has its own workflow.
+
+Proof: against the image of 89a3d358 it fails at the steps named in the pull request, and on the
+tree with #1137, #1142 and #1144 it passes (both runs are in the pull request).
+
 ## Amendment 2026-12-07: one URL-to-dial-address helper (#1146)
 
 Asked: three places turned an MCP URL into the address to dial, each with its own parsing,
