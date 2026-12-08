@@ -435,6 +435,14 @@ func TestTaskIssueLink(t *testing.T) {
 	if _, err := runCLI(t, conf, "task", "add", "x", "--issue", "not an issue"); err == nil || !strings.Contains(err.Error(), "--issue") {
 		t.Errorf("a bad --issue: %v", err)
 	}
+	// --issue create files only when asked, and a refusal still adds the task.
+	out = ahto("add", "ask for an issue", "--repo", "github.com/acme/app", "--issue", "create", "-o", "json")
+	if got := idOf(t, out); got == "" || strings.Contains(ahto("get", got), "github.com/acme/app#") {
+		t.Errorf("a refused create linked an issue or made no task:\n%s", out)
+	}
+	if _, err := runCLI(t, conf, "task", "update", id, "--issue", "create"); err == nil || !strings.Contains(err.Error(), "tasks.issues.repos") {
+		t.Errorf("update --issue create with filing off: %v", err)
+	}
 	if _, err := runCLI(t, conf, "task", "sync"); err == nil || !strings.Contains(err.Error(), "tasks.issues.repos") {
 		t.Errorf("sync with no repos: %v", err)
 	}

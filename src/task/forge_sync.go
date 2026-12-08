@@ -23,6 +23,8 @@ type IssueForge interface {
 	GetIssue(ctx context.Context, repo string, n int64) (*forge.Issue, error)
 	CommentIssue(ctx context.Context, repo string, n int64, text string) error
 	CloseIssueNotPlanned(ctx context.Context, repo string, n int64) error
+	CreateIssue(ctx context.Context, repo string, in forge.NewIssue) (int64, string, error)
+	FindIssue(ctx context.Context, repo, marker, term string, since time.Time) (int64, string, error)
 }
 
 // IssueSync keeps linked tasks and their forge issues in step (atlas/rfc/0046). A pass
@@ -34,6 +36,8 @@ type IssueSync struct {
 	forge IssueForge
 	set   IssueSettings
 	now   func() time.Time
+	// resolve reads a task's repository_id; nil reads it as an identity key.
+	resolve RepoResolver
 }
 
 // NewIssueSync makes the sync of st over f. With no repos in set it does nothing.
@@ -278,7 +282,7 @@ func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n
 	if is.State != "open" {
 		return false, nil
 	}
-	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID)
+	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID) // a different marker from the issue's own: it names the op
 	var b body
 	_ = jsonUnmarshal(last.Body, &b)
 	switch t.State {
@@ -321,4 +325,118 @@ func (st *Store) lastStateOp(ctx context.Context, id string) (*op, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// RepoResolver names the identity key (host/owner/repo) of the repository a task's
+// repository_id stands for: source.Server.ResolveRepo in `ahto serve`. Without one, the id
+// is read as an identity key itself.
+type RepoResolver func(name string) (key string, ok bool)
+
+// SetResolver gives the sync the way to read a task's repository_id.
+func (y *IssueSync) SetResolver(r RepoResolver) *IssueSync { y.resolve = r; return y }
+
+// searchLag is how long a new issue may stay out of GitHub's search index; a retry inside
+// it scans recent issues too, and an intent this young with nothing found is not retried.
+const searchLag = 2 * time.Minute
+
+// issueMarker is the line that ties an issue to its task, across retries and nodes.
+func issueMarker(taskID string) string { return "<!-- ahto-task:" + taskID + " -->" }
+
+// issueBody is the text filed for a task: its body, its acceptance lines as a checklist,
+// and the marker.
+func issueBody(r *row) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(r.Body))
+	if len(r.Acceptance) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString("Acceptance:\n\n")
+		for _, a := range r.Acceptance {
+			b.WriteString("- [ ] " + a + "\n")
+		}
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
+	b.WriteString(issueMarker(r.ID))
+	return b.String()
+}
+
+// repoKey is the identity key of the repository of r, or why there is none.
+func (y *IssueSync) repoKey(r *row) (string, error) {
+	if r.RepositoryID == "" {
+		return "", errors.New("the task has no repository_id: say which repository the issue goes to")
+	}
+	key := ""
+	if y.resolve != nil {
+		key, _ = y.resolve(r.RepositoryID)
+	}
+	if key == "" {
+		key = strings.TrimSuffix(r.RepositoryID, ".git")
+	}
+	if _, _, ok := forge.GitHubRepo(key); !ok {
+		return "", fmt.Errorf("the repository %q is not a GitHub repository ahto can name; only GitHub issues can be filed", r.RepositoryID)
+	}
+	if !repoglob.Any(y.set.Repos, key) {
+		return "", fmt.Errorf("issues on %s are not allowed: list it in tasks.issues.repos", key)
+	}
+	return key, nil
+}
+
+// Create files the issue of a task on request and links it, and says whether this call
+// filed it (false: it found the one an earlier try filed). Before any request it checks
+// that the sync is on and the repository is allowed. The marker in the body, a search and
+// a scan of recent issues, and a note written before the create call, make a retry, a
+// restart or a search lag file nothing twice.
+func (y *IssueSync) Create(ctx context.Context, id string) (r *row, created bool, err error) {
+	if !y.Enabled() {
+		return nil, false, errors.New("issue filing is off: list the repositories it may touch in tasks.issues.repos")
+	}
+	r, err = y.st.get(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	if r.Deleted {
+		return nil, false, notFound(id)
+	}
+	if r.Issue != "" {
+		return nil, false, fmt.Errorf("the task is already linked to %s", r.Issue)
+	}
+	repo, err := y.repoKey(r)
+	if err != nil {
+		return nil, false, err
+	}
+	marker := issueMarker(id)
+	since := y.now().Add(-time.Hour)
+	var started time.Time
+	if err := y.st.db.QueryRowContext(ctx, `SELECT started_at FROM task_issue_intent WHERE task_id = ?`, id).Scan(&started); err == nil {
+		since = started.Add(-time.Minute)
+	}
+	n, _, err := y.forge.FindIssue(ctx, repo, marker, id, since)
+	if err != nil {
+		return nil, false, err
+	}
+	if n == 0 {
+		if !started.IsZero() && y.now().Sub(started) < searchLag {
+			return nil, false, errors.New("an earlier try is still filing the issue; try again in a minute")
+		}
+		if _, err := y.st.db.ExecContext(ctx, `INSERT OR REPLACE INTO task_issue_intent VALUES (?, ?, ?)`, id, repo, y.now()); err != nil {
+			return nil, false, err
+		}
+		if n, _, err = y.forge.CreateIssue(ctx, repo, forge.NewIssue{Title: r.Title, Body: issueBody(r), Labels: r.Labels}); err != nil {
+			return nil, false, err
+		}
+		created = true
+	}
+	link := &taskv1.IssueRef{Kind: kindGitHubIssue, Repo: repo, Number: n}
+	if _, err := y.st.UpdateTask(ctx, &taskv1.UpdateTaskRequest{Id: id, Task: &taskv1.Task{Issue: link},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"issue"}}}); err != nil {
+		return nil, false, fmt.Errorf("the issue %s#%d is filed but linking it failed (a retry links it): %w", repo, n, err)
+	}
+	if _, err := y.st.db.ExecContext(ctx, `DELETE FROM task_issue_intent WHERE task_id = ?`, id); err != nil {
+		return nil, false, err
+	}
+	r, err = y.st.get(ctx, id)
+	return r, created, err
 }
