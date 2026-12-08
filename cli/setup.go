@@ -65,7 +65,8 @@ func SetupCommand() *ucli.Command {
 			"with identity on they get ahto mcp-proxy instead, an MCP server on stdio that forwards to the\n" +
 			"gateway with the same sign-in. --agent-role says whose rights those sessions carry: member (the\n" +
 			"default) is an agent credential of its own, a device key admitted as a member, that reads and cannot\n" +
-			"write; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
+			"write; tasks is one that also writes tasks (read and tasks.write); a list of grant names such as\n" +
+			"read,tasks.write is one with exactly those; owner is the node's key. For a gateway in a container the helper and the proxy must run there:\n" +
 			"--helper-prefix \"docker exec ahto\" (the helper still dials the host and port of --mcp-url).\n" +
 			"Claude Code's entry is written at user scope, so every project has it; with --agent-role owner that\n" +
 			"is the owner's rights everywhere, so add it at local scope by hand to keep it to one folder.\n" +
@@ -82,7 +83,7 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
 			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
 			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it)"},
-			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: member (an agent credential that reads only) or owner (the node's key)"},
+			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
@@ -121,12 +122,12 @@ func SetupCommand() *ucli.Command {
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
 			s.probe = probeIdentity
-			switch r := cmd.String("agent-role"); r {
-			case "member":
-				s.member = true
-			case "owner":
-			default:
-				return fmt.Errorf("--agent-role is member or owner, not %q", r)
+			if r := cmd.String("agent-role"); r != "owner" {
+				g, err := identity.ParseAgentGrants(r)
+				if err != nil {
+					return fmt.Errorf("--agent-role is owner, %w", plain(err))
+				}
+				s.agent = &g
 			}
 			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
 				return err
@@ -168,11 +169,11 @@ type agentSetup struct {
 	capture         func(name string, args ...string) (string, error) // run, answering its output
 	token           func() string
 	tok             *string
-	identity        bool     // the gateway asks every call for a sign-in
-	helper          string   // the command that prints the headers when identity is on
-	listen          string   // host:port of --mcp-url, which the helper and the proxy dial
-	proxy           []string // the command and arguments of the stdio proxy, for agents that cannot run a helper
-	member          bool     // the sessions are the agent credential's, not the node key's
+	identity        bool                  // the gateway asks every call for a sign-in
+	helper          string                // the command that prints the headers when identity is on
+	listen          string                // host:port of --mcp-url, which the helper and the proxy dial
+	proxy           []string              // the command and arguments of the stdio proxy, for agents that cannot run a helper
+	agent           *identity.AgentGrants // the sessions are this agent credential's; nil is the node key's (owner)
 	claudeEntry     claudeEntry
 	cwd             string // the folder a local-scope entry belongs to; "" is the working folder
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
@@ -409,8 +410,8 @@ const (
 
 // checkHelper reads h against the helper this run would write. It is ahto's only when it is
 // `<head> mcp-headers`, then an optional `--listen X` (or `--listen=X`), then an optional
-// `--member`, and nothing else, where <head> is the new helper's own. The role is never
-// changed: a helper with another --member setting is kept.
+// `--member` or `--grants X`, and nothing else, where <head> is the new helper's own. The role is never
+// changed: a helper with another --member or --grants setting is kept.
 func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	i := strings.Index(s.helper, " mcp-headers")
 	if i < 0 || s.listen == "" {
@@ -427,15 +428,27 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	} else if len(f) > 0 && strings.HasPrefix(f[0], "--listen=") {
 		got, f = strings.Trim(strings.TrimPrefix(f[0], "--listen="), `'"`), f[1:]
 	}
-	member := len(f) > 0 && f[0] == "--member"
-	if member {
-		f = f[1:]
+	have := "owner"
+	switch {
+	case len(f) > 0 && f[0] == "--member":
+		have, f = "member", f[1:]
+	case len(f) > 1 && f[0] == "--grants":
+		have, f = f[1], f[2:]
+	case len(f) > 0 && strings.HasPrefix(f[0], "--grants="):
+		have, f = strings.TrimPrefix(f[0], "--grants="), f[1:]
+	}
+	if have != "owner" {
+		g, err := identity.ParseAgentGrants(strings.Trim(have, `'"`))
+		if err != nil {
+			return helperOther, "its --grants value is not one ahto wrote"
+		}
+		have = g.Key
 	}
 	if len(f) > 0 {
-		return helperOther, "it has more than --listen and --member (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
+		return helperOther, "it has more than --listen and --member or --grants (" + strings.Join(f, " ") + "), so it is not one ahto wrote"
 	}
-	if want := strings.Contains(s.helper, " --member"); member != want {
-		return helperOther, "its --member setting differs from this run's (" + s.roleName(member) + " there, " + s.roleName(want) + " here); setup never changes the role"
+	if want := s.roleName(); have != want {
+		return helperOther, "its role differs from this run's (" + have + " there, " + want + " here); setup never changes the role"
 	}
 	if got != s.listen {
 		return helperStale, ""
@@ -443,11 +456,24 @@ func (s *agentSetup) checkHelper(h string) (helperKind, string) {
 	return helperCurrent, ""
 }
 
-func (s *agentSetup) roleName(member bool) string {
-	if member {
-		return "member"
+// roleName is the credential this run sets up: the key of its agent grants, or owner.
+func (s *agentSetup) roleName() string {
+	if s.agent != nil {
+		return s.agent.Key
 	}
 	return "owner"
+}
+
+// roleArgs is the flags that carry the role to the helper and the proxy: none for owner,
+// --member for member (as before presets), else --grants and the preset or list.
+func (s *agentSetup) roleArgs() []string {
+	switch {
+	case s.agent == nil:
+		return nil
+	case s.agent.Key == "member":
+		return []string{"--member"}
+	}
+	return []string{"--grants", s.agent.Spec()}
 }
 
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
@@ -498,13 +524,10 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 		return nil
 	}
 	role := ""
-	if s.member {
-		role = " --member"
+	for _, a := range s.roleArgs() {
+		role += " " + shellQuote(a)
 	}
-	proxy := []string{"mcp-proxy", "--url", s.url}
-	if s.member {
-		proxy = append(proxy, "--member")
-	}
+	proxy := append([]string{"mcp-proxy", "--url", s.url}, s.roleArgs()...)
 	// The helper dials the gateway at the host and port of --mcp-url, with or without a
 	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
 	// another port than its own protocol.listen.

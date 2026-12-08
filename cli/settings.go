@@ -256,7 +256,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		m.svc.Builtin = fns.IsBuiltin
 		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
 		local = append(local, m.svc.Local())
-		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
+		opts.Authorize, opts.Hide, opts.Recheck, opts.Authority = m.svc.Authorize, m.svc.Hide, m.svc.Reauthorize, m.svc.AuthorityStatus
 	}
 	// Without identity a loopback gateway has no caller to authorize, so it mints a write
 	// token: every write (a non-read-only rpc, on every surface) must carry it in the
@@ -360,7 +360,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
 		return task.NewServer(nil, err), peer, func() {}
 	}
-	y := task.NewIssueSync(st, &forge.Client{}, cfg.Tasks.Issues).SetResolver(resolve)
+	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); y.Run(runCtx) }()

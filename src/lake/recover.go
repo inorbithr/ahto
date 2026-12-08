@@ -128,7 +128,8 @@ func recoverCurrent(root *os.Root, lakeID string) (Manifest, error) {
 	return Manifest{}, fmt.Errorf("lake: recovery: no valid manifest; %w", err)
 }
 
-// emptyDir deletes everything inside dir.
+// emptyDir deletes everything inside dir, except in tmp/ the spill folders of a process that
+// runs (SpillOwner): a gateway's engine spills there while a crawl opens the lake to write.
 func emptyDir(root *os.Root, dir string) error {
 	entries, err := fs.ReadDir(root.FS(), dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -138,6 +139,9 @@ func emptyDir(root *os.Root, dir string) error {
 		return err
 	}
 	for _, e := range entries {
+		if pid, ok := SpillOwner(e.Name()); ok && dir == tmpDir && PidAlive(pid) {
+			continue
+		}
 		if err := root.RemoveAll(path.Join(dir, e.Name())); err != nil {
 			return err
 		}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/inorbithr/ahto/src/identity"
 )
 
 // The proxy sends each line to the gateway with the headers, answers in JSON or event
@@ -162,7 +164,7 @@ func TestMCPProxyDialsDefaultPort(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var asked []string
 	old := proxyHeaders
-	proxyHeaders = func(_ context.Context, _ Settings, addr string, _ bool) (map[string]string, error) {
+	proxyHeaders = func(_ context.Context, _ Settings, addr string, _ *identity.AgentGrants) (map[string]string, error) {
 		asked = append(asked, addr)
 		return map[string]string{}, nil
 	}

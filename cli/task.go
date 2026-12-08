@@ -774,7 +774,7 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		return err
 	}
 	defer p.Close()
-	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil).WithIssues(task.NewIssueSync(st, &forge.Client{}, cfg.Tasks.Issues)))
+	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil).WithIssues(task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues)))
 	p.Serve()
 	return plain(fn(taskv1.NewTaskServiceClient(p.Direct)))
 }

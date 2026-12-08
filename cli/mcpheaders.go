@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
@@ -39,12 +40,18 @@ func MCPHeadersCommand() *ucli.Command {
 			"The node's key signs in as the network owner: the session carries the owner's rights.\n" +
 			"With --member it signs in with the agent credential instead, a device key admitted as a member\n" +
 			"(reads only), made the first time (the owner's sign-in invites it) and kept 0600 in the data folder.\n" +
+			"--grants says which rights that credential holds: member (the default, same as --member), tasks\n" +
+			"(read and tasks.write) or a list of grant names; each has a key and a session of its own.\n" +
 			"It runs where the node's key and config are. For a gateway in a container, run it there:\n" +
 			"docker exec ahto ahto mcp-headers (ahto setup --helper-prefix \"docker exec ahto\" writes that).",
-		Flags: []ucli.Flag{listenFlag, memberFlag},
+		Flags: []ucli.Flag{listenFlag, memberFlag, grantsFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), cmd.Bool("member"))
+			agent, err := agentGrantsOf(cmd)
+			if err != nil {
+				return err
+			}
+			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), agent)
 			if err != nil {
 				return err
 			}
@@ -58,10 +65,33 @@ func MCPHeadersCommand() *ucli.Command {
 // memberFlag picks the agent credential (a member who only reads) over the node's key.
 var memberFlag = &ucli.BoolFlag{Name: "member", Usage: "sign in with the agent credential, a member who may only read, instead of the node's key (the network owner)"}
 
+// grantsFlag picks the rights of the agent credential: a preset or a list of grant names.
+var grantsFlag = &ucli.StringFlag{Name: "grants", Usage: "sign in with the agent credential holding these grants: a preset (" + strings.Join(identity.AgentPresets(), ", ") + ") or a list such as read,tasks.write, instead of the node's key"}
+
+// agentGrantsOf is the agent credential --member or --grants names, nil for the node's key.
+// --member is --grants member; naming both with different rights is an error.
+func agentGrantsOf(cmd *ucli.Command) (*identity.AgentGrants, error) {
+	spec := cmd.String("grants")
+	switch {
+	case spec == "" && !cmd.Bool("member"):
+		return nil, nil
+	case spec == "":
+		spec = "member"
+	}
+	g, err := identity.ParseAgentGrants(spec)
+	if err != nil {
+		return nil, fmt.Errorf("--grants: %w", plain(err))
+	}
+	if cmd.Bool("member") && g.Key != "member" {
+		return nil, fmt.Errorf("--member is --grants member, which differs from --grants %s", spec)
+	}
+	return &g, nil
+}
+
 // mcpHeaders is the headers for the gateway at addr: the session when identity is on, else
-// the write token. With member, the session is the agent credential's. An error never
+// the write token. With agent, the session is that agent credential's. An error never
 // carries a secret.
-func mcpHeaders(ctx context.Context, cfg Settings, addr string, member bool) (map[string]string, error) {
+func mcpHeaders(ctx context.Context, cfg Settings, addr string, agent *identity.AgentGrants) (map[string]string, error) {
 	if !protocol.LoopbackAddr(addr) {
 		return nil, fmt.Errorf("mcp-headers signs in only to a gateway on this machine, not %s: run it where the gateway and the node key are", addr)
 	}
@@ -70,9 +100,9 @@ func mcpHeaders(ctx context.Context, cfg Settings, addr string, member bool) (ma
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	if member {
-		return headersWith(ctx, cfg, conn, addr, lakedir.DefaultMemberSession(), func(ctx context.Context) (string, error) {
-			return memberSession(ctx, cfg, conn, addr, lakedir.DefaultAgentKey())
+	if agent != nil {
+		return headersWith(ctx, cfg, conn, addr, lakedir.AgentSession(agent.Key), func(ctx context.Context) (string, error) {
+			return memberSession(ctx, cfg, conn, addr, lakedir.AgentKey(agent.Key), *agent)
 		})
 	}
 	return mcpHeadersOn(ctx, cfg, conn, addr, lakedir.DefaultMCPSession())
@@ -141,12 +171,12 @@ func liveSession(ctx context.Context, cc grpc.ClientConnInterface, addr, cache s
 }
 
 // memberSession signs in with the agent credential at keyPath: a device key of its own,
-// admitted as a member (ADR 0062), so the session reads and cannot write. With no key yet
-// it makes one: the node's key signs in as the owner, invites a member, and the new key
+// admitted with the grants g names (ADR 0062; member reads and cannot write). With no key
+// yet it makes one: the node's key signs in as the owner, invites for g, and the new key
 // joins with the invite. A key that exists but is refused (an owner removed it) is not
 // admitted again, since that would undo the removal: the error says so. "" means identity
 // is off, or the gateway is not on this machine.
-func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string) (string, error) {
+func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath string, g identity.AgentGrants) (string, error) {
 	if !protocol.LoopbackAddr(addr) || keyPath == "" {
 		return "", nil
 	}
@@ -164,7 +194,7 @@ func memberSession(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		if _, serr := os.Stat(keyPath); serr == nil {
 			return "", err // a key that cannot be read is not replaced
 		}
-		return admitAgentKey(ctx, cfg, cc, addr, keyPath, self)
+		return admitAgentKey(ctx, cfg, cc, addr, keyPath, self, g)
 	}
 	s, refused, err := signInOutcome(identity.SignIn(ctx, cc, k, "", self))
 	if refused {
@@ -193,16 +223,16 @@ func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
-// admitAgentKey makes the agent credential at keyPath and has the owner admit it as a member.
-// The key file is removed again when the join fails, so the next call tries again.
-func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string) (string, error) {
+// admitAgentKey makes the agent credential at keyPath and has the owner admit it with g's
+// grants. The key file is removed again when the join fails, so the next call tries again.
+func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string, g identity.AgentGrants) (string, error) {
 	owner, err := localSession(ctx, cfg, cc, addr)
 	if err != nil || owner == "" {
 		return "", err
 	}
 	inv, err := identityv1.NewIdentityServiceClient(cc).CreateInvite(
 		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner),
-		&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, Ttl: durationpb.New(time.Minute)})
+		&identityv1.CreateInviteRequest{Role: g.Role(), Grants: g.Grants, Ttl: durationpb.New(time.Minute)})
 	if err != nil {
 		return "", fmt.Errorf("could not invite the agent credential: %w", plain(err))
 	}

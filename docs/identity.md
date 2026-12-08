@@ -92,6 +92,21 @@ ahto ui
 ```
 
 Open the web UI and enter the code; you are the network's owner. A newer code replaces the last.
+
+```mermaid
+sequenceDiagram
+    participant Y as You
+    participant C as ahto ui
+    participant G as Gateway
+    participant W as Web UI
+    Y->>C: run it on the node
+    C->>G: signed challenge
+    G-->>C: one-time code
+    C-->>Y: code and address
+    Y->>W: enter the code
+    W->>G: sign in with code
+    G-->>W: owner session
+```
 A gateway with `protocol.allow_remote` set mints none, so on one of those, sign in with a
 device key or a passkey you added earlier.
 
@@ -108,7 +123,7 @@ A coding agent signs in the same way: `ahto mcp-headers` signs in with the node'
 session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
 `ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); with the node's key (`--agent-role owner`) the agent has the owner's rights.
+(`--member`); `--agent-role tasks` adds `tasks.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
 
 ## Bring someone in
 
@@ -120,7 +135,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite, list invites |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
-| `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, network-wide or on a resource pattern |
+| `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
 | `POST /v1/identity/revoke` | sign out a person, a credential or a workload |
 | `POST /v1/identity/credentials`, `GET` the same | add a device key or passkey, list them |
 | `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, list machines (admins only) |
@@ -131,6 +146,34 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Grants
+
+A role is a set of grants (RFC 0047). The log keeps them as bits of the grant entry, so old
+logs read the same and `admin` and `member` keep their meaning:
+
+| Grant | What it lets a credential call |
+|---|---|
+| `network.admin` | everything; the role `admin` |
+| `read` | every read, and its own sessions and credentials; the role `member` |
+| `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
+
+A write grant does not include `read`: give both for an agent that reads and moves tasks.
+Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
+`source.write` and `runs.dispatch` are designed in RFC 0047 and not served yet.
+
+Give an agent's person task writes with `POST /v1/identity/roles/grant` and
+`{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same
+`grants` on `POST /v1/identity/invites`. `role` and `grants` together give both. Take a grant
+back with `/roles/revoke` and its id; a bit that came from an invite stays until the person is
+revoked (RFC 0047 plans the ungrant of a join).
+
+A refusal names what the call needed and what you hold, for example
+`needs tasks.write; you hold read`. Over MCP, a signed-in agent's tool list leaves out the task
+writes it may not call, and each such tool names its need in `_meta` (`"ahto/needs":
+"tasks.write"`); a call by name is still refused. Every allowed task write is noted in the
+node's audit journal as `call.write`, with the person, the credential and the rpc, never the
+arguments.
 
 ## Audit
 

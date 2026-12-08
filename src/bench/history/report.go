@@ -65,6 +65,9 @@ func cmdReport(args []string, stdout io.Writer) error {
 			s.cost/float64(s.runs), s.cost, s.errors)
 	}
 	_ = w.Flush()
+	if note := notionalNote(r.arms); note != "" {
+		_, _ = fmt.Fprintln(stdout, note)
+	}
 	if *index != "" {
 		_, _ = fmt.Fprintf(stdout, "\nindex time (ahto arms, once, not in the per-run numbers): %s\n", *index)
 	}
@@ -89,6 +92,29 @@ func cmdReport(args []string, stdout io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// usdNote labels an arm's dollars: the claude-code arms run on a subscription, so Claude
+// Code's price is notional, not billed.
+func usdNote(arm string) string {
+	if contains(ClaudeArms, arm) {
+		return Notional
+	}
+	return ""
+}
+
+// notionalNote is the table's footnote for the claude-code arms among arms, or "".
+func notionalNote(arms []string) string {
+	var of []string
+	for _, a := range arms {
+		if usdNote(a) != "" {
+			of = append(of, a)
+		}
+	}
+	if len(of) == 0 {
+		return ""
+	}
+	return "dollars for " + strings.Join(of, ", ") + " are " + Notional + ": Claude Code's price for the tokens, not a bill"
 }
 
 // armStats are the stats of some runs: one arm's, or one arm's on a family or a task.
@@ -349,6 +375,8 @@ type armDoc struct {
 	TokensInMean     int64   `json:"tokens_in_mean"`
 	TokensOutMean    int64   `json:"tokens_out_mean"`
 	TokensCachedMean int64   `json:"tokens_cached_mean"`
+	// USDNote says the dollars are not a bill: set on the claude-code arms (Notional).
+	USDNote string `json:"usd_note,omitempty"`
 }
 
 type familyArm struct {
@@ -430,6 +458,7 @@ func (r summary) document(ts []Task) benchDoc {
 			SecondsP50: round(s.percentile(50), 1), SecondsP95: round(s.percentile(95), 1), SecondsP99: round(s.percentile(99), 1),
 			CallsMean:    round(s.mean(s.calls), 2),
 			TokensInMean: whole(s.mean(s.in)), TokensOutMean: whole(s.mean(s.out)), TokensCachedMean: whole(s.mean(s.cached)),
+			USDNote: usdNote(arm),
 		})
 	}
 	for _, f := range r.families() {

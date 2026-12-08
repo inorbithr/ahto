@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
@@ -35,6 +36,12 @@ type IssueSettings struct {
 	// SyncEvery is how often `ahto serve` runs a pass; 0 turns the timer off, and `ahto task
 	// sync` still works.
 	SyncEvery time.Duration `yaml:"sync_every"`
+	// Token points to the GitHub token the node asks GitHub with: {env: NAME}, {file: PATH}
+	// or {command: [...]}, never the token itself (the secret handling of lake.git.credentials).
+	// Empty falls back to the logins on the machine: lake.git.credentials, GH_TOKEN and
+	// GITHUB_TOKEN, the git credential helper, and the gh sign-in. Give it a fine-grained
+	// token limited to the repositories in repos, with Issues read and write.
+	Token adapters.Secret `yaml:"token,omitempty"`
 }
 
 // SetDefaults fills the default path and the sync interval.
@@ -53,6 +60,9 @@ func (s Settings) Validate() error {
 		if !repoglob.Valid(g) {
 			errs = append(errs, fmt.Errorf("tasks.issues.repos[%d]: %q is not a host/path glob", i, g))
 		}
+	}
+	if err := s.Issues.Token.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("tasks.issues.token: %w", err))
 	}
 	if s.Issues.SyncEvery < 0 {
 		errs = append(errs, errors.New("tasks.issues.sync_every is negative"))

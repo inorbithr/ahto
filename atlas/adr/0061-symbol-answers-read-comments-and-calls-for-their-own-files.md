@@ -228,7 +228,7 @@ floor of about 530 ms sat under every section, including the ones that read no u
   probe is not run at all.
 - Same rows, same order: byte-identical jsonl before and after for ServeMux.Handle,
   Server.Close, Client.Do, `explain_change`, and the sections definition, doc, member,
-  caller, reference, test, history and co_change. Study 0055 has the numbers.
+  caller, reference, test, history and co_change. Study 0058 has the numbers.
 - A one-shot command (`ahto function call`, `query sql`) no longer runs `warmHeads` for every repository of the lake: `swap` starts it only when `warming` is on (`Start`), as the flag's comment says. The full call went from 1310 ms to 1149 ms. Study 0055.
 
 ## Addendum 2026-12-07: impact symbol rows carry signature, exported and language

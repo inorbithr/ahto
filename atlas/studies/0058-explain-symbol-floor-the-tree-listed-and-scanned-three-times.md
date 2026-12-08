@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 55
+number: 58
 title: explain_symbol floor, the tree listed and scanned three times
 status: built
 date: 2026-12-07

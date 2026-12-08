@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import descriptor_pb2 as google_dot_protobuf_dot_descriptor__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1a\x61hto/base/v1/options.proto\x12\x0c\x61hto.base.v1\x1a google/protobuf/descriptor.proto\"\xce\x01\n\tToolHints\x12 \n\tread_only\x18\x01 \x01(\x08H\x00R\x08readOnly\x88\x01\x01\x12%\n\x0b\x64\x65structive\x18\x02 \x01(\x08H\x01R\x0b\x64\x65structive\x88\x01\x01\x12#\n\nidempotent\x18\x03 \x01(\x08H\x02R\nidempotent\x88\x01\x01\x12\x1b\n\x06secret\x18\x04 \x01(\x08H\x03R\x06secret\x88\x01\x01\x42\x0c\n\n_read_onlyB\x0e\n\x0c_destructiveB\r\n\x0b_idempotentB\t\n\x07_secret:M\n\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\x0b\x32\x17.ahto.base.v1.ToolHintsR\x04toolB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1a\x61hto/base/v1/options.proto\x12\x0c\x61hto.base.v1\x1a google/protobuf/descriptor.proto\"\xce\x01\n\tToolHints\x12 \n\tread_only\x18\x01 \x01(\x08H\x00R\x08readOnly\x88\x01\x01\x12%\n\x0b\x64\x65structive\x18\x02 \x01(\x08H\x01R\x0b\x64\x65structive\x88\x01\x01\x12#\n\nidempotent\x18\x03 \x01(\x08H\x02R\nidempotent\x88\x01\x01\x12\x1b\n\x06secret\x18\x04 \x01(\x08H\x03R\x06secret\x88\x01\x01\x42\x0c\n\n_read_onlyB\x0e\n\x0c_destructiveB\r\n\x0b_idempotentB\t\n\x07_secret*\xa3\x01\n\x04Need\x12\x14\n\x10NEED_UNSPECIFIED\x10\x00\x12\x0f\n\x0bNEED_PUBLIC\x10\x01\x12\x10\n\x0cNEED_SESSION\x10\x02\x12\r\n\tNEED_READ\x10\x03\x12\x14\n\x10NEED_TASKS_WRITE\x10\x04\x12\x15\n\x11NEED_SOURCE_WRITE\x10\x05\x12\x16\n\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n\nNEED_ADMIN\x10\x07:M\n\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\x0b\x32\x17.ahto.base.v1.ToolHintsR\x04tool:J\n\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e\x32\x12.ahto.base.v1.NeedR\x05needsB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,6 +33,8 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'ahto.base.v1.options_pb2', 
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1'
+  _globals['_NEED']._serialized_start=288
+  _globals['_NEED']._serialized_end=451
   _globals['_TOOLHINTS']._serialized_start=79
   _globals['_TOOLHINTS']._serialized_end=285
 # @@protoc_insertion_point(module_scope)

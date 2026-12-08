@@ -6,12 +6,19 @@ It is part of the [gateway](gateway.md): `ahto serve` starts it with everything 
 
 ## How it works
 
-```
-coding agent  --MCP-->  gateway (ahto serve)  -->  lake (commits, files, symbols, calls, authors)
+```mermaid
+sequenceDiagram
+    participant A as Coding agent
+    participant G as Gateway
+    participant L as Lake
+    A->>G: MCP tool call
+    G->>L: read the lake
+    L-->>G: rows
+    G-->>A: the answer
 ```
 
 - **The gateway** listens on `127.0.0.1:8080` and speaks MCP at `/mcp`. Each rpc of each backend is one tool, named `<backend>_<method>`. A few built-in functions are tools of their own (`explain_symbol`, `impact` and more).
-- **The lake** is where the answers come from. `ahto crawl` (or `source_add_repository`) puts a repository in it; the tools read from it and never touch the working copy.
+- **The lake** (commits, files, symbols, calls and authors) is where the answers come from. `ahto crawl` (or `source_add_repository`) puts a repository in it; the tools read from it and never touch the working copy.
 - **The tools** group by their first word: `source`, `function`, `security`, `task`, `debug`, `agent`, `settings`, `deps`, `base`, `p2p` and `decide`.
 - **The default list is short.** A bare `/mcp` lists 16 core tools plus `describe_tools`, so a session starts small. `describe_tools` gives any other tool in full. See [Choose a list](#choose-a-list).
 
@@ -332,6 +339,25 @@ cannot change the network. If an owner removes the credential, it is not admitte
 `agent-key` to make a new one. `--agent-role owner` signs in with the node key as before, with
 the owner's rights, which whoever can run the helper then has too.
 
+An agent that must move tasks does not need `owner`: `--agent-role tasks` gives it a credential
+holding `read` and `tasks.write` (see [Grants](identity.md#grants)). The task writes then pass,
+everything else a member cannot do is still refused, and each task write is noted in the audit
+journal. With sign-in on, the tool list leaves out the task writes an agent may not call.
+
+| `--agent-role` | Grants | Credential key | Session file |
+|---|---|---|---|
+| `member` (default; `read` is an alias) | `read` | `agent-key` | `mcp-session-member` |
+| `tasks` | `read`, `tasks.write` | `agent-key-tasks` | `mcp-session-tasks` |
+| a list, such as `read,tasks.write` | exactly those (a list equal to a preset is that preset) | `agent-key-` and a short hash of the list | `mcp-session-` and the same hash |
+| `owner` | `network.admin`, with the node's key | none | `mcp-session` |
+
+`network.admin` is not allowed in a list: that is `owner`. Each preset has a key and a
+session of its own, so a `member` agent and a `tasks` agent on one machine never share
+rights. Setup writes `--member` for `member` and `--grants tasks` (or the list) for the rest
+into the helper and the proxy; `ahto mcp-headers` and `ahto mcp-proxy` take `--grants` too
+(`--member` is `--grants member`). The credential is admitted by an invite for its grants
+the first time the helper runs. Raising a credential later is a grant by an admin.
+
 For a gateway in a container, the key and config are inside it, so the helper must run there:
 
 ```sh
@@ -345,9 +371,9 @@ port of `--mcp-url`, so it dials the port the gateway was started on, not the co
 the scheme's port (80 for http, 443 for https). Run `ahto setup` again to repair an entry an older version wrote with no `--listen`, or another
 one: the helper is replaced in its scope. Only the exact shape setup writes is touched:
 `<prefix> ahto mcp-headers` (or this binary's path), then an optional `--listen` (also as
-`--listen=...`), then an optional `--member`, and nothing else. A helper of your own, one with
+`--listen=...`), then an optional `--member` or `--grants X`, and nothing else. A helper of your own, one with
 another prefix (such as `ssh box ahto mcp-headers`) or one with more flags is kept, and setup
-says so. The role is never changed: a helper whose `--member` differs from the `--agent-role` of
+says so. The role is never changed: a helper whose `--member` or `--grants` differs from the `--agent-role` of
 this run is kept, and setup says what differs; remove the entry to change the role.
 
 `ahto setup` writes the Claude Code entry at user scope, like the skill and the other agents'
