@@ -1147,14 +1147,15 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
   commit: string;
 
   /**
-   * The safety level, A (no finding) to F (a known exploited flaw).
+   * The summary level, kept for API clients: GRADE_A (no finding) up to GRADE_F (a known
+   * exploited flaw). Unspecified when the status is unknown.
    *
    * @generated from field: ahto.security.v1.Grade grade = 3;
    */
   grade: Grade;
 
   /**
-   * Why the grade, in words.
+   * Why the summary level, in words.
    *
    * @generated from field: string grade_reason = 4;
    */
@@ -1248,14 +1249,14 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
 
   /**
    * The scan of the files for code findings. Dangerous calls are counted in findings but
-   * not graded: a call that is often a flaw is not a flaw found.
+   * not counted in the summary level: a call that is often a flaw is not a flaw found.
    *
    * @generated from field: ahto.security.v1.CodeScan code = 17;
    */
   code?: CodeScan | undefined;
 
   /**
-   * What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+   * What the repository's .ahto/security.vex.yaml did: findings listed but not counted
    * because a record says they are not affected or accepted, with its evidence.
    *
    * @generated from field: ahto.security.v1.VexSummary vex = 18;
@@ -1263,7 +1264,7 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
   vex?: VexSummary | undefined;
 
   /**
-   * How many findings were set aside, not counted in findings or the grade, because they
+   * How many findings were set aside, not counted in findings or the summary level, because they
    * are in tests, examples or a generator folder. List them with ListFindings aside.
    *
    * @generated from field: int64 aside = 19;
@@ -1272,7 +1273,7 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
 
   /**
    * Whether any advisory feed has synced. While never synced, a repository with no
-   * finding has no grade (grade unspecified, with the reason), never GRADE_A.
+   * finding has an unknown status (summary level unspecified, with the reason), never GRADE_A.
    *
    * @generated from field: ahto.security.v1.FeedState feeds = 20;
    */
@@ -1895,7 +1896,7 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
   /**
    * The record in the repository's .ahto/security.vex.yaml that says this advisory does
    * not apply or is accepted. The finding is listed either way; one with a record that
-   * has not lapsed is not graded. Not set when there is no record.
+   * has not lapsed is not counted. Not set when there is no record.
    *
    * @generated from field: ahto.security.v1.Vex vex = 22;
    */
@@ -1970,7 +1971,7 @@ export type Vex = Message<"ahto.security.v1.Vex"> & {
   source: string;
 
   /**
-   * An accepted record lapses once a fix is known: the finding is graded again. A
+   * An accepted record lapses once a fix is known: the finding is counted again. A
    * not_affected record does not lapse.
    *
    * @generated from field: bool lapsed = 7;
@@ -1986,7 +1987,7 @@ export const VexSchema: GenMessage<Vex> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 30);
 
 /**
- * VexSummary is what the repository's VEX file did to the grade.
+ * VexSummary is what the repository's VEX file did to the findings counted.
  *
  * @generated from message ahto.security.v1.VexSummary
  */
@@ -1999,21 +2000,21 @@ export type VexSummary = Message<"ahto.security.v1.VexSummary"> & {
   source: string;
 
   /**
-   * Findings with a not_affected record, listed and not graded.
+   * Findings with a not_affected record, listed and not counted.
    *
    * @generated from field: int64 not_affected = 2;
    */
   notAffected: bigint;
 
   /**
-   * Findings with an accepted record, listed and not graded.
+   * Findings with an accepted record, listed and not counted.
    *
    * @generated from field: int64 accepted = 3;
    */
   accepted: bigint;
 
   /**
-   * Findings with an accepted record that lapsed because a fix is known: graded again.
+   * Findings with an accepted record that lapsed because a fix is known: counted again.
    *
    * @generated from field: int64 lapsed = 4;
    */
@@ -2414,7 +2415,8 @@ export const OrderSchema: GenEnum<Order> = /*@__PURE__*/
   enumDesc(file_ahto_security_v1_security, 1);
 
 /**
- * Grade is a repository's safety level at a glance, from its worst finding.
+ * Grade is a summary level of a repository's findings, from its worst one, kept for API
+ * clients. ahto shows the status ("Needs attention" or all clear), not these values.
  *
  * @generated from enum ahto.security.v1.Grade
  */
@@ -2468,7 +2470,8 @@ export const Grade = {
 } as const;
 
 /**
- * Grade is a repository's safety level at a glance, from its worst finding.
+ * Grade is a summary level of a repository's findings, from its worst one, kept for API
+ * clients. ahto shows the status ("Needs attention" or all clear), not these values.
  *
  * @generated from enum ahto.security.v1.Grade
  */
@@ -2481,7 +2484,7 @@ export const GradeSchema: GenEnum<Grade> = /*@__PURE__*/
   enumDesc(file_ahto_security_v1_security, 2);
 
 /**
- * FeedState is whether the advisory feeds a grade is matched against have ever synced.
+ * FeedState is whether the advisory feeds the findings are matched against have ever synced.
  *
  * @generated from enum ahto.security.v1.FeedState
  */
@@ -2493,7 +2496,7 @@ export const FeedState = {
 
   /**
    * No feed has ever synced. Nothing was compared against, so a repository with no
-   * finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+   * finding is unknown (summary level unspecified), not clean. Run `ahto security sync`.
    *
    * @generated from enum value: FEED_STATE_NEVER_SYNCED = 1;
    */
@@ -2508,7 +2511,7 @@ export const FeedState = {
 
   /**
    * The latest sync is older than lake.security.feed_max_age (default 7 days). Like
-   * never synced, a repository with no finding is unknown, not clean; findings still grade.
+   * never synced, a repository with no finding is unknown, not clean; findings still count.
    *
    * @generated from enum value: FEED_STATE_STALE = 3;
    */
@@ -2516,7 +2519,7 @@ export const FeedState = {
 } as const;
 
 /**
- * FeedState is whether the advisory feeds a grade is matched against have ever synced.
+ * FeedState is whether the advisory feeds the findings are matched against have ever synced.
  *
  * @generated from enum ahto.security.v1.FeedState
  */
@@ -2645,9 +2648,11 @@ export const SecurityService: GenService<{
     output: typeof GetAdvisoryResponseSchema;
   },
   /**
-   * Gets how safe a repository is at a commit: a grade from A to F, its findings by
-   * severity, its dependencies, its manifests, and what the advisories say of the
-   * packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+   * Gets the security status of a repository at a commit, computed from its findings
+   * ("Needs attention", or all clear when it has none): its findings by severity, its
+   * dependencies, its manifests, and what the advisories say of the packages it uses. The
+   * grade field is a summary level kept for API clients; the status is what ahto shows.
+   * Pass repo and, optionally, a commit or ref (the default branch head
    * when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
    * the repository or commit is not in the lake.
    *

@@ -413,7 +413,7 @@ type Count = bigint | string | number;
 export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
   const base = { key: "vulns", name: "Findings" };
   const g = p ? gradeLetter(p.grade) : "";
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not checked" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not checked" : "Feeds never synced") : "Not checked yet") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
   // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
   const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;

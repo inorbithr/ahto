@@ -24,6 +24,9 @@ const (
 	envPublishEndpoint = EnvPrefix + "PUBLISH_S3_ENDPOINT"
 	envPublishBucket   = EnvPrefix + "PUBLISH_S3_BUCKET"
 	envPublishRegion   = EnvPrefix + "PUBLISH_S3_REGION"
+	// envPublishJurisdiction is the bucket's R2 jurisdiction (eu, us, fedramp, fedramp-high);
+	// empty is the default jurisdiction. Not a secret.
+	envPublishJurisdiction = EnvPrefix + "PUBLISH_R2_JURISDICTION"
 	// The R2 trio: publish swaps the parent key for temporary credentials scoped to the
 	// bucket and the bundle prefix (atlas/rfc/0044). There is no long-lived key pair.
 	envPublishAPIToken  = EnvPrefix + "PUBLISH_R2_API_TOKEN"
@@ -70,6 +73,7 @@ func BundleCommand() *ucli.Command {
 					"  " + envPublishAccountID + "   Cloudflare account id\n" +
 					"  " + envPublishParentKey + "   parent R2 access key id\n" +
 					"  " + envPublishRegion + "     default auto\n" +
+					"  " + envPublishJurisdiction + "   eu for an EU bucket (needs the .eu. endpoint)\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
 					"Publish asks Cloudflare for credentials that last " +
 					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
@@ -189,7 +193,7 @@ func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *
 	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
 		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
 		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
-		Prefixes: prefixes, TTL: publishTempTTL,
+		Jurisdiction: os.Getenv(envPublishJurisdiction), Prefixes: prefixes, TTL: publishTempTTL,
 	}}
 	if err := src.Start(); err != nil {
 		return nil, nil, err

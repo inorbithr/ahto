@@ -290,7 +290,7 @@ test("findingsCheck: stale or never-synced feeds never read as safe", () => {
   assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).answer, "Feeds never synced");
   assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).level, "unchecked");
   assert.equal(findingsCheck(p(0, FeedState.STALE)).answer, "Feeds stale, not checked");
-  assert.equal(findingsCheck(p(0, FeedState.SYNCED)).answer, "Not graded");
+  assert.equal(findingsCheck(p(0, FeedState.SYNCED)).answer, "Not checked yet");
   assert.equal(findingsCheck(p(2, FeedState.STALE)).level, "watch");
   assert.equal(findingsCheck(p(2, FeedState.SYNCED)).level, "good");
   assert.equal(findingsCheck(p(6, FeedState.STALE)).level, "risk");

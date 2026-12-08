@@ -165,7 +165,8 @@ func (Order) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{1}
 }
 
-// Grade is a repository's safety level at a glance, from its worst finding.
+// Grade is a summary level of a repository's findings, from its worst one, kept for API
+// clients. ahto shows the status ("Needs attention" or all clear), not these values.
 type Grade int32
 
 const (
@@ -233,18 +234,18 @@ func (Grade) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{2}
 }
 
-// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+// FeedState is whether the advisory feeds the findings are matched against have ever synced.
 type FeedState int32
 
 const (
 	FeedState_FEED_STATE_UNSPECIFIED FeedState = 0
 	// No feed has ever synced. Nothing was compared against, so a repository with no
-	// finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+	// finding is unknown (summary level unspecified), not clean. Run `ahto security sync`.
 	FeedState_FEED_STATE_NEVER_SYNCED FeedState = 1
 	// At least one feed has synced; no finding means no match in the feeds.
 	FeedState_FEED_STATE_SYNCED FeedState = 2
 	// The latest sync is older than lake.security.feed_max_age (default 7 days). Like
-	// never synced, a repository with no finding is unknown, not clean; findings still grade.
+	// never synced, a repository with no finding is unknown, not clean; findings still count.
 	FeedState_FEED_STATE_STALE FeedState = 3
 )
 
@@ -2185,9 +2186,10 @@ type GetPostureResponse struct {
 	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// The full commit id read.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// The safety level, A (no finding) to F (a known exploited flaw).
+	// The summary level, kept for API clients: GRADE_A (no finding) up to GRADE_F (a known
+	// exploited flaw). Unspecified when the status is unknown.
 	Grade Grade `protobuf:"varint,3,opt,name=grade,proto3,enum=ahto.security.v1.Grade" json:"grade,omitempty"`
-	// Why the grade, in words.
+	// Why the summary level, in words.
 	GradeReason string `protobuf:"bytes,4,opt,name=grade_reason,json=gradeReason,proto3" json:"grade_reason,omitempty"`
 	// Findings, one per flaw and package version, or per flaw for the commit itself.
 	Findings int64 `protobuf:"varint,5,opt,name=findings,proto3" json:"findings,omitempty"`
@@ -2216,16 +2218,16 @@ type GetPostureResponse struct {
 	// secret, dangerous_call, sensitive_file).
 	ByKind []*Facet `protobuf:"bytes,16,rep,name=by_kind,json=byKind,proto3" json:"by_kind,omitempty"`
 	// The scan of the files for code findings. Dangerous calls are counted in findings but
-	// not graded: a call that is often a flaw is not a flaw found.
+	// not counted in the summary level: a call that is often a flaw is not a flaw found.
 	Code *CodeScan `protobuf:"bytes,17,opt,name=code,proto3" json:"code,omitempty"`
-	// What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+	// What the repository's .ahto/security.vex.yaml did: findings listed but not counted
 	// because a record says they are not affected or accepted, with its evidence.
 	Vex *VexSummary `protobuf:"bytes,18,opt,name=vex,proto3" json:"vex,omitempty"`
-	// How many findings were set aside, not counted in findings or the grade, because they
+	// How many findings were set aside, not counted in findings or the summary level, because they
 	// are in tests, examples or a generator folder. List them with ListFindings aside.
 	Aside int64 `protobuf:"varint,19,opt,name=aside,proto3" json:"aside,omitempty"`
 	// Whether any advisory feed has synced. While never synced, a repository with no
-	// finding has no grade (grade unspecified, with the reason), never GRADE_A.
+	// finding has an unknown status (summary level unspecified, with the reason), never GRADE_A.
 	Feeds FeedState `protobuf:"varint,20,opt,name=feeds,proto3,enum=ahto.security.v1.FeedState" json:"feeds,omitempty"`
 	// When the most recent feed was last checked; unset when never synced.
 	FeedsSynced   *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=feeds_synced,json=feedsSynced,proto3" json:"feeds_synced,omitempty"`
@@ -3137,7 +3139,7 @@ type Finding struct {
 	Fingerprint string `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// The record in the repository's .ahto/security.vex.yaml that says this advisory does
 	// not apply or is accepted. The finding is listed either way; one with a record that
-	// has not lapsed is not graded. Not set when there is no record.
+	// has not lapsed is not counted. Not set when there is no record.
 	Vex *Vex `protobuf:"bytes,22,opt,name=vex,proto3" json:"vex,omitempty"`
 	// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
 	// code generator's folder) or vendored. Empty for a finding in the product.
@@ -3356,7 +3358,7 @@ type Vex struct {
 	Date string `protobuf:"bytes,5,opt,name=date,proto3" json:"date,omitempty"`
 	// The file and line of the record.
 	Source string `protobuf:"bytes,6,opt,name=source,proto3" json:"source,omitempty"`
-	// An accepted record lapses once a fix is known: the finding is graded again. A
+	// An accepted record lapses once a fix is known: the finding is counted again. A
 	// not_affected record does not lapse.
 	Lapsed        bool `protobuf:"varint,7,opt,name=lapsed,proto3" json:"lapsed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3442,16 +3444,16 @@ func (x *Vex) GetLapsed() bool {
 	return false
 }
 
-// VexSummary is what the repository's VEX file did to the grade.
+// VexSummary is what the repository's VEX file did to the findings counted.
 type VexSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The file read; empty when the repository has none.
 	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	// Findings with a not_affected record, listed and not graded.
+	// Findings with a not_affected record, listed and not counted.
 	NotAffected int64 `protobuf:"varint,2,opt,name=not_affected,json=notAffected,proto3" json:"not_affected,omitempty"`
-	// Findings with an accepted record, listed and not graded.
+	// Findings with an accepted record, listed and not counted.
 	Accepted int64 `protobuf:"varint,3,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	// Findings with an accepted record that lapsed because a fix is known: graded again.
+	// Findings with an accepted record that lapsed because a fix is known: counted again.
 	Lapsed int64 `protobuf:"varint,4,opt,name=lapsed,proto3" json:"lapsed,omitempty"`
 	// Why the file was refused, with the file and line of each fault. When set, none of its
 	// records apply.

@@ -443,10 +443,11 @@ pub struct GetPostureResponse {
     /// The full commit id read.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
-    /// The safety level, A (no finding) to F (a known exploited flaw).
+    /// The summary level, kept for API clients: GRADE_A (no finding) up to GRADE_F (a known
+    /// exploited flaw). Unspecified when the status is unknown.
     #[prost(enumeration="Grade", tag="3")]
     pub grade: i32,
-    /// Why the grade, in words.
+    /// Why the summary level, in words.
     #[prost(string, tag="4")]
     pub grade_reason: ::prost::alloc::string::String,
     /// Findings, one per flaw and package version, or per flaw for the commit itself.
@@ -488,19 +489,19 @@ pub struct GetPostureResponse {
     #[prost(message, repeated, tag="16")]
     pub by_kind: ::prost::alloc::vec::Vec<Facet>,
     /// The scan of the files for code findings. Dangerous calls are counted in findings but
-    /// not graded: a call that is often a flaw is not a flaw found.
+    /// not counted in the summary level: a call that is often a flaw is not a flaw found.
     #[prost(message, optional, tag="17")]
     pub code: ::core::option::Option<CodeScan>,
-    /// What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+    /// What the repository's .ahto/security.vex.yaml did: findings listed but not counted
     /// because a record says they are not affected or accepted, with its evidence.
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
-    /// How many findings were set aside, not counted in findings or the grade, because they
+    /// How many findings were set aside, not counted in findings or the summary level, because they
     /// are in tests, examples or a generator folder. List them with ListFindings aside.
     #[prost(int64, tag="19")]
     pub aside: i64,
     /// Whether any advisory feed has synced. While never synced, a repository with no
-    /// finding has no grade (grade unspecified, with the reason), never GRADE_A.
+    /// finding has an unknown status (summary level unspecified, with the reason), never GRADE_A.
     #[prost(enumeration="FeedState", tag="20")]
     pub feeds: i32,
     /// When the most recent feed was last checked; unset when never synced.
@@ -769,7 +770,7 @@ pub struct Finding {
     pub fingerprint: ::prost::alloc::string::String,
     /// The record in the repository's .ahto/security.vex.yaml that says this advisory does
     /// not apply or is accepted. The finding is listed either way; one with a record that
-    /// has not lapsed is not graded. Not set when there is no record.
+    /// has not lapsed is not counted. Not set when there is no record.
     #[prost(message, optional, tag="22")]
     pub vex: ::core::option::Option<Vex>,
     /// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
@@ -802,24 +803,24 @@ pub struct Vex {
     /// The file and line of the record.
     #[prost(string, tag="6")]
     pub source: ::prost::alloc::string::String,
-    /// An accepted record lapses once a fix is known: the finding is graded again. A
+    /// An accepted record lapses once a fix is known: the finding is counted again. A
     /// not_affected record does not lapse.
     #[prost(bool, tag="7")]
     pub lapsed: bool,
 }
-/// VexSummary is what the repository's VEX file did to the grade.
+/// VexSummary is what the repository's VEX file did to the findings counted.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct VexSummary {
     /// The file read; empty when the repository has none.
     #[prost(string, tag="1")]
     pub source: ::prost::alloc::string::String,
-    /// Findings with a not_affected record, listed and not graded.
+    /// Findings with a not_affected record, listed and not counted.
     #[prost(int64, tag="2")]
     pub not_affected: i64,
-    /// Findings with an accepted record, listed and not graded.
+    /// Findings with an accepted record, listed and not counted.
     #[prost(int64, tag="3")]
     pub accepted: i64,
-    /// Findings with an accepted record that lapsed because a fix is known: graded again.
+    /// Findings with an accepted record that lapsed because a fix is known: counted again.
     #[prost(int64, tag="4")]
     pub lapsed: i64,
     /// Why the file was refused, with the file and line of each fault. When set, none of its
@@ -1024,7 +1025,8 @@ impl Order {
         }
     }
 }
-/// Grade is a repository's safety level at a glance, from its worst finding.
+/// Grade is a summary level of a repository's findings, from its worst one, kept for API
+/// clients. ahto shows the status ("Needs attention" or all clear), not these values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Grade {
@@ -1072,18 +1074,18 @@ impl Grade {
         }
     }
 }
-/// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+/// FeedState is whether the advisory feeds the findings are matched against have ever synced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum FeedState {
     Unspecified = 0,
     /// No feed has ever synced. Nothing was compared against, so a repository with no
-    /// finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+    /// finding is unknown (summary level unspecified), not clean. Run `ahto security sync`.
     NeverSynced = 1,
     /// At least one feed has synced; no finding means no match in the feeds.
     Synced = 2,
     /// The latest sync is older than lake.security.feed_max_age (default 7 days). Like
-    /// never synced, a repository with no finding is unknown, not clean; findings still grade.
+    /// never synced, a repository with no finding is unknown, not clean; findings still count.
     Stale = 3,
 }
 impl FeedState {
