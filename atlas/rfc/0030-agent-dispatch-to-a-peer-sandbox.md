@@ -1316,5 +1316,16 @@ read, a different one per run, revoked on its own, owner session untouched, unkn
 refused), `TestRunCredentialIdentityOff`, `TestSandboxedMCPCredentialRoute` (the route sends it,
 the guest's session and Authorization are dropped, exact path), `TestSandboxedMCPCredentialLife`
 (revoked on success and on a failed run, never given to the guest, none with MCP off).
-Residual: an error text built outside `run` is scrubbed by the caller's copy of the run, which
-has no tokens; none of the errors made here carry the session.
+Review fixes (2026-12-09, security hold on PR 1307): (1) an invite cannot carry a scoped
+grant (it has no resource), so the key still joins with network-wide read; every failure after
+the join now ends the person by its key (`revokeRunKey`: sign in with the run key, read its
+person, revoke it), so a lost join answer, a failed sign-in, a failed session lookup or a
+cancel mid-admit leaves no grant (cleanup runs on a context without the run's cancel). (2) Each
+credential has a folder in `os.TempDir()/ahto-run-credentials` with its key and a lock held
+while the run lives; before each new run a sweep revokes the person of every folder whose
+lock is free (a killed gateway) and removes it. Only a person whose key sits in such a folder
+is ever revoked. (3) The revoke has a 30 s bound and a failed one is logged (no secret in it)
+and keeps its folder for the sweep. (4) `sandboxRun.run` has a pointer receiver, so the error
+scrub in `sandboxed` sees the tokens and the session. (5) `runCredential` asks a
+`(key, ok)` resolver, `ResolveRepo` answers `(id, key, ok)`: `repoKey` adapts it, for chunk 4
+to use. Tests: `TestRunCredentialFailsClean`, `TestRunCredentialSweep`.

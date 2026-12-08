@@ -106,7 +106,7 @@ func sandboxed(ctx context.Context, r sandboxRun) <-chan Event {
 	return em.ch
 }
 
-func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) {
+func (r *sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) {
 	maxCopy := r.prov.Capabilities().MaxCopy
 	if maxCopy <= 0 {
 		maxCopy = wire.MaxCopy
@@ -134,7 +134,7 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 			if err != nil {
 				return "", nil, fmt.Errorf("the run's ahto credential: %w", err)
 			}
-			defer func() { revoke(context.WithoutCancel(ctx)) }() // also when the run fails
+			defer func() { revoke(context.WithoutCancel(ctx)) }() // also when the run fails or is cancelled
 			r.mcpSess = sess
 		}
 		mcp, err := r.mcpRoute(ctx)
