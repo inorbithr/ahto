@@ -2123,7 +2123,7 @@ Found in the code (2026-12-08): `OpenStore` has three callers, `task.Open`, `run
 
 Decision: `Limits.StoreEngine` (src/lake/settings.go) is the one rule for a store. Memory is the query budget (`budgets`, so cut with the stage share) divided by `StoreDivisor` (8), at least 128 MiB. Threads are `EngineThreads` for that memory, at most `StoreMaxThreads` (4), so even `query_threads: 32` does not give a metadata store 32. A 10 GiB host with the default `query_memory` gives a store 436906KiB and 1 thread; a large host gives 4. The cli computes it once (`storeLimits`) and hands it to each store as `Settings.Limits` (`duckdb.StoreLimits`, not a YAML key); `OpenStore` applies it at open. A zero `StoreLimits` still leaves DuckDB's defaults, which is what tests and `query_memory` that is not a size get.
 
-Built: `TestStoreEngine` (the rule), `TestOpenStoreLimits` (a store opened under 2 threads and 256MiB reports `current_setting('threads')` 2 and its memory limit).
+Built: `TestStoreEngine` (the rule), `TestOpenStoreLimits` (a store opened under 2 threads and 256MiB reports `current_setting('threads')` 2 and its memory limit). Follow-up #1173 (2026-12-08): `OpenStore` also logs one debug line per store, `store opened`, with `store`, `path`, and the `threads` and `memory_limit` DuckDB reports back from `current_setting`, through the package-wide zerolog logger. A log line, not a status field, because the stores have no status surface of their own and the query engine line is a log too. `TestOpenStoreLimits` reads the line back.
 
 ## Not done
 

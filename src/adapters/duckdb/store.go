@@ -11,6 +11,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/rs/zerolog/log"
 )
 
 // StoreFile is a DuckDB file one of ahto's packages keeps its own tables in: the task
@@ -75,6 +76,12 @@ func OpenStore(ctx context.Context, f StoreFile) (*DB, Settings, error) {
 	if err != nil {
 		_ = db.Close()
 		return fail(err)
+	}
+	// What DuckDB reports, not what was asked for: it is the proof the limits took.
+	var threads int
+	var memory string
+	if err := db.QueryRowContext(ctx, "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &memory); err == nil {
+		log.Debug().Str("store", f.Name).Str("path", f.Path).Int("threads", threads).Str("memory_limit", memory).Msg("store opened")
 	}
 	return db, ds, nil
 }

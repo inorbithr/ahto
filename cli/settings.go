@@ -699,9 +699,6 @@ func otlpListen(ctx context.Context, cmd *ucli.Command, st *debug.Store) (string
 	return bound, err
 }
 
-// taskOptions are what the node gives its task store: with p2p on and its key there, ops
-// carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
-// open the store with them.
 // storeLimits are the threads and memory the small DuckDB stores (tasks, runs, debug) open
 // with: lake.Limits.StoreEngine, the one rule beside the lake engines' (EngineThreads).
 func storeLimits(cfg Settings) duckdb.StoreLimits {
@@ -709,6 +706,9 @@ func storeLimits(cfg Settings) duckdb.StoreLimits {
 	return duckdb.StoreLimits{Threads: t, MemoryLimit: m}
 }
 
+// taskOptions are what the node gives its task store: with p2p on and its key there, ops
+// carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
+// open the store with them.
 func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {
