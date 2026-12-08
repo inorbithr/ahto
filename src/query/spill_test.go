@@ -1,0 +1,82 @@
+package query
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/lake/laketest"
+)
+
+// An engine with no spill folder given spills under the lake's tmp/, not the system
+// temporary folder, and removes the folder on Close (#1209).
+func TestSpillDefaultsToLakeTmp(t *testing.T) {
+	l := laketest.ReopenRead(t, laketest.TempLake(t))
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spill := e.spill
+	if filepath.Dir(spill) != filepath.Clean(l.TmpDir()) || !strings.HasPrefix(filepath.Base(spill), spillPrefix+strconv.Itoa(os.Getpid())+"-") {
+		t.Fatalf("spill = %q, want a %s folder under %q", spill, spillPrefix, l.TmpDir())
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(spill); !os.IsNotExist(err) {
+		t.Fatalf("spill folder is left after Close: %v", err)
+	}
+}
+
+// A spill folder given wins: the engine makes none of its own.
+func TestSpillExplicitFolderWins(t *testing.T) {
+	l := laketest.ReopenRead(t, laketest.TempLake(t))
+	dir := filepath.Join(t.TempDir(), "mine")
+	e, err := open(t.Context(), l, false, dir, "1GB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	if e.spill != "" {
+		t.Fatalf("engine made its own spill folder %q", e.spill)
+	}
+	if entries, _ := os.ReadDir(l.TmpDir()); len(entries) != 0 {
+		t.Fatalf("lake tmp/ has %d entries, want none", len(entries))
+	}
+}
+
+// Stale cleanup removes the spill folders of a process that is gone, and only those.
+func TestCleanStaleSpillRemovesOnlyItsOwn(t *testing.T) {
+	tmp := t.TempDir()
+	start := time.Now()
+	old := start.Add(-time.Hour)
+	self := os.Getpid()
+	mk := func(name string, mtime time.Time) string {
+		p := filepath.Join(tmp, name)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	staleSelf := mk(spillPrefix+strconv.Itoa(self)+"-old", old) // this pid, from before this process
+	liveSelf := mk(spillPrefix+strconv.Itoa(self)+"-new", start.Add(time.Second))
+	dead := mk(spillPrefix+"2147483646-x", start.Add(time.Second)) // no such process
+	other := mk("keep-me", old)
+	noPid := mk(spillPrefix+"abc", old)
+	file := filepath.Join(tmp, spillPrefix+"1-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanStaleSpill(tmp, self, start)
+	for p, want := range map[string]bool{staleSelf: false, dead: false, liveSelf: true, other: true, noPid: true, file: true} {
+		if _, err := os.Stat(p); (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", filepath.Base(p), err == nil, want)
+		}
+	}
+}
