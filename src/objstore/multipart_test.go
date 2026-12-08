@@ -3,7 +3,9 @@ package objstore_test
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // Content-MD5 is md5
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -334,5 +336,31 @@ func TestAuthorizationAWSVector(t *testing.T) {
 		if !strings.HasSuffix(got, "Signature="+tc.sig) {
 			t.Errorf("?%s: %s", tc.rawQuery, got)
 		}
+	}
+}
+
+// The per-part md5 is checked by the server: a wrong Content-MD5 is BadDigest and a part
+// without one is refused, so the guarantee does not rest on the client alone.
+func TestMultipartPartContentMD5(t *testing.T) {
+	_, c := rig(t)
+	ctx := context.Background()
+	key := "objects/ee/md5"
+	id, err := c.CreateUploadForTest(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := data(5 * mib)
+	m := md5.Sum(b) //nolint:gosec // Content-MD5 is md5
+	good := base64.StdEncoding.EncodeToString(m[:])
+	wrong := base64.StdEncoding.EncodeToString(make([]byte, md5.Size))
+	var e *objstore.Error
+	if _, err := c.SendPartForTest(ctx, key, id, 1, b, wrong); !errors.As(err, &e) || e.Status != 400 || !strings.Contains(e.Body, "BadDigest") {
+		t.Errorf("wrong Content-MD5: err = %v, want 400 BadDigest", err)
+	}
+	if _, err := c.SendPartForTest(ctx, key, id, 1, b, ""); !errors.As(err, &e) || e.Status != 400 || !strings.Contains(e.Body, "InvalidRequest") {
+		t.Errorf("no Content-MD5: err = %v, want 400 InvalidRequest", err)
+	}
+	if _, err := c.SendPartForTest(ctx, key, id, 1, b, good); err != nil {
+		t.Errorf("right Content-MD5: %v", err)
 	}
 }

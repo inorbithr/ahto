@@ -330,16 +330,16 @@ func (c *Client) putMultipart(ctx context.Context, key string, size int64, sha25
 
 var errBadData = errors.New("objstore: the file changed after it was hashed")
 
-// partMD5 is the hex md5 of a part: what an S3 server returns as the part's ETag.
-func partMD5(chunk []byte) string {
-	m := md5.Sum(chunk) //nolint:gosec // the S3 part ETag and Content-MD5 are md5, not a security hash
-	return hex.EncodeToString(m[:])
+// partMD5 is the md5 of a part: its S3 ETag (hex, in quotes) and its Content-MD5 (base64).
+func partMD5(chunk []byte) [md5.Size]byte {
+	return md5.Sum(chunk) //nolint:gosec // the S3 part ETag and Content-MD5 are md5, not a security hash
 }
 
 // sameETag reports whether a listed ETag is the md5 of chunk. A server whose ETag is
 // something else (encrypted parts) never matches, so resume sends the part again: safe.
 func sameETag(etag string, chunk []byte) bool {
-	return strings.Trim(etag, `"`) == partMD5(chunk)
+	m := partMD5(chunk)
+	return strings.Trim(etag, `"`) == hex.EncodeToString(m[:])
 }
 
 // uploadPart sends one part. Integrity of the part on the wire: the request is signed with
@@ -347,10 +347,16 @@ func sameETag(etag string, chunk []byte) bool {
 // carries Content-MD5, which the server checks too. R2 refuses x-amz-checksum-sha256 with
 // 501 NotImplemented (2026-12-08), so no per-part checksum header is sent.
 func (c *Client) uploadPart(ctx context.Context, key, id string, n int, chunk []byte) (string, error) {
+	m := partMD5(chunk)
+	return c.sendPart(ctx, key, id, n, chunk, base64.StdEncoding.EncodeToString(m[:]))
+}
+
+func (c *Client) sendPart(ctx context.Context, key, id string, n int, chunk []byte, contentMD5 string) (string, error) {
 	sum := sha256.Sum256(chunk)
 	h := http.Header{}
-	md := md5.Sum(chunk) //nolint:gosec // Content-MD5 is the header R2 and S3 support
-	h.Set("Content-Md5", base64.StdEncoding.EncodeToString(md[:]))
+	if contentMD5 != "" {
+		h.Set("Content-Md5", contentMD5)
+	}
 	q := query("partNumber", strconv.Itoa(n), "uploadId", id)
 	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(chunk)), nil }
 	resp, err := c.do(ctx, "PUT", key+querySep+q, h, hex.EncodeToString(sum[:]), open, int64(len(chunk)))
