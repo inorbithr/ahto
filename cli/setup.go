@@ -32,7 +32,7 @@ import (
 )
 
 // setupAgents are the agents ahto setup knows, in the order it reports them.
-var setupAgents = []string{"claude", "codex", "grok", "gemini", "cursor", "vscode"}
+var setupAgents = []string{"claude", "codex", "grok", "gemini", "antigravity", "cursor", "vscode"}
 
 // skillRoot is the user skill folder each agent reads, under home. Codex, Gemini CLI and VS
 // Code read the open standard's ~/.agents/skills. Cursor reads that too, but only
@@ -44,8 +44,11 @@ var skillRoot = map[string]string{
 	"codex":  ".agents/skills",
 	"grok":   ".grok/skills",
 	"gemini": ".agents/skills",
-	"cursor": ".cursor/skills",
-	"vscode": ".agents/skills",
+	// Antigravity (the Gemini CLI's replacement) reads ~/.gemini/config/skills (its docs and the
+	// installed app, read 2026-12-08, issue 1234).
+	"antigravity": ".gemini/config/skills",
+	"cursor":      ".cursor/skills",
+	"vscode":      ".agents/skills",
 }
 
 // SetupCommand registers the gateway's MCP server with the coding agents on this machine
@@ -54,7 +57,7 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "connect Claude Code, Codex, Grok, Gemini, Cursor and VS Code to ahto",
+		Usage:    "connect Claude Code, Codex, Grok, Gemini, Antigravity, Cursor, VS Code to ahto",
 		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
@@ -310,6 +313,15 @@ func (s *agentSetup) connect(only []string) error {
 
 // present says whether an agent is installed: its command on PATH, or Cursor's folder.
 func (s *agentSetup) present(agent string) bool {
+	if agent == "antigravity" {
+		// The app puts no command on PATH: look for the bundle, or the terminal client's commands.
+		for _, c := range []string{"antigravity", "agy", "antigravity-cli"} {
+			if _, err := s.lookPath(c); err == nil {
+				return true
+			}
+		}
+		return s.hasApp("Antigravity.app")
+	}
 	bin := map[string]string{"claude": "claude", "codex": "codex", "grok": "grok", "gemini": "gemini", "cursor": "cursor", "vscode": "code"}[agent]
 	if _, err := s.lookPath(bin); err == nil {
 		return true
@@ -330,12 +342,17 @@ func (s *agentSetup) grokBuildOnly() bool {
 	if _, err := s.lookPath("grok"); err == nil {
 		return false
 	}
+	return s.hasApp("Grok Build.app")
+}
+
+// hasApp says whether a macOS app bundle is in /Applications or ~/Applications.
+func (s *agentSetup) hasApp(name string) bool {
 	dirs := s.appDirs
 	if dirs == nil {
 		dirs = []string{"/Applications", filepath.Join(s.home, "Applications")}
 	}
 	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, "Grok Build.app")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
 	}
@@ -376,6 +393,9 @@ func (s *agentSetup) register(agent string) (bool, error) {
 	case "cursor":
 		path, key := s.jsonAgent("cursor")
 		err = editJSON(path, key, map[string]any{"url": s.endpoint(), "headers": headers})
+	case "antigravity":
+		path, key := s.jsonAgent("antigravity")
+		err = editJSON(path, key, map[string]any{"serverUrl": s.endpoint(), "headers": headers})
 	}
 	if err != nil {
 		return false, err
@@ -745,7 +765,7 @@ func (s *agentSetup) has(agent string) (bool, error) {
 		b, err := readIfAny(s.tomlPath(agent))
 		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
 		return t != "", err
-	case "gemini", "cursor", "vscode":
+	case "gemini", "antigravity", "cursor", "vscode":
 		if path, key := s.jsonAgent(agent); path != "" {
 			return jsonHas(path, key)
 		}
@@ -1046,6 +1066,10 @@ func (s *agentSetup) jsonAgent(agent string) (path, key string) {
 		return filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers"
 	case "gemini":
 		return filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers"
+	case "antigravity":
+		// antigravity.google/docs/mcp and the installed app, read 2026-12-08: the global config is
+		// ~/.gemini/config/mcp_config.json, not Gemini CLI's settings.json.
+		return filepath.Join(s.home, ".gemini", "config", "mcp_config.json"), "mcpServers"
 	case "vscode":
 		if s.configDir != "" {
 			return filepath.Join(s.configDir, "Code", "User", "mcp.json"), "servers"
@@ -1148,6 +1172,9 @@ func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err
 		return "other", "", nil, nil
 	}
 	u, _ := e["url"].(string)
+	if u == "" {
+		u, _ = e["serverUrl"].(string) // Antigravity's key for a remote server
+	}
 	return plain(u)
 }
 

@@ -191,6 +191,27 @@ that address (the gate refuses addresses that are not public), and the run's `pa
 names the host the route really sent to (`127.0.0.1`), not `api.anthropic.com`. With any other
 `base_url` the gate lists that host, not `api.anthropic.com`.
 
+### Try it against a local model on one machine
+
+To test a dispatched run end to end with a model on the sandbox host, use a second gateway as
+the peer and your own gateway as the caller:
+
+1. Start the model server on the sandbox host, bound to `127.0.0.1` (Ollama listens on
+   `127.0.0.1:11434`). A model that only the CPU serves is slow, see the timeout below.
+2. Start a throwaway gateway on that host with its own data directory and a free port, so it
+   never touches your real data: `XDG_DATA_HOME=$(mktemp -d) ahto serve --listen 127.0.0.1:7901 --otlp-listen off --tap-listen off`.
+   Give it the `claude` settings above (`base_url` of the model server), `agents.dispatch.accept: true`, the repository in `agents.dispatch.repos`, and the `firecracker` provider.
+3. On the caller, add that gateway as a peer with a loopback `url` and its `peer_id`, then run
+   `ahto agent run claude --on box --provider firecracker <repo> "<task>"`.
+4. Check the `patch` event: its `hosts` lists `127.0.0.1`, and `refused_hosts` is empty.
+5. Stop the throwaway gateway and delete its data directory.
+
+A run that passes `agents.claude.timeout` (10 minutes by default) ends with
+`agent: timed out after 10m0s: the run hit agents.claude.timeout; raise it for a slow model`.
+A local model on a CPU can need longer than that for a small change (about 10 tokens a second
+for a 35B mixture-of-experts model took 815 s in one trial), so set `agents.claude.timeout` to
+`30m` or more for it.
+
 On the laptop, name the peer:
 
 ```yaml

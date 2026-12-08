@@ -984,3 +984,75 @@ func TestInteractivePrefixIgnoresFlagValues(t *testing.T) {
 		}
 	}
 }
+
+// Issue 1234: Antigravity (the Gemini CLI's replacement) is found by its app bundle, gets the
+// stdio proxy in ~/.gemini/config/mcp_config.json through the same writer and proof as Cursor,
+// and its skills go to ~/.gemini/config/skills.
+func TestSetupAntigravity(t *testing.T) {
+	apps := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(apps, "Antigravity.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setup := func(t *testing.T, apps string) (*agentSetup, *bytes.Buffer, *[]string) {
+		s, out, _ := fakeSetup(t)
+		s.appDirs = []string{apps}
+		s.identity, s.listen = true, "127.0.0.1:8080"
+		s.proxy = []string{"docker", "exec", "-i", "ahto", "ahto", "mcp-proxy", "--url", s.url, "--member"}
+		s.prefixed = true
+		proved := &[]string{}
+		s.prove = func(_ context.Context, cmd []string) error {
+			*proved = append(*proved, strings.Join(cmd, " "))
+			return nil
+		}
+		return s, out, proved
+	}
+	cfg := func(s *agentSetup) string { return filepath.Join(s.home, ".gemini", "config", "mcp_config.json") }
+
+	t.Run("found by the app, written and proved", func(t *testing.T) {
+		s, _, proved := setup(t, apps)
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(cfg(s))
+		if !strings.Contains(string(b), `"command": "docker"`) || !strings.Contains(string(b), `"-i"`) || len(*proved) != 1 {
+			t.Errorf("entry:\n%s\nproved: %v", b, *proved)
+		}
+		if _, err := os.Stat(filepath.Join(s.home, ".gemini", "config", "skills", "ahto-mcp", "SKILL.md")); err != nil {
+			t.Errorf("skill: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(s.home, ".gemini", "settings.json")); err == nil {
+			t.Error("Gemini CLI's settings.json was written")
+		}
+	})
+	t.Run("not found without the app", func(t *testing.T) {
+		s, _, _ := setup(t, t.TempDir())
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(cfg(s)); err == nil {
+			t.Error("written for an agent that is not there")
+		}
+	})
+	t.Run("a failed proof writes nothing", func(t *testing.T) {
+		s, _, _ := setup(t, apps)
+		s.prove = func(context.Context, []string) error { return errors.New("no answer") }
+		if err := s.setup(t.Context(), nil); err == nil {
+			t.Fatal("want the proof's failure")
+		}
+		if _, err := os.Stat(cfg(s)); err == nil {
+			t.Error("written after a failed proof")
+		}
+	})
+	t.Run("a broken entry is rewritten", func(t *testing.T) {
+		s, _, _ := setup(t, apps)
+		if err := editJSON(cfg(s), "mcpServers", map[string]any{"command": "ahto", "args": []any{"mcp-proxy", "--url", s.url, "--member"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.setup(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(cfg(s)); !strings.Contains(string(b), `"docker"`) {
+			t.Errorf("not rewritten:\n%s", b)
+		}
+	})
+}
