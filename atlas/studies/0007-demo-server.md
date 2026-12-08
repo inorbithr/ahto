@@ -2358,3 +2358,77 @@ idle cat-file processes (one per repository, kept after the warm) are a candidat
 a stream idle for a minute would free about 1 GB here and more with the kernel.
 
 Not proven: the demo's kill with the kernel and rust repositories.
+
+### Follow-up: idle cat-file streams are closed after a minute (2026-12-08, #1182)
+
+Asked: a gateway keeps one `git cat-file --batch-command` per repository after use; on a
+7-repository lake 8 idle ones held about 1 GB (measured 2026-12-08 during #1174). Close a
+stream idle for about a minute, reopen it on the next use.
+
+Found: only `blobs` in `src/source/raw.go` keeps streams (one `heldStream` per repository,
+used by /raw and by search for snippets); every other `OpenStream` caller closes its stream
+when its call ends. The stream's own timer (`Stream.idle`) stops git after the runner's
+timeout but leaves the held entry, so the next read fails and then reopens; it did not free
+memory early.
+
+Decided and built: `heldStream` gets a timer (`heldIdle`, one minute, a package variable
+so a test can shorten it, not a setting). A read ends with `touch`, which stamps the time
+and re-arms the timer. `expire` takes the same lock a read holds for its whole round, so a
+stream in use is never closed; it closes the stream only if the last read is older than
+`heldIdle`, else waits out the rest. The next `read` sees no stream and opens one.
+`blobs.reset` stops the timers. No second pool: `blobs` and `git.Stream` are the existing
+ones. Test: `TestHeldStreamClosesIdleAndReopens` (8 goroutines x 20 reads, then idle
+close, then reopen with a new stream), run with `-race`.
+
+Measured on a scratch gateway (own data dir, GOMEMLIMIT 4GiB, query 2GB, search 512MiB)
+over a lake of five repositories already on the host (ahto, captain-claw, go-ethereum, go,
+php-src; 8.6 GB lake), cat-file children of the gateway sampled every 15 s:
+
+| | t=16 s | t=32 s | 2 min | 6 min |
+|---|---|---|---|---|
+| #1180 (base): processes, RSS | 4, 247 MB | 5, 473 MB | 5, 473 MB | 5, 473 MB |
+| with idle close: processes, RSS | 3, 189 MB | 5, 473 MB | 0, 0 MB | 0, 0 MB |
+
+The streams opened during the warm are all gone about 90 s after the warm's last read; the
+base holds its 473 MB for as long as the gateway runs. Gateway RSS beside them was not
+changed by this (the warm's own working set, 1.3 to 2.4 GB in both runs, moves with GC).
+Speed, 2026-12-08, back to back against main (74eb78f7), three interleaved runs, medians, on a
+shared host: `BenchmarkGetFile*` between -3.5% and +2.3%, `BenchmarkSearch*` between -0.6% and
++2.7%, `BenchmarkMCPCall` between -1.6% and +3.1%. No variant is slower beyond noise.
+
+Not proven: the demo's own lake (kernel, rust) with the kernel's 340 MB stream; a read
+that lands exactly as the timer fires only waits for the lock and reopens (covered by the
+race test, not by a live gateway).
+
+## Spill on a tmpfs (2026-12-08, #1209)
+
+Asked: stop the public demo from being OOM-killed at its 10 GiB cgroup limit, whose kill was
+measured to hold 3.8 to 4.6 GiB of shmem.
+
+Found (measurement of 2026-12-08): at each kill the cgroup held 3.8 to 4.6 GiB of shmem, and
+it was DuckDB's spill files, `duckdb_temp_*_storage_*.tmp`, which grew to 1.7 GiB within 30
+seconds of the start. The service runs with systemd `PrivateTmp=yes`, so `/tmp` is a tmpfs,
+and `openViews` made its spill folder with `os.MkdirTemp("", "ahto-spill-")` when no folder was
+given. On a tmpfs with no swap, spill is memory charged to the cgroup: it does the opposite
+of spilling.
+
+Decided: the smallest change that reuses what exists. An engine with no spill folder given
+spills into `spill-<pid>-XXXX` under the lake's `tmp/` (`lake.TmpDir`, the folder recovery
+already empties on a write open), else under the system temporary folder as before. A
+spill folder given (the storage stage's) still wins. The pid is in the name because a crawl
+and the gateway can share a lake: a start removes the folders of a pid that is gone, or of
+its own pid from before it started, and never another running process's. On Linux one
+warning is logged when the spill folder is on a tmpfs (statfs type `TMPFS_MAGIC`).
+
+Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefaultsToLakeTmp`,
+`TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
+is not set: `lake.Limits` has no field that fits.
+
+Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
+the gateway's own write open deleted its live spill and every search index build failed with
+"Cannot open file ... duckdb_temp_*.tmp: No such file or directory". Recovery now keeps the
+`spill-<pid>-*` folders of a pid that runs (`lake.SpillOwner`, `lake.PidAlive`, the one liveness
+check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKeepsLiveSpillFolders`,
+`TestSpillSurvivesWriteOpen`.
+
+Not proven: the demo's memory after this change (its spill now uses the disk of the lake).
