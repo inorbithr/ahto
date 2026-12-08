@@ -106,6 +106,23 @@ export function rememberPasskey(): void {
   }
 }
 
+// The offer to make a passkey after a one-time-code sign-in is shown once: a dismissal is remembered here.
+const OFFER_KEY = "ahto.passkey.offer";
+export function passkeyOfferDismissed(): boolean {
+  try {
+    return localStorage.getItem(OFFER_KEY) === "dismissed";
+  } catch {
+    return false;
+  }
+}
+export function dismissPasskeyOffer(): void {
+  try {
+    localStorage.setItem(OFFER_KEY, "dismissed");
+  } catch {
+    // Storage is off: the notice is simply offered again next time.
+  }
+}
+
 /** Whether this page can use a passkey at all: a browser with passkeys and a host name rather than an IP. */
 export const canUsePasskey = (loc: Pick<Location, "hostname">, here = passkeysHere()) => here && passkeyHost(loc.hostname);
 
@@ -121,6 +138,11 @@ export function signInOffer(
   const passkey = canUsePasskey(loc, here);
   return { passkey, passkeyFirst: passkey && known, localhost: here ? localhostUrl(loc) : null };
 }
+
+/** Whether to offer a passkey after a one-time-code sign-in: on a host that can hold one, when this browser has
+ *  not made or used one here and the person has not dismissed the offer. */
+export const shouldOfferPasskey = (loc: Pick<Location, "hostname">, here = passkeysHere(), known = passkeyKnown(), dismissed = passkeyOfferDismissed()) =>
+  canUsePasskey(loc, here) && !known && !dismissed;
 
 /** Sign in, or sign in again, with a passkey this device or a phone holds. */
 export async function signInWithPasskey(): Promise<SessionAnswer> {
@@ -286,4 +308,12 @@ export function signInError(e: unknown): string {
   if (/reauthenticate first|last five minutes/i.test(t)) return "Adding a passkey needs a recent sign-in. Sign out and in again, then add it.";
   if (/bound already/i.test(t)) return "That passkey is already added.";
   return t;
+}
+
+export const NO_PASSKEY_HINT = "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.";
+/** A failed or cancelled passkey sign-in as a person reads it: a hint that leads to the one-time code. A host or
+ *  browser that cannot do passkeys at all keeps its own, more exact line. */
+export function passkeySignInError(e: unknown): string {
+  if (e instanceof DOMException && (e.name === "SecurityError" || e.name === "NotSupportedError")) return signInError(e);
+  return NO_PASSKEY_HINT;
 }

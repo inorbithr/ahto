@@ -5538,6 +5538,16 @@ full outline button with the key icon below the form; the flag only decides whic
 hides it. `canUsePasskey(loc)` folds `passkeysHere() && passkeyHost(...)` and is used by `signInOffer` and the account
 menu. WebAuthn conditional mediation was not added: the sign-in call is an explicit challenge with no username field to attach it to.
 
+**Dead end fixed (issue 1251, 2026-12-08):** the passkey button is offered without a known passkey, so a browser could
+hand off to a phone that holds none and the page said nothing. A failed or cancelled passkey sign-in now shows one line
+("This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead."; a host or browser that
+cannot do passkeys keeps its own exact line), opens the code form and focuses it (`passkeySignInError`). After a code
+sign-in on a host where `canUsePasskey` holds and neither `ahto.passkey` nor the dismissal flag (`ahto.passkey.offer`) is
+set, a small notice offers a passkey once: it says it is saved for the host name shown and reaches other devices only
+through the password manager's sync. "Add a passkey" in it runs the account menu's action (`addPasskeyHere`, one
+`addPasskey` call, no second create flow), which sets `ahto.passkey`; "Not now" remembers the dismissal. The account
+menu keeps "Add a passkey". No protection changes. Proven by `test/identity.test.ts` and `test/outage.test.ts`; not run live.
+
 **Built:** `localhostUrl`, `canUsePasskey`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
 the account menu remembers a passkey it lists.
 

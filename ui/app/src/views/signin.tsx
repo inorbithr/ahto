@@ -15,6 +15,9 @@ import { docUrl } from "../docs-data.ts";
 import { agoText } from "../format.ts";
 import {
   addPasskey,
+  dismissPasskeyOffer,
+  passkeySignInError,
+  shouldOfferPasskey,
   clientText,
   codeFromHash,
   codeInput,
@@ -65,6 +68,7 @@ const GateKind = createContext<IdState["kind"] | null>(null);
 export function IdentityGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<IdState | null>(null);
   const [failed, setFailed] = useState("");
+  const [offer, setOffer] = useState(false);
   // One check at a time: a check asked for while one runs runs once after it, so an answer from before a
   // sign-in never lands after it.
   const running = useRef(false);
@@ -93,6 +97,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
         if (code && (next.kind === "signin" || (next.kind === "in" && next.session.needs_reauth))) {
           try {
             next = identityState(await signInWithCode(code), null);
+            setOffer(shouldOfferPasskey(location));
           } catch (e) {
             setFailed(signInError(e));
           }
@@ -129,8 +134,9 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     if (outages > 0 && kind.current === "error") void check();
   }, [outages, check]);
 
-  const signedIn = useCallback((a: SessionAnswer) => {
+  const signedIn = useCallback((a: SessionAnswer, how?: "code" | "passkey") => {
     setFailed("");
+    setOffer(how === "code" && shouldOfferPasskey(location));
     setState(identityState(a, null));
   }, []);
   const out = useCallback(async () => {
@@ -149,12 +155,13 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     <IdentityContext.Provider value={{ person: state.person, session: state.session, signOut: out }}>
       {children}
       <LeaseBanner />
+      {offer ? <PasskeyOffer person={state.person} done={() => setOffer(false)} /> : null}
     </IdentityContext.Provider>
   );
 }
 
 /** The whole window while nobody is signed in: a passkey, or the one-time code from `ahto ui`. */
-export function SignInPage({ failed, again, onIn, onOut }: { failed: string; again?: Person; onIn: (a: SessionAnswer) => void; onOut?: () => void }) {
+export function SignInPage({ failed, again, onIn, onOut }: { failed: string; again?: Person; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOut?: () => void }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"" | "code" | "passkey">("");
   const [error, setError] = useState(failed);
@@ -165,6 +172,12 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   const offer = signInOffer(location);
   const passkeyFirst = offer.passkeyFirst;
   const [showCode, setShowCode] = useState(false);
+  // A failed passkey opens the code form and moves focus to it (the effect runs after the form is there).
+  const codeField = useRef<HTMLInputElement>(null);
+  const [focusCode, setFocusCode] = useState(0);
+  useEffect(() => {
+    if (focusCode > 0) codeField.current?.focus();
+  }, [focusCode]);
   const codeOpen = !passkeyFirst || showCode;
   const passkeyButton = (
     <button type="button" className={cn(outlineButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
@@ -177,9 +190,13 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
     setBusy(kind);
     setError("");
     try {
-      onIn(await f());
+      onIn(await f(), kind);
     } catch (e) {
-      setError(signInError(e));
+      if (kind === "passkey") {
+        setError(passkeySignInError(e));
+        setShowCode(true);
+        setFocusCode((n) => n + 1);
+      } else setError(signInError(e));
       setBusy("");
     }
   };
@@ -226,6 +243,7 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
               <div className="flex gap-2">
                 <input
                   id="signin-code"
+                  ref={codeField}
                   value={code}
                   onChange={(e) => setCode(codeInput(e.target.value))}
                   autoComplete="one-time-code"
@@ -260,6 +278,49 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
         ) : null}
       </div>
     </main>
+  );
+}
+
+/** The one add-passkey action, for the account menu and the notice after a code sign-in (identity.ts addPasskey). */
+const addPasskeyHere = (person: Person) => addPasskey(person, clientText(navigator.userAgent));
+
+/** Offered once after a one-time-code sign-in on a host that can hold a passkey. Dismissing is remembered
+ *  (identity.ts dismissPasskeyOffer); the account menu keeps "Add a passkey". */
+export function PasskeyOffer({ person, done }: { person: Person; done: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dismiss = () => {
+    dismissPasskeyOffer();
+    done();
+  };
+  const add = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await addPasskeyHere(person);
+      done();
+    } catch (e) {
+      setError(signInError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="status" className="bg-card fixed right-3 bottom-3 z-50 w-[min(24rem,calc(100vw-1.5rem))] rounded-lg border p-3.5 text-[12.5px] shadow-md">
+      <p className="leading-relaxed">
+        Add a passkey to sign in without a code? It is saved for <span className="font-mono">{location.hostname}</span> and reaches your other devices only through your
+        password manager&apos;s sync.
+      </p>
+      {error ? <p className="mt-2 text-red-700 dark:text-red-300">{error}</p> : null}
+      <div className="mt-2.5 flex gap-2">
+        <button type="button" className={cn(outlineButton, "h-8")} disabled={busy} onClick={() => void add()}>
+          <KeyRound aria-hidden />
+          {busy ? "Waiting for the passkey…" : "Add a passkey"}
+        </button>
+        <button type="button" className="text-muted-foreground hover:text-foreground px-2 text-[12.5px]" disabled={busy} onClick={dismiss}>
+          Not now
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -444,7 +505,7 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
             className={cn(outlineButton, "w-full")}
             disabled={!canPasskey || !!busy}
             title={canPasskey ? undefined : "Passkeys need a host name: open this page on localhost or the gateway's domain."}
-            onClick={() => void act("passkey", () => addPasskey(me.person, clientText(navigator.userAgent)))}
+            onClick={() => void act("passkey", () => addPasskeyHere(me.person))}
           >
             <Plus aria-hidden />
             {busy === "passkey" ? "Waiting for the passkey…" : "Add a passkey"}
