@@ -5,6 +5,7 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,7 +90,7 @@ func (c *Client) Find(ctx context.Context, name, sha, message string) (*Review, 
 	if ref, ok := reviewedOn(message); ok {
 		return c.gerrit(ctx, ref)
 	}
-	if owner, repo, ok := githubRepo(name); ok {
+	if owner, repo, ok := GitHubRepo(name); ok {
 		return c.github(ctx, owner, repo, sha, message)
 	}
 	return nil, nil
@@ -116,14 +117,37 @@ func (c *Client) token() string {
 // Authorization header. It returns the next page from the Link header, if any. A 404
 // wraps ErrNotFound and a spent rate limit wraps ErrRateLimited.
 func GetJSON(ctx context.Context, client *http.Client, url, token string, v any) (next string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return send(ctx, client, http.MethodGet, url, token, nil, v)
+}
+
+// request builds one GitHub request. It is the only place the headers are set, and so the
+// only place the token touches one.
+func request(ctx context.Context, method, url, token string, body []byte) (*http.Request, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "ahto")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+// send makes one GitHub request: body (JSON, or nil) goes out and a 2xx answer is decoded
+// into v when v is not nil. It returns the next page from the Link header, if any.
+func send(ctx context.Context, client *http.Client, method, url, token string, body []byte, v any) (next string, err error) {
+	req, err := request(ctx, method, url, token, body)
+	if err != nil {
+		return "", err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -133,15 +157,17 @@ func GetJSON(ctx context.Context, client *http.Client, url, token string, v any)
 	if err := status(resp, "GitHub"); err != nil {
 		return "", err
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(v); err != nil {
-		return "", fmt.Errorf("reading GitHub's answer: %w", err)
+	if v != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(v); err != nil {
+			return "", fmt.Errorf("reading GitHub's answer: %w", err)
+		}
 	}
 	return nextLink(resp.Header.Get("Link")), nil
 }
 
 func status(resp *http.Response, who string) error {
 	switch {
-	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode/100 == 2:
 		return nil
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%s answered 404 for %s: %w", who, resp.Request.URL.Path, ErrNotFound)

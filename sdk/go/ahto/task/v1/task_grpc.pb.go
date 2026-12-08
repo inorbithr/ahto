@@ -47,6 +47,7 @@ const (
 	TaskService_GetChain_FullMethodName    = "/ahto.task.v1.TaskService/GetChain"
 	TaskService_ListLate_FullMethodName    = "/ahto.task.v1.TaskService/ListLate"
 	TaskService_WatchTasks_FullMethodName  = "/ahto.task.v1.TaskService/WatchTasks"
+	TaskService_SyncIssues_FullMethodName  = "/ahto.task.v1.TaskService/SyncIssues"
 	TaskService_Export_FullMethodName      = "/ahto.task.v1.TaskService/Export"
 	TaskService_Import_FullMethodName      = "/ahto.task.v1.TaskService/Import"
 )
@@ -124,6 +125,11 @@ type TaskServiceClient interface {
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.
 	WatchTasks(ctx context.Context, in *WatchTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchTasksResponse], error)
+	// Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+	// allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+	// its pull request moved, and mirrors a dropped or done task back to the issue. With
+	// task_id, only that task.
+	SyncIssues(ctx context.Context, in *SyncIssuesRequest, opts ...grpc.CallOption) (*SyncIssuesResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
 	// another node, and the tree, the links and the history come back the same.
 	Export(ctx context.Context, in *ExportRequest, opts ...grpc.CallOption) (*ExportResponse, error)
@@ -320,6 +326,16 @@ func (c *taskServiceClient) WatchTasks(ctx context.Context, in *WatchTasksReques
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type TaskService_WatchTasksClient = grpc.ServerStreamingClient[WatchTasksResponse]
 
+func (c *taskServiceClient) SyncIssues(ctx context.Context, in *SyncIssuesRequest, opts ...grpc.CallOption) (*SyncIssuesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncIssuesResponse)
+	err := c.cc.Invoke(ctx, TaskService_SyncIssues_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) Export(ctx context.Context, in *ExportRequest, opts ...grpc.CallOption) (*ExportResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ExportResponse)
@@ -413,6 +429,11 @@ type TaskServiceServer interface {
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.
 	WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[WatchTasksResponse]) error
+	// Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+	// allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+	// its pull request moved, and mirrors a dropped or done task back to the issue. With
+	// task_id, only that task.
+	SyncIssues(context.Context, *SyncIssuesRequest) (*SyncIssuesResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
 	// another node, and the tree, the links and the history come back the same.
 	Export(context.Context, *ExportRequest) (*ExportResponse, error)
@@ -480,6 +501,9 @@ func (UnimplementedTaskServiceServer) ListLate(context.Context, *ListLateRequest
 }
 func (UnimplementedTaskServiceServer) WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[WatchTasksResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchTasks not implemented")
+}
+func (UnimplementedTaskServiceServer) SyncIssues(context.Context, *SyncIssuesRequest) (*SyncIssuesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncIssues not implemented")
 }
 func (UnimplementedTaskServiceServer) Export(context.Context, *ExportRequest) (*ExportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Export not implemented")
@@ -807,6 +831,24 @@ func _TaskService_WatchTasks_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type TaskService_WatchTasksServer = grpc.ServerStreamingServer[WatchTasksResponse]
 
+func _TaskService_SyncIssues_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncIssuesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).SyncIssues(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_SyncIssues_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).SyncIssues(ctx, req.(*SyncIssuesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_Export_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExportRequest)
 	if err := dec(in); err != nil {
@@ -913,6 +955,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListLate",
 			Handler:    _TaskService_ListLate_Handler,
+		},
+		{
+			MethodName: "SyncIssues",
+			Handler:    _TaskService_SyncIssues_Handler,
 		},
 		{
 			MethodName: "Export",

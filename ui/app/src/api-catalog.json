@@ -1097,6 +1097,13 @@
   },
   {
     "tag": "task",
+    "name": "SyncIssues",
+    "method": "POST",
+    "path": "/v1/tasks/sync-issues",
+    "description": "Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an\nallowed repository (settings tasks.issues.repos) and moves the task as the issue and\nits pull request moved, and mirrors a dropped or done task back to the issue. With\ntask_id, only that task."
+  },
+  {
+    "tag": "task",
     "name": "UpdateTask",
     "method": "PATCH",
     "path": "/v1/tasks/{id}",

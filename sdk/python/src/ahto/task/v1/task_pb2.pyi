@@ -64,7 +64,7 @@ OP_KIND_COMMENT: OpKind
 OP_KIND_DELETE: OpKind
 
 class Task(_message.Message):
-    __slots__ = ("id", "parent_id", "rank", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "evidence", "pr", "deleted", "version", "created_at", "created_by", "updated_at")
+    __slots__ = ("id", "parent_id", "rank", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "evidence", "pr", "deleted", "version", "created_at", "created_by", "updated_at", "issue")
     ID_FIELD_NUMBER: _ClassVar[int]
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     RANK_FIELD_NUMBER: _ClassVar[int]
@@ -86,6 +86,7 @@ class Task(_message.Message):
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_FIELD_NUMBER: _ClassVar[int]
     id: str
     parent_id: str
     rank: str
@@ -107,7 +108,36 @@ class Task(_message.Message):
     created_at: _timestamp_pb2.Timestamp
     created_by: str
     updated_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., parent_id: _Optional[str] = ..., rank: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., deleted: _Optional[bool] = ..., version: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    issue: IssueRef
+    def __init__(self, id: _Optional[str] = ..., parent_id: _Optional[str] = ..., rank: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., deleted: _Optional[bool] = ..., version: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ...) -> None: ...
+
+class IssueRef(_message.Message):
+    __slots__ = ("kind", "repo", "number", "url", "observed")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    NUMBER_FIELD_NUMBER: _ClassVar[int]
+    URL_FIELD_NUMBER: _ClassVar[int]
+    OBSERVED_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    repo: str
+    number: int
+    url: str
+    observed: IssueObserved
+    def __init__(self, kind: _Optional[str] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., url: _Optional[str] = ..., observed: _Optional[_Union[IssueObserved, _Mapping]] = ...) -> None: ...
+
+class IssueObserved(_message.Message):
+    __slots__ = ("state", "pr", "read_at", "synced_at", "last_error")
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    PR_FIELD_NUMBER: _ClassVar[int]
+    READ_AT_FIELD_NUMBER: _ClassVar[int]
+    SYNCED_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_ERROR_FIELD_NUMBER: _ClassVar[int]
+    state: str
+    pr: str
+    read_at: _timestamp_pb2.Timestamp
+    synced_at: _timestamp_pb2.Timestamp
+    last_error: str
+    def __init__(self, state: _Optional[str] = ..., pr: _Optional[str] = ..., read_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_error: _Optional[str] = ...) -> None: ...
 
 class Rollup(_message.Message):
     __slots__ = ("total", "done", "dropped", "hours", "latest_due_on")
@@ -138,7 +168,7 @@ class Link(_message.Message):
     def __init__(self, from_id: _Optional[str] = ..., to_id: _Optional[str] = ..., kind: _Optional[_Union[LinkKind, str]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ...) -> None: ...
 
 class Op(_message.Message):
-    __slots__ = ("op_id", "peer_id", "seq", "hlc", "task_id", "kind", "body", "sig", "at")
+    __slots__ = ("op_id", "peer_id", "seq", "hlc", "task_id", "kind", "body", "sig", "at", "actor")
     OP_ID_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
@@ -148,6 +178,7 @@ class Op(_message.Message):
     BODY_FIELD_NUMBER: _ClassVar[int]
     SIG_FIELD_NUMBER: _ClassVar[int]
     AT_FIELD_NUMBER: _ClassVar[int]
+    ACTOR_FIELD_NUMBER: _ClassVar[int]
     op_id: str
     peer_id: str
     seq: int
@@ -157,7 +188,8 @@ class Op(_message.Message):
     body: str
     sig: bytes
     at: _timestamp_pb2.Timestamp
-    def __init__(self, op_id: _Optional[str] = ..., peer_id: _Optional[str] = ..., seq: _Optional[int] = ..., hlc: _Optional[str] = ..., task_id: _Optional[str] = ..., kind: _Optional[_Union[OpKind, str]] = ..., body: _Optional[str] = ..., sig: _Optional[bytes] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    actor: str
+    def __init__(self, op_id: _Optional[str] = ..., peer_id: _Optional[str] = ..., seq: _Optional[int] = ..., hlc: _Optional[str] = ..., task_id: _Optional[str] = ..., kind: _Optional[_Union[OpKind, str]] = ..., body: _Optional[str] = ..., sig: _Optional[bytes] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., actor: _Optional[str] = ...) -> None: ...
 
 class Refusal(_message.Message):
     __slots__ = ("guard", "message", "forceable", "task_ids")
@@ -270,7 +302,7 @@ class TreeNode(_message.Message):
     def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., depth: _Optional[int] = ..., rollup: _Optional[_Union[Rollup, _Mapping]] = ...) -> None: ...
 
 class AddTaskRequest(_message.Message):
-    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id")
+    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id", "issue")
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
@@ -285,6 +317,7 @@ class AddTaskRequest(_message.Message):
     ACCEPTANCE_FIELD_NUMBER: _ClassVar[int]
     BEFORE_ID_FIELD_NUMBER: _ClassVar[int]
     AFTER_ID_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_FIELD_NUMBER: _ClassVar[int]
     parent_id: str
     title: str
     body: str
@@ -299,7 +332,8 @@ class AddTaskRequest(_message.Message):
     acceptance: _containers.RepeatedScalarFieldContainer[str]
     before_id: str
     after_id: str
-    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ...) -> None: ...
+    issue: IssueRef
+    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ...) -> None: ...
 
 class AddTaskResponse(_message.Message):
     __slots__ = ("task",)
@@ -324,6 +358,26 @@ class UpdateTaskResponse(_message.Message):
     TASK_FIELD_NUMBER: _ClassVar[int]
     task: Task
     def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class SyncIssuesRequest(_message.Message):
+    __slots__ = ("task_id",)
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    def __init__(self, task_id: _Optional[str] = ...) -> None: ...
+
+class SyncIssuesResponse(_message.Message):
+    __slots__ = ("visited", "read", "written", "skipped", "errors")
+    VISITED_FIELD_NUMBER: _ClassVar[int]
+    READ_FIELD_NUMBER: _ClassVar[int]
+    WRITTEN_FIELD_NUMBER: _ClassVar[int]
+    SKIPPED_FIELD_NUMBER: _ClassVar[int]
+    ERRORS_FIELD_NUMBER: _ClassVar[int]
+    visited: int
+    read: int
+    written: int
+    skipped: int
+    errors: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, visited: _Optional[int] = ..., read: _Optional[int] = ..., written: _Optional[int] = ..., skipped: _Optional[int] = ..., errors: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class MoveTaskRequest(_message.Message):
     __slots__ = ("id", "expected_version", "parent_id", "before_id", "after_id")
