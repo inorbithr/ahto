@@ -492,20 +492,22 @@ class PlanTasksRequest(_message.Message):
     def __init__(self, root_id: _Optional[str] = ..., hours_per_day: _Optional[float] = ..., start_on: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class PlanTasksResponse(_message.Message):
-    __slots__ = ("days", "misses", "planned", "unestimated", "ends_on", "next_page_token")
+    __slots__ = ("days", "misses", "planned", "unestimated", "ends_on", "next_page_token", "hint")
     DAYS_FIELD_NUMBER: _ClassVar[int]
     MISSES_FIELD_NUMBER: _ClassVar[int]
     PLANNED_FIELD_NUMBER: _ClassVar[int]
     UNESTIMATED_FIELD_NUMBER: _ClassVar[int]
     ENDS_ON_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    HINT_FIELD_NUMBER: _ClassVar[int]
     days: _containers.RepeatedCompositeFieldContainer[PlanDay]
     misses: _containers.RepeatedCompositeFieldContainer[Miss]
     planned: int
     unestimated: int
     ends_on: str
     next_page_token: str
-    def __init__(self, days: _Optional[_Iterable[_Union[PlanDay, _Mapping]]] = ..., misses: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., planned: _Optional[int] = ..., unestimated: _Optional[int] = ..., ends_on: _Optional[str] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    hint: str
+    def __init__(self, days: _Optional[_Iterable[_Union[PlanDay, _Mapping]]] = ..., misses: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., planned: _Optional[int] = ..., unestimated: _Optional[int] = ..., ends_on: _Optional[str] = ..., next_page_token: _Optional[str] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class PlanDay(_message.Message):
     __slots__ = ("day", "hours", "items")
@@ -556,16 +558,18 @@ class GetChainRequest(_message.Message):
     def __init__(self, root_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class GetChainResponse(_message.Message):
-    __slots__ = ("tasks", "hours", "cycle_ids", "next_page_token")
+    __slots__ = ("tasks", "hours", "cycle_ids", "next_page_token", "hint")
     TASKS_FIELD_NUMBER: _ClassVar[int]
     HOURS_FIELD_NUMBER: _ClassVar[int]
     CYCLE_IDS_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    HINT_FIELD_NUMBER: _ClassVar[int]
     tasks: _containers.RepeatedCompositeFieldContainer[Task]
     hours: float
     cycle_ids: _containers.RepeatedScalarFieldContainer[str]
     next_page_token: str
-    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., hours: _Optional[float] = ..., cycle_ids: _Optional[_Iterable[str]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    hint: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., hours: _Optional[float] = ..., cycle_ids: _Optional[_Iterable[str]] = ..., next_page_token: _Optional[str] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class ListLateRequest(_message.Message):
     __slots__ = ("root_id", "hours_per_day", "start_on", "page_size", "page_token")
@@ -582,12 +586,14 @@ class ListLateRequest(_message.Message):
     def __init__(self, root_id: _Optional[str] = ..., hours_per_day: _Optional[float] = ..., start_on: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class ListLateResponse(_message.Message):
-    __slots__ = ("tasks", "next_page_token")
+    __slots__ = ("tasks", "next_page_token", "hint")
     TASKS_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    HINT_FIELD_NUMBER: _ClassVar[int]
     tasks: _containers.RepeatedCompositeFieldContainer[Miss]
     next_page_token: str
-    def __init__(self, tasks: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    hint: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class WatchTasksRequest(_message.Message):
     __slots__ = ("task_id", "after_hlc")

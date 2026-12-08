@@ -290,7 +290,8 @@ pub struct TreeNode {
 /// AddTaskRequest is the input of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AddTaskRequest {
-    /// The parent. Empty adds a project.
+    /// The parent. Empty adds a project. A done or dropped parent is refused (guard
+    /// parent_closed): reopen it first.
     #[prost(string, tag="1")]
     pub parent_id: ::prost::alloc::string::String,
     /// A short title. Required.
@@ -557,7 +558,7 @@ pub struct ListNextResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Set when no task is ready but open tasks are in backlog: it says how many and how
-    /// to make one ready.
+    /// to make one ready. Also set when no task is open at all (every task is done or dropped).
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
 }
@@ -601,6 +602,9 @@ pub struct PlanTasksResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="6")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="7")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// PlanDay is one day of a plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -638,7 +642,7 @@ pub struct PlanItem {
 /// Miss is a task that is late or cannot fit.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Miss {
-    /// The task that cannot be planned in time: only its id and title, read the rest
+    /// The task that cannot be planned in time: its id, title and hours, read the rest
     /// with GetTask.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
@@ -685,6 +689,9 @@ pub struct GetChainResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="4")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="5")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// ListLateRequest is the input of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -715,6 +722,9 @@ pub struct ListLateResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="3")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// WatchTasksRequest is the input of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

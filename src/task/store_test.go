@@ -158,6 +158,10 @@ func TestGuards(t *testing.T) {
 	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "x", ParentId: ulid.New(time.Now())}); guardOf(err) != ruleMissing {
 		t.Fatalf("add under a missing parent: %v", err)
 	}
+	// A done parent takes no new open child; reopening it first does.
+	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "late", ParentId: project.GetId()}); guardOf(err) != ruleParentClosed || forceable[ruleParentClosed] {
+		t.Fatalf("add under a done parent: %v", err)
+	}
 	if forceable[ruleMoveCycle] || forceable[ruleDependencyCycle] {
 		t.Fatal("cycle rules must not be forceable")
 	}
@@ -537,5 +541,34 @@ func TestServer(t *testing.T) {
 	}
 	if _, err := s.Local(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A plan miss carries its hours, and an answer over no open task says so in its hint.
+func TestMissHoursAndAllDoneHint(t *testing.T) {
+	st := openStore(t)
+	ctx := t.Context()
+	root := add(t, st, "", "project").GetId()
+	late := add(t, st, root, "late", func(r *taskv1.AddTaskRequest) { r.Hours, r.DueOn = 4, "2026-12-01" }).GetId()
+	l, err := st.ListLate(ctx, &taskv1.ListLateRequest{RootId: root, StartOn: "2026-12-02"})
+	if err != nil || len(l.GetTasks()) != 1 || l.GetTasks()[0].GetTask().GetHours() != 4 || l.GetHint() != "" {
+		t.Fatalf("late = %v, %v; want one miss with 4 hours and no hint", l, err)
+	}
+	for _, id := range []string{late, root} {
+		if _, err := setState(st, ctx, id, taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) { r.Evidence = []string{"done"} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := st.ListNext(ctx, &taskv1.ListNextRequest{}); err != nil || n.GetHint() != allDoneHint {
+		t.Errorf("next hint = %q, %v", n.GetHint(), err)
+	}
+	if c, err := st.GetChain(ctx, &taskv1.GetChainRequest{RootId: root}); err != nil || c.GetHint() != allDoneHint {
+		t.Errorf("chain hint = %q, %v", c.GetHint(), err)
+	}
+	if l, err := st.ListLate(ctx, &taskv1.ListLateRequest{RootId: root}); err != nil || l.GetHint() != allDoneHint {
+		t.Errorf("late hint = %q, %v", l.GetHint(), err)
+	}
+	if p, err := st.PlanTasks(ctx, &taskv1.PlanTasksRequest{RootId: root}); err != nil || p.GetHint() != allDoneHint {
+		t.Errorf("plan hint = %q, %v", p.GetHint(), err)
 	}
 }

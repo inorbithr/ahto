@@ -22,6 +22,7 @@ const (
 	ruleDependencyCycle = "dependency_cycle"  // a dependency that closes a loop
 	ruleMissing         = "missing"           // a task the write names is not there
 	ruleState           = "state"             // a state a task cannot be added in
+	ruleParentClosed    = "parent_closed"     // an open child added under a done or dropped parent
 )
 
 var forceable = map[string]bool{ruleOpenChildren: true, ruleDependencies: true, ruleEvidence: true, ruleReason: true}

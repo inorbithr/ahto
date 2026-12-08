@@ -44,6 +44,9 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 			if p == nil {
 				return refusal(ruleMissing, "there is no parent task "+parent, parent)
 			}
+			if isClosed(p.State) {
+				return refusal(ruleParentClosed, "the parent task is "+p.State+"; a new task under it would be open work in a closed task: reopen the parent with SetState first", parent)
+			}
 		}
 		id := ulid.New(time.Now())
 		rank, err := w.place(parent, id, req.GetBeforeId(), req.GetAfterId())
