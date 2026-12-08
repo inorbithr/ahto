@@ -119,7 +119,8 @@ test("an abort ends the wait between tries", async () => {
 /** Timers that wait to be fired by the test; `fire()` runs the oldest one. */
 function manual() {
   const timers: { fn: () => void; ms: number }[] = [];
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => (timers.push({ fn, ms: ms ?? 0 }), timers.length)) as unknown as typeof setTimeout;
+  // The read timers (REQUEST_TIMEOUT_MS) are not the outage's ticks: they never fire here.
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === REQUEST_TIMEOUT_MS ? 0 : (timers.push({ fn, ms: ms ?? 0 }), timers.length))) as unknown as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   return {
     timers,
@@ -147,7 +148,7 @@ test("reads of one page share one retry budget: N reads in an outage cost MAX_RE
   const reads = Array.from({ length: 5 }, (_, i) => call(`/v1/r${i}`));
   const results = await Promise.allSettled(reads);
   for (const r of results) assert.ok(r.status === "rejected" && r.reason instanceof ApiError && r.reason.status === 503);
-  assert.equal(waits.length, MAX_RETRIES, "one schedule for all five reads");
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, MAX_RETRIES, "one schedule for all five reads");
   assert.equal(urls.length, 5 * (MAX_RETRIES + 1), "every read tried at each shared tick");
 });
 
@@ -159,7 +160,7 @@ test("once the budget is spent a new read fails at once, and the banner line is 
   const waits = fast();
   await assert.rejects(call("/v1/b"), (e: unknown) => e instanceof ApiError && e.status === 503);
   assert.equal(urls.length, before + 1, "one try, no schedule of its own");
-  assert.equal(waits.length, 0);
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, 0);
 });
 
 test("a read that starts during an outage waits for the shared tick, and the first answer wakes every waiter", async () => {
