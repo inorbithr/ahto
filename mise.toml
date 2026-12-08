@@ -362,6 +362,12 @@ run = "scripts/apt-probe-test.sh"
 description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
 run = "scripts/dev-limits-test.sh"
 
+# Opt-in, never in CI: the eight demo repositories under a 4 GiB cgroup on a Linux box with systemd
+# (nevio-server), on a scratch copy, not the demo (#1209, atlas/studies/0007-demo-server.md).
+[tasks."demo:memory:proof"]
+description = "Prove the eight demo repositories start and run under 4 GiB (scratch lake, MemoryMax scope, 20 min of reads); Linux only, opt-in, hours with a fresh crawl"
+run = "scripts/demo-memory-proof.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"

@@ -2497,3 +2497,34 @@ before), `TestFetchLeavesNoDescriptors`.
 
 Not proven: that the demo's failed fetch was this limit (the demo's soft limit and pack count
 at 12:19 were not recorded), and one demo hour with at most one build per index.
+
+## The eight demo repositories under 4 GiB, proven on a copy (#1209, 2026-12-08)
+
+**Asked.** Issue #1209: the eight demo repositories (torvalds/linux, golang/go, rust-lang/rust,
+nodejs/node, php/php-src, ethereum/go-ethereum, kstevica/captain-claw, inorbithr/ahto) must start
+and run under 4 GiB, proven by a test. The owner's decision of 2026-12-08 14:40 UTC: the demo is only
+read that day (its peak: anon 7393 MiB at the 10 GiB cap, no kill); the 4 GiB proof runs after the
+0.2.1 tag on a copy of the eight repositories, never on the demo. The big repositories stay.
+
+**Found.** No test of this kind existed. Parts did: `scripts/lib/dev-limits.sh` (the Mac's limits,
+query 2 GB and search 512 MiB, proved by `scripts/dev-limits-test.sh` without starting a gateway),
+`scripts/wait-ready.sh` (the readiness wait) and `scripts/speed.sh` (a scratch lake and a gateway on
+a free port). Nothing sampled a cgroup. The demo's list of repositories is not kept in one file
+(the ansible role keeps limits, the lake holds the repositories), so the script carries it as its
+default `REPOS`. Under a 4 GiB scope the gateway sets its own Go limit (about 1 GiB) and
+`query_memory` 50% from the cgroup (`setGoMemoryLimit`), so the proof runs the shipped defaults.
+
+**Decided.** One opt-in script, `scripts/demo-memory-proof.sh` (`mise run demo:memory:proof`), not
+in `go test` or CI: it needs Linux with systemd and downloads about 25 GB. It builds the copy (a
+crawl into its own scratch lake, or `SEED` from an earlier run), starts `ahto serve` in a
+`systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`, waits for `/readyz`, waits for a
+`search index built` line per repository, then reads for 20 minutes (a REST search, an MCP
+`source_run_query`, an MCP `source_search` and `source_list_repositories` per round). It samples
+`memory.stat` (anon, shmem), `memory.current` and the lake's `tmp/` (the DuckDB spill) every 5 s and
+fails when the gateway dies, `oom_kill` is above 0, a check fails, no search index finishes in time
+or the spill passes 4 GB. It has its own `XDG_DATA_HOME`, a free port, kills and waits for what it
+starts and removes its scratch dir. The pass is by anon, not `memory.current`, which the kernel
+fills with reclaimable page cache.
+
+**Not proven by the script.** The sync of all repositories at start (the lake was just crawled, so
+the start syncs little), live webhook traffic, and the demo's own lake.
