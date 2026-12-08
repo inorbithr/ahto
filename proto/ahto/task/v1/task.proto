@@ -159,6 +159,20 @@ service TaskService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/watch"};
   }
+  // Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+  // allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+  // its pull request moved, and mirrors a dropped or done task back to the issue. With
+  // task_id, only that task.
+  rpc SyncIssues(SyncIssuesRequest) returns (SyncIssuesResponse) {
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/sync-issues"
+      body: "*"
+    };
+  }
   // Exports the node's op log: every op, oldest first. Import reads it back, here or on
   // another node, and the tree, the links and the history come back the same.
   rpc Export(ExportRequest) returns (ExportResponse) {
@@ -274,6 +288,38 @@ message Task {
   string created_by = 20;
   // When the last op changed it.
   google.protobuf.Timestamp updated_at = 21;
+  // The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
+  IssueRef issue = 22;
+}
+
+// IssueRef is the link from a task to a forge issue. The link is task data: it travels
+// with the op log. What the node last read from the forge (observed) is node-local.
+message IssueRef {
+  // github_issue. Gerrit changes are not linked yet.
+  string kind = 1;
+  // The repository's identity key, as host/owner/repo (github.com/acme/app).
+  string repo = 2;
+  // The issue number in that repository.
+  int64 number = 3;
+  // The issue's web address. Set by the node; ignored on input.
+  string url = 4;
+  // What this node last read. Set by the node; ignored on input.
+  IssueObserved observed = 5;
+}
+
+// IssueObserved is what one node last read from the forge about a linked issue, and how
+// its last pass went. It is not part of the op log and is left out of exports.
+message IssueObserved {
+  // open, closed_completed, closed_not_planned, or unknown (never read).
+  string state = 1;
+  // The open or merged pull request linked to the issue, if any.
+  string pr = 2;
+  // When the issue was last read.
+  google.protobuf.Timestamp read_at = 3;
+  // When the last pass that reached the forge ended.
+  google.protobuf.Timestamp synced_at = 4;
+  // Why the last pass failed, in words that carry no secret. Empty when it worked.
+  string last_error = 5;
 }
 
 // Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
@@ -325,6 +371,9 @@ message Op {
   bytes sig = 8;
   // When it was written, from hlc.
   google.protobuf.Timestamp at = 9;
+  // Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
+  // otherwise.
+  string actor = 10;
 }
 
 // Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
@@ -470,6 +519,9 @@ message AddTaskRequest {
   string before_id = 13;
   // Place it just after this sibling.
   string after_id = 14;
+  // Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
+  // and an issue URL). A link that does not parse is refused and no task is made.
+  IssueRef issue = 15;
 }
 
 // AddTaskResponse is the output of AddTask.
@@ -487,7 +539,7 @@ message UpdateTaskRequest {
   // The new values of the fields update_mask names.
   Task task = 3 [(google.api.field_behavior) = REQUIRED];
   // The fields to change: title, body, size, hours, start_on, due_on, labels,
-  // assignee, repository_id, acceptance, evidence and pr.
+  // assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -495,6 +547,26 @@ message UpdateTaskRequest {
 message UpdateTaskResponse {
   // The task as it is now.
   Task task = 1;
+}
+
+// SyncIssuesRequest is the input of SyncIssues.
+message SyncIssuesRequest {
+  // Only this task. Empty is every linked task.
+  string task_id = 1;
+}
+
+// SyncIssuesResponse is the output of SyncIssues.
+message SyncIssuesResponse {
+  // How many linked tasks the pass visited.
+  int32 visited = 1;
+  // How many issues were read from the forge.
+  int32 read = 2;
+  // How many task changes and issue writes the pass made.
+  int32 written = 3;
+  // How many linked tasks were left alone: repository not allowed, or nothing changed.
+  int32 skipped = 4;
+  // One line per task the pass could not finish, with no secret in it.
+  repeated string errors = 5;
 }
 
 // MoveTaskRequest is the input of MoveTask.

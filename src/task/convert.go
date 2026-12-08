@@ -51,14 +51,14 @@ func (r *row) proto() *taskv1.Task {
 		DueOn: r.DueOn, Labels: r.Labels, Assignee: r.Assignee, RepositoryId: r.RepositoryID,
 		Acceptance: r.Acceptance, Evidence: r.Evidence, Pr: r.PR, Deleted: r.Deleted,
 		Version: r.Version, CreatedAt: timestamppb.New(r.CreatedAt), CreatedBy: r.CreatedBy,
-		UpdatedAt: timestamppb.New(r.UpdatedAt),
+		UpdatedAt: timestamppb.New(r.UpdatedAt), Issue: issueRef(r.Issue),
 	}
 }
 
 func (o *op) proto() *taskv1.Op {
 	return &taskv1.Op{
 		OpId: o.ID, PeerId: o.Peer, Seq: o.Seq, Hlc: o.HLC, TaskId: o.Task,
-		Kind: opOf(o.Kind), Body: o.Body, Sig: o.Sig, At: timestamppb.New(hlcTime(o.HLC)),
+		Kind: opOf(o.Kind), Body: o.Body, Sig: o.Sig, At: timestamppb.New(hlcTime(o.HLC)), Actor: o.actor(),
 	}
 }
 

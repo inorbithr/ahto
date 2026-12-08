@@ -410,3 +410,32 @@ func TestGatewayListenIgnoresStaleRecord(t *testing.T) {
 		t.Errorf("a live record was ignored: %q", got)
 	}
 }
+
+// --issue links a GitHub issue (owner/repo#n or its address), get prints it with what this
+// node read, none removes it, and sync is off (and makes no request) until
+// tasks.issues.repos names a repository.
+func TestTaskIssueLink(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "tasks.duckdb") + "\n"
+	ahto := taskCLI(t, conf)
+	id := idOf(t, ahto("add", "linked", "--issue", "acme/app#12", "-o", "json"))
+	out := ahto("get", id)
+	for _, want := range []string{"github.com/acme/app#12", "https://github.com/acme/app/issues/12", "unknown"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get lacks %q:\n%s", want, out)
+		}
+	}
+	ahto("update", id, "--issue", "https://github.com/acme/app/issues/13")
+	if out := ahto("get", id); !strings.Contains(out, "app#13") {
+		t.Errorf("update did not replace the link:\n%s", out)
+	}
+	ahto("update", id, "--issue", "none")
+	if out := ahto("get", id); strings.Contains(out, "github.com/acme") {
+		t.Errorf("none did not remove the link:\n%s", out)
+	}
+	if _, err := runCLI(t, conf, "task", "add", "x", "--issue", "not an issue"); err == nil || !strings.Contains(err.Error(), "--issue") {
+		t.Errorf("a bad --issue: %v", err)
+	}
+	if _, err := runCLI(t, conf, "task", "sync"); err == nil || !strings.Contains(err.Error(), "tasks.issues.repos") {
+		t.Errorf("sync with no repos: %v", err)
+	}
+}

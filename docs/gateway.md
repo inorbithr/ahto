@@ -400,6 +400,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `UpdateTask` | `PATCH /v1/tasks/{id}` | the fields in `update_mask` |
 | `MoveTask` | `POST /v1/tasks/{id}/move` | to another parent or place among siblings |
 | `SetState` | `POST /v1/tasks/{id}/state` | the state, with evidence, a pull request or a reason |
+| `SyncIssues` | `POST /v1/tasks/sync-issues` | one pass of the issue sync: linked tasks and their GitHub issues kept in step |
 | `AddLink`, `RemoveLink` | `POST /v1/tasks/{from_id}/links`, `.../links/remove` | `depends_on`, `relates`, `duplicates` |
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
