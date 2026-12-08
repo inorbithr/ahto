@@ -39,16 +39,23 @@ func UICommand() *ucli.Command {
 			"five minutes, from this machine only. A new code replaces the last. A gateway with " +
 			"protocol.allow_remote set mints none. It opens the sign-in address in the default " +
 			"browser when it can (best effort, never an error), and prints the code and the address. " +
-			"It signs this machine's browser in; a phone signs in through an invite link (planned). " +
+			"It signs this machine's browser in. --phone signs a phone in instead: it makes a member " +
+			"invite, which works once for ten minutes, and prints its link and a QR of it, in a terminal " +
+			"only, for a gateway with an https origin in protocol.origins; the phone opens the link and " +
+			"registers a passkey there. The one-time code is never minted for a remote client. " +
 			"--print only prints; --url puts another origin in the address.",
 		Flags: []ucli.Flag{listenFlag,
 			&ucli.BoolFlag{Name: "print", Usage: "print the code and address; do not open a browser"},
-			&ucli.StringFlag{Name: "url", Usage: "origin the browser reaches the gateway at (default: the address this machine dials)"},
+			&ucli.StringFlag{Name: "url", Usage: "origin the browser reaches the gateway at (default: the address this machine dials; with --phone, an https origin of protocol.origins)"},
+			&ucli.BoolFlag{Name: "phone", Usage: "print a QR of an invite link for a phone to join and register a passkey, at an https origin of protocol.origins"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			base, err := gatewayBase(ctx, cmd)
 			if err != nil {
 				return err
+			}
+			if cmd.Bool("phone") {
+				return uiPhone(ctx, cmd, base)
 			}
 			res, err := mintCode(ctx, base)
 			if err != nil {

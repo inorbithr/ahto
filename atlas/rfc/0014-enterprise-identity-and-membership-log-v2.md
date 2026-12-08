@@ -4116,3 +4116,7 @@ Decided (2026-12-08): no QR in this change. The one-time code is minted and rede
 loopback only, so a QR of it could not sign a phone in. A phone signs in through an invite
 link (`CreateInvite`/`AcceptInvite`, then a passkey), which is remote-safe; that is the
 next item. Not done: the invite link QR, and the code being hidden from the print-out.
+
+Built (2026-12-08, issue #1265): the invite link QR, as `ahto ui --phone`; see RFC 0047,
+"Phone sign-in". Phone sign-in moves from planned to built on the server and CLI side; the
+page that accepts the link is a UI follow-up.
