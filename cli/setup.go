@@ -143,6 +143,13 @@ func SetupCommand() *ucli.Command {
 			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
 				return err
 			}
+			if s.identity && cmd.String("helper-prefix") == "" && !s.dry {
+				// One real sign-in, as the entry will make it, before anything is written or
+				// reported as added: an entry that cannot sign in is a failure, not a success.
+				if _, err := mcpHeaders(ctx, cfg, s.listen, s.agent); err != nil {
+					return fmt.Errorf("an ahto entry written now could not sign in, so none was written: %w", err)
+				}
+			}
 			if !s.identity && cmd.IsSet("agent-role") {
 				s.say("agent-role: ignored, identity is off on this gateway (the agents use the write token)")
 			}
@@ -174,7 +181,8 @@ type agentSetup struct {
 	out             io.Writer
 	home, configDir string
 	url             string
-	tools           string // --tools: the ?tools= value the agents' address carries ("" leaves the address as --mcp-url)
+	appDirs         []string // where Grok Build.app is looked for; nil is /Applications and ~/Applications
+	tools           string   // --tools: the ?tools= value the agents' address carries ("" leaves the address as --mcp-url)
 	dry             bool
 	lookPath        func(string) (string, error)
 	run             func(name string, args ...string) error
@@ -245,6 +253,13 @@ func (s *agentSetup) connect(only []string) error {
 		if len(only) > 0 && !slices.Contains(only, a) {
 			continue
 		}
+		if a == "grok" && s.grokBuildOnly() {
+			// The Grok Build app has no grok command and keeps its data in ~/.cursor (its
+			// product.json dataFolderName, read 2026-12-08), so its ahto server and skill
+			// are the ones of the cursor entry below.
+			s.say("grok: Grok Build.app has no grok command and keeps its data in ~/.cursor; set up with the cursor entry")
+			continue
+		}
 		if !s.present(a) {
 			if len(only) > 0 {
 				s.say("%s: not found on this machine; skipped", a)
@@ -291,8 +306,29 @@ func (s *agentSetup) present(agent string) bool {
 		return true
 	}
 	if agent == "cursor" {
+		if s.grokBuildOnly() {
+			return true // the Grok Build app reads ~/.cursor
+		}
 		_, err := os.Stat(filepath.Join(s.home, ".cursor"))
 		return err == nil
+	}
+	return false
+}
+
+// grokBuildOnly says whether Grok Build is installed as its app only: no grok command on
+// PATH, but Grok Build.app in /Applications or ~/Applications (macOS).
+func (s *agentSetup) grokBuildOnly() bool {
+	if _, err := s.lookPath("grok"); err == nil {
+		return false
+	}
+	dirs := s.appDirs
+	if dirs == nil {
+		dirs = []string{"/Applications", filepath.Join(s.home, "Applications")}
+	}
+	for _, dir := range dirs {
+		if _, err := os.Stat(filepath.Join(dir, "Grok Build.app")); err == nil {
+			return true
+		}
 	}
 	return false
 }

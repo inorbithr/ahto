@@ -343,6 +343,14 @@ VS Code, Gemini CLI and Grok Build cannot run a command for their headers, so th
 `/mcp` with the same headers (Codex and Grok in `config.toml`, Cursor and Gemini in their JSON,
 VS Code through `code --add-mcp`). An old plain HTTP entry at the gateway is replaced by it;
 one that points elsewhere is left alone.
+A machine that cannot sign in (the gateway runs in a container and this host has no network
+key) is told so: `ahto mcp-headers` and `ahto mcp-proxy` ask the gateway whether it wants a
+sign-in and, when it does, fail with the command to run (`ahto setup --identity on
+--helper-prefix "docker exec <container>"`) instead of sending a write token the gateway ignores;
+the proxy prints that on stderr at start, and `ahto setup` signs in once before it writes an
+entry and writes none when that fails. Grok Build installed as its app (`Grok Build.app`, no
+`grok` command) keeps its data in `~/.cursor`, so setup serves it through the Cursor entry and
+skill folder.
 
 `--agent-role member` (the default) gives the agents a credential of their own: a device key
 in `agent-key` (0600, in the data folder), admitted as a member the first time the helper or

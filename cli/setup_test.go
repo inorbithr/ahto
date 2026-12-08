@@ -27,7 +27,7 @@ func fakeSetup(t *testing.T, onPath ...string) (*agentSetup, *bytes.Buffer, *[]s
 	var out bytes.Buffer
 	var calls []string
 	s := &agentSetup{
-		out: &out, home: home, configDir: filepath.Join(home, "conf"), url: "http://127.0.0.1:8080/mcp",
+		out: &out, home: home, configDir: filepath.Join(home, "conf"), url: "http://127.0.0.1:8080/mcp", appDirs: []string{},
 		lookPath: func(bin string) (string, error) {
 			for _, b := range onPath {
 				if b == bin {
@@ -766,5 +766,34 @@ func TestSetupToolsUpdatesTheEntryInPlace(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(cur); !strings.Contains(string(b), want) || strings.Contains(string(b), `"`+bare+`"`) {
 		t.Errorf("cursor:\n%s", b)
+	}
+}
+
+// Grok Build installed as its app has no grok command and keeps its data in ~/.cursor: setup
+// finds it, says so, and the cursor entry (and its skill folder) serves it.
+func TestSetupFindsGrokBuildApp(t *testing.T) {
+	s, out, _ := fakeSetup(t)
+	apps := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(apps, "Grok Build.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.appDirs = []string{apps}
+	if err := os.MkdirAll(filepath.Join(s.home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Grok Build.app") || strings.Contains(out.String(), "grok: not found") {
+		t.Errorf("output:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(s.home, ".cursor", "skills", "ahto-mcp")); err != nil {
+		t.Errorf("no skill in ~/.cursor/skills: %v", err)
+	}
+	// Without the app, and with --agent grok, it is still not found.
+	s2, out2, _ := fakeSetup(t)
+	s2.appDirs = []string{t.TempDir()}
+	if err := s2.setup(t.Context(), []string{"grok"}); err != nil || !strings.Contains(out2.String(), "grok: not found") {
+		t.Errorf("%v\n%s", err, out2)
 	}
 }
