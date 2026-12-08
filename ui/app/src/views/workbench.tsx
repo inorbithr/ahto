@@ -50,7 +50,7 @@ import {
 import { createPortal } from "react-dom";
 import { readsSettled, useLoad } from "../api.ts";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
-import { AhtoMark } from "../brand.tsx";
+import { AhtoMark, HomeLink } from "../brand.tsx";
 import {
   formatCode,
   isCommitId,
@@ -725,17 +725,15 @@ export function TopBar({
   const end = useContext(ShellEnd);
   return (
     <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
-      <a
-        href="#/home"
-        aria-label="ahto home"
-        className="flex w-14 shrink-0 justify-center self-stretch items-center border-r"
-      >
-        <AhtoMark className="size-[22px]" />
-      </a>
-      <div className="hidden shrink-0 flex-col leading-none sm:flex">
-        <span className="text-[14px] font-semibold tracking-[-0.01em]">ahto</span>
-        <span className="text-muted-foreground mt-0.5 font-mono text-[10px]">code lake</span>
-      </div>
+      <HomeLink className="flex shrink-0 items-center gap-3 self-stretch">
+        <span className="flex w-14 items-center justify-center self-stretch border-r">
+          <AhtoMark className="size-[22px]" />
+        </span>
+        <span className="hidden shrink-0 flex-col leading-none sm:flex">
+          <span className="text-[14px] font-semibold tracking-[-0.01em]">ahto</span>
+          <span className="text-muted-foreground mt-0.5 font-mono text-[10px]">code lake</span>
+        </span>
+      </HomeLink>
       {picker}
       <div className="flex min-w-0 flex-1 justify-center">
         <button
