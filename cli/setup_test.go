@@ -27,7 +27,7 @@ func fakeSetup(t *testing.T, onPath ...string) (*agentSetup, *bytes.Buffer, *[]s
 	var out bytes.Buffer
 	var calls []string
 	s := &agentSetup{
-		out: &out, home: home, configDir: filepath.Join(home, "conf"), url: "http://127.0.0.1:8080/mcp",
+		out: &out, home: home, configDir: filepath.Join(home, "conf"), url: "http://127.0.0.1:8080/mcp", appDirs: []string{},
 		lookPath: func(bin string) (string, error) {
 			for _, b := range onPath {
 				if b == bin {
@@ -674,5 +674,126 @@ func TestSetupKeepsAnEntryThatHasAHelper(t *testing.T) {
 	s.url = "http://[::1]:8080/mcp"
 	if err := s.chooseAuth(t.Context(), "on", ""); err != nil || !strings.HasSuffix(s.helper, " mcp-headers --listen '[::1]:8080'") {
 		t.Errorf("helper %q: %v", s.helper, err)
+	}
+}
+
+// --tools writes ?tools= on the address, and an ahto entry already at the gateway is
+// updated in place: Claude Code's is removed and added again in its scope, a proxy entry
+// is rewritten, one at another gateway is left, and a second run changes nothing.
+func TestSetupToolsUpdatesTheEntryInPlace(t *testing.T) {
+	const bare, want = "http://127.0.0.1:8080/mcp", "http://127.0.0.1:8080/mcp?tools=core+task"
+	for _, tc := range []struct {
+		name     string
+		identity bool
+		get      string
+		want     []string
+	}{
+		{"claude, bare entry", true, claudeGet("User", bare), []string{
+			"claude mcp remove ahto --scope user",
+			`claude mcp add-json --scope user ahto {"headersHelper":"H","type":"http","url":"` + want + `"}`}},
+		{"claude, another tools value", true, claudeGet("Local", bare+"?tools=source"), []string{
+			"claude mcp remove ahto --scope local",
+			`claude mcp add-json --scope local ahto {"headersHelper":"H","type":"http","url":"` + want + `"}`}},
+		{"claude, already there", true, claudeGet("User", want), nil},
+		{"claude, token entry", false, claudeGet("User", bare, "Ahto-Write: "+setupToken), []string{
+			"claude mcp remove ahto --scope user",
+			"claude mcp add --scope user --transport http ahto " + want + " --header Ahto-Write: " + setupToken}},
+		{"claude, another gateway", true, claudeGet("User", "http://10.0.0.5:8088/mcp"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, out, calls := fakeSetup(t, "claude")
+			s.identity, s.helper, s.tools = tc.identity, "H", "core+task"
+			s.capture = func(name string, args ...string) (string, error) {
+				*calls = append(*calls, name+" "+strings.Join(args, " "))
+				return tc.get, nil
+			}
+			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+				t.Fatal(err)
+			}
+			wantCalls := append([]string{"claude mcp get ahto"}, tc.want...)
+			if strings.Join(*calls, "\n") != strings.Join(wantCalls, "\n") {
+				t.Errorf("commands:\n%s\nwant:\n%s\noutput:\n%s", strings.Join(*calls, "\n"), strings.Join(wantCalls, "\n"), out)
+			}
+		})
+	}
+
+	// A new entry carries the query; a proxy entry at the bare address is rewritten once.
+	s, _, calls := fakeSetup(t, "claude", "codex")
+	s.tools = "core+task"
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*calls, "\n"); !strings.Contains(got, "ahto "+want) {
+		t.Errorf("a new entry: %s", got)
+	}
+	s, out, _ := fakeSetup(t, "codex")
+	s.identity, s.tools = true, "core+task"
+	s.proxy = []string{"/bin/ahto", "mcp-proxy", "--url", want, "--member"}
+	if err := os.MkdirAll(filepath.Join(s.home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(s.home, ".codex", "config.toml")
+	old := "[mcp_servers.ahto]\ncommand = \"/bin/ahto\"\nargs = [\"mcp-proxy\", \"--url\", \"" + bare + "\", \"--member\"]\n\n[other]\na = 1\n"
+	if err := os.WriteFile(cfg, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		out.Reset()
+		if err := s.setup(t.Context(), []string{"codex"}); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(cfg)
+		if strings.Count(string(got), "[mcp_servers.ahto]") != 1 || !strings.Contains(string(got), want) || strings.Contains(string(got), `"`+bare+`"`) || !strings.Contains(string(got), "[other]\na = 1") {
+			t.Fatalf("run %d, codex config:\n%s", i, got)
+		}
+		if i == 1 && !strings.Contains(out.String(), "already signs in") {
+			t.Errorf("the second run changed it:\n%s", out)
+		}
+	}
+	// JSON agents: a plain http entry at the bare address becomes the proxy with the query.
+	s, _, _ = fakeSetup(t, "cursor")
+	s.identity, s.tools = true, "core+task"
+	s.proxy = []string{"/bin/ahto", "mcp-proxy", "--url", want, "--member"}
+	cur := filepath.Join(s.home, ".cursor", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cur, []byte(`{"mcpServers":{"ahto":{"command":"/bin/ahto","args":["mcp-proxy","--url","`+bare+`"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(cur); !strings.Contains(string(b), want) || strings.Contains(string(b), `"`+bare+`"`) {
+		t.Errorf("cursor:\n%s", b)
+	}
+}
+
+// Grok Build installed as its app has no grok command and keeps its data in ~/.cursor: setup
+// finds it, says so, and the cursor entry (and its skill folder) serves it.
+func TestSetupFindsGrokBuildApp(t *testing.T) {
+	s, out, _ := fakeSetup(t)
+	apps := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(apps, "Grok Build.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.appDirs = []string{apps}
+	if err := os.MkdirAll(filepath.Join(s.home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Grok Build.app") || strings.Contains(out.String(), "grok: not found") {
+		t.Errorf("output:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(s.home, ".cursor", "skills", "ahto-mcp")); err != nil {
+		t.Errorf("no skill in ~/.cursor/skills: %v", err)
+	}
+	// Without the app, and with --agent grok, it is still not found.
+	s2, out2, _ := fakeSetup(t)
+	s2.appDirs = []string{t.TempDir()}
+	if err := s2.setup(t.Context(), []string{"grok"}); err != nil || !strings.Contains(out2.String(), "grok: not found") {
+		t.Errorf("%v\n%s", err, out2)
 	}
 }

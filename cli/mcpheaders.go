@@ -125,12 +125,35 @@ func headersWith(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface,
 	switch {
 	case session != "":
 		h[protocol.SessionHeader] = session
-	default: // identity off: a loopback gateway asks writes for its token
+	default:
+		// No session: either identity is off, or this machine cannot sign in (a gateway in a
+		// container, with no network key here). Ask the gateway, so the second is never
+		// mistaken for the first and answered with a write token it ignores.
+		if on, _ := identityOn(ctx, cfg, addr); on {
+			return nil, errNoSignIn(addr)
+		}
+		// identity off: a loopback gateway asks writes for its token
 		if t, _ := resolveWriteToken(cfg, false); t != "" {
 			h[protocol.WriteHeader] = t
 		}
 	}
 	return h, nil
+}
+
+// identityOn asks the gateway at addr whether it asks for a sign-in (probeIdentity).
+func identityOn(ctx context.Context, cfg Settings, addr string) (bool, error) {
+	scheme := "http"
+	if cfg.Protocol.TLS.CertFile != "" {
+		scheme = "https"
+	}
+	return probeIdentity(ctx, scheme+"://"+addr+"/mcp")
+}
+
+// errNoSignIn is what a caller reads when the gateway asks for a sign-in and this machine
+// has no key to make one: the gateway's node key lives where the gateway runs.
+func errNoSignIn(addr string) error {
+	return plain(fmt.Errorf("the gateway at %s asks for a sign-in, and this machine has no network key to sign in with (the gateway runs elsewhere, such as in a container): "+
+		"set the agent up again with the helper run where the gateway is, ahto setup --identity on --helper-prefix \"docker exec <container>\" (it admits the agent's own member key there)", addr))
 }
 
 // cachedSession is what the session file keeps: the secret and the gateway it is for.

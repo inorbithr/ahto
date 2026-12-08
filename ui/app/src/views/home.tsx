@@ -13,6 +13,7 @@ import { RPC } from "../api.ts";
 import { ReadOnly, useAllowed } from "../notifications.tsx";
 import { kindOf } from "../sync.ts";
 import { HomeBoard } from "./home-board.tsx";
+import { DocsCallout } from "./home-panels.tsx";
 import { BTN_PRI, CARD, CHIP, LakeLoading, openAdd, useLake } from "./lake.tsx";
 
 /** A small public repository to try ahto on. */
@@ -56,6 +57,10 @@ function Welcome() {
             ahto reads a Git repository from its first commit and keeps every change, file and person in a lake on this machine. Then you can travel its
             history, walk it as a city and ask it questions.
           </p>
+        </div>
+
+        <div className="w-full text-left">
+          <DocsCallout />
         </div>
 
         <form onSubmit={submit} className={cn(CARD, "flex w-full flex-col gap-3.5 p-[18px] text-left")}>
