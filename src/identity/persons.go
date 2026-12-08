@@ -86,7 +86,7 @@ func dropGrant(gs []grantRow, h []byte) []grantRow {
 // grantsPB is gs as the API's grants of the principal id.
 func grantsPB(gs []grantRow, id string) (out []*identityv1.Grant) {
 	for _, g := range gs {
-		out = append(out, &identityv1.Grant{Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob})
+		out = append(out, &identityv1.Grant{Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob, Grants: grantNames(g.roles)})
 	}
 	return out
 }

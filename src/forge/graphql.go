@@ -16,12 +16,12 @@ import (
 // loginBatch is the most commits asked in one GraphQL query, one alias each.
 const loginBatch = 100
 
-// ErrNoToken is CommitLogins without a GitHub token: GitHub's GraphQL API answers no
-// anonymous call.
-var ErrNoToken = errors.New("no GitHub token (set GH_TOKEN or GITHUB_TOKEN)")
+// ErrNoToken is a call that needs a GitHub token (CommitLogins: GitHub's GraphQL API answers
+// no anonymous call; every write) made without one.
+var ErrNoToken = errors.New("no GitHub token (set tasks.issues.token, GH_TOKEN or GITHUB_TOKEN, or sign in with gh)")
 
 // HasToken is whether the Client has a GitHub token to send.
-func (c *Client) HasToken() bool { return c.token() != "" }
+func (c *Client) HasToken() bool { return c.token(context.Background()) != "" }
 
 // CommitLogins asks GitHub which account authored each commit of oids in the repository
 // named name (github.com/<owner>/<repo>): the login of the account GitHub links the
@@ -33,7 +33,7 @@ func (c *Client) CommitLogins(ctx context.Context, name string, oids []string) (
 	if !ok {
 		return nil, nil
 	}
-	token := c.token()
+	token := c.token(ctx).reveal()
 	if token == "" {
 		return nil, ErrNoToken
 	}
@@ -68,7 +68,7 @@ func (c *Client) commitLogins(ctx context.Context, token, owner, repo string, oi
 	if err != nil {
 		return err
 	}
-	resp, err := c.client().Do(req)
+	resp, err := pinned(c.client()).Do(req)
 	if err != nil {
 		return fmt.Errorf("asking GitHub: %w", err)
 	}

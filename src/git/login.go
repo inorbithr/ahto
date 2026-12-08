@@ -458,3 +458,16 @@ func sshHint(stderr, host string) string {
 	}
 	return ""
 }
+
+// Token is the first token Logins finds for host, for the forge's own API (the task sync
+// asks GitHub with it): the password of a lake.git.credentials entry for the host, a token
+// variable, the git credential helper or the gh sign-in, in that order, each only where
+// Logins asks it. source names where it came from; the token is "" when there is none.
+func (s Settings) Token(ctx context.Context, host string) (token, source string) {
+	for f := range s.Logins(ctx, Target{Scheme: "https", Host: host}) {
+		if f.Login != nil && f.Login.Password != "" {
+			return f.Login.Password, f.Source
+		}
+	}
+	return "", ""
+}

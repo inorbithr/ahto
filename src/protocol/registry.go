@@ -67,6 +67,10 @@ type Options struct {
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize
+	// Hide, when set, says whether MCP's tools/list leaves rpc out for the caller c, because
+	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
+	// Nil lists every tool.
+	Hide func(c *Caller, rpc *transcode.Rpc) bool
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse

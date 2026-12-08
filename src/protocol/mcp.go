@@ -72,6 +72,9 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
+	if g.opts.Hide != nil {
+		s.AddReceivingMiddleware(g.hideTools)
+	}
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
@@ -85,6 +88,58 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 		s.AddTool(describeTool(), g.describe)
 	}
 	return s
+}
+
+// NeedsMeta is the key of a tool's _meta that names what a caller must hold to call it.
+const NeedsMeta = "ahto/needs"
+
+// NeedName is the grant a need names, as the API, the refusal text and the docs spell it
+// (atlas/rfc/0047): "tasks.write" for NEED_TASKS_WRITE; "public" and "session" for the two
+// needs that are not grants.
+func NeedName(n basev1.Need) string {
+	switch n {
+	case basev1.Need_NEED_PUBLIC:
+		return "public"
+	case basev1.Need_NEED_SESSION:
+		return "session"
+	case basev1.Need_NEED_READ:
+		return "read"
+	case basev1.Need_NEED_TASKS_WRITE:
+		return "tasks.write"
+	case basev1.Need_NEED_SOURCE_WRITE:
+		return "source.write"
+	case basev1.Need_NEED_RUNS_DISPATCH:
+		return "runs.dispatch"
+	case basev1.Need_NEED_ADMIN:
+		return "network.admin"
+	}
+	return ""
+}
+
+// hideTools leaves out of tools/list the tools Options.Hide says the caller may not call
+// (atlas/rfc/0047, D6), so an agent does not try what it would be refused. It hides only:
+// a call by name still reaches Options.Authorize, which decides it.
+func (g *Gateway) hideTools(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		list, ok := res.(*mcp.ListToolsResult)
+		if method != "tools/list" || err != nil || !ok {
+			return res, err
+		}
+		c := CallerOf(ctx)
+		hide := map[string]bool{}
+		g.viewsMu.Lock()
+		for _, e := range g.entries {
+			if e.rpc != nil && g.opts.Hide(c, e.rpc) {
+				hide[e.full.Name] = true
+			}
+		}
+		g.viewsMu.Unlock()
+		if len(hide) > 0 {
+			list.Tools = slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool { return hide[t.Name] })
+		}
+		return res, err
+	}
 }
 
 // hiddenCall is the handler of a tool the view leaves out but the gateway serves (Allow
@@ -161,6 +216,10 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	}
 	if over.Idempotent != nil {
 		tool.Annotations.IdempotentHint = *over.Idempotent
+	}
+	if n := Needs(rpc); n != basev1.Need_NEED_UNSPECIFIED {
+		// What a caller must hold to call it with identity on (atlas/rfc/0047, D6).
+		tool.Meta = mcp.Meta{NeedsMeta: NeedName(n)}
 	}
 	return tool
 }
@@ -428,6 +487,28 @@ func hints(rpc *transcode.Rpc) *basev1.ToolHints {
 	}
 	h, _ := proto.GetExtension(opts, basev1.E_Tool).(*basev1.ToolHints)
 	return h
+}
+
+// Needs is what a caller must hold to call rpc when identity is on: its
+// (ahto.base.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
+// An rpc whose options cannot be read declares none, and the gateway's older rules
+// decide it. It reads the option as hints does, so a backend served by reflection,
+// whose options arrive as unknown bytes, is read the same way.
+func Needs(rpc *transcode.Rpc) basev1.Need {
+	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	if opts == nil {
+		return basev1.Need_NEED_UNSPECIFIED
+	}
+	if !proto.HasExtension(opts, basev1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+		b, err := proto.Marshal(opts)
+		again := &descriptorpb.MethodOptions{}
+		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
+			return basev1.Need_NEED_UNSPECIFIED
+		}
+		opts = again
+	}
+	n, _ := proto.GetExtension(opts, basev1.E_Needs).(basev1.Need)
+	return n
 }
 
 func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {

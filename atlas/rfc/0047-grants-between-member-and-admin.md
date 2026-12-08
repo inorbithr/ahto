@@ -550,6 +550,76 @@ quick targeted run on the author's machine.
 Each chunk ends with grouped targeted tests; the spec lands in chunk 6 at the latest, and
 before any chunk that changes the log's meaning merges (chunk 3).
 
+## Built
+
+### Chunk 1: `tasks.write` end to end (2026-12-08)
+
+Asked: build the grants in chunks, one PR each, the first being `tasks.write` end to end (the
+log, the check, the tool list, the journal, tests, and the spec). So the build goes grant by
+grant, not layer by layer as "Chunks" above lists; each later chunk adds one grant through
+the same pieces.
+
+What was built:
+
+- `proto/ahto/base/v1/options.proto`: `enum Need` with the eight values of P3 and the
+  extension `needs = 51001`. Every `TaskService` rpc declares one: the reads (with
+  `PlanTasks` and `Export`) `NEED_READ`, the seven writes `NEED_TASKS_WRITE`, `RemoveTask` and
+  `Import` `NEED_ADMIN` (D4). `SyncIssues` (RFC 0046, added to main while this chunk was
+  built) is `NEED_ADMIN` too: it writes to the forge with the node's credentials, and only an
+  admin could call it before. So is `CreateTaskIssue` (RFC 0046, same reason), and an
+  `AddTask` that sets `issue_create` asks `Authorize` for admin as well: filing a forge issue
+  is not part of `tasks.write` until that is decided (#1203). Other services declare nothing
+  yet and keep the older rules.
+- `proto/ahto/identity/v1/identity.proto`: `repeated string grants` on `GrantRoleRequest`,
+  `CreateInviteRequest`, `Grant` and `Invite`. `role` keeps its meaning; both together give
+  their union.
+- `src/identity/grants.go`: the one table of grants (name, bit, need). `RoleMember` moved
+  here from `authorize.go`, beside `RoleAdmin` and the new `RoleTasksWrite` (bit 2), so no
+  other file spells a bit. `grantSet` turns a request's role and names into bits and refuses
+  an unknown name with the list of names. `source.write` and `runs.dispatch` are not in the
+  table yet: a request that names them is refused, and an rpc that declares one needs
+  `network.admin` until it is served (closed, never open).
+- `protocol.Needs(rpc)` reads the option the way `hints` reads `tool` (reflection-served
+  backends included). `Authorize` asks it after the scoped roles: a `tasks.write` need is met
+  by its bit or admin; an admin need by admin; a read need refuses a credential with no
+  `read` with the new text. The refusal is `needs tasks.write; you hold read` (P7) for an rpc
+  that declares its need; the others keep "no grant of yours allows this call".
+- D7: an allowed call of a `tasks.write` rpc writes `call.write` to the node's journal with the
+  person, the credential and the rpc, for every caller, admins included. `call.denied` carries
+  the new text as its reason, which names what was needed and what was held.
+- D6: `protocol.Options.Hide`, a middleware on `tools/list`, leaves out the tools
+  `identity.Service.Hide` says a signed-in caller may not call (a write grant or admin need it
+  does not hold, network-wide or on any glob). Without a session nothing is hidden. Each tool
+  whose rpc declares a need has `_meta` `"ahto/needs"`. Hiding is not the check: a call by
+  name still reaches `Authorize`.
+- D3: `GrantRole` refuses `tasks.write` with a resource glob, since no task request names a
+  repository and a scoped task grant would allow nothing.
+- `atlas/specs/Grants.tla` (D11) with one kept cfg (8 invariants) and eight windows: seven
+  remove one rule each and expect its invariant broken (`readwrites`, `revoked`, `oldnode`,
+  `byprincipal`, `replay`, `forged`, `lastadmin`), and `joinungrant` records the open window
+  of P2 (a bit from an invite is not revocable by `RevokeRole`). The model uses one node whose
+  view lags the log: nodes do not talk in it and every property is per node, and two nodes
+  took 73 seconds against the workflow's 120 second limit, one takes 12.
+
+Tests: `TestTasksWriteGrant` (the rule table for read, read plus `tasks.write`, `tasks.write`
+alone, admin, no session and public mode; the journal; `Hide`), `TestGrantByName` (the log
+entry's bits, the API's names, revoke, invite, refusals),
+`TestTaskRpcsDeclareANeed` (every task rpc declares a need, read needs are `ReadOnly`, write
+grants are not, the `_meta`) and `TestMCPHideTools` (the middleware on both views and a call
+by name). They do not compile on main (the names and fields are new), and on main a
+credential with bit 2 is a member at most, so the task-write rows fail there.
+
+Not in chunk 1, as planned: `GetInfo.grants`, `Person` and `Grant` in the MCP call log,
+`--agent-role tasks` and `--grants`, the stream recheck (P4), the ungrant of a join (P2, D2),
+`rolePB` (a person with `tasks.write` alone still shows `ROLE_MEMBER` in `role`; `grants`
+shows the truth), and `TestEveryRpcDeclaresANeed` over every service. Each is a follow-up
+issue.
+
+Duplicates found while building: the role bits were declared in two packages
+(`identity.RoleMember`, `p2p.RoleAdmin`); they now sit in one table, `RoleAdmin` still an alias
+of the `p2p` constant the log's last-admin rule needs. The four name lists of `authorize.go`
+and `LogV2.methods` remain, as listed under "Pieces to reuse".
+
 ## Not built
 
 - Time-limited grants (an expiry on a grant). The log has no expiry per grant; see D9.

@@ -158,7 +158,8 @@ class TaskServiceServicer:
     def AddTask(self, request, context):
         """Adds a task. Without parent_id it is a new project. It goes last among its
         siblings unless before_id or after_id names a sibling to stand next to. The state
-        is backlog unless given; it cannot start as done or dropped.
+        is backlog unless given; it cannot start as done or dropped. With issue_create it
+        also files a GitHub issue with the node's credentials, which needs network.admin.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

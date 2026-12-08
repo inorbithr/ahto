@@ -458,3 +458,22 @@ What changes per answer:
   create call, and refuses a retry while a note under two minutes old finds no issue. The
   residual cross-node race of D2 stays as described: only the node asked files. Nothing else
   files: a test asserts zero requests for an add with a repository, a label and an allowed glob.
+- 2026-12-08, chunk 3 (token sources): `tasks.issues.token` is an `adapters.Secret`, the
+  pointer type of `lake.git.credentials[].password` (env, file or command), so the existing
+  secret handling covers it and the settings service already shows any key ending in `token`
+  as a fingerprint. `task.TokenSource` asks it first, then the one login resolver,
+  `git.Settings.Token` (new, a thin reader of `Logins`): `lake.git.credentials`, the token
+  variables, the git credential helper, then the `gh` sign-in, the last three only with
+  `lake.git.local_logins`. `forge.Client.Token` takes that function; the node's task sync is
+  the one caller wired so far. Rules of D4 now in code, each with a test: the token is a
+  `forge.secret` that prints `***` however it is formatted or encoded; `request` is the only
+  place a header is set; a redirect to another host is refused (`pinned`); a write with no
+  token makes no request and answers `ErrNoToken`; errors carry the method, the path and the
+  status and never a header or a body; a canary test runs success, 401, 403, 404, 429, 500, a
+  redirect and a transport error and finds the token in no error, `last_error`, op body or log
+  line.
+  Duplicates found and left: the other `forge.Client{}` users (`source`, `syncer`,
+  `cli/storage.go`) still read `GH_TOKEN` and `GITHUB_TOKEN` directly instead of the shared
+  resolver, so they ignore the gh sign-in and `tasks.issues.token`; moving them to
+  `Client.Token` is a follow-up. The `git.Login` and `forge.secret` types are two hiding
+  wrappers of one idea.
