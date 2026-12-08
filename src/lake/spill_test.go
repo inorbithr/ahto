@@ -3,6 +3,7 @@ package lake
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestWriteOpenKeepsLiveSpillFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
-	for d, want := range map[string]bool{live: true, dead: false, other: false} {
+	for d, want := range map[string]bool{live: true, dead: runtime.GOOS == "windows", other: false} { // Windows cannot tell a dead pid
 		if _, err := os.Stat(d); (err == nil) != want {
 			t.Errorf("%s exists = %v, want %v", filepath.Base(d), err == nil, want)
 		}

@@ -3,6 +3,7 @@ package query
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestCleanStaleSpillRemovesOnlyItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanStaleSpill(tmp, self, start)
-	for p, want := range map[string]bool{staleSelf: false, dead: false, liveSelf: true, other: true, noPid: true, file: true} {
+	for p, want := range map[string]bool{staleSelf: false, dead: runtime.GOOS == "windows", liveSelf: true, other: true, noPid: true, file: true} {
 		if _, err := os.Stat(p); (err == nil) != want {
 			t.Errorf("%s exists = %v, want %v", filepath.Base(p), err == nil, want)
 		}
