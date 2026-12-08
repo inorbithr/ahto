@@ -24,9 +24,9 @@ tags ([#597](https://github.com/inorbithr/ahto/issues/597), 2026-12-03). The job
 
 | Name | Kind | Lives in | Used by | May do | Last set | Rotate |
 |---|---|---|---|---|---|---|
-| `AHTO_PUBLISH_R2_API_TOKEN` | secret | `release` environment (an older copy at repository level, set 2026-12-03, is shadowed by the environment one and still to be deleted, #597) | release.yml jobs `bundle` and `apt` (publish steps and `ahto doctor`) | Cloudflare API token with Object Read and Write on the bucket `ahto-lake`; the release mints one-hour S3 credentials from it. A lifecycle read needs Workers R2 Storage Write, which this token may not have (a refusal shows as a doctor warning, #552) | 2026-12-06 | Create a new token in Cloudflare, set it with `gh secret set AHTO_PUBLISH_R2_API_TOKEN --env release` (prompt, never on the command line), then revoke the old one. The parent key id below changes with it |
-| `AHTO_PUBLISH_R2_PARENT_KEY_ID` | secret | `release` environment (older repository copy, 2026-12-03, to delete) | release.yml jobs `bundle` and `apt` | The access key id the one-hour credentials derive from | 2026-12-06 | Set again together with the API token |
-| `AHTO_PUBLISH_R2_ACCOUNT_ID` | secret | `release` environment (older repository copy, 2026-12-03, to delete) | release.yml jobs `bundle` and `apt` | Names the Cloudflare account that owns the bucket | 2026-12-06 | Does not rotate; change only if the bucket moves to another account |
+| `AHTO_PUBLISH_R2_API_TOKEN` | secret | `release` environment only (the repository-level copy was deleted 2026-12-08, #597) | release.yml jobs `bundle` and `apt` (publish steps and `ahto doctor`) | Cloudflare API token with Object Read and Write on the bucket `ahto-lake`; the release mints one-hour S3 credentials from it. A lifecycle read needs Workers R2 Storage Write, which this token may not have (a refusal shows as a doctor warning, #552) | 2026-12-06 | Create a new token in Cloudflare, set it with `gh secret set AHTO_PUBLISH_R2_API_TOKEN --env release` (prompt, never on the command line), then revoke the old one. The parent key id below changes with it |
+| `AHTO_PUBLISH_R2_PARENT_KEY_ID` | secret | `release` environment only (the repository-level copy was deleted 2026-12-08, #597) | release.yml jobs `bundle` and `apt` | The access key id the one-hour credentials derive from | 2026-12-06 | Set again together with the API token |
+| `AHTO_PUBLISH_R2_ACCOUNT_ID` | secret | `release` environment only (the repository-level copy was deleted 2026-12-08, #597) | release.yml jobs `bundle` and `apt` | Names the Cloudflare account that owns the bucket | 2026-12-06 | Does not rotate; change only if the bucket moves to another account |
 | `AHTO_PUBLISH_KEY` | secret | `release` environment | release.yml job `bundle` (`ahto bundle publish`) | Signs the crawl bundle manifests. The key file is binary, so the secret holds it as one line of base64 (since #963, 2026-12-06) | 2026-12-06 | `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key` makes the file and prints the public half; put `base64 < <path>` in the secret and the public half in `AHTO_BUNDLE_KEY`. A new key ships in a release that carries its public half (RFC 0044, question 2) |
 | `AHTO_APT_KEY` | secret | `release` environment | release.yml job `apt` (`scripts/apt.sh`, the step that signs the repository) | Signs the APT `Release` files; `apt.sh` exports the public half as `ahto.gpg` | 2026-12-04 | Make a new armored secret key, set the secret, publish a release; clients must fetch the new `ahto.gpg` |
 | `AHTO_TAP_TOKEN` | secret | `release` environment | release.yml job `tap` (`scripts/tap.sh`) | Fine-grained token for the tap repository only: Contents and Pull requests read and write. It opens the formula pull request. v0.2.0 got HTTP 403 with the old token (#897, 2026-12-06); replaced 2026-12-07, and the next tag push proves it | 2026-12-07 | New fine-grained token on `inorbithr/homebrew-tap` with those two permissions, set it in the environment, delete the old one |
@@ -62,8 +62,9 @@ tags ([#597](https://github.com/inorbithr/ahto/issues/597), 2026-12-03). The job
 ## Open facts that need a check, not a new value
 
 - The R2 secrets in the `release` environment were refused with HTTP 403 for v0.2.0 (#897,
-  2026-12-06), so the APT repository and the crawl bundle for v0.2.0 are not published. They were
-  set at 05:31 UTC that day. The cause is not recorded. The check runs in the environment: the
-  probe step planned in #551 (2026-12-08).
-- The old repository-level copies of the three R2 secrets are shadowed and still to be deleted,
-  and the old token revoked (#597, 2026-12-06).
+  2026-12-06), so the APT repository and the crawl bundle for v0.2.0 are not published. The cause
+  is under diagnosis in #1218 (the EU jurisdiction was not sent). The check runs in the
+  environment: the probe step planned in #551 (2026-12-08).
+- The three repository-level copies of the R2 secrets were deleted on 2026-12-08 (#597); only the
+  `release` environment holds them now (`gh secret list -R inorbithr/ahto` shows none at
+  repository level). The old token's revocation is recorded on #597.
