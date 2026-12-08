@@ -15,7 +15,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -472,12 +473,12 @@ func idempotent(rpc *transcode.Rpc) bool {
 
 // hints is the rpc's (ahto.base.v1.tool) option, nil when it has none. Options parsed
 // before the extension was registered keep it as unknown bytes; those are read again.
-func hints(rpc *transcode.Rpc) *optionsv1.ToolHints {
+func hints(rpc *transcode.Rpc) *basev1.ToolHints {
 	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
 	if opts == nil {
 		return nil
 	}
-	if !proto.HasExtension(opts, optionsv1.E_Tool) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+	if !proto.HasExtension(opts, basev1.E_Tool) && len(opts.ProtoReflect().GetUnknown()) > 0 {
 		b, err := proto.Marshal(opts)
 		again := &descriptorpb.MethodOptions{}
 		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
@@ -485,12 +486,12 @@ func hints(rpc *transcode.Rpc) *optionsv1.ToolHints {
 		}
 		opts = again
 	}
-	h, _ := proto.GetExtension(opts, optionsv1.E_Tool).(*optionsv1.ToolHints)
+	h, _ := proto.GetExtension(opts, basev1.E_Tool).(*basev1.ToolHints)
 	return h
 }
 
 // Needs is what a caller must hold to call rpc when identity is on: its
-// (ahto.base.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
+// (ahto.options.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
 // An rpc whose options cannot be read declares none, and the gateway's older rules
 // decide it. It reads the option as hints does, so a backend served by reflection,
 // whose options arrive as unknown bytes, is read the same way.

@@ -23,7 +23,7 @@
 package agentv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -1919,7 +1919,7 @@ var File_ahto_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x19ahto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n" +
+	"\x19ahto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n" +
 	"\x05Agent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +

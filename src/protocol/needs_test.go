@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
@@ -35,7 +35,7 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 		n := Needs(rpc)
 		switch n {
 		case optionsv1.Need_NEED_UNSPECIFIED:
-			t.Errorf("%s declares no (ahto.base.v1.needs)", rpc.Method.FullName())
+			t.Errorf("%s declares no (ahto.options.v1.needs)", rpc.Method.FullName())
 		case optionsv1.Need_NEED_READ:
 			if !ReadOnly(rpc) {
 				t.Errorf("%s needs read but is not read-only", rpc.Method.FullName())

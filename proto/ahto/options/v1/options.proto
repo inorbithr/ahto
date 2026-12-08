@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+// Options an ahto proto sets on its methods that say who may call them. The gateway
+// reads them where it would otherwise guess from the method's name or its HTTP verb.
+// Its own package: identity rpcs declare these options, and base.proto imports the
+// identity messages, so the option cannot sit in ahto.base.v1.
+package ahto.options.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/options/v1;optionsv1";
+
+// Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
+// The grant names are the ones the API, the refusal text and the docs use. Holding
+// network.admin holds every other grant. A write grant does not imply read.
+enum Need {
+  // Not declared: the gateway decides as it did before the rpc declared a need.
+  NEED_UNSPECIFIED = 0;
+  // No session (sign-in, accept an invite).
+  NEED_PUBLIC = 1;
+  // Any live session; the rpc checks that the call is about the caller's own.
+  NEED_SESSION = 2;
+  // The grant read.
+  NEED_READ = 3;
+  // The grant tasks.write: the writes of TaskService.
+  NEED_TASKS_WRITE = 4;
+  // The grant source.write. Not served yet: an rpc that declares it needs network.admin.
+  NEED_SOURCE_WRITE = 5;
+  // The grant runs.dispatch. Not served yet: an rpc that declares it needs network.admin.
+  NEED_RUNS_DISPATCH = 6;
+  // The grant network.admin.
+  NEED_ADMIN = 7;
+}
+
+extend google.protobuf.MethodOptions {
+  // What a caller must hold to call the rpc, for example
+  // option (ahto.options.v1.needs) = NEED_TASKS_WRITE;
+  Need needs = 51001;
+}

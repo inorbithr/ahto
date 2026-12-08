@@ -1,6 +1,6 @@
 # Grants per rpc
 
-Generated from the `(ahto.base.v1.needs)` option of every rpc by `mise run proto`; do not edit.
+Generated from the `(ahto.options.v1.needs)` option of every rpc by `mise run proto`; do not edit.
 Design: [RFC 0047](../atlas/rfc/0047-grants-between-member-and-admin.md). With identity on, a call
 passes when the caller holds the grant the rpc needs, or `network.admin`, which holds every grant.
 `public` needs no session, `session` any signed-in person (the rpc checks it is their own), and `read`

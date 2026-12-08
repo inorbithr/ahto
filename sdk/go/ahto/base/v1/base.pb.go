@@ -10,8 +10,8 @@
 package basev1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	v1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -1045,7 +1045,7 @@ var File_ahto_base_v1_base_proto protoreflect.FileDescriptor
 
 const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1fahto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"'\n" +
+	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1fahto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"'\n" +
 	"\vPingRequest\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"<\n" +
 	"\fPingResponse\x12\x18\n" +

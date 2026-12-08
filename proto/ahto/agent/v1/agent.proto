@@ -17,7 +17,7 @@ syntax = "proto3";
 // peer's gateway with this node's key and calls its Dispatch.
 package ahto.agent.v1;
 
-import "ahto/base/v1/options.proto";
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
@@ -28,7 +28,7 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1";
 service AgentService {
   // Lists every agent the server knows, enabled or not, with whether it can run now.
   rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents"};
   }
@@ -45,7 +45,7 @@ service AgentService {
   // here follows it, and ends lost when the peer stops answering. The peer's refusals
   // come back with their status.
   rpc Run(RunRequest) returns (stream RunResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/agents/{name}/runs"
       body: "*"
@@ -55,7 +55,7 @@ service AgentService {
   // the run. Takes the same input and gives the same errors as Run; use it from a client
   // that cannot read a stream, and Run for anything a person watches.
   rpc Ask(AskRequest) returns (AskResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/agents/{name}/ask"
       body: "*"
@@ -66,14 +66,14 @@ service AgentService {
   // at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
   // when the server keeps no run table (only ahto serve opens it).
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs"};
   }
   // Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
   // NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
   rpc GetRun(GetRunRequest) returns (GetRunResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}"};
   }
@@ -81,7 +81,7 @@ service AgentService {
   // results, its usage and its end. Pass after_seq to read on from the last event you
   // have; limit defaults to 100, at most 1000. The errors of GetRun.
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}/events"};
   }
@@ -97,7 +97,7 @@ service AgentService {
   // that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
   // egress host.
   rpc Dispatch(DispatchRequest) returns (stream DispatchResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/agents/dispatch"
       body: "*"

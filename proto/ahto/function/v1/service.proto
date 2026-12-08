@@ -11,7 +11,7 @@ syntax = "proto3";
 // fetch sends the manifest and the module's URL, which the server downloads.
 package ahto.function.v1;
 
-import "ahto/base/v1/options.proto";
+import "ahto/options/v1/options.proto";
 import "ahto/function/v1/function.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
@@ -25,13 +25,13 @@ service FunctionService {
   // count them per category, kind and tag. Every filter (query, category, kind, tag) is
   // optional and they combine. There is no paging: the answer holds them all.
   rpc List(ListRequest) returns (ListResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions"};
   }
   // Returns one function: its manifest, version, trigger, columns, params and limits.
   // Pass its name as List gives it; NOT_FOUND when there is none.
   rpc Get(GetRequest) returns (GetResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions/{name}"};
   }
   // Adds a function from a folder on the server's machine, an upload or a module URL,
@@ -40,7 +40,7 @@ service FunctionService {
   // is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
   // taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
   rpc Add(AddRequest) returns (AddResponse) {
-    option (ahto.base.v1.needs) = NEED_SOURCE_WRITE;
+    option (ahto.options.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/functions"
       body: "*"
@@ -49,7 +49,7 @@ service FunctionService {
   // Removes a function, its files and its runs, and returns nothing. Pass its name;
   // NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
   rpc Remove(RemoveRequest) returns (RemoveResponse) {
-    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {delete: "/v1/functions/{name}"};
   }
   // Calls a function: a built-in such as explain_symbol (one symbol's definition, callers,
@@ -66,7 +66,7 @@ service FunctionService {
   // to 2^53 and a string beyond, a null is null; run has only the id, and the status when
   // it failed (GetRun gives the whole run).
   rpc Call(CallRequest) returns (CallResponse) {
-    option (ahto.base.v1.needs) = NEED_RUNS_DISPATCH;
+    option (ahto.options.v1.needs) = NEED_RUNS_DISPATCH;
     option (google.api.http) = {
       post: "/v1/functions/{name}/call"
       body: "*"
@@ -76,7 +76,7 @@ service FunctionService {
   // of each function in a file under the lake folder, so they survive a restart.
   // NOT_FOUND for an unknown function.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions/{name}/runs"};
   }
   // Streams the runs of a function: first the runs ListRuns lists with reset set, then
@@ -85,14 +85,14 @@ service FunctionService {
   // NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
   // It is declared before GetRun so that its route wins over runs/{id}.
   rpc WatchRuns(WatchRunsRequest) returns (stream WatchRunsResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions/{name}/runs/watch"};
   }
   // Returns one run of a function: its status, error, logs, row counts and duration.
   // Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
   // longer keeps it (it keeps the last 50).
   rpc GetRun(GetRunRequest) returns (GetRunResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/functions/{name}/runs/{id}"};
   }
   // Tries a function without adding it: compiles the module of the request, calls it
@@ -102,7 +102,7 @@ service FunctionService {
   // tried while others use the function of the same name. A public gateway refuses it
   // (PERMISSION_DENIED), as it refuses Call of a wasm function.
   rpc Test(TestRequest) returns (TestResponse) {
-    option (ahto.base.v1.needs) = NEED_READ;
+    option (ahto.options.v1.needs) = NEED_READ;
     // It changes nothing, so its MCP tool is read-only.
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"slices"
 	"sort"
 	"strconv"
