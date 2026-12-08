@@ -2497,3 +2497,35 @@ before), `TestFetchLeavesNoDescriptors`.
 
 Not proven: that the demo's failed fetch was this limit (the demo's soft limit and pack count
 at 12:19 were not recorded), and one demo hour with at most one build per index.
+
+## The deploy's ready wait covers the gateway's start wait (2026-12-08, #1274)
+
+Asked: the demo deploys of 2026-12-08 reported "not ready" after 60 s while the gateway came up a
+minute later; the wait should cover the gateway's own start wait with a margin.
+
+Found: the gateway keeps its port closed until the heads of every repository are loaded, for at
+most `ahto serve --warm-wait`, default 2 min (`cli/settings.go`, ADR 0060). It is a flag and
+`AHTO_WARM_WAIT`, not a setting: `ahto config` does not print it, so the script cannot read it.
+`ahto serve -b` already waits that plus 30 s (`cli/serve_background.go`).
+
+Decided: `scripts/wait-ready.sh` names the start wait once (`WARM_WAIT=120`, comment pointing at
+the Go flag) and the margin (`MARGIN=30`, the same 30 s as `serve -b`); the default
+`READY_TIMEOUT` is their sum, 150 s, and `READY_TIMEOUT` still overrides. The message still says
+how long the start took. If the flag later becomes a setting in `ahto config`, read it there.
+
+Built: `wait-ready.sh`, the `deploy.sh` header (60 s became 150 s), and `wait-ready-test.sh`,
+which now fails when `WARM_WAIT`, the sum or the Go default drift apart. Not deployed; not proven
+live.
+
+### Demo deploys of main on 2026-12-08 (#1274)
+
+Four deploys, in the format of the 2026-12-07 afternoon table. For each: the UI was built from a clean `git archive` of the commit, `/readyz` answered 200 after the gateway's start wait, the demo and ahto.dev answered 200, and the public-safety check was clean. `scripts/deploy.sh` waited 60 s for `/readyz` and reported not ready every time, while the gateway came up later; this is the issue the section above fixes.
+
+| Commit | Time (UTC) | Note |
+|---|---|---|
+| bb784e30 | 2026-12-08 | deploy, as above |
+| 3c1c4919 | 2026-12-08 | deploy, as above |
+| 080e9374 | 2026-12-08 | deploy, as above |
+| 2cbfdcae | 20:00 | v0.2.1, deploy as above |
+
+The times of the first three were not given for this record.

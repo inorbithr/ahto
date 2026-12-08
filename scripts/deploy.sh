@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deploy.sh sends this checkout to a server set up by demo-server.sh, builds ahto there and
-# restarts it, then waits up to 60 s for the gateway to answer /readyz (scripts/wait-ready.sh)
-# and fails when it does not (atlas/studies/0007-demo-server.md). The host is an argument,
+# restarts it, then waits up to 150 s (the gateway's 120 s start wait for the repository heads
+# plus a margin) for the gateway to answer /readyz (scripts/wait-ready.sh) and fails when it
+# does not (atlas/studies/0007-demo-server.md). The host is an argument,
 # never written in the repository.
 #
 #   scripts/deploy.sh root@<host>         source, build, restart ahto

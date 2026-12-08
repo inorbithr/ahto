@@ -110,6 +110,13 @@ sequenceDiagram
 A gateway with `protocol.allow_remote` set mints none, so on one of those, sign in with a
 device key or a passkey you added earlier.
 
+To sign a phone in, list the https origin it opens in `protocol.origins` and run
+`ahto ui --phone` in a terminal. It makes a member invite that works once for ten minutes and
+prints a QR of its link (`<origin>/#invite=<token>`). The phone opens the link, accepts the
+invite and registers a passkey at that origin. The one-time code is never minted or redeemed
+for a remote client. With no https origin listed, or with output that is not a terminal, the
+command refuses and makes no invite.
+
 How long a session lasts depends on the network's session profile, part of its policy
 (`GET /v1/identity/policy`):
 

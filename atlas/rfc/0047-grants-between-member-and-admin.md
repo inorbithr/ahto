@@ -1037,3 +1037,67 @@ Built: `src/internal/redirect` (`TestPolicy`, `TestClientStopsAtAnotherHost`), c
 git, forge, bundle, decide, depwatch; tests `TestActionsRefuseAnotherHost`,
 `TestApplyActionsRefuseAnotherHost` (fail before: git ran and followed the move),
 `TestProvidersFollowNoRedirect`; `TestTools` no longer reaches github.com.
+||||||| 2cbfdcae
+
+## 2026-12-08: Phone sign-in through an invite-link QR (issue #1265)
+
+Asked: a person signs in on a phone by scanning a QR of an invite link, then registers a
+passkey on an https origin. The loopback-only rule for one-time codes does not change (a
+plain-http LAN would expose the code and the session, and a remote client could burn a live
+code). This section holds the plan, then what was built.
+
+### Plan: what exists, what is missing
+
+Found (main `2cbfdcae`, 2026-12-08):
+
+- Exists, server: `CreateInvite` (admin) and `AcceptInvite` (no session) in
+  `src/identity/invites.go`; `AcceptInvite` takes a passkey registration over a challenge and
+  signs the new person in; `relyingParty` (`src/identity/webauthn.go`) takes the caller's
+  origin as the relying party only if it is loopback or in `protocol.origins`. The guard
+  (`authorize.go`) already opens `CreateSignInChallenge`, `AcceptInvite` and `VerifySignIn` to
+  remote callers and refuses `CreateOneTimeCode` and a one-time-code `VerifySignIn` to them
+  (`authorize_test.go`, rows "remote code mint" and "remote code redeem"). So the server side
+  needs no change, and `authorize.go` is untouched.
+- Exists, CLI: `gatewayBase`, `ownerSession` and `callProto` (`cli/ui.go`) make the owner's
+  session over loopback; `cli/mcpheaders.go` `admitAgentKey` already makes an invite through
+  `CreateInvite` the same way (the one use of it in the CLI; no duplicate to fold).
+- Missing: no QR printer anywhere in the repo (grep `qr`: none), no command that prints an
+  invite link, and the page that reads the link (UI).
+
+Smallest change: `ahto ui --phone` in `cli/ui_phone.go`. One QR printer (`printQR`), on
+`rsc.io/qr` v0.2.0 (latest on the proxy; a 2018 tag, 600 lines, no dependencies; the other
+choices, `skip2/go-qrcode` unmaintained since 2020 and `qrterminal` pulling terminal
+packages, were not taken).
+
+### Decided
+
+- Opt in with `--phone`, not on every `ahto ui`: each invite is a membership log entry, and
+  most runs of `ahto ui` are for the local browser.
+- The origin is `--url` or the first https origin of `protocol.origins`; `--url` must be
+  listed there, since the gateway refuses a passkey from any other origin. No https origin
+  listed: refuse with the fix.
+- Terminal only, as the issue says: the link holds a bearer token, so it is not written to a
+  pipe or a log; the command refuses before it makes an invite.
+- The invite is a member's, valid ten minutes. An admin phone is not offered here: use
+  `ahto ui` on the machine, then add the phone's passkey from the signed-in page.
+- The token sits in the URL fragment (`<origin>/#invite=<token>`), as the one-time code does
+  (`/#<code>`), so no proxy or access log sees it.
+
+### Built
+
+- `cli/ui_phone.go`: `phoneOrigin`, `phoneLink`, `printQR` (half blocks, quiet zone of 4),
+  `uiPhone`; the flag in `cli/ui.go`. Tests: `TestPhoneOrigin`, `TestPrintQR`,
+  `TestUIPhoneNeedsTerminalAndOrigin` (`cli/ui_phone_test.go`).
+- `src/identity/phone_test.go` `TestPhoneJoinsRemotely`: a non-loopback caller is refused the
+  one-time code (mint and redeem), may start a challenge and accept an invite, joins with a
+  passkey at the https origin as a member and signs in with it; an unlisted origin gets no
+  passkey sign-in.
+- `docs/identity.md` (Sign in), RFC 0014 (phone line moved from planned to built).
+
+### Not built
+
+- The page that reads `#invite=<token>`, accepts the invite with a passkey and shows the
+  signed-in page: UI, follow-up issue. It calls `POST /v1/identity/signin/challenge`, then
+  `POST /v1/identity/invites/accept` with `{token, nonce, display_name, credential}`.
+- The proof on a scratch gateway behind an https origin with a phone-width screenshot: it
+  needs that page.
