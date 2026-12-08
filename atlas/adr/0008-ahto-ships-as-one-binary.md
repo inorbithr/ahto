@@ -933,3 +933,28 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   release.yml with `tag=v0.2.1` on the tagged commit is still required before the tag.
 - **Not proven.** A real tag run for 0.2.1, the tap PR, the apt and bundle upload, and the
   demo memory proof.
+
+### ops-check proves the tap token's own write right (#1273, 2026-12-08)
+
+- **Asked.** The tap step read `permissions.push` of the tap repository. For a personal access
+  token that field is the owner's role, not the token's right, so a Contents-read fine-grained
+  token would pass and the release tap job would fail at the push.
+- **Found.** Checked 2026-12-08 against the live API with `POST /repos/{o}/{r}/git/refs`,
+  ref `refs/heads/ops-check-probe`, sha of 40 zeros. On a repo the caller may write (inorbithr/ahto,
+  admin): 422 `{"message":"Object does not exist"}`. On a repo the caller may not write
+  (cli/cli): 404 `{"message":"Not Found"}`. GitHub's reference page for create-a-reference
+  (docs.github.com/en/rest/git/refs, read 2026-12-08) lists 201, 404, 409 and 422 and does not
+  say which message goes with which; the messages above are observed, not documented. A fine-grained token
+  without Contents write is documented to be refused with 403 "Resource not accessible by
+  personal access token"; that case was not run (no such token here). The probe ref was not
+  created in either run.
+- **Decided.** The step treats only 422 with the message "Object does not exist" as proof of
+  write, 403 or 404 as no write, and any other answer (409 empty repo, 422 "Reference already
+  exists" or "Validation failed", 5xx) as no proof and a failure, so an unrelated 422 is never
+  taken as success. It prints `X-Accepted-GitHub-Permissions` when GitHub sends it. A 201 fails
+  the step loudly (the probe must never create a ref). Dropped: `permissions.push`.
+- **Built.** `.github/workflows/ops-check.yml` step `tap`; header comments; CREDENTIALS.md and
+  docs/development.md. The stale "temporary credentials" header comment is now the token's own
+  key pair (see the decision above).
+- **Not proven.** The step with the real `AHTO_TAP_TOKEN`, and the 403 answer of a read-only
+  fine-grained token. The first ops-check run after merge shows both.
