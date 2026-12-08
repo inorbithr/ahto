@@ -187,3 +187,10 @@ test("while public is unknown (null) no listen or path value shows and none is i
   assert.doesNotMatch(y, /0\.0\.0\.0/);
   assert.match(y, /allow_remote: true/);
 });
+
+test("Appearance is the first pane, Developer mode lives in it, and the search finds the code settings", async () => {
+  const { ALL, EXTRA } = await import("../src/settings-data.ts");
+  assert.equal(ALL[0].id, "interface");
+  assert.ok(!ALL.some((p) => (p.id as string) === "mode"));
+  for (const w of ["syntax highlighting", "font size", "line height", "wrap long lines", "line numbers", "developer mode", "theme"]) assert.ok(EXTRA.interface.includes(w), w);
+});

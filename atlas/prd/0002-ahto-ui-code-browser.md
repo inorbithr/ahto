@@ -5675,6 +5675,41 @@ in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInf
 `tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
 after against the public demo's API (read only). Not run: a local writable gateway.
 
+### Chunk 110: Settings starts with Appearance, and the file view reads the reader's code settings (2026-12-08)
+
+**Asked:** the first of three small PRs for the new Settings screen (study 0060, approved mock): the Appearance pane, first
+in the order, with Theme, Syntax highlighting (a code theme with a live preview), Code font size, line height, Wrap long
+lines, Line numbers and Developer mode. Not the other panes, the search or editing (PRs 2 and 3).
+
+**Found:** the pane already existed as "Appearance" (id `interface`) with the theme and Reset, third in the order; Developer
+mode was a pane of its own whose switch is parked on (`SIMPLE_MODE`). Browser preferences are one localStorage key each
+(`ahto.theme` in theme.ts, `ahto.devmode` in devmode.ts), through `local.ts`. The file view had a fixed 13px / 19px
+`<pre>` and a `ROW = 19` constant its spacers depend on; the highlighter (`code-highlight.ts`) draws tokens in fixed tone
+variables, shared by the file view, the diff, the Debugger and the canvas. There was no wrap or line-number setting for
+the file view (only the split diff always wrapped).
+
+**Decided:**
+- Browser-only values stay out of the settings model: one new key, `ahto.code` (JSON: theme, size, leading, wrap,
+  numbers) in `src/code-prefs.ts`, over `local.ts`. Theme and Developer mode keep their own keys and modules; Appearance
+  only shows them. Defaults are never written, so "Changed from default" (gateway rows only) and Reset are unaffected.
+- A code theme is a block of `--code-<tag>` variables on `<html data-code>` (light and dark apart). `TAG_COLORS` became
+  `var(--code-<tag>, <ahto colour>)`, so "ahto" is the old colours, one renderer serves every view, and a page-theme
+  change repaints without a re-render. Themes: ahto, GitHub, Solarized, High contrast (7:1 checked in a test).
+- Row height is `round(size * leading)` (default 13px, 1.5: 20px, was 19px); the file view's spacers use it.
+- Wrap applies to files drawn whole (3,000 lines or fewer; virtual rows need one height) and to the diff. Line numbers off
+  hides the number link, so a line is then picked from the address. The diff keeps its numbers.
+- The "Developer mode" pane is folded into Appearance (the old `pane=mode` link lands there): one switch, not two.
+- The preview uses `codeLines` and `Pieces`, the file view's renderer, with the same size, height, wrap and numbers.
+
+**Built:** `src/code-prefs.ts`, `src/code-highlight.ts` (TAG_COLORS), `src/views/code-file.tsx`, `src/views/settings.tsx`
+(Appearance, `CodePreview`, `Stepper`, `LiveRow stack`), `src/settings-data.ts` (pane order, search words).
+
+**Proven:** `test/code-prefs.test.ts` (7 tests: the store, clamping, defaults not kept, no storage, row height, every theme
+paints every token in both modes, contrast), `test/settings.test.ts` (Appearance first, search words); `tsc --noEmit`;
+`node --test test/*.test.ts` 616 tests, 615 pass, 1 skipped, 0 fail; screenshots of Appearance and a file in light, dark
+and at 390 px, visitor (public demo's API, read only) and admin (a Vite-only GetInfo mock with public false).
+**Not proven:** a live gateway; wrap on a file over 3,000 lines (not offered); the admin view against a real private gateway.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6088,3 +6123,5 @@ after against the public demo's API (read only). Not run: a local writable gatew
 - 2026-12-08: chunk 108: Agent first on Home's search card; no tab jump while the agent list loads, the side is in the hash, one agent-availability helper.
 - 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).
 - 2026-12-08: #1202: `docs/images/{light,dark}-go-security.webp` retaken from a build of main (4ffeba84) on golang/go (snapshot eede2098, HEAD 4b65d10, advisory feeds synced the same day): the Security Overview in light and dark, 1600x1000, no letter, "Looks safe on every check that ran". There is no screenshot script: a gateway on a scratch data dir and loopback port (query memory 2GB, search memory 512MiB), headless Chrome driven over CDP with the scheme set by `prefers-color-scheme`, and Chrome's own WebP encoder (quality 82). Replaces the "(to retake)" note above.
+- 2026-12-08: Settings inventory (issue 1254, study 0060): the page's 54 hand-written rows, 41 of which name no real key, against the 205 keys of `GET /v1/settings`; every pane, browser-only preference, public-server difference and wrong label listed, and nine panes proposed for approval. Nothing built; the chunks follow the approval, Appearance first.
+- 2026-12-08: chunk 110: Settings opens on Appearance; code theme, font size, line height, wrap and line numbers are browser preferences the file view uses (see chunk 110, study 0060).
