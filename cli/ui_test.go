@@ -53,15 +53,23 @@ func TestPresentLink(t *testing.T) {
 	t.Run("print only prints a QR and opens nothing", func(t *testing.T) {
 		openBrowser = func(string) error { t.Fatal("opened a browser"); return nil }
 		var b strings.Builder
-		presentLink(&b, link, false)
+		presentLink(&b, link, true, false)
 		if !strings.Contains(b.String(), "scan to sign in") || !strings.ContainsAny(b.String(), "█▀▄") {
 			t.Errorf("no QR in %q", b.String())
+		}
+	})
+	t.Run("no QR when stdout is not a terminal", func(t *testing.T) {
+		openBrowser = func(string) error { return nil }
+		var b strings.Builder
+		presentLink(&b, link, false, true)
+		if strings.Contains(b.String(), "scan to sign in") || strings.ContainsAny(b.String(), "█▀▄") {
+			t.Errorf("QR printed to a non-terminal: %q", b.String())
 		}
 	})
 	t.Run("opens the link", func(t *testing.T) {
 		var got string
 		openBrowser = func(l string) error { got = l; return nil }
-		presentLink(&strings.Builder{}, link, true)
+		presentLink(&strings.Builder{}, link, true, true)
 		if got != link {
 			t.Errorf("opened %q, want %q", got, link)
 		}
@@ -69,7 +77,7 @@ func TestPresentLink(t *testing.T) {
 	t.Run("a failed open is a note, not an error", func(t *testing.T) {
 		openBrowser = func(string) error { return errors.New("no xdg-open") }
 		var b strings.Builder
-		presentLink(&b, link, true)
+		presentLink(&b, link, true, true)
 		if !strings.Contains(b.String(), "could not open a browser: no xdg-open") {
 			t.Errorf("no note in %q", b.String())
 		}

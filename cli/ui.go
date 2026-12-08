@@ -63,16 +63,18 @@ func UICommand() *ucli.Command {
 			link := origin + "/#" + res.GetCode()
 			_, _ = fmt.Fprintf(w, "code: %s (works once, until %s)\nopen: %s\n",
 				res.GetCode(), res.GetExpiresAt().AsTime().Local().Format(time.TimeOnly), link)
-			presentLink(w, link, !cmd.Bool("print") && canOpenBrowser())
+			presentLink(w, link, stdoutIsTerminal(), !cmd.Bool("print") && canOpenBrowser())
 			return nil
 		},
 	}
 }
 
-// presentLink prints the QR of link and, when open is set, tries the browser: a failure is
-// a note, never an error.
-func presentLink(w io.Writer, link string, open bool) {
-	printQR(w, link)
+// presentLink prints the QR of link when qr is set (a terminal) and, when open is set, tries
+// the browser: a failure is a note, never an error.
+func presentLink(w io.Writer, link string, qr, open bool) {
+	if qr {
+		printQR(w, link)
+	}
 	if open {
 		if err := openBrowser(link); err != nil {
 			_, _ = fmt.Fprintf(w, "(could not open a browser: %v)\n", err)
@@ -89,10 +91,17 @@ func printQR(w io.Writer, link string) {
 	_, _ = fmt.Fprintf(w, "\nscan to sign in on a phone:\n%s", q.ToSmallString(false))
 }
 
+// stdoutIsTerminal reports whether stdout is a terminal: a QR is drawn for a person, not
+// for a pipe, a log or `docker exec` without a tty.
+func stdoutIsTerminal() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 // canOpenBrowser reports whether opening a browser can plausibly work: output is a
 // terminal, this is not a container, and on Linux a display exists.
 func canOpenBrowser() bool {
-	if fi, err := os.Stdout.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+	if !stdoutIsTerminal() {
 		return false
 	}
 	if _, err := os.Stat("/.dockerenv"); err == nil {
