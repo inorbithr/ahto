@@ -188,6 +188,21 @@ the machine's: a survivor lost its lease 9.99s after the leader died`, a fresh c
 measured, PASS (elected 1.4, 1.8, 2.5 s; leased from the new leader 5.0 s). Load runs of
 the new test are listed in the pull request.
 
+### The same retry for the fast cluster (2026-12-08, issue #1264)
+
+`TestLeaseFailover` (fast Raft timeouts, 2 s lease) failed on main CI, run 48103298295,
+with `a new leader after 1.011s, every survivor leased from it after 1.012s`, and once
+earlier the same day on a pull request. The two times 1 ms apart are a poll that was not
+scheduled for about a second and then found both conditions true. That test used the fatal
+wrapper, so it had none of the starved-run handling of the Defaults test.
+
+Reproduced on the build host (`-race`, GOMAXPROCS=2, two pinned cores with six busy loops,
+200 runs): 0 of 200 fail without load, 8 of 200 and 5 of 200 with it, all with this line.
+`failover` is now one helper for both tests: it builds a fresh cluster per try, measures
+again when the poll's longest gap exceeds `stallGap(l)` (L/16), skips after three tries,
+and still fails a run with a healthy scheduler. Test only; the 1 s election bound is
+unchanged.
+
 ### The model
 
 `TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state
