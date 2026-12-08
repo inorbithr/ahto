@@ -159,7 +159,7 @@ func parseTools(raw string, def view) (view, error) {
 		if strings.Contains(w, "+") {
 			parts := strings.Split(w, "+")
 			for i, p := range parts {
-				if parts[i] = strings.TrimSpace(p); parts[i] == "" || !(parts[i] == "core" || groupWord.MatchString(parts[i])) || slices.Contains(toolsKeywords, parts[i]) && parts[i] != "core" {
+				if parts[i] = strings.TrimSpace(p); !plusWord(parts[i]) {
 					return v, fmt.Errorf("tools: %q is not core+group (a plus joins core and tool groups, such as core+task)", w)
 				}
 			}
@@ -191,6 +191,11 @@ func parseTools(raw string, def view) (view, error) {
 	v.schema = v.schema && v.brief // the full list has the outputSchemas already
 	v.groups, v.plus = sortedJoin(groups), sortedJoin(plus)
 	return v, nil
+}
+
+// plusWord says whether w can be joined with a plus: core, or a group name (not another keyword).
+func plusWord(w string) bool {
+	return w == "core" || (groupWord.MatchString(w) && !slices.Contains(toolsKeywords, w))
 }
 
 // toolsKeywords are the ?tools= words that are not groups.
