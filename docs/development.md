@@ -114,11 +114,10 @@ bundle probe and doctor, tap token); run it with `gh workflow run ops-check.yml 
 
 An EU bucket needs two things (Cloudflare R2 docs, read 2026-12-08): `AHTO_PUBLISH_S3_ENDPOINT`
 is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R2_JURISDICTION`
-is `eu`, which `ahto` sends as `cf-r2-jurisdiction` when it asks for the temporary credentials
-(the release workflow sets it for the apt and bundle jobs). Unset, nothing is sent, the default
-jurisdiction. A refused exchange now prints Cloudflare's error code, for example
-`refused: status 403 (cloudflare error 10000) Authentication error`; `ahto bundle probe` shows it
-without a tag.
+is `eu`, which `ahto doctor` sends as `cf-r2-jurisdiction` on its lifecycle read
+(the release workflow sets it for the apt and bundle jobs). Publish itself signs S3 requests against the endpoint and sends no header. Unset, nothing is sent, the default
+jurisdiction. `ahto bundle probe` proves publish works without a tag: it writes, reads and deletes under `objects/probe-<random>/`.
+Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor`.
 
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
@@ -156,9 +155,8 @@ curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Typ
 ```
 
 The file also holds a second rule, `expire-bundle-probe-objects`: it deletes keys under
-`objects/probe-` one day after they are written. `ahto bundle probe` leaves those keys, because
-the temporary publish credentials cannot delete. Applying the file once covers both rules.
-The release's probe step leaves the same keys, and `expire-bundle-probe-objects` expires them after one day.
+`objects/probe-` one day after they are written. `ahto bundle probe` deletes its keys, and the rule is the backstop for a run that was cut short.
+Applying the file once covers both rules.
 
 It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
 with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
@@ -167,7 +165,7 @@ with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
 `AHTO_PUBLISH_S3_BUCKET` are set, it reads the rules with
 `GET /accounts/{account}/r2/buckets/{bucket}/lifecycle` and warns when no enabled bucket-wide
 rule aborts incomplete uploads within 7 days, or when the read is refused. The S3 API is not
-used: the one-hour credentials publish gets cannot read bucket settings. The API reference
+used: the S3 key pair publish signs with cannot read bucket settings. The API reference
 lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
 Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
 

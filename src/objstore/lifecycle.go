@@ -1,12 +1,18 @@
 package objstore
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 )
+
+// CloudflareAPI is the base URL of the Cloudflare API.
+const CloudflareAPI = "https://api.cloudflare.com/client/v4"
 
 // MaxAbortDays is the most days an incomplete multipart upload may stay before a lifecycle
 // rule counts as "a few days". R2 already aborts them after 7 days by default
@@ -26,7 +32,7 @@ type LifecycleRequest struct {
 	APIToken  string
 	AccountID string
 	Bucket    string
-	// Jurisdiction is the bucket's jurisdiction, as in TempRequest.
+	// Jurisdiction is the bucket's jurisdiction, as the cf-r2-jurisdiction header: eu, us, fedramp, fedramp-high; empty or default sends none.
 	Jurisdiction string
 	HTTP         *http.Client
 }
@@ -60,4 +66,61 @@ func AbortRule(ctx context.Context, r LifecycleRequest) (days int, err error) {
 		}
 	}
 	return 0, nil
+}
+
+// cloudflareCall is the one Cloudflare API round trip: it sends the bearer token, reads the
+// {success, errors, result} envelope and decodes result into out. An empty base is
+// CloudflareAPI and a nil hc is http.DefaultClient. A jurisdiction other than "" or "default"
+// is sent as cf-r2-jurisdiction. The token never appears in an error; Cloudflare's error code
+// and message do.
+func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, jurisdiction, path string, body []byte, out any) error {
+	if base == "" {
+		base = CloudflareAPI
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("bad request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if jurisdiction != "" && jurisdiction != "default" {
+		req.Header.Set("cf-r2-jurisdiction", jurisdiction)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.Unwrap(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	var env struct {
+		Success bool `json:"success"`
+		Errors  []struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"errors"`
+		Result json.RawMessage `json:"result"`
+	}
+	badJSON := json.Unmarshal(raw, &env) != nil
+	if resp.StatusCode/100 != 2 || badJSON || !env.Success {
+		msg := ""
+		if len(env.Errors) > 0 {
+			msg = " " + env.Errors[0].Message
+			if c := env.Errors[0].Code; c != 0 {
+				msg = fmt.Sprintf(" (cloudflare error %d)%s", c, msg)
+			}
+		}
+		return fmt.Errorf("refused: status %d%s", resp.StatusCode, msg)
+	}
+	if err := json.Unmarshal(env.Result, out); err != nil {
+		return errors.New("answer was not understood")
+	}
+	return nil
 }

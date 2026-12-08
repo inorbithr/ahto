@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -109,29 +108,15 @@ func TestBundleDefaultDir(t *testing.T) {
 // moved and the minimum interval has passed, and keeps the last N manifests.
 func TestBundlePublishSchedule(t *testing.T) {
 	bucket := objstoretest.New(t)
-	bucket.RequireToken("sess-tok")
 	srv := httptest.NewServer(bucket)
 	defer srv.Close()
-	// The Cloudflare API fake: hands out the credentials the bucket fake accepts.
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := objstoretest.Creds()
-		_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{"accessKeyId":"` + c.AccessKeyID +
-			`","secretAccessKey":"` + c.SecretAccessKey + `","sessionToken":"sess-tok"}}`))
-	}))
-	defer api.Close()
-	publishAPIBase = api.URL
-	defer func() { publishAPIBase = "" }()
+	useTokenPair(t, bucket, srv.URL)
 	has := func(k string) bool { _, ok := bucket.Obj(k); return ok }
 
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "a.txt", "one\n", "one")
 	lakeDir := filepath.Join(t.TempDir(), "lake")
 	state := filepath.Join(t.TempDir(), "go.json")
-	t.Setenv(envPublishEndpoint, srv.URL)
-	t.Setenv(envPublishBucket, objstoretest.Bucket)
-	t.Setenv(envPublishAPIToken, "cf-token")
-	t.Setenv(envPublishAccountID, "acct")
-	t.Setenv(envPublishParentKey, "parent")
 	t.Setenv(envPublishKeyFile, filepath.Join(t.TempDir(), "key"))
 	ahto := func(args ...string) string {
 		t.Helper()
@@ -163,15 +148,12 @@ func TestBundlePublishSchedule(t *testing.T) {
 	if has("crawls/v1/manifest.json") || has("crawls/v1/manifest.sig") {
 		t.Error("keep 1 left the first manifest")
 	}
-	if bucket.Seen() == 0 {
-		t.Error("no request carried the temporary session token")
-	}
 }
 
 func TestPublishSettings(t *testing.T) {
 	all := map[string]string{
 		envPublishEndpoint: "https://example.invalid", envPublishBucket: "bkt", envPublishKeyFile: "key-file-value",
-		envPublishAPIToken: "tok-secret-1", envPublishAccountID: "acct-value-2", envPublishParentKey: "parent-value-3",
+		envPublishAPIToken: "tok-secret-1", envPublishParentKey: "parent-value-3",
 	}
 	read := func(env map[string]string) error { return publishSettings(func(k string) string { return env[k] }) }
 	if err := read(all); err != nil {
@@ -196,7 +178,7 @@ func TestPublishSettings(t *testing.T) {
 			}
 		}
 	}
-	// Nothing set: all six named. The old key pair is not a way in.
+	// Nothing set: all five named. The old key pair is not a way in.
 	err := read(map[string]string{"AHTO_PUBLISH_S3_ACCESS_KEY_ID": "a", "AHTO_PUBLISH_S3_SECRET_ACCESS_KEY": "b"})
 	if err == nil {
 		t.Fatal("the old key pair satisfied the settings")
@@ -208,21 +190,13 @@ func TestPublishSettings(t *testing.T) {
 	}
 }
 
-// `ahto bundle upload-apt` uses the same temporary credentials as publish, keeps pool files
+// `ahto bundle upload-apt` uses the same credentials as publish, keeps pool files
 // that are already there, and puts InRelease last.
 func TestBundleUploadAPT(t *testing.T) {
 	bucket := objstoretest.New(t)
-	bucket.RequireToken("sess-tok")
 	srv := httptest.NewServer(bucket)
 	defer srv.Close()
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := objstoretest.Creds()
-		_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{"accessKeyId":"` + c.AccessKeyID +
-			`","secretAccessKey":"` + c.SecretAccessKey + `","sessionToken":"sess-tok"}}`))
-	}))
-	defer api.Close()
-	publishAPIBase = api.URL
-	defer func() { publishAPIBase = "" }()
+	useTokenPair(t, bucket, srv.URL)
 	repo := t.TempDir()
 	for name, body := range map[string]string{
 		"pool/main/a/ahto/ahto_1_amd64.deb": "deb", "dists/stable/Release": "rel",
@@ -236,11 +210,6 @@ func TestBundleUploadAPT(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv(envPublishEndpoint, srv.URL)
-	t.Setenv(envPublishBucket, objstoretest.Bucket)
-	t.Setenv(envPublishAPIToken, "cf-token")
-	t.Setenv(envPublishAccountID, "acct")
-	t.Setenv(envPublishParentKey, "parent")
 	out, err := runCLI(t, "", "bundle", "upload-apt", "--dir", repo)
 	if err != nil {
 		t.Fatal(err)

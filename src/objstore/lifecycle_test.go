@@ -1,6 +1,7 @@
 package objstore
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -92,5 +93,33 @@ func TestLifecycleFileExpiresProbeKeys(t *testing.T) {
 	}
 	if !abort || !expire {
 		t.Errorf("r2-lifecycle.json: bucket-wide abort rule = %v, probe expiry rule = %v, want both", abort, expire)
+	}
+}
+
+// The Cloudflare call sends the jurisdiction header only for a real jurisdiction, and a refusal
+// names Cloudflare's error code and message but never the token.
+func TestCloudflareCallJurisdictionAndRefusal(t *testing.T) {
+	for _, tc := range []struct{ j, want string }{{"eu", "eu"}, {"", ""}, {"default", ""}} {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("cf-r2-jurisdiction")
+			_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{}}`))
+		}))
+		var out struct{}
+		err := cloudflareCall(context.Background(), nil, http.MethodGet, srv.URL, "t", tc.j, "/x", nil, &out)
+		srv.Close()
+		if err != nil || got != tc.want {
+			t.Errorf("jurisdiction %q: header %q err %v, want header %q", tc.j, got, err, tc.want)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`))
+	}))
+	defer srv.Close()
+	var out struct{}
+	err := cloudflareCall(context.Background(), nil, http.MethodGet, srv.URL, "tok-secret", "", "/x", nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "cloudflare error 10000") || strings.Contains(err.Error(), "tok-secret") {
+		t.Errorf("error %v", err)
 	}
 }
