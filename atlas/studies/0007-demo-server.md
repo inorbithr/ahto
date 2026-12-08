@@ -2400,8 +2400,6 @@ Not proven: the demo's own lake (kernel, rust) with the kernel's 340 MB stream; 
 that lands exactly as the timer fires only waits for the lock and reopens (covered by the
 race test, not by a live gateway).
 
-||||||| 74eb78f7
-
 ## Spill on a tmpfs (2026-12-08, #1209)
 
 Asked: stop the public demo from being OOM-killed at its 10 GiB cgroup limit, whose kill was
