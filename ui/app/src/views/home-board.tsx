@@ -33,7 +33,7 @@ import { localStore } from "../local.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { EYEBROW, Switch } from "../parts.tsx";
 import { ListPopover } from "./agent-picker.tsx";
-import { BOARDS, BOXES, INTRO, type BoxKind } from "./home-panels.tsx";
+import { BOARDS, BOXES, DocsCallout, INTRO, type BoxKind } from "./home-panels.tsx";
 import { BTN, BTN_PRI, openAdd } from "./lake.tsx";
 
 const ITEM = "relative min-w-0 @container";
@@ -78,6 +78,7 @@ export function HomeBoard({ repos }: { repos: RepoLake[] }) {
     <div className={cn("w-full", sheet && "lg:pr-[380px]")}>
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-6 py-7 max-sm:px-4 max-sm:py-5">
         <Heading repos={repos} view={view} />
+        <DocsCallout />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Tabs view={view} home={home} />
           {view === home ? (
