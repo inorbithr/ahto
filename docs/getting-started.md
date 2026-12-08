@@ -2,6 +2,24 @@
 
 This is the one path from nothing to a first answer: install ahto, add a repository, open the web app, connect a coding agent and ask a first question. Each step is a section below; do them in order.
 
+```mermaid
+sequenceDiagram
+    participant Y as You
+    participant A as ahto
+    participant L as Lake
+    participant C as Coding agent
+    Y->>A: install it
+    Y->>A: ahto crawl URL
+    A->>L: publish, parse
+    Y->>A: ahto serve
+    Y->>A: ahto setup
+    A->>C: register MCP
+    Y->>A: ahto query sql
+    A->>L: read the lake
+    L-->>A: rows
+    A-->>Y: the answer
+```
+
 ## Install
 
 One line installs the newest release on Linux and macOS (amd64 and arm64), checked against

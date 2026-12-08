@@ -5009,7 +5009,7 @@ a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 
-### Chunk 102: real diagrams in the docs, starting with "How it works" on the MCP page (2026-12-08)
+### Chunk 103: real diagrams in the docs, starting with "How it works" on the MCP page (2026-12-08)
 
 **Asked:** (issue #1195) replace the docs' ASCII-arrow text with real diagrams, starting with `docs/mcp.md` "How it
 works". It must be prerendered (no client JavaScript needed), read in light and dark, fit at phone width, keep a
@@ -5022,7 +5022,7 @@ readable source on GitHub, and reuse the docs renderer rather than add a second 
   `markdown.tsx` said "there is no Mermaid". No diagram library is a dependency (`@xyflow/react` and `dagrejs` draw the
   code graph, an interactive canvas, not documents). Mermaid itself needs a DOM and a browser to measure text, so a
   prerender would need a headless browser the build does not have, or ship a large runtime.
-- `docs/` has one ASCII diagram, the one in `mcp.md`; the other flows are described in prose (list in the pull request).
+- `docs/` has one ASCII diagram, the one in `mcp.md`; the other flows are described in prose. Each step of the three added sequences was checked against `cli/ui.go` (`mintCode`, the one-time code), `ui/app/src/identity.ts` (`signInWithCode`), `cli/p2p_invite.go` (invite, join checks signature, expiry and fingerprint) and `cli/p2p_members.go` (`admit`, `publish`), and `cli/query.go` (`query sql` reads the lake files on the machine).
 - Two studies carry the number 0055 (`explain-symbol-floor...` and `the-docs-read-in-the-order...`); not touched here.
 
 **Decided:** a small synchronous renderer, `src/diagram.ts`, for the subset of Mermaid sequence diagrams the docs use,
@@ -5040,8 +5040,9 @@ truth, GitHub shows an image blob); bundling Mermaid (hundreds of kB, needs JS).
 alternative, broken source stays code and is reported, the docs build fails on it, the MCP page's prerendered body
 holds the diagram and no arrow block).
 
-**Not changed:** the other docs pages (follow-up issue), flowcharts and state diagrams (the renderer takes sequence
-diagrams only), the study numbering.
+**Also built:** sequence diagrams in `docs/p2p.md` "Invite and join", `docs/identity.md` "Sign in" and `docs/getting-started.md` (install to first question). A figure never shrinks below 72% of its drawn width (inline `min-width`), so on a phone a wide one scrolls sideways instead of reading at 6 px.
+
+**Not changed:** parsing, mcp "How a tool is made", lake sync and gateway task states (flowchart and state kinds, issue #1206); the study numbering.
 
 **Proof:** see the pull request.
 
@@ -5714,4 +5715,4 @@ move into Settings.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
-- 2026-12-08: chunk 102: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 102).
+- 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).

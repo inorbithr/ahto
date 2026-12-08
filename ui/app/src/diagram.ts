@@ -156,7 +156,7 @@ export function sequenceSvg(seq: Sequence, title: string, id = "dg"): string {
     );
   });
   return (
-    `<svg class="md-diagram-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${Math.ceil(height)}" width="${W}" role="img" aria-labelledby="${id}-t ${id}-d">` +
+    `<svg class="md-diagram-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${Math.ceil(height)}" width="${W}" style="min-width:${Math.round(W * 0.72)}px" role="img" aria-labelledby="${id}-t ${id}-d">` +
     `<title id="${id}-t">${esc(title)}</title><desc id="${id}-d">${esc(describe(seq))}</desc>${parts.join("")}</svg>`
   );
 }

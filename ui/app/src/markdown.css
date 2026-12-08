@@ -291,8 +291,8 @@
 .md-docs .md-prose table { font-size: 14.5px; }
 .md-docs .md-prose kbd { font-size: 12.5px; }
 
-/* A Mermaid sequence diagram (diagram.ts): inline SVG on the page's own colours, so it reads in light and dark. Drawn at its own size,
- * shrunk only to fit a narrow page; the figure scrolls sideways if it must. */
+/* A Mermaid sequence diagram (diagram.ts): inline SVG on the page's own colours, so it reads in light and dark. Drawn at its own size, shrunk to fit a narrow page but never below 72% (its inline min-width),
+ * so a phone scrolls the figure sideways rather than read it too small. */
 .md-prose .md-diagram {
   margin: 1.1rem 0;
   padding: 0.75rem;

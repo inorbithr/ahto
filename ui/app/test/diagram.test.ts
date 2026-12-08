@@ -46,3 +46,17 @@ test("the MCP page's prerendered body holds the diagram and no ASCII-arrow block
   assert.match(html, /<text class="dg-name"[^>]*>Gateway<\/text>/);
   assert.match(html, /MCP tool call/);
 });
+
+test("the p2p, identity and getting-started pages each prerender a diagram", () => {
+  const want: [string, RegExp][] = [
+    ["docs/p2p.md", /Sequence diagram: New node, Admin, Bootstrap peers/],
+    ["docs/identity.md", /Sequence diagram: You, ahto ui, Gateway, Web UI/],
+    ["docs/getting-started.md", /Sequence diagram: You, ahto, Lake, Coding agent/],
+  ];
+  for (const [file, title] of want) {
+    const pages = splitDocs([{ file, text: read(file) }]);
+    const html = docBody(pages, pages[0]); // throws on an undrawn diagram
+    assert.match(html, /<figure class="md-diagram"><svg/, file);
+    assert.match(html, title, file);
+  }
+});
