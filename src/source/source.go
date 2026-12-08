@@ -550,16 +550,14 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	}
 	// It joins the heavy slot too: it holds a join over every repository's symbols, calls and
 	// references (#1174).
-	release, err := s.acquireHeavy(ctx)
-	if err != nil {
-		return
-	}
-	defer release()
-	start = time.Now()
-	if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
-		s.logger.Warn().Err(err).Msg("source: head uses warm-up")
-	}
-	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
+	_ = s.withHeavy(ctx, func() error {
+		start := time.Now()
+		if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+			s.logger.Warn().Err(err).Msg("source: head uses warm-up")
+		}
+		s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
+		return nil
+	})
 }
 
 // buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
@@ -963,16 +961,11 @@ func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int
 	_ = g.Wait()
 }
 
-// heavily runs warm holding the heavy slot (acquireHeavy), so it never runs beside a security
+// heavily runs warm holding the heavy slot (withHeavy), so it never runs beside a security
 // warm or an index build, and returns the error of waiting for the slot when ctx ends first.
 func (s *Server) heavily(warm func(*query.Repo, context.Context) error) func(*query.Repo, context.Context) error {
 	return func(r *query.Repo, ctx context.Context) error {
-		release, err := s.acquireHeavy(ctx)
-		if err != nil {
-			return err
-		}
-		defer release()
-		return warm(r, ctx)
+		return s.withHeavy(ctx, func() error { return warm(r, ctx) })
 	}
 }
 

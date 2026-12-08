@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -212,5 +213,42 @@ func TestIndexHeadsWaitsForHeavySlot(t *testing.T) {
 			t.Fatal("the uses warm-up did not run after the slot was freed")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestWithHeavyReleasesSlot(t *testing.T) {
+	s := &Server{heavy: make(chan struct{}, 1)}
+	free := func() bool {
+		select {
+		case s.heavy <- struct{}{}:
+			<-s.heavy
+			return true
+		default:
+			return false
+		}
+	}
+	boom := errors.New("boom")
+	if err := s.withHeavy(context.Background(), func() error {
+		if free() {
+			t.Error("slot not held while fn runs")
+		}
+		return boom
+	}); !errors.Is(err, boom) || !free() {
+		t.Fatalf("error path: err=%v free=%v", err, free())
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = s.withHeavy(context.Background(), func() error { panic("x") })
+	}()
+	if !free() {
+		t.Fatal("slot held after panic")
+	}
+	// A taken slot and a done ctx: fn never runs, the ctx error returns.
+	s.heavy <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ran := false
+	if err := s.withHeavy(ctx, func() error { ran = true; return nil }); !errors.Is(err, context.Canceled) || ran {
+		t.Fatalf("ctx path: err=%v ran=%v", err, ran)
 	}
 }
