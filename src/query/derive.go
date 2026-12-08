@@ -124,7 +124,7 @@ func deriveTreeFiles(ctx context.Context, l *lake.Lake) (Derived, error) {
 		return d, nil
 	}
 	slices.Sort(pairs)
-	e, err := open(ctx, l, true, "")
+	e, err := open(ctx, l, true, "", stageMemory(l))
 	if err != nil {
 		return d, err
 	}
