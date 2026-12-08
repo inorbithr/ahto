@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,6 +72,11 @@ type sandboxRun struct {
 	// hosts are the hosts the run named beside the model host.
 	hosts []string
 	task  Task
+	// mcpBase, when set, is the gateway's own loopback base URL ("http://127.0.0.1:8088"):
+	// the run then also reaches ahto's MCP at /ahto/mcp in the guest, pinned to repo, over
+	// a route with its own token (RFC 0030, issue 1253). Empty, the default, means off.
+	mcpBase  string
+	mcpToken string // that route's per-run token, set by run
 }
 
 // sandboxed runs r and streams its events: the agent's own, then an EventPatch with what
@@ -108,6 +115,16 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 	}
 	defer route.Close() // after Destroy below: no request is left
 	r.token = route.Token()
+	var gateRoute http.Handler = route
+	if r.mcpBase != "" {
+		mcp, err := r.mcpRoute(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		defer mcp.Close()
+		r.mcpToken = mcp.Token()
+		gateRoute = egress.Mux(route, mcpPrefix, mcp)
+	}
 
 	var (
 		mu               sync.Mutex
@@ -124,7 +141,7 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 	}
 	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
 		Hosts: slices.Concat(listed, r.hosts),
-		Route: route,
+		Route: gateRoute,
 		Report: func(host string, _ uint16, allowed bool) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -322,6 +339,9 @@ func (r sandboxRun) exec(ctx context.Context, sb sandbox.Sandbox, argv, env []st
 
 // scrub takes the credential, and any secret secscan knows, out of text.
 func (r sandboxRun) scrub(text string) string {
+	if v := r.mcpToken; v != "" {
+		text = strings.ReplaceAll(text, v, secscan.Mask)
+	}
 	if v := r.cred.value; v != "" {
 		text = strings.ReplaceAll(text, v, secscan.Mask)
 	}
@@ -515,4 +535,22 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 		return nil, fmt.Errorf("git archive: %w%s", err, errTail.Suffix())
 	}
 	return out.Bytes(), nil
+}
+
+// mcpPrefix is where the guest finds ahto's MCP on the gate: http://127.0.0.1:3128/ahto/mcp.
+const mcpPrefix = "/ahto/"
+
+// mcpRoute is the route to the gateway's /mcp, read-only on the run's one repository
+// (?tools=core&repo=&pin=1, chunk 1). Its token is its own, not the model route's. The
+// ahto session the host sets on the way out is the per-run credential (chunk 3); until then
+// the route adds none and the gateway treats the call as any loopback call.
+func (r sandboxRun) mcpRoute(ctx context.Context) (*egress.Handler, error) {
+	q := url.Values{"tools": {"core"}, "repo": {r.repo}, "pin": {"1"}}
+	h, err := egress.NewHandler(ctx, egress.Route{
+		Upstream: strings.TrimSuffix(r.mcpBase, "/") + "?" + q.Encode(), Header: "Authorization", Prefix: "/mcp", NoCredential: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the MCP route: %w", err)
+	}
+	return h, nil
 }

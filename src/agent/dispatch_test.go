@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -1370,5 +1372,51 @@ func TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout(t *testing.T) {
 	}))
 	if err == nil || strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "exited with 1") {
 		t.Errorf("error %v, want a plain exit 1 failure, not a timeout", err)
+	}
+}
+
+// The MCP route is off unless the run names the gateway's loopback URL: the gate then
+// serves the model route alone. When it is on, /ahto/ reaches the gateway's /mcp pinned to
+// the run's repository, whatever query the guest adds, and the model route's token fails
+// there (RFC 0030, issue 1253).
+func TestSandboxedMCPRoute(t *testing.T) {
+	var seen string
+	gw := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.URL.RequestURI() }))
+	defer gw.Close()
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	a, err := srv.reg.Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		box := &fakeBox{}
+		run := sandboxRun{prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}}
+		if on {
+			run.mcpBase = gw.URL
+		}
+		if _, err := Collect(context.Background(), sandboxed(context.Background(), run)); err != nil {
+			t.Fatal(err)
+		}
+		if _, isModel := box.spec.Egress.Route.(*egress.Handler); isModel == on {
+			t.Errorf("mcp on=%v: the gate's route is %T", on, box.spec.Egress.Route)
+		}
+	}
+	run := sandboxRun{repo: testRepo, mcpBase: gw.URL + "/"}
+	h, err := run.mcpRoute(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/ahto/mcp?repo=other", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+h.Token())
+	rec := httptest.NewRecorder()
+	egress.Mux(http.NotFoundHandler(), mcpPrefix, h).ServeHTTP(rec, req)
+	if want := "/mcp?pin=1&repo=" + url.QueryEscape(testRepo) + "&tools=core"; rec.Code != 200 || seen != want {
+		t.Errorf("status %d, the gateway saw %q, want %q", rec.Code, seen, want)
 	}
 }

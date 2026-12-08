@@ -378,10 +378,10 @@ func (g *Gateway) pinRefusal(a *argSet, tool, key, repo string) string {
 		return fmt.Sprintf("%s is not a tool of a view pinned to %s", tool, repo)
 	case key == "":
 		return fmt.Sprintf("%s reads more than one repository: this connection is pinned to %s", tool, repo)
-	case !ReadOnly(e.rpc) && !isDirectBuiltin(tool):
-		return fmt.Sprintf("%s changes things: this connection is pinned to %s and only reads", tool, repo)
 	case e.rpc.FullMethod() == functionCall && !isDirectBuiltin(tool):
 		return fmt.Sprintf("%s can read every repository: this connection is pinned to %s", tool, repo)
+	case !ReadOnly(e.rpc) && !isDirectBuiltin(tool):
+		return fmt.Sprintf("%s changes things: this connection is pinned to %s and only reads", tool, repo)
 	}
 	m, isObject := a.object()
 	if !isObject {
