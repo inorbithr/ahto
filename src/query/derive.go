@@ -199,10 +199,14 @@ func derivePathChanges(ctx context.Context, l *lake.Lake, rebuild bool, have, wa
 	// The joined rows go to one unsorted file in the run's directory, which the publish or
 	// the abort removes; the export sorts that file on its own, so the sort can spill.
 	stage := filepath.Join(mt.e.dir, filepath.FromSlash(mt.r.Dir()), "derive-"+lake.TablePathChanges+"-unsorted.parquet")
-	if _, err = mt.e.db.ExportParquet(ctx, fmt.Sprintf(pathChangesQuery, which, only), stage, duckdb.ParquetOptions{}); err == nil {
-		d.Rows, err = mt.export(ctx, lake.TablePathChanges, "derive-"+lake.TablePathChanges,
-			fmt.Sprintf("SELECT * FROM %s ORDER BY %s", readParquet("", []string{stage}, false), sortKeys[lake.TablePathChanges]),
-			CompactFileBytes)
+	var staged int64
+	if staged, err = mt.e.db.ExportParquet(ctx, fmt.Sprintf(pathChangesQuery, which, only), stage, duckdb.ParquetOptions{}); err == nil {
+		var size int64
+		if fi, serr := os.Stat(stage); serr == nil {
+			size = fi.Size()
+		}
+		d.Rows, err = mt.exportSorted(ctx, lake.TablePathChanges, "derive-"+lake.TablePathChanges,
+			sortedSource{from: readParquet("", []string{stage}, false), cols: "*", rows: staged, bytes: size}, CompactFileBytes)
 		_ = os.Remove(stage)
 	}
 	if err == nil && have+d.Rows != want {

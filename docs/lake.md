@@ -57,7 +57,9 @@ ahto storage verify          # check every file, row count and id index of the l
 
 Every crawl and sync compacts on its own the tables that have more than 64 files of under
 1 MB each on average, such as crawl_runs, which gets a file on every sync. Run
-`ahto storage compact` for the big tables.
+`ahto storage compact` for the big tables. A table too big to sort within the query
+memory is rewritten in ranges of its first sort column, one range at a time, so it ends
+as a few files more than one range per file would; the rows and their order are the same.
 
 ## Reading it with other tools
 
