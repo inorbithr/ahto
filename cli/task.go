@@ -255,7 +255,7 @@ func fields(cmd *ucli.Command) (*taskv1.Task, []string, error) {
 	}
 	var paths []string
 	for _, f := range fieldFlags() {
-		if cmd.IsSet(f.flag.Names()[0]) && !(f.path == "issue" && wantsIssue(cmd)) {
+		if cmd.IsSet(f.flag.Names()[0]) && (f.path != "issue" || !wantsIssue(cmd)) {
 			paths = append(paths, f.path)
 		}
 	}
@@ -314,7 +314,7 @@ func taskAdd() *ucli.Command {
 					return err
 				}
 				if e := out.GetIssueError(); e != "" {
-					fmt.Fprintln(cmd.Root().ErrWriter, "the task is added, but no issue was filed: "+e)
+					_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "the task is added, but no issue was filed: "+e)
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
