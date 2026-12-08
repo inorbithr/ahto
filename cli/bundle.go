@@ -73,7 +73,7 @@ func BundleCommand() *ucli.Command {
 					"  " + envPublishAccountID + "   Cloudflare account id\n" +
 					"  " + envPublishParentKey + "   parent R2 access key id\n" +
 					"  " + envPublishRegion + "     default auto\n" +
-					"  " + envPublishJurisdiction + "   eu for an EU bucket (then the endpoint is https://<account>.eu.r2.cloudflarestorage.com)\n" +
+					"  " + envPublishJurisdiction + "   eu for an EU bucket (needs the .eu. endpoint)\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
 					"Publish asks Cloudflare for credentials that last " +
 					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +

@@ -124,7 +124,10 @@ func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, j
 	if resp.StatusCode/100 != 2 || badJSON || !env.Success {
 		msg := ""
 		if len(env.Errors) > 0 {
-			msg = fmt.Sprintf(" (cloudflare error %d) %s", env.Errors[0].Code, env.Errors[0].Message)
+			msg = " " + env.Errors[0].Message
+			if c := env.Errors[0].Code; c != 0 {
+				msg = fmt.Sprintf(" (cloudflare error %d)%s", c, msg)
+			}
 		}
 		return fmt.Errorf("refused: status %d%s", resp.StatusCode, msg)
 	}
