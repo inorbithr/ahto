@@ -268,6 +268,11 @@ Tested on 2026-12-01:
 - Fixed: `sleep 60 || true`. A signal to the script itself, as launchd sends when it stops
   the job, still ends it.
 
+## Built (2026-12-08): the lone_maintainer row
+
+- `lone_maintainer` joins the rows: `ahto function call lone_maintainer limit=10000` (files with at least 3 first-parent commits, all by one author; generated and vendor files left out) against one `git log --first-parent --no-renames --format=@%ae --name-only` piped through awk and the tree's file list. `rows` is the count of files on both sides. The count can differ by the files git cannot see as generated and by `.mailmap`; the git command drops only `vendor/` paths. `null` under `ROWS=tools`.
+- Why: the site's hero chip for "files only one person knows" still showed numbers typed on 2026-12-01 (see ahto-site Study 0010). Checked by hand on golang/example (identical lists) and golang/website (58 against 59, the extra one `package-lock.json`); see Study 0059.
+
 ## Not built yet
 
 - The Mac launchd job is loaded (first run 2026-12-03, see "Found (2026-12-03)"). It skips a

@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 
 	"google.golang.org/grpc"
@@ -21,6 +22,8 @@ type Server struct {
 	taskv1.UnimplementedTaskServiceServer
 
 	st *Store
+	// issues is the issue sync, nil when the node has none.
+	issues *IssueSync
 	// down says why there is no store, when st is nil.
 	down error
 	// public is public mode (SetPublic): the tree is the owner's own, so every call is
@@ -31,6 +34,9 @@ type Server struct {
 // NewServer serves st. With a nil st every call answers UNAVAILABLE with down: only
 // `ahto serve` opens the store, and the file may be held by another process.
 func NewServer(st *Store, down error) *Server { return &Server{st: st, down: down} }
+
+// WithIssues gives the server the issue sync that SyncIssues runs.
+func (s *Server) WithIssues(y *IssueSync) *Server { s.issues = y; return s }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -82,7 +88,49 @@ func (s *Server) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*task
 }
 
 func (s *Server) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*taskv1.AddTaskResponse, error) {
-	return call(s, ctx, req, (*Store).AddTask)
+	if req.GetIssueCreate() && req.GetIssue() != nil {
+		return nil, status.Error(codes.InvalidArgument, "issue_create and issue are two ways to set the link: give one")
+	}
+	resp, err := call(s, ctx, req, (*Store).AddTask)
+	if err != nil || !req.GetIssueCreate() {
+		return resp, err
+	}
+	// The task is made whatever happens to the issue; the answer says why there is none.
+	out, _, cerr := s.createIssue(ctx, resp.GetTask().GetId())
+	if cerr != nil {
+		resp.IssueError = sanitize(cerr)
+		return resp, nil
+	}
+	resp.Task = out
+	return resp, nil
+}
+
+// createIssue files the issue of a task on request (IssueSync.Create) and reads the task.
+func (s *Server) createIssue(ctx context.Context, id string) (*taskv1.Task, bool, error) {
+	st, err := s.store()
+	if err != nil {
+		return nil, false, err
+	}
+	if s.issues == nil {
+		return nil, false, errors.New("issue filing is off: list the repositories it may touch in tasks.issues.repos")
+	}
+	_, created, err := s.issues.Create(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	r, err := st.GetTask(ctx, &taskv1.GetTaskRequest{Id: id})
+	return r.GetTask(), created, err
+}
+
+func (s *Server) CreateTaskIssue(ctx context.Context, req *taskv1.CreateTaskIssueRequest) (*taskv1.CreateTaskIssueResponse, error) {
+	t, created, err := s.createIssue(ctx, req.GetId())
+	if err != nil {
+		if _, ok := status.FromError(err); ok {
+			return nil, err
+		}
+		return nil, status.Error(codes.FailedPrecondition, sanitize(err))
+	}
+	return &taskv1.CreateTaskIssueResponse{Task: t, Created: created}, nil
 }
 
 func (s *Server) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) (*taskv1.UpdateTaskResponse, error) {
@@ -149,4 +197,14 @@ func (s *Server) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*ta
 
 func (s *Server) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*taskv1.ListLateResponse, error) {
 	return call(s, ctx, req, (*Store).ListLate)
+}
+
+func (s *Server) SyncIssues(ctx context.Context, req *taskv1.SyncIssuesRequest) (*taskv1.SyncIssuesResponse, error) {
+	if _, err := s.store(); err != nil {
+		return nil, err
+	}
+	if s.issues == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the issue sync is off: list the repositories it may touch in tasks.issues.repos")
+	}
+	return s.issues.Pass(ctx, req.GetTaskId())
 }

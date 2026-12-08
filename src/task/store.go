@@ -140,6 +140,7 @@ type row struct {
 	Assignee, RepositoryID                       string
 	Acceptance, Evidence                         []string
 	PR                                           string
+	Issue                                        string // canonical ref of the linked issue, see issue.go
 	Deleted                                      bool
 	Version                                      string
 	CreatedAt                                    time.Time
@@ -151,7 +152,7 @@ type row struct {
 const rowColumns = `t.id, COALESCE(t.parent_id, ''), t.rank, t.title, t.body, t.state, t.size,
 	COALESCE(t.hours, 0), COALESCE(CAST(t.start_on AS VARCHAR), ''), COALESCE(CAST(t.due_on AS VARCHAR), ''),
 	t.labels, t.assignee, COALESCE(t.repository_id, ''), t.acceptance, t.evidence, t.pr, t.deleted,
-	t.version, t.created_at, t.created_by, t.updated_at`
+	t.version, t.created_at, t.created_by, t.updated_at, COALESCE(t.issue, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -161,7 +162,7 @@ func scanRow(sc scanner, extra ...any) (*row, error) {
 	var labels, acceptance, evidence strList
 	dest := []any{&r.ID, &r.ParentID, &r.Rank, &r.Title, &r.Body, &r.State, &r.Size,
 		&r.Hours, &r.StartOn, &r.DueOn, &labels, &r.Assignee, &r.RepositoryID, &acceptance,
-		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt}
+		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt, &r.Issue}
 	if err := sc.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
@@ -217,7 +218,7 @@ func (r *row) values() []any {
 	return []any{r.ID, nul(r.ParentID), r.Rank, r.Title, r.Body, r.State, r.Size, hours,
 		day(r.StartOn), day(r.DueOn), list(r.Labels), r.Assignee, nul(r.RepositoryID),
 		list(r.Acceptance), list(r.Evidence), r.PR, r.Deleted, r.Version, r.CreatedAt,
-		r.CreatedBy, r.UpdatedAt}
+		r.CreatedBy, r.UpdatedAt, r.Issue}
 }
 
 // op is one entry of the op log.
@@ -261,6 +262,11 @@ type body struct {
 	Acceptance   *[]string `json:"acceptance,omitempty"`
 	Evidence     *[]string `json:"evidence,omitempty"`
 	PR           *string   `json:"pr,omitempty"`
+	// Issue is the canonical ref of the linked forge issue; "" unlinks.
+	Issue *string `json:"issue,omitempty"`
+
+	// Actor is who wrote the op when it was not a person at a node (forge-sync).
+	Actor string `json:"actor,omitempty"`
 
 	// move and create
 	ParentID *string `json:"parent_id,omitempty"`
@@ -417,6 +423,7 @@ func (b *body) setFields(r *row) {
 	setList(&r.Acceptance, b.Acceptance)
 	setList(&r.Evidence, b.Evidence)
 	set(&r.PR, b.PR)
+	set(&r.Issue, b.Issue)
 }
 
 // txModel is the model over a write's transaction.
@@ -434,7 +441,7 @@ func (m txModel) get(id string) (*row, error) {
 }
 
 func (m txModel) put(r *row) error {
-	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
+	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
 	return err
 }
 
@@ -558,6 +565,7 @@ type writer struct {
 
 // append makes an op, appends it and applies it.
 func (w *writer) append(task, kind string, b *body) (*op, error) {
+	b.Actor = actorOf(w.ctx)
 	o, err := w.st.newOp(task, kind, b)
 	if err != nil {
 		return nil, err

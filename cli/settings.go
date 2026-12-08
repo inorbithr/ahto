@@ -30,6 +30,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/decide"
+	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
@@ -175,7 +176,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		closeBack()
 		return nil, nil, nil, err
 	}
-	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
+	ts, peer, closeTasks := taskService(ctx, cmd, cfg, func(name string) (string, bool) {
+		_, key, ok := src.ResolveRepo(name)
+		return key, ok
+	})
 	ts.SetPublic(cfg.Public)
 	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
@@ -341,7 +345,7 @@ func mintToken() string {
 //
 // peer is the node's id: the one the task store writes its ops as, else its p2p peer
 // id, else "local". The run table assigns the node's runs to it.
-func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *task.Server, peer string, closeFn func()) {
+func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve task.RepoResolver) (srv *task.Server, peer string, closeFn func()) {
 	o := taskOptions(cfg)
 	peer = o.PeerID
 	if peer == "" {
@@ -356,7 +360,11 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
 		return task.NewServer(nil, err), peer, func() {}
 	}
-	return task.NewServer(st, nil), st.PeerID(), func() { _ = st.Close() }
+	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); y.Run(runCtx) }()
+	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
 }
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only

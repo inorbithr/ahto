@@ -14,6 +14,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -56,31 +57,36 @@ func TestTasksWriteGrant(t *testing.T) {
 		person string
 		code   codes.Code
 		text   string // in the refusal
+		req    proto.Message
 	}
 	for _, r := range []row{
-		{"read add", reader, taskRpc(t, "AddTask"), "", codes.PermissionDenied, "needs tasks.write; you hold read"},
-		{"read set state", reader, taskRpc(t, "SetState"), "", codes.PermissionDenied, "needs tasks.write"},
-		{"read list", reader, taskRpc(t, "ListTasks"), "p1", codes.OK, ""},
-		{"tasks add", tasks, taskRpc(t, "AddTask"), "p2", codes.OK, ""},
-		{"tasks set state", tasks, taskRpc(t, "SetState"), "p2", codes.OK, ""},
-		{"tasks comment", tasks, taskRpc(t, "AddComment"), "p2", codes.OK, ""},
-		{"tasks move", tasks, taskRpc(t, "MoveTask"), "p2", codes.OK, ""},
-		{"tasks list", tasks, taskRpc(t, "ListTasks"), "p2", codes.OK, ""},
-		{"tasks plan", tasks, taskRpc(t, "PlanTasks"), "p2", codes.OK, ""},
+		{"read add", reader, taskRpc(t, "AddTask"), "", codes.PermissionDenied, "needs tasks.write; you hold read", nil},
+		{"read set state", reader, taskRpc(t, "SetState"), "", codes.PermissionDenied, "needs tasks.write", nil},
+		{"read list", reader, taskRpc(t, "ListTasks"), "p1", codes.OK, "", nil},
+		{"tasks add", tasks, taskRpc(t, "AddTask"), "p2", codes.OK, "", nil},
+		{"tasks set state", tasks, taskRpc(t, "SetState"), "p2", codes.OK, "", nil},
+		{"tasks comment", tasks, taskRpc(t, "AddComment"), "p2", codes.OK, "", nil},
+		{"tasks move", tasks, taskRpc(t, "MoveTask"), "p2", codes.OK, "", nil},
+		{"tasks list", tasks, taskRpc(t, "ListTasks"), "p2", codes.OK, "", nil},
+		{"tasks plan", tasks, taskRpc(t, "PlanTasks"), "p2", codes.OK, "", nil},
 		// RemoveTask removes a subtree and Import can forge actor names: admin (D4).
-		{"tasks remove", tasks, taskRpc(t, "RemoveTask"), "", codes.PermissionDenied, "needs network.admin; you hold read, tasks.write"},
-		{"tasks import", tasks, taskRpc(t, "Import"), "", codes.PermissionDenied, "needs network.admin"},
+		{"tasks remove", tasks, taskRpc(t, "RemoveTask"), "", codes.PermissionDenied, "needs network.admin; you hold read, tasks.write", nil},
+		{"tasks import", tasks, taskRpc(t, "Import"), "", codes.PermissionDenied, "needs network.admin", nil},
 		// Nothing outside the tasks.
-		{"tasks admit", tasks, admit(), "", codes.PermissionDenied, ""},
-		{"tasks add repository", tasks, addRepo, "", codes.PermissionDenied, ""},
+		{"tasks admit", tasks, admit(), "", codes.PermissionDenied, "", nil},
+		{"tasks add repository", tasks, addRepo, "", codes.PermissionDenied, "", nil},
 		// A write grant does not imply read (D1).
-		{"write only add", only, taskRpc(t, "AddTask"), "p3", codes.OK, ""},
-		{"write only list", only, taskRpc(t, "ListTasks"), "", codes.PermissionDenied, "needs read; you hold tasks.write"},
-		{"admin add", admin, taskRpc(t, "AddTask"), "p4", codes.OK, ""},
-		{"admin remove", admin, taskRpc(t, "RemoveTask"), "p4", codes.OK, ""},
-		{"anon add", anon, taskRpc(t, "AddTask"), "", codes.Unauthenticated, ""},
+		{"write only add", only, taskRpc(t, "AddTask"), "p3", codes.OK, "", nil},
+		{"write only list", only, taskRpc(t, "ListTasks"), "", codes.PermissionDenied, "needs read; you hold tasks.write", nil},
+		// Filing a forge issue with the node's credentials needs admin; CreateTaskIssue too.
+		{"tasks add filing an issue", tasks, taskRpc(t, "AddTask"), "", codes.PermissionDenied, "needs network.admin", dyn(t, &taskv1.AddTaskRequest{IssueCreate: true})},
+		{"tasks create issue", tasks, taskRpc(t, "CreateTaskIssue"), "", codes.PermissionDenied, "needs network.admin", nil},
+		{"admin add filing an issue", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", dyn(t, &taskv1.AddTaskRequest{IssueCreate: true})},
+		{"admin add", admin, taskRpc(t, "AddTask"), "p4", codes.OK, "", nil},
+		{"admin remove", admin, taskRpc(t, "RemoveTask"), "p4", codes.OK, "", nil},
+		{"anon add", anon, taskRpc(t, "AddTask"), "", codes.Unauthenticated, "", nil},
 	} {
-		person, err := f.svc.Authorize(r.c, r.rpc, nil)
+		person, err := f.svc.Authorize(r.c, r.rpc, r.req)
 		if status.Code(err) != r.code || person != r.person || !strings.Contains(status.Convert(err).Message(), r.text) {
 			t.Errorf("%s: %q %v; want %q %v %q", r.name, person, err, r.person, r.code, r.text)
 		}
@@ -109,8 +115,8 @@ func TestTasksWriteGrant(t *testing.T) {
 			}
 		}
 	}
-	if writes != 3 || denied != 1 { // p2, p3 and p4 added; p1 was refused
-		t.Errorf("%d call.write and %d call.denied of AddTask, want 3 and 1", writes, denied)
+	if writes != 4 || denied != 1 { // p2, p3 and p4 (twice) added; p1 was refused
+		t.Errorf("%d call.write and %d call.denied of AddTask, want 4 and 1", writes, denied)
 	}
 
 	// tools/list hides what the caller may not call (D6); with no session it hides nothing.
