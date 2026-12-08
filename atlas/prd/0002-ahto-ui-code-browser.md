@@ -5594,8 +5594,13 @@ logged four errors and a docs page three; after, Home, a docs page and the linux
 **Not proven live:** the demo's gateway is the old build, so it still sends the old reason text until the next deploy;
 the new sentence is proven by the Go tests only.
 
-**Follow-ups:** `src/source/security.go` ("a repository with no finding is graded unknown, not A") and a few comments and
-internal names still use "graded"; they are not UI text and were left.
+**Review fix (2026-12-08):** no letter grade is shown anywhere. `ahto security posture` prints `status  Needs attention:
+<reason>` or `status  Looks safe: <reason>` (`postureStatus` in `cli/security.go`, the UI's `LEVEL_TEXT` and
+`findingsCheck` mapping: A and B Looks safe, C to F Needs attention, "unknown" Not checked yet); its usage text, the
+feed warning in `src/source/security.go` ("status unknown, not safe") and the VEX comment say status or count. JSON keys
+and proto names (`grade`, `grade_reason`, `not_graded`) are API and stay. Home's `useRuns` is gated on `!debugOff(info)`
+on purpose: runs come from the Debugger, so a private server with it off shows no runs. Left: code comments and
+identifiers that say "graded", the bench's own `grade` command (grades a benchmark answer, not security).
 
 ## Status log
 

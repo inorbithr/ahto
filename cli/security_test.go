@@ -74,7 +74,7 @@ func TestSecurityCommand(t *testing.T) {
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/safe v0.2.0 // indirect\n)\n", "deps")
 	ahto("crawl", work)
-	if out := ahto("security", "posture"); !strings.Contains(out, "grade      F") && !strings.Contains(out, "F: 1 of 1 finding counted is known exploited") {
+	if out := ahto("security", "posture"); !strings.Contains(out, "status     Needs attention") && !strings.Contains(out, "Needs attention: 1 of 1 finding counted is known exploited") {
 		t.Fatalf("posture: %s", out)
 	}
 	var posture struct {
@@ -154,7 +154,7 @@ func TestSecurityPostureNeverSynced(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &posture); err != nil || posture.Grade != "unknown" || !strings.Contains(posture.Reason, "ahto security sync") {
 		t.Fatalf("posture json (%v): %s", err, out)
 	}
-	if out := ahto("security", "posture"); strings.Contains(out, "grade      A") || !strings.Contains(out, "ahto security sync") {
+	if out := ahto("security", "posture"); strings.Contains(out, "Looks safe") || !strings.Contains(out, "ahto security sync") {
 		t.Fatalf("posture: %s", out)
 	}
 }
