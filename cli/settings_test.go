@@ -580,3 +580,31 @@ func TestSetGoMemoryLimit(t *testing.T) {
 		t.Fatalf("limit = %d, want %d under the host's 10 GiB", got, want)
 	}
 }
+
+// The settings admin check counts a signed-in person who is admin network-wide, and nobody
+// else: not a repository-scoped admin (Standing says admin=false for it), not a caller
+// with no session, and not identity off, where Standing says no person and admin (#1294).
+func TestSettingsAdminIsNetworkWideOnly(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		person string
+		admin  bool
+		err    error
+		want   bool
+	}{
+		{"network admin", "ana", true, nil, true},
+		{"repository-scoped admin", "bo", false, nil, false},
+		{"identity off", "", true, nil, false},
+		{"no session", "", false, errors.New("no session"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := adminFrom(func(context.Context) (string, bool, error) { return c.person, c.admin, c.err })(t.Context())
+			if got != c.want {
+				t.Errorf("admin = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if adminOf(nil) != nil {
+		t.Error("without sign-in the check must be nil")
+	}
+}
