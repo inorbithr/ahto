@@ -41,12 +41,16 @@ func grantSet(r identityv1.Role, names []string, what string) (p2p.RoleSet, erro
 	return set, nil
 }
 
-// rolePB is the role the API shows for roles: admin when it holds admin.
+// rolePB is the role the API shows for roles: admin when it holds admin, member when it
+// holds read, and none for write grants alone, which `grants` names (atlas/rfc/0047, P5).
 func rolePB(roles p2p.RoleSet) identityv1.Role {
-	if roles&RoleAdmin != 0 {
+	switch {
+	case roles&RoleAdmin != 0:
 		return identityv1.Role_ROLE_ADMIN
+	case roles&RoleMember != 0:
+		return identityv1.Role_ROLE_MEMBER
 	}
-	return identityv1.Role_ROLE_MEMBER
+	return identityv1.Role_ROLE_UNSPECIFIED
 }
 
 // principal is how the log names the principal id: a workload by its peer id's bytes, a
