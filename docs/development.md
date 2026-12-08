@@ -195,8 +195,15 @@ GitHub generates from the merged pull requests. The highlights are the file
 `docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
 at. Write it before you push the tag: say in a few plain sentences what a user gains or must
 change, such as a new command or a breaking change. Start it at the text itself, without a
-title, because the release already has one. A release tag with no file fails the release's
-first job; a pre-release tag (one with a `-`) may go without it.
+title, because the release already has one. A tag with no file fails the release's first job.
+
+A pre-release tag (one with a `-`, `v0.2.1-rc.1`) with no file of its own uses its base
+version's file, `docs/releases/v0.2.1.md`, with the line "This is a release candidate of v0.2.1."
+on top (#1272). The first job, the rehearsal's too, checks that same file, so an rc rehearsal
+and an rc release prove the highlights the final tag will use: write the final tag's file
+before the rc. `scripts/release-notes.sh <tag>` picks the file (the copy with the extra line is
+built under `$RUNNER_TEMP`, never in the checkout) and `scripts/release-notes-test.sh` proves it
+(`mise run release:test`).
 
 A pre-release tag (`v0.2.1-rc.1`) is published as a GitHub pre-release, never as "latest" (found
 2026-12-08): `get.sh`, `ahto upgrade` and the next release's generated notes read the latest
