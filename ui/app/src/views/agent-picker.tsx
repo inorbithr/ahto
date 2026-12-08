@@ -5,11 +5,11 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Check, ChevronDown, Send, Settings2 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { type Agent, MANAGE_AGENTS, askAgent, listAgents, pickedOf, providerOf, readPick, stateOf, toneOf, writePick } from "../agents.ts";
+import { type Agent, MANAGE_AGENTS, availabilityOf, askAgent, listAgents, pickedOf, providerOf, readPick, stateOf, toneOf, writePick } from "../agents.ts";
 import { RPC, useLoad } from "../api.ts";
 import { runPageAt } from "../debug.ts";
 import { abortable, cached } from "./security-advisories.tsx";
-import { useAllowed, usePublic } from "../notifications.tsx";
+import { useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { listKey } from "../listbox.ts";
 import { Dot, FIELD, useDismiss, useMedia } from "../parts.tsx";
 
@@ -246,42 +246,49 @@ export function AgentPicker({ agents, value, onChange, className }: { agents: Ag
   );
 }
 
+/** Whether an agent can be asked from this browser, and why not: the one place Home's search card, the ask bar
+ *  and the Agents panel read it from. `canAsk` is null until the gateway and the agent list have answered. */
+export function useAgentAvailability(pick = "") {
+  const list = useAgents();
+  const pub = usePublic();
+  const denied = !useAllowed(RPC.askAgent);
+  const info = !!useNotifications().gateway.data?.info;
+  const name = pickedOf(list.data, pick);
+  const a = availabilityOf({ pub, info, loading: list.loading, error: list.error, denied, list: list.data, name });
+  return { ...a, list, name };
+}
+
 /**
  * Ask an agent from Home's ask bar: the picker, the question and the answer. Asking needs the agent on
  * (Settings › Agents) and a gateway that lets this browser run agents; otherwise Ask is off and says why.
  */
-export function AgentAsk() {
-  const list = useAgents();
-  const pub = usePublic();
+export function AgentAsk({ seed }: { seed?: { text: string; n: number } }) {
   const [pick, setPick] = useState(readPick);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<{ text: string; run_id: string } | null>(null);
   const [failed, setFailed] = useState("");
-  const allowed = useAllowed(RPC.askAgent);
+  const { list, why, off, name } = useAgentAvailability(pick);
   const agents = list.data?.agents ?? [];
-  const name = pickedOf(list.data, pick);
-  const agent = agents.find((a) => a.name === name);
-  const state = agent ? stateOf(agent) : null;
-  // Whether it is off, and why when the gateway says more than "Off".
-  const off = !agent ? `${name || "No agent"} is not listed` : state && !state.ready ? `${name} is ${state.text === "Off" ? "off" : `off: ${state.text}`}` : "";
-  const why = pub
-    ? "Agents are off on this public server"
-    : !agents.length
-    ? list.error
-      ? "Could not read the agents"
-      : "No agents in ahto's config file"
-    : off || (!allowed ? "This gateway does not let this browser run agents" : "");
-  const ask = () => {
-    if (why || !prompt.trim() || busy) return;
+  const send = (text: string) => {
+    if (why || !text.trim() || busy) return;
     setBusy(true);
     setFailed("");
     setAnswer(null);
-    askAgent(name, prompt.trim())
+    askAgent(name, text.trim())
       .then(setAnswer)
       .catch((e: unknown) => setFailed(e instanceof Error ? e.message : "The agent did not answer"))
       .finally(() => setBusy(false));
   };
+  const ask = () => send(prompt);
+  // A question chip on the card asks as soon as the agent list has loaded.
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!seed || seed.n === asked.current || !agents.length) return;
+    asked.current = seed.n;
+    setPrompt(seed.text);
+    send(seed.text);
+  });
   return (
     <div className="flex flex-col gap-2">
       <div className={cn(FIELD, "flex h-10 items-center gap-2 pr-1 pl-1")}>
