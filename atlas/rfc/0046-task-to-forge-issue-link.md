@@ -2,10 +2,10 @@
 kind: rfc
 number: 46
 title: "A task links to a forge issue, can file it, and the two states stay in step"
-status: draft
+status: accepted
 date: 2026-12-07
 public: false
-summary: "Today a task (`ahto.task.v1`) and a GitHub issue for the same work are two records a person keeps equal by hand. This RFC adds a typed `Task.issue` link; an opt-in create that files the issue once (a body marker plus a search make a retry, a restart or a second node safe); and a sync, a timer in `ahto serve` plus `ahto task sync`, that moves the task from the issue (open pull request to review, merged to done, not planned to dropped, reopened to doing) and mirrors only two things back (dropped closes the issue as not planned; done with evidence adds a comment and never closes). Writes to the forge are off unless a setting lists the repositories, by the same globs as `agents.dispatch.repos`, and the token never reaches a log, an error or the call log. Gerrit is link only. Two questions stay open for the owner: who holds the token, and whether create is automatic. Docs only; no code and no proto change in this PR."
+summary: "Today a task (`ahto.task.v1`) and a GitHub issue for the same work are two records a person keeps equal by hand. This RFC adds a typed `Task.issue` link; an opt-in create that files the issue once (a body marker plus a search make a retry, a restart or a second node safe); and a sync, a timer in `ahto serve` plus `ahto task sync`, that moves the task from the issue (open pull request to review, merged to done, not planned to dropped, reopened to doing) and mirrors only two things back (dropped closes the issue as not planned; done with evidence adds a comment and never closes). Writes to the forge are off unless a setting lists the repositories, by the same globs as `agents.dispatch.repos`, and the token never reaches a log, an error or the call log. Gerrit is link only. Decided 2026-12-08: the node holds the token and makes the calls (Q1 = A, the gh sign-in is one token source), and an issue is created only when asked (Q2 = A). Built in three chunks: link and sync, create on request, token sources."
 ---
 
 # A task links to a forge issue, can file it, and the two states stay in step
@@ -344,12 +344,18 @@ the implementing PR. Docs to update with the code: `docs/commands.md`, `docs/mcp
 `docs/configuration.md` and `skills/ahto-mcp/SKILL.md`. Heavy runs (race, count loops) go to
 the build server; these are small and need only a quick targeted run.
 
-## Open for the owner
+## Decided by the owner (2026-12-08)
 
-These two are not decided. The rest of the design holds for either answer unless the line
-says otherwise.
+The two questions of the first draft were answered on 2026-12-08. The tables and the
+reasoning stay below as the record of the options; the design holds as written.
 
-### Q1. Does the node hold the GitHub token, or does it call out through `gh` on the host?
+- **Q1 = A (decided 2026-12-08).** The ahto node holds the GitHub token and makes the calls
+  itself. The `gh` sign-in is allowed as one token source. Settings and the secret store come
+  first, `gh auth token` is the fallback.
+- **Q2 = A (decided 2026-12-08).** An issue is created only when asked (`--issue create`),
+  never by a label and never automatically.
+
+### Q1 (decided A, 2026-12-08). Does the node hold the GitHub token, or does it call out through `gh` on the host?
 
 | Option | What it is | For | Against |
 |---|---|---|---|
@@ -374,7 +380,7 @@ What changes per answer:
   fake is a script; a node without `gh` shows `issue_error` and never syncs. Nodes in a
   sandbox or on a server would need a second path, so a mixed fleet would carry both.
 
-### Q2. Is create automatic for every task with a repository, or only when asked?
+### Q2 (decided A, 2026-12-08). Is create automatic for every task with a repository, or only when asked?
 
 | Option | What it is |
 |---|---|
@@ -404,8 +410,7 @@ What changes per answer:
 
 ## Not built (and not in this RFC)
 
-- Any code, proto change, setting or doc page beyond this RFC. This PR is documents only.
-- Automatic create (Q2), unless the owner chooses it.
+- Automatic create or create by label (Q2 was decided A on 2026-12-08).
 - Mirroring comments, titles, bodies, labels, assignees, milestones or projects in either
   direction; closing an issue as completed; reopening an issue from the task.
 - Reading or writing a Gerrit change's state; any other forge (GitLab, Gitea).
@@ -424,3 +429,51 @@ What changes per answer:
   linked pull request is best read (the GraphQL `closedByPullRequestsReferences` field against
   REST timeline cross-reference events), and how GitHub treats a label that does not exist
   on the repository at create time.
+- 2026-12-08: the owner answered both questions: Q1 = A (the node holds the token, the `gh`
+  sign-in is one source) and Q2 = A (create only when asked). Chunk 1 built (issue #1139):
+  - `Task.issue` (`IssueRef`, `IssueObserved`), stored as the `tasks.issue` column
+    (`github.com/owner/repo#123`) and as an `issue` key of the `create` and `set` op bodies;
+    what the node read is the node-local table `task_issue_sync` (migration 00014).
+  - `Op.actor` (field 10) and `task.WithActor`: the sync writes as `forge-sync`.
+  - `forge`: `GetIssue` (REST issue and timeline), `CommentIssue`, `CloseIssueNotPlanned`,
+    `ParseIssueRef`. One `request` builds every GitHub request (REST, GraphQL and the new
+    writes), which removes the duplicate header setup found in `graphql.go`.
+  - `task.IssueSync` (`forge_sync.go`) and `SyncIssues` (rpc, `ahto task sync`, a `tick.Every`
+    timer in `ahto serve`), settings `tasks.issues.repos` and `sync_every`. The matrix rows 1
+    to 8 are tests over a real store and a fake forge.
+  - Read from the timeline, a pull request that only mentions the issue also counts as linked;
+    the GraphQL closing-reference field would be exact but needs a token for every read. To
+    confirm in the live proof.
+  - Left for the later chunks and follow-ups: create (chunk 2), the token sources and the
+    secret rules of D4 (chunk 3), ETags, GraphQL batching and the backoff helper of D5 (a
+    rate limit now ends the pass and is shown as `last_error`), the `ListTasks` issue filter,
+    Gerrit links.
+- 2026-12-08, chunk 2 (create on request): `AddTaskRequest.issue_create` and
+  `AddTaskResponse.issue_error`, rpc `CreateTaskIssue` (`ahto task add|update --issue create`).
+  `IssueSync.Create` refuses before any request unless the sync is on and the repository of
+  `repository_id` is a GitHub repository matched by `tasks.issues.repos` (in `ahto serve` the id
+  is resolved by `source.Server.ResolveRepo`; a process with no lake reads it as an identity
+  key). It finds an earlier try by the body marker (search, then a scan of issues changed since
+  the note or the last hour), keeps a note in `task_issue_intent` (migration 00015) before the
+  create call, and refuses a retry while a note under two minutes old finds no issue. The
+  residual cross-node race of D2 stays as described: only the node asked files. Nothing else
+  files: a test asserts zero requests for an add with a repository, a label and an allowed glob.
+- 2026-12-08, chunk 3 (token sources): `tasks.issues.token` is an `adapters.Secret`, the
+  pointer type of `lake.git.credentials[].password` (env, file or command), so the existing
+  secret handling covers it and the settings service already shows any key ending in `token`
+  as a fingerprint. `task.TokenSource` asks it first, then the one login resolver,
+  `git.Settings.Token` (new, a thin reader of `Logins`): `lake.git.credentials`, the token
+  variables, the git credential helper, then the `gh` sign-in, the last three only with
+  `lake.git.local_logins`. `forge.Client.Token` takes that function; the node's task sync is
+  the one caller wired so far. Rules of D4 now in code, each with a test: the token is a
+  `forge.secret` that prints `***` however it is formatted or encoded; `request` is the only
+  place a header is set; a redirect to another host is refused (`pinned`); a write with no
+  token makes no request and answers `ErrNoToken`; errors carry the method, the path and the
+  status and never a header or a body; a canary test runs success, 401, 403, 404, 429, 500, a
+  redirect and a transport error and finds the token in no error, `last_error`, op body or log
+  line.
+  Duplicates found and left: the other `forge.Client{}` users (`source`, `syncer`,
+  `cli/storage.go`) still read `GH_TOKEN` and `GITHUB_TOKEN` directly instead of the shared
+  resolver, so they ignore the gh sign-in and `tasks.issues.token`; moving them to
+  `Client.Token` is a follow-up. The `git.Login` and `forge.secret` types are two hiding
+  wrappers of one idea.

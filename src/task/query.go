@@ -110,6 +110,9 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := st.observe(ctx, resp.Tasks...); err != nil {
+		return nil, err
+	}
 	if len(resp.Tasks) == 0 && offset > 0 {
 		// Past the end: count(*) OVER () had no row to ride on.
 		if err := st.db.QueryRowContext(ctx, subtree+` SELECT count(*) FROM sub JOIN tasks t ON t.id = sub.id`+cond, args...).Scan(&total); err != nil {
@@ -150,6 +153,9 @@ func (st *Store) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*task
 		return nil, err
 	}
 	resp := &taskv1.GetTaskResponse{Task: r.proto()}
+	if err := st.observe(ctx, resp.Task); err != nil {
+		return nil, err
+	}
 	path, err := st.rows(ctx, `WITH RECURSIVE up(id, n) AS (
 			SELECT parent_id, 1 FROM tasks WHERE id = ? AND parent_id IS NOT NULL
 			UNION ALL
