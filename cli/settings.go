@@ -360,7 +360,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings, resolve t
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
 		return task.NewServer(nil, err), peer, func() {}
 	}
-	y := task.NewIssueSync(st, &forge.Client{}, cfg.Tasks.Issues).SetResolver(resolve)
+	y := task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues).SetResolver(resolve)
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); y.Run(runCtx) }()

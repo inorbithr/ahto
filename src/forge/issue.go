@@ -84,7 +84,7 @@ func (c *Client) GetIssue(ctx context.Context, repo string, n int64) (*Issue, er
 		return nil, err
 	}
 	var gi ghIssue
-	if _, err := GetJSON(ctx, c.client(), c.api()+path, c.token(), &gi); err != nil {
+	if _, err := c.get(ctx, c.api()+path, &gi); err != nil {
 		return nil, err
 	}
 	if gi.PullRequest != nil {
@@ -127,7 +127,7 @@ func (c *Client) CommentIssue(ctx context.Context, repo string, n int64, text st
 		return err
 	}
 	body, _ := json.Marshal(map[string]string{"body": text})
-	_, err = send(ctx, c.client(), http.MethodPost, c.api()+path, c.token(), body, nil)
+	_, err = send(ctx, c.client(), http.MethodPost, c.api()+path, c.token(ctx).reveal(), body, nil)
 	return err
 }
 
@@ -139,7 +139,7 @@ func (c *Client) CloseIssueNotPlanned(ctx context.Context, repo string, n int64)
 		return err
 	}
 	body, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": "not_planned"})
-	_, err = send(ctx, c.client(), http.MethodPatch, c.api()+path, c.token(), body, nil)
+	_, err = send(ctx, c.client(), http.MethodPatch, c.api()+path, c.token(ctx).reveal(), body, nil)
 	return err
 }
 
@@ -205,7 +205,7 @@ func (c *Client) CreateIssue(ctx context.Context, repo string, in NewIssue) (int
 	}
 	body, _ := json.Marshal(req)
 	var out ghIssue
-	if _, err := send(ctx, c.client(), http.MethodPost, c.api()+"/repos/"+owner+"/"+name+"/issues", c.token(), body, &out); err != nil {
+	if _, err := send(ctx, c.client(), http.MethodPost, c.api()+"/repos/"+owner+"/"+name+"/issues", c.token(ctx).reveal(), body, &out); err != nil {
 		return 0, "", err
 	}
 	return out.Number, out.HTMLURL, nil
@@ -231,7 +231,7 @@ func (c *Client) FindIssue(ctx context.Context, repo, marker, term string, since
 		Items []ghIssue `json:"items"`
 	}
 	q := url.QueryEscape(term + " repo:" + owner + "/" + name + " in:body is:issue")
-	if _, err := GetJSON(ctx, c.client(), c.api()+"/search/issues?per_page=10&q="+q, c.token(), &found); err != nil {
+	if _, err := c.get(ctx, c.api()+"/search/issues?per_page=10&q="+q, &found); err != nil {
 		return 0, "", err
 	}
 	if n, u := match(found.Items); n != 0 {
