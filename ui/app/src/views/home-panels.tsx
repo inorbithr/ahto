@@ -819,7 +819,7 @@ function PSync({ repos }: { repos: RepoLake[] }) {
 }
 
 function Ask({ repos }: { repos: RepoLake[] }) {
-  return <LakeSearch lake={repos} ask />;
+  return <LakeSearch lake={repos} />;
 }
 
 // ── The boxes and the boards ────────────────────────────────────────────────────────────────────────────

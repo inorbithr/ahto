@@ -75,6 +75,30 @@ export function writePick(name: string) {
   if (st) writeSafe(st, PICK_KEY, name);
 }
 
+/** How Home's search card is asked. */
+export type AskMode = "search" | "sql" | "agent";
+export const MODE_KEY = "ahto.search.mode";
+const isMode = (v: unknown): v is AskMode => v === "search" || v === "sql" || v === "agent";
+export function readMode(): string {
+  try {
+    return localStore()?.getItem(MODE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+export function writeMode(m: AskMode) {
+  const st = localStore();
+  if (st) writeSafe(st, MODE_KEY, m);
+}
+
+/** The side Home's search card shows: the address's `?mode=`, else this browser's last, else Agent when an agent
+ *  can be asked (`ask`), else Search. Agent is never shown where it cannot be asked, whatever was asked for. */
+export function modeOf(ask: boolean, url: string, saved: string): AskMode {
+  const want = [url, saved].find(isMode);
+  if (want === "agent" && !ask) return "search";
+  return want ?? (ask ? "agent" : "search");
+}
+
 /** The agent to show picked: this browser's pick while the gateway still has it, else the gateway's default,
  *  else the first. */
 export function pickedOf(list: Agents | null, pick: string): string {

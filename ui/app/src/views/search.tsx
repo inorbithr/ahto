@@ -18,7 +18,8 @@ import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup,
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
-import { AgentAsk } from "./agent-picker.tsx";
+import { AgentAsk, useCanAsk } from "./agent-picker.tsx";
+import { type AskMode, modeOf, readMode, writeMode } from "../agents.ts";
 import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
@@ -363,8 +364,16 @@ const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring
 /** Home's search box: plain words find files, people and repositories and become questions; the SQL side runs a
  *  SELECT in Query; with `ask`, a third side asks a coding agent (Home's ask bar). Results open under the field;
  *  the questions to try sit below it. */
-export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; className?: string; ask?: boolean }) {
-  const [mode, setMode] = useState<"search" | "sql" | "agent">("search");
+export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
+  const ask = useCanAsk();
+  // What this browser chose (the address, then the last used side) wins; else Agent when it can be asked.
+  const [chosen, setChosen] = useState<AskMode | "">("");
+  const mode = chosen && !(chosen === "agent" && !ask) ? chosen : modeOf(ask, new URLSearchParams(location.search).get("mode") ?? "", readMode());
+  const setMode = (m: AskMode) => {
+    setChosen(m);
+    writeMode(m);
+  };
+  const [seed, setSeed] = useState({ text: "", n: 0 });
   const [text, setText] = useState("");
   const [sql, setSql] = useState("");
   const [open, setOpen] = useState(false);
@@ -387,14 +396,14 @@ export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; classNa
           onChange={setMode}
           label="How to ask"
           options={[
+            ...(ask ? [["agent", "Agent"] as [AskMode, string]] : []),
             ["search", "Search"],
             ["sql", "SQL"],
-            ...(ask ? [["agent", "Agent"] as ["agent", string]] : []),
           ]}
         />
       </div>
       {mode === "agent" ? (
-        <AgentAsk />
+        <AgentAsk seed={seed} />
       ) : mode === "search" ? (
         <div className="relative">
           <label className={FIELD}>
@@ -451,21 +460,25 @@ export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; classNa
           <KeyHint combo="↩" />
         </label>
       )}
-      {mode === "agent" ? null : (
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "search" ? "Try asking" : "Start from a question"}</span>
-        {suggestions(ctx).map((x) => (
-          <a key={x.key} href={sqlHref(repo, x.sql)} title={x.label} className={cn(CHIP, "max-w-full min-w-0")}>
-            <span className="truncate">{x.label}</span>
-          </a>
-        ))}
+        <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "sql" ? "Start from a question" : "Try asking"}</span>
+        {suggestions(ctx).map((x) =>
+          mode === "agent" ? (
+            <button key={x.key} type="button" title={x.label} onClick={() => setSeed((s) => ({ text: x.label, n: s.n + 1 }))} className={cn(CHIP, "max-w-full min-w-0")}>
+              <span className="truncate">{x.label}</span>
+            </button>
+          ) : (
+            <a key={x.key} href={sqlHref(repo, x.sql)} title={x.label} className={cn(CHIP, "max-w-full min-w-0")}>
+              <span className="truncate">{x.label}</span>
+            </a>
+          ),
+        )}
         {mode === "sql" ? (
           <a href={formatCode({ view: "query", repo, ref: "", path: "" })} className="text-muted-foreground hover:text-foreground ml-auto text-[12px]">
             The tables, in Query
           </a>
         ) : null}
       </div>
-      )}
     </form>
   );
 }

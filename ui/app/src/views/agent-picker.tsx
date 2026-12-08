@@ -241,11 +241,19 @@ export function AgentPicker({ agents, value, onChange, className }: { agents: Ag
   );
 }
 
+/** Whether an agent can be asked from this browser: one is ready and the gateway lets this browser run agents.
+ *  Home's search card shows and defaults to Agent by this. */
+export function useCanAsk(): boolean {
+  const list = useAgents();
+  const allowed = useAllowed(RPC.askAgent);
+  return allowed && !!list.data?.agents.some((a) => stateOf(a).ready);
+}
+
 /**
  * Ask an agent from Home's ask bar: the picker, the question and the answer. Asking needs the agent on
  * (Settings › Agents) and a gateway that lets this browser run agents; otherwise Ask is off and says why.
  */
-export function AgentAsk() {
+export function AgentAsk({ seed }: { seed?: { text: string; n: number } }) {
   const list = useAgents();
   const [pick, setPick] = useState(readPick);
   const [prompt, setPrompt] = useState("");
@@ -264,16 +272,25 @@ export function AgentAsk() {
       ? "Could not read the agents"
       : "No agents in ahto's config file"
     : off || (!allowed ? "This gateway does not let this browser run agents" : "");
-  const ask = () => {
-    if (why || !prompt.trim() || busy) return;
+  const send = (text: string) => {
+    if (why || !text.trim() || busy) return;
     setBusy(true);
     setFailed("");
     setAnswer(null);
-    askAgent(name, prompt.trim())
+    askAgent(name, text.trim())
       .then(setAnswer)
       .catch((e: unknown) => setFailed(e instanceof Error ? e.message : "The agent did not answer"))
       .finally(() => setBusy(false));
   };
+  const ask = () => send(prompt);
+  // A question chip on the card asks as soon as the agent list has loaded.
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!seed || seed.n === asked.current || !agents.length) return;
+    asked.current = seed.n;
+    setPrompt(seed.text);
+    send(seed.text);
+  });
   return (
     <div className="flex flex-col gap-2">
       <div className={cn(FIELD, "flex h-10 items-center gap-2 pr-1 pl-1")}>
