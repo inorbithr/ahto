@@ -53,3 +53,32 @@ func TestTempCredentialsRefusedHidesToken(t *testing.T) {
 		t.Error("ttl over 7 days accepted")
 	}
 }
+
+func TestTempCredentialsJurisdictionHeader(t *testing.T) {
+	for _, tc := range []struct{ j, want string }{{"eu", "eu"}, {"", ""}, {"default", ""}} {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("cf-r2-jurisdiction")
+			_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{"accessKeyId":"i","secretAccessKey":"s","sessionToken":"t"}}`))
+		}))
+		_, err := TempCredentials(context.Background(), TempRequest{APIBase: srv.URL, APIToken: "t", AccountID: "a",
+			ParentAccessKeyID: "p", Bucket: "b", Jurisdiction: tc.j, Prefixes: []string{"x/"}, TTL: time.Hour})
+		srv.Close()
+		if err != nil || got != tc.want {
+			t.Errorf("jurisdiction %q: header %q err %v, want header %q", tc.j, got, err, tc.want)
+		}
+	}
+}
+
+func TestTempCredentialsRefusedShowsCloudflareCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`))
+	}))
+	defer srv.Close()
+	_, err := TempCredentials(context.Background(), TempRequest{APIBase: srv.URL, APIToken: "tok-secret", AccountID: "a",
+		ParentAccessKeyID: "p", Bucket: "b", Prefixes: []string{"x/"}, TTL: time.Hour})
+	if err == nil || !strings.Contains(err.Error(), "cloudflare error 10000") || !strings.Contains(err.Error(), "Authentication error") || strings.Contains(err.Error(), "tok-secret") {
+		t.Errorf("error %v", err)
+	}
+}
