@@ -41,6 +41,7 @@ import {
   signOut,
 } from "../identity.ts";
 import { go } from "../nav.ts";
+import { useOutageEpoch } from "../outage.ts";
 import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton } from "../parts.tsx";
 
 /** The code from `/#CODE`, taken when the app loads or the address changes to it (the `ahto ui` link opened in
@@ -118,6 +119,14 @@ export function IdentityGate({ children }: { children: ReactNode }) {
       window.removeEventListener("hashchange", onHash);
     };
   }, [check]);
+
+  // The gateway came back after the check failed: ask again, so the page does not wait for a reload.
+  const outages = useOutageEpoch();
+  const kind = useRef<string | undefined>(undefined);
+  kind.current = state?.kind;
+  useEffect(() => {
+    if (outages > 0 && kind.current === "error") void check();
+  }, [outages, check]);
 
   const signedIn = useCallback((a: SessionAnswer) => {
     setFailed("");

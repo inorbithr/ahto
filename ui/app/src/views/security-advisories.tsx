@@ -28,7 +28,6 @@ import { num } from "./lenses.tsx";
 import { Columns, HBars, LEVEL_COLOR, pctText, type HBar } from "../charts.tsx";
 import { Epss, Meter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dayText } from "../format.ts";
-import { within } from "../read-timeout.ts";
 
 // ── The address ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -58,7 +57,7 @@ const CACHE = new Map<string, { at: number; p: Promise<unknown> }>();
 export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   const hit = CACHE.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.p as Promise<T>;
-  const p = within(load());
+  const p = load();
   CACHE.set(key, { at: Date.now(), p });
   p.catch(() => {
     if (CACHE.get(key)?.p === p) CACHE.delete(key);
