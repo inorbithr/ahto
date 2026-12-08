@@ -1146,7 +1146,7 @@ MCP tool (chunk 1, "MCP"). So this extends 0030. Nothing is built by this update
   CONNECT against its host list, and every other request with `Gate.Route`, one
   `http.Handler` (`src/egress/gate.go:54-59`, `:169-170`; `src/sandbox/sandbox.go:102-105`).
   The model API is that handler: `egress.NewHandler` with a per-run token the guest sends
-  and a credential the guest never holds (`src/agent/sandboxed.go:112-128`, `:243-250`;
+  and a credential the guest never holds (`src/agent/sandboxed.go:105`, `:243-250`;
   `src/egress/egress.go:88-111`). `NewHandler` already accepts an `http://` upstream on
   loopback (`egress.go:90`), which is where the gateway's `/mcp` is.
 - **The run gets no MCP config on purpose.** `claudeAgent.args(t, vm=true)` passes
@@ -1171,7 +1171,7 @@ MCP tool (chunk 1, "MCP"). So this extends 0030. Nothing is built by this update
   `fetchTree` copies into the guest (`src/agent/sandboxed.go:95`, `:463`). The agent can use
   ahto on it only when the gateway already holds that repository.
 
-### Decided (proposed; owner to confirm the marked points)
+### Proposed (owner to confirm the marked points)
 
 1. **Route: a second handler on the same path, no new vsock port.** In the guest the MCP URL
    is `http://127.0.0.1:3128/ahto/mcp`. It rides the existing 3128 to 1027 splice. On the
@@ -1235,7 +1235,7 @@ run a project's tests (named in the issue as a separate, smaller change).
 2. Per-run credential: reuse `memberSession` and `admitAgentKey` with a scoped grant; revoke
    on `Destroy`. Test with a scoped glob and another repository.
 3. `args(vm)` plus `claudeMCP`: the config, behind the setting.
-4. A live check on nevio-server only: a run that calls `source_list_history` on its
+4. A live check on the build server only: a run that calls `source_list_history` on its
    repository and is refused on another; then the VM and gateway are stopped.
 5. With 1220's with-MCP arm: run it against the result.
 
