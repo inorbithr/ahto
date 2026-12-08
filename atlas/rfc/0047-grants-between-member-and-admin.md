@@ -2,16 +2,17 @@
 kind: rfc
 number: 47
 title: "Grants between member and admin, so an agent can write tasks without owning the network"
-status: draft
+status: accepted
 date: 2026-12-07
 public: false
-summary: "With sign-in on, a person is admin or member and nothing in between, so an agent that must move a task gets either no write or the whole network. This RFC names five grants (read, tasks.write, source.write, runs.dispatch, network.admin) as bits of the role set the membership log already stores per grant, so no new entry kind and no log format change is needed and old logs verify. Every rpc declares the grant it needs in a new proto option beside ahto.base.v1.tool; authorize.go reads that option instead of its name lists, a test fails for an rpc without one, and GetInfo and the MCP tool list say what the caller may call. ahto setup --agent-role takes presets (member stays the default, plus tasks, source, runs, owner) or a list of grants, and a refusal says what was missing and what the caller holds. A new TLA+ spec models grants, since none of the existing ones does. Eight questions stay open for the owner. Docs only; no code, no proto change and no spec change in this PR."
+summary: "With sign-in on, a person is admin or member and nothing in between, so an agent that must move a task gets either no write or the whole network. This RFC names five grants (read, tasks.write, source.write, runs.dispatch, network.admin) as bits of the role set the membership log already stores per grant, so no new entry kind and no log format change is needed and old logs verify. Every rpc declares the grant it needs in a new proto option beside ahto.base.v1.tool; authorize.go reads that option instead of its name lists, a test fails for an rpc without one, and GetInfo and the MCP tool list say what the caller may call. ahto setup --agent-role takes presets (member stays the default, plus tasks, source, runs, owner) or a list of grants, and a refusal says what was missing and what the caller holds. A new TLA+ spec models grants, since none of the existing ones does. The owner decided all eleven open questions (D1 to D11) on 2026-12-08, each as recommended. Docs only; no code, no proto change and no spec change in this PR."
 ---
 
 # Grants between member and admin, so an agent can write tasks without owning the network
 
 Tracking issue: #1156. Builds on RFC 0014 (identity and the membership log v2) and ADR 0062
-(agents sign in through `ahto mcp-headers` and `ahto mcp-proxy`). Docs only until reviewed.
+(agents sign in through `ahto mcp-headers` and `ahto mcp-proxy`). Accepted 2026-12-08: the owner
+decided D1 to D11, each as recommended (see "Decisions"). Built in chunks, one PR each.
 
 ## Asked (issue #1156, 2026-12-07)
 
@@ -62,7 +63,7 @@ Each claim of the issue was checked against the code. Paths are relative to the 
    the two checks that read exactly two bits (`authorize.go:142-144`, `:180-185`).
 2. Scoped grants already exist: a grant may name a repository glob, and `Authorize` matches it
    against the request's `repo` field (`authorize.go:117-139`). `TaskService` has no `repo`
-   field, so a per-repository task grant is not possible without a proto change (see D3 of the open decisions).
+   field, so a per-repository task grant is not possible without a proto change (see decision D3).
 3. The docs describe `owner`, they do not recommend it (see the table).
 4. `GetInfo` and the call log do not have the data the issue assumes; both need a field.
 5. No TLA+ spec models roles; a new spec is needed.
@@ -131,7 +132,7 @@ docs and `--agent-role`. One table in `src/identity` maps name, bit and the opti
 a test checks every enum value has a row. No other file spells a bit.
 
 `ROLE_ADMIN` and `ROLE_MEMBER` keep their meaning exactly: they are `network.admin` and `read`.
-A write grant does not imply `read` in the log (open decision D1); the setup presets add both.
+A write grant does not imply `read` in the log (decided, D1); the setup presets add both.
 
 ### P2. How a grant is recorded in the membership log
 
@@ -160,7 +161,7 @@ use invites. So:
 - `ListPersons` shows each bit with the entry it came from.
 
 This needs one new rule in `apply` (an ungrant of a join), so it is the one change that is gated:
-the entry is written only once the log's minimum reader is the new version (open decision D2,
+the entry is written only once the log's minimum reader is the new version (decided, D2,
 which changes: see there). Old nodes refuse an ungrant of a join as a bad entry, so a log never
 forks on it.
 
@@ -179,7 +180,7 @@ is the way to remove an agent's rights. The docs say so, and `ListPersons` shows
 - **Reader version.** The newest is 5 (`admitReader`, `logv2.go:110-113`; `KindMinReader`
   fences older nodes). The new bits alone need no new reader version, because a node that does not know a bit fails
   closed, as the next section shows. The ungrant of a join (above) is a new apply rule: it needs
-  reader 6 and a `VerifyVersion` bump (open decision D2).
+  reader 6 and a `VerifyVersion` bump (decided, D2).
 - **The checkpoint** stores roles as a varint of the set (`src/p2p/checkpoint.go:348-362`), so a
   new bit needs no checkpoint change.
 - **Reader 6 for the ungrant of a join only.** Entries before it replay as they did.
@@ -218,7 +219,7 @@ extend google.protobuf.MethodOptions {
 ```
 
 and on each rpc, for example `option (ahto.base.v1.needs) = NEED_TASKS_WRITE;`. The extension
-number follows `tool = 51000`. One value per rpc (open decision D8): an rpc that would need two
+number follows `tool = 51000`. One value per rpc (decided, D8): an rpc that would need two
 grants needs `network.admin`.
 
 How the 151 rpcs map (the table is generated into `docs/grants.md`, see "Docs"):
@@ -235,7 +236,7 @@ How the 151 rpcs map (the table is generated into `docs/grants.md`, see "Docs"):
 
 Today `UpdateSettings`, the removals and the function and security writes are denied to a
 member only because they are not read-only. The option makes each of them a stated choice. The
-choices that are not obvious are open decisions (open decision D4).
+choices that were not obvious were decided in D4.
 
 A request-dependent case stays in code and is named in the rpc's comment, not hidden in a list:
 
@@ -345,7 +346,7 @@ The RFC states that bound in `docs/identity.md` and does not promise less.
   session, and `network.admin` expands to all five. It is per caller; `denied_rpcs` stays the
   operator's list.
 - Each MCP tool carries its need in `_meta` (`"ahto/needs": "tasks.write"`) and, with identity
-  on, `tools/list` for a session returns only the tools that session may call (open decision
+  on, `tools/list` for a session returns only the tools that session may call (decided,
   D6). With identity off nothing changes.
 - A direct call of a hidden tool is refused with the text below, so hiding is a convenience,
   never the check.
@@ -359,7 +360,7 @@ The RFC states that bound in `docs/identity.md` and does not promise less.
 | `member` (default, as today; `read` is an alias) | `read` | `agent-key` (unchanged, no migration) |
 | `tasks` | `read`, `tasks.write` | `agent-key-tasks` |
 | `source` | `read`, `source.write` | `agent-key-source` |
-| `runs` | `read`, `runs.dispatch` | `agent-key-runs` |
+| `runs` (not shipped until asked, D4) | `read`, `runs.dispatch` | `agent-key-runs` |
 | `owner` | the node key, `network.admin` | none: the node key |
 | a list, such as `read,tasks.write,source.write` | exactly those | `agent-key-` plus a short hash of the sorted list |
 
@@ -393,13 +394,13 @@ The record of use:
 - a new `call.write` journal note for an allowed call whose need is a write grant other than
   `network.admin` (task writes, source writes, dispatches), with person, credential, rpc and
   grant. Reads are not journaled (volume); admin calls are already entries of the log or audit.
-  Whether to journal them is open decision D7. Call arguments stay out of the journal, as do secrets: it holds person, credential, rpc, grant
+  Journaling them was decided in D7. Call arguments stay out of the journal, as do secrets: it holds person, credential, rpc, grant
   and outcome only.
 
 ### P8. The TLA+ changes
 
 None of the three existing specs models grants, so this is a new module,
-`atlas/specs/Grants.tla`, with its cfgs, run by `mise run spec:check Grants` (open decision D11
+`atlas/specs/Grants.tla`, with its cfgs, run by `mise run spec:check Grants` (decided, D11
 asks whether to extend `LogV2.tla` instead; the recommendation is the new module, since
 `LogV2` is tuned to a small state space around admin timelines and rekeys).
 
@@ -448,11 +449,11 @@ invite, a revoked person, a node on an old build, a node that replays a log.
 
 | Path | Control |
 |---|---|
-| **An agent raises its own rights.** | Granting is `network.admin` only (`GrantRole`, `CreateInvite`: `NEED_ADMIN`). No grant lets its holder grant. There is no delegation (open decision D5). The helper never raises: it uses the key and preset it was set up with. |
+| **An agent raises its own rights.** | Granting is `network.admin` only (`GrantRole`, `CreateInvite`: `NEED_ADMIN`). No grant lets its holder grant. There is no delegation (decided, D5). The helper never raises: it uses the key and preset it was set up with. |
 | **A write rpc declared as a read.** | The test in P3: `NEED_READ` implies `ReadOnly`. A wrongly declared option is caught when the rpc is added, in review of one generated table. |
 | **A new rpc ships with no option.** | `TestEveryRpcDeclaresANeed` fails. `NEED_UNSPECIFIED` is never allowed, and `Authorize` treats a missing or unspecified option as `network.admin` at run time (default deny), so a build that skipped the test is still closed. |
 | **Task writes steer other agents.** | The reason for this RFC. `tasks.write` can change what other agents read as instructions (#1139, task comments over p2p). Task writes are journaled (P7) and every task history entry names the actor (RFC 0046, D8). The grant is `tasks.write`, never implied by `read`, never given by default. |
-| **`runs.dispatch` spends keys and keeps prompts.** | Same rpcs that are admin only today; moving them to a grant is the owner's choice (open decision D4), not a side effect. Recommendation: keep them admin until asked. |
+| **`runs.dispatch` spends keys and keeps prompts.** | Same rpcs that are admin only today; D4 moves `AgentService` to `runs.dispatch`, but no preset gives it until a `runs` preset is asked for, so in practice it stays with admins. |
 | **A grant held by a revoked member.** | Authorize reads the credential from the current snapshot on each call (`Credential`, live only). A revoked person or credential is not live, so its grants authorize nothing, and its sessions and streams end on every node the revoke reaches. The grant entries stay in the log; they do not revive it. A re-admission is a new admission hash and a new principal value (`gen`, `snapshot.go:435`), so an old grant does not return; the build proves it (test plan 4). Invariant 4. |
 | **A replayed log entry.** | An entry signs its index, time, `prev` hash and network (`logv2.go:24-29`); a copy at another position fails the chain check and is `ErrBadEntry`, `ErrFork` or `ErrDiverged`. A replayed grant adds nothing; a replayed ungrant of a grant already gone is refused (`the principal holds no grant by that hash`). Invariant 7. |
 | **A node on an old version.** | Fails closed (see P2): it ignores the bits it does not know, so it allows at most what the grant gives. It still honours `KindMinReader` if an admin fences. Invariant 5. The risk is availability, not escalation: a tasks-only credential is denied on that node. |
@@ -553,18 +554,21 @@ before any chunk that changes the log's meaning merges (chunk 3).
 
 - Time-limited grants (an expiry on a grant). The log has no expiry per grant; see D9.
 - Delegated granting (a grant that lets its holder grant). See D5.
-- Per-repository task grants: needs a resource on `TaskService` requests (open decision D3).
+- Per-repository task grants: needs a resource on `TaskService` requests (D3: a follow-up).
 - Removing the unused `LogV2.methods` table; a follow-up.
 - Removing `ReadOnly`'s guess once every rpc declares its need.
 - A UI for grants.
 - Changing what `public` mode shows.
 - Any code, proto or spec change: this PR is the RFC.
 
-## Open for the owner
+## Decisions
 
-Each has options and a recommendation. None is decided here.
+Each had options and a recommendation. On 2026-12-08 the owner decided all eleven, each as
+recommended. The options stay below for the record.
 
 ### D1. Does a write grant imply `read`?
+
+Decided 2026-12-08: A. A write grant does not imply `read`; the log stores exactly what was granted and the presets add `read`.
 
 - A. No. The log stores exactly what was granted; presets add `read`. One rule, simple spec.
 - B. Yes. `tasks.write` always includes `read`.
@@ -572,6 +576,8 @@ Each has options and a recommendation. None is decided here.
   agent that only reports). The presets cover the usual case.
 
 ### D2. Fence old nodes with a new reader version, and gate the ungrant of a join?
+
+Decided 2026-12-08: A for the new bits: no fence, old nodes fail closed. The ungrant of a join is a new `apply` rule and writes `KindMinReader 6` when it is first used.
 
 - A. No fence. Old nodes fail closed (less access, never more).
 - B. Write `KindMinReader 6` when the first new grant is made, so an old node authorizes nothing
@@ -581,6 +587,8 @@ Each has options and a recommendation. None is decided here.
 
 ### D3. Do write grants honour a repository scope?
 
+Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue.
+
 - A. Network-wide only for `tasks.write`; `source.write` already scopes by glob where the
   request has `repo`.
 - B. Add a resource to task requests (the task's `repository_id`) and scope `tasks.write` too.
@@ -588,6 +596,8 @@ Each has options and a recommendation. None is decided here.
   forge sync (RFC 0046) reads the same field.
 
 ### D4. Which grant do the doubtful rpcs need?
+
+Decided 2026-12-08: A for the table: settings, `decide`, p2p, debug, removals of repositories and functions, `RemoveTask` and `Import` stay `network.admin`; `AgentService` is `runs.dispatch`, shipped as defined and unused by any preset until a `runs` preset is asked for. `UpdateSettings` stays admin.
 
 `runs.dispatch` rpcs (admin today), `decide`, `UpdateSettings`, the removals
 (`RemoveRepository`, function `Remove`, `RemoveTask`), `ListFolders`.
@@ -602,6 +612,8 @@ Each has options and a recommendation. None is decided here.
 
 ### D5. May a holder of a grant pass it on?
 
+Decided 2026-12-08: A. Only `network.admin` grants; no delegation.
+
 - A. No. Only `network.admin` grants.
 - B. A grant option (`tasks.write+`) lets its holder grant `tasks.write`.
 - Recommendation: A. B is delegation, which adds a path for an agent to widen the set of agents
@@ -609,12 +621,16 @@ Each has options and a recommendation. None is decided here.
 
 ### D6. Tool list: hide what the caller may not call, or show everything?
 
+Decided 2026-12-08: A. With identity on, hide the tools the caller may not call and mark each tool's need in `_meta`; the call check stays.
+
 - A. Hide (with identity on), and mark each tool's need in `_meta`.
 - B. Show all, mark the need, refuse at call.
 - Recommendation: A. An agent that never sees `source_add_repository` does not try it and does
   not argue with the refusal. The call check is the same in both.
 
 ### D7. Journal allowed writes?
+
+Decided 2026-12-08: A. Journal allowed writes of non-admin grants (`call.write`), not reads.
 
 - A. Journal allowed writes of non-admin grants (`call.write`), not reads.
 - B. Journal denials only, as today.
@@ -624,11 +640,15 @@ Each has options and a recommendation. None is decided here.
 
 ### D8. One need per rpc, or a list?
 
+Decided 2026-12-08: A. One need per rpc; an rpc that would need two grants is `network.admin`.
+
 - A. One. An rpc that needs two grants is `network.admin`.
 - B. `repeated`, all required.
 - Recommendation: A. No rpc found needs two; B invites combinations the spec must cover.
 
 ### D9. Grants with an expiry?
+
+Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue.
 
 - A. Not now. Revoke by `RevokeRole` or `Revoke`.
 - B. An `expires` on `KindGrant` (the field exists in every entry), enforced in `Snapshot`.
@@ -637,6 +657,8 @@ Each has options and a recommendation. None is decided here.
 
 ### D10. One credential per preset, or raise the existing one?
 
+Decided 2026-12-08: A. One key per preset (`agent-key`, `agent-key-tasks`, ...).
+
 - A. One key per preset (`agent-key`, `agent-key-tasks`, ...). Different agents never share a
   session or a set of rights.
 - B. One `agent-key`; setup asks an admin to grant more to it.
@@ -644,6 +666,8 @@ Each has options and a recommendation. None is decided here.
   another agent's setup runs.
 
 ### D11. A new spec module or an extension of `LogV2.tla`?
+
+Decided 2026-12-08: A. A new `Grants.tla` spec module.
 
 - A. New `Grants.tla` (above).
 - B. Add grant actions to `LogV2.tla`.
