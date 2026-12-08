@@ -1262,10 +1262,19 @@ token. 3. Per-run credential, made and revoked per run. 4. `args(vm)` plus `clau
 `sandbox_mcp` / `--mcp`. 5. Live check on the build server. 6. The with-MCP arm of 1220.
 
 Built (2026-12-08, chunk 1): `?pin=1` on `/mcp?repo=`. `scopeRepo(repo, pin)` in
-`src/protocol/mcpviews.go` refuses a call that names another repository (compared as
-written, ignoring case; a name and an id for the same repository count as different, so the
-host passes the form the agent will use), and refuses any tool with no repository argument
-(`source_list_repositories`, `source_run_query`, `task_*`), because those read across the
-lake. `describe_tools` stays. `pin` without `repo` is a 400. Tests: `TestScopeRepoPin`,
-`TestRequestView` (fail on main: no pin field). Documented in `docs/mcp.md`. The route is
-still not built, so nothing in a sandbox changes.
+`src/protocol/mcpviews.go` makes the view a read-only window on one repository: it refuses
+another repository (name, id and identity key of one repository count as the same, through the
+new `Options.ResolveRepo`, set from `source.ResolveRepo` in `cli/settings.go`), several
+(`repositories`, refused by name), any tool with no repository argument (`source_list_repositories`,
+`source_run_query`, `task_*`), every write tool, and `function_call` (a wasm function may query
+the whole lake; the direct built-ins stay). Resources are held to the pin (`readFile` answers
+not found for another repository; the schema resource is not offered). `pin` without `repo` is a
+400. `describe_tools` stays. Tests: `TestScopeRepoPin`, `TestPinnedResources`,
+`TestRequestView` and the pinned session in `TestMCPLinePages`. Documented in `docs/mcp.md`.
+Review fix (same day): the first cut compared the literal string, left `resources/read`
+unscoped (another repository's file was readable), and let writes and `function_call` through.
+The route is still not built, so nothing in a sandbox changes.
+
+Duplicate noted: `identity.Service.Resolve` (set from `src.ResolveRepo`) and
+`protocol.Options.ResolveRepo` are the same hook set twice in `cli/settings.go`; fold them
+when the per-run credential (chunk 3) touches both.

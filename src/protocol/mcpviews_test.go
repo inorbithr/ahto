@@ -3,6 +3,7 @@ package protocol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // The bare /mcp lists the core tools and describe_tools only, yet every tool Allow and
@@ -334,51 +337,132 @@ func TestScopeRepo(t *testing.T) {
 	}
 }
 
-// A pinned view fills the repository like a scoped one, but refuses a call that names
-// another repository, and a tool that takes none (it would read across the lake). It fails
-// on a view without pin, where the same calls go through.
+// A pinned view is a read-only window on one repository: it fills the repository like a
+// scoped view, and refuses another repository (by name or id alike), several, a tool that
+// reads the lake whole, a write, and function_call; the direct built-ins stay. Each refusal
+// fails on an unpinned view, where the same calls go through.
 func TestScopeRepoPin(t *testing.T) {
-	schema := func(key string) map[string]any {
-		return map[string]any{"type": "object", "properties": map[string]any{key: map[string]any{"type": "string"}, "q": map[string]any{"type": "string"}}}
+	g := &Gateway{opts: Options{ResolveRepo: func(name string) (id, key string, ok bool) {
+		switch strings.ToLower(name) {
+		case "tokio", "01tokio", "github.com/tokio-rs/tokio":
+			return "01tokio", "github.com/tokio-rs/tokio", true
+		case "go/go", "01go":
+			return "01go", "github.com/golang/go", true
+		}
+		return "", "", false
+	}}}
+	var entries []toolEntry
+	byTool := map[string]*transcode.Rpc{}
+	for _, rpc := range CatalogRpcs() {
+		byTool[rpc.Tool] = rpc
 	}
-	g := &Gateway{}
-	g.setEntries([]toolEntry{
-		{full: &mcp.Tool{Name: "search", InputSchema: schema("repo")}},
-		{full: &mcp.Tool{Name: "fn", InputSchema: schema("repository")}},
-		{full: &mcp.Tool{Name: "source_list_repositories", InputSchema: schema("q")}},
-	})
+	for _, name := range []string{"source_get_file", "source_search", "source_list_repositories", "source_run_query",
+		"source_get_schema", "source_remove_repository", "source_sync_repository", "source_set_sync_schedule", "function_call"} {
+		rpc := byTool[name]
+		if rpc == nil {
+			t.Fatalf("no rpc %s", name)
+		}
+		entries = append(entries, toolEntry{rpc: rpc, full: g.tool(rpc)})
+	}
+	entries = append(entries, g.directEntries(entries)...)
+	g.setEntries(entries)
 	var seen string
 	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
 		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
 		return nil, nil
 	}
+	run := func(pin bool, tool, args string) (string, bool) {
+		seen = ""
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: tool, Arguments: json.RawMessage(args)}}
+		res, err := g.scopeRepo("tokio", pin)(next)(t.Context(), "tools/call", req)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		r, _ := res.(*mcp.CallToolResult)
+		return seen, r != nil && r.IsError
+	}
 	for _, c := range []struct {
 		tool, args, want string
 		refused          bool
 	}{
-		{"search", `{"q":"x"}`, `{"q":"x","repo":"tokio"}`, false},
-		{"search", `{"repo":" "}`, `{"repo":"tokio"}`, false},
-		{"search", `{"repo":"Tokio"}`, `{"repo":"Tokio"}`, false},
-		{"fn", `{"repository":"tokio"}`, `{"repository":"tokio"}`, false},
-		{"search", `{"repo":"go/go"}`, "", true},
-		{"fn", `{"repository":"go/go"}`, "", true},
-		{"search", `{"repo":7}`, "", true},
+		{"source_search", `{"q":"x"}`, `{"q":"x","repo":"tokio"}`, false},
+		{"source_search", `{"repo":" "}`, `{"repo":"tokio"}`, false},
+		{"source_search", `{"repo":"Tokio"}`, `{"repo":"tokio"}`, false},
+		// The id of the pinned repository is the pinned repository, and so is its key.
+		{"source_search", `{"repo":"01tokio"}`, `{"repo":"tokio"}`, false},
+		{"source_get_file", `{"repo":"github.com/tokio-rs/tokio","path":"a"}`, `{"path":"a","repo":"tokio"}`, false},
+		{"explain_symbol", `{"repository":"01tokio","name":"f"}`, `{"name":"f","repository":"tokio"}`, false},
+		{"source_search", `{"repo":"go/go"}`, "", true},
+		{"source_search", `{"repo":"01go"}`, "", true},
+		{"source_search", `{"repo":"unknown"}`, "", true},
+		{"source_search", `{"repo":7}`, "", true},
+		{"source_get_file", `{"repo":"01go","path":"a"}`, "", true},
+		{"explain_symbol", `{"repository":"go/go","name":"f"}`, "", true},
+		// Several repositories, named plainly and not through a collision with repository.
+		{"explain_symbol", `{"name":"f","repositories":["tokio","go/go"]}`, "", true},
+		{"source_search", `{"repositories":["tokio"]}`, "", true},
+		// Tools that read the lake whole, writes on the pinned repository, wasm functions.
 		{"source_list_repositories", `{}`, "", true},
+		{"source_run_query", `{"sql":"select 1"}`, "", true},
+		{"source_get_schema", `{}`, "", true},
+		{"source_remove_repository", `{"repo":"tokio"}`, "", true},
+		{"source_sync_repository", `{"repo":"tokio"}`, "", true},
+		{"source_set_sync_schedule", `{"repo":"tokio"}`, "", true},
+		{"function_call", `{"name":"w","repository":"tokio"}`, "", true},
+		{"nonesuch", `{}`, "", true},
 		{DescribeTools, `{}`, `{}`, false},
 	} {
-		seen = ""
-		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
-		res, err := g.scopeRepo("tokio", true)(next)(t.Context(), "tools/call", req)
-		got, _ := res.(*mcp.CallToolResult)
-		if err != nil || c.refused != (got != nil && got.IsError) || seen != c.want {
-			t.Errorf("pin %s %s: %q, %+v, %v; want %q refused=%v", c.tool, c.args, seen, got, err, c.want, c.refused)
+		got, refused := run(true, c.tool, c.args)
+		if refused != c.refused || got != c.want {
+			t.Errorf("pin %s %s: %q refused=%v; want %q refused=%v", c.tool, c.args, got, refused, c.want, c.refused)
 		}
 	}
-	// The same refused calls are served when the view is not pinned.
-	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "search", Arguments: json.RawMessage(`{"repo":"go/go"}`)}}
-	if _, err := g.scopeRepo("tokio", false)(next)(t.Context(), "tools/call", req); err != nil || seen != `{"repo":"go/go"}` {
-		t.Errorf("unpinned: %q, %v", seen, err)
+	// Unpinned, the refused calls are served as written.
+	for _, c := range []struct{ tool, args string }{
+		{"source_search", `{"repo":"go/go"}`}, {"source_list_repositories", `{}`}, {"source_remove_repository", `{"repo":"tokio"}`},
+		{"function_call", `{"name":"w","repository":"tokio"}`}, {"source_search", `{"repositories":["tokio"]}`},
+	} {
+		if got, refused := run(false, c.tool, c.args); refused || !strings.Contains(got, c.args[1:len(c.args)-1]) {
+			t.Errorf("unpinned %s %s: %q refused=%v", c.tool, c.args, got, refused)
+		}
 	}
+	// Without a resolver the text decides.
+	bare := &Gateway{}
+	bare.setEntries(entries)
+	if bare.samePin("tokio", "01tokio") || !bare.samePin("tokio", "TOKIO") {
+		t.Error("samePin without ResolveRepo")
+	}
+}
+
+// A pinned view serves the files of its repository only, by name or id, and answers not
+// found for another, as for a repository the lake lacks; its list has no schema resource.
+func TestPinnedResources(t *testing.T) {
+	g := &Gateway{opts: Options{ResolveRepo: func(name string) (id, key string, ok bool) {
+		switch name {
+		case "tokio", "01tokio":
+			return "01tokio", "k1", true
+		case "go/go", "01go":
+			return "01go", "k2", true
+		}
+		return "", "", false
+	}}}
+	pinned := view{repo: "tokio", pin: true}
+	h := g.readFile(nil, pinned)
+	for _, uri := range []string{"ahto://01go/HEAD/a.txt", "ahto://go%2Fgo/HEAD/a.txt", "ahto://nope/HEAD/a.txt"} {
+		_, err := h(t.Context(), &mcp.ReadResourceRequest{Params: &mcp.ReadResourceParams{URI: uri}})
+		if err == nil || !errors.Is(err, mcp.ResourceNotFoundError(uri)) && !strings.Contains(err.Error(), "not found") {
+			t.Errorf("%s: %v; want not found", uri, err)
+		}
+	}
+	// The pinned repository, by id, passes the pin: the call then needs a backend, which this
+	// gateway lacks, so it fails there and not as not found.
+	func() {
+		defer func() { _ = recover() }()
+		_, err := h(t.Context(), &mcp.ReadResourceRequest{Params: &mcp.ReadResourceParams{URI: "ahto://01tokio/HEAD/a.txt"}})
+		if err != nil && strings.Contains(err.Error(), "not found") {
+			t.Errorf("the pinned repository by id: %v", err)
+		}
+	}()
 }
 
 // Every tool that reads one repository takes repo and repository alike: the alias is

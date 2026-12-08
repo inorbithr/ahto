@@ -262,6 +262,31 @@ func TestMCPLinePages(t *testing.T) {
 			t.Errorf("read %s answered", uri)
 		}
 	}
+
+	// A view pinned to the repository (?pin=1, atlas/rfc/0030) reads its files, has no schema
+	// resource, and refuses the tools that read the lake whole or change it.
+	pinned := mcpSession(t, f.url, "?tools=full&repo="+id+"&pin=1", nil)
+	if got, err := pinned.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "ahto://" + id + "/HEAD/big.txt"}); err != nil || len(got.Contents) != 1 {
+		t.Errorf("pinned read of its own file: %v", err)
+	}
+	if _, err := pinned.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "ahto://nope/HEAD/big.txt"}); err == nil {
+		t.Error("pinned read of another repository answered")
+	}
+	if _, err := pinned.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "ahto://schema"}); err == nil {
+		t.Error("pinned read of the schema answered")
+	}
+	for tool, args := range map[string]map[string]any{
+		"source_list_repositories": {}, "source_run_query": {"sql": "select 1"},
+		"source_remove_repository": {"repo": id}, "source_sync_repository": {"repo": id},
+		"source_get_file": {"repo": "nope", "path": "big.txt"}, "function_call": {"name": "hot_files", "repository": id},
+	} {
+		if res, err := pinned.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil || !res.IsError {
+			t.Errorf("pinned %s: %v %v", tool, res, err)
+		}
+	}
+	if res, err := pinned.CallTool(t.Context(), &mcp.CallToolParams{Name: "source_get_file", Arguments: map[string]any{"path": "big.txt"}}); err != nil || res.IsError {
+		t.Errorf("pinned source_get_file: %v %v", res, err)
+	}
 }
 
 // With function tables in the list, the error names the fn_ tables the lake lacks, each

@@ -96,6 +96,10 @@ type Options struct {
 	// Calls, when set, keeps the MCP tool calls per session for the Debugger
 	// (calllog.go). Nil keeps none; a public or remote gateway passes nil.
 	Calls *CallLog
+	// ResolveRepo, when set, names the repository a name, id or identity key reaches
+	// (source.Server.ResolveRepo), so a view pinned by name (?pin=1) accepts its id. Nil
+	// compares the text.
+	ResolveRepo func(name string) (id, key string, ok bool)
 	// Builtin says whether a function name is a built-in of the function service
 	// (function.Server.IsBuiltin). A Call of a built-in reads the lake and changes nothing,
 	// so it needs no write token (ChangesNothing); a call of any other function does. Nil
