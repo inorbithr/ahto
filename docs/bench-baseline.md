@@ -18,6 +18,8 @@ The measured run behind the rates and tool list below is the 2026-12-07 run, 162
 every arm and is not stored here. Its text and version are not recorded in the runs, which is
 a gap in what this page can prove.
 
+The runs file itself is kept outside the repository, because its traces carry local paths. Its sha256 is `603b38c1b8db2d338f295f7bb06b851608cdeac67478b5e9e92a460f99d9f9a4`, and study 0009 records the per-arm numbers taken from it, so a copy can be checked against this page.
+
 ## Settings
 
 - Model: `claude-sonnet-5-5`
