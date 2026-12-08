@@ -429,3 +429,15 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 **Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
 
 **Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.
+
+## A query worker's memory cap counted what it started with, 2026-12-08 (#1299)
+
+**Asked.** #1299: the worker's memory check compared its Maxrss (a high-water mark) with its cap (`workerCaps` in `src/source/isolate.go`: `query_memory / query_running * 1.5 + 1 GiB`, from the host's total memory). A worker that started high was refused even `SELECT 1` with resource_exhausted (main CI run 48160835455). PR #1298 worked around it in a test by giving it one slot.
+
+**Found.** `capWatch` in `src/source/isolate_unix.go` read `ru.Maxrss` and stopped the statement at `rss >= c.RSS`, and `end` retired the worker at half of the cap by the same number. Maxrss never falls, so whatever the worker had before the statement (its Go heap, a warm worker's earlier statements) counted against the cap of the next one. On a small host with many slots the cap is only a little over 1 GiB.
+
+**Decided.** The cap limits what a statement adds. `begin` takes a baseline of the resident memory; the watch and `end` compare the growth over it (`grown`). Where the system tells the current resident memory (Linux, `/proc/self/statm`, `currentRSS`) that is used, so memory a worker gave back is not counted twice; elsewhere (macOS) the Maxrss peak is the fallback, and its baseline is the peak at the start, so growth past the old peak is still counted. Cap semantics for runaway queries are unchanged: growth of `c.RSS` stops the statement.
+
+**Built.** `src/source/isolate_unix.go` (`usage`, `grown`, `capWatch.base`), `isolate_linux.go` and `isolate_notlinux.go` (`currentRSS`), test `isolate_rss_test.go` (`TestCapWatchCountsGrowthOverBaseline`: baseline of three times the cap, a tiny statement must not be stopped, growth past the cap must be). Failing first: with the old `isolate_unix.go` the test fails with the watch firing five times in 0.5 s. Package changed: `src/source` only (query path: bench and MCP smoke are the coordinator's gate).
+
+**Duplicates seen.** Six tests (`isolate_test.go`, `isolate_warm_test.go`) swap `workerCaps` with the same save, set, restore lines; `capCPU` in `isolate_test.go` is the one helper for the CPU-only case. Not folded here.
