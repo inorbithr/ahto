@@ -933,3 +933,7 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   release.yml with `tag=v0.2.1` on the tagged commit is still required before the tag.
 - **Not proven.** A real tag run for 0.2.1, the tap PR, the apt and bundle upload, and the
   demo memory proof.
+
+### The tap PR body carries the Docs and Monitors lines (2026-12-08)
+
+- **Found, decided, built.** The v0.2.1 tap PR (inorbithr/homebrew-tap#59) needed the `Docs in inorbithr/ahto` and `Monitors` lines by hand, as #55 had. `scripts/tap.sh` now writes both into the body (from a temp file) and `scripts/tap-test.sh` checks them (issue #1278).
