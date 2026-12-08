@@ -360,6 +360,30 @@ func (l Limits) EngineThreads(procs int, memory string, total uint64) (int, stri
 	return max(procs, 1), "cpus"
 }
 
+// StoreDivisor makes the memory of a metadata store (tasks, runs, debug): query_memory divided by it.
+const StoreDivisor = 8
+
+// StoreMaxThreads is the most threads a metadata store's DuckDB uses.
+const StoreMaxThreads = 4
+
+// StoreMinBytes is the least memory a metadata store gets.
+const StoreMinBytes = 128 << 20
+
+// StoreEngine is the threads and memory_limit of a small DuckDB store (the task store, the
+// run table, the debug store) on procs CPUs and total bytes of host memory: a share of the
+// query budget (query_memory divided by StoreDivisor, at least StoreMinBytes), and the threads
+// EngineThreads gives for that memory, at most StoreMaxThreads. A store has no stage and holds
+// metadata, so it takes no more. When query_memory is not a size it is 0 threads and "": DuckDB's own.
+func (l Limits) StoreEngine(procs int, total uint64) (threads int, memory string) {
+	q, _, ok := l.budgets(total)
+	if !ok {
+		return 0, ""
+	}
+	memory = fmt.Sprintf("%dKiB", max(q/StoreDivisor, StoreMinBytes)/1024)
+	threads, _ = l.EngineThreads(procs, memory, total)
+	return min(threads, StoreMaxThreads), memory
+}
+
 // ParseWorkerBytes is the memory one parse worker keeps outside the Go heap and outside
 // DuckDB's limit: tree-sitter's C allocations and the allocator's arenas (atlas/studies/0007).
 const ParseWorkerBytes = 256 << 20

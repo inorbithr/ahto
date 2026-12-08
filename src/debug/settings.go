@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
@@ -18,6 +19,9 @@ type Settings struct {
 	// debug/debug.duckdb in ahto's data folder ($XDG_DATA_HOME/ahto, or
 	// ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Limits cap the store's DuckDB threads and memory. The node sets them at open time from
+	// lake.Limits.StoreEngine; they are not a setting.
+	Limits duckdb.StoreLimits `yaml:"-"`
 	// RetentionDays is how many days the store keeps spans, logs, builds and crashes,
 	// counted from when ahto received them: 7 by default, 1 to 90.
 	RetentionDays int `yaml:"retention_days"`

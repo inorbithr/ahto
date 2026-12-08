@@ -720,6 +720,7 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 	if gatewayDialed(cmd) {
 		return plain(viaGateway(ctx, cfg, gatewayTarget(cfg, cmd), fn))
 	}
+	cfg.Tasks.Limits = storeLimits(cfg)
 	st, openErr := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
 	if openErr != nil {
 		addr := gatewayTarget(cfg, cmd)

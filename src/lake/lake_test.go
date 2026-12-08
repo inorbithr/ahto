@@ -587,3 +587,30 @@ func TestBudgetCutWarns(t *testing.T) {
 		}
 	}
 }
+
+// A metadata store takes a small fixed share of the query budget: query_memory divided by
+// StoreDivisor, the threads EngineThreads gives for that, at most StoreMaxThreads.
+func TestStoreEngine(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		name    string
+		l       Limits
+		procs   int
+		total   uint64
+		threads int
+		memory  string
+	}{
+		{"10 GB container, 48 CPUs", Limits{}, 48, 10 * gib, 1, "436906KiB"},
+		{"big host", Limits{}, 48, 247 * gib, 4, "10791594KiB"},
+		{"two CPUs", Limits{}, 2, 247 * gib, 2, "10791594KiB"},
+		{"explicit query_memory", Limits{QueryMemory: "4GB"}, 48, 247 * gib, 1, "488281KiB"},
+		{"tiny host keeps the floor", Limits{}, 8, 512 << 20, 1, "131072KiB"},
+		{"setting is capped", Limits{QueryThreads: 32}, 48, 10 * gib, 4, "436906KiB"},
+		{"query_memory not a size", Limits{QueryMemory: "lots"}, 48, 10 * gib, 0, ""},
+	} {
+		threads, memory := c.l.StoreEngine(c.procs, c.total)
+		if threads != c.threads || memory != c.memory {
+			t.Errorf("%s: StoreEngine = %d, %q, want %d, %q", c.name, threads, memory, c.threads, c.memory)
+		}
+	}
+}
