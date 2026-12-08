@@ -87,7 +87,8 @@ export const dependenciesHref = (hash: string, patch: Record<string, string>) =>
 
 const ORDER_OPTIONS: [string, string, { title?: string }?][] = [
   ["epss", "Exploit likelihood", { title: "Highest EPSS first" }],
-  ["published", "Oldest", { title: "The oldest advisory first: left open the longest; a finding with no date comes first" }],
+  ["newest", "Newest", { title: "The newest advisory first; a finding with no date last" }],
+  ["published", "Oldest", { title: "The oldest advisory first: left open the longest; a finding with no date last" }],
   ["package", "Package", { title: "By package name" }],
 ];
 
@@ -196,11 +197,11 @@ export function FindingsTab({ here }: { here: At }) {
           />
         </label>
         <select aria-label="Kind" value={fkind} onChange={(e) => set({ fkind: e.target.value || null })} className={cn(FIELD, "h-8 w-auto max-w-[16rem] pr-7")}>
-          <option value="">Graded findings{counted(sum(GRADED_KINDS))}</option>
+          <option value="">Findings{counted(sum(GRADED_KINDS))}</option>
           {FINDING_KINDS.filter((k) => byKind[k.key] || fkind === k.key).map((k) => (
             <option key={k.key} value={k.key}>
               {k.text}
-              {k.graded ? "" : ", not graded"}
+              {k.graded ? "" : ", not counted"}
               {counted(byKind[k.key] ?? 0)}
             </option>
           ))}
@@ -304,7 +305,7 @@ export function FindingsTab({ here }: { here: At }) {
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
       >
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
-        {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "ahto found no graded flaw at this commit."}</Note> : null}
+        {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "ahto found no flaw that counts at this commit."}</Note> : null}
         {rows.length ? (
           <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
@@ -406,7 +407,7 @@ function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
         </a>
         <span className="text-muted-foreground mt-1 block text-[11.5px]">
           {kind ? `A ${kind.one}` : f.kind}
-          {kind && !kind.graded ? ", to review; not graded" : ""}
+          {kind && !kind.graded ? ", to review; not counted" : ""}
         </span>
       </td>
       <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>

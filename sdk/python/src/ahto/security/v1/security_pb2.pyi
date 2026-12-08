@@ -53,6 +53,7 @@ class FindingOrder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     FINDING_ORDER_EPSS: _ClassVar[FindingOrder]
     FINDING_ORDER_PUBLISHED: _ClassVar[FindingOrder]
     FINDING_ORDER_PACKAGE: _ClassVar[FindingOrder]
+    FINDING_ORDER_NEWEST: _ClassVar[FindingOrder]
 SEVERITY_UNSPECIFIED: Severity
 SEVERITY_UNKNOWN: Severity
 SEVERITY_NONE: Severity
@@ -80,6 +81,7 @@ FINDING_ORDER_UNSPECIFIED: FindingOrder
 FINDING_ORDER_EPSS: FindingOrder
 FINDING_ORDER_PUBLISHED: FindingOrder
 FINDING_ORDER_PACKAGE: FindingOrder
+FINDING_ORDER_NEWEST: FindingOrder
 
 class Source(_message.Message):
     __slots__ = ("name", "url", "status", "error", "records", "bytes", "fetched", "changed", "duration_ms")

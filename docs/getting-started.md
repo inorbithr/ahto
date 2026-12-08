@@ -173,7 +173,7 @@ docker run --rm ghcr.io/inorbithr/ahto:latest version
 ```
 
 A new volume has no advisory feeds: until `ahto security sync` has run, a posture answer says
-`feeds: never_synced` and a repository with no finding is unknown, not grade A (see
+`feeds: never_synced` and a repository with no finding is unknown, not all clear (see
 [security](security.md#the-advisory-feeds)). `ahto serve` now runs that first sync itself in the
 background, so the container fetches the feeds on its first start (it needs outbound network; set
 `AHTO_LAKE_SECURITY_FIRST_SYNC=false` to keep it off and run `docker exec ahto ahto security sync`

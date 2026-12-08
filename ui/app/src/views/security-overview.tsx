@@ -97,7 +97,7 @@ export function OverviewTab({
   if (postureError && !p) {
     return (
       <div className="flex flex-col gap-3">
-        <Note>ahto could not grade this commit: {postureError}. What the tree shows is below.</Note>
+        <Note>ahto could not check this commit: {postureError}. What the tree shows is below.</Note>
         {fallback}
       </div>
     );
@@ -136,7 +136,7 @@ export function OverviewTab({
     key: k.key,
     label: k.text,
     value: byKind[k.key] ?? 0,
-    tip: `${num(byKind[k.key] ?? 0)} ${k.text.toLowerCase()}, graded`,
+    tip: `${num(byKind[k.key] ?? 0)} ${k.text.toLowerCase()}, counted`,
     onPick: go(findingsHref(hash, { fkind: k.key })),
   }));
   const calls = byKind.dangerous_call ?? 0;
@@ -150,7 +150,7 @@ export function OverviewTab({
 
       {/* What, where, how likely. */}
       <div className="grid gap-3 @2xl:grid-cols-2 @6xl:grid-cols-4">
-        <Panel title="Findings by severity" description={graded ? `${num(total)} graded at this commit` : "Reading…"} pad>
+        <Panel title="Findings by severity" description={graded ? `${num(total)} counted at this commit` : "Reading…"} pad>
           <div className={cn("flex flex-col gap-3 pt-1", !graded && "opacity-60")}>
             <SeverityBar counts={counts} height={16} what="findings" />
             <SeverityLegend counts={counts} onPick={(k: SeverityKey) => (k === "none" || k === "unknown" ? undefined : (location.hash = findingsHref(hash, { fsev: k })))} />
@@ -161,11 +161,11 @@ export function OverviewTab({
           {kindBars.length ? (
             <HBars rows={kindBars} className="pt-1" />
           ) : (
-            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{p ? "No graded finding." : "Reading…"}</p>
+            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{p ? "No counted finding." : "Reading…"}</p>
           )}
           {calls ? (
             <a href={findingsHref(hash, { fkind: "dangerous_call" })} className="text-muted-foreground hover:text-foreground mt-2 flex items-center gap-1 text-[11.5px]">
-              {num(calls)} dangerous {calls === 1 ? "call" : "calls"} to review, not graded <ArrowRight className="size-3" />
+              {num(calls)} dangerous {calls === 1 ? "call" : "calls"} to review, not counted <ArrowRight className="size-3" />
             </a>
           ) : null}
           {scanned ? (
@@ -431,7 +431,7 @@ export function PostureKpis({
 }
 
 function verdict(level: Level, counts: Record<Level, number>) {
-  if (level === "risk") return `At risk: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;
+  if (level === "risk") return `Needs attention: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;
   if (level === "watch") return `Needs attention: ${counts.watch} ${counts.watch === 1 ? "check" : "checks"} to look at`;
   if (level === "good") return "Looks safe on every check that ran";
   return LEVEL_TEXT[level];

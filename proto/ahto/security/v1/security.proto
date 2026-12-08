@@ -621,6 +621,8 @@ enum FindingOrder {
   FINDING_ORDER_PUBLISHED = 2;
   // By ecosystem, package and version.
   FINDING_ORDER_PACKAGE = 3;
+  // Newest published first: the latest advisories; a finding with no date last.
+  FINDING_ORDER_NEWEST = 4;
 }
 
 // ListFindingsRequest is the input of ListFindings.

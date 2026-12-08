@@ -263,7 +263,7 @@ test("codeCheck: secrets at risk, sensitive files or a stopped scan to watch, da
   assert.equal(codeCheck(null).level, "unchecked");
   assert.equal(codeCheck({ byKind: [] }).answer, "Not checked yet");
   const risk = codeCheck({ byKind: [{ value: "secret", count: 2 }, { value: "dangerous_call", count: 5 }], code: code(100) });
-  assert.deepEqual([risk.level, risk.answer, risk.why], ["risk", "2 secrets", "5 dangerous calls to review, not graded · 100 files scanned, 2 skipped"]);
+  assert.deepEqual([risk.level, risk.answer, risk.why], ["risk", "2 secrets", "5 dangerous calls to review, not counted · 100 files scanned, 2 skipped"]);
   assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).answer, "1 sensitive file");
   assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).level, "watch");
   assert.equal(codeCheck({ byKind: [], code: code(4, true) }).level, "watch");
@@ -289,7 +289,7 @@ test("findingsCheck: stale or never-synced feeds never read as safe", () => {
   const p = (grade: number, feeds: FeedState) => ({ grade, gradeReason: "why", findings: 0, kev: 0, fixable: 0, feeds });
   assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).answer, "Feeds never synced");
   assert.equal(findingsCheck(p(0, FeedState.NEVER_SYNCED)).level, "unchecked");
-  assert.equal(findingsCheck(p(0, FeedState.STALE)).answer, "Feeds stale, not graded");
+  assert.equal(findingsCheck(p(0, FeedState.STALE)).answer, "Feeds stale, not checked");
   assert.equal(findingsCheck(p(0, FeedState.SYNCED)).answer, "Not graded");
   assert.equal(findingsCheck(p(2, FeedState.STALE)).level, "watch");
   assert.equal(findingsCheck(p(2, FeedState.SYNCED)).level, "good");

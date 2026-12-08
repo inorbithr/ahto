@@ -303,6 +303,8 @@ const (
 	FindingOrder_FINDING_ORDER_PUBLISHED FindingOrder = 2
 	// By ecosystem, package and version.
 	FindingOrder_FINDING_ORDER_PACKAGE FindingOrder = 3
+	// Newest published first: the latest advisories; a finding with no date last.
+	FindingOrder_FINDING_ORDER_NEWEST FindingOrder = 4
 )
 
 // Enum value maps for FindingOrder.
@@ -312,12 +314,14 @@ var (
 		1: "FINDING_ORDER_EPSS",
 		2: "FINDING_ORDER_PUBLISHED",
 		3: "FINDING_ORDER_PACKAGE",
+		4: "FINDING_ORDER_NEWEST",
 	}
 	FindingOrder_value = map[string]int32{
 		"FINDING_ORDER_UNSPECIFIED": 0,
 		"FINDING_ORDER_EPSS":        1,
 		"FINDING_ORDER_PUBLISHED":   2,
 		"FINDING_ORDER_PACKAGE":     3,
+		"FINDING_ORDER_NEWEST":      4,
 	}
 )
 
@@ -4232,12 +4236,13 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x16FEED_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FEED_STATE_NEVER_SYNCED\x10\x01\x12\x15\n" +
 	"\x11FEED_STATE_SYNCED\x10\x02\x12\x14\n" +
-	"\x10FEED_STATE_STALE\x10\x03*}\n" +
+	"\x10FEED_STATE_STALE\x10\x03*\x97\x01\n" +
 	"\fFindingOrder\x12\x1d\n" +
 	"\x19FINDING_ORDER_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FINDING_ORDER_EPSS\x10\x01\x12\x1b\n" +
 	"\x17FINDING_ORDER_PUBLISHED\x10\x02\x12\x19\n" +
-	"\x15FINDING_ORDER_PACKAGE\x10\x032\xb0\b\n" +
+	"\x15FINDING_ORDER_PACKAGE\x10\x03\x12\x18\n" +
+	"\x14FINDING_ORDER_NEWEST\x10\x042\xb0\b\n" +
 	"\x0fSecurityService\x12u\n" +
 	"\n" +
 	"GetSources\x12#.ahto.security.v1.GetSourcesRequest\x1a$.ahto.security.v1.GetSourcesResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/sources\x12\x83\x01\n" +

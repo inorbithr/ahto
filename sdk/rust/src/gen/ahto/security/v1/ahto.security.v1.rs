@@ -1105,6 +1105,8 @@ pub enum FindingOrder {
     Published = 2,
     /// By ecosystem, package and version.
     Package = 3,
+    /// Newest published first: the latest advisories; a finding with no date last.
+    Newest = 4,
 }
 impl FindingOrder {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1117,6 +1119,7 @@ impl FindingOrder {
             Self::Epss => "FINDING_ORDER_EPSS",
             Self::Published => "FINDING_ORDER_PUBLISHED",
             Self::Package => "FINDING_ORDER_PACKAGE",
+            Self::Newest => "FINDING_ORDER_NEWEST",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1126,6 +1129,7 @@ impl FindingOrder {
             "FINDING_ORDER_EPSS" => Some(Self::Epss),
             "FINDING_ORDER_PUBLISHED" => Some(Self::Published),
             "FINDING_ORDER_PACKAGE" => Some(Self::Package),
+            "FINDING_ORDER_NEWEST" => Some(Self::Newest),
             _ => None,
         }
     }

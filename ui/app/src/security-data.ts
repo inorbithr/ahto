@@ -243,7 +243,7 @@ export function parseCvss(vector: string): { version: string; metrics: CvssMetri
 export type Level = "risk" | "watch" | "good" | "unchecked";
 /** Worst first. */
 export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
-export const LEVEL_TEXT: Record<Level, string> = { risk: "At risk", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
+export const LEVEL_TEXT: Record<Level, string> = { risk: "Needs attention", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
 
 /** A level over advisory feeds that never synced or are stale is never "good": nothing was matched (never
  *  synced: not checked) or new advisories may be missing (stale: needs attention). The one cap every verdict,
@@ -354,7 +354,7 @@ export function feedNotice(state: FeedState | undefined, synced?: number): FeedN
       return {
         level: "unchecked",
         title: "Advisory feeds never synced",
-        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not graded, not clean. A first sync may be running now (ahto serve starts one unless lake.security.first_sync is false, as on an air-gapped host, where none runs). To sync by hand, run",
+        text: "ahto has no advisory data to match dependencies against, so a repository with no finding is not checked, not clean. A first sync may be running now (ahto serve starts one unless lake.security.first_sync is false, as on an air-gapped host, where none runs). To sync by hand, run",
         command,
       };
     case FeedState.STALE:
@@ -411,9 +411,9 @@ type Count = bigint | string | number;
 /** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
  *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
 export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number; feeds?: FeedState } | null): Check {
-  const base = { key: "vulns", name: "Graded findings" };
+  const base = { key: "vulns", name: "Findings" };
   const g = p ? gradeLetter(p.grade) : "";
-  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not graded" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? (feedNotice(p.feeds) ? (p.feeds === FeedState.STALE ? "Feeds stale, not checked" : "Feeds never synced") : "Not graded") : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
   // A grade over stale or missing feeds is never shown as safe: findings are real, the absence of more is not known.
   const level: Level = underFeeds(g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good", p.feeds);
   const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
@@ -446,7 +446,7 @@ export function codeCheck(
   const answer = found.length ? found.join(", ") : "No secrets found";
   const skipped = int(code.skipped);
   const why = [
-    calls ? `${counted(calls, "dangerous call")} to review, not graded` : "",
+    calls ? `${counted(calls, "dangerous call")} to review, not counted` : "",
     `${counted(files, "file")} scanned${skipped ? `, ${skipped.toLocaleString("en")} skipped` : ""}`,
     code.truncated ? "the scan stopped at its bound, so some files were not read" : "",
   ].filter(Boolean).join(" · ");

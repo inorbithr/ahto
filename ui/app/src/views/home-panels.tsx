@@ -182,10 +182,10 @@ function KFindings({ repos }: { repos: RepoLake[] }) {
   const s = postureSum(all.data);
   return (
     <Kpi
-      label="Graded findings"
+      label="Findings"
       value={all.data ? num(s.findings) : "…"}
       level={all.data ? s.level : undefined}
-      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories graded` : "Reading the postures"}
+      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories checked` : "Reading the postures"}
       chart={s.findings ? <SeverityBar counts={s.counts} height={6} what="findings" /> : null}
       onOpen={go(securityAt(repos))}
     />
@@ -324,7 +324,7 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
         <div className="flex flex-col gap-3">
           <p className="text-[12.5px]">
             <b className="text-[20px] font-semibold tabular-nums">{num(s.findings)}</b>
-            <span className="text-muted-foreground"> graded findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
+            <span className="text-muted-foreground"> findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
           </p>
           <SeverityBar counts={s.counts} what="findings" />
           <SeverityLegend counts={s.counts} />
@@ -793,7 +793,7 @@ export const BOXES: Record<string, BoxDef> = {
   ask: { title: "Ask bar", kind: "top", Body: Ask },
   "k:commits": { title: "Commits this month", kind: "kpi", Body: KCommits },
   "k:authors": { title: "Active people", kind: "kpi", Body: KAuthors },
-  "k:findings": { title: "Graded findings", kind: "kpi", Body: KFindings },
+  "k:findings": { title: "Findings", kind: "kpi", Body: KFindings },
   "k:kev": { title: "Known exploited", kind: "kpi", Body: KKev },
   "k:sync": { title: "In sync", kind: "kpi", Body: KSync },
   "k:lake": { title: "Lake size", kind: "kpi", Body: KLake },

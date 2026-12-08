@@ -5058,6 +5058,23 @@ by the one existing `?tab=` scheme.
 - Not changed: the grade enum and `grade` field in the API, the CLI and `docs/*.md` (they describe the API); the
   screenshots `docs/images/*-go-security.webp` are older captures and may still show a letter (to retake).
 
+**Gate review, 2026-12-08** (after main moved; merged, not rebased):
+- "At risk" is gone from the UI: `LEVEL_TEXT.risk` and the verdict line say "Needs attention"; the colour and icon still
+  tell a failed check from an attention one. The words "graded" and "grade" are gone from the pages ("Findings",
+  "counted", "checked", "could not check this commit") and from `docs/security.md`, `mcp.md`, `getting-started.md`,
+  `commands.md` and the README, which name `grade` only as the API's field.
+- Newest is real: `FINDING_ORDER_NEWEST = 4` (proto, regenerated Go, TypeScript, Python and Rust code, descriptor,
+  API catalog) with `sortFindings` in `src/source/posture.go`; oldest and newest both put an undated finding last
+  (before, oldest put it first). A client-side reverse would be wrong past the first page. Test:
+  `TestSortFindingsPublished`. The tab offers Exploit likelihood, Newest, Oldest, Package.
+- A read that never answers ends after 60 s in `ReadFailed` with Try again: `within` (`read-timeout.ts`) wraps the
+  shared `cached` read, and a failed read is dropped from the cache so Try again asks again. No timeout helper
+  existed. A 503 from the gateway ends in the same card (checked in headless Chrome with a 503 injected, and with a
+  read left unanswered). Test: `test/read-timeout.test.ts`.
+- Follow-ups filed as issues: #1200 (the dependency list has no aside flag), #1201 (osv:Go record count against the
+  advisory facet), #1202 (retake `docs/images/*-go-security.webp`, which still show the letter), #1174 (the demo's
+  restarts; evidence added).
+
 **Decided:** a read keeps showing the last table but says "Reading…" in the panel header while it loads, and shows
 `ReadFailed` (the same card as everywhere, with Try again) when it fails, for the Findings, Dependencies and
 Advisories tabs; `useRead` keeps each key's own error so the previous question's failure is never shown for the
