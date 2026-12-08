@@ -906,3 +906,30 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     `:latest`), `scripts/winget.sh` and the winget job's `if` in `release.yml`.
   - That a pre-release gets no MSI or winget manifest: `scripts/winget.sh`, `release.yml`,
     `.github/workflows/windows.yml` and this ADR's review section.
+
+### v0.2.1 release candidate and decisions (2026-12-08)
+
+- **Asked.** Release v0.2.1 with an overview, proven the way v0.2.0 was, and say plainly what
+  is not in it. No earlier atlas record covered 0.2.1 (searched 2026-12-08).
+- **What ships.** main 080e9374 (#1268) is the release candidate, 136 commits after v0.2.0.
+  The overview is `docs/releases/v0.2.1.md`: the signed-in `ahto ui` and one sign-in path, the
+  `tasks.write`, `source.write` and `runs.dispatch` grants, memory and index stability, the
+  web app's restart handling and home card, Docker restart-loop reporting, and the crawl that
+  follows no redirect to another host. The lake schema is unchanged at 1, so no data migration.
+- **Decided: ship without phone sign-in.** The browser on the same machine signs in. A phone
+  through an invite link and a passkey on an https origin is next, issue #1265. The overview
+  says so.
+- **Decided: publish signs with the token's own S3 key pair.** The temporary-credentials call
+  was refused (Cloudflare error 10000; an Object Read and Write token works only with the S3
+  API), so `bundle publish`, `upload-apt` and `bundle probe` sign with the token's key id and
+  the sha256 of the token, and make no Cloudflare REST call (#1266). The cost: the one-hour,
+  nine-action credential is gone and the pair has the token's bucket permission.
+- **Decided: multipart parts use Content-MD5**, not `x-amz-checksum-sha256`, which R2 refused
+  (#1268). Neither change is user-facing; the overview has one maintainers line.
+- **Decided: the demo memory proof (4 GiB) waits until after the tag**, run on a copy, not on
+  the live demo.
+- **Proof.** ops-check run 48120465479 (built from the candidate, bundle probe, doctor and the
+  dry apt signing) is green. The usable checks are recorded on issue #1198. The rehearsal of
+  release.yml with `tag=v0.2.1` on the tagged commit is still required before the tag.
+- **Not proven.** A real tag run for 0.2.1, the tap PR, the apt and bundle upload, and the
+  demo memory proof.
