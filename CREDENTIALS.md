@@ -30,6 +30,9 @@ the tap: a ref create at an all-zero sha, which GitHub refuses with 422 "Object 
 The environment's deployment rule lists only the tag `v*` (read 2026-12-08), so the owner must add the
 branch `main` to the environment's deployment rules before the first run, or GitHub refuses the job.
 
+Only the owner rotates or sets a secret. No agent deletes, replaces, rotates or sets one; the
+Rotate column is the owner's procedure.
+
 | Name | Kind | Lives in | Used by | May do | Last set | Rotate |
 |---|---|---|---|---|---|---|
 | `AHTO_PUBLISH_R2_API_TOKEN` | secret | `release` environment only (the repository-level copy was deleted 2026-12-08, #597) | release.yml jobs `bundle` and `apt` (publish steps and `ahto doctor`); ops-check.yml (`ahto bundle probe`, `ahto doctor`; no longer a lifecycle read) | Cloudflare R2 API token with Object Read and Write on the bucket `ahto-lake`. Publish, apt upload and the probe sign S3 requests with the token's own key pair: access key id is the key id below, secret access key is the SHA-256 hex of this value, computed at run time and never printed or stored (2026-12-08, #897). A lifecycle read needs Workers R2 Storage Write, which this token does not have: `ahto doctor`'s lifecycle read (`src/objstore/lifecycle.go`) needs an admin credential and account id, so the workflows no longer run it (#1261) | 2026-12-06 | Create a new token in Cloudflare, set it with `gh secret set AHTO_PUBLISH_R2_API_TOKEN --env release` (prompt, never on the command line), then revoke the old one. The parent key id below changes with it |
@@ -69,9 +72,11 @@ branch `main` to the environment's deployment rules before the first run, or Git
 ## Open facts that need a check, not a new value
 
 - The R2 secrets in the `release` environment were refused with HTTP 403 for v0.2.0 (#897,
-  2026-12-06), so the APT repository and the crawl bundle for v0.2.0 are not published. The cause
-  is under diagnosis in #1218 (the EU jurisdiction was not sent). The check runs in the
-  environment: the probe step planned in #551 (2026-12-08).
+  2026-12-06), so the APT repository and the crawl bundle for v0.2.0 were not published. Fixed on
+  2026-12-08: uploads sign S3 directly with the token's own key pair (#1266) and multipart parts
+  carry Content-MD5 (#1268). v0.2.1 published the APT repository and the crawl bundle (release
+  run https://github.com/inorbithr/ahto/actions/runs/48145402364), and the ops-check probe (#551)
+  passes on main.
 - The three repository-level copies of the R2 secrets were deleted on 2026-12-08 (#597); only the
   `release` environment holds them now (`gh secret list -R inorbithr/ahto` shows none at
   repository level). The old token's revocation is recorded on #597.
