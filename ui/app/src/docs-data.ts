@@ -55,7 +55,7 @@ export const LAYOUT: [DocGroup, string[]][] = [
   ["start", ["", "getting-started", "what-you-get", "how-to"]],
   ["api", ["mcp", "gateway", "the-api"]],
   ["use", ["querying", "parsing", "languages", "lake", "security", "agents", "checks", "commands"]],
-  ["config", ["configuration", "identity", "private-repositories"]],
+  ["config", ["configuration", "identity", "grants", "private-repositories"]],
   ["operate", ["networking", "p2p", "adapters", "debugger"]],
   ["project", ["development", "specs", "licence"]],
 ];
