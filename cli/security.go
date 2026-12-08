@@ -331,7 +331,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		add("kinds", strings.Join(kinds, ", "))
 		if d.VEX.Source != "" {
-			add("vex", fmt.Sprintf("%s: %d not affected, %d accepted (with evidence), listed, not graded", d.VEX.Source,
+			add("vex", fmt.Sprintf("%s: %d not affected, %d accepted (with evidence), listed, not counted", d.VEX.Source,
 				d.NotGraded[query.VEXNotAffected], d.NotGraded[query.VEXAccepted]))
 			if d.VEX.Error != "" {
 				add("vex", "refused: "+d.VEX.Error)
@@ -439,7 +439,7 @@ func findingRow(f *query.Finding) []string {
 			where += ":" + strconv.Itoa(f.Line)
 		}
 	}
-	if v := f.VEX; v != nil { // listed, not graded: say why in the row
+	if v := f.VEX; v != nil { // listed, not counted: say why in the row
 		summary = notGraded(v) + " " + summary
 	}
 	return []string{id, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), where, version, fixed, yes(f.Direct), clip(summary, 60)}
@@ -448,9 +448,9 @@ func findingRow(f *query.Finding) []string {
 // notGraded says in a few words that a record keeps a finding out of the grade.
 func notGraded(v *query.VEXStatus) string {
 	if v.Lapsed {
-		return "[accepted, lapsed: fix known, graded]"
+		return "[accepted, lapsed: fix known, counted]"
 	}
-	return "[" + v.Status + ": " + v.Justification + ", not graded]"
+	return "[" + v.Status + ": " + v.Justification + ", not counted]"
 }
 
 // streamFindings prints each finding as it is found, as StreamFindings sends them: the

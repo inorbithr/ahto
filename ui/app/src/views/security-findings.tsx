@@ -245,7 +245,7 @@ export function FindingsTab({ here }: { here: At }) {
       {aside > 0 ? (
         <p className="text-muted-foreground text-[12.5px]">
           {q.aside
-            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted or graded.`
+            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted.`
             : `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`}
         </p>
       ) : null}

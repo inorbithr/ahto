@@ -56,7 +56,7 @@ func TestGradeWithVEX(t *testing.T) {
 	fs := []Finding{vexFinding("GO-1", "p", "", "GHSA-x", "CVE-1")}
 	g, reason, w := grade(fs, rec("ghsa-X", "", VEXNotAffected))
 	if g != "A" || len(w) != 0 || fs[0].VEX == nil || fs[0].VEX.Evidence != "e" || fs[0].VEX.Source != "v.yaml:3" ||
-		!strings.Contains(reason, "1 not affected (with evidence), listed, not graded") {
+		!strings.Contains(reason, "1 not affected (with evidence), listed, not counted") {
 		t.Fatalf("alias: %s %q %v %+v", g, reason, w, fs[0].VEX)
 	}
 	// An id is matched whole: a prefix of another id, or a CVE prefix, is another advisory.
@@ -88,7 +88,7 @@ func TestGradeWithVEX(t *testing.T) {
 	}
 	// An accepted record stops hiding the finding once a fix is known; not_affected does not.
 	fs = []Finding{vexFinding("GO-1", "p", "1.2.0")}
-	if g, reason, _ := grade(fs, rec("GO-1", "", VEXAccepted)); g != "C" || !strings.Contains(reason, "accepted but a fix is known, graded again") || !fs[0].VEX.Lapsed {
+	if g, reason, _ := grade(fs, rec("GO-1", "", VEXAccepted)); g != "C" || !strings.Contains(reason, "accepted but a fix is known, counted again") || !fs[0].VEX.Lapsed {
 		t.Fatalf("lapsed: %s %q", g, reason)
 	}
 	fs = []Finding{vexFinding("GO-1", "p", "1.2.0")}

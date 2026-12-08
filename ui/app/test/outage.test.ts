@@ -286,7 +286,7 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: kids });
   await tick(5);
   // While the gateway is down the gate holds on the blank frame: no sign-in page, no error text.
-  assert.ok(seen.length >= 1 && seen.every((s) => s.includes("/v1/identity/")), "the gate asked for the session and nothing else");
+  assert.ok(seen.length >= 1 && seen.every((s) => s.includes("/v1/base/info") || s.includes("/v1/identity/")), "the gate asked for GetInfo and the session and nothing else");
   const banner = mount(outageMod.useGatewayDown, undefined);
   assert.equal(banner.out, true, "the shell's banner is on: the server is restarting");
   type El = { type: string | { name?: string }; props: { children?: unknown; failed?: string } };
@@ -302,6 +302,23 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   assert.equal(banner.out, false, "and the banner is gone");
   h.unmount();
   banner.unmount();
+  delete (globalThis as { window?: unknown }).window;
+});
+
+test("a public server: the gate reads GetInfo, then asks for no session and no other route (ADR 0005)", async () => {
+  const { mount } = mini;
+  const seen: string[] = [];
+  globalThis.fetch = (async (u: string) => {
+    seen.push(String(u));
+    return String(u).includes("/v1/base/info") ? new Response(JSON.stringify({ public: true }), { status: 200 }) : new Response("no", { status: 404 });
+  }) as typeof fetch;
+  (globalThis as { window?: unknown }).window = new EventTarget();
+  const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: "page-content" });
+  await settle(20);
+  assert.deepEqual([...new Set(seen.map((s) => s.replace(/^.*\/v1\//, "/v1/")))], ["/v1/base/info"], "only GetInfo was asked");
+  type El = { props: { children?: unknown } };
+  assert.ok([(h.out as El).props.children].flat().includes("page-content"), "the page is let through, signed-out with identity off");
+  h.unmount();
   delete (globalThis as { window?: unknown }).window;
 });
 

@@ -91,6 +91,13 @@ export function ServerBanner() {
 /** The one list. */
 export const useNotifications = () => useContext(NotificationsContext);
 
+/** Whether this server is public, from GetInfo.public and nowhere else (ADR 0005): null until GetInfo has answered.
+ *  A view that behaves differently on a public server waits for it, and asks nothing a public server refuses. */
+export const usePublic = (): boolean | null => {
+  const info = useNotifications().gateway.data?.info;
+  return info ? info.public === true : null;
+};
+
 /** Whether the gateway takes `rpc` (api.ts RPC): false on the read-only demo for its writes. */
 export const useAllowed = (rpc: string) => allowedBy(useNotifications().gateway.data?.info, rpc);
 
