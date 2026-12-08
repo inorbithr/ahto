@@ -2383,4 +2383,11 @@ Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefa
 `TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
 is not set: `lake.Limits` has no field that fits.
 
+Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
+the gateway's own write open deleted its live spill and every search index build failed with
+"Cannot open file ... duckdb_temp_*.tmp: No such file or directory". Recovery now keeps the
+`spill-<pid>-*` folders of a pid that runs (`lake.SpillOwner`, `lake.PidAlive`, the one liveness
+check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKeepsLiveSpillFolders`,
+`TestSpillSurvivesWriteOpen`.
+
 Not proven: the demo's memory after this change (its spill now uses the disk of the lake).

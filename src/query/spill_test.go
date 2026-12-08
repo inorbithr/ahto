@@ -80,3 +80,27 @@ func TestCleanStaleSpillRemovesOnlyItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A write open of the lake while an engine spills under its tmp/ does not delete the
+// engine's spill files: a query that spills still succeeds (#1209, seen on the demo).
+func TestSpillSurvivesWriteOpen(t *testing.T) {
+	w := laketest.TempLake(t)
+	s := w.Settings()
+	l := laketest.ReopenRead(t, w)
+	e, err := OpenStage(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	if _, err := e.SQL(t.Context(), "SET memory_limit='200MB'; SET threads=1"); err != nil {
+		t.Fatal(err)
+	}
+	w2 := laketest.OpenWrite(t, s)
+	_ = w2
+	if _, err := os.Stat(e.spill); err != nil {
+		t.Fatalf("spill folder gone after a write open: %v", err)
+	}
+	if _, err := e.SQL(t.Context(), "SELECT count(*) FROM (SELECT i, md5(i::VARCHAR) m FROM range(20000000) t(i) ORDER BY m)"); err != nil {
+		t.Fatalf("a query that spills failed after a write open: %v", err)
+	}
+}

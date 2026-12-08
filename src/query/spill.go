@@ -3,19 +3,19 @@ package query
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // spillPrefix starts the name of every spill folder an engine makes; the pid follows, so a
-// process that starts later knows whose folder is stale (cleanStaleSpill).
-const spillPrefix = "spill-"
+// process that starts later knows whose folder is stale (cleanStaleSpill), and a lake write
+// open leaves a running process's alone (lake.SpillOwner).
+const spillPrefix = lake.SpillPrefix
 
 var (
 	processStart = time.Now()
@@ -49,39 +49,21 @@ func cleanStaleSpill(tmp string, self int, start time.Time) {
 		return
 	}
 	for _, e := range entries {
-		rest, ok := strings.CutPrefix(e.Name(), spillPrefix)
+		pid, ok := lake.SpillOwner(e.Name())
 		if !ok || !e.IsDir() {
-			continue
-		}
-		pidText, _, _ := strings.Cut(rest, "-")
-		pid, err := strconv.Atoi(pidText)
-		if err != nil {
 			continue
 		}
 		if pid == self {
 			if info, err := e.Info(); err != nil || !info.ModTime().Before(start) {
 				continue
 			}
-		} else if pidAlive(pid) {
+		} else if lake.PidAlive(pid) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(tmp, e.Name())); err == nil {
 			log.Info().Str("dir", filepath.Join(tmp, e.Name())).Msg("query: removed a stale spill folder")
 		}
 	}
-}
-
-// pidAlive says whether a process with pid runs; true when it cannot tell (Windows).
-func pidAlive(pid int) bool {
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = p.Signal(syscall.Signal(0))
-	return err == nil || err == syscall.EPERM
 }
 
 // warnTmpfs logs once per folder when dir is on a tmpfs: spill there counts as memory.
