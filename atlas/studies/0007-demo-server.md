@@ -2071,6 +2071,50 @@ Decision: the worker count is now the smallest of `lake.parse.workers` (0 derive
 
 Not proven: the demo unit's 9.96 GB, which these runs did not reproduce.
 
+## DuckDB threads and the engines of a stage (2026-12-07, #1124)
+
+Asked: #1118's follow-up measured Supersede at 3.11 GiB with 48 CPUs and 1.66 GiB with DuckDB's threads capped at 8 (23 GB of parse tables), and found that nothing sets DuckDB's thread count and that every `query.Open` is its own engine with the whole `query_memory`, while the Go limit subtracts `query_memory` once.
+
+Found in the code (2026-12-07): the parse stage's engines never run at the same time. `candidates` and `measure` close their engine before the run goes on, and `Supersede` opens and closes its own at the end of each slice. So a parse run adds at most one engine to the gateway's. Sharing one engine for the whole run does not fit: an engine reads the manifest as it was when it opened, Supersede needs the raw views and the run's own spill folder, and the manifest changes after every slice. The simpler sound rule is a share: an engine a stage opens (candidates, measure, Supersede, derive, compaction, gc, login resolution, the seen check) gets `lake.limits.stage_memory`, by default half of `query_memory` (`Limits.StageLimit`, chosen in one place, `stageMemory` in the query package). `Limits.DuckDBBytes` is the gateway's engine plus that share, held to half of the host (both cut by one factor when over), and `Limits.GoMemoryLimit` subtracts it, so the Go limit is never under a quarter of the host and a quarter is free for what no budget counts. The default `query_memory: 50%` plus its half share is 75%, so it now runs as 33% and 17%. On a 10 GiB unit with `query_memory: 3GB` the derived Go limit goes from 5.0 to 3.3 GiB; the demo sets `GOMEMLIMIT=4GiB` itself and is not changed. `ParseWorkers` counts the gateway's engine and not the stage share, because a stage engine never runs while the workers parse; its worker count on a derived Go limit rises (64 CPUs, 10 GiB, `query_memory: 3GB`: 10 to 15).
+
+Decision: every engine is opened in `openViews`, which sets the thread count from `Limits.EngineThreads`: `lake.limits.query_threads` when set, else the CPUs, or fewer when the engine's memory holds fewer at 256 MiB per thread. A 3GB engine gets 11 threads on 48 CPUs and the half share 5; a query worker (a quarter of `query_memory`) gets 2 or 3. One `query: engine threads` line, with `chosen_by`, is logged per distinct choice and process.
+
+Measured 1, a Linux test host (48 CPUs): torvalds/linux at depth 1 through a rate-limited proxy, `ahto serve` in a 10G memory scope with `GOMEMLIMIT=4GiB`, `query_memory: 3GB`, `syntax_nodes` off, 12 parse workers, a query every two seconds; 65,880 source files. Peak is RssAnon of every process in the scope, sampled every 50 ms. "A" is a parse of a crawled lake, "B" a second sync after the tree-sitter parse version was raised, so Supersede runs. Two runs each:
+
+| Case | Binary | Peak anon (GiB) | Sync wall (s) |
+|---|---|---|---|
+| A parse | main | 4.28, 4.05 | 28, 34 |
+| A parse | head | 4.50, 3.53 | 30, 42 |
+| B reparse | main | 4.22, 3.41 | 30, 36 |
+| B reparse | head | 3.52, 3.66 | 44, 32 |
+
+The peak there is the Go heap at its limit, and the runs differ by more than main and head do. That lake is too small for Supersede to matter.
+
+Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: golang/go at depth 1 crawled and parsed once (12,238 Go blobs, 36 MB of parse tables), then every parse table file copied 640 times under new blob ids with a scratch tool, 27.3 GB of parse tables. A second sync after the Go parse version was raised parses every Go blob again and runs Supersede over all of it, inside `ahto serve`, with a query every two seconds. (This forces the reparse by a version bump, not by `--rebuild`; the code path is the same, the blobs are listed as reparsed.) Peak anonymous memory of the scope, and the time of the parse stage (`crawl: parsed ... took`, which includes Supersede):
+
+| Case | Peak anon (GiB) | Parse stage (s) | Outcome |
+|---|---|---|---|
+| main | 3.93, 3.87 | 6.4, 5.8 | done; 6 queries refused in one run |
+| head, default share (1.4 GB, 5 threads) | 2.56, 3.27 | 9.3, 8.6 | done; every query answered |
+| head, `stage_memory: 700MB` (2 threads) | 2.58 | 16.8 | done |
+| head, `stage_memory: 350MB` (1 thread) | 2.52 | 25.9 | done |
+
+Supersede succeeded on head at the default share and at a quarter of it, so the default has a margin of more than 4. The thread cap costs time (about 45% on the parse stage at 5 threads, 3x at 1 thread). In every run, main and head alike, the compaction that follows the parse stage reports "could not compact the small files" with an out-of-memory error (main: parse_status at 2.7 GiB used; head: parse_status or imports at the share), a warning that leaves the files as they are: the 640 copies are 640 small files per table, which the lake would not have.
+
+Measured 3, the shape of the public demo's incident (2026-12-07): `taskset -c 0-7` (8 CPUs), `systemd-run --user --scope -p MemoryMax=10G`, `GOMEMLIMIT=4GiB`, no `GOMAXPROCS`, `query_memory: 3GB`, `lake.parse.workers: 4`, `syntax_nodes` off. The lake: golang/go crawled and parsed once, the parse tables copied 640 times under new blob ids (27.4 GB), and path_changes grown to 1.1 GB in 5,501 files averaging 200 KB (the compaction rule takes a table of more than 64 files under 1 MiB each). `ahto serve`, then a sync after a Go parse version bump (it crawls, compacts, parses with Supersede), a query every two seconds. On main DuckDB reports 48 threads under that 8-CPU affinity (head: 8 for the gateway's engine, 5 for a stage engine, 2 for a query worker). Peak anonymous memory of the scope in GiB per phase, two runs each:
+
+| Phase | main | head |
+|---|---|---|
+| before the sync | 0.54, 1.38 | 1.22, 1.22 |
+| crawl, derive and compaction | 4.13, 3.79 | 2.26, 2.28 |
+| parse with Supersede (22 to 24 s) | 2.65, 2.27 | 2.39, 2.45 |
+| rest of the job | 2.43, 2.13 | 1.96, 2.27 |
+| whole run | 4.13, 3.79 | 2.39, 2.45 |
+
+Sync wall time 30 s on main, 27 s on head. Neither was OOM-killed. Both hit the same DuckDB error as the demo, "Out of Memory Error" while rewriting path_changes in the compaction that follows the crawl (main at 2.8 GiB of 2.7 GiB, head at the 1.3 GiB share), and both left the files as they were. Every query was answered on head; on main one run refused 14 queries (resource exhausted). The demo's 8.3 to 10 GB was not reproduced (main peaked at 4.1 GiB here, on a smaller path_changes), but the phase that the demo's OOM error came from is the one the thread cap cuts most (4.1 to 2.3 GiB), and parse with Supersede is unchanged. The compaction of a table this size fails with half of `query_memory` as it does with all of it: a follow-up.
+
+Not proven: the 9.96 GB of the demo, and compaction or derive on a real large lake under half of `query_memory` (compaction fails at 3GB too on this one).
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

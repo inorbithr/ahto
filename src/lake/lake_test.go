@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
@@ -189,22 +190,24 @@ func TestGoMemoryLimit(t *testing.T) {
 		total uint64
 		want  int64
 	}{
-		{"4GB", 10 * gib, three4(10*gib) - 4_000_000_000},
-		{"50%", 10 * gib, three4(10*gib) - 5*gib},
+		// query_memory for the gateway's engine, and half of it more for the stage engine.
+		{"4GB", 10 * gib, 10 * gib / 4}, // 6 GB for DuckDB is over half of the host: cut, so Go keeps a quarter
+		{"3GB", 10 * gib, three4(10*gib) - 4_500_000_000},
+		{"20%", 20 * gib, three4(20*gib) - 6*gib},
 		{"95%", 10 * gib, 10 * gib / 4},
-		{"", 8 * gib, three4(8*gib) - 4*gib},
+		{"", 8 * gib, 8 * gib / 4}, // the default 50% and its share are 6 GiB of 8
 		{"4GB", 0, 0},
 		{"64GB", 10 * gib, 10 * gib / 4}, // query_memory above the host: the floor
 	} {
-		if got := (Limits{QueryMemory: c.query}).GoMemoryLimit(c.total); got != c.want {
+		if got := (Limits{QueryMemory: c.query}).GoMemoryLimit(c.total); got < c.want || got > c.want+1 { // a cut share rounds to a byte
 			t.Errorf("GoMemoryLimit(query %q, total %d) = %d, want %d", c.query, c.total, got, c.want)
 		}
 	}
 	// The demo case: Go plus DuckDB's budget leaves at least a fifth of the unit free.
 	const total = 10 * gib
-	go4 := (Limits{QueryMemory: "4GB"}).GoMemoryLimit(total)
-	if used := go4 + 4_000_000_000; used > int64(total)/5*4 {
-		t.Errorf("Go %d plus query 4GB = %d leaves under 20%% of %d", go4, used, total)
+	go3 := (Limits{QueryMemory: "3GB"}).GoMemoryLimit(total)
+	if used := go3 + (Limits{QueryMemory: "3GB"}).DuckDBBytes(total); used > int64(total)/5*4 {
+		t.Errorf("Go %d plus DuckDB 3GB and its stage share = %d leaves under 20%% of %d", go3, used, total)
 	}
 }
 
@@ -227,11 +230,13 @@ func TestParseWorkers(t *testing.T) {
 	}{
 		{"unknown memory", with("3GB", 0), 8, 0, 0, 8, "unknown memory"},
 		{"big host", with("50%", 0), 48, 247 * gib, 0, 48, "cpus"},
-		// 10 GiB: Go 7.5 GiB less 3 GB is 5.05 GB, DuckDB 3 GB, so 2.5 GiB stay free: 10 workers.
+		// 10 GiB: Go 7.5 GiB less 4.5 GB (the gateway's engine and the stage share) is 3.3 GiB, the
+		// gateway's engine 3 GB, so 3.9 GiB stay free for workers (a stage engine does not run
+		// while they parse): 15 workers.
 		{"demo unit, 8 CPUs", with("3GB", 0), 8, 10 * gib, 0, 8, "cpus"},
-		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 0, 10, "memory"},
-		{"4 GiB host", with("50%", 0), 64, 4 * gib, 0, 4, "memory"},
-		{"query takes most", with("95%", 0), 8, 10 * gib, 0, 1, "memory"},
+		{"demo unit, 64 CPUs", with("3GB", 0), 64, 10 * gib, 0, 15, "memory"},
+		{"4 GiB host", with("50%", 0), 64, 4 * gib, 0, 6, "memory"},
+		{"query takes most", with("95%", 0), 64, 10 * gib, 0, 16, "memory"},
 		{"tiny host", with("50%", 0), 8, 1 * gib, 0, 1, "memory"},
 		// GOMEMLIMIT=4GiB on a 100 GiB host: 96 GiB less 3 GB is 93 GiB free, 372 workers, so
 		// the CPUs; with 40 GiB of host and GOMEMLIMIT 30GiB, 7 GiB are free: 28 workers.
@@ -244,6 +249,82 @@ func TestParseWorkers(t *testing.T) {
 		if got != c.want || rule != c.rule {
 			t.Errorf("%s: ParseWorkers = %d by %q, want %d by %q", c.name, got, rule, c.want, c.rule)
 		}
+	}
+}
+
+// The DuckDB thread count follows the engine's memory: fewer threads when the limit holds
+// fewer at EngineThreadBytes each, the CPUs when it holds enough, and
+// lake.limits.query_threads over both.
+func TestEngineThreads(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		name    string
+		threads int
+		memory  string
+		procs   int
+		total   uint64
+		want    int
+		rule    string
+	}{
+		{"no limit", 0, "", 48, 247 * gib, 48, "unknown memory"},
+		{"bad limit", 0, "lots", 48, 247 * gib, 48, "unknown memory"},
+		{"demo engine, 48 CPUs", 0, "3GB", 48, 247 * gib, 11, "memory"},
+		{"demo stage engine, 48 CPUs", 0, "1464844KiB", 48, 247 * gib, 5, "memory"},
+		{"demo engine, 8 CPUs", 0, "3GB", 8, 10 * gib, 8, "cpus"},
+		{"share of the host", 0, "50%", 64, 8 * gib, 16, "memory"},
+		{"tiny limit", 0, "64MiB", 8, 10 * gib, 1, "memory"},
+		{"setting wins", 2, "3GB", 48, 247 * gib, 2, "setting"},
+		{"setting above memory", 32, "256MiB", 8, 10 * gib, 32, "setting"},
+	} {
+		got, rule := (Limits{QueryThreads: c.threads}).EngineThreads(c.procs, c.memory, c.total)
+		if got != c.want || rule != c.rule {
+			t.Errorf("%s: EngineThreads = %d by %q, want %d by %q", c.name, got, rule, c.want, c.rule)
+		}
+	}
+	if err := (Settings{Limits: Limits{QueryThreads: -1}}).Validate(); err == nil || !strings.Contains(err.Error(), "query_threads") {
+		t.Errorf("a negative query_threads: %v", err)
+	}
+}
+
+// A stage engine gets lake.limits.stage_memory, else half of query_memory, as a size; the
+// gateway's engine and the stage share together are held to half of the host, so the Go limit
+// keeps a quarter and a quarter stays free.
+func TestStageMemory(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		query, stage string
+		total        uint64
+		wantStage    string
+		wantQuery    string
+	}{
+		{"3GB", "", 10 * gib, "1464843KiB", "3GB"},
+		{"4GiB", "", 40 * gib, "2097152KiB", "4GiB"},
+		// The default 50% and its half share are 75%: cut to 33% and 17%.
+		{"50%", "", 40 * gib, "6990506KiB", "13981013KiB"},
+		{"3GB", "2GB", 10 * gib, "1953125KiB", "3GB"},
+		{"", "", 8 * gib, "", ""},
+		// Over half of the host: both are cut by the same factor. 4 GiB and 2 GiB of 8 GiB: 2.67 and 1.33.
+		{"50%", "", 8 * gib, "1398101KiB", "2796202KiB"},
+		{"3GB", "6GB", 10 * gib, "3495253KiB", "1747626KiB"},
+	} {
+		l := Limits{QueryMemory: c.query, StageMemory: c.stage}
+		if got := l.StageLimit(c.total); got != c.wantStage {
+			t.Errorf("StageLimit(query %q stage %q, %d) = %q, want %q", c.query, c.stage, c.total, got, c.wantStage)
+		}
+		if got := l.QueryLimit(c.total); got != c.wantQuery {
+			t.Errorf("QueryLimit(query %q stage %q, %d) = %q, want %q", c.query, c.stage, c.total, got, c.wantQuery)
+		}
+	}
+	// Whatever the settings, Go's limit and DuckDB's two budgets leave a quarter of the host.
+	for _, c := range []Limits{{QueryMemory: "3GB"}, {QueryMemory: "4GB"}, {QueryMemory: "95%"}, {}, {QueryMemory: "3GB", StageMemory: "9GB"}, {QueryMemory: "64GB"}} {
+		for _, total := range []uint64{4 * gib, 10 * gib, 64 * gib} {
+			if used := c.GoMemoryLimit(total) + c.DuckDBBytes(total); used > int64(total)/4*3 {
+				t.Errorf("%+v on %d: Go %d plus DuckDB %d = %d, over 75%%", c, total, c.GoMemoryLimit(total), c.DuckDBBytes(total), used)
+			}
+		}
+	}
+	if err := (Settings{Limits: Limits{StageMemory: "lots"}}).Validate(); err == nil || !strings.Contains(err.Error(), "stage_memory") {
+		t.Errorf("a bad stage_memory: %v", err)
 	}
 }
 
@@ -476,5 +557,33 @@ func TestManifestRejectsNonLocalPaths(t *testing.T) {
 	}
 	if _, err := decodeManifest(strings.NewReader(string(b)), "lake1"); err != nil {
 		t.Errorf("a local-path manifest was rejected: %v", err)
+	}
+}
+
+// When query_memory and stage_memory are cut to fit half of the host, one warning says so, once
+// per process; budgets that fit say nothing.
+func TestBudgetCutWarns(t *testing.T) {
+	const gib = 1 << 30
+	var out bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&out)
+	defer func() { log.Logger = old }()
+	warned.Clear()
+
+	(Limits{QueryMemory: "3GB"}).DuckDBBytes(10 * gib) // 4.5 GB of 5.4 GB: fits
+	if out.Len() != 0 {
+		t.Fatalf("a warning for budgets that fit: %s", out.String())
+	}
+	l := Limits{QueryMemory: "4GB"} // 4 GB and 2 GB are over half of 10 GiB
+	l.DuckDBBytes(10 * gib)
+	l.StageLimit(10 * gib)
+	l.QueryLimit(10 * gib)
+	if n := strings.Count(out.String(), "\n"); n != 1 {
+		t.Fatalf("%d warning lines, want 1: %q", n, out.String())
+	}
+	for _, want := range []string{`"level":"warn"`, `"query_memory":4000000000`, `"query_memory_now":3579139413`, `"stage_memory":2000000000`, `"stage_memory_now":1789569706`, "cut so both fit half"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("warning %q misses %s", out.String(), want)
+		}
 	}
 }

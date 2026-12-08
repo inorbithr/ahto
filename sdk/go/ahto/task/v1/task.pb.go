@@ -1417,7 +1417,8 @@ func (x *TreeNode) GetRollup() *Rollup {
 // AddTaskRequest is the input of AddTask.
 type AddTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The parent. Empty adds a project.
+	// The parent. Empty adds a project. A done or dropped parent is refused (guard
+	// parent_closed): reopen it first.
 	ParentId string `protobuf:"bytes,1,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
 	// A short title. Required.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
@@ -2675,7 +2676,7 @@ type ListNextResponse struct {
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Set when no task is ready but open tasks are in backlog: it says how many and how
-	// to make one ready.
+	// to make one ready. Also set when no task is open at all (every task is done or dropped).
 	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2829,6 +2830,8 @@ type PlanTasksResponse struct {
 	EndsOn string `protobuf:"bytes,5,opt,name=ends_on,json=endsOn,proto3" json:"ends_on,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,6,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Set when no task is open under the root: every task is done or dropped, or there are none.
+	Hint          string `protobuf:"bytes,7,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2901,6 +2904,13 @@ func (x *PlanTasksResponse) GetEndsOn() string {
 func (x *PlanTasksResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *PlanTasksResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -3055,7 +3065,7 @@ func (x *PlanItem) GetDueOn() string {
 // Miss is a task that is late or cannot fit.
 type Miss struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The task that cannot be planned in time: only its id and title, read the rest
+	// The task that cannot be planned in time: its id, title and hours, read the rest
 	// with GetTask.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// overdue (its due day is before the plan starts), after_due (the plan ends it after
@@ -3212,6 +3222,8 @@ type GetChainResponse struct {
 	CycleIds []string `protobuf:"bytes,3,rep,name=cycle_ids,json=cycleIds,proto3" json:"cycle_ids,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,4,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Set when no task is open under the root: every task is done or dropped, or there are none.
+	Hint          string `protobuf:"bytes,5,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3270,6 +3282,13 @@ func (x *GetChainResponse) GetCycleIds() []string {
 func (x *GetChainResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *GetChainResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -3364,6 +3383,8 @@ type ListLateResponse struct {
 	Tasks []*Miss `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Set when no task is open under the root: every task is done or dropped, or there are none.
+	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3408,6 +3429,13 @@ func (x *ListLateResponse) GetTasks() []*Miss {
 func (x *ListLateResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListLateResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -3867,9 +3895,9 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\ropen_children\x18\x04 \x01(\x05R\fopenChildren\x12,\n" +
 	"\x06rollup\x18\x05 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\x12(\n" +
 	"\x05links\x18\x06 \x03(\v2\x12.ahto.task.v1.LinkR\x05links\x12\x1a\n" +
-	"\bcomments\x18\a \x01(\x05R\bcomments\"\xa0\x01\n" +
-	"\x0eGetTreeRequest\x12\x13\n" +
-	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12\x14\n" +
+	"\bcomments\x18\a \x01(\x05R\bcomments\"\x9b\x01\n" +
+	"\x0eGetTreeRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12'\n" +
 	"\x0finclude_deleted\x18\x03 \x01(\bR\x0eincludeDeleted\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -3979,14 +4007,15 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\xe7\x01\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xfb\x01\n" +
 	"\x11PlanTasksResponse\x12)\n" +
 	"\x04days\x18\x01 \x03(\v2\x15.ahto.task.v1.PlanDayR\x04days\x12*\n" +
 	"\x06misses\x18\x02 \x03(\v2\x12.ahto.task.v1.MissR\x06misses\x12\x18\n" +
 	"\aplanned\x18\x03 \x01(\x05R\aplanned\x12 \n" +
 	"\vunestimated\x18\x04 \x01(\x05R\vunestimated\x12\x17\n" +
 	"\aends_on\x18\x05 \x01(\tR\x06endsOn\x12&\n" +
-	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken\"_\n" +
+	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken\x12\x12\n" +
+	"\x04hint\x18\a \x01(\tR\x04hint\"_\n" +
 	"\aPlanDay\x12\x10\n" +
 	"\x03day\x18\x01 \x01(\tR\x03day\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12,\n" +
@@ -4007,22 +4036,24 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x03 \x01(\tR\tpageToken\"\x97\x01\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\xab\x01\n" +
 	"\x10GetChainResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12\x1b\n" +
 	"\tcycle_ids\x18\x03 \x03(\tR\bcycleIds\x12&\n" +
-	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\"\xa5\x01\n" +
+	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\x12\x12\n" +
+	"\x04hint\x18\x05 \x01(\tR\x04hint\"\xa5\x01\n" +
 	"\x0fListLateRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
 	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
 	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"d\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"x\n" +
 	"\x10ListLateResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.MissR\x05tasks\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"I\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\"I\n" +
 	"\x11WatchTasksRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1b\n" +
 	"\tafter_hlc\x18\x02 \x01(\tR\bafterHlc\"6\n" +

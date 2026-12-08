@@ -104,7 +104,7 @@ answered from memory;
 `truncated`), as `git diff-tree -p` prints it; `path` keeps the changes under a path and
 `max_bytes` (default 1 MiB, at most 3 MiB, so the answer fits the gateway's 4 MiB message) cuts it at a whole line. `ahto show` prints it. To search diffs: the
 commits that changed a path are `history`, `changes_since` with `path` or the `path_changes`
-table, and the commits that added or removed an exact text are `introduced_by`.
+table, and the commits that added or removed an exact text are `introduced_by`; with `match=regex` its `text` is a regular expression (RE2, at most 1000 bytes, not empty-matching) and it lists the commits that change how many times it matches in a file, as `git log -S --pickaxe-regex`. An invalid pattern is `invalid_argument`.
 `changes_since` takes `rev` (a branch, tag, commit id or a short id) and gives the
 commits after it that are reachable from the head, newest first, merges left out: commit,
 time, author (no email), subject, body, the files and the paths. `path` keeps the commits
@@ -299,7 +299,7 @@ The gRPC health service answers without the token. Errors use the gateway's gRPC
 
 Each statement runs in a worker process of the same binary, as the gateway's client SQL
 does (`src/source/isolate.go`): an operating-system cap on CPU time and, on Linux, memory,
-DuckDB's `memory_limit` from `lake.limits.query_memory` shared by the worker slots, and the
+DuckDB's `memory_limit` from `lake.limits.query_memory` (cut with `stage_memory` to half of the host's memory when they are over) shared by the worker slots, and the
 statement's timeout. A statement past a cap ends its own worker alone: the answer is
 `DEADLINE_EXCEEDED` ("ran past its timeout") or `RESOURCE_EXHAUSTED` (the memory cap), and the
 next statement is answered. The workers share `lake.limits.query_wait` for a free slot with

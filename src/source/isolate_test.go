@@ -221,6 +221,9 @@ func TestQueryWorkerEveryPath(t *testing.T) {
 // lake.limits.query_running run at once, in every mode.
 func TestQueryWorkerBounds(t *testing.T) {
 	l := lake.Limits{QueryMemory: "8GiB", QueryRunning: 4}
+	old := hostMemory
+	defer func() { hostMemory = old }()
+	hostMemory = func() uint64 { return 64 << 30 } // 8GiB and its stage share fit half of the host
 	memory, c := workerCaps(l, time.Second, 4)
 	if memory != "2097152KiB" {
 		t.Errorf("a worker's memory is %s, want a quarter of 8GiB", memory)
@@ -228,6 +231,18 @@ func TestQueryWorkerBounds(t *testing.T) {
 	if want := uint64(2<<30)*3/2 + memoryHeadroom; c.Memory != want {
 		t.Errorf("a worker's address space cap is %d, want %d", c.Memory, want)
 	}
+	// On an 8 GiB host query_memory and the stage share are cut to half of it (2.67 GiB and
+	// 1.33 GiB), so the workers together stay within the cut value; the address space cap keeps
+	// its 4 GiB of headroom.
+	hostMemory = func() uint64 { return 8 << 30 }
+	memory, c = workerCaps(l, time.Second, 4)
+	if memory != "699050KiB" {
+		t.Errorf("a worker's memory on an 8 GiB host is %s, want a quarter of 2.67 GiB", memory)
+	}
+	if want := uint64(699050<<10)*3/2 + memoryHeadroom; c.Memory < want || c.Memory > want+2048 { // the size is rounded to KiB
+		t.Errorf("a worker's address space cap on an 8 GiB host is %d, want %d", c.Memory, want)
+	}
+	hostMemory = func() uint64 { return 64 << 30 }
 	if got := workerSlots(l); got != 4 {
 		t.Errorf("worker slots %d, want 4", got)
 	}

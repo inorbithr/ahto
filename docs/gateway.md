@@ -419,7 +419,7 @@ naming the guard: `dependencies_done` (doing while a dependency is open), `open_
 (done while a child is open), `evidence` (done with no evidence and no pull request) and
 `reason` (dropped, or leaving done, without one). These four are skipped by a
 `force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
-`dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
+`dependency_cycle`, `missing`, `state` and `parent_closed` (an open task added or moved under a done or dropped parent) keep the tree whole and cannot be forced. Over REST
 a refusal is HTTP 400, and its `details` name their fields in snake_case (`task_ids`) like the body
 of every answer. Until 2026-12-02 the REST details used camelCase (`taskIds`); a client that read those keys must read
 the snake_case ones. This holds for the `Conflict` detail too: its `current` task has `due_on`,
