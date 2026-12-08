@@ -2497,4 +2497,3 @@ before), `TestFetchLeavesNoDescriptors`.
 
 Not proven: that the demo's failed fetch was this limit (the demo's soft limit and pack count
 at 12:19 were not recorded), and one demo hour with at most one build per index.
-||||||| 94211c3e
