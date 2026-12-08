@@ -2392,7 +2392,9 @@ php-src; 8.6 GB lake), cat-file children of the gateway sampled every 15 s:
 The streams opened during the warm are all gone about 90 s after the warm's last read; the
 base holds its 473 MB for as long as the gateway runs. Gateway RSS beside them was not
 changed by this (the warm's own working set, 1.3 to 2.4 GB in both runs, moves with GC).
-BENCH_PLACEHOLDER
+Speed, 2026-12-08, back to back against main (74eb78f7), three interleaved runs, medians, on a
+shared host: `BenchmarkGetFile*` between -3.5% and +2.3%, `BenchmarkSearch*` between -0.6% and
++2.7%, `BenchmarkMCPCall` between -1.6% and +3.1%. No variant is slower beyond noise.
 
 Not proven: the demo's own lake (kernel, rust) with the kernel's 340 MB stream; a read
 that lands exactly as the timer fires only waits for the lock and reopens (covered by the
