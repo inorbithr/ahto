@@ -680,3 +680,29 @@ func TestClaudeCostOnlyForAnthropic(t *testing.T) {
 		}
 	}
 }
+
+// ProjectOnly loads the project's settings and nothing of the user's; Isolated still wins.
+func TestClaudeProjectOnlySettings(t *testing.T) {
+	a := newClaude(Config{Auth: AuthSubscription, Model: "m1"}, nil, true)
+	args := a.args(Task{ProjectOnly: true}, false)
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "project" {
+		t.Errorf("project only: %v", args)
+	}
+	args = a.args(Task{ProjectOnly: true, Isolated: true}, false)
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "" || slices.Contains(args[i+1:], "--setting-sources") {
+		t.Errorf("isolated wins: %v", args)
+	}
+}
+
+// The init line's apiKeySource reaches Task.OnInit; other lines do not.
+func TestClaudeInitKeySource(t *testing.T) {
+	var got []string
+	p := &claudeParser{names: map[string]string{}, onInit: func(s string) { got = append(got, s) }}
+	p.line([]byte(`{"type":"system","subtype":"init","apiKeySource":"none"}`))
+	p.line([]byte(`{"type":"system","subtype":"other","apiKeySource":"x"}`))
+	p.line([]byte(`{"type":"system","subtype":"init"}`))
+	p.line([]byte(`{"type":"result","result":"x"}`))
+	if len(got) != 2 || got[0] != "none" || got[1] != "" {
+		t.Errorf("OnInit saw %q", got)
+	}
+}

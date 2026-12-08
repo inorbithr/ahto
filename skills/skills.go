@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -27,6 +29,29 @@ type Skill struct {
 type File struct {
 	Path string
 	Data []byte
+}
+
+// Write copies every skill into root/<name>/, as ahto setup does for a user folder, and
+// returns the skill names. A bench arm uses it for a project folder (<dir>/.claude/skills).
+func Write(root string) ([]string, error) {
+	all, err := All()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, sk := range all {
+		for _, f := range sk.Files {
+			p := filepath.Join(root, sk.Name, filepath.FromSlash(f.Path))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // a skill is public text the agent reads
+				return nil, err
+			}
+			if err := os.WriteFile(p, f.Data, 0o644); err != nil { //nolint:gosec // a skill is public text the agent reads
+				return nil, err
+			}
+		}
+		names = append(names, sk.Name)
+	}
+	return names, nil
 }
 
 // All gives every skill ahto ships, in name order.
