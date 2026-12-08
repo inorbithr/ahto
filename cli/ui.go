@@ -6,11 +6,17 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"time"
 
+	qrcode "github.com/skip2/go-qrcode"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/protobuf/proto"
 
@@ -28,12 +34,18 @@ func UICommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "ui",
 		Category: "Gateway",
-		Usage:    "print a one-time code that signs the web UI in as this node's owner",
+		Usage:    "open the web UI in the browser, signed in as this node's owner",
 		Description: "With identity on, the gateway asks every caller for a session. `ahto ui` signs a " +
 			"challenge with this node's key, over loopback, and prints a code that works once, for " +
 			"five minutes, from this machine only. A new code replaces the last. A gateway with " +
-			"protocol.allow_remote set mints none.",
-		Flags: []ucli.Flag{listenFlag},
+			"protocol.allow_remote set mints none. It opens the sign-in address in the default " +
+			"browser when it can (best effort, never an error), and prints the code, the address and " +
+			"a QR of it for a phone. --print only prints; --url puts another origin in the address " +
+			"and the QR.",
+		Flags: []ucli.Flag{listenFlag,
+			&ucli.BoolFlag{Name: "print", Usage: "print the code, address and QR; do not open a browser"},
+			&ucli.StringFlag{Name: "url", Usage: "origin a phone or browser reaches the gateway at (default: the address this machine dials)"},
+		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			base, err := gatewayBase(ctx, cmd)
 			if err != nil {
@@ -43,11 +55,71 @@ func UICommand() *ucli.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.Root().Writer, "code: %s (works once, until %s)\nopen: %s/#%s\n",
-				res.GetCode(), res.GetExpiresAt().AsTime().Local().Format(time.TimeOnly), base, res.GetCode())
-			return err
+			origin := base
+			if u := cmd.String("url"); u != "" {
+				origin = strings.TrimRight(u, "/")
+			}
+			w := cmd.Root().Writer
+			link := origin + "/#" + res.GetCode()
+			_, _ = fmt.Fprintf(w, "code: %s (works once, until %s)\nopen: %s\n",
+				res.GetCode(), res.GetExpiresAt().AsTime().Local().Format(time.TimeOnly), link)
+			presentLink(w, link, !cmd.Bool("print") && canOpenBrowser())
+			return nil
 		},
 	}
+}
+
+// presentLink prints the QR of link and, when open is set, tries the browser: a failure is
+// a note, never an error.
+func presentLink(w io.Writer, link string, open bool) {
+	printQR(w, link)
+	if open {
+		if err := openBrowser(link); err != nil {
+			_, _ = fmt.Fprintf(w, "(could not open a browser: %v)\n", err)
+		}
+	}
+}
+
+// printQR writes a terminal QR of link to w, and nothing when it cannot be encoded.
+func printQR(w io.Writer, link string) {
+	q, err := qrcode.New(link, qrcode.Low)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nscan to sign in on a phone:\n%s", q.ToSmallString(false))
+}
+
+// canOpenBrowser reports whether opening a browser can plausibly work: output is a
+// terminal, this is not a container, and on Linux a display exists.
+func canOpenBrowser() bool {
+	if fi, err := os.Stdout.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return false
+	}
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return false
+	}
+	return true
+}
+
+// openBrowser opens link in the default browser; a variable so tests do not launch one.
+var openBrowser = func(link string) error {
+	var c *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		c = exec.Command("open", link) //nolint:gosec // link is our own origin and code, passed as one argument, no shell
+	case "windows":
+		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", link) //nolint:gosec // link is our own origin and code, passed as one argument, no shell
+	default:
+		c = exec.Command("xdg-open", link) //nolint:gosec // link is our own origin and code, passed as one argument, no shell
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	go func() { _ = c.Wait() }()
+	return nil
 }
 
 var listenFlag = gatewayFlag("")

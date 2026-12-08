@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -42,4 +43,40 @@ func TestListenTarget(t *testing.T) {
 			t.Errorf("listenTarget(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestPresentLink(t *testing.T) {
+	const link = "http://127.0.0.1:8088/#abc123"
+	orig := openBrowser
+	t.Cleanup(func() { openBrowser = orig })
+
+	t.Run("print only prints a QR and opens nothing", func(t *testing.T) {
+		openBrowser = func(string) error { t.Fatal("opened a browser"); return nil }
+		var b strings.Builder
+		presentLink(&b, link, false)
+		if !strings.Contains(b.String(), "scan to sign in") || !strings.ContainsAny(b.String(), "█▀▄") {
+			t.Errorf("no QR in %q", b.String())
+		}
+	})
+	t.Run("opens the link", func(t *testing.T) {
+		var got string
+		openBrowser = func(l string) error { got = l; return nil }
+		presentLink(&strings.Builder{}, link, true)
+		if got != link {
+			t.Errorf("opened %q, want %q", got, link)
+		}
+	})
+	t.Run("a failed open is a note, not an error", func(t *testing.T) {
+		openBrowser = func(string) error { return errors.New("no xdg-open") }
+		var b strings.Builder
+		presentLink(&b, link, true)
+		if !strings.Contains(b.String(), "could not open a browser: no xdg-open") {
+			t.Errorf("no note in %q", b.String())
+		}
+	})
+	t.Run("not a terminal means no auto-open", func(t *testing.T) {
+		if canOpenBrowser() {
+			t.Skip("tests run on a terminal")
+		}
+	})
 }
