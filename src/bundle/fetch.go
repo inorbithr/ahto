@@ -23,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/internal/redirect"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/retry"
 )
@@ -118,25 +119,18 @@ func (f *Fetcher) checkSpace(dir string, bytes int64) error {
 func (f *Fetcher) retry() retry.Policy { return retry.Policy{Attempts: f.Attempts, Sleep: f.Sleep} }
 
 func (f *Fetcher) client() *http.Client {
-	c := &http.Client{Timeout: 10 * time.Minute}
-	if f.Client != nil {
-		cp := *f.Client
-		c = &cp
+	c := f.Client
+	if c == nil {
+		c = &http.Client{Timeout: 10 * time.Minute}
 	}
-	prev := c.CheckRedirect
-	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if err := checkScheme(req.URL); err != nil {
+	// A bucket may sit behind a CDN on another host: any host, but https (or this machine).
+	p := redirect.Policy{AnyHost: true, Scheme: func(u *url.URL) error {
+		if err := checkScheme(u); err != nil {
 			return fmt.Errorf("bundle: refusing a redirect: %w", err)
 		}
-		if prev != nil {
-			return prev(req, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("bundle: stopped after 10 redirects")
-		}
 		return nil
-	}
-	return c
+	}}
+	return p.Client(c)
 }
 
 // keyURL is the public URL of a bucket key.

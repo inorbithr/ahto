@@ -88,3 +88,18 @@ func TestJevShapeIsPinned(t *testing.T) {
 		}
 	}
 }
+
+// A provider follows no redirect: the key stays on the host it was built for.
+func TestProvidersFollowNoRedirect(t *testing.T) {
+	asked := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c := NewJev(srv.URL, "m", "key").client
+	if err := postJSON(t.Context(), c, srv.URL, "key", map[string]string{}, &struct{}{}); err == nil || asked != 0 {
+		t.Errorf("err %v, other host asked %d times", err, asked)
+	}
+}

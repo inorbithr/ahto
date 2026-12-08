@@ -524,7 +524,11 @@ func (t *trainer) applyActions(ctx context.Context, u Update) error {
 			return sha, nil
 		}
 		ref := "refs/tags/" + u.To
-		out, err := t.git(ctx, "ls-remote", "--tags", base+"/"+u.Name, ref, ref+"^{}")
+		url, err := git.SameHostURL(ctx, base+"/"+u.Name)
+		if err != nil {
+			return "", err
+		}
+		out, err := t.git(ctx, "-c", NoRedirect, "ls-remote", "--tags", url, ref, ref+"^{}")
 		if err != nil {
 			return "", err
 		}

@@ -8,11 +8,13 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/redirect"
 )
 
 // ErrRedirectedAway is a git remote that sends the fetch to another host, or from https
 // to http.
-var ErrRedirectedAway = errors.New("redirect to another host")
+var ErrRedirectedAway = redirect.ErrCrossHost
 
 // redirectProbeTimeout bounds the one request SameHostURL makes.
 const redirectProbeTimeout = 30 * time.Second
@@ -38,18 +40,13 @@ func SameHostURL(ctx context.Context, rawURL string) (string, error) {
 	if err != nil {
 		return rawURL, nil
 	}
-	c := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Host != via[0].URL.Host || (via[0].URL.Scheme == "https" && r.URL.Scheme != "https") {
-			return ErrRedirectedAway
+	resp, err := redirect.Policy{}.Client(nil).Do(req)
+	if errors.Is(err, redirect.ErrCrossHost) || errors.Is(err, redirect.ErrDowngrade) {
+		why := "redirects to another host"
+		if errors.Is(err, redirect.ErrDowngrade) {
+			why = "redirects from https to http"
 		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
-	}}
-	resp, err := c.Do(req)
-	if errors.Is(err, ErrRedirectedAway) {
-		return "", fmt.Errorf("git: %s redirects to another host, which a fetch does not follow; give the final address: %w", Redact(rawURL), ErrRedirectedAway)
+		return "", fmt.Errorf("git: %s %s, which a fetch does not follow; give the final address: %w", Redact(rawURL), why, ErrRedirectedAway)
 	}
 	if err != nil {
 		// Unreachable or not http: git reports it with its own words.
