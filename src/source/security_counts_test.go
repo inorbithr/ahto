@@ -1,0 +1,113 @@
+package source
+
+import (
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// countsFixture syncs two small feeds and crawls a repository that pins one Go module in
+// its root go.mod and another only in a generator module (_gen/go.mod, set aside).
+func countsFixture(t *testing.T) (f *fixtureServer, repo string) {
+	t.Helper()
+	rec := func(id, extra string, affected ...string) string {
+		return `{"id":"` + id + `","aliases":["CVE-` + id[len(id)-4:] + `"],"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",` + extra + `
+"affected":[` + strings.Join(affected, ",") + `]}`
+	}
+	pkg := func(eco, name string) string {
+		return `{"package":{"ecosystem":"` + eco + `","name":"` + name + `"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"9.0.0"}]}]}`
+	}
+	serveFeeds(t,
+		fakeFeed{"osv:Go", advisory.OSV, osvZip(t, map[string]string{
+			"1.json": rec("GO-2026-0001", "", pkg("Go", "example.com/fetch")),
+			"2.json": rec("GO-2026-0002", "", pkg("Go", "example.com/gen")),
+			"3.json": rec("GO-2026-0003", `"withdrawn":"2026-11-02T10:00:00Z",`, pkg("Go", "example.com/other")), // withdrawn
+			"4.json": rec("GO-2026-0004", "", pkg("npm", "left-pad")),                                            // a Go feed record, no Go package
+		})},
+		fakeFeed{"osv:npm", advisory.OSV, osvZip(t, map[string]string{
+			"5.json": rec("GHSA-2026-0005", "", pkg("npm", "left-pad"), pkg("Go", "example.com/both")), // names a Go package, other feed
+			"6.json": rec("GO-2026-0001", "", pkg("Go", "example.com/fetch")),                          // an id the Go feed gave first
+			"7.json": rec("GHSA-2026-0007", "", pkg("Go", "example.com/gen")),                          // a second advisory for the aside module
+		})})
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "go.mod", "module x\n\ngo 1.25\n\nrequire example.com/fetch v1.4.0\n", "root")
+	gittest.Commit(t, w, "_gen/go.mod", "module x/gen\n\ngo 1.25\n\nrequire example.com/gen v1.0.0\n", "gen")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f = serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	return f, repos.GetRepositories()[0].GetId()
+}
+
+// TestDependencyAside (#1200): the dependency list says which vulnerable dependencies the
+// findings list sets aside, with the same reason, so the two tabs agree.
+func TestDependencyAside(t *testing.T) {
+	f, repo := countsFixture(t)
+	var dl securityv1.ListDependenciesResponse
+	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "vulnerable_only": {"true"}}, &dl)
+	if dl.GetTotal() != 2 || dl.GetAside() != 1 {
+		t.Fatalf("vulnerable dependencies = %v", &dl)
+	}
+	for _, d := range dl.GetDependencies() {
+		want := map[string]string{"example.com/fetch": "", "example.com/gen": "tooling"}[d.GetName()]
+		if d.GetAside() != want {
+			t.Errorf("%s aside = %q, want %q", d.GetName(), d.GetAside(), want)
+		}
+	}
+	// The aside count is dependencies; the findings list counts advisories. example.com/gen has
+	// two advisories, so one dependency set aside is two findings set aside.
+	var fl securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"vulnerable_dependency"}}, &fl)
+	if fl.GetTotal() != 1 || fl.GetAside() != 2 || dl.GetAside() != 1 {
+		t.Fatalf("findings total %d aside %d, dependencies aside %d", fl.GetTotal(), fl.GetAside(), dl.GetAside())
+	}
+}
+
+// TestFeedRecordsVersusFacet (#1201): Source.records counts what a feed gave (withdrawn and
+// no-Go-package records too, minus ids an earlier feed gave), the ecosystem facet counts
+// the advisories that name a package of the ecosystem from any feed, withdrawn left out.
+func TestFeedRecordsVersusFacet(t *testing.T) {
+	f, _ := countsFixture(t)
+	var src securityv1.GetSourcesResponse
+	f.rest(t, "/v1/security/sources", nil, &src)
+	records := map[string]int64{}
+	for _, s := range src.GetSources() {
+		records[s.GetName()] = s.GetRecords()
+	}
+	if records["osv:Go"] != 4 || records["osv:npm"] != 2 { // GO-2026-0001 in osv:npm is a duplicate
+		t.Fatalf("records = %v", records)
+	}
+	var page securityv1.SearchAdvisoriesResponse
+	f.rest(t, "/v1/security/advisories", nil, &page)
+	facet := map[string]int64{}
+	for _, e := range page.GetEcosystems() {
+		facet[e.GetValue()] = e.GetCount()
+	}
+	// Go: GO-0001, GO-0002 and the npm feed's GHSA-0005 and GHSA-0007; not the withdrawn GO-0003, not GO-0004.
+	if facet["Go"] != 4 || facet["npm"] != 2 || page.GetTotal() != 5 {
+		t.Fatalf("facet = %v total %d", facet, page.GetTotal())
+	}
+}

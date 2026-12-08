@@ -110,8 +110,8 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 	}
 	defer func() { _ = e.Close() }()
 
-	// An engine opened with no spill folder spills into its own folder under the system
-	// temporary folder, not DuckDB's .tmp in the working directory, and Close removes it.
+	// An engine opened with no spill folder spills into its own folder under the lake's
+	// tmp/, not DuckDB's .tmp in the working directory, and Close removes it.
 	e2, err := Open(t.Context(), l)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 		t.Fatal(err)
 	}
 	spill := e2.spill
-	if fi, err := os.Stat(spill); err != nil || !fi.IsDir() || filepath.Dir(spill) != filepath.Clean(os.TempDir()) || sr.Rows[0][0] != spill || spill == e.spill {
+	if fi, err := os.Stat(spill); err != nil || !fi.IsDir() || filepath.Dir(spill) != filepath.Clean(l.TmpDir()) || sr.Rows[0][0] != spill || spill == e.spill {
 		t.Fatalf("spill folder %q (DuckDB %v, first engine %q): %v", spill, sr.Rows[0][0], e.spill, err)
 	}
 	if err := e2.Close(); err != nil {
