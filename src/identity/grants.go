@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"

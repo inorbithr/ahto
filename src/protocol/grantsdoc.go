@@ -7,11 +7,11 @@ import (
 
 // GrantsDoc is docs/grants.md: one row per rpc of ahto's own protos with the need it
 // declares (atlas/rfc/0047, P3), generated so the table cannot go stale. It is part of the
-// security review of every change that touches an rpc's (ahto.base.v1.needs).
+// security review of every change that touches an rpc's (ahto.options.v1.needs).
 func GrantsDoc() []byte {
 	var b strings.Builder
 	b.WriteString("# Grants per rpc\n\n")
-	b.WriteString("Generated from the `(ahto.base.v1.needs)` option of every rpc by `mise run proto`; do not edit.\n")
+	b.WriteString("Generated from the `(ahto.options.v1.needs)` option of every rpc by `mise run proto`; do not edit.\n")
 	b.WriteString("Design: [RFC 0047](../atlas/rfc/0047-grants-between-member-and-admin.md). With identity on, a call\n")
 	b.WriteString("passes when the caller holds the grant the rpc needs, or `network.admin`, which holds every grant.\n")
 	b.WriteString("`public` needs no session, `session` any signed-in person (the rpc checks it is their own), and `read`\n")

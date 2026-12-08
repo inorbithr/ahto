@@ -20,7 +20,7 @@
 package identityv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -5995,7 +5995,7 @@ var File_ahto_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
+	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
 	"\x1cCreateSignInChallengeRequest\"\x85\x02\n" +
 	"\x1dCreateSignInChallengeResponse\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x129\n" +

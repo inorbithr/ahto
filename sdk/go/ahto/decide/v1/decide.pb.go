@@ -25,7 +25,7 @@
 package decidev1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -545,7 +545,7 @@ var File_ahto_decide_v1_decide_proto protoreflect.FileDescriptor
 
 const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
+	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
 	"\rDecideRequest\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12O\n" +
 	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0A\x02R\tquestions\x12\x1a\n" +

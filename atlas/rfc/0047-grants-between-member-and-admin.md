@@ -218,7 +218,7 @@ extend google.protobuf.MethodOptions {
 }
 ```
 
-and on each rpc, for example `option (ahto.base.v1.needs) = NEED_TASKS_WRITE;`. The extension
+and on each rpc, for example `option (ahto.options.v1.needs) = NEED_TASKS_WRITE;`. The extension
 number follows `tool = 51000`. One value per rpc (decided, D8): an rpc that would need two
 grants needs `network.admin`.
 
@@ -648,15 +648,20 @@ list, and role changes. The spec is unchanged: the log and the checks did not ch
 
 ### Chunk 3: every rpc declares its need; the name lists go (2026-12-08, issue #1187)
 
-Asked: put `(ahto.base.v1.needs)` on every rpc, add `TestEveryRpcDeclaresANeed` with its
+Asked: put `(ahto.options.v1.needs)` on every rpc, add `TestEveryRpcDeclaresANeed` with its
 companion checks, generate `docs/grants.md`, and make `Authorize` read the option instead
 of `adminOnly`, `adminRead`, `open` and the inline names (P3, P4, chunks 1 and 2).
 
-Found: `options.proto` shares its Go package with `base.proto`, which imports
-`identity.proto` (the authority status in `GetInfo`), so identity rpcs could not import the
-option (Go import cycle). Decided: `options.proto` keeps its proto package (`ahto.base.v1`,
-so `ahto.base.v1.tool` and `needs` keep their names on the wire) and gets its own Go
-package, `sdk/go/ahto/base/v1/options` (`optionsv1`). Four Go files changed an import.
+Found: `needs` shared `options.proto` (package `ahto.base.v1`) with `tool`. `base.proto`
+imports `identity.proto` (the authority status in `GetInfo`), and identity rpcs declare the
+option, so buf lint failed on the package cycle `ahto.base.v1 -> ahto.identity.v1 ->
+ahto.base.v1` and on two `go_package` values in one proto package (2026-12-08, PR #1197
+check-full). Checked first: no shared options or annotations package existed besides this
+file. Decided: `tool` and `ToolHints` stay in `ahto.base.v1` (`basev1`, unchanged); `Need`
+and `needs` (still extension 51001) move to their own package `ahto.options.v1`, in
+`proto/ahto/options/v1/options.proto`, with one Go package `sdk/go/ahto/options/v1`
+(`optionsv1`). The option is new and unreleased, so its wire name changed to
+`(ahto.options.v1.needs)` at no cost.
 
 Built, stacked on chunk 2 (#1196):
 

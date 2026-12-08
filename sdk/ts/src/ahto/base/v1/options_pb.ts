@@ -5,17 +5,17 @@
 // Options an ahto proto sets on its methods. The gateway reads them where it would
 // otherwise guess from the method's name or its HTTP verb.
 
-import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { enumDesc, extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { MethodOptions } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
-import type { Message, UnknownEnum } from "@bufbuild/protobuf";
+import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file ahto/base/v1/options.proto.
  */
 export const file_ahto_base_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("ChphaHRvL2Jhc2UvdjEvb3B0aW9ucy5wcm90bxIMYWh0by5iYXNlLnYxIqMBCglUb29sSGludHMSFgoJcmVhZF9vbmx5GAEgASgISACIAQESGAoLZGVzdHJ1Y3RpdmUYAiABKAhIAYgBARIXCgppZGVtcG90ZW50GAMgASgISAKIAQESEwoGc2VjcmV0GAQgASgISAOIAQFCDAoKX3JlYWRfb25seUIOCgxfZGVzdHJ1Y3RpdmVCDQoLX2lkZW1wb3RlbnRCCQoHX3NlY3JldCqjAQoETmVlZBIUChBORUVEX1VOU1BFQ0lGSUVEEAASDwoLTkVFRF9QVUJMSUMQARIQCgxORUVEX1NFU1NJT04QAhINCglORUVEX1JFQUQQAxIUChBORUVEX1RBU0tTX1dSSVRFEAQSFQoRTkVFRF9TT1VSQ0VfV1JJVEUQBRIWChJORUVEX1JVTlNfRElTUEFUQ0gQBhIOCgpORUVEX0FETUlOEAc6TQoEdG9vbBIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLiOAyABKAsyFy5haHRvLmJhc2UudjEuVG9vbEhpbnRzUgR0b29sOkoKBW5lZWRzEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuY4DIAEoDjISLmFodG8uYmFzZS52MS5OZWVkUgVuZWVkc0JBWj9naXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2Jhc2UvdjEvb3B0aW9ucztvcHRpb25zdjFiBnByb3RvMw", [file_google_protobuf_descriptor]);
+  fileDesc("ChphaHRvL2Jhc2UvdjEvb3B0aW9ucy5wcm90bxIMYWh0by5iYXNlLnYxIqMBCglUb29sSGludHMSFgoJcmVhZF9vbmx5GAEgASgISACIAQESGAoLZGVzdHJ1Y3RpdmUYAiABKAhIAYgBARIXCgppZGVtcG90ZW50GAMgASgISAKIAQESEwoGc2VjcmV0GAQgASgISAOIAQFCDAoKX3JlYWRfb25seUIOCgxfZGVzdHJ1Y3RpdmVCDQoLX2lkZW1wb3RlbnRCCQoHX3NlY3JldDpNCgR0b29sEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuI4DIAEoCzIXLmFodG8uYmFzZS52MS5Ub29sSGludHNSBHRvb2xCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
@@ -66,86 +66,6 @@ export const ToolHintsSchema: GenMessage<ToolHints> = /*@__PURE__*/
   messageDesc(file_ahto_base_v1_options, 0);
 
 /**
- * Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
- * The grant names are the ones the API, the refusal text and the docs use. Holding
- * network.admin holds every other grant. A write grant does not imply read.
- *
- * @generated from enum ahto.base.v1.Need
- */
-export const Need = {
-  /**
-   * Not declared: the gateway decides as it did before the rpc declared a need.
-   *
-   * @generated from enum value: NEED_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED: 0,
-
-  /**
-   * No session (sign-in, accept an invite).
-   *
-   * @generated from enum value: NEED_PUBLIC = 1;
-   */
-  PUBLIC: 1,
-
-  /**
-   * Any live session; the rpc checks that the call is about the caller's own.
-   *
-   * @generated from enum value: NEED_SESSION = 2;
-   */
-  SESSION: 2,
-
-  /**
-   * The grant read.
-   *
-   * @generated from enum value: NEED_READ = 3;
-   */
-  READ: 3,
-
-  /**
-   * The grant tasks.write: the writes of TaskService.
-   *
-   * @generated from enum value: NEED_TASKS_WRITE = 4;
-   */
-  TASKS_WRITE: 4,
-
-  /**
-   * The grant source.write. Not served yet: an rpc that declares it needs network.admin.
-   *
-   * @generated from enum value: NEED_SOURCE_WRITE = 5;
-   */
-  SOURCE_WRITE: 5,
-
-  /**
-   * The grant runs.dispatch. Not served yet: an rpc that declares it needs network.admin.
-   *
-   * @generated from enum value: NEED_RUNS_DISPATCH = 6;
-   */
-  RUNS_DISPATCH: 6,
-
-  /**
-   * The grant network.admin.
-   *
-   * @generated from enum value: NEED_ADMIN = 7;
-   */
-  ADMIN: 7,
-} as const;
-
-/**
- * Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
- * The grant names are the ones the API, the refusal text and the docs use. Holding
- * network.admin holds every other grant. A write grant does not imply read.
- *
- * @generated from enum ahto.base.v1.Need
- */
-export type Need = (typeof Need)[keyof typeof Need] | UnknownEnum;
-
-/**
- * Describes the enum ahto.base.v1.Need.
- */
-export const NeedSchema: GenEnum<Need> = /*@__PURE__*/
-  enumDesc(file_ahto_base_v1_options, 0);
-
-/**
  * The MCP tool hints of the rpc, for example
  * option (ahto.base.v1.tool) = {destructive: false};
  *
@@ -153,13 +73,4 @@ export const NeedSchema: GenEnum<Need> = /*@__PURE__*/
  */
 export const tool: GenExtension<MethodOptions, ToolHints> = /*@__PURE__*/
   extDesc(file_ahto_base_v1_options, 0);
-
-/**
- * What a caller must hold to call the rpc, for example
- * option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
- *
- * @generated from extension: ahto.base.v1.Need needs = 51001;
- */
-export const needs: GenExtension<MethodOptions, Need> = /*@__PURE__*/
-  extDesc(file_ahto_base_v1_options, 1);
 

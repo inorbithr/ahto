@@ -20,7 +20,7 @@
 package depsv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -733,7 +733,7 @@ var File_ahto_deps_v1_deps_proto protoreflect.FileDescriptor
 
 const file_ahto_deps_v1_deps_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/deps/v1/deps.proto\x12\fahto.deps.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"[\n" +
+	"\x17ahto/deps/v1/deps.proto\x12\fahto.deps.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"[\n" +
 	"\x13ListOutdatedRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x18\n" +

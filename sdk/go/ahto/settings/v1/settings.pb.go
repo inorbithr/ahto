@@ -15,7 +15,7 @@
 package settingsv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -429,7 +429,7 @@ var File_ahto_settings_v1_settings_proto protoreflect.FileDescriptor
 
 const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/settings/v1/settings.proto\x12\x10ahto.settings.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n" +
+	"\x1fahto/settings/v1/settings.proto\x12\x10ahto.settings.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n" +
 	"\x13ListSettingsRequest\"\xd9\x01\n" +
 	"\x14ListSettingsResponse\x125\n" +
 	"\bsettings\x18\x01 \x03(\v2\x19.ahto.settings.v1.SettingR\bsettings\x12\x1a\n" +

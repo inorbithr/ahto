@@ -22,12 +22,12 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
-from ahto.base.v1 import options_pb2 as ahto_dot_base_dot_v1_dot_options__pb2
+from ahto.options.v1 import options_pb2 as ahto_dot_options_dot_v1_dot_options__pb2
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1b\x61hto/decide/v1/decide.proto\x12\x0e\x61hto.decide.v1\x1a\x1a\x61hto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n\rDecideRequest\x12\x14\n\x05state\x18\x01 \x01(\tR\x05state\x12O\n\tquestions\x18\x02 \x03(\x0b\x32,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0\x41\x02R\tquestions\x12\x1a\n\x08provider\x18\x03 \x01(\tR\x08provider\x12!\n\tthreshold\x18\x04 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x1aV\n\x0eQuestionsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12.\n\x05value\x18\x02 \x01(\x0b\x32\x18.ahto.decide.v1.QuestionR\x05value:\x02\x38\x01\x42\x0c\n\n_threshold\"\x92\x01\n\x08Question\x12\x30\n\x04type\x18\x01 \x01(\x0e\x32\x1c.ahto.decide.v1.QuestionTypeR\x04type\x12\"\n\x0cinstructions\x18\x02 \x01(\tR\x0cinstructions\x12\x18\n\x07options\x18\x03 \x03(\tR\x07options\x12\x16\n\x06levels\x18\x04 \x03(\tR\x06levels\"\xbd\x02\n\x0e\x44\x65\x63ideResponse\x12\x45\n\x07\x61nswers\x18\x01 \x03(\x0b\x32+.ahto.decide.v1.DecideResponse.AnswersEntryR\x07\x61nswers\x12\x1a\n\x08provider\x18\x02 \x01(\tR\x08provider\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x1d\n\nlatency_ms\x18\x04 \x01(\x03R\tlatencyMs\x12\x1f\n\x0b\x64\x65\x63ision_id\x18\x05 \x01(\tR\ndecisionId\x12\x1e\n\ncalibrated\x18\x06 \x01(\x08R\ncalibrated\x1aR\n\x0c\x41nswersEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12,\n\x05value\x18\x02 \x01(\x0b\x32\x16.ahto.decide.v1.AnswerR\x05value:\x02\x38\x01\"\xce\x01\n\x14RecordOutcomeRequest\x12$\n\x0b\x64\x65\x63ision_id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\ndecisionId\x12S\n\x08outcomes\x18\x02 \x03(\x0b\x32\x32.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryB\x03\xe0\x41\x02R\x08outcomes\x1a;\n\rOutcomesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x17\n\x15RecordOutcomeResponse\"\xbf\x02\n\x06\x41nswer\x12\x16\n\x06\x63hoice\x18\x01 \x01(\tR\x06\x63hoice\x12\x14\n\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n\x05value\x18\x03 \x01(\x08R\x05value\x12 \n\x0bprobability\x18\x04 \x01(\x01R\x0bprobability\x12O\n\rprobabilities\x18\x05 \x03(\x0b\x32).ahto.decide.v1.Answer.ProbabilitiesEntryR\rprobabilities\x12\x1e\n\nconfidence\x18\x06 \x01(\x01R\nconfidence\x12\x1c\n\tabstained\x18\x07 \x01(\x08R\tabstained\x1a@\n\x12ProbabilitiesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\x01R\x05value:\x02\x38\x01*x\n\x0cQuestionType\x12\x1d\n\x19QUESTION_TYPE_UNSPECIFIED\x10\x00\x12\x18\n\x14QUESTION_TYPE_CHOICE\x10\x01\x12\x17\n\x13QUESTION_TYPE_SCORE\x10\x02\x12\x16\n\x12QUESTION_TYPE_BOOL\x10\x03\x32\x83\x02\n\rDecideService\x12\x62\n\x06\x44\x65\x63ide\x12\x1d.ahto.decide.v1.DecideRequest\x1a\x1e.ahto.decide.v1.DecideResponse\"\x19\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x0f\"\n/v1/decide:\x01*\x12\x8d\x01\n\rRecordOutcome\x12$.ahto.decide.v1.RecordOutcomeRequest\x1a%.ahto.decide.v1.RecordOutcomeResponse\"/\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02%\" /v1/decide/{decision_id}/outcome:\x01*B:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1b\x61hto/decide/v1/decide.proto\x12\x0e\x61hto.decide.v1\x1a\x1d\x61hto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n\rDecideRequest\x12\x14\n\x05state\x18\x01 \x01(\tR\x05state\x12O\n\tquestions\x18\x02 \x03(\x0b\x32,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0\x41\x02R\tquestions\x12\x1a\n\x08provider\x18\x03 \x01(\tR\x08provider\x12!\n\tthreshold\x18\x04 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x1aV\n\x0eQuestionsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12.\n\x05value\x18\x02 \x01(\x0b\x32\x18.ahto.decide.v1.QuestionR\x05value:\x02\x38\x01\x42\x0c\n\n_threshold\"\x92\x01\n\x08Question\x12\x30\n\x04type\x18\x01 \x01(\x0e\x32\x1c.ahto.decide.v1.QuestionTypeR\x04type\x12\"\n\x0cinstructions\x18\x02 \x01(\tR\x0cinstructions\x12\x18\n\x07options\x18\x03 \x03(\tR\x07options\x12\x16\n\x06levels\x18\x04 \x03(\tR\x06levels\"\xbd\x02\n\x0e\x44\x65\x63ideResponse\x12\x45\n\x07\x61nswers\x18\x01 \x03(\x0b\x32+.ahto.decide.v1.DecideResponse.AnswersEntryR\x07\x61nswers\x12\x1a\n\x08provider\x18\x02 \x01(\tR\x08provider\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x1d\n\nlatency_ms\x18\x04 \x01(\x03R\tlatencyMs\x12\x1f\n\x0b\x64\x65\x63ision_id\x18\x05 \x01(\tR\ndecisionId\x12\x1e\n\ncalibrated\x18\x06 \x01(\x08R\ncalibrated\x1aR\n\x0c\x41nswersEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12,\n\x05value\x18\x02 \x01(\x0b\x32\x16.ahto.decide.v1.AnswerR\x05value:\x02\x38\x01\"\xce\x01\n\x14RecordOutcomeRequest\x12$\n\x0b\x64\x65\x63ision_id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\ndecisionId\x12S\n\x08outcomes\x18\x02 \x03(\x0b\x32\x32.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryB\x03\xe0\x41\x02R\x08outcomes\x1a;\n\rOutcomesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x17\n\x15RecordOutcomeResponse\"\xbf\x02\n\x06\x41nswer\x12\x16\n\x06\x63hoice\x18\x01 \x01(\tR\x06\x63hoice\x12\x14\n\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n\x05value\x18\x03 \x01(\x08R\x05value\x12 \n\x0bprobability\x18\x04 \x01(\x01R\x0bprobability\x12O\n\rprobabilities\x18\x05 \x03(\x0b\x32).ahto.decide.v1.Answer.ProbabilitiesEntryR\rprobabilities\x12\x1e\n\nconfidence\x18\x06 \x01(\x01R\nconfidence\x12\x1c\n\tabstained\x18\x07 \x01(\x08R\tabstained\x1a@\n\x12ProbabilitiesEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\x01R\x05value:\x02\x38\x01*x\n\x0cQuestionType\x12\x1d\n\x19QUESTION_TYPE_UNSPECIFIED\x10\x00\x12\x18\n\x14QUESTION_TYPE_CHOICE\x10\x01\x12\x17\n\x13QUESTION_TYPE_SCORE\x10\x02\x12\x16\n\x12QUESTION_TYPE_BOOL\x10\x03\x32\x83\x02\n\rDecideService\x12\x62\n\x06\x44\x65\x63ide\x12\x1d.ahto.decide.v1.DecideRequest\x1a\x1e.ahto.decide.v1.DecideResponse\"\x19\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x0f\"\n/v1/decide:\x01*\x12\x8d\x01\n\rRecordOutcome\x12$.ahto.decide.v1.RecordOutcomeRequest\x1a%.ahto.decide.v1.RecordOutcomeResponse\"/\xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02%\" /v1/decide/{decision_id}/outcome:\x01*B:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -53,28 +53,28 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_DECIDESERVICE'].methods_by_name['Decide']._serialized_options = b'\310\363\030\007\202\323\344\223\002\017\"\n/v1/decide:\001*'
   _globals['_DECIDESERVICE'].methods_by_name['RecordOutcome']._loaded_options = None
   _globals['_DECIDESERVICE'].methods_by_name['RecordOutcome']._serialized_options = b'\310\363\030\007\202\323\344\223\002%\" /v1/decide/{decision_id}/outcome:\001*'
-  _globals['_QUESTIONTYPE']._serialized_start=1449
-  _globals['_QUESTIONTYPE']._serialized_end=1569
-  _globals['_DECIDEREQUEST']._serialized_start=139
-  _globals['_DECIDEREQUEST']._serialized_end=422
-  _globals['_DECIDEREQUEST_QUESTIONSENTRY']._serialized_start=322
-  _globals['_DECIDEREQUEST_QUESTIONSENTRY']._serialized_end=408
-  _globals['_QUESTION']._serialized_start=425
-  _globals['_QUESTION']._serialized_end=571
-  _globals['_DECIDERESPONSE']._serialized_start=574
-  _globals['_DECIDERESPONSE']._serialized_end=891
-  _globals['_DECIDERESPONSE_ANSWERSENTRY']._serialized_start=809
-  _globals['_DECIDERESPONSE_ANSWERSENTRY']._serialized_end=891
-  _globals['_RECORDOUTCOMEREQUEST']._serialized_start=894
-  _globals['_RECORDOUTCOMEREQUEST']._serialized_end=1100
-  _globals['_RECORDOUTCOMEREQUEST_OUTCOMESENTRY']._serialized_start=1041
-  _globals['_RECORDOUTCOMEREQUEST_OUTCOMESENTRY']._serialized_end=1100
-  _globals['_RECORDOUTCOMERESPONSE']._serialized_start=1102
-  _globals['_RECORDOUTCOMERESPONSE']._serialized_end=1125
-  _globals['_ANSWER']._serialized_start=1128
-  _globals['_ANSWER']._serialized_end=1447
-  _globals['_ANSWER_PROBABILITIESENTRY']._serialized_start=1383
-  _globals['_ANSWER_PROBABILITIESENTRY']._serialized_end=1447
-  _globals['_DECIDESERVICE']._serialized_start=1572
-  _globals['_DECIDESERVICE']._serialized_end=1831
+  _globals['_QUESTIONTYPE']._serialized_start=1452
+  _globals['_QUESTIONTYPE']._serialized_end=1572
+  _globals['_DECIDEREQUEST']._serialized_start=142
+  _globals['_DECIDEREQUEST']._serialized_end=425
+  _globals['_DECIDEREQUEST_QUESTIONSENTRY']._serialized_start=325
+  _globals['_DECIDEREQUEST_QUESTIONSENTRY']._serialized_end=411
+  _globals['_QUESTION']._serialized_start=428
+  _globals['_QUESTION']._serialized_end=574
+  _globals['_DECIDERESPONSE']._serialized_start=577
+  _globals['_DECIDERESPONSE']._serialized_end=894
+  _globals['_DECIDERESPONSE_ANSWERSENTRY']._serialized_start=812
+  _globals['_DECIDERESPONSE_ANSWERSENTRY']._serialized_end=894
+  _globals['_RECORDOUTCOMEREQUEST']._serialized_start=897
+  _globals['_RECORDOUTCOMEREQUEST']._serialized_end=1103
+  _globals['_RECORDOUTCOMEREQUEST_OUTCOMESENTRY']._serialized_start=1044
+  _globals['_RECORDOUTCOMEREQUEST_OUTCOMESENTRY']._serialized_end=1103
+  _globals['_RECORDOUTCOMERESPONSE']._serialized_start=1105
+  _globals['_RECORDOUTCOMERESPONSE']._serialized_end=1128
+  _globals['_ANSWER']._serialized_start=1131
+  _globals['_ANSWER']._serialized_end=1450
+  _globals['_ANSWER_PROBABILITIESENTRY']._serialized_start=1386
+  _globals['_ANSWER_PROBABILITIESENTRY']._serialized_end=1450
+  _globals['_DECIDESERVICE']._serialized_start=1575
+  _globals['_DECIDESERVICE']._serialized_end=1834
 # @@protoc_insertion_point(module_scope)

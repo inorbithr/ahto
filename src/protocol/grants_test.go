@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 )
 
 // grantsFile is generated like the api catalog: `mise run proto` rewrites it.
@@ -27,7 +27,7 @@ func TestEveryRpcDeclaresANeed(t *testing.T) {
 		name := string(rpc.Method.Name())
 		own := rpc.Method.Parent().FullName() == "ahto.identity.v1.IdentityService"
 		if n == optionsv1.Need_NEED_UNSPECIFIED || NeedName(n) == "" {
-			t.Errorf("%s declares no (ahto.base.v1.needs)", full)
+			t.Errorf("%s declares no (ahto.options.v1.needs)", full)
 			continue
 		}
 		// A write that says read is the escalation the grants exist to prevent.

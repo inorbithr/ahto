@@ -6,9 +6,7 @@ package ahto.base.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// Its own Go package: base.proto imports the identity messages, and identity rpcs
-// declare these options, which one package could not hold.
-option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options;optionsv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1";
 
 // ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
 // the guess; a field left out keeps it. The guess: a GET route or NO_SIDE_EFFECTS is
@@ -32,32 +30,4 @@ extend google.protobuf.MethodOptions {
   // The MCP tool hints of the rpc, for example
   // option (ahto.base.v1.tool) = {destructive: false};
   ToolHints tool = 51000;
-}
-
-// Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
-// The grant names are the ones the API, the refusal text and the docs use. Holding
-// network.admin holds every other grant. A write grant does not imply read.
-enum Need {
-  // Not declared: the gateway decides as it did before the rpc declared a need.
-  NEED_UNSPECIFIED = 0;
-  // No session (sign-in, accept an invite).
-  NEED_PUBLIC = 1;
-  // Any live session; the rpc checks that the call is about the caller's own.
-  NEED_SESSION = 2;
-  // The grant read.
-  NEED_READ = 3;
-  // The grant tasks.write: the writes of TaskService.
-  NEED_TASKS_WRITE = 4;
-  // The grant source.write. Not served yet: an rpc that declares it needs network.admin.
-  NEED_SOURCE_WRITE = 5;
-  // The grant runs.dispatch. Not served yet: an rpc that declares it needs network.admin.
-  NEED_RUNS_DISPATCH = 6;
-  // The grant network.admin.
-  NEED_ADMIN = 7;
-}
-
-extend google.protobuf.MethodOptions {
-  // What a caller must hold to call the rpc, for example
-  // option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
-  Need needs = 51001;
 }
