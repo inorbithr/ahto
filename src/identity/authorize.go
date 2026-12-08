@@ -161,7 +161,9 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if roles&RoleAdmin == 0 && flag(req, "issue_create") {
 			return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
 		}
-		if journal {
+		// Only a call that changes state is noted: the reads of runs.dispatch (ListRuns,
+		// GetRun) are reads, and reads are not journaled (D7).
+		if journal && !protocol.ReadOnly(rpc) {
 			s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
 		}
 		return allow(g.Person, relied(roles, need))
@@ -275,7 +277,9 @@ func (s *Service) Grants(ctx context.Context) []string {
 // gateway's metadata in ctx names, may still call the agent service: its session is live
 // and fresh, its credential is still in the log, and it still holds admin network-wide.
 // A long call, such as a dispatched agent run, asks it again while it runs, so a caller
-// removed or demoted midway is stopped (RFC 0030). With identity off it answers nil.
+// removed or demoted midway is stopped (RFC 0030). It stays admin only: the call it
+// guards, AgentService.Dispatch, is the one a peer makes with the node's key and declares
+// network.admin (atlas/rfc/0047). With identity off it answers nil.
 func (s *Service) Recheck(ctx context.Context) error {
 	_, admin, err := s.Standing(ctx)
 	if err == nil && !admin {
@@ -284,31 +288,43 @@ func (s *Service) Recheck(ctx context.Context) error {
 	return err
 }
 
-// Standing is who the caller of ctx is and what it holds, for a read that a member may
-// make of its own: the person, whether it holds admin network-wide, or why it holds
-// nothing (no live fresh session, a credential no longer in the log, no member role).
-// With identity off it answers no person and admin, as Recheck answers nil.
+// Standing is who the caller of ctx is and what it holds, for a read that a member or a
+// runs.dispatch holder may make of its own: the person, whether it holds admin
+// network-wide, or why it holds nothing (no live fresh session, a credential no longer in
+// the log, neither read nor runs.dispatch). With identity off it answers no person and
+// admin, as Recheck answers nil.
 func (s *Service) Standing(ctx context.Context) (person string, admin bool, err error) {
 	if !s.on() {
 		return "", true, nil
 	}
+	person, roles, err := s.standing(ctx)
+	switch {
+	case err != nil:
+		return "", false, err
+	case roles&RoleAdmin != 0:
+		return person, true, nil
+	case roles&(RoleMember|RoleRunsDispatch) == 0:
+		return "", false, errDenied
+	}
+	return person, false, nil
+}
+
+// standing is the person of the live fresh session of ctx and the roles its credential
+// holds network-wide, or why there is none. Identity must be on.
+func (s *Service) standing(ctx context.Context) (string, p2p.RoleSet, error) {
 	cur, stale := s.current(ctx)
 	if cur == nil {
-		return "", false, errNoSession
+		return "", 0, errNoSession
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	switch {
 	case !ok:
 		_, _ = s.sessions.end(cur.id)
-		return "", false, errNoSession
+		return "", 0, errNoSession
 	case stale:
-		return "", false, errReauth
-	case g.Roles&RoleAdmin != 0:
-		return g.Person, true, nil
-	case g.Roles&RoleMember == 0:
-		return "", false, errDenied
+		return "", 0, errReauth
 	}
-	return g.Person, false, nil
+	return g.Person, g.Roles, nil
 }
 
 // local reports whether a call deals in the one-time code of `ahto ui`, which only a

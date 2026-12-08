@@ -11,8 +11,9 @@
 // servers of the agents settings as their tools.
 //
 // An agent spends the owner's subscription or key and may read the owner's disk, so a
-// public gateway (public: true) refuses every call. With identity on, the whole service
-// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// public gateway (public: true) refuses every call. With identity on, the service is for
+// admins and for holders of the runs.dispatch grant, who read only the runs they started
+// (atlas/rfc/0047); Dispatch is for admins alone. A gateway that allows remote clients (protocol.allow_remote) answers
 // only a person it signed in, so with identity off it answers no one. Dispatch always
 // needs a signed-in admin. Keys are never sent back.
 //
