@@ -369,12 +369,15 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	st.users.Add(1)
 	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
-		release, err := s.acquireHeavy(ctx)
+		var v any
+		err := s.withHeavy(ctx, func() (err error) {
+			v, err = build(ctx)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
-		defer release()
-		return build(ctx)
+		return v, nil
 	}, func(v any) {
 		s.codeIndexes.add(key, v)
 		s.slotMu.Lock()
@@ -403,8 +406,21 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	return f.wait(ctx, what, nil)
 }
 
+// withHeavy runs fn holding the one slot of heavy startup work (Server.heavy), so it never
+// runs beside a security warm, an index build or another warm. It returns the error of waiting
+// for the slot when ctx ends first (fn does not run), else the error of fn. The slot is freed
+// when fn returns or panics.
+func (s *Server) withHeavy(ctx context.Context, fn func() error) error {
+	release, err := s.acquireHeavy(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}
+
 // acquireHeavy waits for the one slot of heavy startup work (Server.heavy) and returns what
-// frees it.
+// frees it. Use withHeavy.
 func (s *Server) acquireHeavy(ctx context.Context) (func(), error) {
 	select {
 	case s.heavy <- struct{}{}:
