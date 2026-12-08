@@ -1107,3 +1107,68 @@ func TestUngrantOfAJoin(t *testing.T) {
 		t.Fatal("a node that does not know the rule still authorizes")
 	}
 }
+
+// A grant entry's expires field is the grant's end from reader 7 (atlas/rfc/0047, D9): before
+// the log is fenced to it the field is ignored on a grant, as it always was; after it the
+// grant gives nothing once its time has come, network-wide and on a glob, while the person's
+// other grants stay; admin never expires; a checkpoint keeps the times.
+func TestGrantExpiry(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
+	now := time.Now()
+	t.Cleanup(func() { clock = time.Now })
+	held := func() (RoleSet, []Scope) { g, _ := f.log.Snapshot().Credential(key); return g.Roles, g.Scoped }
+	at := func(d time.Duration) uint64 { return uint64(now.Add(d).Unix()) }
+	grant := func(bits RoleSet, glob string, exp uint64) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindGrant, Arg: uint64(bits), Time: uint64(now.Unix()), Expires: exp, F: [][]byte{[]byte("p1"), []byte(glob)}})
+		return err
+	}
+	// Before reader 7 the field is ignored: the grant holds past the time it names.
+	if err := grant(4, "", at(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	clock = func() time.Time { return now.Add(2 * time.Hour) }
+	if r, _ := held(); r != roleRead|4 {
+		t.Fatalf("before the fence: %b, want the grant to hold (the field was ignored)", r)
+	}
+	clock = time.Now
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ExpiryReader})
+	for name, err := range map[string]error{
+		"expiring before it starts": grant(8, "", at(-time.Hour)),
+		"an admin that expires":     grant(roleAdmin, "", at(time.Hour)),
+	} {
+		if !errors.Is(err, ErrBadEntry) {
+			t.Errorf("%s: %v, want %v", name, err, ErrBadEntry)
+		}
+	}
+	// Past the fence: a grant for an hour, a grant for a day, one on a glob for an hour.
+	for _, g := range []struct {
+		bits RoleSet
+		glob string
+		for_ time.Duration
+	}{{8, "", time.Hour}, {16, "", 24 * time.Hour}, {32, "acme/*", time.Hour}, {64, "acme/*", 24 * time.Hour}} {
+		if err := grant(g.bits, g.glob, at(g.for_)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, sc := held(); r != roleRead|4|8|16 || len(sc) != 1 || sc[0] != (Scope{Glob: "acme/*", Roles: 32 | 64}) {
+		t.Fatalf("before the hour: roles %b scoped %+v", r, sc)
+	}
+	clock = func() time.Time { return now.Add(2 * time.Hour) }
+	if r, sc := held(); r != roleRead|4|16 || len(sc) != 1 || sc[0] != (Scope{Glob: "acme/*", Roles: 64}) {
+		t.Fatalf("after the hour: roles %b scoped %+v; want read, 4 (never timed) and 16; 64 on acme/*", r, sc)
+	}
+	// The state a checkpoint restores holds the same: the times are in it.
+	st, err := decodeState(f.log.st.encode(), f.log.st.network, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := st.snapshot().Credential(key); g.Roles != roleRead|4|16 || len(g.Scoped) != 1 || g.Scoped[0].Roles != 64 {
+		t.Fatalf("after a checkpoint round trip: %+v", g)
+	}
+	clock = func() time.Time { return now.Add(48 * time.Hour) }
+	if r, sc := held(); r != roleRead|4 || len(sc) != 0 {
+		t.Fatalf("after the day: roles %b scoped %+v", r, sc)
+	}
+}

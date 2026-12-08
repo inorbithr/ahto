@@ -756,7 +756,7 @@ Decided 2026-12-08: A for the new bits: no fence, old nodes fail closed. The ung
 
 ### D3. Do write grants honour a repository scope?
 
-Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue.
+Decided 2026-12-08: A now: `tasks.write` is network-wide; `source.write` scopes by glob where the request has `repo`. B (a repository scope on task requests) is a follow-up issue. Superseded the same day by issue #1191 (see the last section): B is built, without new request fields.
 
 - A. Network-wide only for `tasks.write`; `source.write` already scopes by glob where the
   request has `repo`.
@@ -817,7 +817,7 @@ Decided 2026-12-08: A. One need per rpc; an rpc that would need two grants is `n
 
 ### D9. Grants with an expiry?
 
-Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue.
+Decided 2026-12-08: A. No expiry now; revoke with `RevokeRole` or `Revoke`. Expiry is a follow-up issue. Superseded the same day by issue #1191: B is built as reader 7 (see the last section).
 
 - A. Not now. Revoke by `RevokeRole` or `Revoke`.
 - B. An `expires` on `KindGrant` (the field exists in every entry), enforced in `Snapshot`.
@@ -899,3 +899,43 @@ reader) and `TestRevokeRoleOfAJoin` (by name, two sources of one bit, by the joi
 admin, the refusals); `Grants.cfg` now has `UngrantJoin = TRUE` and checks `JoinBitsRevocable`,
 and `Grants.joinungrant` drops the ungrant of a join and expects it broken, so the window is a
 kept property.
+
+## 2026-12-08: repository-scoped task grants, grant expiry, no method table (issue #1191)
+
+Asked: let `tasks.write` be given on a repository; let a grant end by itself; drop
+`LogV2.methods`, the second method table the grants made redundant.
+
+Found (stacked on #1190, main `496fa8cb`):
+
+- `GrantRole` refused `resource` with `tasks.write`, on the premise that a task request names no
+  repository. Tasks do carry a `repository_id`, and `task.Service` can answer which repository a
+  task belongs to, so no request field has to change.
+- `KindGrant` entries already carry an `expires` field that `apply` ignored.
+- `LogV2.methods` (a method-name to roles table) was kept only by `NewLogV2`/`LoadLogV2` and the
+  test-only authority paths; `identity.Authorize` reads the one table in `src/internal/grants`
+  and the protos. A second table is a place for the two to disagree.
+
+Decided:
+
+- D3 is B, by lookup: for a scoped `tasks.write` grant, `Authorize` reads the repositories of
+  the tasks the request names (`id`, `task_id`, `from_id`, `to_id`, `parent_id`) through the
+  `Service.TaskRepo` hook, plus the `repository_id` the write sets, resolves each to its identity
+  key and asks that every one match a scoped grant's glob. A task with no repository, an unknown
+  task, an unresolved repository or a write that names none gets nothing from a scoped grant, so
+  scope only ever narrows: a network-wide grant behaves as before and an rpc's need did not change.
+  The repository is read from the task, never from what the caller says.
+- D9 is B, as reader 7: `expiryReader`, `VerifyVersion` 5, checkpoint format 3 (each grant row
+  stores its end). Before reader 7 `apply` ignores the field as it always did, so old logs replay
+  alike. `GrantRole` takes `ttl` (up to 365 days, never with `network.admin`: the last-admin rule
+  must not depend on a clock) and writes `KindMinReader 7` once before the first expiring grant,
+  which fences an older node (it authorizes nothing, never more). The end is checked where the
+  grants are read, with the service's `clock`, so a call after the end is refused without a new
+  log entry; `ListPersons` and `GrantRole` show `expires_at`.
+- `LogV2.methods` is removed. `NewLogV2` and `LoadLogV2` lose the argument; tests that exercised
+  the authority path use a test-only table in `authorize_test.go`.
+
+Built: the above plus `TestGrantExpiry` (before and after the end, a pre-reader-7 log, a
+checkpoint round trip), `TestGrantWithATtl`, `TestTasksWriteScopedToARepository` (in scope, out of
+scope, a move across repositories, a task with no repository, a network-wide grant). The spec
+`Grants.tla` gains a clock, an `exp` on entries and `ExpiryCheck`; `Grants.expiry` ignores the
+end and expects `NoEscalation` violated, while `Grants.cfg` keeps all nine invariants.

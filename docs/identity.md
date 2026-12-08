@@ -160,7 +160,16 @@ logs read the same and `admin` and `member` keep their meaning:
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
-`source.write` and `runs.dispatch` are designed in RFC 0047 and not served yet.
+`tasks.write` can be given on a repository: with `resource` set to a glob of repository
+identity keys, it covers the tasks of the matching repositories only. A write counts when every
+task it touches (the task named, the one it moves to, its parent, the repository it sets) belongs
+to a repository the glob matches; the task's repository is read from the task, not from the
+request. A task with no repository, or one that is unknown, needs the network-wide grant.
+
+A grant can end: `ttl` on `/roles/grant` (up to 365 days, never for `network.admin`) gives it an
+`expires_at`, and the grant stops counting then, on every node, with no revoke. The first such
+grant writes `KindMinReader 7` to the log, so a node older than that authorizes nothing until it
+is upgraded (never more than the grant gave).
 
 Give an agent's person task writes with `POST /v1/identity/roles/grant` and
 `{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same

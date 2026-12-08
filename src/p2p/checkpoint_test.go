@@ -433,8 +433,10 @@ func FuzzDecodeState(f *testing.F) {
 // workloads included. A change that moves it changes the checkpoint bytes, which the disk
 // format allows only with a new checkpointVersion. It was taken before #488 changed how the
 // state is held, and again on 2026-12-03 when the CA rekey added its fields and moved
-// checkpointVersion to 2 (the bytes held across #488, which is what the pin proved).
-const pinnedState = "1bdc378852c5e6478bf6c6881b63c83aa21b7f916dd21b1966eb0e2046f7fae8"
+// checkpointVersion to 2 (the bytes held across #488, which is what the pin proved). On
+// 2026-12-08 a grant gained its expiry (atlas/rfc/0047, D9), one number per grant, and
+// checkpointVersion became 3; the log has no expiring grant, so that number is 0 throughout.
+const pinnedState = "d411be217346ef784113f88ce7e20ea089edd9f61b805c5e2d972ad648abe7b3"
 
 // TestCheckpointBytesPinned: the checkpoint bytes of a fixed log do not move, both from a
 // full apply and from a decode of those bytes (#488).

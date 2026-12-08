@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"iter"
 	"strings"
+	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -13,6 +14,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// grantMax is the longest a grant may be given for.
+const grantMax = 365 * 24 * time.Hour
 
 var errLastAdmin = status.Error(codes.FailedPrecondition, "the network keeps at least one admin: grant admin to another person first")
 
@@ -113,19 +117,34 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if err != nil {
 		return nil, err
 	}
-	if roles&RoleTasksWrite != 0 && req.GetResource() != "" {
-		// A task request names no repository, so a scoped task grant would allow nothing
-		// (atlas/rfc/0047, D3).
-		return nil, status.Error(codes.InvalidArgument, "tasks.write is network-wide: leave resource empty")
+	var expires time.Time
+	if ttl := req.GetTtl().AsDuration(); req.GetTtl() != nil && ttl != 0 {
+		if ttl < 0 || ttl > grantMax || roles&RoleAdmin != 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "a grant lasts up to %v, and network.admin does not expire", grantMax)
+		}
+		expires = s.now().Add(ttl)
+		// A node that does not read a grant's expiry would keep the grant for ever, so the log
+		// is fenced to the reader that does first, once (atlas/rfc/0047, D9).
+		if s.log.Snapshot().Rotation().MinReader < p2p.ExpiryReader {
+			if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.ExpiryReader}, cur.cred, "needed by a grant with an expiry"); err != nil {
+				return nil, err
+			}
+		}
 	}
-	raw, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}, cur.cred, "")
+	d := p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}
+	if !expires.IsZero() {
+		d.Expires = uint64(expires.Unix()) //nolint:gosec // a future time
+	}
+	raw, err := s.write(d, cur.cred, "")
 	if err != nil {
 		return nil, err
 	}
 	h := sha256.Sum256(raw)
-	return &identityv1.GrantRoleResponse{Grant: &identityv1.Grant{
-		Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: rolePB(roles), Resource: req.GetResource(), Grants: grantNames(roles),
-	}}, nil
+	out := &identityv1.Grant{Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: rolePB(roles), Resource: req.GetResource(), Grants: grantNames(roles)}
+	if !expires.IsZero() {
+		out.ExpiresAt = stamp(time.Unix(int64(d.Expires), 0)) //nolint:gosec // as above
+	}
+	return &identityv1.GrantRoleResponse{Grant: out}, nil
 }
 
 // RevokeRole takes roles back, by one entry's id or by a person and the grants to take back

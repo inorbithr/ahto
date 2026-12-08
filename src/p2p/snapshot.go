@@ -235,6 +235,10 @@ func (s *Snapshot) grant(b binding, ok bool) Grant {
 	if p.scoped != nil {
 		g.Scoped = *p.scoped
 	}
+	if p.timed {
+		// A grant with an expiry holds until its time: read now, so a call after it gets less.
+		g.Roles, g.Scoped = p.rolesAt(clock().Unix())
+	}
 	return g
 }
 
@@ -395,6 +399,7 @@ type principal struct {
 	roles  RoleSet // the union of its network-wide grants
 	gen    uint32  // which principal this is: a new one under the same key has another
 	live   bool
+	timed  bool // some grant has an expiry, so what it holds is read at the time of the call
 }
 
 // roleGrant is what one entry granted, by the entry's hash: a grant, or the join's invite.
@@ -402,6 +407,41 @@ type roleGrant struct {
 	h     [32]byte
 	glob  string // "" is network-wide
 	roles RoleSet
+	exp   uint64 // unix seconds from which the grant gives nothing, 0 never (expiryReader)
+}
+
+// clock is the time a grant's expiry is read against; a test moves it.
+var clock = time.Now
+
+// rolesAt is the roles p's grants give at unix time now, network-wide and by glob: those
+// whose expiry has not come. Only a principal with a timed grant needs it; it allocates the
+// scopes it returns.
+func (p *principal) rolesAt(now int64) (roles RoleSet, scoped []Scope) {
+	q := principal{}
+	for _, g := range p.grants {
+		if g.exp != 0 && now >= int64(g.exp) { //nolint:gosec // unix seconds below 2^63, checked at apply
+			continue
+		}
+		q.set(g.glob, q.rolesOn(g.glob)|g.roles)
+	}
+	if q.scoped != nil {
+		scoped = *q.scoped
+	}
+	return q.roles, scoped
+}
+
+// rolesOn is the roles p holds on glob now.
+func (p *principal) rolesOn(glob string) RoleSet {
+	if glob == "" {
+		return p.roles
+	}
+	if p.scoped == nil {
+		return 0
+	}
+	if i, ok := slices.BinarySearchFunc(*p.scoped, glob, func(s Scope, g string) int { return strings.Compare(s.Glob, g) }); ok {
+		return (*p.scoped)[i].Roles
+	}
+	return 0
 }
 
 // union is the roles p's grants other than skip give on glob.
@@ -751,8 +791,21 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if err := repoglob.Syntax(glob); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
+		var exp uint64
+		if e.Expires != 0 && s.minReader >= expiryReader {
+			// From reader 7 the entry's expires field is the grant's end (before it the field was
+			// ignored on a grant, and a log of those entries replays as it did).
+			switch {
+			case e.Expires <= e.Time:
+				return errors.New("a grant expires after it starts")
+			case RoleSet(e.Arg)&RoleAdmin != 0:
+				return errors.New("network.admin does not expire: the log keeps one live admin")
+			}
+			exp = e.Expires
+		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
-		p.grants = append(slices.Clip(p.grants), roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg)})
+		p.grants = append(slices.Clip(p.grants), roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg), exp: exp})
+		p.timed = p.timed || exp != 0
 		s.put(p)
 	case KindUngrant:
 		// An ungrant names one grant by its hash and takes back that grant only: the glob
@@ -775,6 +828,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return ErrLastAdmin
 		}
 		p.grants = slices.Delete(slices.Clone(p.grants), i, i+1)
+		p.timed = slices.ContainsFunc(p.grants, func(g roleGrant) bool { return g.exp != 0 })
 		p.set(g.glob, r)
 		s.put(p)
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
