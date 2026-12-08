@@ -13,12 +13,14 @@ import (
 	"google.golang.org/grpc/status"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
-// MaxBodyBytes is the largest request body the REST surface reads.
-const MaxBodyBytes = 4 << 20
+// MaxBodyBytes is the largest request body the REST surface reads, and the largest message
+// of a call through the gateway's loopback: one number, inproc.DefaultMaxRecv.
+const MaxBodyBytes = inproc.DefaultMaxRecv
 
 // MaxLocalMsgBytes is the largest request a local service takes in-process. The built-in
 // surfaces stop at MaxBodyBytes; a program's own surface may send more, up to this (the

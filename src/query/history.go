@@ -7,6 +7,7 @@ import (
 	"iter"
 	"math/bits"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -247,15 +248,36 @@ ORDER BY t.committer_ts DESC, t.commit_oid`
 // stops at the chunk that holds the last match it needs.
 const pickaxeChunk = 200
 
+// maxPickaxeRegex is the longest regular expression introduced_by takes.
+const maxPickaxeRegex = 1000
+
 // IntroducedByQuery is the commits that change how many times text occurs in a file
 // under path, oldest commit time first, as git log --reverse -S text <head> -- path
 // finds them: the exact text, case and whitespace included, counted in each file before
 // and after the commit. A commit that only moves text within a file does not count. The
 // columns are commit, path (the first file whose count changed), before, after, author,
 // time (author time), commit_time and subject. It stops after limit commits; 0 is all.
-func (r *Repo) IntroducedByQuery(ctx context.Context, head git.OID, path, text string, limit int) (Named, error) {
+// With regex the text is a regular expression (RE2, linear time, as git log -S
+// --pickaxe-regex counts matches) and a commit counts when the number of matches in a
+// file changes. A pattern that does not compile, is over maxPickaxeRegex bytes or
+// matches the empty string is invalid_argument.
+func (r *Repo) IntroducedByQuery(ctx context.Context, head git.OID, path, text string, regex bool, limit int) (Named, error) {
 	if text == "" {
 		return Named{}, invalid("introduced_by needs a text")
+	}
+	countIn := func(data []byte) int64 { return int64(bytes.Count(data, []byte(text))) }
+	if regex {
+		if len(text) > maxPickaxeRegex {
+			return Named{}, invalid("introduced_by regex is over %d bytes", maxPickaxeRegex)
+		}
+		re, err := regexp.Compile(text)
+		if err != nil {
+			return Named{}, invalid("introduced_by regex does not compile: %v", err)
+		}
+		if re.Match(nil) {
+			return Named{}, invalid("introduced_by regex matches the empty string; every commit would count")
+		}
+		countIn = func(data []byte) int64 { return int64(len(re.FindAllIndex(data, -1))) }
 	}
 	path, err := cleanPath(path)
 	if err != nil {
@@ -315,7 +337,6 @@ ORDER BY c.committer_ts, ch.commit_oid, ch.path`, append(append([]any{oidsOf(g, 
 		return Named{}, err
 	}
 	defer func() { _ = stream.Close() }()
-	needle := []byte(text)
 	var found, paths []string
 	var before, after, pos []int64
 	for start := 0; start < len(steps) && (limit <= 0 || len(found) < limit); start += pickaxeChunk {
@@ -340,8 +361,8 @@ ORDER BY c.committer_ts, ch.commit_oid, ch.path`, append(append([]any{oidsOf(g, 
 			}
 		})
 		err := stream.Each(ctx, seq, func(info git.ObjectInfo) bool { return info.Type == "blob" }, func(info git.ObjectInfo, data []byte) error {
-			count[string(info.OID)] = int64(bytes.Count(data, needle))
-			return nil
+			count[string(info.OID)] = countIn(data)
+			return ctx.Err()
 		})
 		if err != nil {
 			return Named{}, err

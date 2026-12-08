@@ -408,7 +408,7 @@ message GetTaskResponse {
 // GetTreeRequest is the input of GetTree.
 message GetTreeRequest {
   // The task at the top. Empty is every project.
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1;
   // How many levels under it: 0 is every level. At most 100.
   int32 depth = 2;
   // Include removed tasks.
@@ -441,7 +441,8 @@ message TreeNode {
 
 // AddTaskRequest is the input of AddTask.
 message AddTaskRequest {
-  // The parent. Empty adds a project.
+  // The parent. Empty adds a project. A done or dropped parent is refused (guard
+  // parent_closed): reopen it first.
   string parent_id = 1;
   // A short title. Required.
   string title = 2 [(google.api.field_behavior) = REQUIRED];
@@ -644,7 +645,7 @@ message ListNextResponse {
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
   // Set when no task is ready but open tasks are in backlog: it says how many and how
-  // to make one ready.
+  // to make one ready. Also set when no task is open at all (every task is done or dropped).
   string hint = 3;
 }
 
@@ -676,6 +677,8 @@ message PlanTasksResponse {
   string ends_on = 5;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 6;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 7;
 }
 
 // PlanDay is one day of a plan.
@@ -705,7 +708,7 @@ message PlanItem {
 
 // Miss is a task that is late or cannot fit.
 message Miss {
-  // The task that cannot be planned in time: only its id and title, read the rest
+  // The task that cannot be planned in time: its id, title and hours, read the rest
   // with GetTask.
   Task task = 1;
   // overdue (its due day is before the plan starts), after_due (the plan ends it after
@@ -740,6 +743,8 @@ message GetChainResponse {
   repeated string cycle_ids = 3;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 4;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 5;
 }
 
 // ListLateRequest is the input of ListLate.
@@ -763,6 +768,8 @@ message ListLateResponse {
   repeated Miss tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 3;
 }
 
 // WatchTasksRequest is the input of WatchTasks.

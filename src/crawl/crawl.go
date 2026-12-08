@@ -141,6 +141,8 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && c.state.Diffed && !git.IsShallow(c.mirror) {
 		res.SnapshotID, res.Status = pre.id, StatusUnchanged
 		c.rep.start(StageWrite, 0, "unchanged since the last crawl")
+		// A mirror made before HEAD was set still gets it (issue 1122).
+		c.pointHead(ctx, nil)
 		// An unchanged crawl still repairs a detached snapshot that has no target (issue 758).
 		repair, err := c.writeSnapshot(pre)
 		if err != nil {
@@ -168,6 +170,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if err := c.git.Keep(ctx, c.mirror, tips); err != nil {
 		return res, err
 	}
+	c.pointHead(ctx, fetched)
 	// The commit-graph makes git blame of the mirror fast. It is not needed to sync, so a
 	// failure to write it is not one.
 	_ = c.git.WriteCommitGraph(ctx, c.mirror)
@@ -208,6 +211,17 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 	change.Repos = map[string]lake.RepoState{c.id.repo.RepoID: st}
 	return res, c.publish(ctx, change)
+}
+
+// pointHead sets the mirror's HEAD to the baseline commit (the default branch's tip), which
+// the mirror holds: a fetch or an earlier crawl kept it. Without a baseline it leaves HEAD
+// as it is. A failure is not one of the crawl: HEAD is for tools that read the mirror.
+func (c *crawler) pointHead(ctx context.Context, fetched map[string]git.LocalRef) {
+	o := c.baselineOID(fetched)
+	if o == "" {
+		return
+	}
+	_ = c.git.SetHead(ctx, c.mirror, o)
 }
 
 // objectFormat is the format of the crawl: the remote's, else --object-format, else sha1.

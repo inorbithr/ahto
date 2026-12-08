@@ -185,9 +185,10 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 		s.lake(function.Builtin{
 			Name: "introduced_by", Title: "Commits that added or removed a text", Category: function.CategoryHistory, Pure: true,
 			Description: "The commits that changed how many times an exact text occurs in a file, oldest first: the first one added it, a later one may have removed it. " +
-				"The text matches exactly, case and spaces included, as git log --reverse -S text -- path finds it. Every commit reachable from the commit counts, side branches too, merges not.",
+				"The text matches exactly, case and spaces included, as git log --reverse -S text -- path finds it; with match=regex it is a regular expression (RE2) and the commits are those that change how many times it matches in a file, as git log -S --pickaxe-regex. Every commit reachable from the commit counts, side branches too, merges not.",
 			Tags: []string{"pickaxe", "regression", "bisect", "origin", "blame"},
-			Params: []function.Param{{Name: "text", Type: function.ParamString, Required: true, Description: "the exact text to look for"},
+			Params: []function.Param{{Name: "text", Type: function.ParamString, Required: true, Description: "the exact text to look for, or the regular expression with match=regex"},
+				{Name: "match", Type: function.ParamChoice, Choices: []string{"exact", "regex"}, Default: "exact", Description: "exact text (default) or a regular expression; an invalid one is refused"},
 				pathParam, limitParam(5)},
 			Columns: []function.Col{{Name: "commit", Type: function.Text, Description: "the commit's full id"}, {Name: "path", Type: function.Text, Description: "the first file whose count changed"},
 				{Name: "before", Type: function.Int, Description: "times the text occurs in that file before the commit"},
@@ -196,13 +197,25 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				{Name: "commit_time", Type: function.Int, Description: "commit time, Unix seconds"},
 				{Name: "subject", Type: function.Text, Description: "the first line of the message"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-			n, err := r.IntroducedByQuery(ctx, c, call.Args["path"], call.Args["text"], call.Int("limit"))
+			n, err := r.IntroducedByQuery(ctx, c, call.Args["path"], call.Args["text"], call.Args["match"] == "regex", call.Int("limit"))
 			if err != nil {
 				return query.Named{}, err
 			}
 			n.SQL = `SELECT commit, path, before, after, author, time, commit_time, ` + query.HideEmailsSQL("subject") + ` AS subject FROM (` + n.SQL + `)`
 			return n, nil
 		}),
+		s.lake(function.Builtin{
+			Name: "commit_diff", Title: "A commit's diff", Category: function.CategoryHistory, Pure: true,
+			Description: "The unified diff a commit makes against its first parent (a root commit against the empty tree), as git diff-tree -p prints it: " +
+				"one row with the text. With path, only the changes at or under it. A diff over max_bytes is cut at a whole line and truncated says so; " +
+				"for the files and line counts of the commit, source_get_commit.",
+			Tags: []string{"diff", "patch", "commit", "review"},
+			Params: []function.Param{pathParam,
+				{Name: "max_bytes", Type: function.ParamInt, Default: strconv.Itoa(maxPatchBytes), Min: 1, Max: maxPatchCap, Description: "the most bytes of diff to answer"}},
+			Columns: []function.Col{{Name: "commit", Type: function.Text, Description: "the commit's full id"},
+				{Name: "patch", Type: function.Text, Description: "the unified diff; empty when the commit changes nothing (under path)"},
+				{Name: "truncated", Type: function.Bool, Description: "whether the diff was cut at max_bytes"}},
+		}, s.commitDiff),
 		// Not pure: a new tag on the same head changes the answer, so it is never cached.
 		s.lake(function.Builtin{
 			Name: "releases", Title: "Releases", Category: function.CategoryHistory,

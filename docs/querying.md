@@ -34,6 +34,16 @@ Four macros save the joins most questions need:
 | `commits_of(repo)` | the commits a repository reaches, every crawled branch's; `repo` is an id, or a name such as `owner/name` when it is a literal | the columns of `commits` |
 | `commits_of(repo, 'head')` | the commits the default branch of the last crawl reaches, what `git log` lists at `HEAD`; `commits_of(NULL, 'head')` is every repository's, so group on `repo_id` | `repo_id` and the columns of `commits` |
 
+<a id="repository-names"></a>
+A repository has three names, and every table and surface agrees on them: its id (`repo_id`, a
+UUID, the only key in the other tables), its name (`repositories.display_name`, such as
+`github.com/golang/go`, or the folder name of a local repository; the `name` of
+`source_list_repositories` and the REPOSITORY column of `ahto repo list`) and its identity key
+(`repositories.identity_key`, what `ahto crawl` prints). Every `repo` argument, `--repo` and
+`commits_of` takes any of them, and the end of a name (`golang/go`) when it is unique. In SQL,
+to go from a name to the tables: `repo_id IN (SELECT repo_id FROM repositories WHERE display_name
+LIKE '%/go')`.
+
 A name that is more than one repository's is an invalid argument; name one by its id. A name
 that is not a literal (a column, a subquery) must be an id.
 
@@ -90,6 +100,11 @@ for a symbol or a path the commits that changed it and who owns it; for a diff, 
 for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty
 answer. These are cached per full commit id, so a second call for the same commit is
 answered from memory;
+`commit_diff` gives the diff a commit makes against its first parent (one row: `commit`, `patch`,
+`truncated`), as `git diff-tree -p` prints it; `path` keeps the changes under a path and
+`max_bytes` (default 1 MiB, at most 3 MiB, so the answer fits the gateway's 4 MiB message) cuts it at a whole line. `ahto show` prints it. To search diffs: the
+commits that changed a path are `history`, `changes_since` with `path` or the `path_changes`
+table, and the commits that added or removed an exact text are `introduced_by`; with `match=regex` its `text` is a regular expression (RE2, at most 1000 bytes, not empty-matching) and it lists the commits that change how many times it matches in a file, as `git log -S --pickaxe-regex`. An invalid pattern is `invalid_argument`.
 `changes_since` takes `rev` (a branch, tag, commit id or a short id) and gives the
 commits after it that are reachable from the head, newest first, merges left out: commit,
 time, author (no email), subject, body, the files and the paths. `path` keeps the commits
