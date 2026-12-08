@@ -2213,3 +2213,44 @@ Not decided here: relay (`/p2p-circuit`) as a fallback, and reading the Service 
 cluster; neither is built. Built and proven: unit tests for the filter, the self-dial refusal and the
 announce test in src/p2p/addrs_test.go, a two-node run on a Linux host, `helm lint` and
 `helm template` for the new values (`ci/p2p-announce-values.yaml`).
+
+## The public demo killed for memory about 3 minutes after every start (2026-12-08, #1174)
+
+Asked: stop the public demo from being OOM-killed about 3 minutes after each start.
+
+Found (issue #1174 measurement, 2026-12-08): the unit (10 G limit) was killed about every
+3 minutes. Anonymous memory was 4.2 to 5.4 GiB during the startup warm and 7.5 GiB just
+before the kill. The gateway reached 6.5 to 7.6 GB resident (about 3.2 GB file-backed
+mappings, 3.4 to 4.3 GB anonymous), and in one cycle a `git` child reached 5.4 GB.
+`indexHeads` (author warm-up over the git history, head file index, `IndexHeadUses`) runs
+from "heads ready" and was not behind the heavy slot, so it overlapped the security warm and
+the "search indexes last" loop, which are.
+
+Reproduction on a Linux host, a copy of a lake of 7 repositories (golang/go,
+kubernetes/kubernetes, nodejs/node, tokio, and small ones; no kernel or rust repository was
+on the host, and nothing was cloned), the gateway in a 10 G scope with GOMEMLIMIT 4GiB,
+query_memory 3GB, `--pprof-listen`, sampled every second:
+
+- The scope peaked at 5.1 GiB anonymous and 5.3 GiB resident. It did not reach the demo's
+  7.5 GiB, so the kill itself was not reproduced; the larger repositories are what the demo
+  adds.
+- At the peak the Go heap in use was 1.3 GB (`buildCodeIndex`, `buildSymbols`, string
+  clones). About 3.5 GB of the resident size was outside the Go heap: DuckDB memory under
+  query_memory, which GOMEMLIMIT does not count. It stayed at about 4.4 GiB after the warm,
+  so most of the footprint is the engine and the held indexes, not a transient.
+- The overlap is real: the head uses join, the head file index and the author walk ran while
+  the security warm and the index builds held the slot.
+
+Decided: the smallest change that reuses what exists. The author warm-up (per repository,
+`Server.heavily`) and `IndexHeadUses` now take the heavy slot (`acquireHeavy`), so only one
+memory-heavy startup step runs at a time. The head file index stays outside the slot, since
+a read waits on it, and `state.indexed` now closes when the head files are built, not after
+the author warm-up, so a read never waits for the slot. Test:
+`TestIndexHeadsWaitsForHeavySlot` (fails before, passes after).
+
+Measured on the same lake, before and after: see the PR. The change lowers the peak but does
+not remove the baseline of DuckDB and the held indexes; on a host with the kernel and rust
+repositories lower `lake.limits.query_memory` and GOMEMLIMIT (below the 10 G unit limit
+by the sum of DuckDB, the Go heap, the mapped files and one git child).
+
+Not proven: the kill on the demo's own repositories after this change.

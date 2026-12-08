@@ -527,24 +527,34 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
-	// At most one warm-up per core runs at once, not one per repository (#1090).
+	// At most one warm-up per core runs at once, not one per repository (#1090), and each
+	// holds the heavy slot: a walk of a large history beside the security warm and the index
+	// loop took the public demo past its memory limit (#1174).
 	warmed := make(chan struct{})
 	go func() { // the head index must not wait for the last of them
 		defer close(warmed)
-		s.warmAuthors(ctx, repos, authorWarmers(), (*query.Repo).WarmAuthors)
+		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily((*query.Repo).WarmAuthors))
 	}()
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
-	<-warmed
-	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
-	// The head files are ready: a read waiting on them goes on now. The uses index (which
-	// head blobs call or refer to a name) is built after them, off that wait, since it only
+	// The head files are ready: a read waiting on them goes on now, not after the author
+	// warm-up, which may wait a long while for the heavy slot. The uses index (which head
+	// blobs call or refer to a name) is built after them, off that wait, since it only
 	// narrows explain_symbol and impact and a read without it scans as before.
 	st.closeIndexed()
+	<-warmed
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
 	if st.engine == nil || !st.headIdxDone.Load() {
 		return
 	}
+	// It joins the heavy slot too: it holds a join over every repository's symbols, calls and
+	// references (#1174).
+	release, err := s.acquireHeavy(ctx)
+	if err != nil {
+		return
+	}
+	defer release()
 	start = time.Now()
 	if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head uses warm-up")
@@ -951,6 +961,19 @@ func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int
 		})
 	}
 	_ = g.Wait()
+}
+
+// heavily runs warm holding the heavy slot (acquireHeavy), so it never runs beside a security
+// warm or an index build, and returns the error of waiting for the slot when ctx ends first.
+func (s *Server) heavily(warm func(*query.Repo, context.Context) error) func(*query.Repo, context.Context) error {
+	return func(r *query.Repo, ctx context.Context) error {
+		release, err := s.acquireHeavy(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return warm(r, ctx)
+	}
 }
 
 // openLocked opens an engine with open and locks it down (Engine.LockDown), closing it when
