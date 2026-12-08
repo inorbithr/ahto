@@ -429,3 +429,18 @@ The new `check` prints 8 on this host, the same as mise's default, and sits at o
 **Decided.** One helper, `serveFeeds(t, ...fakeFeed)` in `src/source/findings_test.go`: it serves any number of feeds (OSV zip, KEV JSON) from one server, swaps `advisory.Feeds`, restores it on cleanup and returns the server URL. `osvZip` builds a zip body. `osvFeed` stays as a one-line wrapper so its five callers do not change.
 
 **Built.** `findings_test.go` (helpers), `security_test.go` (`TestSecurityRoutes` uses `serveFeeds`). Test-only, no query or MCP path touched, so no bench or MCP smoke.
+
+## 2026-12-08: TestMCPStructuredContent refused a SELECT 1 on main
+
+Asked: main was red (run 48160835455, f060997e) with `resource_exhausted ... lake.limits.query_memory`
+from source_run_query in TestMCPStructuredContent. The run before it (1ca41387) passed.
+Found: the test failed once in the last 40 runs (the other red run, 48153423435, was merge-markers).
+The two merged PRs in between do not touch queries. The worker cap is derived from the host's total
+memory, not its free memory (src/source/isolate.go workerCaps): query_memory (50%) divided by
+lake.limits.query_running (default 4), times 1.5 plus 1 GiB, is the RSS a worker may reach. The worker
+reads RUSAGE_SELF Maxrss, a high-water mark, so a worker started from a test binary that has run
+many parallel engines may begin near that cap (the cause is likely, not reproduced: the Mac has no Linux Maxrss).
+Decided: the test sets one worker slot for its three-file lake, so the cap is four times larger. No
+production default changed, no retry or skip.
+Built: one line of settings in src/source/mcpstructured_test.go.
+Follow-up to consider: a worker's RSS cap could count growth over the Maxrss it started with.
