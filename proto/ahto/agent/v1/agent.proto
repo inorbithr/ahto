@@ -170,6 +170,10 @@ message RunRequest {
   // is refused when it is applied and listed in the run's refused_paths event. Empty
   // declares nothing and holds the run to nothing.
   repeated string edit_paths = 12;
+  // With on set: also give the run ahto's MCP at the peer, read-only on the run's one
+  // repository (RFC 0030, issue 1253). Off by default; the peer's agents.claude.sandbox_mcp
+  // turns it on for every run there.
+  bool mcp = 13;
 }
 
 // RunResponse is one message of the Run stream.
@@ -208,6 +212,8 @@ message AskRequest {
   repeated string egress_hosts = 11;
   // With on set: the paths the run says it will change; see RunRequest.edit_paths.
   repeated string edit_paths = 12;
+  // With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+  bool mcp = 13;
 }
 
 // AskResponse is the output of Ask.

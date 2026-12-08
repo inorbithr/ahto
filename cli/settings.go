@@ -184,7 +184,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		return key, ok
 	})
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net, src.ResolveRepo)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src, memberSnapshot(m))
 	if err != nil {
@@ -434,17 +434,18 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
-	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net, resolve))
 	return func() {}
 }
 
 // dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
-func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server, resolve func(string) (string, string, bool)) agent.DispatchOptions {
 	if cmd.Name != "serve" {
 		return agent.DispatchOptions{}
 	}
 	o := memberDispatch(m, net)
+	o.MCPBase, o.MCPCredential = sandboxMCP(cfg, resolve)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:

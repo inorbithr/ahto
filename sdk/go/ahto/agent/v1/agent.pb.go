@@ -282,7 +282,11 @@ type RunRequest struct {
 	// repository's top (no absolute path, no .. part). A patch that changes any other path
 	// is refused when it is applied and listed in the run's refused_paths event. Empty
 	// declares nothing and holds the run to nothing.
-	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	// With on set: also give the run ahto's MCP at the peer, read-only on the run's one
+	// repository (RFC 0030, issue 1253). Off by default; the peer's agents.claude.sandbox_mcp
+	// turns it on for every run there.
+	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,6 +405,13 @@ func (x *RunRequest) GetEditPaths() []string {
 	return nil
 }
 
+func (x *RunRequest) GetMcp() bool {
+	if x != nil {
+		return x.Mcp
+	}
+	return false
+}
+
 // RunResponse is one message of the Run stream.
 type RunResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -484,7 +495,9 @@ type AskRequest struct {
 	// With on set: hosts the sandbox may reach beside the model API. No wildcards.
 	EgressHosts []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
 	// With on set: the paths the run says it will change; see RunRequest.edit_paths.
-	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	EditPaths []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
+	// With on set: also give the run ahto's MCP at the peer; see RunRequest.mcp.
+	Mcp           bool `protobuf:"varint,13,opt,name=mcp,proto3" json:"mcp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -601,6 +614,13 @@ func (x *AskRequest) GetEditPaths() []string {
 		return x.EditPaths
 	}
 	return nil
+}
+
+func (x *AskRequest) GetMcp() bool {
+	if x != nil {
+		return x.Mcp
+	}
+	return false
 }
 
 // AskResponse is the output of Ask.
@@ -1934,7 +1954,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xbb\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xcd\x02\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1950,10 +1970,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\tR\x06commit\x12!\n" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
-	"edit_paths\x18\f \x03(\tR\teditPaths\"P\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\"P\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xbb\x02\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xcd\x02\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1969,7 +1990,8 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\tR\x06commit\x12!\n" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
 	"\n" +
-	"edit_paths\x18\f \x03(\tR\teditPaths\"\x92\x01\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\x12\x10\n" +
+	"\x03mcp\x18\r \x01(\bR\x03mcp\"\x92\x01\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12*\n" +
 	"\x05usage\x18\x02 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12,\n" +

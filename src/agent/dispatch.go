@@ -69,6 +69,13 @@ type DispatchOptions struct {
 	// A nil Shares shares nothing, so the peer takes no run.
 	Network string
 	Shares  *p2p.Shares
+	// MCPBase is this gateway's own loopback base URL for the MCP route ("http://127.0.0.1:8088"),
+	// and MCPCredential makes a run's ahto credential (cli.runCredential). A run that asks
+	// for MCP (the caller's mcp flag, or agents.claude.sandbox_mcp here) gets ahto's MCP in
+	// its sandbox, pinned to its repository; with MCPBase empty such a run is refused
+	// (RFC 0030, issue 1253). A nil MCPCredential leaves only the pin.
+	MCPBase       string
+	MCPCredential RunCredential
 }
 
 // SetDispatch sets how runs go to other peers and come from them. Call it before serving.
@@ -239,7 +246,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	run := &agentv1.RunRequest{
 		Name: name, Prompt: req.GetPrompt(), Model: req.GetModel(), System: req.GetSystem(),
 		MaxTurns: req.GetMaxTurns(), Provider: req.GetProvider(), RepoUrl: req.GetRepoUrl(),
-		Commit: req.GetCommit(), EgressHosts: req.GetEgressHosts(), EditPaths: req.GetEditPaths(),
+		Commit: req.GetCommit(), EgressHosts: req.GetEgressHosts(), EditPaths: req.GetEditPaths(), Mcp: req.GetMcp(),
 	}
 	stream, err := agentv1.NewAgentServiceClient(cc).Dispatch(sctx, &agentv1.DispatchRequest{
 		Run: run, LeaseUntil: timestamppb.New(time.Now().Add(lease)), CallerRunId: rec.ID(), Job: job,
@@ -421,6 +428,11 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
+	// ahto's MCP in the sandbox is opt in: the caller's flag, or this peer's own setting.
+	wantMCP := run.GetMcp() || ca.cfg.SandboxMCP
+	if wantMCP && s.dispatch.MCPBase == "" {
+		return status.Error(codes.FailedPrecondition, "this peer cannot give a run ahto's MCP: its gateway is not on a loopback http address")
+	}
 	person := protocol.FromGateway(ctx, protocol.MDPerson)
 	release, err := s.hold(person, req.GetCallerRunId(), d.maxRuns())
 	if err != nil {
@@ -460,10 +472,14 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if s.afterAccept != nil {
 		s.afterAccept()
 	}
-	ch := rec.follow(ctx, t, Claude, sandboxed(ctx, sandboxRun{
+	sr := sandboxRun{
 		prov: prov, fetch: fetchShared, agent: ca, cred: cred, repo: run.GetRepoUrl(), commit: run.GetCommit(),
 		hosts: run.GetEgressHosts(), task: t,
-	}))
+	}
+	if wantMCP {
+		sr.mcpBase, sr.mcpCred = s.dispatch.MCPBase, s.dispatch.MCPCredential
+	}
+	ch := rec.follow(ctx, t, Claude, sandboxed(ctx, sr))
 
 	// Heartbeats tell the caller this peer still runs it while the agent is quiet. Each
 	// one first asks whether the caller is still an admin of the network: once removed

@@ -1341,3 +1341,27 @@ could not erase"; `ListCredentials`: "the log keeps no label"), so no marker exi
 Adding one is a log format change with a reader-version fence, a decision for the owner. Until
 then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
 `newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.
+
+Built (2026-12-09, chunk 4): the opt-in that wires chunks 1 to 3, off by default. A run asks
+with `ahto agent run --on <peer> --mcp` (new `mcp` field, 13, on `RunRequest` and `AskRequest`,
+refused without `on`) or the peer's `agents.claude.sandbox_mcp` (a `Config` key beside
+`sandbox` and `timeout`, claude only, refused on any other agent; the settings list shows it
+as it lists every `Config` key). In `Server.Dispatch`, `run.Mcp || cfg.SandboxMCP` sets
+`sandboxRun.mcpBase` and `mcpCred` from the new `DispatchOptions.MCPBase` and `MCPCredential`;
+without a base the run is refused `FAILED_PRECONDITION` before any sandbox. `cli.sandboxMCP`
+(`cli/mcpheaders.go`) makes both: the base is `http://<listen>` when the gateway is plain http on
+a loopback address, and the credential dials the gateway per run and calls `runCredential`
+through the `repoKey` adapter on `source.ResolveRepo`, closing the connection after the revoke.
+In the guest, `agentRun` adds `--mcp-config` from `claudeMCP` with one server `ahto` at
+`http://127.0.0.1:3128/ahto/mcp` and the route's token as `Authorization: Bearer`;
+`--strict-mcp-config` is already in `args`. The ahto session stays on the host. Off, nothing
+changes: no route, no credential, no config. Tests: `TestDispatchMCPOptIn` (off by default;
+flag and setting each give a route, a credential for the run's repository revoked at the end,
+and a guest config naming `/ahto/mcp`; identity off gives a route and no credential; the guest
+never holds the session; no base refuses), `TestSandboxMCPSetting`, `TestSandboxMCPBase`.
+Not folded, and why: `claudeMCP` and `agentSetup.register` (`cli/setup.go`) both write an MCP
+entry for an agent, but `register` persists it in each agent's own config through that agent's
+CLI (a `headersHelper` that signs in, per-agent file shapes), while `claudeMCP` is one
+run-scoped JSON document with a static header; they share no output. `privateMCPConfig` (host
+temp file, 0600) is not used either: the guest's argv is the guest's own and the token is the
+route's, good for nothing after the run. Live check is chunk 5.
