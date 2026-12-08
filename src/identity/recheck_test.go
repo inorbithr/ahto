@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"crypto/sha256"
 	"net/http"
 	"testing"
@@ -59,11 +60,12 @@ func TestStreamEndsWhenTheGrantIsTakenBack(t *testing.T) {
 		if recheck {
 			opts.Recheck = f.svc.Reauthorize
 		}
+		ctx, cancel := context.WithCancel(t.Context())
 		g, err := protocol.New(t.Context(), protocol.Settings{}, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := g.Invoke(protocol.WithCaller(t.Context(), c), "test", watch, &basev1.WatchStatusRequest{})
+		s, err := g.Invoke(protocol.WithCaller(ctx, c), "test", watch, &basev1.WatchStatusRequest{})
 		if err != nil {
 			t.Fatalf("recheck=%v open: %v", recheck, err)
 		}
@@ -82,6 +84,11 @@ func TestStreamEndsWhenTheGrantIsTakenBack(t *testing.T) {
 			if recheck {
 				t.Fatal("the idle stream was not ended by the recheck")
 			}
+		}
+		// End the idle Recv and wait for it before Close reads the stream's error.
+		cancel()
+		if !recheck {
+			<-got
 		}
 		s.Close()
 		g.Close()
