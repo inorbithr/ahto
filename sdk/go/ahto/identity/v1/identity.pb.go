@@ -96,10 +96,12 @@ func (KeyType) EnumDescriptor() ([]byte, []int) {
 type Role int32
 
 const (
+	// No role: a grant of write grants only (see the grants of the same message), such as
+	// tasks.write without read.
 	Role_ROLE_UNSPECIFIED Role = 0
-	// Every method.
+	// Every method (network.admin).
 	Role_ROLE_ADMIN Role = 1
-	// Read methods, and the member's own sessions and credentials.
+	// Read methods, and the member's own sessions and credentials (read).
 	Role_ROLE_MEMBER Role = 2
 )
 

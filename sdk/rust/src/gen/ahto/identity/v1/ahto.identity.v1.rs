@@ -1440,10 +1440,12 @@ impl KeyType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Role {
+    /// No role: a grant of write grants only (see the grants of the same message), such as
+    /// tasks.write without read.
     Unspecified = 0,
-    /// Every method.
+    /// Every method (network.admin).
     Admin = 1,
-    /// Read methods, and the member's own sessions and credentials.
+    /// Read methods, and the member's own sessions and credentials (read).
     Member = 2,
 }
 impl Role {

@@ -224,8 +224,13 @@ type GetInfoResponse struct {
 	// When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
 	// empty when the last stop was clean or there is none on record.
 	LastUncleanStop string `protobuf:"bytes,18,opt,name=last_unclean_stop,json=lastUncleanStop,proto3" json:"last_unclean_stop,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The grants the caller holds, by name ("read", "tasks.write", ...; atlas/rfc/0047),
+	// network-wide or on a resource pattern; network.admin lists every grant. Empty for a
+	// call with no session and when the gateway serves no identity. It is per caller:
+	// denied_rpcs stays the operator's list.
+	Grants        []string `protobuf:"bytes,19,rep,name=grants,proto3" json:"grants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -382,6 +387,13 @@ func (x *GetInfoResponse) GetLastUncleanStop() string {
 		return x.LastUncleanStop
 	}
 	return ""
+}
+
+func (x *GetInfoResponse) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
 }
 
 // ParsedLanguage is one language the build parses.
@@ -1051,7 +1063,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xd3\x04\n" +
+	"\x0eGetInfoRequest\"\xeb\x04\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1075,7 +1087,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"deniedRpcs\x12G\n" +
 	"\x10parsed_languages\x18\x10 \x03(\v2\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\x12'\n" +
 	"\x0frestarts_recent\x18\x11 \x01(\x05R\x0erestartsRecent\x12*\n" +
-	"\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\"\\\n" +
+	"\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\x12\x16\n" +
+	"\x06grants\x18\x13 \x03(\tR\x06grants\"\\\n" +
 	"\x0eParsedLanguage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06parser\x18\x02 \x01(\tR\x06parser\x12\x1e\n" +

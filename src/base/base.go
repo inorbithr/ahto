@@ -47,6 +47,9 @@ type Service struct {
 	Surfaces                 func() []*basev1.Surface
 	// Denied lists the rpcs the gateway refuses, for GetInfo. Nil means none.
 	Denied func() []string
+	// Grants names the grants the caller of ctx holds, for GetInfo (identity.Service.Grants).
+	// Nil leaves the list empty.
+	Grants func(ctx context.Context) []string
 	// Parsed are the languages the build parses, for GetInfo.
 	Parsed []*basev1.ParsedLanguage
 	// RestartsRecent and LastUncleanStop are what GetInfo says of the restart record
@@ -93,7 +96,7 @@ func (s *Service) Ping(_ context.Context, req *basev1.PingRequest) (*basev1.Ping
 
 // GetInfo returns the version, the environment, the build and the runtime of the
 // gateway, and where it listens.
-func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetInfoResponse, error) {
+func (s *Service) GetInfo(ctx context.Context, _ *basev1.GetInfoRequest) (*basev1.GetInfoResponse, error) {
 	out := &basev1.GetInfoResponse{
 		Version: s.Version, Environment: s.Environment,
 		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
@@ -114,6 +117,9 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 	}
 	if s.Denied != nil {
 		out.DeniedRpcs = s.Denied()
+	}
+	if s.Grants != nil {
+		out.Grants = s.Grants(ctx)
 	}
 	return out, nil
 }
