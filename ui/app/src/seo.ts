@@ -215,7 +215,9 @@ function frame(pages: DocPage[], here: string, main: string): string {
 
 /** The body of a docs page, for `#root`. */
 export function docBody(pages: DocPage[], page: DocPage): string {
-  const { html } = renderMarkdown(page.text, docLink);
+  const { html, undrawn } = renderMarkdown(page.text, docLink);
+  // A diagram that cannot be drawn must not ship as source text: fail the build (src/diagram.ts).
+  if (undrawn.length) throw new Error(`docs ${page.source}: a Mermaid diagram is not drawn: ${undrawn.join("; ")}`);
   const foot = `<p class="text-muted-foreground mt-10 max-w-3xl border-t pt-4 text-[13.5px]">From <code class="font-mono">${esc(page.source)}</code> · ${link(docMdUrl(page.slug), "This page as Markdown")}</p>`;
   return frame(pages, docUrl(page.slug), `<article class="md-docs max-w-3xl min-w-0"><div class="md-prose">${html}</div></article>${foot}${steps(pages, page)}`);
 }

@@ -1,5 +1,5 @@
 // For the ahto code browser, added 2026-11-23: the renderer and
-// Markdown only; there is no Mermaid, table of contents or editor.
+// Markdown only; there is no table of contents or editor. A Mermaid sequence diagram is drawn (diagram.ts).
 // Markdown as the code browser shows it. `Markdown` renders a file in InOrbit's prose style, its front matter as facts.
 //
 // The renderer has no Decisions parts (mentions, redactions). The text may come from a repository, so nothing in it
@@ -17,7 +17,7 @@
 //   (`at`), and is its text otherwise; any other scheme is its text;
 // - every heading gets a unique anchor;
 // - a fence is coloured in its named language, or in the one `guessLang` reads from the code when it has none;
-//   a Mermaid fence is shown as code.
+//   a Mermaid sequence diagram is drawn as inline SVG (its text escaped), any other Mermaid fence is shown as code.
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";

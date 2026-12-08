@@ -1,13 +1,16 @@
 // The Markdown renderer behind `Markdown` (markdown.tsx): text in, safe HTML, its table of contents and
 // front matter out. Split from markdown.tsx on 2026-11-24 so node tests can load it; the safety rules are in
 // the module comment of markdown.tsx.
-import { codeLang, codeLines, fenceLang, pieceCss, type Lang } from "./code-highlight.ts";
+import { codeLang, codeLines, fenceLang, isMermaid, pieceCss, type Lang } from "./code-highlight.ts";
+import { DiagramError, mermaidFigure } from "./diagram.ts";
 import { slugify } from "./slug.ts";
 
 /** A heading in the contents: `line` is its 1-based line in the file (the Outline links to it). */
 export type TocEntry = { level: number; id: string; title: string; line: number };
-/** `langs`: the languages its code blocks are coloured in, to load before it is drawn again (`Markdown`). */
-export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][]; langs: Lang[] };
+/** `langs`: the languages its code blocks are coloured in, to load before it is drawn again (`Markdown`).
+ *  `undrawn`: why each Mermaid fence stayed code (a diagram outside diagram.ts's subset, or a broken one); the
+ *  docs build refuses a page that has any (seo.ts). */
+export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][]; langs: Lang[]; undrawn: string[] };
 /** Where a relative link in the file leads: an address of the app (`#/…`), a page of this site (`/docs/…`), or
  *  null to keep only its text. */
 export type LinkTo = (href: string) => string | null;
@@ -574,8 +577,21 @@ const coloured = (lang: Lang | null, text: string) =>
     .join("\n");
 const codeBlock = (label: string, cls: string, body: string, extra = "") =>
   `<div class="md-code"><div class="md-code-head"><span>${esc(label)}</span>${extra}<button type="button" data-copy="1" aria-label="Copy code">Copy</button></div><pre><code${cls ? ` class="language-${esc(cls)}"` : ""}>${body}</code></pre></div>`;
-/** A fence: code in its named or guessed language (a Mermaid fence too, as code). */
+/** Why each Mermaid fence of the current render stayed code, set by `renderMarkdown` like `refs`. */
+let undrawn: string[] = [];
+/** A fence: a Mermaid sequence diagram as an inline SVG figure (diagram.ts); any other, or one that cannot be
+ *  drawn, as code in its named or guessed language. */
 const fence = (info: string, text: string) => {
+  if (isMermaid(info, text)) {
+    try {
+      const figure = mermaidFigure(text);
+      if (figure) return figure;
+      undrawn.push(`not a sequence diagram: ${text.trim().split("\n")[0].slice(0, 40)}`);
+    } catch (e) {
+      if (!(e instanceof DiagramError)) throw e;
+      undrawn.push(e.message);
+    }
+  }
   const lang = fenceLang(info, text);
   if (lang) used.add(lang);
   return codeBlock(info || lang || "text", info || lang || "", coloured(lang, text));
@@ -587,15 +603,16 @@ export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boo
   const { front, body, lines } = frontOf(text);
   const c: Ctx = { toc: [], seen: new Map(), line0: lines, link, breaks: opts.breaks };
   const [rest, defs] = definitionsOf(body.split("\n"));
-  const [outer, outerUsed, outerImages] = [refs, used, images];
+  const [outer, outerUsed, outerImages, outerUndrawn] = [refs, used, images, undrawn];
   refs = defs;
   used = new Set();
+  undrawn = [];
   images = opts.images;
   try {
     const html = blocks(rest, c).join("\n");
-    return { html, toc: c.toc, front, langs: [...used] };
+    return { html, toc: c.toc, front, langs: [...used], undrawn };
   } finally {
-    [refs, used, images] = [outer, outerUsed, outerImages];
+    [refs, used, images, undrawn] = [outer, outerUsed, outerImages, outerUndrawn];
   }
 }
 
