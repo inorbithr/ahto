@@ -1,10 +1,13 @@
 package identity
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
@@ -95,4 +98,97 @@ func errNeeds(n basev1.Need, roles p2p.RoleSet) error {
 		held = strings.Join(names, ", ")
 	}
 	return status.Errorf(codes.PermissionDenied, "needs %s; you hold %s", protocol.NeedName(n), held)
+}
+
+// AgentGrants is the rights an agent credential carries, as `ahto setup --agent-role`, `ahto
+// mcp-headers --grants` and `ahto mcp-proxy --grants` name them: a preset or a list of grant
+// names (atlas/rfc/0047, P6). Key names the credential: its device key is agent-key (member)
+// or agent-key-<Key> and its session mcp-session-<Key>, so two agents with different
+// rights never share a key or a session.
+type AgentGrants struct {
+	Key    string   // "member", a preset's name, or a short hash of the sorted list
+	Grants []string // the grant names, in table order
+}
+
+// preset is a named set of grants an agent credential can be set up with. member is the
+// default and its credential files keep the names they had before presets existed.
+type preset struct {
+	name   string
+	grants []string
+}
+
+// presets are the values of --agent-role other than owner (the node's key) and a list.
+// "runs" is not shipped until asked for (RFC 0047, D4).
+var presets = []preset{
+	{"member", []string{"read"}},
+	{"tasks", []string{"read", "tasks.write"}},
+}
+
+// AgentPresets names the presets, for help text and an error that lists the valid values.
+func AgentPresets() []string {
+	out := make([]string, len(presets))
+	for i, p := range presets {
+		out[i] = p.name
+	}
+	return out
+}
+
+// ParseAgentGrants reads a preset name (read is an alias of member) or a comma list of
+// grant names. A list that is exactly a preset's grants is that preset, so it shares its
+// key. network.admin is refused: that is the node's key, `owner`. An unknown word is an
+// error that lists the presets and the grants.
+func ParseAgentGrants(v string) (AgentGrants, error) {
+	v = strings.TrimSpace(v)
+	if v == "read" {
+		v = "member"
+	}
+	if i := slices.IndexFunc(presets, func(p preset) bool { return p.name == v }); i >= 0 {
+		return AgentGrants{Key: v, Grants: presets[i].grants}, nil
+	}
+	var names []string
+	for _, n := range strings.Split(v, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	bits, err := grantBits(names)
+	if err == nil && (len(names) == 0 || bits&RoleAdmin != 0) {
+		err = status.Error(codes.InvalidArgument, "a list names grants other than network.admin (that is owner)")
+	}
+	if err != nil {
+		return AgentGrants{}, errUnknownAgentGrants(v, err)
+	}
+	g := AgentGrants{Grants: grantNames(bits)}
+	for _, p := range presets {
+		if slices.Equal(p.grants, g.Grants) {
+			g.Key = p.name
+			return g, nil
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(g.Grants, ",")))
+	g.Key = hex.EncodeToString(sum[:4])
+	return g, nil
+}
+
+func errUnknownAgentGrants(v string, cause error) error {
+	return status.Errorf(codes.InvalidArgument, "%q is not a preset (%s) or a list of grants: %s", v, strings.Join(AgentPresets(), ", "), status.Convert(cause).Message())
+}
+
+// Role is the invite or grant request's role for the credential: member when it holds read,
+// so a node that reads only the role still admits the credential with read; the grant names
+// carry the rest.
+func (g AgentGrants) Role() identityv1.Role {
+	if slices.Contains(g.Grants, "read") {
+		return identityv1.Role_ROLE_MEMBER
+	}
+	return identityv1.Role_ROLE_UNSPECIFIED
+}
+
+// Spec is the value of --grants that names these grants again: the preset's name, else the
+// list.
+func (g AgentGrants) Spec() string {
+	if slices.Contains(AgentPresets(), g.Key) {
+		return g.Key
+	}
+	return strings.Join(g.Grants, ",")
 }

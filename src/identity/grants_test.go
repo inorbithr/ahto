@@ -215,3 +215,34 @@ func TestGrantByName(t *testing.T) {
 		t.Errorf("unknown grant: %q", msg)
 	}
 }
+
+func TestParseAgentGrants(t *testing.T) {
+	for in, want := range map[string]struct {
+		key    string
+		grants string
+	}{
+		"member": {"member", "read"}, "read": {"member", "read"}, "tasks": {"tasks", "read,tasks.write"},
+		"tasks.write,read": {"tasks", "read,tasks.write"}, " read , tasks.write ": {"tasks", "read,tasks.write"},
+	} {
+		g, err := ParseAgentGrants(in)
+		if err != nil || g.Key != want.key || strings.Join(g.Grants, ",") != want.grants {
+			t.Errorf("%q: %+v %v", in, g, err)
+		}
+	}
+	a, _ := ParseAgentGrants("tasks.write")
+	b, _ := ParseAgentGrants("tasks.write,tasks.write")
+	if a.Key == "" || a.Key != b.Key || a.Key == "tasks" || a.Spec() != "tasks.write" {
+		t.Errorf("a list's key: %+v %+v", a, b)
+	}
+	for _, bad := range []string{"", "owner", "bogus", "read,bogus", "network.admin", "read,network.admin", ","} {
+		if _, err := ParseAgentGrants(bad); err == nil || !strings.Contains(err.Error(), "member, tasks") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if m, _ := ParseAgentGrants("member"); m.Role() != identityv1.Role_ROLE_MEMBER {
+		t.Error("member's invite role")
+	}
+	if g, _ := ParseAgentGrants("tasks.write"); g.Role() != identityv1.Role_ROLE_UNSPECIFIED {
+		t.Error("a write-only credential has no role")
+	}
+}

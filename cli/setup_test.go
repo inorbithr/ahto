@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/inorbithr/ahto/src/identity"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -439,26 +440,37 @@ func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
 	const prefix = "docker exec ahto ahto mcp-headers"
 	for _, tc := range []struct {
 		name, helper string
-		member       bool   // this run's --agent-role is member
+		role         string // this run's --agent-role: "" is owner
 		replaced     bool   // setup wrote a new helper
 		said         string // the output says this when it kept the entry
 	}{
-		{"no listen", prefix, false, true, ""},
-		{"another port", prefix + " --listen 127.0.0.1:8080", false, true, ""},
-		{"equals form, right port", prefix + " --listen=127.0.0.1:8088", false, false, "already has a headers helper"},
-		{"equals form, wrong port", prefix + " --listen=127.0.0.1:8080", false, true, ""},
-		{"the same port", prefix + " --listen 127.0.0.1:8088", false, false, "already has a headers helper"},
-		{"extra flag", prefix + " --listen 127.0.0.1:8080 --verbose", false, false, "more than --listen and --member"},
-		{"a user wrapper", "ssh box ahto mcp-headers --listen 127.0.0.1:8080", false, false, "not one ahto wrote"},
-		{"another prefix", "docker exec other ahto mcp-headers", false, false, "not one ahto wrote"},
-		{"not ahto's", "/usr/local/bin/my-headers", false, false, "not one ahto wrote"},
-		{"member stored, owner now", prefix + " --listen 127.0.0.1:8080 --member", false, false, "never changes the role"},
-		{"owner stored, member now", prefix + " --listen 127.0.0.1:8080", true, false, "never changes the role"},
-		{"member in both, wrong port", prefix + " --listen 127.0.0.1:8080 --member", true, true, ""},
+		{"no listen", prefix, "", true, ""},
+		{"another port", prefix + " --listen 127.0.0.1:8080", "", true, ""},
+		{"equals form, right port", prefix + " --listen=127.0.0.1:8088", "", false, "already has a headers helper"},
+		{"equals form, wrong port", prefix + " --listen=127.0.0.1:8080", "", true, ""},
+		{"the same port", prefix + " --listen 127.0.0.1:8088", "", false, "already has a headers helper"},
+		{"extra flag", prefix + " --listen 127.0.0.1:8080 --verbose", "", false, "more than --listen and --member or --grants"},
+		{"a user wrapper", "ssh box ahto mcp-headers --listen 127.0.0.1:8080", "", false, "not one ahto wrote"},
+		{"another prefix", "docker exec other ahto mcp-headers", "", false, "not one ahto wrote"},
+		{"not ahto's", "/usr/local/bin/my-headers", "", false, "not one ahto wrote"},
+		{"member stored, owner now", prefix + " --listen 127.0.0.1:8080 --member", "", false, "never changes the role"},
+		{"owner stored, member now", prefix + " --listen 127.0.0.1:8080", "member", false, "never changes the role"},
+		{"member in both, wrong port", prefix + " --listen 127.0.0.1:8080 --member", "member", true, ""},
+		{"tasks in both, wrong port", prefix + " --listen 127.0.0.1:8080 --grants tasks", "tasks", true, ""},
+		{"tasks stored, member now", prefix + " --listen 127.0.0.1:8088 --grants tasks", "member", false, "never changes the role"},
+		{"member stored, tasks now", prefix + " --listen 127.0.0.1:8088 --member", "tasks", false, "never changes the role"},
+		{"the same list as a preset", prefix + " --listen 127.0.0.1:8088 --grants='read,tasks.write'", "tasks", false, "already has a headers helper"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, out, calls := fakeSetup(t, "claude")
-			s.url, s.member = "http://127.0.0.1:8088/mcp", tc.member
+			s.url = "http://127.0.0.1:8088/mcp"
+			if tc.role != "" {
+				g, err := identity.ParseAgentGrants(tc.role)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.agent = &g
+			}
 			if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil {
 				t.Fatal(err)
 			}
@@ -484,8 +496,11 @@ func TestSetupRepairsAHelperWithTheWrongAddress(t *testing.T) {
 			}
 			if tc.replaced {
 				want := "mcp-headers --listen 127.0.0.1:8088"
-				if tc.member {
+				switch tc.role {
+				case "member":
 					want += " --member"
+				case "tasks":
+					want += " --grants tasks"
 				}
 				if !strings.Contains(added, want+`"`) {
 					t.Errorf("the new helper is not %q: %s", want, added)
@@ -510,12 +525,25 @@ func TestSetupChoosesAuth(t *testing.T) {
 	if err := s.chooseAuth(t.Context(), "auto", ""); err != nil || !strings.HasSuffix(s.helper, " mcp-headers --listen 127.0.0.1:8080") {
 		t.Fatalf("auto on, no prefix: %v %q", err, s.helper)
 	}
-	s.identity, s.member = false, true
+	member, _ := identity.ParseAgentGrants("member")
+	s.identity, s.agent = false, &member
 	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --member" ||
 		!slices.Equal(s.proxy[len(s.proxy)-2:], []string{"http://127.0.0.1:8080/mcp", "--member"}) {
 		t.Fatalf("member: %v %q %v", err, s.helper, s.proxy)
 	}
-	s.member = false
+	tasks, _ := identity.ParseAgentGrants("tasks")
+	s.identity, s.agent = false, &tasks
+	if err := s.chooseAuth(t.Context(), "on", "docker exec ahto"); err != nil || s.helper != "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080 --grants tasks" ||
+		!slices.Equal(s.proxy[len(s.proxy)-3:], []string{"http://127.0.0.1:8080/mcp", "--grants", "tasks"}) {
+		t.Fatalf("tasks: %v %q %v", err, s.helper, s.proxy)
+	}
+	list, _ := identity.ParseAgentGrants("tasks.write,read,tasks.write")
+	list.Key, list.Grants = "x", []string{"tasks.write"} // a list that is no preset
+	s.identity, s.agent = false, &list
+	if err := s.chooseAuth(t.Context(), "on", ""); err != nil || !strings.HasSuffix(s.helper, " --grants tasks.write") {
+		t.Fatalf("list: %v %q", err, s.helper)
+	}
+	s.agent = nil
 	s.identity, s.helper = false, ""
 	if err := s.chooseAuth(t.Context(), "off", "x"); err != nil || s.identity || s.helper != "" {
 		t.Fatalf("off: %v %v", err, s.identity)

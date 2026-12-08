@@ -615,7 +615,33 @@ Duplicates found while building: the role bits were declared in two packages
 of the `p2p` constant the log's last-admin rule needs. The four name lists of `authorize.go`
 and `LogV2.methods` remain, as listed under "Pieces to reuse".
 
+### Chunk 2: the `tasks` preset and `--grants` (2026-12-08, issue #1184)
+
+Asked: `ahto setup` gives an agent `read` plus `tasks.write` without `owner` (P6, D10).
+
+Built, stacked on chunk 1 (#1192), reusing its grants table:
+
+- `src/identity/grants.go`: `ParseAgentGrants` reads a preset (`member`, `tasks`; `read` is an
+  alias of `member`) or a comma list of grant names through the same `grantBits`, so a bad name
+  lists the grants. A list equal to a preset is that preset; `network.admin` in a list is
+  refused (that is `owner`). `AgentGrants.Key` names the credential: `member`, the preset, or
+  a short hash of the sorted list. `AgentPresets` is the one list of preset names the help
+  text and the error read. `source` and `runs` join with their grants (D4).
+- `src/lake/lakedir`: `AgentKey(key)` and `AgentSession(key)`; `member` keeps `agent-key` and
+  `mcp-session-member`, so nobody migrates.
+- `cli`: `--grants` on `mcp-headers` and `mcp-proxy` (`--member` is `--grants member`, and
+  naming both with different rights is an error); `admitAgentKey` invites with the
+  credential's role and grant names; `ahto setup --agent-role` takes a preset, a list or
+  `owner` and writes `--member` or `--grants X` into the helper and the proxy; `checkHelper`
+  reads both shapes and still never changes a stored role.
+
+Tests: `TestMCPHeadersTasksCredential` (a gateway with identity on: the tasks credential's
+tool list has the task writes a member's lacks, the two sessions differ, and the tasks
+credential cannot invite), `TestAgentGrantsFlags`, the setup tables for `--grants tasks`, a
+list, and role changes. The spec is unchanged: the log and the checks did not change.
+
 ||||||| b2235d05
+
 ## Not built
 
 - Time-limited grants (an expiry on a grant). The log has no expiry per grant; see D9.

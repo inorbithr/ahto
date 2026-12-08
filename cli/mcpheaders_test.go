@@ -11,12 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -128,7 +130,7 @@ func TestMCPHeadersIdentityOff(t *testing.T) {
 func TestMCPHeadersRefusesARemoteGateway(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("AHTO_WRITE_TOKEN", "")
-	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080", false); err == nil {
+	if _, err := mcpHeaders(t.Context(), Settings{}, "ahto.example:8080", nil); err == nil {
 		t.Fatal("a remote gateway was accepted")
 	}
 	if _, err := os.Stat(lakedir.DefaultWriteToken()); err == nil {
@@ -139,6 +141,8 @@ func TestMCPHeadersRefusesARemoteGateway(t *testing.T) {
 // With --member the session is an agent credential of its own, admitted as a member: it reads
 // (the MCP call goes through), it cannot invite (an owner call), it is made once and reused,
 // and a key an owner removed is not admitted again.
+var memberGrants = func() identity.AgentGrants { g, _ := identity.ParseAgentGrants("member"); return g }()
+
 func TestMCPHeadersMemberCredential(t *testing.T) {
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
@@ -153,7 +157,7 @@ func TestMCPHeadersMemberCredential(t *testing.T) {
 		dir := t.TempDir()
 		keyPath, cache := filepath.Join(dir, "agent-key"), filepath.Join(dir, "mcp-session-member")
 		sign := func(ctx context.Context) (string, error) {
-			return memberSession(ctx, cfg, dial(t, addr), addr, keyPath)
+			return memberSession(ctx, cfg, dial(t, addr), addr, keyPath, memberGrants)
 		}
 
 		first, err := headersWith(ctx, cfg, dial(t, addr), addr, cache, sign)
@@ -197,7 +201,7 @@ func TestMCPHeadersMemberCredential(t *testing.T) {
 		got := make(chan error, n)
 		for range n {
 			go func() {
-				s, err := memberSession(ctx, cfg, dial(t, addr), addr, racing)
+				s, err := memberSession(ctx, cfg, dial(t, addr), addr, racing, memberGrants)
 				if err == nil && s == "" {
 					err = errors.New("no session")
 				}
@@ -212,7 +216,7 @@ func TestMCPHeadersMemberCredential(t *testing.T) {
 		if _, err := os.Stat(racing); err != nil {
 			t.Fatalf("the key the winner admitted is gone: %v", err)
 		}
-		if _, err := memberSession(ctx, cfg, dial(t, addr), addr, racing); err != nil {
+		if _, err := memberSession(ctx, cfg, dial(t, addr), addr, racing, memberGrants); err != nil {
 			t.Fatalf("the admitted key signs in: %v", err)
 		}
 
@@ -221,7 +225,7 @@ func TestMCPHeadersMemberCredential(t *testing.T) {
 		if _, _, err := p2p.LoadKey(other, true); err != nil {
 			t.Fatal(err)
 		}
-		_, err = memberSession(ctx, cfg, dial(t, addr), addr, other)
+		_, err = memberSession(ctx, cfg, dial(t, addr), addr, other, memberGrants)
 		if err == nil || !strings.Contains(err.Error(), "removed") {
 			t.Fatalf("an unknown agent key: %v", err)
 		}
@@ -236,7 +240,7 @@ func TestMemberSessionIdentityOff(t *testing.T) {
 	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
 	keyPath := filepath.Join(t.TempDir(), "agent-key")
 	cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
-	s, err := memberSession(t.Context(), cfg, off, "127.0.0.1:1", keyPath)
+	s, err := memberSession(t.Context(), cfg, off, "127.0.0.1:1", keyPath, memberGrants)
 	if err != nil || s != "" {
 		t.Fatalf("%q %v", s, err)
 	}
@@ -267,5 +271,99 @@ func TestSignInOutcome(t *testing.T) {
 		if got != c.session || refused != c.refused || (err != nil) != c.fails {
 			t.Errorf("%v: %q %v %v", c.err, got, refused, err)
 		}
+	}
+}
+
+// toolNames is the tools tools/list shows the session.
+func toolNames(t *testing.T, base, session string) string {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/mcp?tools=task,full",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set(protocol.SessionHeader, session)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	return string(b)
+}
+
+// The tasks preset admits a credential of its own with read and tasks.write: its tool list
+// has the task writes a member's lacks, it still cannot invite, and its key and session are
+// not the member's, so the two never share rights.
+func TestMCPHeadersTasksCredential(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		dir := t.TempDir()
+		tasks, err := identity.ParseAgentGrants("tasks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mk, tk := filepath.Join(dir, "agent-key"), filepath.Join(dir, "agent-key-tasks")
+		ms, err := memberSession(ctx, cfg, dial(t, addr), addr, mk, memberGrants)
+		if err != nil || ms == "" {
+			t.Fatalf("member: %q %v", ms, err)
+		}
+		ts, err := memberSession(ctx, cfg, dial(t, addr), addr, tk, tasks)
+		if err != nil || ts == "" {
+			t.Fatalf("tasks: %q %v", ts, err)
+		}
+		if ms == ts {
+			t.Fatal("two credentials share a session")
+		}
+		m, tl := toolNames(t, srv.URL, ms), toolNames(t, srv.URL, ts)
+		if strings.Contains(m, `"task_set_state"`) || !strings.Contains(tl, `"task_set_state"`) {
+			t.Fatalf("member has the task write %v, tasks has it %v; tasks list: %.300s", strings.Contains(m, `"task_set_state"`), strings.Contains(tl, `"task_set_state"`), tl)
+		}
+		_, err = identityv1.NewIdentityServiceClient(dial(t, addr)).CreateInvite(
+			metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, ts),
+			&identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER})
+		if status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("a tasks credential invited: %v", err)
+		}
+	})
+}
+
+func TestAgentGrantsFlags(t *testing.T) {
+	run := func(args ...string) (*identity.AgentGrants, error) {
+		var got *identity.AgentGrants
+		cmd := &ucli.Command{Name: "x", Flags: []ucli.Flag{memberFlag, grantsFlag}, Action: func(_ context.Context, c *ucli.Command) (err error) {
+			got, err = agentGrantsOf(c)
+			return err
+		}}
+		err := cmd.Run(t.Context(), append([]string{"x"}, args...))
+		return got, err
+	}
+	for _, tc := range []struct {
+		args []string
+		key  string // "" is the node key; "!" an error
+	}{
+		{nil, ""}, {[]string{"--member"}, "member"}, {[]string{"--grants", "member"}, "member"},
+		{[]string{"--grants", "tasks"}, "tasks"}, {[]string{"--grants", "tasks.write,read"}, "tasks"},
+		{[]string{"--member", "--grants", "tasks"}, "!"}, {[]string{"--grants", "bogus"}, "!"}, {[]string{"--grants", "network.admin"}, "!"},
+	} {
+		g, err := run(tc.args...)
+		switch {
+		case tc.key == "!" && err == nil, tc.key != "!" && err != nil, tc.key == "" && g != nil, tc.key != "" && tc.key != "!" && (g == nil || g.Key != tc.key):
+			t.Errorf("%v: %+v %v", tc.args, g, err)
+		}
+	}
+	if _, err := run("--grants", "bogus"); err == nil || !strings.Contains(err.Error(), "member, tasks") || !strings.Contains(err.Error(), "tasks.write") {
+		t.Errorf("an unknown value does not list the valid ones: %v", err)
+	}
+	if k, m := lakedir.AgentKey("tasks"), lakedir.DefaultAgentKey(); k == m || filepath.Base(k) != "agent-key-tasks" || filepath.Base(m) != "agent-key" ||
+		filepath.Base(lakedir.AgentSession("tasks")) != "mcp-session-tasks" || filepath.Base(lakedir.DefaultMemberSession()) != "mcp-session-member" {
+		t.Errorf("credential files: %q %q", k, m)
 	}
 }

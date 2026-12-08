@@ -29,11 +29,13 @@ func MCPProxyCommand() *ucli.Command {
 		Description: "Reads MCP messages (JSON, one per line) from stdin, sends each to the gateway's MCP endpoint\n" +
 			"at --url with the headers ahto mcp-headers makes (the session with identity on, the write token\n" +
 			"otherwise), and prints the answers on stdout. ahto setup writes it as the MCP server of an agent\n" +
-			"that cannot run a command for headers. --member signs in with the agent credential (reads only).",
+			"that cannot run a command for headers. --member signs in with the agent credential (reads only);\n" +
+			"--grants picks its rights (a preset or a list of grant names, see ahto mcp-headers).",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "url", Usage: "the gateway's MCP endpoint (default: http://<--listen or protocol.listen>/mcp)"},
 			listenFlag,
 			memberFlag,
+			grantsFlag,
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
@@ -49,8 +51,12 @@ func MCPProxyCommand() *ucli.Command {
 			if err != nil {
 				return fmt.Errorf("--url %w", err)
 			}
+			agent, err := agentGrantsOf(cmd)
+			if err != nil {
+				return err
+			}
 			p.headers = func(ctx context.Context) (map[string]string, error) {
-				return proxyHeaders(ctx, cfg, addr, cmd.Bool("member"))
+				return proxyHeaders(ctx, cfg, addr, agent)
 			}
 			return p.serve(ctx, cmd.Root().Reader, cmd.Root().Writer)
 		},
