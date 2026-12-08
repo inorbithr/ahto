@@ -1,0 +1,1642 @@
+[
+{
+"key": "env",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "chosen by AHTO_ENV or --env",
+"secret": false
+},
+{
+"key": "log.level",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "log.format",
+"kind": "scalar",
+"apply": "live",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "public",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "set it in the config file or AHTO_PUBLIC: saving it here would lock these settings",
+"secret": false
+},
+{
+"key": "protocol.listen",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "protocol.allow_remote",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "set it in the config file or AHTO_PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
+"secret": false
+},
+{
+"key": "protocol.admin_listen",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "protocol.write_token",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_PROTOCOL_WRITE_TOKEN",
+"secret": true
+},
+{
+"key": "protocol.local_roots",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.origins",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.services",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "protocol.rpcs.allow",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.rpcs.deny",
+"kind": "list",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.streams.max_items",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.streams.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.tls.cert_file",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "protocol.tls.key_file",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "protocol.surfaces",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "protocol.mcp.allow",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.mcp.deny",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.mcp.max_stream_items",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.mcp.stream_timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.mcp.tools",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "protocol.mcp.brief",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.mcp.default_tools",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.requests.per_second",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.requests.burst",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.requests.off",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.calls.per_second",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.calls.burst",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.calls.off",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.global.per_second",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.global.burst",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.global.off",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.idempotency.ttl",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "protocol.limits.idempotency.max_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.dir",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "lake.locations",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "lake.git.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_LAKE_GIT_BINARY",
+"secret": false
+},
+{
+"key": "lake.git.fsck",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.git.allow_http",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.git.allow_local",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.git.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.git.max_fetches",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.git.ssh_command",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": true
+},
+{
+"key": "lake.git.credentials",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "lake.git.local_logins",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.blob_scan_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.max_refs",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.max_path_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.max_tree_entries",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.query_memory",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.query_threads",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.stage_memory",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.query_time",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.query_running",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.query_wait",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.slow_call",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.answer_memory",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.limits.search_memory",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parquet.compression",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parquet.row_group_rows",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parquet.max_file_rows",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.content.scope",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.content.max_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.enabled",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.syntax_nodes",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.max_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.workers",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.skip_generated",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.parse.min_free_bytes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.derive.tag_trees",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.lock_timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.sync_interval",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.webhook.secret_file",
+"kind": "scalar",
+"apply": "restart",
+"source": "file",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "lake.security.feed_max_age",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "lake.security.first_sync",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.enabled",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.mode",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.dir",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "p2p.listen",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "p2p.announce",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.nat.port_map",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.nat.autonat",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.nat.hole_punching",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.nat.relay_service",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.dht",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.limits.max_peers",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.limits.max_conns_per_ip",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "p2p.networks",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "agents.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.default",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_CLAUDE_BINARY",
+"secret": false
+},
+{
+"key": "agents.claude.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_CLAUDE_API_KEY",
+"secret": true
+},
+{
+"key": "agents.claude.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.claude.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_CODEX_BINARY",
+"secret": false
+},
+{
+"key": "agents.codex.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_CODEX_API_KEY",
+"secret": true
+},
+{
+"key": "agents.codex.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.codex.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_GROK_BINARY",
+"secret": false
+},
+{
+"key": "agents.grok.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_GROK_API_KEY",
+"secret": true
+},
+{
+"key": "agents.grok.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.grok.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_MISTRAL_BINARY",
+"secret": false
+},
+{
+"key": "agents.mistral.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_MISTRAL_API_KEY",
+"secret": true
+},
+{
+"key": "agents.mistral.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.mistral.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_OLLAMA_BINARY",
+"secret": false
+},
+{
+"key": "agents.ollama.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_OLLAMA_API_KEY",
+"secret": true
+},
+{
+"key": "agents.ollama.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.ollama.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.enabled",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.auth",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.ask_model",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.models",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.binary",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DEEPSEEK_BINARY",
+"secret": false
+},
+{
+"key": "agents.deepseek.protocol",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_AGENTS_DEEPSEEK_API_KEY",
+"secret": true
+},
+{
+"key": "agents.deepseek.sandbox",
+"kind": "scalar",
+"apply": "live",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.deepseek.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.custom",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "change one entry at a time: agents.custom.<name>.<field>",
+"secret": false
+},
+{
+"key": "agents.mcp.servers",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "change one entry at a time: agents.mcp.servers.<name>.<field>",
+"secret": false
+},
+{
+"key": "agents.dispatch.peers",
+"kind": "map",
+"apply": "restart",
+"source": "default",
+"locked_reason": "edit it in the config file",
+"secret": false
+},
+{
+"key": "agents.dispatch.accept",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.repos",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.egress_hosts",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.max_runs",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.jailer",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DISPATCH_FIRECRACKER_JAILER",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.firecracker",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DISPATCH_FIRECRACKER_FIRECRACKER",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.kernel",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DISPATCH_FIRECRACKER_KERNEL",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.rootfs",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DISPATCH_FIRECRACKER_ROOTFS",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.base_dir",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.mkfs",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_AGENTS_DISPATCH_FIRECRACKER_MKFS",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.parent_cgroup",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.uid_base",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.max_sandboxes",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.boot_timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "agents.dispatch.firecracker.host_socket",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "decide.provider",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.threshold",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.fallback",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.jev.api_key",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "a secret: set it in the config file or AHTO_DECIDE_JEV_API_KEY",
+"secret": true
+},
+{
+"key": "decide.jev.base_url",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.jev.model",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.agent.name",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "decide.human.command",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "it names a program to run: set it in the config file or AHTO_DECIDE_HUMAN_COMMAND",
+"secret": false
+},
+{
+"key": "decide.human.timeout",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "tasks.path",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "tasks.issues.repos",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "tasks.issues.sync_every",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "tasks.issues.token.env",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": true
+},
+{
+"key": "tasks.issues.token.file",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "tasks.issues.token.command",
+"kind": "list",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "debug.path",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "debug.retention_days",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "debug.ingest.listen",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "debug.ingest.token_file",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "debug.ingest.token_env",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "debug.ingest.alert_401_per_minute",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "runs.path",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "hidden on a public server",
+"secret": false
+},
+{
+"key": "runs.lease",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "runs.expire_every",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "runs.keep",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "self_review.nightly",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+},
+{
+"key": "self_review.repo",
+"kind": "scalar",
+"apply": "restart",
+"source": "default",
+"locked_reason": "",
+"secret": false
+}
+]

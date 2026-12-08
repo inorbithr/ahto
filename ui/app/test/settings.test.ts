@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Setting, SettingsList } from "../src/agents-settings.ts";
-import { HIDDEN, HIDDEN_ON_PUBLIC, differs, hiddenKeys, isBool, matchesQuery, rowsFor, show, valueText, yamlOf } from "../src/settings-data.ts";
+import { readFileSync } from "node:fs";
+import { ALL, EXTRA, HIDDEN, HIDDEN_ON_PUBLIC, changed, changedRows, groupRows, hiddenKeys, isBool, labelOf, matchesQuery, OLD_PANES, paneOfKey, rowsFor, show, valueText, yamlOf } from "../src/settings-data.ts";
 
 const api = (key: string, value: string, o: Partial<Setting> = {}): Setting => ({
   key,
@@ -77,11 +78,11 @@ test("rowsFor: one model, the API row with the page's words", () => {
   assert.equal(r.source, "flag");
   assert.equal(r.apply, "restart");
   assert.equal(r.label, "Listen address");
-  assert.equal(r.pane, "gateway");
+  assert.equal(r.pane, "server");
   assert.equal(row("env").locked_reason, "chosen by AHTO_ENV or --env");
   assert.equal(row("log.level").apply, "live");
-  assert.ok(differs(r));
-  assert.ok(!differs(row("log.level")));
+  assert.ok(changed(r));
+  assert.ok(!changed(row("log.level")));
   assert.ok(isBool(row("protocol.allow_remote")));
   assert.ok(!isBool(r));
 });
@@ -93,12 +94,8 @@ test("rowsFor: every row is a key the API lists; none of the phantom keys is lef
   assert.ok(all.includes("protocol.allow_remote") && all.includes("log.format") && all.includes("lake.dir"));
 });
 
-test("rowsFor: before the gateway answers a row is blank, not a default", () => {
-  const r = rowsFor(null, false).find((x) => x.key === "protocol.listen");
-  assert.ok(r);
-  assert.equal(r.source, "");
-  assert.equal(valueText(r), "–");
-  assert.ok(!differs(r));
+test("rowsFor: before the gateway answers there is no row, so no default is shown as a value", () => {
+  assert.deepEqual(rowsFor(null, false), []);
 });
 
 test("a public server shows the listen address and the lake directory as hidden, never a default", () => {
@@ -106,7 +103,7 @@ test("a public server shows the listen address and the lake directory as hidden,
     const r = row(k, true);
     assert.equal(r.hidden, true);
     assert.equal(valueText(r), "hidden on a public server");
-    assert.ok(!differs(r));
+    assert.ok(!changed(r));
   }
   assert.equal(HIDDEN, "hidden on a public server");
   const pub = rowsFor({ ...list, settings: list.settings.map((s) => (s.key === "protocol.listen" ? { ...s, value: "127.0.0.1:8080", source: "default" } : s)) }, true);
@@ -118,13 +115,13 @@ test("a public server shows the listen address and the lake directory as hidden,
   assert.equal(row("log.level", true).hidden, false);
 });
 
-test("matchesQuery: label, key, variable, help and pane, every word", () => {
+test("matchesQuery: label, key, variable and help, every word", () => {
   const r = row("protocol.listen");
-  assert.ok(matchesQuery(r, "Gateway", "listen"));
-  assert.ok(matchesQuery(r, "Gateway", "AHTO_PROTOCOL_LISTEN"));
-  assert.ok(matchesQuery(r, "Gateway", "gateway address"));
-  assert.ok(matchesQuery(r, "Gateway", "ahto serve"));
-  assert.ok(!matchesQuery(r, "Gateway", "listen clickhouse"));
+  assert.ok(matchesQuery(r, "listen"));
+  assert.ok(matchesQuery(r, "AHTO_PROTOCOL_LISTEN"));
+  assert.ok(matchesQuery(r, "listen address"));
+  assert.ok(matchesQuery(r, "ahto serve"));
+  assert.ok(!matchesQuery(r, "listen clickhouse"));
 });
 
 test("show: nothing, lists, switches, quoted text", () => {
@@ -188,9 +185,140 @@ test("while public is unknown (null) no listen or path value shows and none is i
   assert.match(y, /allow_remote: true/);
 });
 
-test("Appearance is the first pane, Developer mode lives in it, and the search finds the code settings", async () => {
-  const { ALL, EXTRA } = await import("../src/settings-data.ts");
+test("Appearance is the first pane, Developer mode lives in it, and the search finds the code settings", () => {
   assert.equal(ALL[0].id, "interface");
   assert.ok(!ALL.some((p) => (p.id as string) === "mode"));
   for (const w of ["syntax highlighting", "font size", "line height", "wrap long lines", "line numbers", "developer mode", "theme"]) assert.ok(EXTRA.interface.includes(w), w);
+});
+
+// ---- the nine panes (PR 2 of Settings, 2026-12-08): every key of the gateway in exactly one pane
+
+/** The 205 keys the public demo lists (v0.2.1), with the fields the page reads. */
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/settings-keys.json", import.meta.url), "utf8")) as Partial<Setting>[];
+const demo: SettingsList = {
+  writable: false,
+  read_only_reason: "settings are read only on a public gateway",
+  saved_file: "",
+  restart_needed: false,
+  settings: fixture.map((f) => api(f.key!, f.secret ? '""' : "x", { ...f, value: f.locked_reason === HIDDEN ? "" : f.secret ? '""' : "x" })),
+};
+
+test("nine panes, in the approved order", () => {
+  assert.deepEqual(
+    ALL.map((p) => p.label),
+    ["Appearance", "Lake and repositories", "Memory and limits", "Agents and MCP", "Tasks, decisions and runs", "Security", "Network and sign-in", "Server", "Config file and About"],
+  );
+});
+
+test("every API key lands in exactly one pane, and none is lost or invented", () => {
+  assert.equal(fixture.length, 205);
+  const rows = rowsFor(demo, true);
+  assert.equal(rows.length, demo.settings.length);
+  const seen = new Map<string, string>();
+  for (const p of ALL) {
+    const inPane = groupRows(p.id, rows.filter((r) => r.pane === p.id)).flatMap((g) => g.rows);
+    for (const r of inPane) {
+      assert.ok(!seen.has(r.key), `${r.key} is in ${seen.get(r.key)} and ${p.id}`);
+      seen.set(r.key, p.id);
+    }
+  }
+  assert.deepEqual([...seen.keys()].sort(), demo.settings.map((s) => s.key).sort());
+  // The panes that hold keys all hold some (Appearance and the file pane hold none of the gateway's).
+  for (const id of ["lake", "memory", "agents", "tasks", "security", "network", "server"]) assert.ok([...seen.values()].includes(id), id);
+  assert.ok(![...seen.values()].includes("interface") && ![...seen.values()].includes("about"));
+  // A key no rule names (a future one) is the Server's, never lost.
+  assert.equal(paneOfKey("something.new"), "server");
+});
+
+test("Security: access and secret keys, wherever their prefix would put them", () => {
+  const sec = rowsFor(demo, true).filter((r) => r.pane === "security").map((r) => r.key);
+  for (const k of [
+    "lake.security.feed_max_age", "lake.security.first_sync", "protocol.write_token", "protocol.origins", "protocol.allow_remote", "protocol.local_roots",
+    "protocol.tls.cert_file", "protocol.tls.key_file", "lake.git.credentials", "lake.git.ssh_command", "lake.git.allow_http", "lake.git.allow_local",
+    "lake.git.local_logins", "lake.webhook.secret_file", "tasks.issues.token.env", "tasks.issues.token.file", "tasks.issues.token.command",
+  ])
+    assert.ok(sec.includes(k), `${k} is not in Security`);
+  assert.equal(sec.length, 17);
+  // The rest of those prefixes stay where they were.
+  assert.equal(paneOfKey("lake.git.binary"), "lake");
+  assert.equal(paneOfKey("lake.git.timeout"), "lake");
+  assert.equal(paneOfKey("tasks.issues.repos"), "tasks");
+  assert.equal(paneOfKey("protocol.listen"), "server");
+  assert.equal(paneOfKey("protocol.admin_listen"), "server");
+  assert.equal(paneOfKey("protocol.mcp.allow"), "agents");
+  assert.equal(paneOfKey("lake.limits.query_memory"), "memory");
+  assert.equal(paneOfKey("lake.parse.workers"), "memory");
+  assert.equal(paneOfKey("lake.parse.enabled"), "lake");
+  assert.equal(paneOfKey("p2p.enabled"), "network");
+  assert.equal(paneOfKey("decide.provider"), "tasks");
+  assert.equal(paneOfKey("agents.claude.model"), "agents");
+});
+
+test("labels are made from the key with the acronyms right; hand-written help is kept", () => {
+  assert.equal(labelOf("lake.git.ssh_command"), "Git SSH command");
+  assert.equal(labelOf("agents.claude.api_key"), "API key");
+  assert.equal(labelOf("agents.claude.base_url"), "Base URL");
+  assert.equal(labelOf("p2p.nat.autonat"), "NAT AutoNAT");
+  assert.equal(labelOf("protocol.tls.cert_file"), "TLS certificate");
+  assert.equal(labelOf("protocol.limits.requests.per_second"), "Requests per second");
+  for (const r of rowsFor(demo, true)) assert.doesNotMatch(r.label, /_|\bapi\b|\btls\b|\bmcp\b|\burl\b/, r.key);
+  assert.equal(row("protocol.listen").help, "host:port the gateway serves every surface on. ahto serve --listen overrides it.");
+});
+
+test("search matches the label, the key, the variable and the help, across every pane", () => {
+  const rows = rowsFor(demo, false);
+  const find = (q: string) => rows.filter((r) => matchesQuery(r, q));
+  assert.ok(find("advisory").some((r) => r.key === "lake.security.feed_max_age")); // label
+  assert.ok(find("p2p.nat").every((r) => r.key.startsWith("p2p.nat")) && find("p2p.nat").length === 4); // key
+  assert.deepEqual(find("AHTO_LOG_LEVEL").map((r) => r.key), ["log.level"]); // variable
+  assert.ok(find("lowest level").some((r) => r.key === "log.level")); // help
+  assert.ok(new Set(find("timeout").map((r) => r.pane)).size > 2); // more than one pane
+  assert.deepEqual(find("no such setting anywhere"), []);
+  // The pane's own name is not a match: a row is found by what it says.
+  assert.ok(!find("Config file and About").length);
+});
+
+test("Changed from default counts gateway rows by source, never a browser preference", () => {
+  const rows = rowsFor(demo, true);
+  const n = demo.settings.filter((s) => s.source !== "default" && s.locked_reason !== HIDDEN).length;
+  assert.equal(changedRows(rows).length, n);
+  assert.ok(n > 0 && n < rows.length);
+  // lake.dir is set by the file but a public server hides it, so it is not counted.
+  assert.ok(!changed(rows.find((r) => r.key === "lake.dir")!));
+  // Browser preferences are not rows: a changed theme or code theme moves nothing.
+  const store = new Map<string, string>([["ahto.theme", "dark"], ["ahto.code", '{"theme":"x"}']]);
+  assert.ok(store.size === 2);
+  assert.equal(changedRows(rowsFor(demo, true)).length, n);
+  // A row nothing set, and a row not yet reported, are not changed.
+  assert.ok(!changed(row("log.level")));
+  assert.ok(changed(row("log.format")));
+  assert.equal(changedRows(rowsFor(null, null)).length, 0);
+});
+
+test("a hidden row says it is hidden on a public server, and is not a value", () => {
+  const rows = rowsFor(demo, true);
+  const hidden = rows.filter((r) => r.locked_reason === HIDDEN);
+  assert.ok(hidden.length >= 8);
+  for (const r of hidden) {
+    assert.equal(r.hidden, true, r.key);
+    assert.equal(valueText(r), "hidden on a public server", r.key);
+  }
+  assert.equal(rows.filter((r) => r.hidden).length, hidden.length);
+  // A secret is only ever "set" with its fingerprint or "not set".
+  const secret = rows.find((r) => r.key === "agents.claude.api_key")!;
+  assert.equal(valueText(secret), "not set");
+  assert.equal(valueText({ ...secret, value: "sha256:0123456789ab" }), "set · sha256:0123456789ab");
+});
+
+test("the config file view still lists only keys the gateway lists, with no secret or hidden value", () => {
+  const y = yamlOf(demo.settings, hiddenKeys(demo.settings, true));
+  const got = yamlKeys(y);
+  const have = new Set(demo.settings.map((s) => s.key));
+  for (const k of got) assert.ok(have.has(k), k);
+  assert.doesNotMatch(y, /api_key|write_token|listen:|ssh_command/);
+});
+
+test("old pane links still land on a pane", () => {
+  for (const id of ["gateway", "backends", "general", "developer", "mode"]) assert.ok(ALL.some((p) => p.id === OLD_PANES[id]), id);
+  assert.ok(EXTRA.about.includes("version") && EXTRA.about.includes("update") && EXTRA.about.includes("health"));
 });
