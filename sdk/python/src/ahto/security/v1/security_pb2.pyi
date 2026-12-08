@@ -488,7 +488,7 @@ class ListDependenciesRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., direct_only: _Optional[bool] = ..., vulnerable_only: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class Dependency(_message.Message):
-    __slots__ = ("ecosystem", "name", "version", "direct", "paths", "findings", "max_severity", "kev")
+    __slots__ = ("ecosystem", "name", "version", "direct", "paths", "findings", "max_severity", "kev", "aside")
     ECOSYSTEM_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -497,6 +497,7 @@ class Dependency(_message.Message):
     FINDINGS_FIELD_NUMBER: _ClassVar[int]
     MAX_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     KEV_FIELD_NUMBER: _ClassVar[int]
+    ASIDE_FIELD_NUMBER: _ClassVar[int]
     ecosystem: str
     name: str
     version: str
@@ -505,23 +506,26 @@ class Dependency(_message.Message):
     findings: int
     max_severity: Severity
     kev: bool
-    def __init__(self, ecosystem: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., direct: _Optional[bool] = ..., paths: _Optional[_Iterable[str]] = ..., findings: _Optional[int] = ..., max_severity: _Optional[_Union[Severity, str]] = ..., kev: _Optional[bool] = ...) -> None: ...
+    aside: str
+    def __init__(self, ecosystem: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., direct: _Optional[bool] = ..., paths: _Optional[_Iterable[str]] = ..., findings: _Optional[int] = ..., max_severity: _Optional[_Union[Severity, str]] = ..., kev: _Optional[bool] = ..., aside: _Optional[str] = ...) -> None: ...
 
 class ListDependenciesResponse(_message.Message):
-    __slots__ = ("repo", "commit", "dependencies", "total", "next_page_token", "ecosystems")
+    __slots__ = ("repo", "commit", "dependencies", "total", "next_page_token", "ecosystems", "aside")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     DEPENDENCIES_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     ECOSYSTEMS_FIELD_NUMBER: _ClassVar[int]
+    ASIDE_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     dependencies: _containers.RepeatedCompositeFieldContainer[Dependency]
     total: int
     next_page_token: str
     ecosystems: _containers.RepeatedCompositeFieldContainer[Facet]
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
+    aside: int
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ...) -> None: ...
 
 class ListFindingsRequest(_message.Message):
     __slots__ = ("repo", "commit", "severity_min", "kev_only", "fixable_only", "direct_only", "ecosystem", "query", "order", "page_size", "page_token", "kinds", "aside")

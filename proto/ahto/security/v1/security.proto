@@ -117,7 +117,10 @@ message Source {
   string status = 3;
   // Why it failed; empty otherwise.
   string error = 4;
-  // Rows it gave: advisories, KEV entries or EPSS scores.
+  // Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
+  // records and those with no package of its ecosystem, and not an id an earlier feed gave,
+  // so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
+  // that ecosystem, from any feed, withdrawn left out).
   int64 records = 5;
   // The downloaded size.
   int64 bytes = 6;
@@ -275,7 +278,9 @@ message SearchAdvisoriesResponse {
   // Pass it as page_token for the next page; empty on the last.
   string next_page_token = 3;
   // Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
-  // every key present), with every filter applied; and how many are in KEV.
+  // every key present), with every filter applied; and how many are in KEV. An ecosystem
+  // counts the advisories that name one of its packages, whichever feed gave them, withdrawn
+  // ones left out, so it differs from Source.records of that ecosystem's feed.
   repeated Facet ecosystems = 4;
   // Matches per severity, over every page.
   repeated Facet severities = 5;
@@ -593,6 +598,10 @@ message Dependency {
   Severity max_severity = 7;
   // Whether one of them is known exploited.
   bool kev = 8;
+  // Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
+  // tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+  // counts them, so a client says "set aside" for a dependency whose aside is set.
+  string aside = 9;
 }
 
 // ListDependenciesResponse is one page of dependencies.
@@ -609,6 +618,9 @@ message ListDependenciesResponse {
   string next_page_token = 5;
   // Per ecosystem, with the other filters applied.
   repeated Facet ecosystems = 6;
+  // How many of the dependencies that match (over every page) have findings set aside, the
+  // ones ListFindings leaves out unless aside is set; the Overview does not count them.
+  int64 aside = 7;
 }
 
 // FindingOrder is how findings are sorted.

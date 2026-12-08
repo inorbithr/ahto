@@ -15,7 +15,10 @@ pub struct Source {
     /// Why it failed; empty otherwise.
     #[prost(string, tag="4")]
     pub error: ::prost::alloc::string::String,
-    /// Rows it gave: advisories, KEV entries or EPSS scores.
+    /// Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
+    /// records and those with no package of its ecosystem, and not an id an earlier feed gave,
+    /// so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
+    /// that ecosystem, from any feed, withdrawn left out).
     #[prost(int64, tag="5")]
     pub records: i64,
     /// The downloaded size.
@@ -213,7 +216,9 @@ pub struct SearchAdvisoriesResponse {
     #[prost(string, tag="3")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
-    /// every key present), with every filter applied; and how many are in KEV.
+    /// every key present), with every filter applied; and how many are in KEV. An ecosystem
+    /// counts the advisories that name one of its packages, whichever feed gave them, withdrawn
+    /// ones left out, so it differs from Source.records of that ecosystem's feed.
     #[prost(message, repeated, tag="4")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
     /// Matches per severity, over every page.
@@ -603,6 +608,11 @@ pub struct Dependency {
     /// Whether one of them is known exploited.
     #[prost(bool, tag="8")]
     pub kev: bool,
+    /// Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
+    /// tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+    /// counts them, so a client says "set aside" for a dependency whose aside is set.
+    #[prost(string, tag="9")]
+    pub aside: ::prost::alloc::string::String,
 }
 /// ListDependenciesResponse is one page of dependencies.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -625,6 +635,10 @@ pub struct ListDependenciesResponse {
     /// Per ecosystem, with the other filters applied.
     #[prost(message, repeated, tag="6")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
+    /// How many of the dependencies that match (over every page) have findings set aside, the
+    /// ones ListFindings leaves out unless aside is set; the Overview does not count them.
+    #[prost(int64, tag="7")]
+    pub aside: i64,
 }
 /// ListFindingsRequest is the input of ListFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
