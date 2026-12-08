@@ -5612,6 +5612,36 @@ and proto names (`grade`, `grade_reason`, `not_graded`) are API and stay. Home's
 on purpose: runs come from the Debugger, so a private server with it off shows no runs. Left: code comments and
 identifiers that say "graded", the bench's own `grade` command (grades a benchmark answer, not security).
 
+### Chunk 108: Agent first on Home's search card, with no tab jump (2026-12-08)
+
+**Asked:** (#1256) when an agent can be asked, Home's search card offers Agent as the first tab and opens on it. Review
+hold on the first build: the card drew Search and then swapped to Agent once the agent list and GetInfo had answered, so
+a person who had started typing lost focus and text, and a saved "agent" choice flickered the same way.
+
+**Found** (read of the code, 2026-12-08): `useCanAsk` was true until its two reads resolved (`useAllowed` is true until
+GetInfo answers); `?mode=` was read from `location.search` although the app routes by hash and nothing wrote it; a third
+copy of "is an agent ready and allowed" sat next to `AgentAsk`'s own check and the Agents panel's ready count; the branch
+predated #1255, which gates `useAgents` by `usePublic()`.
+
+**Decided:**
+- One helper, `useAgentAvailability` (agent-picker.tsx) over the pure `availabilityOf` (agents.ts), returns `ready`,
+  `allowed`, `canAsk` (null while GetInfo or the list is unread), `why` and `off`. The search card, `AgentAsk` (its "why
+  it is off" line) and the Agents panel's "N of M ready" all read it; `useCanAsk` is gone.
+- `modeOf` returns null while the default is unknown. The card then draws its frame, a neutral field and no tabs, never a
+  wrong tab. A side that needs no agent (address or last used says SQL or Search) shows at once.
+- Once the person focuses or types in the card, the answer of that moment is kept (`askUsed`), so availability changes
+  never swap sides under their hands; Back and Forward still change the side.
+- The side is in the hash query (`useHashQuery().set({mode}, push)`, like the other tabs). Order kept: address, then last
+  used (`ahto.search.mode`), then default.
+- The branch merges main (#1255), so the public demo makes no refused agent calls.
+
+**Built:** `availabilityOf`, `askUsed`, null-aware `modeOf` in `src/agents.ts`; `useAgentAvailability`; `LakeSearch` and
+`PAgents` on it.
+
+**Proven:** `test/search-mode.test.ts` (loading gives no default; no swap after focus; the address wins; the helper's
+null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
+fail). Not run live: no gateway was started for this change.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -6022,4 +6052,5 @@ identifiers that say "graded", the bench's own `grade` command (grades a benchma
 - 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).
 - 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
+- 2026-12-08: chunk 108: Agent first on Home's search card; no tab jump while the agent list loads, the side is in the hash, one agent-availability helper.
 - 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).

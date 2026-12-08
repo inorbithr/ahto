@@ -40,7 +40,7 @@ import {
 import { getPosture, postureAddress } from "../source.ts";
 import { intervalText, untilText } from "../sync.ts";
 import { closed, listTree, STATES, stateKey } from "../tasks.ts";
-import { AgentMark, useAgents } from "./agent-picker.tsx";
+import { AgentMark, useAgentAvailability } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
@@ -470,10 +470,10 @@ function PRuns() {
 }
 
 function PAgents() {
-  const list = useAgents();
+  const { list, ready: readyAgents } = useAgentAvailability();
   const pub = usePublic();
   const agents = list.data?.agents ?? [];
-  const ready = agents.filter((a) => stateOf(a).ready).length;
+  const ready = readyAgents.length;
   return (
     <Panel
       title="Agents"

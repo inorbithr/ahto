@@ -12,14 +12,14 @@ import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
+import { Avatar, KeyHint, Seg, useDebounced, useHashQuery } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
-import { AgentAsk, useCanAsk } from "./agent-picker.tsx";
-import { type AskMode, modeOf, readMode, writeMode } from "../agents.ts";
+import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
+import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
 import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
@@ -365,13 +365,19 @@ const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring
  *  SELECT in Query; with `ask`, a third side asks a coding agent (Home's ask bar). Results open under the field;
  *  the questions to try sit below it. */
 export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
-  const ask = useCanAsk();
-  // What this browser chose (the address, then the last used side) wins; else Agent when it can be asked.
-  const [chosen, setChosen] = useState<AskMode | "">("");
-  const mode = chosen && !(chosen === "agent" && !ask) ? chosen : modeOf(ask, new URLSearchParams(location.search).get("mode") ?? "", readMode());
+  const { canAsk } = useAgentAvailability();
+  // Until a person focuses or types in the card, the sides follow what is known; after that the answer of that
+  // moment is kept, so the card never swaps sides under their hands.
+  const [frozen, setFrozen] = useState<boolean>();
+  const askNow = askUsed(frozen, canAsk);
+  const { params, set } = useHashQuery();
+  // The address (`?mode=` in the hash, so Back and Forward step through the sides), then the last used side, then
+  // Agent when it can be asked. null while that is still being read: the card draws its frame and no side.
+  const mode = modeOf(askNow, params.get("mode") ?? "", readMode());
+  const ask = askNow === true;
   const setMode = (m: AskMode) => {
-    setChosen(m);
     writeMode(m);
+    set({ mode: m }, true);
   };
   const [seed, setSeed] = useState({ text: "", n: 0 });
   const [text, setText] = useState("");
@@ -388,10 +394,10 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
     if (mode === "sql" && sql.trim()) location.hash = sqlHref(repo, sql.trim()).replace(/^#/, "");
   };
   return (
-    <form onSubmit={run} className={cn("bg-card flex flex-col gap-3 rounded-xl border px-[18px] py-4", className)} role="search">
+    <form onSubmit={run} onFocusCapture={() => frozen === undefined && setFrozen(canAsk ?? false)} className={cn("bg-card flex flex-col gap-3 rounded-xl border px-[18px] py-4", className)} role="search">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[14px] font-semibold">{mode === "search" ? "Search the lake" : mode === "sql" ? "Ask the lake in SQL" : "Ask a coding agent"}</span>
-        <Seg
+        <span className="text-[14px] font-semibold">{mode === null ? "Ask the lake" : mode === "search" ? "Search the lake" : mode === "sql" ? "Ask the lake in SQL" : "Ask a coding agent"}</span>
+        {mode === null ? null : <Seg
           value={mode}
           onChange={setMode}
           label="How to ask"
@@ -400,9 +406,11 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
             ["search", "Search"],
             ["sql", "SQL"],
           ]}
-        />
+        />}
       </div>
-      {mode === "agent" ? (
+      {mode === null ? (
+        <div className={cn(FIELD, "opacity-60")} aria-busy="true" aria-label="Loading" />
+      ) : mode === "agent" ? (
         <AgentAsk seed={seed} />
       ) : mode === "search" ? (
         <div className="relative">
@@ -460,7 +468,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
           <KeyHint combo="↩" />
         </label>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn("flex flex-wrap items-center gap-2", mode === null && "invisible")} aria-hidden={mode === null}>
         <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "sql" ? "Start from a question" : "Try asking"}</span>
         {suggestions(ctx).map((x) =>
           mode === "agent" ? (

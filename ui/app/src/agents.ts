@@ -92,11 +92,49 @@ export function writeMode(m: AskMode) {
 }
 
 /** The side Home's search card shows: the address's `?mode=`, else this browser's last, else Agent when an agent
- *  can be asked (`ask`), else Search. Agent is never shown where it cannot be asked, whatever was asked for. */
-export function modeOf(ask: boolean, url: string, saved: string): AskMode {
+ *  can be asked (`ask`), else Search. Agent is never shown where it cannot be asked, whatever was asked for.
+ *  `ask` is null while that is still being read: then nothing that depends on it is decided (null), so the card
+ *  shows no side yet rather than a wrong one. */
+export function modeOf(ask: boolean | null, url: string, saved: string): AskMode | null {
   const want = [url, saved].find(isMode);
-  if (want === "agent" && !ask) return "search";
-  return want ?? (ask ? "agent" : "search");
+  if (want === "agent") return ask === null ? null : ask ? "agent" : "search";
+  if (want) return want;
+  return ask === null ? null : ask ? "agent" : "search";
+}
+
+/** What the card treats as "an agent can be asked": the live answer until the person has focused or typed in the
+ *  card (`frozen` then holds the answer of that moment), so the card never swaps sides under their hands. */
+export const askUsed = (frozen: boolean | undefined, ask: boolean | null): boolean | null => (frozen === undefined ? ask : frozen);
+
+/** Whether an agent can be asked, and why not. `why` is the reason it is off (`off`: the agent itself is) and `ready` is the agents that can be asked now; `allowed` whether
+ *  the gateway lets this browser run agents; `canAsk` both; null while the gateway or the list is unread. */
+export type Availability = { ready: Agent[]; allowed: boolean | null; canAsk: boolean | null; why: string; off: string };
+export function availabilityOf(x: {
+  pub: boolean | null;
+  info: boolean;
+  loading: boolean;
+  error: string | null;
+  denied: boolean;
+  list: Agents | null;
+  name: string;
+}): Availability {
+  const agents = x.list?.agents ?? [];
+  const ready = agents.filter((a) => stateOf(a).ready);
+  const allowed = x.info ? !x.denied : null;
+  const agent = agents.find((a) => a.name === x.name);
+  const state = agent ? stateOf(agent) : null;
+  const off = !agent ? `${x.name || "No agent"} is not listed` : state && !state.ready ? `${x.name} is ${state.text === "Off" ? "off" : `off: ${state.text}`}` : "";
+  const why =
+    x.pub === true
+      ? "Agents are off on this public server"
+      : !agents.length
+      ? x.error
+        ? "Could not read the agents"
+        : "No agents in ahto's config file"
+      : off || (allowed === false ? "This gateway does not let this browser run agents" : "");
+  const unread = x.pub === null || allowed === null || (x.pub === false && x.loading && !x.list && !x.error);
+  const canAsk = x.pub === true ? false : unread ? null : allowed === true && ready.length > 0;
+  return { ready, allowed, canAsk, why, off };
 }
 
 /** The agent to show picked: this browser's pick while the gateway still has it, else the gateway's default,
