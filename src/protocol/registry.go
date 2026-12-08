@@ -67,6 +67,19 @@ type Options struct {
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize
+	// Hide, when set, says whether MCP's tools/list leaves rpc out for the caller c, because
+	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
+	// Nil lists every tool.
+	Hide func(c *Caller, rpc *transcode.Rpc) bool
+	// Recheck, when set, asks again whether the caller of a stream that is still open may
+	// still call its rpc, with the request Authorize let through. It runs on every message
+	// the stream sends and at least every RecheckEvery while it is idle, and a refusal ends
+	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
+	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
+	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
+	// RecheckEvery is the longest an idle stream goes between rechecks. 0 is
+	// DefaultRecheckEvery.
+	RecheckEvery time.Duration
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse

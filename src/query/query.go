@@ -307,9 +307,10 @@ func isIdentByte(b byte) bool {
 // open is Open. With raw, each view has every row of its files: removed repositories are
 // not hidden and the latest tables keep their history, as storage gc needs. spill, when
 // set, is where DuckDB spills what does not fit in memory. When it is empty the engine
-// spills into a folder of its own under the system temporary folder, removed on Close:
-// DuckDB's own default is .tmp in the working directory, which a service may not write
-// (systemd ProtectSystem=strict runs ahto serve in a read-only /).
+// spills into a folder of its own under the lake's tmp/, removed on Close, else under the
+// system temporary folder (spillFolder): DuckDB's own default is .tmp in the working
+// directory, which a service may not write (systemd ProtectSystem=strict runs ahto serve in
+// a read-only /), and a system temporary folder on a tmpfs makes spill memory (#1209).
 // memory is the engine's memory_limit.
 func open(ctx context.Context, l *lake.Lake, raw bool, spill, memory string) (*Engine, error) {
 	defer perf.Span(ctx, "engine.open")()
@@ -322,7 +323,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill, memory string) (*E
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, views, l.Settings().Limits, memory, spill)
+	e, err := openViews(ctx, views, l.Settings().Limits, memory, spill, l.TmpDir())
 	if err != nil {
 		return nil, err
 	}
@@ -381,14 +382,14 @@ func (v *lazyView) get() (string, error) {
 // gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
 // Every lake table is missing from it, and LockDown lets it read no file.
 func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
-	return openViews(ctx, map[string]*lazyView{}, s.Limits, s.Limits.QueryLimit(lake.HostMemory()), "")
+	return openViews(ctx, map[string]*lazyView{}, s.Limits, s.Limits.QueryLimit(lake.HostMemory()), "", lake.TmpDir(s.Dir))
 }
 
 // openViews opens DuckDB with views as the lake's tables, and the run views, limited to
-// memory and to the threads lim.EngineThreads gives for it, and spilling into spill (see
-// open). Every engine is opened here. The caller sets the engine's lake, manifest, directory
+// memory and to the threads lim.EngineThreads gives for it, and spilling into spill, or,
+// when that is empty, into a folder under tmp (see open and spillFolder). Every engine is opened here. The caller sets the engine's lake, manifest, directory
 // and derived.
-func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits, memory, spill string) (*Engine, error) {
+func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits, memory, spill, tmp string) (*Engine, error) {
 	// The run views read the live run table through their table functions, and only in a
 	// query the caller was admitted to (runs.go).
 	for _, v := range runs.Views {
@@ -398,11 +399,12 @@ func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits,
 	own := ""
 	var err error
 	if spill == "" {
-		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
+		if own, err = spillFolder(tmp); err != nil {
 			return nil, fmt.Errorf("query: spill folder: %w", err)
 		}
 		spill = own
 	}
+	warnTmpfs(spill)
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill

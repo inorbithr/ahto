@@ -274,3 +274,43 @@ Built, in two parts:
 
 Not done: no paid run. A full run of the 4 embedded tasks is 60 runs (4 tasks, 3 arms, 5 seeds), about $2.30 and 640 agent seconds by `EstimateRuns`. That is the bench's own price table; ADR 0023 still holds, so ahto runs it only with the owner's go. Whether Claude Code's sandbox follows the linked clone folders is untested until then.
 - 2026-12-01: `cross_repo` family and the `shared_authors` speed row (Study 0040); 4 embedded tasks, no paid run yet.
+
+## The claude-code arms (2026-12-07)
+
+Two more arms of the same bench ask the questions inside Claude Code itself (headless
+`claude -p`): `claude_code` (Claude Code in a fresh checkout at the pin, no ahto) and
+`claude_code_ahto` (the same, with ahto's MCP and the ahto-mcp skill that `ahto setup` installs).
+They use the same questions, the same grader (plain git on the lake's mirrors) and the same
+report. They are not in the default arms: `bench history run` refuses them and points here.
+
+How to run (on a server with the lake, not on a laptop):
+
+1. `bench history claude-code` prints the number of `claude -p` runs and stops.
+2. `bench history claude-code -first-call` makes exactly one trivial call. Check in the Console
+   that it was not billed as API usage.
+3. `bench history claude-code -confirm` writes the marker (no model call). It refuses before step 2.
+4. `bench history claude-code -go` runs the tries, one at a time. A rerun skips the tries already
+   in `-out` (default `claude-code-runs.jsonl`). `-only`, `-seeds` (default 3), `-arms`, `-mcp`
+   (default the public demo gateway), `-lake`, `-model`, `-max-turns`, `-timeout` and `-work` are as in `run`.
+5. `bench history report -in claude-code-runs.jsonl` is the same report. The dollar column of these
+   arms is labelled "notional (subscription)" (JSON: `usd_note`).
+
+Billing rules the harness enforces:
+
+- Subscription login only. It refuses to start when `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, an AWS model credential or a Google credential is set (names are
+  printed, never values), and runs `claude` with ahto's allow-list environment, so none can leak in.
+- `claude auth status` must say a claude.ai login with a plan; anything else is refused.
+- The first-call gate above. The marker lives in the user's config folder, not in a checkout.
+- Every try, and the first call, reads `apiKeySource` from the stream's init line as it arrives and
+  is cancelled unless it is `none` (a missing line counts too). Claude Code's reference lists
+  `ANTHROPIC_API_KEY`, `apiKeyHelper` and `/login managed key` as the key sources it reports
+  (read 2026-12-07). The run stops with a distinct error and the same stop file as a limit.
+- No fallback to a key or to usage credits. A rate or usage limit (five-hour, weekly) or a
+  low-credit message stops the run: the finished tries stay in `-out`, `-out.stopped.json` says
+  where it stopped, and the same command resumes after the reset.
+- Tries are sequential, each saved as it ends. Each try has its own scratch checkout at the pin,
+  removed after it. The ahto arm reads a gateway that is not this machine (loopback is refused
+  unless `-local-gateway`), and the gateway must list the questions' repositories.
+- Per try it records turns, tool calls by tool, input, output and cached tokens, and seconds,
+  from Claude Code's `stream-json` output.

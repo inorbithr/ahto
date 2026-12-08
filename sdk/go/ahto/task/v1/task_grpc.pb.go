@@ -74,7 +74,8 @@ type TaskServiceClient interface {
 	GetTree(ctx context.Context, in *GetTreeRequest, opts ...grpc.CallOption) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
-	// is backlog unless given; it cannot start as done or dropped.
+	// is backlog unless given; it cannot start as done or dropped. With issue_create it
+	// also files a GitHub issue with the node's credentials, which needs network.admin.
 	AddTask(ctx context.Context, in *AddTaskRequest, opts ...grpc.CallOption) (*AddTaskResponse, error)
 	// Changes the fields update_mask names, to their values in task. Fields the mask does
 	// not name keep their values. The state, the parent and the place are changed with
@@ -393,7 +394,8 @@ type TaskServiceServer interface {
 	GetTree(context.Context, *GetTreeRequest) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
-	// is backlog unless given; it cannot start as done or dropped.
+	// is backlog unless given; it cannot start as done or dropped. With issue_create it
+	// also files a GitHub issue with the node's credentials, which needs network.admin.
 	AddTask(context.Context, *AddTaskRequest) (*AddTaskResponse, error)
 	// Changes the fields update_mask names, to their values in task. Fields the mask does
 	// not name keep their values. The state, the parent and the place are changed with

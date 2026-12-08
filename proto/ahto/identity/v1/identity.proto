@@ -591,6 +591,10 @@ message Grant {
   Role role = 3;
   // A glob over the request's resource (a repo name); empty for the whole network.
   string resource = 4;
+  // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write.
+  // role says ROLE_ADMIN or ROLE_MEMBER for the same grant; this field names every
+  // grant it gives, so a grant of tasks.write alone shows here and not in role.
+  repeated string grants = 5;
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -803,16 +807,23 @@ message Invite {
   State state = 7;
   // Who joined with it, once used.
   string used_by_person_id = 8;
+  // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
+  // grant the person who accepts it gets.
+  repeated string grants = 9;
 }
 
 // CreateInviteRequest is the input of CreateInvite.
 message CreateInviteRequest {
   reserved 2;
   reserved "note";
-  // The role the person who accepts it gets.
+  // The role the person who accepts it gets. May be left out when grants names what
+  // the person gets.
   Role role = 1;
   // How long it is valid; 0 means 7 days.
   google.protobuf.Duration ttl = 3;
+  // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
+  // who accepts it gets role and these together.
+  repeated string grants = 4;
 }
 
 // CreateInviteResponse is the output of CreateInvite.
@@ -865,10 +876,13 @@ message AcceptInviteResponse {
 message GrantRoleRequest {
   // A person or a workload id.
   string principal_id = 1;
-  // The role to grant.
+  // The role to grant. May be left out when grants names what to grant.
   Role role = 2;
   // A glob over the request's resource (a repo name); empty for the whole network.
   string resource = 3;
+  // The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The grant
+  // gives role and these together. A write grant does not imply read: name both.
+  repeated string grants = 4;
 }
 
 // GrantRoleResponse is the output of GrantRole.

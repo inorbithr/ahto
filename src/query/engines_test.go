@@ -30,7 +30,13 @@ func threadsOf(t *testing.T, s lake.Settings) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res.Rows[0][0].(string), out.String()
+	var lines []string // the tmpfs warning depends on the host's /tmp, not on threads
+	for _, l := range strings.SplitAfter(out.String(), "\n") {
+		if !strings.Contains(l, "on a tmpfs") {
+			lines = append(lines, l)
+		}
+	}
+	return res.Rows[0][0].(string), strings.Join(lines, "")
 }
 
 // Every engine opens with the thread count lake.Limits.EngineThreads derives from its

@@ -2140,7 +2140,11 @@ type Grant struct {
 	// The role granted.
 	Role Role `protobuf:"varint,3,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
 	// A glob over the request's resource (a repo name); empty for the whole network.
-	Resource      string `protobuf:"bytes,4,opt,name=resource,proto3" json:"resource,omitempty"`
+	Resource string `protobuf:"bytes,4,opt,name=resource,proto3" json:"resource,omitempty"`
+	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write.
+	// role says ROLE_ADMIN or ROLE_MEMBER for the same grant; this field names every
+	// grant it gives, so a grant of tasks.write alone shows here and not in role.
+	Grants        []string `protobuf:"bytes,5,rep,name=grants,proto3" json:"grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2201,6 +2205,13 @@ func (x *Grant) GetResource() string {
 		return x.Resource
 	}
 	return ""
+}
+
+func (x *Grant) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
 }
 
 // ListPersonsRequest is the input of ListPersons.
@@ -3377,8 +3388,11 @@ type Invite struct {
 	State State `protobuf:"varint,7,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
 	// Who joined with it, once used.
 	UsedByPersonId string `protobuf:"bytes,8,opt,name=used_by_person_id,json=usedByPersonId,proto3" json:"used_by_person_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
+	// grant the person who accepts it gets.
+	Grants        []string `protobuf:"bytes,9,rep,name=grants,proto3" json:"grants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Invite) Reset() {
@@ -3460,13 +3474,24 @@ func (x *Invite) GetUsedByPersonId() string {
 	return ""
 }
 
+func (x *Invite) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
+}
+
 // CreateInviteRequest is the input of CreateInvite.
 type CreateInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The role the person who accepts it gets.
+	// The role the person who accepts it gets. May be left out when grants names what
+	// the person gets.
 	Role Role `protobuf:"varint,1,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
 	// How long it is valid; 0 means 7 days.
-	Ttl           *durationpb.Duration `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
+	Ttl *durationpb.Duration `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
+	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
+	// who accepts it gets role and these together.
+	Grants        []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3511,6 +3536,13 @@ func (x *CreateInviteRequest) GetRole() Role {
 func (x *CreateInviteRequest) GetTtl() *durationpb.Duration {
 	if x != nil {
 		return x.Ttl
+	}
+	return nil
+}
+
+func (x *CreateInviteRequest) GetGrants() []string {
+	if x != nil {
+		return x.Grants
 	}
 	return nil
 }
@@ -3822,10 +3854,13 @@ type GrantRoleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A person or a workload id.
 	PrincipalId string `protobuf:"bytes,1,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
-	// The role to grant.
+	// The role to grant. May be left out when grants names what to grant.
 	Role Role `protobuf:"varint,2,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
 	// A glob over the request's resource (a repo name); empty for the whole network.
-	Resource      string `protobuf:"bytes,3,opt,name=resource,proto3" json:"resource,omitempty"`
+	Resource string `protobuf:"bytes,3,opt,name=resource,proto3" json:"resource,omitempty"`
+	// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The grant
+	// gives role and these together. A write grant does not imply read: name both.
+	Grants        []string `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3879,6 +3914,13 @@ func (x *GrantRoleRequest) GetResource() string {
 		return x.Resource
 	}
 	return ""
+}
+
+func (x *GrantRoleRequest) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
 }
 
 // GrantRoleResponse is the output of GrantRole.
@@ -6054,12 +6096,13 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x06grants\x18\x04 \x03(\v2\x17.ahto.identity.v1.GrantR\x06grants\x12-\n" +
 	"\x05state\x18\x05 \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x129\n" +
 	"\n" +
-	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x82\x01\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x9a\x01\n" +
 	"\x05Grant\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fprincipal_id\x18\x02 \x01(\tR\vprincipalId\x12*\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12\x1a\n" +
-	"\bresource\x18\x04 \x01(\tR\bresource\"y\n" +
+	"\bresource\x18\x04 \x01(\tR\bresource\x12\x16\n" +
+	"\x06grants\x18\x05 \x03(\tR\x06grants\"y\n" +
 	"\x12ListPersonsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
@@ -6153,7 +6196,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12F\n" +
 	"\x0etransport_role\x18\x03 \x01(\x0e2\x1f.ahto.identity.v1.TransportRoleR\rtransportRole\"O\n" +
 	"\x15AdmitWorkloadResponse\x126\n" +
-	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xd1\x02\n" +
+	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xe9\x02\n" +
 	"\x06Invite\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12/\n" +
@@ -6163,10 +6206,12 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12-\n" +
 	"\x05state\x18\a \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x12)\n" +
-	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonIdJ\x04\b\x03\x10\x04R\x04note\"z\n" +
+	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonId\x12\x16\n" +
+	"\x06grants\x18\t \x03(\tR\x06grantsJ\x04\b\x03\x10\x04R\x04note\"\x92\x01\n" +
 	"\x13CreateInviteRequest\x12*\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12+\n" +
-	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttlJ\x04\b\x02\x10\x03R\x04note\"^\n" +
+	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12\x16\n" +
+	"\x06grants\x18\x04 \x03(\tR\x06grantsJ\x04\b\x02\x10\x03R\x04note\"^\n" +
 	"\x14CreateInviteResponse\x120\n" +
 	"\x06invite\x18\x01 \x01(\v2\x18.ahto.identity.v1.InviteR\x06invite\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"P\n" +
@@ -6188,11 +6233,12 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"credential\"}\n" +
 	"\x14AcceptInviteResponse\x120\n" +
 	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\x123\n" +
-	"\asession\x18\x02 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\"}\n" +
+	"\asession\x18\x02 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\"\x95\x01\n" +
 	"\x10GrantRoleRequest\x12!\n" +
 	"\fprincipal_id\x18\x01 \x01(\tR\vprincipalId\x12*\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12\x1a\n" +
-	"\bresource\x18\x03 \x01(\tR\bresource\"B\n" +
+	"\bresource\x18\x03 \x01(\tR\bresource\x12\x16\n" +
+	"\x06grants\x18\x04 \x03(\tR\x06grants\"B\n" +
 	"\x11GrantRoleResponse\x12-\n" +
 	"\x05grant\x18\x01 \x01(\v2\x17.ahto.identity.v1.GrantR\x05grant\".\n" +
 	"\x11RevokeRoleRequest\x12\x19\n" +

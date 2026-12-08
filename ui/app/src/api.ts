@@ -5,7 +5,7 @@
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 import type { ParsedLanguage } from "./code-graph.ts";
-import { gatewayDown, gatewayUp, isRead, ReadTimedOut, retryable, retryDelay, sleep, timedSignal, useOutageEpoch } from "./outage.ts";
+import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
 export const API = "/api";
 
@@ -128,10 +128,12 @@ export const serverText = (e: unknown) =>
 export const SIGNIN_EVENT = "ahto:signin";
 
 /** One fetch of the gateway. A read that meets no gateway (502, 503, 504 or a network error) is tried again after
- *  a capped, jittered wait (src/outage.ts) while the shell shows one "restarting" line; a write is never repeated.
+ *  the outage's one shared, capped, jittered wait (src/outage.ts) while the shell shows one "restarting" line; a write is never repeated.
  *  Only when the tries are spent does the caller see the failure, and its panel draw it. */
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  for (let attempt = 0; ; attempt++) {
+  // In an outage a new read waits for the shared tick rather than starting a schedule of its own.
+  if (retryable(init?.method)) await waitOutTick(init?.signal ?? undefined);
+  for (;;) {
     let res: Response;
     // A read is timed until the answer starts; a write is not (it is never repeated).
     const timed = isRead(init?.method) ? timedSignal(init?.signal) : null;
@@ -143,25 +145,19 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
       if (timed?.timedOut() && !(e instanceof TypeError)) {
         // No answer in time: the same as a gateway that is not there, tried again, then said.
         gatewayDown();
-        const wait = retryDelay(attempt);
-        if (wait === null) throw new ReadTimedOut();
-        await sleep(wait, init?.signal ?? undefined);
+        if (!(await holdForRetry(init?.signal ?? undefined))) throw new ReadTimedOut();
         continue;
       }
       // A browser fails a fetch it could not make (no connection, reset, refused) with a TypeError.
       if (!(e instanceof TypeError) || init?.signal?.aborted || !retryable(init?.method)) throw e;
       gatewayDown();
-      const wait = retryDelay(attempt);
-      if (wait === null) throw e;
-      await sleep(wait, init?.signal ?? undefined);
+      if (!(await holdForRetry(init?.signal ?? undefined))) throw e;
       continue;
     }
     if (retryable(init?.method, res.status)) {
       gatewayDown();
-      const wait = retryDelay(attempt);
-      if (wait !== null) {
+      if (await holdForRetry(init?.signal ?? undefined)) {
         await res.body?.cancel();
-        await sleep(wait, init?.signal ?? undefined);
         continue;
       }
     } else gatewayUp();

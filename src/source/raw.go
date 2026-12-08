@@ -182,6 +182,44 @@ type heldStream struct {
 	dir    string
 	stream *git.Stream
 	closed bool
+	// last is when a read last finished; timer closes the stream once it is older than
+	// heldIdle (#1182). Both are guarded by mu, which a read holds for its whole round, so
+	// the stream is never closed while it is in use.
+	last  time.Time
+	timer *time.Timer
+}
+
+// heldIdle is how long a held cat-file stream may sit unused before it is closed; the next
+// read opens a new one. An idle git held 5 to 340 MB each, about 1 GB on a 7-repository
+// lake (#1182). A variable so tests can shorten it.
+var heldIdle = time.Minute
+
+// expire closes the stream when it has been idle for heldIdle, else waits out the rest.
+func (h *heldStream) expire() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || h.stream == nil {
+		return
+	}
+	if rest := heldIdle - time.Since(h.last); rest > 0 {
+		h.timer.Reset(rest)
+		return
+	}
+	_ = h.stream.Close()
+	h.stream = nil
+}
+
+// touch records the end of a read and arms the idle timer. The caller holds mu.
+func (h *heldStream) touch() {
+	h.last = time.Now()
+	if h.stream == nil {
+		return
+	}
+	if h.timer == nil {
+		h.timer = time.AfterFunc(heldIdle, h.expire)
+		return
+	}
+	h.timer.Reset(heldIdle)
 }
 
 func (b *blobs) get(repo string) *heldStream {
@@ -204,6 +242,9 @@ func (b *blobs) reset() {
 	for _, h := range old {
 		h.mu.Lock()
 		h.closed = true
+		if h.timer != nil {
+			h.timer.Stop()
+		}
 		if h.stream != nil {
 			_ = h.stream.Close()
 			h.stream = nil
@@ -225,6 +266,7 @@ func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.O
 		h.mu.Unlock()
 	}
 	defer h.mu.Unlock()
+	defer h.touch()
 	if h.stream == nil || h.dir != dir {
 		if h.stream != nil {
 			_ = h.stream.Close()

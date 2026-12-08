@@ -79,7 +79,7 @@ func OpenLakes(ctx context.Context, ls []*lake.Lake) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, views, ls[0].Settings().Limits, ls[0].Settings().Limits.QueryLimit(lake.HostMemory()), "")
+	e, err := openViews(ctx, views, ls[0].Settings().Limits, ls[0].Settings().Limits.QueryLimit(lake.HostMemory()), "", ls[0].TmpDir())
 	if err != nil {
 		return nil, err
 	}

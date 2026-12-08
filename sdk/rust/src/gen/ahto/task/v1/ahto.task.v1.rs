@@ -386,7 +386,8 @@ pub struct AddTaskRequest {
     pub issue: ::core::option::Option<IssueRef>,
     /// File a GitHub issue for the task on the repository of repository_id and link it
     /// (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
-    /// even when the issue cannot be (see issue_error). Not with issue.
+    /// even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+    /// tasks.write alone does not file issues (atlas/rfc/0047).
     #[prost(bool, tag="16")]
     pub issue_create: bool,
 }

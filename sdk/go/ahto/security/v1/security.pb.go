@@ -363,7 +363,10 @@ type Source struct {
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	// Why it failed; empty otherwise.
 	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	// Rows it gave: advisories, KEV entries or EPSS scores.
+	// Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
+	// records and those with no package of its ecosystem, and not an id an earlier feed gave,
+	// so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
+	// that ecosystem, from any feed, withdrawn left out by default).
 	Records int64 `protobuf:"varint,5,opt,name=records,proto3" json:"records,omitempty"`
 	// The downloaded size.
 	Bytes int64 `protobuf:"varint,6,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -1183,7 +1186,10 @@ type SearchAdvisoriesResponse struct {
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
-	// every key present), with every filter applied; and how many are in KEV.
+	// every key present), with every filter applied; and how many are in KEV. An ecosystem
+	// counts the advisories that name one of its packages, whichever feed gave them, withdrawn
+	// ones left out by default (include_withdrawn), so it differs from Source.records of that
+	// ecosystem's feed.
 	Ecosystems []*Facet `protobuf:"bytes,4,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
 	// Matches per severity, over every page.
 	Severities []*Facet `protobuf:"bytes,5,rep,name=severities,proto3" json:"severities,omitempty"`
@@ -2710,7 +2716,11 @@ type Dependency struct {
 	// The worst of them; unspecified when none.
 	MaxSeverity Severity `protobuf:"varint,7,opt,name=max_severity,json=maxSeverity,proto3,enum=ahto.security.v1.Severity" json:"max_severity,omitempty"`
 	// Whether one of them is known exploited.
-	Kev           bool `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
+	Kev bool `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
+	// Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
+	// tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+	// counts them, so a client says "set aside" for a dependency whose aside is set.
+	Aside         string `protobuf:"bytes,9,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2801,6 +2811,13 @@ func (x *Dependency) GetKev() bool {
 	return false
 }
 
+func (x *Dependency) GetAside() string {
+	if x != nil {
+		return x.Aside
+	}
+	return ""
+}
+
 // ListDependenciesResponse is one page of dependencies.
 type ListDependenciesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2815,7 +2832,12 @@ type ListDependenciesResponse struct {
 	// Pass it as page_token for the next page; empty on the last page.
 	NextPageToken string `protobuf:"bytes,5,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Per ecosystem, with the other filters applied.
-	Ecosystems    []*Facet `protobuf:"bytes,6,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	Ecosystems []*Facet `protobuf:"bytes,6,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	// How many of the dependencies that match (over every page) have findings set aside, the
+	// ones ListFindings leaves out unless aside is set; the Overview does not count them. It
+	// counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
+	// dependency with two advisories adds 1 here and 2 there.
+	Aside         int64 `protobuf:"varint,7,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2890,6 +2912,13 @@ func (x *ListDependenciesResponse) GetEcosystems() []*Facet {
 		return x.Ecosystems
 	}
 	return nil
+}
+
+func (x *ListDependenciesResponse) GetAside() int64 {
+	if x != nil {
+		return x.Aside
+	}
+	return 0
 }
 
 // ListFindingsRequest is the input of ListFindings.
@@ -4094,7 +4123,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0fvulnerable_only\x18\x06 \x01(\bR\x0evulnerableOnly\x12\x1b\n" +
 	"\tpage_size\x18\a \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\b \x01(\tR\tpageToken\"\xf3\x01\n" +
+	"page_token\x18\b \x01(\tR\tpageToken\"\x89\x02\n" +
 	"\n" +
 	"Dependency\x12\x1c\n" +
 	"\tecosystem\x18\x01 \x01(\tR\tecosystem\x12\x12\n" +
@@ -4104,7 +4133,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x05paths\x18\x05 \x03(\tR\x05paths\x12\x1a\n" +
 	"\bfindings\x18\x06 \x01(\x03R\bfindings\x12=\n" +
 	"\fmax_severity\x18\a \x01(\x0e2\x1a.ahto.security.v1.SeverityR\vmaxSeverity\x12\x10\n" +
-	"\x03kev\x18\b \x01(\bR\x03kev\"\xff\x01\n" +
+	"\x03kev\x18\b \x01(\bR\x03kev\x12\x14\n" +
+	"\x05aside\x18\t \x01(\tR\x05aside\"\x95\x02\n" +
 	"\x18ListDependenciesResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12@\n" +
@@ -4113,7 +4143,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0fnext_page_token\x18\x05 \x01(\tR\rnextPageToken\x127\n" +
 	"\n" +
 	"ecosystems\x18\x06 \x03(\v2\x17.ahto.security.v1.FacetR\n" +
-	"ecosystems\"\xb1\x03\n" +
+	"ecosystems\x12\x14\n" +
+	"\x05aside\x18\a \x01(\x03R\x05aside\"\xb1\x03\n" +
 	"\x13ListFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +

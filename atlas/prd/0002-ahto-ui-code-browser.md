@@ -5105,6 +5105,43 @@ no aside flag; needs an API field); whether the demo restarts under a Linux page
 truncated panel descriptions on a phone; the feed record count of `osv:Go` (10,124) against its advisory facet
 (9,939), not explained.
 
+### Chunk 103: real diagrams in the docs, starting with "How it works" on the MCP page (2026-12-08)
+
+**Asked:** (issue #1195) replace the docs' ASCII-arrow text with real diagrams, starting with `docs/mcp.md` "How it
+works". It must be prerendered (no client JavaScript needed), read in light and dark, fit at phone width, keep a
+readable source on GitHub, and reuse the docs renderer rather than add a second one.
+
+**Found:** (read 2026-12-08)
+- The docs page body is written by `docBody` in `src/seo.ts` through `renderMarkdown` (`src/markdown-render.ts`), the
+  same function the app draws with (RFC 0025, ADR 0019). A fence goes through one function there, `fence()`.
+- `code-highlight.ts` already held `isMermaid(info, text)`, used by nothing: a Mermaid fence was shown as code, and
+  `markdown.tsx` said "there is no Mermaid". No diagram library is a dependency (`@xyflow/react` and `dagrejs` draw the
+  code graph, an interactive canvas, not documents). Mermaid itself needs a DOM and a browser to measure text, so a
+  prerender would need a headless browser the build does not have, or ship a large runtime.
+- `docs/` has one ASCII diagram, the one in `mcp.md`; the other flows are described in prose. Each step of the three added sequences was checked against `cli/ui.go` (`mintCode`, the one-time code), `ui/app/src/identity.ts` (`signInWithCode`), `cli/p2p_invite.go` (invite, join checks signature, expiry and fingerprint) and `cli/p2p_members.go` (`admit`, `publish`), and `cli/query.go` (`query sql` reads the lake files on the machine).
+- Two studies carry the number 0055 (`explain-symbol-floor...` and `the-docs-read-in-the-order...`); not touched here.
+
+**Decided:** a small synchronous renderer, `src/diagram.ts`, for the subset of Mermaid sequence diagrams the docs use,
+called from `fence()` through the existing `isMermaid`. Why: the Markdown source stays a fenced `mermaid` block that
+GitHub draws itself (done-when 3); the output is inline SVG in the prerendered HTML, so no script, no library and no
+browser at build time; the same code serves the app and the prerender (one path). Colours are the theme's tokens
+(`var(--foreground)`, `--border`, `--muted`), so one SVG reads in light and dark; text stays real `<text>` and the
+SVG has `<title>` and a `<desc>` that reads each step. Anything outside the subset (another diagram type, a bad line)
+stays a code block in the app, is listed in `Rendered.undrawn`, and fails the docs build (`docBody` throws), so a
+diagram never ships as source text by accident. Rejected: hand-drawn SVG files in `docs/images` (a second source of
+truth, GitHub shows an image blob); bundling Mermaid (hundreds of kB, needs JS).
+
+**Built:** `src/diagram.ts` (parse, layout, SVG), `fence()` in `markdown-render.ts`, the check in `seo.ts`,
+`.md-diagram` styles in `markdown.css`, the `mcp.md` diagram, `test/diagram.test.ts` (drawn with real text and a text
+alternative, broken source stays code and is reported, the docs build fails on it, the MCP page's prerendered body
+holds the diagram and no arrow block).
+
+**Also built:** sequence diagrams in `docs/p2p.md` "Invite and join", `docs/identity.md` "Sign in" and `docs/getting-started.md` (install to first question). A figure never shrinks below 72% of its drawn width (inline `min-width`), so on a phone a wide one scrolls sideways instead of reading at 6 px.
+
+**Not changed:** parsing, mcp "How a tool is made", lake sync and gateway task states (flowchart and state kinds, issue #1206); the study numbering.
+
+**Proof:** see the pull request.
+
 ### Chunk 104: a gateway that restarts is one banner and a retry, not a page of errors (2026-12-08)
 
 **Asked** (issue #1174: the public demo restarts often, and for the seconds it is down about 16 of the 64 front-page
@@ -5136,9 +5173,20 @@ the first read to meet a gateway that is down. `useLoad` re-runs a read that fai
 gate re-checks after an `error` answer, so the page recovers by itself. The gateway need's text no longer says to
 reload.
 
+**Review hold, 2026-12-08 (one budget):** the first build gave each read its own schedule, so a page that fires N
+reads in a restart made N x 9 retries and the reads gave up at different times. The outage is now one shared
+schedule in `src/outage.ts`: the first failing read starts it, every read that fails or starts meanwhile waits on the
+same pending tick (`holdForRetry`, `waitOutTick`), the nine-step budget (about 28 s) is spent once for all of them,
+and the first answer ends the outage and wakes every waiter at once (`gatewayUp`). When the budget is spent the
+banner goes, the panels show their failures, and a later read tries once and fails at once until an answer ends the
+outage. No second retry mechanism: `send` still loops, and the only change is that its wait comes from the outage.
+
 **Built:** `src/outage.ts`, `src/api.ts` (`send`, `useLoad`), `src/notifications.tsx` (`ServerBanner`),
 `src/main.tsx`, `src/views/signin.tsx`, `test/outage.test.ts` (decision, backoff and cap, banner line, `call`
-through 502/503/network error, spent retries, writes and 4xx not repeated, abort).
+through 502/503/network error, spent retries, writes and 4xx not repeated, abort; N reads share one budget, a new
+read waits for the shared tick, the first answer wakes every waiter, a spent outage fails new reads at once, and,
+through a small hook runtime in `test/fixtures/mini-react.ts`, `useLoad` re-running a read that gave up when the
+outage ends and the sign-in gate showing the blank frame, not a sign-in error, for a 502 and recovering).
 
 **Not built:** per-request timeout (a hung connection is not an error; #1092 adds a read timeout in the shared
 `useRead`, and it ends in `ReadFailed` after the retries here: the two fold together by timing out inside the
@@ -5816,4 +5864,5 @@ move into Settings.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
 - 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).
+- 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
