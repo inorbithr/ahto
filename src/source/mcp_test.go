@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rs/zerolog"
 
 	"github.com/inorbithr/ahto/src/git/gittest"
 
@@ -18,7 +19,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // The answers an MCP client reads in place of a file or a schema (atlas/studies/0009).
@@ -270,3 +274,54 @@ func TestGetSchemaMissingFunctionTables(t *testing.T) {
 		t.Errorf("GetSchema with two missing fn_ tables: %v, want InvalidArgument naming fn_b,fn_a once", err)
 	}
 }
+
+// commit_diff answers through the gateway at its largest max_bytes: the loopback takes a
+// message of protocol.MaxBodyBytes, and the cap leaves room for the row around the patch. A
+// larger max_bytes is refused with the limit named (issue 1122).
+func TestCommitDiffAtItsCapOverMCP(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.txt", "one\n", "root")
+	gittest.Commit(t, w, "vendor/big.txt", strings.Repeat("a line of a large vendored file\n", 200_000), "vendor") // 6 MB
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: src.FunctionResolve(), Builtins: src.Builtins(), Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = fns.Close(t.Context()) })
+		local, err := fns.Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, fns.Surfaces()
+	})
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	session := mcpSession(t, f.url, "?tools=full", nil)
+	call := func(max int) (string, bool) {
+		t.Helper()
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call",
+			Arguments: map[string]any{"name": "commit_diff", "repository": repo, "args": map[string]any{"max_bytes": max}}})
+		if err != nil || len(res.Content) == 0 {
+			t.Fatalf("max_bytes %d: %v", max, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	out, isErr := call(maxPatchCap)
+	if isErr || !strings.Contains(out, "diff --git a/vendor/big.txt") || !strings.Contains(out, "true") {
+		t.Fatalf("max_bytes %d: error %v, %.300s", maxPatchCap, isErr, out)
+	}
+	if out, isErr := call(maxPatchCap + 1); !isErr || strings.Contains(out, "received message larger") {
+		t.Fatalf("max_bytes above the cap: error %v, %.300s", isErr, out)
+	}
+}
+
+// commit_diff's largest max_bytes is below the loopback's receive limit: a compile error
+// when it is not (the difference of the two would be negative).
+const _ = uint(inproc.DefaultMaxRecv - maxPatchCap)

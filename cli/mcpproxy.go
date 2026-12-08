@@ -41,24 +41,24 @@ func MCPProxyCommand() *ucli.Command {
 			if u == "" {
 				u = "http://" + gatewayTarget(cfg, cmd) + "/mcp"
 			}
-			p, err := newMCPProxy(u, func(ctx context.Context) (map[string]string, error) {
-				return mcpHeaders(ctx, cfg, mcpURLHost(u), cmd.Bool("member"))
-			})
+			p, err := newMCPProxy(u, nil)
 			if err != nil {
 				return err
+			}
+			addr, err := urlDialAddr(u)
+			if err != nil {
+				return fmt.Errorf("--url %w", err)
+			}
+			p.headers = func(ctx context.Context) (map[string]string, error) {
+				return proxyHeaders(ctx, cfg, addr, cmd.Bool("member"))
 			}
 			return p.serve(ctx, cmd.Root().Reader, cmd.Root().Writer)
 		},
 	}
 }
 
-func mcpURLHost(mcpURL string) string {
-	u, _ := url.Parse(mcpURL)
-	if u == nil {
-		return ""
-	}
-	return u.Host
-}
+// proxyHeaders makes the headers for the gateway at addr; a test replaces it.
+var proxyHeaders = mcpHeaders
 
 type mcpProxy struct {
 	url     string
@@ -184,7 +184,7 @@ func (p *mcpProxy) forward(ctx context.Context, msg []byte, out io.Writer) error
 		}
 		resp, err := p.client.Do(req)
 		if err != nil {
-			return fmt.Errorf("the gateway did not answer: %w", err)
+			return dialFailed(req.URL.Host, err)
 		}
 		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && try == 0 {
 			_ = resp.Body.Close()

@@ -86,7 +86,7 @@ func mcpHeadersOn(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface
 func headersWith(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, cache string, sign func(context.Context) (string, error)) (map[string]string, error) {
 	session, err := liveSession(ctx, cc, addr, cache, sign)
 	if status.Code(err) == codes.Unavailable {
-		return nil, fmt.Errorf("the gateway at %s did not answer: %w", addr, plain(err))
+		return nil, dialFailed(addr, err)
 	}
 	if err != nil {
 		return nil, plain(err)

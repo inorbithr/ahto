@@ -367,7 +367,7 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 	addr := gatewayTarget(cfg, cmd)
 	err := callGateway(ctx, cfg, addr, true, newClient, fn)
 	if status.Code(err) == codes.Unavailable {
-		return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`: %w", addr, plain(err))
+		return dialFailed(addr, err)
 	}
 	return plain(err)
 }

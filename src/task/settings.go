@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
@@ -13,6 +14,9 @@ type Settings struct {
 	// tasks/tasks.duckdb in ahto's data folder ($XDG_DATA_HOME/ahto, or
 	// ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Limits cap the store's DuckDB threads and memory. The node sets them at open time from
+	// lake.Limits.StoreEngine; they are not a setting.
+	Limits duckdb.StoreLimits `yaml:"-"`
 }
 
 // SetDefaults fills the default path.

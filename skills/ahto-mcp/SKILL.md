@@ -91,7 +91,7 @@ names the tool). `function_call` also reaches them, but it is not needed.
 |---|---|
 | A count, a ranking, anything across many commits or files | `source_get_schema` once, then `source_run_query` (DuckDB SQL, read only) |
 | What a change reaches, which tests to run, why code is as it is, who owns a path | `impact`, `relevant_tests`, `explain_change` (`owner` rows) |
-| A ready-made answer | `function_list` names them: `symbol_history`, `similar_code`, `hot_files`, `stale_files`, `lone_maintainer` (files one person ever changed), `shared_authors` (people in two or more repositories; `repository` narrows), `introduced_by`, `exported_api`, `repo_summary`, `commit_heatmap` and more; then `function_call` |
+| A ready-made answer | `function_list` names them: `symbol_history`, `similar_code`, `hot_files`, `stale_files`, `lone_maintainer` (files one person ever changed), `shared_authors` (people in two or more repositories; `repository` narrows), `introduced_by`, `commit_diff` (a commit's unified diff), `exported_api`, `repo_summary`, `commit_heatmap` and more; then `function_call` |
 | Find files or text | `source_find_files`, `source_search` |
 | Read code | `source_get_file_summary` for the outline, then `source_get_file` with `start_line` and `end_line` |
 | History of a path | `source_list_history`, `source_get_commit`, `source_get_blame` |

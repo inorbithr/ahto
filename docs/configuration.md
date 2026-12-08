@@ -71,6 +71,8 @@ lake:
     max_path_bytes: 4096         # a longer path is flagged
     max_tree_entries: 1000000    # a larger tree fails the crawl
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
+    stage_memory: ""             # DuckDB's memory limit for a stage's engine (parse, derive, compaction); empty is half of query_memory
+    query_threads: 0             # DuckDB threads per engine; 0 derives it: one per CPU, fewer when the engine's memory holds fewer (256 MiB each)
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
@@ -98,6 +100,22 @@ lake:
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
 
+A stage of a run (a parse run's candidates, measure and Supersede, a derive, a compaction,
+gc) opens its DuckDB engine next to the one that answers queries, one at a time, with
+`stage_memory`, by default half of `query_memory`. The two limits together are held to half
+of the memory the process may use: when they are over, both are cut by the same factor (the
+default `query_memory: 50%` and its half share are 75%, so they run as 33% and 17%), and one
+warning (`lake: query_memory and stage_memory are cut so both fit half of the host's memory`)
+says so once per process. A `stage_memory` larger than `query_memory` is allowed; raising it
+lowers the gateway engine's share once the two are over half of the host. That
+keeps the Go heap's derived limit at a quarter of the memory or more and a quarter free for
+what no budget counts (DuckDB past its limit, tree-sitter, stacks). Every engine also gets a
+thread count: `query_threads`, else one per CPU or fewer when its memory holds fewer at
+256 MiB each (a 3GB engine gets 11 on a big machine, the half share 5). Without a cap DuckDB
+uses every core, and a step such as Supersede takes more memory the more threads it has. Each
+process logs one `query: engine threads` line per distinct choice, with the threads, the CPUs,
+the memory limit and the rule (`chosen_by`).
+
 `answer_memory` bounds the caches that keep answers in memory (built-in function answers,
 wasm function results, the source state cache, kept scans, lapses and Arrow answers),
 together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
@@ -114,9 +132,22 @@ Builds run one at a time and make room first: a build evicts the other repositor
 indexes before it reads, so the indexes held and the one being built stay within
 `search_memory`. Shares such as `50%` are shares of the memory the process may use, the
 cgroup's `memory.max` when it is lower than the machine's. With no `GOMEMLIMIT` the gateway
-sets the Go heap's soft limit to 75% of that memory less `query_memory` and logs it once
+sets the Go heap's soft limit to 75% of that memory less the DuckDB budgets (`query_memory` plus the stage share, at most half of the memory together) and logs it once
 (`startup: Go memory limit set from the host's memory`); a `GOMEMLIMIT` you set wins
 ([design](../atlas/rfc/0043-fast-answers-on-a-laptop.md)).
+
+A start that follows 3 starts within 10 minutes with no clean stop (a kill by the kernel, a
+crash, a supervisor that restarts it) logs one `ERR startup: restarted N times ...` line and
+sets `restarts_recent` and `last_unclean_stop` in `GetInfo`, `/healthz?verbose` and `ahto serve
+--status`. On Linux the line says whether the own cgroup's `memory.events` counted an
+`oom_kill`, or that there is no container limit and names `--memory`, `query_memory`,
+`search_memory` and `GOMEMLIMIT`. The record is `serve-starts.json` beside the lake folder, at
+most 16 start times and the address it listens on, replaced whole through a temporary file; a
+clean stop (a signal) empties it. A command that calls the gateway (`ahto task`, `ahto agent`,
+`ahto p2p status`) dials, in order: `--listen`, a `protocol.listen` other than the default
+(`AHTO_PROTOCOL_LISTEN`), the address in that record (ignored when its last beat is older than 10 s or its process is gone, so a killed gateway does not shadow another one), then `127.0.0.1:8080`. So `docker exec
+<container> ahto task tree` finds a gateway started with `serve --listen 0.0.0.0:9000`. A gateway
+that does not answer is reported in one line that names `--listen` and `AHTO_PROTOCOL_LISTEN`.
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
@@ -130,8 +161,8 @@ same binary, started as `ahto __query-worker`), under a cap of the operating sys
 query's deadline (it is killed there), a CPU-time limit, and on Linux a limit on its memory.
 A query that goes past one ends only its own process, and the client gets a
 `RESOURCE_EXHAUSTED` answer that says which cap it hit; the gateway and other queries go on.
-`query_memory` is the share of memory one such process gets (divided by
-`query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
+`query_memory`, as cut to fit half of the host with `stage_memory`, is the share of memory one such
+process gets (divided by `query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
 resident memory every 100 ms and stops past 1.5 times its share plus 1 GiB. Every way a client can run SQL goes through a worker: the
 query calls, the Arrow route, stored functions and queries of the run views. At most
 `query_running` workers run at once in every mode, and a worker also ends if the gateway

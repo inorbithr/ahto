@@ -68,6 +68,7 @@ A write that would break a rule is refused with FAILED_PRECONDITION. The status 
 | `dependency_cycle` | a `depends_on` link that closes a loop, or a self link | no |
 | `missing` | a parent, task or link target that is not there | no |
 | `state` | adding a task already `done` or `dropped` | no |
+| `parent_closed` | adding an open task under a `done` or `dropped` parent, or moving one there (a done or dropped task may move under a closed parent) | no |
 
 The forced op keeps the reason and the guards it skipped, so the history says who forced what.
 The structural guards keep the tree a tree and are never skipped.
@@ -538,8 +539,8 @@ Found by an MCP retest of main on 2026-12-02 (issues 300 and 302), decided and b
   goes through. REST, gRPC-gateway and the other surfaces keep writing every field, because
   dropping them there changes their shape. `transcode.MarshalOptions` is the one set of JSON
   options; its sparse form is used where the output is stored or exported.
-- **A plan miss** names its task by `id` and `title` and gives `due_on` beside it. `hours` and the
-  rest are read with `GetTask`; `ahto task plan` shows `-` for the hours of a miss.
+- **A plan miss** names its task by `id`, `title` and `hours` and gives `due_on` beside it (`hours`
+  was added 2026-12-07, issue 1159); the rest is read with `GetTask`.
 - **Error details** use the proto field names (`task_ids`, `parent_id`) on every surface, like the
   body; `FromError` is the one place details are encoded. This changes the REST details, which
   were camelCase.
@@ -560,3 +561,43 @@ Found by an MCP retest of main on 2026-12-02 (issues 300 and 302), decided and b
   `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers` and `mcp-proxy` take
   the flag. `mcp-proxy` is new to it. A test dials `task tree --listen` against a settings file
   that names another address.
+
+## MCP schema and answer details (2026-12-07, issue 1159)
+
+Found 2026-12-07 on image d33a14f2 by calling the task tools over MCP.
+
+- **Asked.** (1) `task_get_tree` listed `id` as required though empty means every project. (2) Results
+  seemed to have no `structuredContent` although tools declare an `outputSchema`. (3) A miss in
+  `task_list_late` and `task_plan_tasks` showed `"hours":0` for a 4 hour task. (4) A done parent
+  took a new open child. (5) Chain, next, late and plan answered `{}` with no hint when nothing is open.
+- **Found.** (1) `GetTreeRequest.id` carried `field_behavior = REQUIRED`; the MCP schema is derived
+  from it. (2) `structuredResult` (src/protocol/mcp.go) is the one path for every tool, and it
+  already sends `structuredContent` in the full view and in `?tools=schema`; the brief view lists no
+  `outputSchema` on purpose and sends text only. No per-tool code exists, so nothing was added: see
+  the PR for the smoke that shows each view. (3) `plan.miss` built the task from id and title only,
+  and `prune` leaves a 0 in. (4) Only the `done` transition checked open children. (5) Only
+  `ListNext` had a `hint`, set only when tasks sat in backlog.
+- **Decided.** (1) Drop REQUIRED on `id` (regenerated). (3) Put `hours` in the miss task, the plan
+  already has the row. (4) Refuse, with a new `parent_closed` guard in the shape of the others
+  (`Refusal`, `FAILED_PRECONDITION`, task id of the parent); not forceable, because `AddTask`
+  has no `force_reason`, and the way out is one `SetState` that reopens the parent with a reason.
+  No documented flow adds under a done parent (every test and the import path keep working). A dropped
+  parent is refused too: it is closed work as well. MoveTask is checked too (2026-12-07, issue #1160): the same
+  `openParent` guard runs when an open task moves under a closed parent, so there is one rule, not two.
+  `MoveTaskRequest` has no `force_reason`, like `AddTask`, so the guard is not forceable; a reorder
+  under the same parent is not a new placement and passes, and a done or dropped task may move under a
+  closed parent. The test sits next to the AddTask one in `TestGuards`. (5) `ListNext` sets its `hint` when nothing is open; `GetChain`,
+  `ListLate` and `PlanTasks` get the same `hint` field with one shared text (`allDoneHint`).
+- **Built.** `src/task` (guard, miss hours, hint), `proto/ahto/task/v1/task.proto` and the generated
+  SDK, tests in `src/task/store_test.go`.
+
+## Task get shows every set field in text (2026-12-07, issue 1158)
+
+- **Asked.** `ahto task get` text output had no pr, acceptance or evidence rows, so a person on the
+  CLI could not see why a task is done. MCP and `-o json` showed them.
+- **Found.** The text rows were a hand-written list of nine fields; the json answer is the Task
+  message itself.
+- **Decided.** Read the rest from the message instead of listing them again: every set field of
+  `Task` that the table does not print already (`taskShown`) gets a row, in field order.
+- **Built.** `addTaskFields` in `cli/task.go`; a test in `cli/task_test.go` checks pr, acceptance
+  and evidence in the text answer.

@@ -250,13 +250,56 @@ func errStderr(err error) string {
 }
 
 func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, env []string, args ...string) ([]byte, error) {
+	out, _, err := r.runCapped(ctx, gitDir, stdin, env, 0, args...)
+	return out, err
+}
+
+// RunCapped is Run that keeps at most max bytes of stdout (max must be above 0): when git
+// prints more it is stopped, never read to its end, and truncated is true with the first
+// max bytes returned and no error. It never looks for a login, so it is for a local mirror.
+func (r *Runner) RunCapped(ctx context.Context, gitDir string, max int, args ...string) (out []byte, truncated bool, err error) {
+	if max <= 0 {
+		return nil, false, errors.New("git: RunCapped needs a positive cap")
+	}
+	return r.runCapped(ctx, gitDir, nil, nil, max, args...)
+}
+
+// stopWriter keeps up to max bytes and, on the first byte past them, calls stop (which
+// ends the git command) and drops the rest.
+type stopWriter struct {
+	buf  bytes.Buffer
+	max  int
+	hit  bool
+	stop context.CancelFunc
+}
+
+func (w *stopWriter) Write(p []byte) (int, error) {
+	if w.hit {
+		return len(p), nil
+	}
+	if room := w.max - w.buf.Len(); len(p) > room {
+		w.buf.Write(p[:room])
+		w.hit = true
+		w.stop()
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
+// runCapped runs git; with max above 0 stdout is cut as RunCapped says.
+func (r *Runner) runCapped(ctx context.Context, gitDir string, stdin io.Reader, env []string, max int, args ...string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	cmd := r.Command(ctx, gitDir, args...)
 	cmd.Env = append(cmd.Env, env...)
 	var stdout bytes.Buffer
+	var out io.Writer = &stdout
+	capped := &stopWriter{max: max, stop: cancel}
+	if max > 0 {
+		out = capped
+	}
 	stderr := &capbuf.Buffer{Max: stderrLimit}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, stderr
 	var pw *progressWriter
 	if fn := progressFrom(ctx); fn != nil {
 		pw = &progressWriter{fn: fn, rest: stderr}
@@ -269,10 +312,16 @@ func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, env []
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}
-	if err != nil {
-		return stdout.Bytes(), r.wrap(ctx, err, stderr.String(), args)
+	if capped.hit {
+		return capped.buf.Bytes(), true, nil
 	}
-	return stdout.Bytes(), nil
+	if max > 0 {
+		stdout = capped.buf
+	}
+	if err != nil {
+		return stdout.Bytes(), false, r.wrap(ctx, err, stderr.String(), args)
+	}
+	return stdout.Bytes(), false, nil
 }
 
 // wrap turns an exec error into an *Error.
