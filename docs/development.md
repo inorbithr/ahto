@@ -94,6 +94,13 @@ gh workflow run release.yml --ref main -f tag=v0.2.0   # the rehearsal; wait unt
 git tag -a v0.2.0 -m "ahto v0.2.0" && git push origin v0.2.0
 ```
 
+A third check runs inside the tag push: the `image` job walks a new agent's path against the
+image before it pushes it (`mise run agent:path`, which is `scripts/deploy-check.sh agent-path`):
+a container with sign-in on, `ahto setup` with `--helper-prefix`, the helper's session, every
+example of the installed skill, a restart and `ahto task`. `agent-path.yml` runs the same on an
+image built from `main` every night. It needs Docker, so run it on a Linux machine with
+`AHTO_IMAGE=<image> mise run agent:path`, not on a Mac.
+
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
 It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and these
@@ -230,6 +237,14 @@ mise run ui:check       # its typecheck and tests
 mise run ui:build       # build it into ui/app/dist
 mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
 ```
+
+`mise run dev:all` and `mise run dev` start the gateway with memory limits
+(`scripts/lib/dev-limits.sh`): `GOMEMLIMIT=2GiB`, `lake.limits.query_memory` 2GB and
+`lake.limits.search_memory` 512MiB. A gateway with the server defaults, on a laptop whose
+default lake holds very large repositories, reached 20 GB. The script prints one line with
+the values it applied. To raise one, export it first, for example
+`GOMEMLIMIT=6GiB AHTO_LAKE_LIMITS_QUERY_MEMORY=4GB mise run dev:all`; a value already in your
+environment is kept. `mise run serve` and a plain `ahto serve` keep the defaults.
 
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.

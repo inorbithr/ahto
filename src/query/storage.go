@@ -106,7 +106,7 @@ func onRun(ctx context.Context, l *lake.Lake, r *lake.Run) (*maintenance, error)
 	if err != nil {
 		return nil, err
 	}
-	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"))
+	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"), stageMemory(l))
 	if err != nil {
 		return nil, err
 	}
@@ -129,22 +129,145 @@ func (mt *maintenance) finish(ctx context.Context, c lake.ManifestChange, err er
 // for all rows) holds, sorted by the table's key, as files of about fileBytes, and checks
 // that the staged files hold that many rows in that order. It returns the number of rows.
 func (mt *maintenance) rewrite(ctx context.Context, t, keep string, fileBytes int64) (int64, error) {
-	key, ok := sortKeys[t]
-	if !ok {
-		return 0, fmt.Errorf("query: table %s has no sort key", t)
-	}
 	files := mt.m.Files(t)
 	if len(files) == 0 {
 		return 0, nil
 	}
-	where := ""
-	if keep != "" {
-		where = " WHERE " + keep
+	var bytes int64
+	for _, f := range mt.m.Tables[t] {
+		bytes += f.Bytes
 	}
-	q := fmt.Sprintf("SELECT * EXCLUDE (filename, file_row_number) FROM %s AS t%s ORDER BY %s, filename, file_row_number",
-		readParquet(mt.e.dir, files, true), where, key)
-	return mt.export(ctx, t, "rewrite-"+t, q, fileBytes)
+	return mt.exportSorted(ctx, t, "rewrite-"+t, sortedSource{
+		from: readParquet(mt.e.dir, files, true), cols: "* EXCLUDE (filename, file_row_number)",
+		keep: keep, tie: ", filename, file_row_number", rows: mt.m.Rows(t), bytes: bytes,
+	}, fileBytes)
 }
+
+// sortedSource is what exportSorted sorts: the rows of from (a table expression with the
+// columns of the table), keeping those where keep holds (a condition on the table aliased
+// t; empty for all), as the select list cols. Rows with equal keys are ordered by tie,
+// which is empty or begins with a comma. rows and bytes are the size of from, its rows
+// and its parquet bytes, as far as they are known (0 when not).
+type sortedSource struct {
+	from, cols, keep, tie string
+	rows, bytes           int64
+}
+
+// SortBytesPerRow is the memory DuckDB needs to sort a row and write it as parquet, about,
+// as a multiple of the row's bytes in the table's compressed files (#1165).
+const SortBytesPerRow = 10
+
+// exportSorted stages the rows of src sorted by the key of table t, into the run's
+// directory dir (dir-1, dir-2 and so on when there are ranges), as files of about
+// fileBytes, and checks them. A table too big to sort within the engine's memory is cut
+// into ranges of the first sort column, each sorted, written and checked alone; the
+// ranges in order are in the key's order, and every row of one value of that column is in
+// one range, which orders them by the rest of the key. It returns the number of rows.
+func (mt *maintenance) exportSorted(ctx context.Context, t, dir string, src sortedSource, fileBytes int64) (int64, error) {
+	key, ok := sortKeys[t]
+	if !ok {
+		return 0, fmt.Errorf("query: table %s has no sort key", t)
+	}
+	first, _, _ := strings.Cut(key, ",")
+	cuts, err := mt.sortCuts(ctx, first, src)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for i := 0; i <= len(cuts); i++ {
+		// Range i holds the values from cuts[i-1] up to, not including, cuts[i]; the last
+		// one also holds the NULLs, which sort after every value.
+		var conds []string
+		if src.keep != "" {
+			conds = append(conds, "("+src.keep+")")
+		}
+		switch {
+		case i == len(cuts) && i > 0:
+			conds = append(conds, fmt.Sprintf("(%s >= %s OR %s IS NULL)", first, duckdb.QuoteText(cuts[i-1]), first))
+		case i > 0:
+			conds = append(conds, first+" >= "+duckdb.QuoteText(cuts[i-1]), first+" < "+duckdb.QuoteText(cuts[i]))
+		case i < len(cuts):
+			conds = append(conds, first+" < "+duckdb.QuoteText(cuts[i]))
+		}
+		where := ""
+		if len(conds) > 0 {
+			where = " WHERE " + strings.Join(conds, " AND ")
+		}
+		q := fmt.Sprintf("SELECT %s FROM %s AS t%s ORDER BY %s%s", src.cols, src.from, where, key, src.tie)
+		name := dir
+		if len(cuts) > 0 {
+			name = fmt.Sprintf("%s-%d", dir, i+1)
+		}
+		n, err := mt.export(ctx, t, name, q, fileBytes)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// sortCuts are the values of column first that cut the rows of src into ranges that each
+// fit the engine's memory to sort, at SortBytesPerRow of each row's compressed bytes (a
+// range has at least minRangeRows rows): none when src fits one sort, its size is unknown
+// or its first column is not text. A range holds every row of a value, so a value with
+// more rows than a range makes a range of its own. The cuts come from a sample of the
+// column, so the ranges are of about, not exactly, the same size.
+func (mt *maintenance) sortCuts(ctx context.Context, first string, src sortedSource) ([]string, error) {
+	if src.rows <= 0 || src.bytes <= 0 {
+		return nil, nil
+	}
+	rowsPer := compactRangeRows
+	if rowsPer <= 0 {
+		mem := mt.e.EngineMemory(ctx)
+		if mem <= 0 {
+			return nil, nil
+		}
+		rowsPer = max(mem/(max(src.bytes/src.rows, 1)*SortBytesPerRow), minRangeRows)
+	}
+	n := min((src.rows+rowsPer-1)/rowsPer, maxSortRanges)
+	if n <= 1 {
+		return nil, nil
+	}
+	where := ""
+	if src.keep != "" {
+		where = " AND (" + src.keep + ")"
+	}
+	res, err := mt.e.SQL(ctx, fmt.Sprintf("SELECT %[1]s FROM (SELECT %[1]s FROM %[2]s AS t WHERE %[1]s IS NOT NULL%[3]s) USING SAMPLE reservoir(%[4]d ROWS) ORDER BY 1",
+		first, src.from, where, sortSample))
+	if err != nil {
+		return nil, fmt.Errorf("query: sampling %s: %w", first, err)
+	}
+	vals := make([]string, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		v, ok := r[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		vals = append(vals, v)
+	}
+	var cuts []string
+	for i := 1; i < int(n) && len(vals) > 0; i++ {
+		if c := vals[len(vals)*i/int(n)]; len(cuts) == 0 || c > cuts[len(cuts)-1] {
+			cuts = append(cuts, c)
+		}
+	}
+	return cuts, nil
+}
+
+// compactRangeRows is the rows of one range of a sort; 0 derives it from the engine's
+// memory. A test sets it.
+var compactRangeRows int64
+
+const (
+	// minRangeRows is the fewest rows of a range, so a small memory limit does not cut a
+	// table into thousands of passes.
+	minRangeRows = 250_000
+	// maxSortRanges is the most ranges of one sort, each a pass over the table's files.
+	maxSortRanges = 64
+	// sortSample is the rows sampled to place the cuts.
+	sortSample = 100_000
+)
 
 // export stages the rows of q, which come sorted by the sort key of table t, into the
 // run's directory dir as files of about fileBytes (0: the lake's default), adds them to
@@ -638,7 +761,7 @@ var seenSources = map[lake.SeenKind]string{
 // fileversion index exactly the hashes of the file_versions keys, and the diffed index
 // every commit that has changes and only commits of the lake. It returns the problems.
 func VerifySeen(ctx context.Context, l *lake.Lake) ([]string, error) {
-	e, err := open(ctx, l, true, "")
+	e, err := open(ctx, l, true, "", stageMemory(l))
 	if err != nil {
 		return nil, err
 	}

@@ -122,7 +122,7 @@ curl -s http://127.0.0.1:8080/v1/p2p/networks
 
 ## Status on the command line
 
-`ahto p2p status` asks the running gateway (`--gateway host:port`, else `protocol.listen`) for
+`ahto p2p status` asks the running gateway (`--listen host:port`, else `protocol.listen`) for
 the same three calls and prints, per network, this node's peer ID, mode, reachability,
 admission, live members, shares, and then the peers connected now with name, direction,
 latency and address:
@@ -145,7 +145,7 @@ serve `P2PService`: a proxy or a port mapping on the same machine makes remote c
 loopback, so no caller is exempt without sign-in
 ([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). The image therefore
 also sets `protocol.admin_listen` to `127.0.0.1:8081`: an admin listener inside the container that
-serves `P2PService` and nothing else. `ahto p2p status` with no `--gateway` asks it first when
+serves `P2PService` and nothing else. `ahto p2p status` with no `--listen` asks it first when
 `protocol.allow_remote` is set, so `docker exec` and `kubectl exec` work as they are:
 
 ```sh
@@ -286,6 +286,33 @@ ahto p2p publish --network acme
 
 An invite lets a node find the network, not enter it. Until the admit reaches the network's
 peers, they refuse the new node.
+
+## Running a member in Kubernetes (or behind NAT)
+
+A pod knows only its pod address (a private one) and loopback. A member outside the cluster
+that learns only those cannot dial it, and a loopback address it learns is its own. So:
+
+- **Say which address others can dial.** Set `announce` on the network (or `p2p.announce`): the
+  Service's LoadBalancer address, or a node address with the NodePort. With `announce` set, the
+  node advertises only those addresses, never its pod address. In the Helm chart set
+  `p2p.announceHost` (an IP or a DNS name; `p2p.announcePort` when a NodePort differs from
+  `p2p.port`) or the full multiaddrs in `p2p.announce`; the chart writes them to
+  `config.p2p.announce`. Use `p2p.service.type: LoadBalancer` or `NodePort` so the port is open.
+  A LoadBalancer address exists only after the Service does, so install, read
+  `kubectl get svc <name>-p2p`, then `helm upgrade --set p2p.announceHost=<address>`.
+- **Without `announce`** a node with a public or private LAN address advertises those and keeps
+  its loopback addresses to itself. A node whose only address is private still works for members
+  on the same network.
+- **A node never dials loopback or link-local addresses learned from another peer, nor its own
+  addresses** (an address you set yourself, such as a bootstrap `/ip4/127.0.0.1/...`, is always
+  dialed, so two nodes on one host or a published container port still work), and does not store them in `<id>.addrs`. (A node that listens on loopback only,
+  such as a test or a laptop with no other address, may still dial loopback ports.)
+- **Finding out.** `ahto p2p status` prints a line when this node advertises only private
+  addresses, and one per member it knows no dialable address for. In the API, `GetSelf` has
+  `private_only` and `ListMembers` has `no_dialable_address` on each member. The log says
+  `p2p: member not reached ... no dialable address known` once instead of a list of dials. The
+  member that is outside the cluster can still reach the pod when the pod dials it (the link is
+  two-way once open); the network only splits when that dial fails, so announce an address.
 
 ## A demo organization
 

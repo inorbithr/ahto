@@ -42,3 +42,5 @@ deploy/ansible/inventory*
 
 # PR body drafts written next to a checkout (they belong outside it)
 /body-*.md
+# the staging area scripts/lib/webui-sync.sh uses beside src/webui/dist
+/src/webui/.webui-stage.*

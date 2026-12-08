@@ -8,14 +8,19 @@ how to bring someone in, and how a network is recovered. It is built and has tes
 
 ## When it applies
 
-Sign-in is on only when all of these hold:
+Sign-in is on when both of these hold:
 
 - the network is a members network (it has a `ca`);
-- this node is a member of the network's authority group (`authority.member: true`);
-- the caller is not on this machine, or `protocol.allow_remote` is set.
+- this node is a member of the network's authority group (`authority.member: true`).
 
-A gateway on `127.0.0.1` with no `allow_remote` never asks for a sign-in; that is how the
-[getting started](getting-started.md) setup works. Passwords and accounts at another provider
+Where the caller is does not turn it off. A gateway on `127.0.0.1` asks every call for a
+session too: without one the call is refused with `unauthenticated` ("sign in first"). Only
+the sign-in calls themselves, `initialize` and `tools/list` over MCP, and the public reads of
+a gateway in public mode need none. What differs for a caller on this machine is that it needs
+no lease from the authority, and that `ahto ui` can hand out a one-time code. A node that is not
+in the authority group, or a network with no `ca`, has no sign-in, and a gateway on `127.0.0.1`
+then has no sign-in (a write needs the write token); that is how the [getting started](getting-started.md)
+setup works. Passwords and accounts at another provider
 are not offered: identity is key-based only.
 
 ## The authority group
@@ -115,7 +120,7 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 | `POST /v1/identity/invites`, `GET /v1/identity/invites` | make an invite, list invites |
 | `POST /v1/identity/invites/accept` | the invited person accepts |
 | `GET /v1/identity/persons`, `/persons/{id}` | list people (admins see everyone, others see themselves) |
-| `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, network-wide or on a resource pattern |
+| `POST /v1/identity/roles/grant`, `/roles/revoke` | give or take the role `admin` or `member`, or grants by name (see [Grants](#grants)), network-wide or on a resource pattern |
 | `POST /v1/identity/revoke` | sign out a person, a credential or a workload |
 | `POST /v1/identity/credentials`, `GET` the same | add a device key or passkey, list them |
 | `POST /v1/identity/workloads`, `GET` the same | admit a machine (a build server, a service) by peer id with no role until granted, list machines (admins only) |
@@ -126,6 +131,34 @@ becomes a member. The calls are on the gateway's REST API under `/v1/identity`:
 The network keeps at least one admin: the last one cannot be taken away. Every call is checked
 against the log and is denied unless a rule allows it. The full request and response shapes are
 in `proto/ahto/identity/v1/identity.proto`.
+
+## Grants
+
+A role is a set of grants (RFC 0047). The log keeps them as bits of the grant entry, so old
+logs read the same and `admin` and `member` keep their meaning:
+
+| Grant | What it lets a credential call |
+|---|---|
+| `network.admin` | everything; the role `admin` |
+| `read` | every read, and its own sessions and credentials; the role `member` |
+| `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
+
+A write grant does not include `read`: give both for an agent that reads and moves tasks.
+Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
+`source.write` and `runs.dispatch` are designed in RFC 0047 and not served yet.
+
+Give an agent's person task writes with `POST /v1/identity/roles/grant` and
+`{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same
+`grants` on `POST /v1/identity/invites`. `role` and `grants` together give both. Take a grant
+back with `/roles/revoke` and its id; a bit that came from an invite stays until the person is
+revoked (RFC 0047 plans the ungrant of a join).
+
+A refusal names what the call needed and what you hold, for example
+`needs tasks.write; you hold read`. Over MCP, a signed-in agent's tool list leaves out the task
+writes it may not call, and each such tool names its need in `_meta` (`"ahto/needs":
+"tasks.write"`); a call by name is still refused. Every allowed task write is noted in the
+node's audit journal as `call.write`, with the person, the credential and the rpc, never the
+arguments.
 
 ## Audit
 

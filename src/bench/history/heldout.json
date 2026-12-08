@@ -1,0 +1,105 @@
+[
+  {
+    "id": "held_out-cobra-01",
+    "family": "held_out",
+    "kind": "commit_count",
+    "repo": "spf13/cobra",
+    "repo_id": "01a30000-0000-7000-8000-00000000c0b2",
+    "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "date": "2026-07-10T20:43:07-04:00",
+    "path": "command.go"
+  },
+  {
+    "id": "held_out-cobra-02",
+    "family": "held_out",
+    "kind": "file_deleted",
+    "repo": "spf13/cobra",
+    "repo_id": "01a30000-0000-7000-8000-00000000c0b2",
+    "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "date": "2026-07-10T20:43:07-04:00",
+    "path": "command_go120.go"
+  },
+  {
+    "id": "held_out-cobra-03",
+    "family": "held_out",
+    "kind": "first_path",
+    "repo": "spf13/cobra",
+    "repo_id": "01a30000-0000-7000-8000-00000000c0b2",
+    "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "date": "2026-07-10T20:43:07-04:00",
+    "path": "completions.go"
+  },
+  {
+    "id": "held_out-cobra-04",
+    "family": "held_out",
+    "kind": "line_author",
+    "repo": "spf13/cobra",
+    "repo_id": "01a30000-0000-7000-8000-00000000c0b2",
+    "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "date": "2026-07-10T20:43:07-04:00",
+    "path": "bash_completionsV2.go",
+    "line": 101
+  },
+  {
+    "id": "held_out-cobra-05",
+    "family": "held_out",
+    "kind": "contributors_since",
+    "repo": "spf13/cobra",
+    "repo_id": "01a30000-0000-7000-8000-00000000c0b2",
+    "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "date": "2026-07-10T20:43:07-04:00",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  {
+    "id": "held_out-ripgrep-01",
+    "family": "held_out",
+    "kind": "top_file_in",
+    "repo": "BurntSushi/ripgrep",
+    "repo_id": "01a30000-0000-7000-8000-00000000a1b3",
+    "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "date": "2026-11-24T09:57:01-05:00",
+    "path": "crates/searcher",
+    "since": "2025-01-01T00:00:00Z"
+  },
+  {
+    "id": "held_out-ripgrep-02",
+    "family": "held_out",
+    "kind": "dep_added",
+    "repo": "BurntSushi/ripgrep",
+    "repo_id": "01a30000-0000-7000-8000-00000000a1b3",
+    "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "date": "2026-11-24T09:57:01-05:00",
+    "path": "Cargo.toml",
+    "text": "anyhow"
+  },
+  {
+    "id": "held_out-ripgrep-03",
+    "family": "held_out",
+    "kind": "message_find",
+    "repo": "BurntSushi/ripgrep",
+    "repo_id": "01a30000-0000-7000-8000-00000000a1b3",
+    "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "date": "2026-11-24T09:57:01-05:00",
+    "text": "exorbitant memory usage"
+  },
+  {
+    "id": "held_out-ripgrep-04",
+    "family": "held_out",
+    "kind": "file_added",
+    "repo": "BurntSushi/ripgrep",
+    "repo_id": "01a30000-0000-7000-8000-00000000a1b3",
+    "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "date": "2026-11-24T09:57:01-05:00",
+    "path": "build.rs"
+  },
+  {
+    "id": "held_out-ripgrep-05",
+    "family": "held_out",
+    "kind": "last_author",
+    "repo": "BurntSushi/ripgrep",
+    "repo_id": "01a30000-0000-7000-8000-00000000a1b3",
+    "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "date": "2026-11-24T09:57:01-05:00",
+    "path": "crates/core/flags/mod.rs"
+  }
+]

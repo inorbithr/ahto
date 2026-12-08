@@ -26,7 +26,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/task/v1/task.proto.
  */
 export const file_ahto_task_v1_task: GenFile = /*@__PURE__*/
-  fileDesc("ChdhaHRvL3Rhc2svdjEvdGFzay5wcm90bxIMYWh0by50YXNrLnYxIrQDCgRUYXNrEgoKAmlkGAEgASgJEhEKCXBhcmVudF9pZBgCIAEoCRIMCgRyYW5rGAMgASgJEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSIgoFc3RhdGUYBiABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgHIAEoCRINCgVob3VycxgIIAEoARIQCghzdGFydF9vbhgJIAEoCRIOCgZkdWVfb24YCiABKAkSDgoGbGFiZWxzGAsgAygJEhAKCGFzc2lnbmVlGAwgASgJEhUKDXJlcG9zaXRvcnlfaWQYDSABKAkSEgoKYWNjZXB0YW5jZRgOIAMoCRIQCghldmlkZW5jZRgPIAMoCRIKCgJwchgQIAEoCRIPCgdkZWxldGVkGBEgASgIEg8KB3ZlcnNpb24YEiABKAkSLgoKY3JlYXRlZF9hdBgTIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKY3JlYXRlZF9ieRgUIAEoCRIuCgp1cGRhdGVkX2F0GBUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJcCgZSb2xsdXASDQoFdG90YWwYASABKAUSDAoEZG9uZRgCIAEoBRIPCgdkcm9wcGVkGAMgASgFEg0KBWhvdXJzGAQgASgBEhUKDWxhdGVzdF9kdWVfb24YBSABKAkifwoETGluaxIPCgdmcm9tX2lkGAEgASgJEg0KBXRvX2lkGAIgASgJEiQKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmQSDQoFdGl0bGUYBCABKAkSIgoFc3RhdGUYBSABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUitgEKAk9wEg0KBW9wX2lkGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSCwoDc2VxGAMgASgDEgsKA2hsYxgEIAEoCRIPCgd0YXNrX2lkGAUgASgJEiIKBGtpbmQYBiABKA4yFC5haHRvLnRhc2sudjEuT3BLaW5kEgwKBGJvZHkYByABKAkSCwoDc2lnGAggASgMEiYKAmF0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOCgdSZWZ1c2FsEg0KBWd1YXJkGAEgASgJEg8KB21lc3NhZ2UYAiABKAkSEQoJZm9yY2VhYmxlGAMgASgIEhAKCHRhc2tfaWRzGAQgAygJIi8KCENvbmZsaWN0EiMKB2N1cnJlbnQYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayLgAQoQTGlzdFRhc2tzUmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSDQoFZGVwdGgYAiABKAUSDQoFcm9vdHMYAyABKAgSIwoGc3RhdGVzGAQgAygOMhMuYWh0by50YXNrLnYxLlN0YXRlEg0KBWxhYmVsGAUgASgJEhUKDXJlcG9zaXRvcnlfaWQYBiABKAkSEAoIYXNzaWduZWUYByABKAkSFwoPaW5jbHVkZV9kZWxldGVkGAggASgIEhEKCXBhZ2Vfc2l6ZRgJIAEoBRISCgpwYWdlX3Rva2VuGAogASgJIl4KEUxpc3RUYXNrc1Jlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLlRhc2sSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEg0KBXRvdGFsGAMgASgFIiEKDkdldFRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIi2QEKD0dldFRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSIAoEcGF0aBgCIAMoCzISLmFodG8udGFzay52MS5UYXNrEhAKCGNoaWxkcmVuGAMgASgFEhUKDW9wZW5fY2hpbGRyZW4YBCABKAUSJAoGcm9sbHVwGAUgASgLMhQuYWh0by50YXNrLnYxLlJvbGx1cBIhCgVsaW5rcxgGIAMoCzISLmFodG8udGFzay52MS5MaW5rEhAKCGNvbW1lbnRzGAcgASgFInAKDkdldFRyZWVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISDQoFZGVwdGgYAiABKAUSFwoPaW5jbHVkZV9kZWxldGVkGAMgASgIEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJImAKD0dldFRyZWVSZXNwb25zZRIlCgVub2RlcxgBIAMoCzIWLmFodG8udGFzay52MS5UcmVlTm9kZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDQoFdG90YWwYAyABKAUiYQoIVHJlZU5vZGUSIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrEg0KBWRlcHRoGAIgASgFEiQKBnJvbGx1cBgDIAEoCzIULmFodG8udGFzay52MS5Sb2xsdXAimgIKDkFkZFRhc2tSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRISCgV0aXRsZRgCIAEoCUID4EECEgwKBGJvZHkYAyABKAkSIgoFc3RhdGUYBCABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgFIAEoCRINCgVob3VycxgGIAEoARIQCghzdGFydF9vbhgHIAEoCRIOCgZkdWVfb24YCCABKAkSDgoGbGFiZWxzGAkgAygJEhAKCGFzc2lnbmVlGAogASgJEhUKDXJlcG9zaXRvcnlfaWQYCyABKAkSEgoKYWNjZXB0YW5jZRgMIAMoCRIRCgliZWZvcmVfaWQYDSABKAkSEAoIYWZ0ZXJfaWQYDiABKAkiMwoPQWRkVGFza1Jlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayKbAQoRVXBkYXRlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEiUKBHRhc2sYAyABKAsyEi5haHRvLnRhc2sudjEuVGFza0ID4EECEjQKC3VwZGF0ZV9tYXNrGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLkZpZWxkTWFza0ID4EECIjYKElVwZGF0ZVRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sidAoPTW92ZVRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISGAoQZXhwZWN0ZWRfdmVyc2lvbhgCIAEoCRIRCglwYXJlbnRfaWQYAyABKAkSEQoJYmVmb3JlX2lkGAQgASgJEhAKCGFmdGVyX2lkGAUgASgJIjQKEE1vdmVUYXNrUmVzcG9uc2USIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrIqkBCg9TZXRTdGF0ZVJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEicKBXN0YXRlGAMgASgOMhMuYWh0by50YXNrLnYxLlN0YXRlQgPgQQISDgoGcmVhc29uGAQgASgJEhAKCGV2aWRlbmNlGAUgAygJEgoKAnByGAYgASgJEhQKDGZvcmNlX3JlYXNvbhgHIAEoCSI0ChBTZXRTdGF0ZVJlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayJlCg5BZGRMaW5rUmVxdWVzdBIUCgdmcm9tX2lkGAEgASgJQgPgQQISEgoFdG9faWQYAiABKAlCA+BBAhIpCgRraW5kGAMgASgOMhYuYWh0by50YXNrLnYxLkxpbmtLaW5kQgPgQQIiMwoPQWRkTGlua1Jlc3BvbnNlEiAKBGxpbmsYASABKAsyEi5haHRvLnRhc2sudjEuTGluayJoChFSZW1vdmVMaW5rUmVxdWVzdBIUCgdmcm9tX2lkGAEgASgJQgPgQQISEgoFdG9faWQYAiABKAlCA+BBAhIpCgRraW5kGAMgASgOMhYuYWh0by50YXNrLnYxLkxpbmtLaW5kQgPgQQIiFAoSUmVtb3ZlTGlua1Jlc3BvbnNlIjwKEUFkZENvbW1lbnRSZXF1ZXN0EhQKB3Rhc2tfaWQYASABKAlCA+BBAhIRCgR0ZXh0GAIgASgJQgPgQQIiMgoSQWRkQ29tbWVudFJlc3BvbnNlEhwKAm9wGAEgASgLMhAuYWh0by50YXNrLnYxLk9wIk4KEVJlbW92ZVRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISGAoQZXhwZWN0ZWRfdmVyc2lvbhgCIAEoCRIOCgZyZWFzb24YAyABKAkiJQoSUmVtb3ZlVGFza1Jlc3BvbnNlEg8KB3JlbW92ZWQYASABKAUiggEKEkxpc3RIaXN0b3J5UmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJEg8KB3N1YnRyZWUYAiABKAgSIwoFa2luZHMYAyADKA4yFC5haHRvLnRhc2sudjEuT3BLaW5kEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIk0KE0xpc3RIaXN0b3J5UmVzcG9uc2USHQoDb3BzGAEgAygLMhAuYWh0by50YXNrLnYxLk9wEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKDAQoPTGlzdE5leHRSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRIQCghhc3NpZ25lZRgCIAEoCRINCgVsYWJlbBgDIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAQgASgJEhEKCXBhZ2Vfc2l6ZRgFIAEoBRISCgpwYWdlX3Rva2VuGAYgASgJIlwKEExpc3ROZXh0UmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDAoEaGludBgDIAEoCSJzChBQbGFuVGFza3NSZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSFQoNaG91cnNfcGVyX2RheRgCIAEoARIQCghzdGFydF9vbhgDIAEoCRIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSKsAQoRUGxhblRhc2tzUmVzcG9uc2USIwoEZGF5cxgBIAMoCzIVLmFodG8udGFzay52MS5QbGFuRGF5EiIKBm1pc3NlcxgCIAMoCzISLmFodG8udGFzay52MS5NaXNzEg8KB3BsYW5uZWQYAyABKAUSEwoLdW5lc3RpbWF0ZWQYBCABKAUSDwoHZW5kc19vbhgFIAEoCRIXCg9uZXh0X3BhZ2VfdG9rZW4YBiABKAkiTAoHUGxhbkRheRILCgNkYXkYASABKAkSDQoFaG91cnMYAiABKAESJQoFaXRlbXMYAyADKAsyFi5haHRvLnRhc2sudjEuUGxhbkl0ZW0iVwoIUGxhbkl0ZW0SDwoHdGFza19pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRINCgVob3VycxgDIAEoARIMCgRlbmRzGAQgASgIEg4KBmR1ZV9vbhgFIAEoCSJrCgRNaXNzEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxIOCgZyZWFzb24YAiABKAkSDwoHZW5kc19vbhgDIAEoCRIQCgh0YXNrX2lkcxgEIAMoCRIOCgZkdWVfb24YBSABKAkiSQoPR2V0Q2hhaW5SZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkicAoQR2V0Q2hhaW5SZXNwb25zZRIhCgV0YXNrcxgBIAMoCzISLmFodG8udGFzay52MS5UYXNrEg0KBWhvdXJzGAIgASgBEhEKCWN5Y2xlX2lkcxgDIAMoCRIXCg9uZXh0X3BhZ2VfdG9rZW4YBCABKAkicgoPTGlzdExhdGVSZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSFQoNaG91cnNfcGVyX2RheRgCIAEoARIQCghzdGFydF9vbhgDIAEoCRIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSJOChBMaXN0TGF0ZVJlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLk1pc3MSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjcKEVdhdGNoVGFza3NSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSEQoJYWZ0ZXJfaGxjGAIgASgJIjIKEldhdGNoVGFza3NSZXNwb25zZRIcCgJvcBgBIAEoCzIQLmFodG8udGFzay52MS5PcCIPCg1FeHBvcnRSZXF1ZXN0IjoKDkV4cG9ydFJlc3BvbnNlEigKBmV4cG9ydBgBIAEoCzIYLmFodG8udGFzay52MS5UYXNrRXhwb3J0In0KClRhc2tFeHBvcnQSDgoGZm9ybWF0GAEgASgJEg8KB3BlZXJfaWQYAiABKAkSLwoLZXhwb3J0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KA29wcxgEIAMoCzIQLmFodG8udGFzay52MS5PcCI+Cg1JbXBvcnRSZXF1ZXN0Ei0KBmV4cG9ydBgBIAEoCzIYLmFodG8udGFzay52MS5UYXNrRXhwb3J0QgPgQQIiPwoOSW1wb3J0UmVzcG9uc2USDQoFYWRkZWQYASABKAUSDwoHc2tpcHBlZBgCIAEoBRINCgV0YXNrcxgDIAEoBSqIAQoFU3RhdGUSFQoRU1RBVEVfVU5TUEVDSUZJRUQQABIRCg1TVEFURV9CQUNLTE9HEAESDwoLU1RBVEVfUkVBRFkQAhIPCgtTVEFURV9ET0lORxADEhAKDFNUQVRFX1JFVklFVxAEEg4KClNUQVRFX0RPTkUQBRIRCg1TVEFURV9EUk9QUEVEEAYqcAoITGlua0tpbmQSGQoVTElOS19LSU5EX1VOU1BFQ0lGSUVEEAASGAoUTElOS19LSU5EX0RFUEVORFNfT04QARIVChFMSU5LX0tJTkRfUkVMQVRFUxACEhgKFExJTktfS0lORF9EVVBMSUNBVEVTEAMqugEKBk9wS2luZBIXChNPUF9LSU5EX1VOU1BFQ0lGSUVEEAASEgoOT1BfS0lORF9DUkVBVEUQARIPCgtPUF9LSU5EX1NFVBACEhAKDE9QX0tJTkRfTU9WRRADEhEKDU9QX0tJTkRfU1RBVEUQBBIQCgxPUF9LSU5EX0xJTksQBRISCg5PUF9LSU5EX1VOTElOSxAGEhMKD09QX0tJTkRfQ09NTUVOVBAHEhIKDk9QX0tJTkRfREVMRVRFEAgylRAKC1Rhc2tTZXJ2aWNlEmIKCUxpc3RUYXNrcxIeLmFodG8udGFzay52MS5MaXN0VGFza3NSZXF1ZXN0Gh8uYWh0by50YXNrLnYxLkxpc3RUYXNrc1Jlc3BvbnNlIhSQAgGC0+STAgsSCS92MS90YXNrcxJhCgdHZXRUYXNrEhwuYWh0by50YXNrLnYxLkdldFRhc2tSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkdldFRhc2tSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvdGFza3Mve2lkfRJhCgdHZXRUcmVlEhwuYWh0by50YXNrLnYxLkdldFRyZWVSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkdldFRyZWVSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvdGFza3MvdHJlZRJcCgdBZGRUYXNrEhwuYWh0by50YXNrLnYxLkFkZFRhc2tSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkFkZFRhc2tSZXNwb25zZSIUgtPkkwIOOgEqIgkvdjEvdGFza3MScAoKVXBkYXRlVGFzaxIfLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVxdWVzdBogLmFodG8udGFzay52MS5VcGRhdGVUYXNrUmVzcG9uc2UiH8LzGAIQAILT5JMCEzoBKjIOL3YxL3Rhc2tzL3tpZH0SbwoITW92ZVRhc2sSHS5haHRvLnRhc2sudjEuTW92ZVRhc2tSZXF1ZXN0Gh4uYWh0by50YXNrLnYxLk1vdmVUYXNrUmVzcG9uc2UiJMLzGAIQAILT5JMCGDoBKiITL3YxL3Rhc2tzL3tpZH0vbW92ZRJwCghTZXRTdGF0ZRIdLmFodG8udGFzay52MS5TZXRTdGF0ZVJlcXVlc3QaHi5haHRvLnRhc2sudjEuU2V0U3RhdGVSZXNwb25zZSIlwvMYAhAAgtPkkwIZOgEqIhQvdjEvdGFza3Mve2lkfS9zdGF0ZRJyCgdBZGRMaW5rEhwuYWh0by50YXNrLnYxLkFkZExpbmtSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkFkZExpbmtSZXNwb25zZSIqwvMYAhgBgtPkkwIeOgEqIhkvdjEvdGFza3Mve2Zyb21faWR9L2xpbmtzEoIBCgpSZW1vdmVMaW5rEh8uYWh0by50YXNrLnYxLlJlbW92ZUxpbmtSZXF1ZXN0GiAuYWh0by50YXNrLnYxLlJlbW92ZUxpbmtSZXNwb25zZSIxwvMYAhgBgtPkkwIlOgEqIiAvdjEvdGFza3Mve2Zyb21faWR9L2xpbmtzL3JlbW92ZRJ4CgpBZGRDb21tZW50Eh8uYWh0by50YXNrLnYxLkFkZENvbW1lbnRSZXF1ZXN0GiAuYWh0by50YXNrLnYxLkFkZENvbW1lbnRSZXNwb25zZSIngtPkkwIhOgEqIhwvdjEvdGFza3Mve3Rhc2tfaWR9L2NvbW1lbnRzEm0KClJlbW92ZVRhc2sSHy5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1JlcXVlc3QaIC5haHRvLnRhc2sudjEuUmVtb3ZlVGFza1Jlc3BvbnNlIhzC8xgCEAGC0+STAhAqDi92MS90YXNrcy97aWR9EnAKC0xpc3RIaXN0b3J5EiAuYWh0by50YXNrLnYxLkxpc3RIaXN0b3J5UmVxdWVzdBohLmFodG8udGFzay52MS5MaXN0SGlzdG9yeVJlc3BvbnNlIhyQAgGC0+STAhMSES92MS90YXNrcy9oaXN0b3J5EmQKCExpc3ROZXh0Eh0uYWh0by50YXNrLnYxLkxpc3ROZXh0UmVxdWVzdBoeLmFodG8udGFzay52MS5MaXN0TmV4dFJlc3BvbnNlIhmQAgGC0+STAhASDi92MS90YXNrcy9uZXh0EmcKCVBsYW5UYXNrcxIeLmFodG8udGFzay52MS5QbGFuVGFza3NSZXF1ZXN0Gh8uYWh0by50YXNrLnYxLlBsYW5UYXNrc1Jlc3BvbnNlIhmQAgGC0+STAhASDi92MS90YXNrcy9wbGFuEmUKCEdldENoYWluEh0uYWh0by50YXNrLnYxLkdldENoYWluUmVxdWVzdBoeLmFodG8udGFzay52MS5HZXRDaGFpblJlc3BvbnNlIhqQAgGC0+STAhESDy92MS90YXNrcy9jaGFpbhJkCghMaXN0TGF0ZRIdLmFodG8udGFzay52MS5MaXN0TGF0ZVJlcXVlc3QaHi5haHRvLnRhc2sudjEuTGlzdExhdGVSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvdGFza3MvbGF0ZRJtCgpXYXRjaFRhc2tzEh8uYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXF1ZXN0GiAuYWh0by50YXNrLnYxLldhdGNoVGFza3NSZXNwb25zZSIakAIBgtPkkwIREg8vdjEvdGFza3Mvd2F0Y2gwARJgCgZFeHBvcnQSGy5haHRvLnRhc2sudjEuRXhwb3J0UmVxdWVzdBocLmFodG8udGFzay52MS5FeHBvcnRSZXNwb25zZSIbkAIBgtPkkwISEhAvdjEvdGFza3MvZXhwb3J0EmgKBkltcG9ydBIbLmFodG8udGFzay52MS5JbXBvcnRSZXF1ZXN0GhwuYWh0by50YXNrLnYxLkltcG9ydFJlc3BvbnNlIiPC8xgEEAAYAYLT5JMCFToBKiIQL3YxL3Rhc2tzL2ltcG9ydEI2WjRnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3Rhc2svdjE7dGFza3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_field_mask, file_google_protobuf_timestamp]);
+  fileDesc("ChdhaHRvL3Rhc2svdjEvdGFzay5wcm90bxIMYWh0by50YXNrLnYxItsDCgRUYXNrEgoKAmlkGAEgASgJEhEKCXBhcmVudF9pZBgCIAEoCRIMCgRyYW5rGAMgASgJEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSIgoFc3RhdGUYBiABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUSDAoEc2l6ZRgHIAEoCRINCgVob3VycxgIIAEoARIQCghzdGFydF9vbhgJIAEoCRIOCgZkdWVfb24YCiABKAkSDgoGbGFiZWxzGAsgAygJEhAKCGFzc2lnbmVlGAwgASgJEhUKDXJlcG9zaXRvcnlfaWQYDSABKAkSEgoKYWNjZXB0YW5jZRgOIAMoCRIQCghldmlkZW5jZRgPIAMoCRIKCgJwchgQIAEoCRIPCgdkZWxldGVkGBEgASgIEg8KB3ZlcnNpb24YEiABKAkSLgoKY3JlYXRlZF9hdBgTIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKY3JlYXRlZF9ieRgUIAEoCRIuCgp1cGRhdGVkX2F0GBUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIlCgVpc3N1ZRgWIAEoCzIWLmFodG8udGFzay52MS5Jc3N1ZVJlZiJyCghJc3N1ZVJlZhIMCgRraW5kGAEgASgJEgwKBHJlcG8YAiABKAkSDgoGbnVtYmVyGAMgASgDEgsKA3VybBgEIAEoCRItCghvYnNlcnZlZBgFIAEoCzIbLmFodG8udGFzay52MS5Jc3N1ZU9ic2VydmVkIpoBCg1Jc3N1ZU9ic2VydmVkEg0KBXN0YXRlGAEgASgJEgoKAnByGAIgASgJEisKB3JlYWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXN5bmNlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKbGFzdF9lcnJvchgFIAEoCSJcCgZSb2xsdXASDQoFdG90YWwYASABKAUSDAoEZG9uZRgCIAEoBRIPCgdkcm9wcGVkGAMgASgFEg0KBWhvdXJzGAQgASgBEhUKDWxhdGVzdF9kdWVfb24YBSABKAkifwoETGluaxIPCgdmcm9tX2lkGAEgASgJEg0KBXRvX2lkGAIgASgJEiQKBGtpbmQYAyABKA4yFi5haHRvLnRhc2sudjEuTGlua0tpbmQSDQoFdGl0bGUYBCABKAkSIgoFc3RhdGUYBSABKA4yEy5haHRvLnRhc2sudjEuU3RhdGUixQEKAk9wEg0KBW9wX2lkGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSCwoDc2VxGAMgASgDEgsKA2hsYxgEIAEoCRIPCgd0YXNrX2lkGAUgASgJEiIKBGtpbmQYBiABKA4yFC5haHRvLnRhc2sudjEuT3BLaW5kEgwKBGJvZHkYByABKAkSCwoDc2lnGAggASgMEiYKAmF0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVhY3RvchgKIAEoCSJOCgdSZWZ1c2FsEg0KBWd1YXJkGAEgASgJEg8KB21lc3NhZ2UYAiABKAkSEQoJZm9yY2VhYmxlGAMgASgIEhAKCHRhc2tfaWRzGAQgAygJIi8KCENvbmZsaWN0EiMKB2N1cnJlbnQYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayLgAQoQTGlzdFRhc2tzUmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSDQoFZGVwdGgYAiABKAUSDQoFcm9vdHMYAyABKAgSIwoGc3RhdGVzGAQgAygOMhMuYWh0by50YXNrLnYxLlN0YXRlEg0KBWxhYmVsGAUgASgJEhUKDXJlcG9zaXRvcnlfaWQYBiABKAkSEAoIYXNzaWduZWUYByABKAkSFwoPaW5jbHVkZV9kZWxldGVkGAggASgIEhEKCXBhZ2Vfc2l6ZRgJIAEoBRISCgpwYWdlX3Rva2VuGAogASgJIl4KEUxpc3RUYXNrc1Jlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLlRhc2sSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEg0KBXRvdGFsGAMgASgFIiEKDkdldFRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIi2QEKD0dldFRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSIAoEcGF0aBgCIAMoCzISLmFodG8udGFzay52MS5UYXNrEhAKCGNoaWxkcmVuGAMgASgFEhUKDW9wZW5fY2hpbGRyZW4YBCABKAUSJAoGcm9sbHVwGAUgASgLMhQuYWh0by50YXNrLnYxLlJvbGx1cBIhCgVsaW5rcxgGIAMoCzISLmFodG8udGFzay52MS5MaW5rEhAKCGNvbW1lbnRzGAcgASgFImsKDkdldFRyZWVSZXF1ZXN0EgoKAmlkGAEgASgJEg0KBWRlcHRoGAIgASgFEhcKD2luY2x1ZGVfZGVsZXRlZBgDIAEoCBIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSJgCg9HZXRUcmVlUmVzcG9uc2USJQoFbm9kZXMYASADKAsyFi5haHRvLnRhc2sudjEuVHJlZU5vZGUSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEg0KBXRvdGFsGAMgASgFImEKCFRyZWVOb2RlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzaxINCgVkZXB0aBgCIAEoBRIkCgZyb2xsdXAYAyABKAsyFC5haHRvLnRhc2sudjEuUm9sbHVwItcCCg5BZGRUYXNrUmVxdWVzdBIRCglwYXJlbnRfaWQYASABKAkSEgoFdGl0bGUYAiABKAlCA+BBAhIMCgRib2R5GAMgASgJEiIKBXN0YXRlGAQgASgOMhMuYWh0by50YXNrLnYxLlN0YXRlEgwKBHNpemUYBSABKAkSDQoFaG91cnMYBiABKAESEAoIc3RhcnRfb24YByABKAkSDgoGZHVlX29uGAggASgJEg4KBmxhYmVscxgJIAMoCRIQCghhc3NpZ25lZRgKIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAsgASgJEhIKCmFjY2VwdGFuY2UYDCADKAkSEQoJYmVmb3JlX2lkGA0gASgJEhAKCGFmdGVyX2lkGA4gASgJEiUKBWlzc3VlGA8gASgLMhYuYWh0by50YXNrLnYxLklzc3VlUmVmEhQKDGlzc3VlX2NyZWF0ZRgQIAEoCCJICg9BZGRUYXNrUmVzcG9uc2USIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrEhMKC2lzc3VlX2Vycm9yGAIgASgJIikKFkNyZWF0ZVRhc2tJc3N1ZVJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJMChdDcmVhdGVUYXNrSXNzdWVSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2sSDwoHY3JlYXRlZBgCIAEoCCKbAQoRVXBkYXRlVGFza1JlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEiUKBHRhc2sYAyABKAsyEi5haHRvLnRhc2sudjEuVGFza0ID4EECEjQKC3VwZGF0ZV9tYXNrGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLkZpZWxkTWFza0ID4EECIjYKElVwZGF0ZVRhc2tSZXNwb25zZRIgCgR0YXNrGAEgASgLMhIuYWh0by50YXNrLnYxLlRhc2siJAoRU3luY0lzc3Vlc1JlcXVlc3QSDwoHdGFza19pZBgBIAEoCSJlChJTeW5jSXNzdWVzUmVzcG9uc2USDwoHdmlzaXRlZBgBIAEoBRIMCgRyZWFkGAIgASgFEg8KB3dyaXR0ZW4YAyABKAUSDwoHc2tpcHBlZBgEIAEoBRIOCgZlcnJvcnMYBSADKAkidAoPTW92ZVRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISGAoQZXhwZWN0ZWRfdmVyc2lvbhgCIAEoCRIRCglwYXJlbnRfaWQYAyABKAkSEQoJYmVmb3JlX2lkGAQgASgJEhAKCGFmdGVyX2lkGAUgASgJIjQKEE1vdmVUYXNrUmVzcG9uc2USIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrIqkBCg9TZXRTdGF0ZVJlcXVlc3QSDwoCaWQYASABKAlCA+BBAhIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJEicKBXN0YXRlGAMgASgOMhMuYWh0by50YXNrLnYxLlN0YXRlQgPgQQISDgoGcmVhc29uGAQgASgJEhAKCGV2aWRlbmNlGAUgAygJEgoKAnByGAYgASgJEhQKDGZvcmNlX3JlYXNvbhgHIAEoCSI0ChBTZXRTdGF0ZVJlc3BvbnNlEiAKBHRhc2sYASABKAsyEi5haHRvLnRhc2sudjEuVGFzayJlCg5BZGRMaW5rUmVxdWVzdBIUCgdmcm9tX2lkGAEgASgJQgPgQQISEgoFdG9faWQYAiABKAlCA+BBAhIpCgRraW5kGAMgASgOMhYuYWh0by50YXNrLnYxLkxpbmtLaW5kQgPgQQIiMwoPQWRkTGlua1Jlc3BvbnNlEiAKBGxpbmsYASABKAsyEi5haHRvLnRhc2sudjEuTGluayJoChFSZW1vdmVMaW5rUmVxdWVzdBIUCgdmcm9tX2lkGAEgASgJQgPgQQISEgoFdG9faWQYAiABKAlCA+BBAhIpCgRraW5kGAMgASgOMhYuYWh0by50YXNrLnYxLkxpbmtLaW5kQgPgQQIiFAoSUmVtb3ZlTGlua1Jlc3BvbnNlIjwKEUFkZENvbW1lbnRSZXF1ZXN0EhQKB3Rhc2tfaWQYASABKAlCA+BBAhIRCgR0ZXh0GAIgASgJQgPgQQIiMgoSQWRkQ29tbWVudFJlc3BvbnNlEhwKAm9wGAEgASgLMhAuYWh0by50YXNrLnYxLk9wIk4KEVJlbW92ZVRhc2tSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQISGAoQZXhwZWN0ZWRfdmVyc2lvbhgCIAEoCRIOCgZyZWFzb24YAyABKAkiJQoSUmVtb3ZlVGFza1Jlc3BvbnNlEg8KB3JlbW92ZWQYASABKAUiggEKEkxpc3RIaXN0b3J5UmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJEg8KB3N1YnRyZWUYAiABKAgSIwoFa2luZHMYAyADKA4yFC5haHRvLnRhc2sudjEuT3BLaW5kEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJIk0KE0xpc3RIaXN0b3J5UmVzcG9uc2USHQoDb3BzGAEgAygLMhAuYWh0by50YXNrLnYxLk9wEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKDAQoPTGlzdE5leHRSZXF1ZXN0EhEKCXBhcmVudF9pZBgBIAEoCRIQCghhc3NpZ25lZRgCIAEoCRINCgVsYWJlbBgDIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAQgASgJEhEKCXBhZ2Vfc2l6ZRgFIAEoBRISCgpwYWdlX3Rva2VuGAYgASgJIlwKEExpc3ROZXh0UmVzcG9uc2USIQoFdGFza3MYASADKAsyEi5haHRvLnRhc2sudjEuVGFzaxIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSDAoEaGludBgDIAEoCSJzChBQbGFuVGFza3NSZXF1ZXN0Eg8KB3Jvb3RfaWQYASABKAkSFQoNaG91cnNfcGVyX2RheRgCIAEoARIQCghzdGFydF9vbhgDIAEoCRIRCglwYWdlX3NpemUYBCABKAUSEgoKcGFnZV90b2tlbhgFIAEoCSK6AQoRUGxhblRhc2tzUmVzcG9uc2USIwoEZGF5cxgBIAMoCzIVLmFodG8udGFzay52MS5QbGFuRGF5EiIKBm1pc3NlcxgCIAMoCzISLmFodG8udGFzay52MS5NaXNzEg8KB3BsYW5uZWQYAyABKAUSEwoLdW5lc3RpbWF0ZWQYBCABKAUSDwoHZW5kc19vbhgFIAEoCRIXCg9uZXh0X3BhZ2VfdG9rZW4YBiABKAkSDAoEaGludBgHIAEoCSJMCgdQbGFuRGF5EgsKA2RheRgBIAEoCRINCgVob3VycxgCIAEoARIlCgVpdGVtcxgDIAMoCzIWLmFodG8udGFzay52MS5QbGFuSXRlbSJXCghQbGFuSXRlbRIPCgd0YXNrX2lkGAEgASgJEg0KBXRpdGxlGAIgASgJEg0KBWhvdXJzGAMgASgBEgwKBGVuZHMYBCABKAgSDgoGZHVlX29uGAUgASgJImsKBE1pc3MSIAoEdGFzaxgBIAEoCzISLmFodG8udGFzay52MS5UYXNrEg4KBnJlYXNvbhgCIAEoCRIPCgdlbmRzX29uGAMgASgJEhAKCHRhc2tfaWRzGAQgAygJEg4KBmR1ZV9vbhgFIAEoCSJJCg9HZXRDaGFpblJlcXVlc3QSDwoHcm9vdF9pZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJ+ChBHZXRDaGFpblJlc3BvbnNlEiEKBXRhc2tzGAEgAygLMhIuYWh0by50YXNrLnYxLlRhc2sSDQoFaG91cnMYAiABKAESEQoJY3ljbGVfaWRzGAMgAygJEhcKD25leHRfcGFnZV90b2tlbhgEIAEoCRIMCgRoaW50GAUgASgJInIKD0xpc3RMYXRlUmVxdWVzdBIPCgdyb290X2lkGAEgASgJEhUKDWhvdXJzX3Blcl9kYXkYAiABKAESEAoIc3RhcnRfb24YAyABKAkSEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkiXAoQTGlzdExhdGVSZXNwb25zZRIhCgV0YXNrcxgBIAMoCzISLmFodG8udGFzay52MS5NaXNzEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIMCgRoaW50GAMgASgJIjcKEVdhdGNoVGFza3NSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSEQoJYWZ0ZXJfaGxjGAIgASgJIjIKEldhdGNoVGFza3NSZXNwb25zZRIcCgJvcBgBIAEoCzIQLmFodG8udGFzay52MS5PcCIPCg1FeHBvcnRSZXF1ZXN0IjoKDkV4cG9ydFJlc3BvbnNlEigKBmV4cG9ydBgBIAEoCzIYLmFodG8udGFzay52MS5UYXNrRXhwb3J0In0KClRhc2tFeHBvcnQSDgoGZm9ybWF0GAEgASgJEg8KB3BlZXJfaWQYAiABKAkSLwoLZXhwb3J0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KA29wcxgEIAMoCzIQLmFodG8udGFzay52MS5PcCI+Cg1JbXBvcnRSZXF1ZXN0Ei0KBmV4cG9ydBgBIAEoCzIYLmFodG8udGFzay52MS5UYXNrRXhwb3J0QgPgQQIiPwoOSW1wb3J0UmVzcG9uc2USDQoFYWRkZWQYASABKAUSDwoHc2tpcHBlZBgCIAEoBRINCgV0YXNrcxgDIAEoBSqIAQoFU3RhdGUSFQoRU1RBVEVfVU5TUEVDSUZJRUQQABIRCg1TVEFURV9CQUNLTE9HEAESDwoLU1RBVEVfUkVBRFkQAhIPCgtTVEFURV9ET0lORxADEhAKDFNUQVRFX1JFVklFVxAEEg4KClNUQVRFX0RPTkUQBRIRCg1TVEFURV9EUk9QUEVEEAYqcAoITGlua0tpbmQSGQoVTElOS19LSU5EX1VOU1BFQ0lGSUVEEAASGAoUTElOS19LSU5EX0RFUEVORFNfT04QARIVChFMSU5LX0tJTkRfUkVMQVRFUxACEhgKFExJTktfS0lORF9EVVBMSUNBVEVTEAMqugEKBk9wS2luZBIXChNPUF9LSU5EX1VOU1BFQ0lGSUVEEAASEgoOT1BfS0lORF9DUkVBVEUQARIPCgtPUF9LSU5EX1NFVBACEhAKDE9QX0tJTkRfTU9WRRADEhEKDU9QX0tJTkRfU1RBVEUQBBIQCgxPUF9LSU5EX0xJTksQBRISCg5PUF9LSU5EX1VOTElOSxAGEhMKD09QX0tJTkRfQ09NTUVOVBAHEhIKDk9QX0tJTkRfREVMRVRFEAgy7hIKC1Rhc2tTZXJ2aWNlEmYKCUxpc3RUYXNrcxIeLmFodG8udGFzay52MS5MaXN0VGFza3NSZXF1ZXN0Gh8uYWh0by50YXNrLnYxLkxpc3RUYXNrc1Jlc3BvbnNlIhiQAgHI8xgDgtPkkwILEgkvdjEvdGFza3MSZQoHR2V0VGFzaxIcLmFodG8udGFzay52MS5HZXRUYXNrUmVxdWVzdBodLmFodG8udGFzay52MS5HZXRUYXNrUmVzcG9uc2UiHZACAcjzGAOC0+STAhASDi92MS90YXNrcy97aWR9EmUKB0dldFRyZWUSHC5haHRvLnRhc2sudjEuR2V0VHJlZVJlcXVlc3QaHS5haHRvLnRhc2sudjEuR2V0VHJlZVJlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvdHJlZRJgCgdBZGRUYXNrEhwuYWh0by50YXNrLnYxLkFkZFRhc2tSZXF1ZXN0Gh0uYWh0by50YXNrLnYxLkFkZFRhc2tSZXNwb25zZSIYyPMYBILT5JMCDjoBKiIJL3YxL3Rhc2tzEnQKClVwZGF0ZVRhc2sSHy5haHRvLnRhc2sudjEuVXBkYXRlVGFza1JlcXVlc3QaIC5haHRvLnRhc2sudjEuVXBkYXRlVGFza1Jlc3BvbnNlIiPC8xgCEADI8xgEgtPkkwITOgEqMg4vdjEvdGFza3Mve2lkfRJzCghNb3ZlVGFzaxIdLmFodG8udGFzay52MS5Nb3ZlVGFza1JlcXVlc3QaHi5haHRvLnRhc2sudjEuTW92ZVRhc2tSZXNwb25zZSIowvMYAhAAyPMYBILT5JMCGDoBKiITL3YxL3Rhc2tzL3tpZH0vbW92ZRJ0CghTZXRTdGF0ZRIdLmFodG8udGFzay52MS5TZXRTdGF0ZVJlcXVlc3QaHi5haHRvLnRhc2sudjEuU2V0U3RhdGVSZXNwb25zZSIpwvMYAhAAyPMYBILT5JMCGToBKiIUL3YxL3Rhc2tzL3tpZH0vc3RhdGUSdgoHQWRkTGluaxIcLmFodG8udGFzay52MS5BZGRMaW5rUmVxdWVzdBodLmFodG8udGFzay52MS5BZGRMaW5rUmVzcG9uc2UiLsLzGAIYAcjzGASC0+STAh46ASoiGS92MS90YXNrcy97ZnJvbV9pZH0vbGlua3MShgEKClJlbW92ZUxpbmsSHy5haHRvLnRhc2sudjEuUmVtb3ZlTGlua1JlcXVlc3QaIC5haHRvLnRhc2sudjEuUmVtb3ZlTGlua1Jlc3BvbnNlIjXC8xgCGAHI8xgEgtPkkwIlOgEqIiAvdjEvdGFza3Mve2Zyb21faWR9L2xpbmtzL3JlbW92ZRJ8CgpBZGRDb21tZW50Eh8uYWh0by50YXNrLnYxLkFkZENvbW1lbnRSZXF1ZXN0GiAuYWh0by50YXNrLnYxLkFkZENvbW1lbnRSZXNwb25zZSIryPMYBILT5JMCIToBKiIcL3YxL3Rhc2tzL3t0YXNrX2lkfS9jb21tZW50cxJxCgpSZW1vdmVUYXNrEh8uYWh0by50YXNrLnYxLlJlbW92ZVRhc2tSZXF1ZXN0GiAuYWh0by50YXNrLnYxLlJlbW92ZVRhc2tSZXNwb25zZSIgwvMYAhAByPMYB4LT5JMCECoOL3YxL3Rhc2tzL3tpZH0SdAoLTGlzdEhpc3RvcnkSIC5haHRvLnRhc2sudjEuTGlzdEhpc3RvcnlSZXF1ZXN0GiEuYWh0by50YXNrLnYxLkxpc3RIaXN0b3J5UmVzcG9uc2UiIJACAcjzGAOC0+STAhMSES92MS90YXNrcy9oaXN0b3J5EmgKCExpc3ROZXh0Eh0uYWh0by50YXNrLnYxLkxpc3ROZXh0UmVxdWVzdBoeLmFodG8udGFzay52MS5MaXN0TmV4dFJlc3BvbnNlIh2QAgHI8xgDgtPkkwIQEg4vdjEvdGFza3MvbmV4dBJrCglQbGFuVGFza3MSHi5haHRvLnRhc2sudjEuUGxhblRhc2tzUmVxdWVzdBofLmFodG8udGFzay52MS5QbGFuVGFza3NSZXNwb25zZSIdkAIByPMYA4LT5JMCEBIOL3YxL3Rhc2tzL3BsYW4SaQoIR2V0Q2hhaW4SHS5haHRvLnRhc2sudjEuR2V0Q2hhaW5SZXF1ZXN0Gh4uYWh0by50YXNrLnYxLkdldENoYWluUmVzcG9uc2UiHpACAcjzGAOC0+STAhESDy92MS90YXNrcy9jaGFpbhJoCghMaXN0TGF0ZRIdLmFodG8udGFzay52MS5MaXN0TGF0ZVJlcXVlc3QaHi5haHRvLnRhc2sudjEuTGlzdExhdGVSZXNwb25zZSIdkAIByPMYA4LT5JMCEBIOL3YxL3Rhc2tzL2xhdGUScQoKV2F0Y2hUYXNrcxIfLmFodG8udGFzay52MS5XYXRjaFRhc2tzUmVxdWVzdBogLmFodG8udGFzay52MS5XYXRjaFRhc2tzUmVzcG9uc2UiHpACAcjzGAOC0+STAhESDy92MS90YXNrcy93YXRjaDABEn0KClN5bmNJc3N1ZXMSHy5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1JlcXVlc3QaIC5haHRvLnRhc2sudjEuU3luY0lzc3Vlc1Jlc3BvbnNlIizC8xgEEAAYAcjzGAeC0+STAho6ASoiFS92MS90YXNrcy9zeW5jLWlzc3VlcxKLAQoPQ3JlYXRlVGFza0lzc3VlEiQuYWh0by50YXNrLnYxLkNyZWF0ZVRhc2tJc3N1ZVJlcXVlc3QaJS5haHRvLnRhc2sudjEuQ3JlYXRlVGFza0lzc3VlUmVzcG9uc2UiK8LzGAQQABgByPMYB4LT5JMCGToBKiIUL3YxL3Rhc2tzL3tpZH0vaXNzdWUSZAoGRXhwb3J0EhsuYWh0by50YXNrLnYxLkV4cG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuRXhwb3J0UmVzcG9uc2UiH5ACAcjzGAOC0+STAhISEC92MS90YXNrcy9leHBvcnQSbAoGSW1wb3J0EhsuYWh0by50YXNrLnYxLkltcG9ydFJlcXVlc3QaHC5haHRvLnRhc2sudjEuSW1wb3J0UmVzcG9uc2UiJ8LzGAQQABgByPMYB4LT5JMCFToBKiIQL3YxL3Rhc2tzL2ltcG9ydEI2WjRnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3Rhc2svdjE7dGFza3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_field_mask, file_google_protobuf_timestamp]);
 
 /**
  * Task is one task, as the ops add it up.
@@ -181,6 +181,13 @@ export type Task = Message<"ahto.task.v1.Task"> & {
    * @generated from field: google.protobuf.Timestamp updated_at = 21;
    */
   updatedAt?: Timestamp | undefined;
+
+  /**
+   * The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
+   *
+   * @generated from field: ahto.task.v1.IssueRef issue = 22;
+   */
+  issue?: IssueRef | undefined;
 };
 
 /**
@@ -189,6 +196,106 @@ export type Task = Message<"ahto.task.v1.Task"> & {
  */
 export const TaskSchema: GenMessage<Task> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 0);
+
+/**
+ * IssueRef is the link from a task to a forge issue. The link is task data: it travels
+ * with the op log. What the node last read from the forge (observed) is node-local.
+ *
+ * @generated from message ahto.task.v1.IssueRef
+ */
+export type IssueRef = Message<"ahto.task.v1.IssueRef"> & {
+  /**
+   * github_issue. Gerrit changes are not linked yet.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * The repository's identity key, as host/owner/repo (github.com/acme/app).
+   *
+   * @generated from field: string repo = 2;
+   */
+  repo: string;
+
+  /**
+   * The issue number in that repository.
+   *
+   * @generated from field: int64 number = 3;
+   */
+  number: bigint;
+
+  /**
+   * The issue's web address. Set by the node; ignored on input.
+   *
+   * @generated from field: string url = 4;
+   */
+  url: string;
+
+  /**
+   * What this node last read. Set by the node; ignored on input.
+   *
+   * @generated from field: ahto.task.v1.IssueObserved observed = 5;
+   */
+  observed?: IssueObserved | undefined;
+};
+
+/**
+ * Describes the message ahto.task.v1.IssueRef.
+ * Use `create(IssueRefSchema)` to create a new message.
+ */
+export const IssueRefSchema: GenMessage<IssueRef> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 1);
+
+/**
+ * IssueObserved is what one node last read from the forge about a linked issue, and how
+ * its last pass went. It is not part of the op log and is left out of exports.
+ *
+ * @generated from message ahto.task.v1.IssueObserved
+ */
+export type IssueObserved = Message<"ahto.task.v1.IssueObserved"> & {
+  /**
+   * open, closed_completed, closed_not_planned, or unknown (never read).
+   *
+   * @generated from field: string state = 1;
+   */
+  state: string;
+
+  /**
+   * The open or merged pull request linked to the issue, if any.
+   *
+   * @generated from field: string pr = 2;
+   */
+  pr: string;
+
+  /**
+   * When the issue was last read.
+   *
+   * @generated from field: google.protobuf.Timestamp read_at = 3;
+   */
+  readAt?: Timestamp | undefined;
+
+  /**
+   * When the last pass that reached the forge ended.
+   *
+   * @generated from field: google.protobuf.Timestamp synced_at = 4;
+   */
+  syncedAt?: Timestamp | undefined;
+
+  /**
+   * Why the last pass failed, in words that carry no secret. Empty when it worked.
+   *
+   * @generated from field: string last_error = 5;
+   */
+  lastError: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.IssueObserved.
+ * Use `create(IssueObservedSchema)` to create a new message.
+ */
+export const IssueObservedSchema: GenMessage<IssueObserved> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 2);
 
 /**
  * Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
@@ -238,7 +345,7 @@ export type Rollup = Message<"ahto.task.v1.Rollup"> & {
  * Use `create(RollupSchema)` to create a new message.
  */
 export const RollupSchema: GenMessage<Rollup> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 1);
+  messageDesc(file_ahto_task_v1_task, 3);
 
 /**
  * Link is one link between two tasks.
@@ -287,7 +394,7 @@ export type Link = Message<"ahto.task.v1.Link"> & {
  * Use `create(LinkSchema)` to create a new message.
  */
 export const LinkSchema: GenMessage<Link> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 2);
+  messageDesc(file_ahto_task_v1_task, 4);
 
 /**
  * Op is one change in the op log. The log is the source of truth.
@@ -357,6 +464,14 @@ export type Op = Message<"ahto.task.v1.Op"> & {
    * @generated from field: google.protobuf.Timestamp at = 9;
    */
   at?: Timestamp | undefined;
+
+  /**
+   * Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
+   * otherwise.
+   *
+   * @generated from field: string actor = 10;
+   */
+  actor: string;
 };
 
 /**
@@ -364,7 +479,7 @@ export type Op = Message<"ahto.task.v1.Op"> & {
  * Use `create(OpSchema)` to create a new message.
  */
 export const OpSchema: GenMessage<Op> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 3);
+  messageDesc(file_ahto_task_v1_task, 5);
 
 /**
  * Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
@@ -408,7 +523,7 @@ export type Refusal = Message<"ahto.task.v1.Refusal"> & {
  * Use `create(RefusalSchema)` to create a new message.
  */
 export const RefusalSchema: GenMessage<Refusal> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 4);
+  messageDesc(file_ahto_task_v1_task, 6);
 
 /**
  * Conflict is the detail of an ABORTED write: the task changed since expected_version.
@@ -429,7 +544,7 @@ export type Conflict = Message<"ahto.task.v1.Conflict"> & {
  * Use `create(ConflictSchema)` to create a new message.
  */
 export const ConflictSchema: GenMessage<Conflict> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 5);
+  messageDesc(file_ahto_task_v1_task, 7);
 
 /**
  * ListTasksRequest is the input of ListTasks.
@@ -513,7 +628,7 @@ export type ListTasksRequest = Message<"ahto.task.v1.ListTasksRequest"> & {
  * Use `create(ListTasksRequestSchema)` to create a new message.
  */
 export const ListTasksRequestSchema: GenMessage<ListTasksRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 6);
+  messageDesc(file_ahto_task_v1_task, 8);
 
 /**
  * ListTasksResponse is the output of ListTasks.
@@ -548,7 +663,7 @@ export type ListTasksResponse = Message<"ahto.task.v1.ListTasksResponse"> & {
  * Use `create(ListTasksResponseSchema)` to create a new message.
  */
 export const ListTasksResponseSchema: GenMessage<ListTasksResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 7);
+  messageDesc(file_ahto_task_v1_task, 9);
 
 /**
  * GetTaskRequest is the input of GetTask.
@@ -569,7 +684,7 @@ export type GetTaskRequest = Message<"ahto.task.v1.GetTaskRequest"> & {
  * Use `create(GetTaskRequestSchema)` to create a new message.
  */
 export const GetTaskRequestSchema: GenMessage<GetTaskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 8);
+  messageDesc(file_ahto_task_v1_task, 10);
 
 /**
  * GetTaskResponse is the output of GetTask.
@@ -632,7 +747,7 @@ export type GetTaskResponse = Message<"ahto.task.v1.GetTaskResponse"> & {
  * Use `create(GetTaskResponseSchema)` to create a new message.
  */
 export const GetTaskResponseSchema: GenMessage<GetTaskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 9);
+  messageDesc(file_ahto_task_v1_task, 11);
 
 /**
  * GetTreeRequest is the input of GetTree.
@@ -681,7 +796,7 @@ export type GetTreeRequest = Message<"ahto.task.v1.GetTreeRequest"> & {
  * Use `create(GetTreeRequestSchema)` to create a new message.
  */
 export const GetTreeRequestSchema: GenMessage<GetTreeRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 10);
+  messageDesc(file_ahto_task_v1_task, 12);
 
 /**
  * GetTreeResponse is the output of GetTree.
@@ -716,7 +831,7 @@ export type GetTreeResponse = Message<"ahto.task.v1.GetTreeResponse"> & {
  * Use `create(GetTreeResponseSchema)` to create a new message.
  */
 export const GetTreeResponseSchema: GenMessage<GetTreeResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 11);
+  messageDesc(file_ahto_task_v1_task, 13);
 
 /**
  * TreeNode is a task in a tree.
@@ -751,7 +866,7 @@ export type TreeNode = Message<"ahto.task.v1.TreeNode"> & {
  * Use `create(TreeNodeSchema)` to create a new message.
  */
 export const TreeNodeSchema: GenMessage<TreeNode> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 12);
+  messageDesc(file_ahto_task_v1_task, 14);
 
 /**
  * AddTaskRequest is the input of AddTask.
@@ -760,7 +875,8 @@ export const TreeNodeSchema: GenMessage<TreeNode> = /*@__PURE__*/
  */
 export type AddTaskRequest = Message<"ahto.task.v1.AddTaskRequest"> & {
   /**
-   * The parent. Empty adds a project.
+   * The parent. Empty adds a project. A done or dropped parent is refused (guard
+   * parent_closed): reopen it first.
    *
    * @generated from field: string parent_id = 1;
    */
@@ -856,6 +972,24 @@ export type AddTaskRequest = Message<"ahto.task.v1.AddTaskRequest"> & {
    * @generated from field: string after_id = 14;
    */
   afterId: string;
+
+  /**
+   * Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
+   * and an issue URL). A link that does not parse is refused and no task is made.
+   *
+   * @generated from field: ahto.task.v1.IssueRef issue = 15;
+   */
+  issue?: IssueRef | undefined;
+
+  /**
+   * File a GitHub issue for the task on the repository of repository_id and link it
+   * (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+   * even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+   * tasks.write alone does not file issues (atlas/rfc/0047).
+   *
+   * @generated from field: bool issue_create = 16;
+   */
+  issueCreate: boolean;
 };
 
 /**
@@ -863,7 +997,7 @@ export type AddTaskRequest = Message<"ahto.task.v1.AddTaskRequest"> & {
  * Use `create(AddTaskRequestSchema)` to create a new message.
  */
 export const AddTaskRequestSchema: GenMessage<AddTaskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 13);
+  messageDesc(file_ahto_task_v1_task, 15);
 
 /**
  * AddTaskResponse is the output of AddTask.
@@ -877,6 +1011,13 @@ export type AddTaskResponse = Message<"ahto.task.v1.AddTaskResponse"> & {
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
+
+  /**
+   * Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+   *
+   * @generated from field: string issue_error = 2;
+   */
+  issueError: string;
 };
 
 /**
@@ -884,7 +1025,56 @@ export type AddTaskResponse = Message<"ahto.task.v1.AddTaskResponse"> & {
  * Use `create(AddTaskResponseSchema)` to create a new message.
  */
 export const AddTaskResponseSchema: GenMessage<AddTaskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 14);
+  messageDesc(file_ahto_task_v1_task, 16);
+
+/**
+ * CreateTaskIssueRequest is the input of CreateTaskIssue.
+ *
+ * @generated from message ahto.task.v1.CreateTaskIssueRequest
+ */
+export type CreateTaskIssueRequest = Message<"ahto.task.v1.CreateTaskIssueRequest"> & {
+  /**
+   * The task. It must have a repository_id and no issue link.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.CreateTaskIssueRequest.
+ * Use `create(CreateTaskIssueRequestSchema)` to create a new message.
+ */
+export const CreateTaskIssueRequestSchema: GenMessage<CreateTaskIssueRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 17);
+
+/**
+ * CreateTaskIssueResponse is the output of CreateTaskIssue.
+ *
+ * @generated from message ahto.task.v1.CreateTaskIssueResponse
+ */
+export type CreateTaskIssueResponse = Message<"ahto.task.v1.CreateTaskIssueResponse"> & {
+  /**
+   * The task as it is now, with its issue link.
+   *
+   * @generated from field: ahto.task.v1.Task task = 1;
+   */
+  task?: Task | undefined;
+
+  /**
+   * True when this call filed the issue; false when it found the one an earlier try filed.
+   *
+   * @generated from field: bool created = 2;
+   */
+  created: boolean;
+};
+
+/**
+ * Describes the message ahto.task.v1.CreateTaskIssueResponse.
+ * Use `create(CreateTaskIssueResponseSchema)` to create a new message.
+ */
+export const CreateTaskIssueResponseSchema: GenMessage<CreateTaskIssueResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 18);
 
 /**
  * UpdateTaskRequest is the input of UpdateTask.
@@ -915,7 +1105,7 @@ export type UpdateTaskRequest = Message<"ahto.task.v1.UpdateTaskRequest"> & {
 
   /**
    * The fields to change: title, body, size, hours, start_on, due_on, labels,
-   * assignee, repository_id, acceptance, evidence and pr.
+   * assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
    *
    * @generated from field: google.protobuf.FieldMask update_mask = 4;
    */
@@ -927,7 +1117,7 @@ export type UpdateTaskRequest = Message<"ahto.task.v1.UpdateTaskRequest"> & {
  * Use `create(UpdateTaskRequestSchema)` to create a new message.
  */
 export const UpdateTaskRequestSchema: GenMessage<UpdateTaskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 15);
+  messageDesc(file_ahto_task_v1_task, 19);
 
 /**
  * UpdateTaskResponse is the output of UpdateTask.
@@ -948,7 +1138,77 @@ export type UpdateTaskResponse = Message<"ahto.task.v1.UpdateTaskResponse"> & {
  * Use `create(UpdateTaskResponseSchema)` to create a new message.
  */
 export const UpdateTaskResponseSchema: GenMessage<UpdateTaskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 16);
+  messageDesc(file_ahto_task_v1_task, 20);
+
+/**
+ * SyncIssuesRequest is the input of SyncIssues.
+ *
+ * @generated from message ahto.task.v1.SyncIssuesRequest
+ */
+export type SyncIssuesRequest = Message<"ahto.task.v1.SyncIssuesRequest"> & {
+  /**
+   * Only this task. Empty is every linked task.
+   *
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+};
+
+/**
+ * Describes the message ahto.task.v1.SyncIssuesRequest.
+ * Use `create(SyncIssuesRequestSchema)` to create a new message.
+ */
+export const SyncIssuesRequestSchema: GenMessage<SyncIssuesRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 21);
+
+/**
+ * SyncIssuesResponse is the output of SyncIssues.
+ *
+ * @generated from message ahto.task.v1.SyncIssuesResponse
+ */
+export type SyncIssuesResponse = Message<"ahto.task.v1.SyncIssuesResponse"> & {
+  /**
+   * How many linked tasks the pass visited.
+   *
+   * @generated from field: int32 visited = 1;
+   */
+  visited: number;
+
+  /**
+   * How many issues were read from the forge.
+   *
+   * @generated from field: int32 read = 2;
+   */
+  read: number;
+
+  /**
+   * How many task changes and issue writes the pass made.
+   *
+   * @generated from field: int32 written = 3;
+   */
+  written: number;
+
+  /**
+   * How many linked tasks were left alone: repository not allowed, or nothing changed.
+   *
+   * @generated from field: int32 skipped = 4;
+   */
+  skipped: number;
+
+  /**
+   * One line per task the pass could not finish, with no secret in it.
+   *
+   * @generated from field: repeated string errors = 5;
+   */
+  errors: string[];
+};
+
+/**
+ * Describes the message ahto.task.v1.SyncIssuesResponse.
+ * Use `create(SyncIssuesResponseSchema)` to create a new message.
+ */
+export const SyncIssuesResponseSchema: GenMessage<SyncIssuesResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_task_v1_task, 22);
 
 /**
  * MoveTaskRequest is the input of MoveTask.
@@ -997,7 +1257,7 @@ export type MoveTaskRequest = Message<"ahto.task.v1.MoveTaskRequest"> & {
  * Use `create(MoveTaskRequestSchema)` to create a new message.
  */
 export const MoveTaskRequestSchema: GenMessage<MoveTaskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 17);
+  messageDesc(file_ahto_task_v1_task, 23);
 
 /**
  * MoveTaskResponse is the output of MoveTask.
@@ -1018,7 +1278,7 @@ export type MoveTaskResponse = Message<"ahto.task.v1.MoveTaskResponse"> & {
  * Use `create(MoveTaskResponseSchema)` to create a new message.
  */
 export const MoveTaskResponseSchema: GenMessage<MoveTaskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 18);
+  messageDesc(file_ahto_task_v1_task, 24);
 
 /**
  * SetStateRequest is the input of SetState.
@@ -1081,7 +1341,7 @@ export type SetStateRequest = Message<"ahto.task.v1.SetStateRequest"> & {
  * Use `create(SetStateRequestSchema)` to create a new message.
  */
 export const SetStateRequestSchema: GenMessage<SetStateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 19);
+  messageDesc(file_ahto_task_v1_task, 25);
 
 /**
  * SetStateResponse is the output of SetState.
@@ -1102,7 +1362,7 @@ export type SetStateResponse = Message<"ahto.task.v1.SetStateResponse"> & {
  * Use `create(SetStateResponseSchema)` to create a new message.
  */
 export const SetStateResponseSchema: GenMessage<SetStateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 20);
+  messageDesc(file_ahto_task_v1_task, 26);
 
 /**
  * AddLinkRequest is the input of AddLink.
@@ -1137,7 +1397,7 @@ export type AddLinkRequest = Message<"ahto.task.v1.AddLinkRequest"> & {
  * Use `create(AddLinkRequestSchema)` to create a new message.
  */
 export const AddLinkRequestSchema: GenMessage<AddLinkRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 21);
+  messageDesc(file_ahto_task_v1_task, 27);
 
 /**
  * AddLinkResponse is the output of AddLink.
@@ -1158,7 +1418,7 @@ export type AddLinkResponse = Message<"ahto.task.v1.AddLinkResponse"> & {
  * Use `create(AddLinkResponseSchema)` to create a new message.
  */
 export const AddLinkResponseSchema: GenMessage<AddLinkResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 22);
+  messageDesc(file_ahto_task_v1_task, 28);
 
 /**
  * RemoveLinkRequest is the input of RemoveLink.
@@ -1193,7 +1453,7 @@ export type RemoveLinkRequest = Message<"ahto.task.v1.RemoveLinkRequest"> & {
  * Use `create(RemoveLinkRequestSchema)` to create a new message.
  */
 export const RemoveLinkRequestSchema: GenMessage<RemoveLinkRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 23);
+  messageDesc(file_ahto_task_v1_task, 29);
 
 /**
  * RemoveLinkResponse is the output of RemoveLink. It has no fields.
@@ -1208,7 +1468,7 @@ export type RemoveLinkResponse = Message<"ahto.task.v1.RemoveLinkResponse"> & {
  * Use `create(RemoveLinkResponseSchema)` to create a new message.
  */
 export const RemoveLinkResponseSchema: GenMessage<RemoveLinkResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 24);
+  messageDesc(file_ahto_task_v1_task, 30);
 
 /**
  * AddCommentRequest is the input of AddComment.
@@ -1236,7 +1496,7 @@ export type AddCommentRequest = Message<"ahto.task.v1.AddCommentRequest"> & {
  * Use `create(AddCommentRequestSchema)` to create a new message.
  */
 export const AddCommentRequestSchema: GenMessage<AddCommentRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 25);
+  messageDesc(file_ahto_task_v1_task, 31);
 
 /**
  * AddCommentResponse is the output of AddComment.
@@ -1257,7 +1517,7 @@ export type AddCommentResponse = Message<"ahto.task.v1.AddCommentResponse"> & {
  * Use `create(AddCommentResponseSchema)` to create a new message.
  */
 export const AddCommentResponseSchema: GenMessage<AddCommentResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 26);
+  messageDesc(file_ahto_task_v1_task, 32);
 
 /**
  * RemoveTaskRequest is the input of RemoveTask.
@@ -1292,7 +1552,7 @@ export type RemoveTaskRequest = Message<"ahto.task.v1.RemoveTaskRequest"> & {
  * Use `create(RemoveTaskRequestSchema)` to create a new message.
  */
 export const RemoveTaskRequestSchema: GenMessage<RemoveTaskRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 27);
+  messageDesc(file_ahto_task_v1_task, 33);
 
 /**
  * RemoveTaskResponse is the output of RemoveTask.
@@ -1313,7 +1573,7 @@ export type RemoveTaskResponse = Message<"ahto.task.v1.RemoveTaskResponse"> & {
  * Use `create(RemoveTaskResponseSchema)` to create a new message.
  */
 export const RemoveTaskResponseSchema: GenMessage<RemoveTaskResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 28);
+  messageDesc(file_ahto_task_v1_task, 34);
 
 /**
  * ListHistoryRequest is the input of ListHistory.
@@ -1362,7 +1622,7 @@ export type ListHistoryRequest = Message<"ahto.task.v1.ListHistoryRequest"> & {
  * Use `create(ListHistoryRequestSchema)` to create a new message.
  */
 export const ListHistoryRequestSchema: GenMessage<ListHistoryRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 29);
+  messageDesc(file_ahto_task_v1_task, 35);
 
 /**
  * ListHistoryResponse is the output of ListHistory.
@@ -1390,7 +1650,7 @@ export type ListHistoryResponse = Message<"ahto.task.v1.ListHistoryResponse"> & 
  * Use `create(ListHistoryResponseSchema)` to create a new message.
  */
 export const ListHistoryResponseSchema: GenMessage<ListHistoryResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 30);
+  messageDesc(file_ahto_task_v1_task, 36);
 
 /**
  * ListNextRequest is the input of ListNext.
@@ -1446,7 +1706,7 @@ export type ListNextRequest = Message<"ahto.task.v1.ListNextRequest"> & {
  * Use `create(ListNextRequestSchema)` to create a new message.
  */
 export const ListNextRequestSchema: GenMessage<ListNextRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 31);
+  messageDesc(file_ahto_task_v1_task, 37);
 
 /**
  * ListNextResponse is the output of ListNext.
@@ -1470,7 +1730,7 @@ export type ListNextResponse = Message<"ahto.task.v1.ListNextResponse"> & {
 
   /**
    * Set when no task is ready but open tasks are in backlog: it says how many and how
-   * to make one ready.
+   * to make one ready. Also set when no task is open at all (every task is done or dropped).
    *
    * @generated from field: string hint = 3;
    */
@@ -1482,7 +1742,7 @@ export type ListNextResponse = Message<"ahto.task.v1.ListNextResponse"> & {
  * Use `create(ListNextResponseSchema)` to create a new message.
  */
 export const ListNextResponseSchema: GenMessage<ListNextResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 32);
+  messageDesc(file_ahto_task_v1_task, 38);
 
 /**
  * PlanTasksRequest is the input of PlanTasks.
@@ -1531,7 +1791,7 @@ export type PlanTasksRequest = Message<"ahto.task.v1.PlanTasksRequest"> & {
  * Use `create(PlanTasksRequestSchema)` to create a new message.
  */
 export const PlanTasksRequestSchema: GenMessage<PlanTasksRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 33);
+  messageDesc(file_ahto_task_v1_task, 39);
 
 /**
  * PlanTasksResponse is the output of PlanTasks.
@@ -1580,6 +1840,13 @@ export type PlanTasksResponse = Message<"ahto.task.v1.PlanTasksResponse"> & {
    * @generated from field: string next_page_token = 6;
    */
   nextPageToken: string;
+
+  /**
+   * Set when no task is open under the root: every task is done or dropped, or there are none.
+   *
+   * @generated from field: string hint = 7;
+   */
+  hint: string;
 };
 
 /**
@@ -1587,7 +1854,7 @@ export type PlanTasksResponse = Message<"ahto.task.v1.PlanTasksResponse"> & {
  * Use `create(PlanTasksResponseSchema)` to create a new message.
  */
 export const PlanTasksResponseSchema: GenMessage<PlanTasksResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 34);
+  messageDesc(file_ahto_task_v1_task, 40);
 
 /**
  * PlanDay is one day of a plan.
@@ -1622,7 +1889,7 @@ export type PlanDay = Message<"ahto.task.v1.PlanDay"> & {
  * Use `create(PlanDaySchema)` to create a new message.
  */
 export const PlanDaySchema: GenMessage<PlanDay> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 35);
+  messageDesc(file_ahto_task_v1_task, 41);
 
 /**
  * PlanItem is a task's share of one day. A task longer than what is left of a day goes
@@ -1672,7 +1939,7 @@ export type PlanItem = Message<"ahto.task.v1.PlanItem"> & {
  * Use `create(PlanItemSchema)` to create a new message.
  */
 export const PlanItemSchema: GenMessage<PlanItem> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 36);
+  messageDesc(file_ahto_task_v1_task, 42);
 
 /**
  * Miss is a task that is late or cannot fit.
@@ -1681,7 +1948,7 @@ export const PlanItemSchema: GenMessage<PlanItem> = /*@__PURE__*/
  */
 export type Miss = Message<"ahto.task.v1.Miss"> & {
   /**
-   * The task that cannot be planned in time: only its id and title, read the rest
+   * The task that cannot be planned in time: its id, title and hours, read the rest
    * with GetTask.
    *
    * @generated from field: ahto.task.v1.Task task = 1;
@@ -1724,7 +1991,7 @@ export type Miss = Message<"ahto.task.v1.Miss"> & {
  * Use `create(MissSchema)` to create a new message.
  */
 export const MissSchema: GenMessage<Miss> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 37);
+  messageDesc(file_ahto_task_v1_task, 43);
 
 /**
  * GetChainRequest is the input of GetChain.
@@ -1759,7 +2026,7 @@ export type GetChainRequest = Message<"ahto.task.v1.GetChainRequest"> & {
  * Use `create(GetChainRequestSchema)` to create a new message.
  */
 export const GetChainRequestSchema: GenMessage<GetChainRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 38);
+  messageDesc(file_ahto_task_v1_task, 44);
 
 /**
  * GetChainResponse is the output of GetChain.
@@ -1794,6 +2061,13 @@ export type GetChainResponse = Message<"ahto.task.v1.GetChainResponse"> & {
    * @generated from field: string next_page_token = 4;
    */
   nextPageToken: string;
+
+  /**
+   * Set when no task is open under the root: every task is done or dropped, or there are none.
+   *
+   * @generated from field: string hint = 5;
+   */
+  hint: string;
 };
 
 /**
@@ -1801,7 +2075,7 @@ export type GetChainResponse = Message<"ahto.task.v1.GetChainResponse"> & {
  * Use `create(GetChainResponseSchema)` to create a new message.
  */
 export const GetChainResponseSchema: GenMessage<GetChainResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 39);
+  messageDesc(file_ahto_task_v1_task, 45);
 
 /**
  * ListLateRequest is the input of ListLate.
@@ -1851,7 +2125,7 @@ export type ListLateRequest = Message<"ahto.task.v1.ListLateRequest"> & {
  * Use `create(ListLateRequestSchema)` to create a new message.
  */
 export const ListLateRequestSchema: GenMessage<ListLateRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 40);
+  messageDesc(file_ahto_task_v1_task, 46);
 
 /**
  * ListLateResponse is the output of ListLate.
@@ -1872,6 +2146,13 @@ export type ListLateResponse = Message<"ahto.task.v1.ListLateResponse"> & {
    * @generated from field: string next_page_token = 2;
    */
   nextPageToken: string;
+
+  /**
+   * Set when no task is open under the root: every task is done or dropped, or there are none.
+   *
+   * @generated from field: string hint = 3;
+   */
+  hint: string;
 };
 
 /**
@@ -1879,7 +2160,7 @@ export type ListLateResponse = Message<"ahto.task.v1.ListLateResponse"> & {
  * Use `create(ListLateResponseSchema)` to create a new message.
  */
 export const ListLateResponseSchema: GenMessage<ListLateResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 41);
+  messageDesc(file_ahto_task_v1_task, 47);
 
 /**
  * WatchTasksRequest is the input of WatchTasks.
@@ -1907,7 +2188,7 @@ export type WatchTasksRequest = Message<"ahto.task.v1.WatchTasksRequest"> & {
  * Use `create(WatchTasksRequestSchema)` to create a new message.
  */
 export const WatchTasksRequestSchema: GenMessage<WatchTasksRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 42);
+  messageDesc(file_ahto_task_v1_task, 48);
 
 /**
  * WatchTasksResponse is the output of WatchTasks.
@@ -1928,7 +2209,7 @@ export type WatchTasksResponse = Message<"ahto.task.v1.WatchTasksResponse"> & {
  * Use `create(WatchTasksResponseSchema)` to create a new message.
  */
 export const WatchTasksResponseSchema: GenMessage<WatchTasksResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 43);
+  messageDesc(file_ahto_task_v1_task, 49);
 
 /**
  * ExportRequest is the input of Export. It takes no fields.
@@ -1943,7 +2224,7 @@ export type ExportRequest = Message<"ahto.task.v1.ExportRequest"> & {
  * Use `create(ExportRequestSchema)` to create a new message.
  */
 export const ExportRequestSchema: GenMessage<ExportRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 44);
+  messageDesc(file_ahto_task_v1_task, 50);
 
 /**
  * ExportResponse is the output of Export.
@@ -1964,7 +2245,7 @@ export type ExportResponse = Message<"ahto.task.v1.ExportResponse"> & {
  * Use `create(ExportResponseSchema)` to create a new message.
  */
 export const ExportResponseSchema: GenMessage<ExportResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 45);
+  messageDesc(file_ahto_task_v1_task, 51);
 
 /**
  * TaskExport is the op log of a node, as Export writes it and Import reads it.
@@ -2006,7 +2287,7 @@ export type TaskExport = Message<"ahto.task.v1.TaskExport"> & {
  * Use `create(TaskExportSchema)` to create a new message.
  */
 export const TaskExportSchema: GenMessage<TaskExport> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 46);
+  messageDesc(file_ahto_task_v1_task, 52);
 
 /**
  * ImportRequest is the input of Import.
@@ -2027,7 +2308,7 @@ export type ImportRequest = Message<"ahto.task.v1.ImportRequest"> & {
  * Use `create(ImportRequestSchema)` to create a new message.
  */
 export const ImportRequestSchema: GenMessage<ImportRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 47);
+  messageDesc(file_ahto_task_v1_task, 53);
 
 /**
  * ImportResponse is the output of Import.
@@ -2062,7 +2343,7 @@ export type ImportResponse = Message<"ahto.task.v1.ImportResponse"> & {
  * Use `create(ImportResponseSchema)` to create a new message.
  */
 export const ImportResponseSchema: GenMessage<ImportResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_task_v1_task, 48);
+  messageDesc(file_ahto_task_v1_task, 54);
 
 /**
  * State is where a task stands.
@@ -2304,7 +2585,8 @@ export const TaskService: GenService<{
   /**
    * Adds a task. Without parent_id it is a new project. It goes last among its
    * siblings unless before_id or after_id names a sibling to stand next to. The state
-   * is backlog unless given; it cannot start as done or dropped.
+   * is backlog unless given; it cannot start as done or dropped. With issue_create it
+   * also files a GitHub issue with the node's credentials, which needs network.admin.
    *
    * @generated from rpc ahto.task.v1.TaskService.AddTask
    */
@@ -2466,6 +2748,32 @@ export const TaskService: GenService<{
     methodKind: "server_streaming";
     input: typeof WatchTasksRequestSchema;
     output: typeof WatchTasksResponseSchema;
+  },
+  /**
+   * Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+   * allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+   * its pull request moved, and mirrors a dropped or done task back to the issue. With
+   * task_id, only that task.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.SyncIssues
+   */
+  syncIssues: {
+    methodKind: "unary";
+    input: typeof SyncIssuesRequestSchema;
+    output: typeof SyncIssuesResponseSchema;
+  },
+  /**
+   * Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+   * body, the acceptance lines as a checklist and a marker line go to the repository of the
+   * task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+   * an earlier try filed by its marker and links it: one issue per task.
+   *
+   * @generated from rpc ahto.task.v1.TaskService.CreateTaskIssue
+   */
+  createTaskIssue: {
+    methodKind: "unary";
+    input: typeof CreateTaskIssueRequestSchema;
+    output: typeof CreateTaskIssueResponseSchema;
   },
   /**
    * Exports the node's op log: every op, oldest first. Import reads it back, here or on

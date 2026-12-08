@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	ucli "github.com/urfave/cli/v3"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/restartlog"
 	"github.com/inorbithr/ahto/src/task"
 )
 
@@ -62,6 +64,15 @@ func TestTaskCommand(t *testing.T) {
 	// The json is the gateway's REST json: proto names, enums by name.
 	if out := ahto("get", docs, "-o", "json"); !strings.Contains(out, `"state": "STATE_READY"`) || !strings.Contains(out, `"due_on": "2026-12-02"`) {
 		t.Errorf("get json:\n%s", out)
+	}
+	// The text answer shows pr, acceptance and evidence too, as json and MCP do.
+	shown := idOf(t, ahto("add", "shown", "--accept", "works", "--accept", "documented", "-o", "json"))
+	ahto("state", shown, "review", "--pr", "https://example.com/pull/1", "--evidence", "ran it")
+	out := ahto("get", shown)
+	for _, want := range []string{"pr", "https://example.com/pull/1", "acceptance", "works; documented", "evidence", "ran it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get text lacks %q:\n%s", want, out)
+		}
 	}
 	if out := ahto("list"); !strings.Contains(out, "ship the release") || !strings.Contains(out, "stray") || strings.Contains(out, "build") {
 		t.Errorf("list of the roots:\n%s", out)
@@ -240,6 +251,15 @@ func TestTaskCommandGateway(t *testing.T) {
 	if out := ahto("--gateway", lis.Addr().String(), "list", "-o", "csv"); !strings.Contains(out, id+",backlog,3,-,through the gateway") {
 		t.Errorf("list through --gateway:\n%s", out)
 	}
+	// --listen is the same flag: `task tree --listen <addr>` dials that address, though
+	// protocol.listen names another one and the store here is held.
+	other := strings.Replace(conf, lis.Addr().String(), "127.0.0.1:1", 1)
+	if out, err := runCLI(t, other, "task", "tree", "--listen", lis.Addr().String(), "-o", "csv"); err != nil || !strings.Contains(out, "through the gateway") {
+		t.Errorf("tree through --listen: %v\n%s", err, out)
+	}
+	if _, err := runCLI(t, other, "task", "tree", "-o", "csv"); err == nil {
+		t.Error("tree without --listen reached the gateway at protocol.listen 127.0.0.1:1")
+	}
 	if _, err := st.GetTask(t.Context(), &taskv1.GetTaskRequest{Id: id}); err != nil {
 		t.Errorf("the gateway's store lacks the task: %v", err)
 	}
@@ -303,5 +323,127 @@ func TestGatewayAddr(t *testing.T) {
 		if got := gatewayAddr(listen); got != want {
 			t.Errorf("gatewayAddr(%q) = %q, want %q", listen, got, want)
 		}
+	}
+}
+
+// A gateway started with `serve --listen <other port>` records its address in the restart
+// record; `task tree` with no flags and no protocol.listen finds it there. After a clean stop the
+// record is empty and the failure is one line that names --listen.
+func TestTaskCommandFindsRecordedGateway(t *testing.T) {
+	dir := t.TempDir()
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(dir, "tasks.duckdb")}, task.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := task.NewServer(st, nil)
+	local, err := srv.Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	served := make(chan struct{})
+	go func() { _ = protocol.ServeListener(ctx, g, lis); close(served) }()
+	if _, err := srv.AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "found by record"}); err != nil {
+		t.Fatal(err)
+	}
+
+	held := filepath.Join(dir, "file")
+	if err := os.WriteFile(held, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lakeDir := filepath.Join(dir, "share", "lake")
+	conf := "tasks:\n  path: " + filepath.Join(held, "tasks.duckdb") + "\nlake:\n  dir: " + lakeDir + "\n"
+	var cfg Settings
+	cfg.Lake.Dir = lakeDir
+	_, run := beginRestarts(t.Context(), cfg, lis.Addr().String())
+	if out, err := runCLI(t, conf, "task", "tree", "-o", "csv"); err != nil || !strings.Contains(out, "found by record") {
+		t.Errorf("tree with the address in the record: %v\n%s", err, out)
+	}
+	if err := run.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runCLI(t, conf, "task", "tree", "-o", "csv")
+	if err == nil || !strings.Contains(err.Error(), "--listen") || !strings.Contains(err.Error(), "AHTO_PROTOCOL_LISTEN") {
+		t.Errorf("tree after a clean stop: %v", err)
+	}
+	cancel()
+	<-served
+}
+
+// A record left by a killed gateway does not shadow the default address: gatewayListen
+// ignores it once its beat is old, and a fresh one of a live process is used.
+func TestGatewayListenIgnoresStaleRecord(t *testing.T) {
+	var cfg Settings
+	cfg.Lake.Dir = filepath.Join(t.TempDir(), "share", "lake")
+	cfg.Protocol.Listen = protocol.DefaultListen
+	cmd := &ucli.Command{Name: "x"}
+	path := restartsPath(cfg.Lake.Dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	r, _, err := restartlog.Begin(path, restartlog.Options{Now: func() time.Time { return old }, Listen: "127.0.0.1:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Abandon()
+	if got := gatewayListen(cfg, cmd); got != protocol.DefaultListen {
+		t.Errorf("a stale record shadowed the default: %q", got)
+	}
+	r, _, err = restartlog.Begin(path, restartlog.Options{Listen: "127.0.0.1:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Abandon()
+	if got := gatewayListen(cfg, cmd); got != "127.0.0.1:9" {
+		t.Errorf("a live record was ignored: %q", got)
+	}
+}
+
+// --issue links a GitHub issue (owner/repo#n or its address), get prints it with what this
+// node read, none removes it, and sync is off (and makes no request) until
+// tasks.issues.repos names a repository.
+func TestTaskIssueLink(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "tasks.duckdb") + "\n"
+	ahto := taskCLI(t, conf)
+	id := idOf(t, ahto("add", "linked", "--issue", "acme/app#12", "-o", "json"))
+	out := ahto("get", id)
+	for _, want := range []string{"github.com/acme/app#12", "https://github.com/acme/app/issues/12", "unknown"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get lacks %q:\n%s", want, out)
+		}
+	}
+	ahto("update", id, "--issue", "https://github.com/acme/app/issues/13")
+	if out := ahto("get", id); !strings.Contains(out, "app#13") {
+		t.Errorf("update did not replace the link:\n%s", out)
+	}
+	ahto("update", id, "--issue", "none")
+	if out := ahto("get", id); strings.Contains(out, "github.com/acme") {
+		t.Errorf("none did not remove the link:\n%s", out)
+	}
+	if _, err := runCLI(t, conf, "task", "add", "x", "--issue", "not an issue"); err == nil || !strings.Contains(err.Error(), "--issue") {
+		t.Errorf("a bad --issue: %v", err)
+	}
+	// --issue create files only when asked, and a refusal still adds the task.
+	out = ahto("add", "ask for an issue", "--repo", "github.com/acme/app", "--issue", "create", "-o", "json")
+	if got := idOf(t, out); got == "" || strings.Contains(ahto("get", got), "github.com/acme/app#") {
+		t.Errorf("a refused create linked an issue or made no task:\n%s", out)
+	}
+	if _, err := runCLI(t, conf, "task", "update", id, "--issue", "create"); err == nil || !strings.Contains(err.Error(), "tasks.issues.repos") {
+		t.Errorf("update --issue create with filing off: %v", err)
+	}
+	if _, err := runCLI(t, conf, "task", "sync"); err == nil || !strings.Contains(err.Error(), "tasks.issues.repos") {
+		t.Errorf("sync with no repos: %v", err)
 	}
 }

@@ -57,12 +57,20 @@ type Options struct {
 	Public bool
 	// Parsed are the languages the program parses, which GetInfo reports.
 	Parsed []*basev1.ParsedLanguage
+	// RestartsRecent and LastUncleanStop are the restart record GetInfo and /healthz?verbose
+	// report (internal/restartlog).
+	RestartsRecent  int
+	LastUncleanStop string
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize
+	// Hide, when set, says whether MCP's tools/list leaves rpc out for the caller c, because
+	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
+	// Nil lists every tool.
+	Hide func(c *Caller, rpc *transcode.Rpc) bool
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse
@@ -99,6 +107,7 @@ type Local struct {
 type Gateway struct {
 	settings   Settings
 	opts       Options
+	started    time.Time
 	writeToken string       // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
 	backends   []*backend   // base first, then by name; the slice never changes
 	pipe       *inproc.Pipe // the local services
@@ -162,7 +171,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
+	g := &Gateway{settings: settings, opts: opts, started: time.Now(), writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
@@ -181,6 +190,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 			Denied: g.Denied, Authority: opts.Authority, Parsed: opts.Parsed,
+			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
 		},
 		Files: files,
 	}}, opts.Local...)

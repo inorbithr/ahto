@@ -1,0 +1,95 @@
+package protocol
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/testmcp"
+)
+
+// Every TaskService rpc declares what it needs (atlas/rfc/0047), and the need agrees with
+// what the rpc does: a read need is a read-only rpc, a write grant is never one, so a
+// write cannot pass as a read. Its tool names the need in _meta.
+func TestTaskRpcsDeclareANeed(t *testing.T) {
+	svc := taskv1.File_ahto_task_v1_task_proto.Services().ByName("TaskService")
+	rpcs, err := transcode.Rpcs("task", []protoreflect.ServiceDescriptor{svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rpcs) != svc.Methods().Len() {
+		t.Fatalf("%d rpcs of %d methods", len(rpcs), svc.Methods().Len())
+	}
+	g, _ := serve(t, Settings{})
+	writes := 0
+	for i := range rpcs {
+		rpc := &rpcs[i]
+		n := Needs(rpc)
+		switch n {
+		case basev1.Need_NEED_UNSPECIFIED:
+			t.Errorf("%s declares no (ahto.base.v1.needs)", rpc.Method.FullName())
+		case basev1.Need_NEED_READ:
+			if !ReadOnly(rpc) {
+				t.Errorf("%s needs read but is not read-only", rpc.Method.FullName())
+			}
+		case basev1.Need_NEED_TASKS_WRITE:
+			writes++
+			if ReadOnly(rpc) {
+				t.Errorf("%s needs tasks.write but is read-only", rpc.Method.FullName())
+			}
+		}
+		if got := g.tool(rpc).Meta[NeedsMeta]; got != NeedName(n) {
+			t.Errorf("%s: _meta %s = %v, want %q", rpc.Tool, NeedsMeta, got, NeedName(n))
+		}
+	}
+	if writes != 7 {
+		t.Errorf("%d rpcs need tasks.write, want the 7 the RFC names", writes)
+	}
+	for v := range basev1.Need_name {
+		if n := basev1.Need(v); n != basev1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {
+			t.Errorf("%v has no name", n)
+		}
+	}
+}
+
+// sessionHeader is a transport that sends a session secret on every request.
+type sessionHeader struct{ secret string }
+
+func (h sessionHeader) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set(SessionHeader, h.secret)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// tools/list leaves out what Options.Hide says the caller may not call, on every view,
+// and only for that caller; a call of a hidden tool by name still reaches Authorize.
+func TestMCPHideTools(t *testing.T) {
+	var hidden atomic.Int32
+	_, url := serveWith(t, Settings{}, Options{Hide: func(c *Caller, rpc *transcode.Rpc) bool {
+		hidden.Add(1)
+		return c != nil && c.HasSession && rpc.Tool == "base_ping"
+	}})
+	signedIn := &http.Client{Transport: sessionHeader{strings.Repeat("ab", 32)}}
+	for _, view := range []string{"/mcp?tools=full", "/mcp?tools=brief"} {
+		anon := toolNames(t, connectTo(t, url+view))
+		mine := toolNames(t, testmcp.Session(t, url+view, signedIn))
+		if !slices.Contains(anon, "base_ping") || slices.Contains(mine, "base_ping") || len(mine) != len(anon)-1 {
+			t.Errorf("%s: without a session %v; with one %v", view, anon, mine)
+		}
+	}
+	if hidden.Load() == 0 {
+		t.Fatal("Hide was never asked")
+	}
+	s := testmcp.Session(t, url+"/mcp?tools=full", signedIn)
+	if res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{}}); err != nil || res.IsError {
+		t.Errorf("a hidden tool called by name: %v %+v", err, res)
+	}
+}

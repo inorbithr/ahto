@@ -77,6 +77,7 @@ top-level key fails `helm lint`.
 | `extraEnv`, `extraEnvFrom` | empty | Extra environment (`AHTO_*` overrides config). |
 | `persistence.enabled`, `.size`, `.storageClass`, `.existingClaim`, `.accessModes` | on, `20Gi`, cluster default, none, `ReadWriteOnce` | The `/data` volume. Off means an emptyDir. |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | The Service. |
+| `p2p.announceHost`, `p2p.announcePort`, `p2p.announce` | empty, `0` (the port), empty | What peers outside the cluster dial; becomes `config.p2p.announce`. See "P2P". |
 | `p2p.enabled`, `p2p.port`, `p2p.service.type`, `p2p.service.annotations` | `false`, `4100`, `ClusterIP`, empty | The P2P port: TCP and UDP (QUIC) container ports and a second Service `<fullname>-p2p`. See "P2P". |
 | `ingress.enabled`, `.className`, `.hosts`, `.tls`, `.annotations` | off | Optional ingress. |
 | `resources` | 500m / 2Gi request, 8Gi limit | Tune from your crawl size. |
@@ -137,7 +138,13 @@ Set `p2p.enabled=true` to open the P2P port on the pod and get the `<fullname>-p
 (TCP and UDP on `p2p.port`). The gateway Service stays as it was. For peers outside the
 cluster use `p2p.service.type=LoadBalancer` (both protocols on one LoadBalancer needs
 Kubernetes 1.26 or newer and a provider that allows it) or `NodePort`, and give the address
-peers can reach in `config.p2p.announce` (see `ci/p2p-values.yaml` and docs/p2p.md).
+peers can reach in `p2p.announceHost` (an IP or DNS name; `p2p.announcePort` when a NodePort
+differs from `p2p.port`) or the full multiaddrs in `p2p.announce`. The chart writes them to
+`config.p2p.announce`. Without one, the pod is known only by its private pod address and a
+peer outside the cluster cannot dial it: `ahto p2p status` says so, and `ListMembers` marks
+the member `no_dialable_address`. A LoadBalancer address is known only after the Service
+exists, so install, read it (`kubectl get svc <fullname>-p2p`), then `helm upgrade` with
+`--set p2p.announceHost=<address>`. See `ci/p2p-values.yaml` and docs/p2p.md.
 
 To read status in the pod: `kubectl exec deploy/ahto -- ahto p2p status`. The image runs an admin
 listener on `127.0.0.1:8081` inside the pod that serves `P2PService` only; the chart never

@@ -6,4 +6,4 @@ metadata:
     {{- include "ahto.labels" . | nindent 4 }}
 data:
   ahto.yaml: |
-    {{- toYaml .Values.config | nindent 4 }}
+    {{- include "ahto.config" . | nindent 4 }}

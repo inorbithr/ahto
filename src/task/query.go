@@ -110,6 +110,9 @@ func (st *Store) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := st.observe(ctx, resp.Tasks...); err != nil {
+		return nil, err
+	}
 	if len(resp.Tasks) == 0 && offset > 0 {
 		// Past the end: count(*) OVER () had no row to ride on.
 		if err := st.db.QueryRowContext(ctx, subtree+` SELECT count(*) FROM sub JOIN tasks t ON t.id = sub.id`+cond, args...).Scan(&total); err != nil {
@@ -150,6 +153,9 @@ func (st *Store) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*task
 		return nil, err
 	}
 	resp := &taskv1.GetTaskResponse{Task: r.proto()}
+	if err := st.observe(ctx, resp.Task); err != nil {
+		return nil, err
+	}
 	path, err := st.rows(ctx, `WITH RECURSIVE up(id, n) AS (
 			SELECT parent_id, 1 FROM tasks WHERE id = ? AND parent_id IS NOT NULL
 			UNION ALL
@@ -400,10 +406,15 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 	}
 	resp.NextPageToken = paging.Next(req, offset, size, total)
 	if total == 0 && offset == 0 {
-		// Nothing is ready: say what is open instead, so an agent knows to set a task ready.
-		hold := append([]string{`t.state = 'backlog'`}, where[1:]...)
-		var n int
-		if err := st.db.QueryRowContext(ctx, prefix+`SELECT count(*) FROM `+from+` WHERE `+strings.Join(hold, " AND "), args...).Scan(&n); err != nil {
+		// Nothing is ready: say what is open instead, so an agent knows to set a task ready,
+		// or that nothing is open at all.
+		count := func(state string) (n int, err error) {
+			hold := append([]string{state}, where[1:]...)
+			err = st.db.QueryRowContext(ctx, prefix+`SELECT count(*) FROM `+from+` WHERE `+strings.Join(hold, " AND "), args...).Scan(&n)
+			return n, err
+		}
+		n, err := count(`t.state = 'backlog'`)
+		if err != nil {
 			return nil, err
 		}
 		if n > 0 {
@@ -412,6 +423,10 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 				noun = "open task is"
 			}
 			resp.Hint = fmt.Sprintf("No task is ready. %d %s in backlog (PlanTasks counts them): set one ready with SetState to list it here.", n, noun)
+		} else if open, err := count(`t.state NOT IN ` + closed); err != nil {
+			return nil, err
+		} else if open == 0 {
+			resp.Hint = allDoneHint
 		}
 	}
 	return resp, nil

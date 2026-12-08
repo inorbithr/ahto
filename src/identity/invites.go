@@ -110,9 +110,9 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	if err != nil {
 		return nil, err
 	}
-	roles, ok := roleBits(req.GetRole())
-	if !ok {
-		return nil, status.Error(codes.InvalidArgument, "an invite names the role admin or member")
+	roles, err := grantSet(req.GetRole(), req.GetGrants(), "an invite")
+	if err != nil {
+		return nil, err
 	}
 	ttl := req.GetTtl().AsDuration()
 	switch {
@@ -157,7 +157,7 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 // used_by_person_id saying when that is because someone joined.
 func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 	pb := &identityv1.Invite{
-		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), CreatedByPersonId: inv.By,
+		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), Grants: grantNames(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
 	}

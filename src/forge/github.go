@@ -16,8 +16,8 @@ const pages = 10
 // prRef is the "(#123)" GitHub adds to a squash-merged subject.
 var prRef = regexp.MustCompile(`\(#(\d+)\)\s*$`)
 
-// githubRepo splits github.com/<owner>/<repo>.
-func githubRepo(name string) (owner, repo string, ok bool) {
+// GitHubRepo splits github.com/<owner>/<repo>.
+func GitHubRepo(name string) (owner, repo string, ok bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSuffix(name, ".git"), "github.com/")
 	if !ok {
 		return "", "", false
@@ -156,7 +156,7 @@ func (c *Client) github(ctx context.Context, owner, repo, sha, message string) (
 // subject names with "(#N)" when it is merged.
 func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPull, error) {
 	var pulls []ghPull
-	_, err := GetJSON(ctx, c.client(), base+"/commits/"+sha+"/pulls", c.token(), &pulls)
+	_, err := c.get(ctx, base+"/commits/"+sha+"/pulls", &pulls)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPu
 		return nil, nil
 	}
 	var pr ghPull
-	if _, err := GetJSON(ctx, c.client(), base+"/pulls/"+m[1], c.token(), &pr); err != nil {
+	if _, err := c.get(ctx, base+"/pulls/"+m[1], &pr); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}
@@ -190,10 +190,14 @@ func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPu
 
 // pagesOf reads every page of a GitHub list into out, up to pages pages.
 func pagesOf[T any](ctx context.Context, c *Client, url string, out *[]T) error {
-	url += "?per_page=100"
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	url += sep + "per_page=100"
 	for i := 0; url != "" && i < pages; i++ {
 		var page []T
-		next, err := GetJSON(ctx, c.client(), url, c.token(), &page)
+		next, err := c.get(ctx, url, &page)
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
@@ -19,10 +20,13 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -37,14 +41,14 @@ func TaskCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "task",
 		Usage:       "list, add, change and plan the tasks of this node",
-		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
+		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at --listen or protocol.listen.",
 		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
 		},
 		Commands: []*ucli.Command{
 			taskList(), taskTree(), taskGet(), taskAdd(), taskUpdate(), taskMove(), taskState(),
-			taskLink(), taskReady(), taskRollup(), taskPlan(), taskChain(), taskLate(), taskExport(), taskImport(),
+			taskLink(), taskSync(), taskReady(), taskRollup(), taskPlan(), taskChain(), taskLate(), taskExport(), taskImport(),
 		},
 	}
 }
@@ -162,6 +166,8 @@ func taskGet() *ucli.Command {
 				t.Add("assignee", records.Dash(k.GetAssignee()))
 				t.Add("repository_id", records.Dash(k.GetRepositoryId()))
 				t.Add("version", k.GetVersion())
+				addTaskFields(&t, k)
+				addIssueRows(&t, k.GetIssue())
 				t.Add("children", fmt.Sprintf("%d (%d open)", out.GetChildren(), out.GetOpenChildren()))
 				t.Add("rollup", fmt.Sprintf("%d tasks, %d done, %d dropped, %s hours, latest due %s", r.GetTotal(), r.GetDone(), r.GetDropped(), hours(r.GetHours()), records.Dash(r.GetLatestDueOn())))
 				for _, l := range out.GetLinks() {
@@ -172,6 +178,41 @@ func taskGet() *ucli.Command {
 			})
 		},
 	}
+}
+
+// taskShown are the task fields get prints as rows of their own (or as the path); every
+// other field that is set is printed by addTaskFields, so the text answer has what the
+// json and MCP answers have: the fields of the Task message, not a second list of them.
+var taskShown = map[protoreflect.Name]bool{
+	"id": true, "title": true, "parent_id": true, "rank": true, "state": true, "hours": true, "size": true,
+	"start_on": true, "due_on": true, "labels": true, "assignee": true, "repository_id": true, "version": true, "issue": true,
+}
+
+// addTaskFields adds a row for each set field of k that taskShown leaves out (pr,
+// acceptance, evidence, body and the rest), in field order.
+func addTaskFields(t *table, k *taskv1.Task) {
+	k.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if taskShown[fd.Name()] {
+			return true
+		}
+		var val string
+		switch {
+		case fd.IsList():
+			parts := make([]string, 0, v.List().Len())
+			for i := 0; i < v.List().Len(); i++ {
+				parts = append(parts, v.List().Get(i).String())
+			}
+			val = strings.Join(parts, "; ")
+		case fd.Message() != nil:
+			if ts, ok := v.Message().Interface().(*timestamppb.Timestamp); ok {
+				val = ts.AsTime().Format(time.RFC3339)
+			}
+		default:
+			val = v.String()
+		}
+		t.Add(string(fd.Name()), records.Dash(val))
+		return true
+	})
 }
 
 // fieldFlags are the fields add and update set, each with the update_mask path it
@@ -194,24 +235,38 @@ func fieldFlags() []struct {
 		{&ucli.StringFlag{Name: "assignee", Usage: "who does it"}, "assignee"},
 		{&ucli.StringFlag{Name: "repo", Usage: "the repository id it is about"}, "repository_id"},
 		{&ucli.StringSliceFlag{Name: "accept", Usage: "an acceptance criterion; repeat for more"}, "acceptance"},
+		{&ucli.StringFlag{Name: "issue", Usage: "link a GitHub issue: owner/repo#123 or its address; create files one on the task's repository (tasks.issues.repos must list it); none removes the link"}, "issue"},
 	}
 }
 
 // fields reads the field flags into a task, and the mask paths of those that are set.
-func fields(cmd *ucli.Command) (*taskv1.Task, []string) {
+func fields(cmd *ucli.Command) (*taskv1.Task, []string, error) {
 	t := &taskv1.Task{
 		Title: cmd.String("title"), Body: cmd.String("body"), Size: cmd.String("size"), Hours: cmd.Float("hours"),
 		StartOn: cmd.String("start"), DueOn: cmd.String("due"), Labels: cmd.StringSlice("label"),
 		Assignee: cmd.String("assignee"), RepositoryId: cmd.String("repo"), Acceptance: cmd.StringSlice("accept"),
 	}
+	if v := strings.TrimSpace(cmd.String("issue")); v != "" && v != "none" && v != issueCreate {
+		repo, n, err := forge.ParseIssueRef(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("--issue: %w", err)
+		}
+		t.Issue = &taskv1.IssueRef{Kind: "github_issue", Repo: repo, Number: n}
+	}
 	var paths []string
 	for _, f := range fieldFlags() {
-		if cmd.IsSet(f.flag.Names()[0]) {
+		if cmd.IsSet(f.flag.Names()[0]) && (f.path != "issue" || !wantsIssue(cmd)) {
 			paths = append(paths, f.path)
 		}
 	}
-	return t, paths
+	return t, paths, nil
 }
+
+// issueCreate is the value of --issue that files a new issue instead of linking one.
+const issueCreate = "create"
+
+// wantsIssue says whether --issue asks to file an issue (nothing files one otherwise).
+func wantsIssue(cmd *ucli.Command) bool { return strings.TrimSpace(cmd.String("issue")) == issueCreate }
 
 func flagsOf(skip string, more ...ucli.Flag) []ucli.Flag {
 	var out []ucli.Flag
@@ -240,7 +295,10 @@ func taskAdd() *ucli.Command {
 			if title == "" {
 				return errors.New("give the title: ahto task add <title>")
 			}
-			k, _ := fields(cmd)
+			k, _, err := fields(cmd)
+			if err != nil {
+				return err
+			}
 			state, err := parseState(cmd.String("state"), true)
 			if err != nil {
 				return err
@@ -248,12 +306,15 @@ func taskAdd() *ucli.Command {
 			req := &taskv1.AddTaskRequest{
 				ParentId: cmd.String("parent"), Title: title, Body: k.Body, State: state, Size: k.Size, Hours: k.Hours,
 				StartOn: k.StartOn, DueOn: k.DueOn, Labels: k.Labels, Assignee: k.Assignee, RepositoryId: k.RepositoryId,
-				Acceptance: k.Acceptance, BeforeId: cmd.String("before"), AfterId: cmd.String("after"),
+				Acceptance: k.Acceptance, BeforeId: cmd.String("before"), AfterId: cmd.String("after"), Issue: k.Issue, IssueCreate: wantsIssue(cmd),
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				out, err := tc.AddTask(ctx, req)
 				if err != nil {
 					return err
+				}
+				if e := out.GetIssueError(); e != "" {
+					_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "the task is added, but no issue was filed: "+e)
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
@@ -277,15 +338,31 @@ func taskUpdate() *ucli.Command {
 			if err != nil {
 				return err
 			}
-			k, paths := fields(cmd)
-			if len(paths) == 0 {
+			k, paths, err := fields(cmd)
+			if err != nil {
+				return err
+			}
+			if len(paths) == 0 && !wantsIssue(cmd) {
 				return errors.New("name a field to change, such as --title or --due")
 			}
 			req := &taskv1.UpdateTaskRequest{Id: id, ExpectedVersion: cmd.String("expect"), Task: k, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths}}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.UpdateTask(ctx, req)
-				if err != nil {
-					return err
+				var out interface {
+					proto.Message
+					GetTask() *taskv1.Task
+				}
+				if len(paths) > 0 {
+					var err error
+					if out, err = tc.UpdateTask(ctx, req); err != nil {
+						return err
+					}
+				}
+				if wantsIssue(cmd) {
+					made, err := tc.CreateTaskIssue(ctx, &taskv1.CreateTaskIssueRequest{Id: id})
+					if err != nil {
+						return err
+					}
+					out = made
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
@@ -675,18 +752,19 @@ func pages(page func(token string) (string, error)) error {
 // withTasks calls fn with the task service. It opens the store in this process, as
 // `ahto function` opens the lake, with the options `ahto serve` gives it. When another
 // process holds the file, most likely a running gateway, it calls that gateway's gRPC
-// port at protocol.listen; --gateway names the gateway and skips the store.
+// port at protocol.listen; --listen (or --gateway) names the gateway and skips the store.
 func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServiceClient) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
-	if addr := cmd.String("gateway"); addr != "" {
-		return plain(viaGateway(ctx, cfg, addr, fn))
+	if gatewayDialed(cmd) {
+		return plain(viaGateway(ctx, cfg, gatewayTarget(cfg, cmd), fn))
 	}
+	cfg.Tasks.Limits = storeLimits(cfg)
 	st, openErr := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
 	if openErr != nil {
-		addr := gatewayAddr(cfg.Protocol.Listen)
+		addr := gatewayTarget(cfg, cmd)
 		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
-			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))
+			return fmt.Errorf("%w; and %w", openErr, dialFailed(addr, err))
 		}
 		return plain(err)
 	}
@@ -696,7 +774,7 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		return err
 	}
 	defer p.Close()
-	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil))
+	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil).WithIssues(task.NewIssueSync(st, &forge.Client{Token: task.TokenSource(cfg.Tasks.Issues, cfg.Lake.Git)}, cfg.Tasks.Issues)))
 	p.Serve()
 	return plain(fn(taskv1.NewTaskServiceClient(p.Direct)))
 }
@@ -844,4 +922,44 @@ func printProto[M proto.Message](cmd *ucli.Command, recs []M, doc proto.Message,
 		return err
 	}
 	return printRecords(cmd, rows, json.RawMessage(raw), t)
+}
+
+// addIssueRows prints the link of a task and what this node last read of the issue.
+func addIssueRows(t *table, is *taskv1.IssueRef) {
+	if is == nil {
+		return
+	}
+	t.Add("issue", fmt.Sprintf("%s#%d (%s)", is.GetRepo(), is.GetNumber(), is.GetUrl()))
+	if o := is.GetObserved(); o != nil {
+		t.Add("issue_state", o.GetState())
+		t.Add("issue_pr", records.Dash(o.GetPr()))
+		if o.GetSyncedAt() != nil {
+			t.Add("issue_synced_at", o.GetSyncedAt().AsTime().Format(time.RFC3339))
+		}
+		t.Add("issue_error", records.Dash(o.GetLastError()))
+	}
+}
+
+func taskSync() *ucli.Command {
+	return &ucli.Command{
+		Name:        "sync",
+		Usage:       "run one pass of the issue sync now",
+		Description: "Reads each task's linked GitHub issue on a repository listed in tasks.issues.repos, moves the task as the issue and its pull request moved, and mirrors a dropped or done task back. Name a task to sync only it. It makes no request while tasks.issues.repos is empty.",
+		ArgsUsage:   "[id]",
+		Flags:       []ucli.Flag{outputFlag()},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
+				out, err := tc.SyncIssues(ctx, &taskv1.SyncIssuesRequest{TaskId: cmd.Args().First()})
+				if err != nil {
+					return err
+				}
+				t := newTable(len(out.GetErrors())+1, "VISITED", "READ", "WRITTEN", "SKIPPED", "ERROR")
+				t.Add(strconv.Itoa(int(out.GetVisited())), strconv.Itoa(int(out.GetRead())), strconv.Itoa(int(out.GetWritten())), strconv.Itoa(int(out.GetSkipped())), "-")
+				for _, e := range out.GetErrors() {
+					t.Add("", "", "", "", e)
+				}
+				return printProto(cmd, []*taskv1.SyncIssuesResponse{out}, out, t)
+			})
+		},
+	}
 }

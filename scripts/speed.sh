@@ -290,6 +290,17 @@ if [[ ${ROWS:-all} == all ]]; then
 		"$(gitrow "$(lines bash -c "$g_hot")" "git log --first-parent --format= --name-only $P | sort | uniq -c | sort -rn | head -10" "$(timing bash -c "$g_hot")")" \
 		"$(timing "$A" --lake "$L" --log-level error function call hot_files limit=10)")
 
+	# lone_maintainer (atlas/rfc/0010, 2026-12-08): the files of the tree that changed at least 3 times
+	# on the main line, all by one author. git has no such command: one log with the author of each
+	# commit and its files, a count of distinct authors per file in awk, and the tree's file list to
+	# drop the files that are gone. ahto also leaves out files whose role is generated or vendor,
+	# which git cannot see; the counts can differ by those files, and by .mailmap, which ahto applies.
+	say "lone_maintainer"
+	g_lone="awk 'NR == FNR { t[\$0]; next } /^@/ { a = \$0; next } NF { if (!((\$0, a) in s)) { s[\$0, a]; na[\$0]++ } c[\$0]++ } END { for (f in c) if ((f in t) && c[f] >= 3 && na[f] == 1) print f }' <(git -C '$M' ls-tree -r --name-only $PIN) <(git -C '$M' log --first-parent --no-renames --format=@%ae --name-only $PIN) | grep -Ev '^vendor/|/vendor/' | sort"
+	lone_maintainer=$(row "$(lines fn lone_maintainer limit=10000 -o jsonl)" "ahto function call lone_maintainer limit=10000" \
+		"$(gitrow "$(lines bash -c "$g_lone")" "git log --first-parent --no-renames --format=@%ae --name-only $P | awk <files with at least 3 commits, all by one author, still in the tree>" "$(timing bash -c "$g_lone")")" \
+		"$(timing "$A" --lake "$L" --log-level error function call lone_maintainer limit=10000)")
+
 	say "dir_reviewers"
 	q_rev="SELECT trim(regexp_replace(l, '^Reviewed-by:\\s*|\\s*<.*$', '', 'g')) AS reviewer, count(*) AS reviews
 	FROM (SELECT unnest(string_split(message, chr(10))) AS l FROM commits
@@ -369,6 +380,7 @@ else # ROWS=tools: only the tool rows below (a quick check, not a document to pu
 	co_change=null
 	explain_symbol=null
 	hot_spots=null
+	lone_maintainer=null
 	dir_reviewers=null
 	security_fixes=null
 	files_at_cached=null
@@ -467,6 +479,7 @@ $repos_cost
 "co_change":$co_change,
 "explain_symbol":$explain_symbol,
 "hot_spots":$hot_spots,
+"lone_maintainer":$lone_maintainer,
 "dir_reviewers":$dir_reviewers,
 "security_fixes":$security_fixes,
 "files_at_cached":$files_at_cached,

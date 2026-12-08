@@ -11,6 +11,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/rs/zerolog/log"
 )
 
 // StoreFile is a DuckDB file one of ahto's packages keeps its own tables in: the task
@@ -23,13 +24,24 @@ type StoreFile struct {
 	// Private keeps the file to this user: its folder must be this user's alone
 	// (datadir.Private), and the file and its write-ahead log are made 0600.
 	Private bool
+	// Limits cap the threads and memory of the store's DuckDB; the zero value leaves both
+	// to DuckDB. A node gets them from lake.Limits.StoreEngine.
+	Limits StoreLimits
+}
+
+// StoreLimits are the threads and the memory_limit a store opens its DuckDB with.
+type StoreLimits struct {
+	// Threads is how many threads DuckDB uses; 0 leaves it to DuckDB.
+	Threads int `yaml:"-"`
+	// MemoryLimit is DuckDB's memory limit, such as "640MiB"; empty leaves it to DuckDB.
+	MemoryLimit string `yaml:"-"`
 }
 
 // OpenStore opens (or makes) the file read-write and brings its schema up to date. The
 // folder is made 0700 when it is missing. It fails, saying so, when another process
 // holds the file. Every error names the store and its path.
 func OpenStore(ctx context.Context, f StoreFile) (*DB, Settings, error) {
-	ds := Settings{Path: f.Path}
+	ds := Settings{Path: f.Path, Threads: f.Limits.Threads, MemoryLimit: f.Limits.MemoryLimit}
 	ds.SetDefaults()
 	fail := func(err error) (*DB, Settings, error) {
 		return nil, ds, fmt.Errorf("%s store %s: %w", f.Name, f.Path, err)
@@ -64,6 +76,12 @@ func OpenStore(ctx context.Context, f StoreFile) (*DB, Settings, error) {
 	if err != nil {
 		_ = db.Close()
 		return fail(err)
+	}
+	// What DuckDB reports, not what was asked for: it is the proof the limits took.
+	var threads int
+	var memory string
+	if err := db.QueryRowContext(ctx, "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &memory); err == nil {
+		log.Debug().Str("store", f.Name).Str("path", f.Path).Int("threads", threads).Str("memory_limit", memory).Msg("store opened")
 	}
 	return db, ds, nil
 }

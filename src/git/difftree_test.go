@@ -176,3 +176,61 @@ func TestNumStat(t *testing.T) {
 		}
 	}
 }
+
+// Patch reads at most max bytes: git is stopped at the cap, the text ends on a whole line
+// and truncated says so; a diff that fits is whole (issue 1122).
+func TestPatchIsCapped(t *testing.T) {
+	w := gittest.Init(t)
+	root := gittest.Commit(t, w, "a.txt", "one\n", "root")
+	big := strings.Repeat("a line of a large vendored file\n", 200_000) // 6 MB
+	head := gittest.Commit(t, w, "vendor/big.txt", big, "vendor")
+	r, gd := fileRunner(t), filepath.Join(w, ".git")
+	ctx := t.Context()
+
+	whole, cut, err := r.Patch(ctx, gd, OID(head), OID(root), "", len(big)*2)
+	if err != nil || cut || !strings.Contains(whole, "+a line of a large vendored file\n") || len(whole) <= len(big) {
+		t.Fatalf("whole: cut %v, %d bytes, %v", cut, len(whole), err)
+	}
+	got, cut, err := r.Patch(ctx, gd, OID(head), OID(root), "", 4096)
+	if err != nil || !cut || len(got) > 4096 || !strings.HasSuffix(got, "\n") || !strings.HasPrefix(got, "diff --git") {
+		t.Fatalf("capped: cut %v, %d bytes, %v", cut, len(got), err)
+	}
+	// RunCapped itself returns the first max bytes of a stream far larger than the cap.
+	out, cut, err := r.RunCapped(ctx, gd, 100, "cat-file", "blob", head+":vendor/big.txt")
+	if err != nil || !cut || len(out) != 100 {
+		t.Fatalf("RunCapped: cut %v, %d bytes, %v", cut, len(out), err)
+	}
+	if _, _, err := r.RunCapped(ctx, gd, 0, "status"); err == nil {
+		t.Error("RunCapped with cap 0 was accepted")
+	}
+}
+
+// Hostile arguments are refused or harmless: an id that is an option, and paths that start
+// with a dash or climb out.
+func TestPatchHostileArguments(t *testing.T) {
+	w := gittest.Init(t)
+	root := gittest.Commit(t, w, "a.txt", "one\n", "root")
+	head := gittest.Commit(t, w, "-x.txt", "two\n", "dash")
+	r, gd := fileRunner(t), filepath.Join(w, ".git")
+	out := filepath.Join(t.TempDir(), "pwned")
+	for _, c := range [][2]string{{"--output=" + out, root}, {head, "--output=" + out}, {"-p", ""}} {
+		if _, _, err := r.Patch(t.Context(), gd, OID(c[0]), OID(c[1]), "", 1000); err == nil {
+			t.Errorf("Patch(%q, %q) was accepted", c[0], c[1])
+		}
+	}
+	for _, p := range []string{"--output=" + out, "-x.txt", "../a.txt", "../../etc/passwd", "--help"} {
+		got, _, err := r.Patch(t.Context(), gd, OID(head), OID(root), p, 1000)
+		if p == "-x.txt" { // a literal path that exists: found as a path, not as an option
+			if err != nil || !strings.Contains(got, "-x.txt") {
+				t.Errorf("path %q: %q, %v", p, got, err)
+			}
+			continue
+		}
+		if err == nil && got != "" {
+			t.Errorf("path %q gave a diff: %q", p, got)
+		}
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Error("an argument wrote a file")
+	}
+}

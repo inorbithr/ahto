@@ -232,6 +232,18 @@ func (l *Lake) ID() string { return l.id }
 // Dir is the lake directory.
 func (l *Lake) Dir() string { return l.root.Name() }
 
+// TmpDir is the absolute path of tmp/, the lake's scratch folder: a write open empties it,
+// and the query engine spills into folders of its own under it (query.spillFolder).
+func (l *Lake) TmpDir() string { return TmpDir(l.root.Name()) }
+
+// TmpDir is tmp/ of the lake in dir; empty when dir is.
+func TmpDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return path.Join(dir, tmpDir)
+}
+
 // FeedDir is the absolute path of feeds/, where `ahto security sync` keeps the last copy
 // of each advisory feed it downloaded with its ETag. Recovery leaves it alone: a sync
 // that fails to download a feed reads the copy kept here instead.

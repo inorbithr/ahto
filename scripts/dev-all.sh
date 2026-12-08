@@ -32,6 +32,10 @@ if [ -z "${AHTO_WRITE_TOKEN:-}" ]; then
 fi
 export AHTO_WRITE_TOKEN
 
+# Cap the gateway's memory: a dev gateway on a large lake reached 20 GB (scripts/lib/dev-limits.sh).
+. scripts/lib/dev-limits.sh
+dev_limits
+
 gw="" ui=""
 stop() {
   trap - EXIT INT TERM

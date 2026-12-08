@@ -14,6 +14,12 @@ services:
   ahto:
     image: ${AHTO_IMAGE:-ghcr.io/inorbithr/ahto:latest}
     restart: unless-stopped
+    # Always give the container a memory limit. Without one the gateway sizes its caches and
+    # DuckDB from the whole machine's memory, and on a small VM the kernel then kills the
+    # container, which `restart` starts again, in a loop. With one, ahto sizes itself from the
+    # limit (query_memory 50%, a Go heap limit) and a kill is named in the log.
+    # AHTO_MEMORY=8g docker compose ... up   changes it.
+    mem_limit: ${AHTO_MEMORY:-4g}
     ports:
       - "127.0.0.1:${AHTO_PORT:-8080}:8080"
     volumes:

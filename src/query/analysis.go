@@ -46,6 +46,8 @@ type Package struct {
 	Findings                 int64
 	Worst                    string // the worst severity of its findings; empty when none
 	KEV                      bool
+	// Aside is why its findings are set aside (Finding.Aside); empty when none is, or it has none.
+	Aside string
 }
 
 // Analyse reads the manifests of the repository at commit with read (a blob by its id),
@@ -147,6 +149,9 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 			continue
 		}
 		p.Findings++
+		if f.Aside != "" {
+			p.Aside = f.Aside
+		}
 		p.KEV = p.KEV || f.KEV
 		if p.Worst == "" || advisory.SeverityRank(f.Severity) > advisory.SeverityRank(p.Worst) {
 			p.Worst = f.Severity

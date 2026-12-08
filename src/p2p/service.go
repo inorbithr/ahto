@@ -282,6 +282,7 @@ func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.G
 		Routing:      uint32(st.Routing), //nolint:gosec // a routing table size fits
 		Bootstrap:    boot,
 		LogEntries:   st.LogLen,
+		PrivateOnly:  st.PrivateOnly,
 	}, nil
 }
 
@@ -371,6 +372,7 @@ func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (
 				PeerId: m.ID.String(), Name: m.Name, Roles: m.Roles,
 				Revoked: m.Revoked, Live: m.Live(now), Connected: up[m.ID.String()],
 			}
+			pm.NoDialableAddress = m.ID != nd.ID() && !pm.Connected && m.Live(now) && len(nd.DialableAddrs(m.ID)) == 0
 			if !m.Expires.IsZero() {
 				pm.Expires = timestamppb.New(m.Expires)
 			}

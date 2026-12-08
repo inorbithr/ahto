@@ -914,6 +914,43 @@ Not done: a test in another folder that reads the key by a relative path (`../ke
 not seen unless the key is under a test path; non-key fixtures (a token in a non-test-named file
 that tests read) are not covered.
 
+## Aside on the dependency list, and what the feed counts mean (2026-12-08, #1200, #1201)
+
+Asked: (1) the Dependencies tab said N dependencies have a known flaw while the Overview said no
+known vulnerable version, because `ListFindings` sets findings aside (`aside=true`) and
+`ListDependencies` carried nothing about it. (2) `GET /v1/security/sources` showed 10,124 records
+for `osv:Go` and `GET /v1/security/advisories` faceted 9,939 for Go.
+
+Found (code read 2026-12-08, `src/query/analysis.go`, `src/advisory/sync.go`,
+`src/query/advisory.go`):
+
+- `Package.Findings` counts every finding of a package version, set aside or not. Both lists
+  derive from the same `a.Findings`, tagged once by `setAside` (every manifest that pins the version
+  is non-product), so no second classifier was needed.
+- `Source.records` is the rows a feed gave in `readFeed`: every OSV record not already given by an
+  earlier feed (`seen`), withdrawn ones and ones with no package of the ecosystem included.
+- The ecosystem facet counts advisories whose `ecosystems` column holds the value, from any feed,
+  with `withdrawn_ts IS NULL`. So the two differ on purpose: withdrawn and no-Go-package records
+  raise `records`; Go advisories given by another feed (GHSA, an `osv:npm` record naming a Go module)
+  raise the facet; an id given first by another feed lowers `records` (it is a duplicate).
+  The exact split of 10,124 against 9,939 is not measured live here.
+
+Decided: the numbers mean different things, so they are documented, not forced to agree
+(`Source.records` and `SearchAdvisoriesResponse.ecosystems` in `security.proto`). For the aside
+gap the dependency carries the same reason as the finding: `Dependency.aside` (empty when its findings
+count) and `ListDependenciesResponse.aside` (how many matching dependencies are set aside; it counts
+dependencies, while `ListFindingsResponse.aside` counts findings, so a dependency with two
+advisories is 1 and 2). `findings`
+still counts them; a client says "set aside" when `aside` is set, or subtracts. The UI should read
+`Dependency.aside` per row and `ListDependenciesResponse.aside` for the tab note.
+
+Built: `Package.Aside` in `src/query/analysis.go`, the fields in `src/source/posture.go`, the proto,
+regenerated SDKs. Tests in `src/source/security_counts_test.go`: `TestDependencyAside` (a module
+pinned only in `_gen/go.mod` is `tooling`, the other empty, one dependency set aside is the findings aside count of its advisories (a second
+advisory on the aside module gives 1 dependency and 2 findings);
+does not compile on main) and `TestFeedRecordsVersusFacet` (a small fixture: osv:Go gives 4
+records, 1 withdrawn and 1 npm-only; osv:npm gives 2 and repeats one id; the Go facet is 4).
+
 ## Update 2026-12-04: no feed synced is unknown, not clean (issue 756)
 
 Asked: a fresh install has never synced an advisory feed, yet every repository graded A
