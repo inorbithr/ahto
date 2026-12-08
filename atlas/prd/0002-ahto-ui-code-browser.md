@@ -5538,6 +5538,16 @@ full outline button with the key icon below the form; the flag only decides whic
 hides it. `canUsePasskey(loc)` folds `passkeysHere() && passkeyHost(...)` and is used by `signInOffer` and the account
 menu. WebAuthn conditional mediation was not added: the sign-in call is an explicit challenge with no username field to attach it to.
 
+**Dead end fixed (issue 1251, 2026-12-08):** the passkey button is offered without a known passkey, so a browser could
+hand off to a phone that holds none and the page said nothing. A failed or cancelled passkey sign-in now shows one line
+("This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead."; a host or browser that
+cannot do passkeys keeps its own exact line), opens the code form and focuses it (`passkeySignInError`). After a code
+sign-in on a host where `canUsePasskey` holds and neither `ahto.passkey` nor the dismissal flag (`ahto.passkey.offer`) is
+set, a small notice offers a passkey once: it says it is saved for the host name shown and reaches other devices only
+through the password manager's sync. "Add a passkey" in it runs the account menu's action (`addPasskeyHere`, one
+`addPasskey` call, no second create flow), which sets `ahto.passkey`; "Not now" remembers the dismissal. The account
+menu keeps "Add a passkey". No protection changes. Proven by `test/identity.test.ts` and `test/outage.test.ts`; not run live.
+
 **Built:** `localhostUrl`, `canUsePasskey`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
 the account menu remembers a passkey it lists.
 
@@ -5547,6 +5557,60 @@ no passkey known, a LAN IP and a name with one known). `tsc --noEmit` is clean. 
 
 **Follow-ups:** RFC items 3 and 4 are not here: the invite-accept screen as a single "Create passkey" (which will set the
 flag for a first passkey), and the returning-user one-primary-action flow; then `ahto ui` opening signed in with a QR.
+
+### Chunk 107: no grade wording, and no calls a public server refuses (2026-12-08)
+
+**Asked:** a live check of the public demo (main at `bb784e30`) found two small problems. (1) The Security Overview still
+said, for example, "130 graded findings, the worst critical; 57 dangerous calls listed, not graded." The rule is no
+letter grades and no grade wording in the UI: the status is "Needs attention" or all clear, and the proto comments now
+say "counted". (2) Every page load logged a 404 on `/v1/identity/session`, and Home and some docs pages logged 403s on
+`/v1/tasks?depth=0&page_size=1000`, `/v1/agents` and `/v1/agents/runs?page_size=20`.
+
+**Found** (read of the code and a headless-browser run against the demo, 2026-12-08):
+- The sentence is not written by the UI: it is the posture's `grade_reason`, built in `src/query/analysis.go`
+  (`Analysis.Grade`) and shown as is on the Overview and in the findings check. The words had to change at the source;
+  the CLI (`cli/security.go`) said it in two more places.
+- Other "graded" strings in `ui/app/src`: one user-facing line in the findings list ("...so they are not counted or
+  graded"); the rest are code comments and the names `GRADED_KINDS`, `gradedQuery`, `graded` (kept: they are not shown).
+  `docs/*.md` and `README.md` had one use, in `docs/security.md`. Words in the RFC and study history are left as written.
+- The four calls: `IdentityGate` (above the notifications provider) read the session first; Home's runs, tasks and agents
+  panels and the ask bar's `useAgents` read their lists as soon as they mounted. The Tasks page and rail already waited
+  for GetInfo and hid themselves when `public` was set; the Debugger reads already used `debugOff(info)`.
+- GetInfo has `public` and `denied_rpcs` and no identity field, and `denied_rpcs` does not name identity when it is off on
+  a private server, so the 404 there cannot be predicted: it stays, and `identityState` already reads it as "off".
+- Duplicates: no second public hook existed, only `info?.public` read in place in `app.tsx`. The panels that asked
+  "Is the Debugger on?" already share `useDebugOn`; the runs now use it too.
+
+**Decided:**
+- Wording: "counted" everywhere ("130 findings counted, the worst critical; 57 dangerous calls listed, not counted"; "no
+  finding counted among N packages"; "accepted but a fix is known, counted again"; the CLI's "[... not counted]").
+- One way to ask: `usePublic()` in `notifications.tsx` reads `GetInfo.public` from the one gateway read and is `null`
+  until it has answered (ADR 0005). A view reads nothing a public server refuses and nothing before GetInfo is back.
+- The sign-in gate sits above the provider, so it asks `getInfo()` once itself before its first session read and treats a
+  public server as identity off. A failed GetInfo is not asked again (a 401 would fire the sign-in event and loop the
+  check); the session read then goes on as before.
+- On a public server the panels say so ("Agents are off on this public server.", "Tasks are off on this public
+  server.", "The Debugger is off on this gateway, so its agent runs are not shown here.") instead of reading "Reading...".
+
+**Built:** `usePublic`; `useAgents`, Home's `useRuns(on)` and `useTasks(on)` read only when it is allowed; `AgentAsk` says
+agents are off; `IdentityGate` reads GetInfo first; the reason strings in `Analysis.Grade` and `cli/security.go`;
+`docs/security.md`; the findings-list line.
+
+**Proven:** `test/outage.test.ts` (a public GetInfo asks for nothing but GetInfo, and the page is let through; the
+existing gate test now expects GetInfo then the session), `src/query` and `cli` security tests for the new strings,
+`tsc --noEmit` and `node --test test/*.test.ts`. Live, read-only, with Vite proxying to the public demo: before, Home
+logged four errors and a docs page three; after, Home, a docs page and the linux Security overview log none.
+
+**Not proven live:** the demo's gateway is the old build, so it still sends the old reason text until the next deploy;
+the new sentence is proven by the Go tests only.
+
+**Review fix (2026-12-08):** no letter grade is shown anywhere. `ahto security posture` prints `status  Needs attention:
+<reason>` or `status  Looks safe: <reason>` (`postureStatus` in `cli/security.go`, the UI's `LEVEL_TEXT` and
+`findingsCheck` mapping: A and B Looks safe, C to F Needs attention, "unknown" Not checked yet); its usage text, the
+feed warning in `src/source/security.go` ("status unknown, not safe") and the VEX comment say status or count. JSON keys
+and proto names (`grade`, `grade_reason`, `not_graded`) are API and stay. Home's `useRuns` is gated on `!debugOff(info)`
+on purpose: runs come from the Debugger, so a private server with it off shows no runs. Left: code comments and
+identifiers that say "graded", the bench's own `grade` command (grades a benchmark answer, not security).
 
 ## Status log
 

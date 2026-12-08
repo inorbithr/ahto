@@ -9,7 +9,7 @@ import { type Agent, MANAGE_AGENTS, askAgent, listAgents, pickedOf, providerOf, 
 import { RPC, useLoad } from "../api.ts";
 import { runPageAt } from "../debug.ts";
 import { abortable, cached } from "./security-advisories.tsx";
-import { useAllowed } from "../notifications.tsx";
+import { useAllowed, usePublic } from "../notifications.tsx";
 import { listKey } from "../listbox.ts";
 import { Dot, FIELD, useDismiss, useMedia } from "../parts.tsx";
 
@@ -159,7 +159,12 @@ export function ListPopover({
 }
 
 /** The gateway's agents, one read shared by the ask bar and Home's panels within a minute. */
-export const useAgents = () => useLoad((s) => abortable(cached("agents", () => listAgents()), s), "agents");
+export const useAgents = () => {
+  const pub = usePublic();
+  // Not asked before GetInfo has answered, nor on a public server, which refuses it.
+  const on = pub === false;
+  return useLoad((s) => (on ? abortable(cached("agents", () => listAgents()), s) : Promise.resolve(null)), `agents:${on}`);
+};
 
 /** An agent's mark: a round letter in its maker's colour. */
 export function AgentMark({ name, size = 16 }: { name: string; size?: number }) {
@@ -255,6 +260,7 @@ export function useCanAsk(): boolean {
  */
 export function AgentAsk({ seed }: { seed?: { text: string; n: number } }) {
   const list = useAgents();
+  const pub = usePublic();
   const [pick, setPick] = useState(readPick);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -267,7 +273,9 @@ export function AgentAsk({ seed }: { seed?: { text: string; n: number } }) {
   const state = agent ? stateOf(agent) : null;
   // Whether it is off, and why when the gateway says more than "Off".
   const off = !agent ? `${name || "No agent"} is not listed` : state && !state.ready ? `${name} is ${state.text === "Off" ? "off" : `off: ${state.text}`}` : "";
-  const why = !agents.length
+  const why = pub
+    ? "Agents are off on this public server"
+    : !agents.length
     ? list.error
       ? "Could not read the agents"
       : "No agents in ahto's config file"

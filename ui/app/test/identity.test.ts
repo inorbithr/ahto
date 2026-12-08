@@ -15,6 +15,11 @@ import {
   leaseText,
   localhostUrl,
   canUsePasskey,
+  dismissPasskeyOffer,
+  NO_PASSKEY_HINT,
+  passkeyOfferDismissed,
+  passkeySignInError,
+  shouldOfferPasskey,
   passkeyHost,
   passkeyKnown,
   rememberPasskey,
@@ -183,5 +188,43 @@ test("a passkey is remembered on this browser once one worked, and storage that 
   };
   assert.equal(passkeyKnown(), false);
   assert.doesNotThrow(rememberPasskey);
+  delete g.localStorage;
+});
+
+test("only a cancelled or refused passkey leads to the code hint; every other failure keeps its own line", () => {
+  assert.equal(NO_PASSKEY_HINT, "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.");
+  assert.equal(passkeySignInError(new DOMException("x", "NotAllowedError")), NO_PASSKEY_HINT);
+  assert.equal(passkeySignInError(new DOMException("x", "AbortError")), NO_PASSKEY_HINT);
+  assert.equal(passkeySignInError(new Error("No passkey was chosen.")), "No passkey was chosen.");
+  assert.equal(passkeySignInError(new Error("rpc error: code = Internal desc = signature rejected")), "signature rejected");
+  assert.equal(passkeySignInError(new TypeError("Failed to fetch")), "Failed to fetch");
+  assert.equal(passkeySignInError(new DOMException("x", "InvalidStateError")), "This device already holds a passkey for you here.");
+  assert.match(passkeySignInError(new DOMException("x", "SecurityError")), /host name, not an IP/);
+});
+
+test("a passkey is offered once after a code sign-in, only where one can be made, and a dismissal is remembered", () => {
+  assert.equal(shouldOfferPasskey(at("localhost"), true, false, false), true);
+  assert.equal(shouldOfferPasskey(at("localhost"), true, true, false), false, "a passkey is known here: no offer");
+  assert.equal(shouldOfferPasskey(at("localhost"), true, false, true), false, "dismissed: no offer");
+  assert.equal(shouldOfferPasskey(at("127.0.0.1"), true, false, false), false, "an IP host cannot hold one");
+  assert.equal(shouldOfferPasskey(at("localhost"), false, false, false), false, "no WebAuthn");
+  const store = new Map<string, string>();
+  const g = globalThis as { localStorage?: unknown };
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  assert.equal(passkeyOfferDismissed(), false);
+  dismissPasskeyOffer();
+  assert.equal(passkeyOfferDismissed(), true);
+  assert.equal(store.get("ahto.passkey"), undefined, "the dismissal is not the passkey flag");
+  assert.equal(passkeyKnown(), false);
+  g.localStorage = {
+    getItem: () => {
+      throw new Error("denied");
+    },
+    setItem: () => {
+      throw new Error("denied");
+    },
+  };
+  assert.equal(passkeyOfferDismissed(), false);
+  assert.doesNotThrow(dismissPasskeyOffer);
   delete g.localStorage;
 });

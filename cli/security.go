@@ -61,7 +61,7 @@ func SecurityCommand() *ucli.Command {
 				Flags: []ucli.Flag{outputFlag()}, Action: securitySources,
 			},
 			{
-				Name: "posture", Usage: "grade a repository's safety at a commit", Description: "The grade, the findings by severity, the packages and the manifests.",
+				Name: "posture", Usage: "show a repository's safety status at a commit", Description: "The status, the findings by severity, the packages and the manifests.",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag()}, Action: securityPosture,
 			},
 			{
@@ -315,7 +315,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		add := func(k, v string) { t.Rows = append(t.Rows, []string{k, v}) }
 		add("repo", d.Repo)
 		add("commit", d.Commit)
-		add("grade", d.Grade+": "+d.Reason)
+		add("status", postureStatus(d.Grade)+": "+d.Reason)
 		if d.Aside > 0 {
 			add("set aside", strconv.Itoa(d.Aside)+" in tests, examples, generator folders or vendored code, not counted (findings --aside)")
 		}
@@ -331,7 +331,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		add("kinds", strings.Join(kinds, ", "))
 		if d.VEX.Source != "" {
-			add("vex", fmt.Sprintf("%s: %d not affected, %d accepted (with evidence), listed, not graded", d.VEX.Source,
+			add("vex", fmt.Sprintf("%s: %d not affected, %d accepted (with evidence), listed, not counted", d.VEX.Source,
 				d.NotGraded[query.VEXNotAffected], d.NotGraded[query.VEXAccepted]))
 			if d.VEX.Error != "" {
 				add("vex", "refused: "+d.VEX.Error)
@@ -439,18 +439,31 @@ func findingRow(f *query.Finding) []string {
 			where += ":" + strconv.Itoa(f.Line)
 		}
 	}
-	if v := f.VEX; v != nil { // listed, not graded: say why in the row
+	if v := f.VEX; v != nil { // listed, not counted: say why in the row
 		summary = notGraded(v) + " " + summary
 	}
 	return []string{id, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), where, version, fixed, yes(f.Direct), clip(summary, 60)}
 }
 
-// notGraded says in a few words that a record keeps a finding out of the grade.
+// postureStatus is the words a person reads for a grade letter, the UI's own (LEVEL_TEXT in
+// ui/app/src/security-data.ts): A and B look safe, C to F need attention, and "unknown" (feeds
+// never synced or stale) is not checked yet. The letter stays in the JSON, not in the text.
+func postureStatus(grade string) string {
+	switch grade {
+	case "A", "B":
+		return "Looks safe"
+	case "C", "D", "E", "F":
+		return "Needs attention"
+	}
+	return "Not checked yet"
+}
+
+// notGraded says in a few words that a record keeps a finding out of the count.
 func notGraded(v *query.VEXStatus) string {
 	if v.Lapsed {
-		return "[accepted, lapsed: fix known, graded]"
+		return "[accepted, lapsed: fix known, counted]"
 	}
-	return "[" + v.Status + ": " + v.Justification + ", not graded]"
+	return "[" + v.Status + ": " + v.Justification + ", not counted]"
 }
 
 // streamFindings prints each finding as it is found, as StreamFindings sends them: the
