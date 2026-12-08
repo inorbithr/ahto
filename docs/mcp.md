@@ -6,12 +6,19 @@ It is part of the [gateway](gateway.md): `ahto serve` starts it with everything 
 
 ## How it works
 
-```
-coding agent  --MCP-->  gateway (ahto serve)  -->  lake (commits, files, symbols, calls, authors)
+```mermaid
+sequenceDiagram
+    participant A as Coding agent
+    participant G as Gateway
+    participant L as Lake
+    A->>G: MCP tool call
+    G->>L: read the lake
+    L-->>G: rows
+    G-->>A: the answer
 ```
 
 - **The gateway** listens on `127.0.0.1:8080` and speaks MCP at `/mcp`. Each rpc of each backend is one tool, named `<backend>_<method>`. A few built-in functions are tools of their own (`explain_symbol`, `impact` and more).
-- **The lake** is where the answers come from. `ahto crawl` (or `source_add_repository`) puts a repository in it; the tools read from it and never touch the working copy.
+- **The lake** (commits, files, symbols, calls and authors) is where the answers come from. `ahto crawl` (or `source_add_repository`) puts a repository in it; the tools read from it and never touch the working copy.
 - **The tools** group by their first word: `source`, `function`, `security`, `task`, `debug`, `agent`, `settings`, `deps`, `base`, `p2p` and `decide`.
 - **The default list is short.** A bare `/mcp` lists 16 core tools plus `describe_tools`, so a session starts small. `describe_tools` gives any other tool in full. See [Choose a list](#choose-a-list).
 

@@ -290,3 +290,24 @@
 .md-docs .md-prose .md-code-head { font-size: 11.5px; }
 .md-docs .md-prose table { font-size: 14.5px; }
 .md-docs .md-prose kbd { font-size: 12.5px; }
+
+/* A Mermaid sequence diagram (diagram.ts): inline SVG on the page's own colours, so it reads in light and dark. Drawn at its own size,
+ * shrunk only to fit a narrow page; the figure scrolls sideways if it must. */
+.md-prose .md-diagram {
+  margin: 1.1rem 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--muted) 35%, transparent);
+}
+.md-prose .md-diagram-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; font-size: 13px; }
+.md-prose .md-diagram-svg text { fill: var(--foreground); text-anchor: middle; dominant-baseline: central; }
+.md-prose .md-diagram-svg .dg-msg { fill: var(--foreground); }
+.md-prose .md-diagram-svg .dg-box { fill: var(--background); stroke: var(--foreground); stroke-width: 1.2; }
+.md-prose .md-diagram-svg .dg-name { font-weight: 600; }
+.md-prose .md-diagram-svg .dg-life { stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 2 4; }
+.md-prose .md-diagram-svg .dg-line { stroke: var(--foreground); stroke-width: 1.5; }
+.md-prose .md-diagram-svg .dg-dash { stroke-dasharray: 5 4; }
+.md-prose .md-diagram-svg .dg-head { fill: var(--foreground); }
+.md-prose .md-diagram-svg .dg-note { fill: var(--muted); stroke: var(--border); }
