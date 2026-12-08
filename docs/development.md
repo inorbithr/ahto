@@ -109,6 +109,14 @@ repository secrets:
 `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` (the R2 access key the one-hour
 credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file as base64, one line). Without them the job logs that it skipped and ends green.
 
+An EU bucket needs two things (Cloudflare R2 docs, read 2026-12-08): `AHTO_PUBLISH_S3_ENDPOINT`
+is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R2_JURISDICTION`
+is `eu`, which `ahto` sends as `cf-r2-jurisdiction` when it asks for the temporary credentials
+(the release workflow sets it for the apt and bundle jobs). Unset, nothing is sent, the default
+jurisdiction. A refused exchange now prints Cloudflare's error code, for example
+`refused: status 403 (cloudflare error 10000) Authentication error`; `ahto bundle probe` shows it
+without a tag.
+
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
 prints the public half (`ed25519:<base64>`). Put `base64 < <path>` in the secret

@@ -59,3 +59,32 @@ func TestBundleProbe(t *testing.T) {
 		t.Errorf("a missing setting: err=%v", err)
 	}
 }
+
+// An EU bucket: the setting reaches the temporary-credentials call as cf-r2-jurisdiction, and a
+// refusal names Cloudflare's error code. Unset, the header is absent.
+func TestBundleProbeJurisdiction(t *testing.T) {
+	var header string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get("cf-r2-jurisdiction")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`))
+	}))
+	defer api.Close()
+	publishAPIBase = api.URL
+	defer func() { publishAPIBase = "" }()
+	t.Setenv(envPublishEndpoint, "https://acct.eu.r2.cloudflarestorage.com")
+	t.Setenv(envPublishBucket, "bkt")
+	t.Setenv(envPublishAPIToken, "cf-token")
+	t.Setenv(envPublishAccountID, "acct")
+	t.Setenv(envPublishParentKey, "parent")
+	t.Setenv(envPublishJurisdiction, "eu")
+	_, err := runCLI(t, "", "bundle", "probe")
+	if err == nil || !strings.Contains(err.Error(), "cloudflare error 10000") || header != "eu" {
+		t.Errorf("err=%v header=%q", err, header)
+	}
+	t.Setenv(envPublishJurisdiction, "")
+	_, _ = runCLI(t, "", "bundle", "probe")
+	if header != "" {
+		t.Errorf("header %q without the setting", header)
+	}
+}

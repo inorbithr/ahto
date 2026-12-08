@@ -37,6 +37,12 @@ type TempRequest struct {
 	// they can never exceed its rights.
 	ParentAccessKeyID string
 	Bucket            string
+	// Jurisdiction is the bucket's jurisdiction ("eu", "us", "fedramp", "fedramp-high"); it is
+	// sent as cf-r2-jurisdiction. Empty or "default" sends nothing, the old behaviour. The
+	// API looks the bucket up in the default jurisdiction without it (Cloudflare R2 API,
+	// temporary credentials, read 2026-12-08). The S3 endpoint must match
+	// (https://<account>.eu.r2.cloudflarestorage.com for eu).
+	Jurisdiction string
 	// Prefixes limit the credentials to keys that start with one of them.
 	Prefixes []string
 	// TTL is how long the credentials live; the API allows up to 7 days.
@@ -64,7 +70,7 @@ func TempCredentials(ctx context.Context, r TempRequest) (Credentials, error) {
 		SessionToken    string `json:"sessionToken"`
 	}
 	if err := cloudflareCall(ctx, r.HTTP, http.MethodPost, r.APIBase, r.APIToken,
-		"/accounts/"+url.PathEscape(r.AccountID)+"/r2/temp-access-credentials", body, &out); err != nil {
+		r.Jurisdiction, "/accounts/"+url.PathEscape(r.AccountID)+"/r2/temp-access-credentials", body, &out); err != nil {
 		return Credentials{}, fmt.Errorf("objstore: temporary credentials: %w", err)
 	}
 	c := Credentials{AccessKeyID: out.AccessKeyID, SecretAccessKey: out.SecretAccessKey, SessionToken: out.SessionToken}
@@ -76,8 +82,10 @@ func TempCredentials(ctx context.Context, r TempRequest) (Credentials, error) {
 
 // cloudflareCall is the one Cloudflare API round trip: it sends the bearer token, reads the
 // {success, errors, result} envelope and decodes result into out. An empty base is
-// CloudflareAPI and a nil hc is http.DefaultClient. The token never appears in an error.
-func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, path string, body []byte, out any) error {
+// CloudflareAPI and a nil hc is http.DefaultClient. A jurisdiction other than "" or "default"
+// is sent as cf-r2-jurisdiction. The token never appears in an error; Cloudflare's error code
+// and message do.
+func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, jurisdiction, path string, body []byte, out any) error {
 	if base == "" {
 		base = CloudflareAPI
 	}
@@ -86,6 +94,9 @@ func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, p
 		return errors.New("bad request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if jurisdiction != "" && jurisdiction != "default" {
+		req.Header.Set("cf-r2-jurisdiction", jurisdiction)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -104,6 +115,7 @@ func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, p
 	var env struct {
 		Success bool `json:"success"`
 		Errors  []struct {
+			Code    int    `json:"code"`
 			Message string `json:"message"`
 		} `json:"errors"`
 		Result json.RawMessage `json:"result"`
@@ -112,7 +124,7 @@ func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, p
 	if resp.StatusCode/100 != 2 || badJSON || !env.Success {
 		msg := ""
 		if len(env.Errors) > 0 {
-			msg = " " + env.Errors[0].Message
+			msg = fmt.Sprintf(" (cloudflare error %d) %s", env.Errors[0].Code, env.Errors[0].Message)
 		}
 		return fmt.Errorf("refused: status %d%s", resp.StatusCode, msg)
 	}
