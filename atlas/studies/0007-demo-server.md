@@ -2209,10 +2209,10 @@ Found, 2026-12-07 about 19:10 to 19:20 UTC:
   `source_list_repositories`, `GET /v1/p2p/networks/dogfood/members` and `.../self` answer.
 - The same run wrote the entry to Claude Code's user scope; docs/mcp.md says a local-scope
   entry for the folder it ran in. The folder was not a git repository.
-- p2p at the time: `dogfood` has 2 live members, `mac-docker` (this node) and `nevio-k8s`,
+- p2p at the time: `dogfood` has 2 live members, `mac-docker` (this node) and a cluster node,
   which was connected inbound through the VM's port forward, so its address reads
-  `/ip4/127.0.0.1/tcp/43670`. This node's own dial to `nevio-k8s` fails: the log holds only
-  its pod address 10.42.1.33:4100, which the Mac cannot reach. This node's `reachability`
+  `/ip4/127.0.0.1/tcp/43670`. This node's own dial to a cluster node fails: the log holds only
+  its pod address <pod address>:4100, which the Mac cannot reach. This node's `reachability`
   stays `unknown` and its routing table has 1 entry.
 
 Decided: keep the limits on the local container as the mitigation, and register the server by
@@ -2221,7 +2221,7 @@ hand with the corrected helper (`claude mcp add-json -s user ahto` with `headers
 
 Not done: no code change. Open: `ahto setup --helper-prefix` should pass the host and port of
 `--mcp-url` to the helper as `--listen`; the setup scope against the docs; docs/identity.md
-against docs/mcp.md on loopback; `nevio-k8s` announcing an address peers outside its cluster
+against docs/mcp.md on loopback; a cluster node announcing an address peers outside its cluster
 can dial; the local image is still 37 commits behind main; what holds the memory outside the
 three limits.
 
