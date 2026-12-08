@@ -88,7 +88,8 @@ var FetchArgs = []string{
 
 // Fetch fetches refspecs from url into the mirror gitDir. depth limits history when
 // above zero; depth 0 on a shallow mirror fetches the missing history (--unshallow).
-// Under WithProgress it reports git's progress lines.
+// Under WithProgress it reports git's progress lines. At most lake.git.max_fetches
+// fetches run at once in the process; the others wait for a slot.
 func (r *Runner) Fetch(ctx context.Context, gitDir, url string, refspecs []string, depth int) error {
 	if len(refspecs) == 0 {
 		return errors.New("git: fetch with no refspecs")
@@ -102,7 +103,12 @@ func (r *Runner) Fetch(ctx context.Context, gitDir, url string, refspecs []strin
 	}
 	args = append(args, "--", url)
 	args = append(args, refspecs...)
-	_, err := r.Run(ctx, gitDir, nil, args...)
+	release, err := fetchGate.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = r.Run(ctx, gitDir, nil, args...)
 	return err
 }
 
