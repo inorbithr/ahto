@@ -2882,3 +2882,49 @@ reconnect after a restart.
 
 The `needs_attention_count` of 1 seen after the restart is explained above (a sync of one
 repository failing after the restart); it is not a protocol matter.
+
+## A `fix` task family for the bench harness (2026-12-08, issue #1220)
+
+Asked: let `bench history` measure an agent that repairs a real bug, not only one that
+answers a history question, so a smaller local model can be compared with the hosted one on
+work that has a pass or fail an outside party wrote.
+
+Found (2026-12-08): the harness already has everything but the edit. Tasks are one JSON
+family each, `LoadTasks` embeds the files and `selectTasks` drops families that need extra
+set-up unless named with `-only`, `Task.Pins`, `mirrorOf`, `cloneAt` and `execute` give the
+clone and the run, and `Record.Pass` is the grade. No second runner was needed. A bug fix has
+no reply to compare: the grade is a test command, so it cannot go through `GradeReply`.
+
+Decided and built:
+
+- Family `fix` (`src/bench/history/fix.go`, `fix.json`). `Commit` is the parent of the
+  upstream fix, `Fix` the fix commit, `Tests` the files the fix commit adds or changes,
+  `TestCmd` the command that runs them, `Text` the whole prompt, `Category` one-file,
+  multi-file or iterate. Prompts never ask for a test edit.
+- Each run works in its own copy of the clean clone (the run changes it), with Edit and Write
+  added to the tools the git arms have. After the run, the fix commit's test files are
+  written over the copy, so an agent's own version of a test does not count, and `TestCmd`
+  runs there. Exit zero is a pass. The copy is removed after the run.
+- Fix tasks run only when named with `-only` (a family name or a task id): they need Go and
+  Python toolchains and are the only family that edits.
+- `bench history run -base-url` points the claude agent at a local server that speaks the
+  Anthropic Messages API (llama.cpp's server, Ollama), with `-model` naming its model.
+- 12 tasks, picked by hand from three small public repositories (go-humanize, pflag,
+  python-humanize): 4 one-file, 4 multi-file, 4 iterate (a first fix is not enough and the
+  test shows it). For each, the tests failed at the parent plus the fix's tests, passed at the
+  fix, and the whole suite passed at the fix. Dropped: repositories whose fixes touch one file
+  only, fixes that need compiled translation catalogues, and very large diffs.
+- `repo_id` of a fix task is `owner-name`, not a lake id (those are random per lake). A bench
+  lake needs `git/<owner-name>.git`, a bare clone of the public repository, before a run. The
+  ahto arm scopes its MCP URL with that value, so it needs the repository crawled under the
+  same name.
+- `TestCmd` is self-contained. Go tasks run `go test` on the package. Python tasks run
+  `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv run --no-project --python 3.13 --with-editable .
+  --with pytest --with freezegun pytest ...`: uv builds a throwaway environment from the
+  clone, and the pretend version stands in for the git tags the build would read. The runner
+  needs `uv` and a Go toolchain on PATH, nothing else. Checked on 2026-12-08 on one task at
+  its fix commit (395 passed).
+
+Tests: `TestGradeFix` (an agent's own copy of a test is overwritten; a wrong edit fails; a
+right one passes), `TestSelectTasksFixOptIn`, and the embedded-set checks of the package.
+Not run: any model or agent run; this change is code and task data only.

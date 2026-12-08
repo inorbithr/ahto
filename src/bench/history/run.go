@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,6 +180,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
 	fs.IntVar(&o.MaxTurns, "max-turns", defaultMaxTurns, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", defaultTimeout, "per run")
+	fs.StringVar(&o.Claude.BaseURL, "base-url", "", "a model server that speaks the Anthropic Messages API, such as llama-server or Ollama, instead of the claude login; -model names its model")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
@@ -189,6 +191,9 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return err
 	}
 	o.Arms = splitList(arms)
+	if o.Claude.BaseURL != "" {
+		o.Claude.Auth, o.Claude.APIKey = "api_key", "local" // the server ignores the key
+	}
 	ts, err := LoadTasks(tasks)
 	if err != nil {
 		return err
@@ -500,6 +505,9 @@ var errDirty = errors.New("a run changed its clone")
 // reading of the lake, whose mirrors hold history past the pin.
 func (b *bench) files(at *agent.Task, t Task) {
 	at.Dir, at.Tools, at.Sandboxed = b.clones[t.RepoID], filesTools, true
+	if t.Family == Fix { // the agent edits the clone and runs the tests itself
+		at.Tools = append(slices.Clone(filesTools), "Edit", "Write")
+	}
 	if d, ok := b.crossDirs[t.ID]; ok {
 		at.Dir = d
 	}
@@ -553,6 +561,9 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
 	at, a := b.task(t, arm)
 	var check func() error
+	if t.Family == Fix {
+		return b.runFix(ctx, rec, t, at, a)
+	}
 	if at.Sandboxed {
 		check = func() error {
 			for _, p := range t.Pins() {
@@ -627,6 +638,10 @@ func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, 
 		if strings.TrimSpace(res.Text) == "" && res.Usage.OutputTokens == 0 {
 			return rec, runErr
 		}
+	}
+	if t.Family == Fix {
+		rec.Answer, rec.Pass = b.gradeFix(ctx, t, at.Dir)
+		return rec, nil
 	}
 	g := GradeReply(t, b.truths[t.ID], res.Text)
 	rec.Answer, rec.Pass = g.Answer, g.Pass

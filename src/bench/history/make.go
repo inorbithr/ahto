@@ -99,7 +99,7 @@ func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 
 // PickedFamilies are the families MakeTasks picks from any repository: all but lookup, whose
 // questions are hand-picked (lookup.json), cross_repo, which needs several (MakeCross), and hard and held_out (hard.go).
-var PickedFamilies = slices.DeleteFunc(slices.Clone(Families), func(f string) bool { return f == Lookup || f == Cross || f == Hard || f == HeldOut })
+var PickedFamilies = slices.DeleteFunc(slices.Clone(Families), func(f string) bool { return f == Lookup || f == Cross || f == Hard || f == HeldOut || f == Fix })
 
 func pinsOf(names []string) ([]Pin, bool) {
 	var ps []Pin
