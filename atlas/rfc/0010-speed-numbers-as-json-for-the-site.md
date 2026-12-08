@@ -284,3 +284,9 @@ Tested on 2026-12-01:
   live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
   public-safe, so this is a tidiness gap, not a leak.
 - A site rsync with `--delete` must exclude `speed/`, or it removes the two files.
+
+## Fixed (2026-12-08): the lone_maintainer git command no longer carries an "@"
+
+- **Found.** The first server speed pass after the row was added (2026-12-08, about 12:45 UTC) stopped in `scripts/lib/clean-json.py` with "an email", so nothing was published. The guard read the git command shown beside the row: `git log ... --format=@%ae`. The `@` there was a line marker for awk, not an address, but the guard cannot tell the two apart, and it should not have to.
+- **Decided.** Keep the guard as it is and change the marker: `--format=%x1f%ae`, and awk matches the unit separator (`/^\037/`). A file name cannot start with that byte in practice, and the shown command no longer has an `@`.
+- **Proof.** A three-file test repository: the old and the new pipeline both print only the file changed three times by one author; `grep -c @` over the three changed lines is 0; `bash -n scripts/speed.sh` passes.

@@ -65,6 +65,7 @@ func NewRunner(s Settings, t Target) (*Runner, error) {
 	if s.Timeout <= 0 {
 		s.Timeout = DefaultTimeout
 	}
+	fetchGate.setLimit(s.MaxFetches)
 	return &Runner{
 		binary:   s.Binary,
 		env:      buildEnv(os.Environ(), s, t),

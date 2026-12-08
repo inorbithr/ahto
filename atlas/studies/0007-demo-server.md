@@ -2432,3 +2432,31 @@ check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKe
 `TestSpillSurvivesWriteOpen`.
 
 Not proven: the demo's memory after this change (its spill now uses the disk of the lake).
+
+## Startup memory under 4 GiB: git fetches (2026-12-08, #1209)
+
+Asked: the eight demo repositories start and run under 4 GiB, proven by a test. The big
+repositories stay (owner constraint, 2026-12-08).
+
+Found: the profile of 2026-12-08 saw 8 to 9 `git fetch` children together at every start,
+1.3 to 1.7 GB resident, and about 4.5 GB of the gateway's anonymous memory outside the Go
+heap. In the code, the syncer runs its jobs one at a time (one consumer of `Syncer.queue`),
+`ahto crawl` crawls its inputs one after the other, and the only callers of `git.Runner.Fetch`
+are the crawl and an agent dispatch. So the code does not explain eight fetches at once; the
+sampler may have counted fetches of several processes (a crawl next to the gateway) or of a
+different start. Not found, so not claimed. The spill item of the issue was already done by
+#1211 (lake `tmp/`, above).
+
+Decided: bound the children where they are made, so no caller can exceed it: one process-wide
+gate in `src/git` (`fetchgate.go`) that every `Runner.Fetch` takes a slot of, size
+`lake.git.max_fetches`, default 2 (`git.DefaultMaxFetches`). No second limiter was added in the
+syncer: it is already serial. The 4.5 GB outside the Go heap (DuckDB and its stage engines) is
+bounded by `query_memory` and `search_memory`, which the demo already sets; nothing new there.
+
+Built: `git.gate`, `fetchGate`, `Settings.MaxFetches`; tests `TestFetchRunsAtMostMaxFetchesAtOnce`
+(eight fetches with a counting fake git: peak 2 by default, 1 and 3 when set) and
+`TestFetchWaitEndsWithContext`.
+
+Not proven: the 4 GiB total for all eight repositories. It needs the demo's lake (tens of GB,
+kernel, rust, node) and a Linux cgroup, so it cannot run in CI; the test above proves only the
+fetch bound. A measured run on a copy of the demo lake with the gate is the next step.
