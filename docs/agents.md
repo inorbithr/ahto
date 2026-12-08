@@ -200,8 +200,7 @@ the peer and your own gateway as the caller:
    `127.0.0.1:11434`). A model that only the CPU serves is slow, see the timeout below.
 2. Start a throwaway gateway on that host with its own data directory and a free port, so it
    never touches your real data: `XDG_DATA_HOME=$(mktemp -d) ahto serve --listen 127.0.0.1:7901 --otlp-listen off --tap-listen off`.
-   Give it the `claude` settings above (`base_url` of the model server), `agents.dispatch.accept:
-   true`, the repository in `agents.dispatch.repos`, and the `firecracker` provider.
+   Give it the `claude` settings above (`base_url` of the model server), `agents.dispatch.accept: true`, the repository in `agents.dispatch.repos`, and the `firecracker` provider.
 3. On the caller, add that gateway as a peer with a loopback `url` and its `peer_id`, then run
    `ahto agent run claude --on box --provider firecracker <repo> "<task>"`.
 4. Check the `patch` event: its `hosts` lists `127.0.0.1`, and `refused_hosts` is empty.

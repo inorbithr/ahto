@@ -35,6 +35,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/wire"
 )
 
 const (
@@ -1336,12 +1337,38 @@ func TestSandboxedRunTimeoutNamesSetting(t *testing.T) {
 	}
 	box := &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
 		time.Sleep(40 * time.Millisecond)
-		return 137, nil
+		return wire.ExitKilled, nil
 	}}
 	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
 		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
 	}))
 	if err == nil || !strings.Contains(err.Error(), "timed out after 20ms") || !strings.Contains(err.Error(), "agents.claude.timeout") {
 		t.Errorf("error %v, want a timeout naming agents.claude.timeout", err)
+	}
+}
+
+// TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout: a non-zero exit that is not the guest's
+// kill code is a plain failure even when the host clock is at or past the limit.
+func TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout(t *testing.T) {
+	s := peerSettings()
+	s.Claude.Timeout = 20 * time.Millisecond
+	a, err := NewRegistry(s, Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		time.Sleep(40 * time.Millisecond)
+		return 1, nil
+	}}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+	}))
+	if err == nil || strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "exited with 1") {
+		t.Errorf("error %v, want a plain exit 1 failure, not a timeout", err)
 	}
 }

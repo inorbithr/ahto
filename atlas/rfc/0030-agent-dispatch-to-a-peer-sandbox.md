@@ -1115,7 +1115,13 @@ loopback `base_url` (`Config.Local`) was left out: GPU runs took 44 to 223 s, so
 model needs it, and a longer default would also hold a stuck run longer for every local user.
 The message tells the person the one setting to change.
 
-Built: `timeoutError` in `src/agent/process.go`; the sandbox path treats a non-zero exit at or
+Built: `timeoutError` in `src/agent/process.go`; the sandbox path treats exit `wire.ExitKilled` (137) at or
 past the timeout as a timeout; the recipe is in `docs/agents.md` ("Try it against a local model
 on one machine"). Tests: `TestSandboxedRunTimeoutNamesSetting` (fails on main with "exited with
 137") and the timeout check in `cli_test.go`.
+
+Review fix: the first cut called any non-zero exit at or past the limit a timeout, but the host
+clock starts before the guest's, so a real failure ending just before the limit could be
+mislabelled. The guest kills only with SIGKILL (`pgroup.kill`, `cgroup.kill`), reported as
+128+9 = 137, so only that code counts now (143 and 124 cannot come from this path).
+Test: `TestSandboxedRunPlainFailureAtTimeoutIsNotTimeout` (exit 1 past the limit stays "exited with 1").
