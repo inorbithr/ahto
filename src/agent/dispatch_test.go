@@ -1319,3 +1319,29 @@ func TestSandboxedRunLocalModel(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxedRunTimeoutNamesSetting: a command the guest killed at the agent's timeout
+// ends the run with an error that says so and names agents.claude.timeout, not an exit code.
+func TestSandboxedRunTimeoutNamesSetting(t *testing.T) {
+	s := peerSettings()
+	s.Claude.Timeout = 20 * time.Millisecond
+	a, err := NewRegistry(s, Options{Version: "test"}).Get(Claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := a.(*claudeAgent)
+	cred, err := ca.credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		time.Sleep(40 * time.Millisecond)
+		return 137, nil
+	}}
+	_, err = Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+		prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "timed out after 20ms") || !strings.Contains(err.Error(), "agents.claude.timeout") {
+		t.Errorf("error %v, want a timeout naming agents.claude.timeout", err)
+	}
+}

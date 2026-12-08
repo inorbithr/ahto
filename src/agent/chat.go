@@ -252,7 +252,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 		text, err := a.loop(runCtx, t, em)
 		switch {
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-			err = fmt.Errorf("agent: timed out after %s", timeout)
+			err = timeoutError(settingKey(a.name, a.kind), timeout)
 		case ctx.Err() != nil:
 			err = ctx.Err()
 		}

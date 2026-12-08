@@ -259,6 +259,7 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 		fed <- err
 	}()
 	errTail := &tail.Buffer{Max: stderrTail}
+	started := time.Now()
 	code, execErr := sb.Exec(ctx, sandbox.ExecRequest{
 		Argv: argv, Env: env, UID: sandbox.GuestUser, GID: sandbox.GuestUser, Timeout: r.agent.cfg.Timeout,
 	}, func(e sandbox.Event) {
@@ -281,6 +282,9 @@ func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitte
 		runErr = fmt.Errorf("agent: reading output: %w", scanErr)
 	case runErr != nil && !errors.Is(runErr, errNoResult):
 		// The CLI reported its own error.
+	case code != 0 && r.agent.cfg.Timeout > 0 && time.Since(started) >= r.agent.cfg.Timeout:
+		// The guest killed the command at its timeout.
+		runErr = timeoutError(settingKey(r.agent.name, r.agent.kind), r.agent.cfg.Timeout)
 	case code != 0:
 		runErr = fmt.Errorf("agent: claude exited with %d%s", code, errTail.Suffix())
 	}

@@ -1097,3 +1097,25 @@ Not done: the caller's own `--egress-host` of `api.anthropic.com` is still allow
 `Dispatch.egressAllowed` whatever the base URL (harmless, the guest holds no key). The same
 "https, or http to loopback" rule is written in `src/upgrade/upgrade.go` and
 `src/decide/settings.go` too; `UpstreamURL` could fold them in a later change.
+
+## Update 2026-12-08: the timeout names itself, and a loopback test-peer recipe (issue 1243)
+
+Asked: a trial of a local model on a CPU (about 10 tokens a second, 815 s for a small fix)
+was killed at 601 s by the default `agents.claude.timeout` of 10 minutes, and nothing said why.
+The docs had no recipe for a loopback test peer.
+
+Found: the timeout is enforced in three places: `runProcess` (`process.go`, the CLI agents),
+the chat agents (`chat.go`) and, in the sandbox, by the guest killing the command at
+`ExecRequest.Timeout` (`sandboxed.go`). The first two already said "timed out after X" but not
+which setting; the sandbox path reported only "claude exited with 137".
+
+Decided: keep the 10 minute default and make every one of the three paths report the same
+error, built by `timeoutError`, which names `agents.<name>.timeout`. A longer default for a
+loopback `base_url` (`Config.Local`) was left out: GPU runs took 44 to 223 s, so only a CPU
+model needs it, and a longer default would also hold a stuck run longer for every local user.
+The message tells the person the one setting to change.
+
+Built: `timeoutError` in `src/agent/process.go`; the sandbox path treats a non-zero exit at or
+past the timeout as a timeout; the recipe is in `docs/agents.md` ("Try it against a local model
+on one machine"). Tests: `TestSandboxedRunTimeoutNamesSetting` (fails on main with "exited with
+137") and the timeout check in `cli_test.go`.
