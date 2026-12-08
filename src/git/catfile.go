@@ -173,7 +173,11 @@ func (s *Stream) round(ctx context.Context, verb string, ids []OID, read func(i 
 	for i := range ids {
 		if err := read(i); err != nil {
 			// Unblock the writer: git may have stopped reading. The read error is the one to
-			// report; the writer's follows from it.
+			// report; the writer's follows from it. git is stopped, not waited for: with
+			// --buffer it sits blocked on a full stdout nobody reads now, and Close alone
+			// waited for it until the runner's timeout (a build that ended at its limit held
+			// the heavy slot and git's whole working set for minutes, #1174).
+			s.cancel()
 			_ = s.Close()
 			<-done
 			return err

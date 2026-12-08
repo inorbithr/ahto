@@ -427,3 +427,46 @@ func FuzzParseCommit(f *testing.F) {
 		_, _, _ = ParseLFSPointer(b)
 	})
 }
+
+// A read that fails mid-round (a build that reached its limit) stops git at once: git is
+// blocked on a full stdout and Close alone would wait for it until the runner's timeout.
+func TestStreamEachErrorStopsGit(t *testing.T) {
+	r := fileRunner(t)
+	work := gittest.Init(t)
+	for i := range 24 {
+		b := make([]byte, 256<<10)
+		for j := range b {
+			b[j] = byte(((j*131 + i*17) ^ (j >> 5)) | 1) // never NUL, never a repeat
+		}
+		if err := os.WriteFile(filepath.Join(work, fmt.Sprintf("f%02d.txt", i)), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, work, "add", ".")
+	gittest.Git(t, work, "commit", "-q", "-m", "big")
+	var ids []OID
+	for _, o := range objects(t, r, filepath.Join(work, ".git")) {
+		if o.Type == "blob" {
+			ids = append(ids, o.OID)
+		}
+	}
+	s, err := r.OpenStream(t.Context(), filepath.Join(work, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	stop := errors.New("limit")
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Each(t.Context(), slices.Values(ids), func(ObjectInfo) bool { return true },
+			func(ObjectInfo, []byte) error { return stop })
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, stop) {
+			t.Errorf("got %v, want the callback's error", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Each did not return: Close waits for a git that nobody reads")
+	}
+}
