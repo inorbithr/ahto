@@ -12,6 +12,7 @@ import (
 
 	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/hidden"
 )
 
 type testSettings struct {
@@ -48,6 +49,7 @@ type testSettings struct {
 		} `yaml:"other"`
 	} `yaml:"dispatch"`
 	Lake struct {
+		Dir string `yaml:"dir"`
 		Git struct {
 			Binary string `yaml:"binary"`
 		} `yaml:"git"`
@@ -66,6 +68,7 @@ type remote struct {
 func (t *testSettings) SetDefaults(env config.Environment) {
 	t.Config.SetDefaults(env)
 	t.Listen = "127.0.0.1:8080"
+	t.Lake.Dir = "/srv/ahto/lake"
 }
 
 func (t testSettings) Validate() error { return t.Config.Validate() }
@@ -370,5 +373,49 @@ func TestProgramLockIsNarrow(t *testing.T) {
 		if _, err := s.UpdateSettings(context.Background(), &settingsv1.UpdateSettingsRequest{Values: map[string]string{k: "x"}}); err != nil {
 			t.Errorf("%s was refused: %v", k, err)
 		}
+	}
+}
+
+// A public gateway keeps every row but blanks, for a caller who is not an admin, what
+// hidden.OnPublic names: paths and the listen address, with the reason. A gateway that is
+// not public, and an admin on a public one, see the values (issue 1292).
+func TestPublicHidesPathsAndAddresses(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		public bool
+		admin  func(context.Context) bool
+		hidden bool
+	}{
+		{"public", true, nil, true},
+		{"public, not admin", true, func(context.Context) bool { return false }, true},
+		{"public, admin", true, func(context.Context) bool { return true }, false},
+		{"loopback", false, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _ := open(t, c.public, nil)
+			s.opts.Admin = c.admin
+			list, err := s.ListSettings(ctx, &settingsv1.ListSettingsRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := byKey(list)
+			for key, want := range map[string]string{"listen": "127.0.0.1:8080", "lake.dir": "/srv/ahto/lake"} {
+				row := rows[key]
+				if row == nil {
+					t.Fatalf("%s: row missing", key)
+				}
+				if c.hidden {
+					if row.GetValue() != "" || row.GetNextValue() != "" || row.GetDefaultValue() != "" || row.GetLockedReason() != hidden.Reason {
+						t.Errorf("%s not hidden: %+v", key, row)
+					}
+				} else if row.GetValue() != want || row.GetLockedReason() == hidden.Reason {
+					t.Errorf("%s = %q (%q), want %q", key, row.GetValue(), row.GetLockedReason(), want)
+				}
+			}
+			if rows["region"] == nil || rows["env"] == nil {
+				t.Error("other rows must stay")
+			}
+		})
 	}
 }

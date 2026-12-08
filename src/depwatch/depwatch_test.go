@@ -314,12 +314,14 @@ func TestTools(t *testing.T) {
 			return []byte(out), nil
 		}
 	}
-	a := &Actions{Run: fake("abc\trefs/tags/v4\nabd\trefs/tags/v4.2.1\nabe\trefs/tags/latest\n\n")}
+	forge := httptest.NewServer(http.NotFoundHandler()) // the redirect probe asks it, never the network
+	defer forge.Close()
+	a := &Actions{Base: forge.URL, Run: fake("abc\trefs/tags/v4\nabd\trefs/tags/v4.2.1\nabe\trefs/tags/latest\n\n")}
 	rels, err := a.Releases(t.Context(), Query{Name: "actions/checkout"})
 	if err != nil || len(rels) != 2 || rels[1].Version != "v4.2.1" {
 		t.Fatalf("actions %+v, %v", rels, err)
 	}
-	if !strings.Contains(calls[0], "git ls-remote --tags --refs https://github.com/actions/checkout GIT_TERMINAL_PROMPT=0") {
+	if !strings.Contains(calls[0], "git -c http.followRedirects=false ls-remote --tags --refs "+forge.URL+"/actions/checkout GIT_TERMINAL_PROMPT=0") {
 		t.Errorf("call %s", calls[0])
 	}
 	for _, bad := range []string{"actions", "-x/y", "a/b/c"} {

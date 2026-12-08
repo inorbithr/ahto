@@ -12,9 +12,14 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
+
+// NoRedirect is the git setting every depwatch fetch carries: git follows no redirect
+// itself, git.SameHostURL asked first and allowed the same-host ones.
+const NoRedirect = "http.followRedirects=false"
 
 // Run runs a command and returns its standard output; a test replaces it.
 type Run func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
@@ -76,7 +81,11 @@ func (a *Actions) Releases(ctx context.Context, q Query) ([]Release, error) {
 	if r == nil {
 		r = run
 	}
-	out, err := r(ctx, []string{"GIT_TERMINAL_PROMPT=0"}, "git", "ls-remote", "--tags", "--refs", base+"/"+q.Name)
+	url, err := git.SameHostURL(ctx, base+"/"+q.Name)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r(ctx, []string{"GIT_TERMINAL_PROMPT=0"}, "git", "-c", NoRedirect, "ls-remote", "--tags", "--refs", url)
 	if err != nil {
 		return nil, err
 	}

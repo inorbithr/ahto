@@ -2,26 +2,26 @@
 // panes on the left (one scrolling row on a phone), rows of label, help and control, the Info panel per
 // setting, the file view and one amber dot for a changed value. The class strings follow the SDK frame.
 //
-// What differs: the rows here only show. The gateway reports env, listen, allow_remote, TLS on or off and the
-// surfaces that are on (GET /v1/base/info); those rows are live and the amber dot marks one that differs from
-// its default. Every other row shows its default, and its Info panel says where to change it. The rows
-// themselves are in settings-data.ts. The one pane that writes is Agents and connections (views/agents-pane.tsx,
+// What differs: the rows here only show. Each is a row of GET /v1/settings (value, default, source, live or restart,
+// locked_reason) with the page's label and help (settings-data.ts); the amber dot marks one that differs from its
+// default. The file view is the same list as YAML. A public server hides its listen address and lake directory. The one pane that writes is Agents and connections (views/agents-pane.tsx,
 // RFC 0016), through the settings API (GET and POST /v1/settings, RFC 0011).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bot, CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
+import { listSettings, type Setting } from "../agents-settings.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { READ_ONLY, RPC, serverText } from "../api.ts";
+import { READ_ONLY, RPC, serverText, useLoad } from "../api.ts";
 import { bytesText, plural } from "../format.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
 import { useNow } from "../pages.tsx";
 import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
-import { type Need, useAllowed, useNotifications } from "../notifications.tsx";
+import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
-import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
+import { ALL, EXTRA, type Pane, type PaneId, HIDDEN, type SettingRow, differs, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
@@ -60,7 +60,6 @@ const GROUPS: [Pane["group"], string][] = [
 const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === v)?.id ?? null;
 /** The pane a need belongs to, for the warn dot in the pane list. */
 const needPane = (n: Need): PaneId => (n.id.startsWith("backend:") ? "backends" : "gateway");
-const changed = (s: SettingRow) => s.live && !same(s.value, s.default);
 
 export function SettingsPage({ pane }: { pane: string }) {
   const [q, setQ] = useState("");
@@ -92,7 +91,9 @@ export function SettingsPage({ pane }: { pane: string }) {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const rows = useMemo(() => rowsFor(info), [info]);
+  const publicState = usePublic();
+  const list = useLoad(listSettings, "settings-page");
+  const rows = useMemo(() => rowsFor(list.data ?? null, publicState), [list.data, publicState]);
   const go = (key: string) => {
     const s = rows.find((x) => x.key === key);
     if (!s) return;
@@ -127,18 +128,18 @@ export function SettingsPage({ pane }: { pane: string }) {
   const shown = needle
     ? ALL.map((p) => ({ pane: p, items: hits(p), extra: extraHit(p) })).filter((x) => x.items.length || x.extra)
     : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p), extra: true }));
-  const live = rows.filter((s) => s.live).length;
+  const live = rows.filter((s) => s.apply === "live").length;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-6">
       <PageHead
         eyebrow="System · settings"
         title="Settings"
-        lede="Every setting in one place, searchable. Each says what it does, its default and what uses it. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and connections are changed here."
+        lede="Every setting in one place, searchable. Each says what it does and its default. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and connections are changed here."
         aside={
           <span className="text-muted-foreground flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
             <Dot tone={gateway.error ? "warn" : "running"} className={cn(!gateway.error && "animate-pulse")} />
-            {gateway.error && !info ? "not answering" : `${rows.length} settings · ${live} live · ${info?.environment ?? "…"}`}
+            {gateway.error && !info ? "not answering" : `${rows.length} settings · ${live} apply live · ${info?.environment ?? "…"}`}
           </span>
         }
       />
@@ -158,7 +159,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                 if (first) go(first.key);
               }
             }}
-            placeholder="Search settings, keys or what uses them"
+            placeholder="Search settings or keys"
             aria-label="Search settings"
             className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
           />
@@ -176,7 +177,7 @@ export function SettingsPage({ pane }: { pane: string }) {
 
         {gateway.error && !info && (
           <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
-            <CircleAlert className="text-warning size-4" /> The gateway is not answering, so every row shows its default value. Start it with `ahto serve`, then reload the page.
+            <CircleAlert className="text-warning size-4" /> The gateway is not answering, so no row has a value. Start it with `ahto serve`, then reload the page.
           </p>
         )}
 
@@ -200,7 +201,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                 const n = needle ? hits(p).length + (extraHit(p) && !mine.length ? 1 : 0) : null;
                 const active = !needle && open === p.id;
                 const flagged = needs.some((x) => needPane(x) === p.id);
-                const edited = mine.some(changed);
+                const edited = mine.some(differs);
                 return (
                   <li key={p.id} className="shrink-0">
                     <button
@@ -241,7 +242,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                   <PaneTitle pane={p} onOpen={needle ? () => (setQ(""), setOpen(p.id)) : undefined} />
                   {(!needle || !items.length) && <PaneLive id={p.id} g={gateway.data} error={gateway.error} />}
                   {items.length > 0 && <Rows items={items} focus={focus} dev={dev} />}
-                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} rows={rows} g={gateway.data} error={gateway.error} />}
+                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={publicState} g={gateway.data} error={gateway.error} />}
                 </section>
               ))
             ) : (
@@ -326,12 +327,12 @@ function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: stri
 }
 
 /** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
-function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows: SettingRow[]; g: Gateway | null; error: string | null }) {
-  if (id === "lake") return <LakePane rows={rows} />;
+function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean | null; g: Gateway | null; error: string | null }) {
+  if (id === "lake") return <LakePane />;
   if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
   if (id === "interface") return <InterfacePane />;
   if (id === "mode") return <ModePane dev={dev} />;
-  if (id === "developer") return <DeveloperPane rows={rows} />;
+  if (id === "developer") return <DeveloperPane list={list} pub={pub} />;
   if (id === "about")
     return (
       <>
@@ -376,27 +377,15 @@ function ScheduleRow({ r }: { r: RepoLake }) {
 }
 
 /** Lake and repositories: the lake's own numbers, where it is kept, and each repository's sync schedule. */
-function LakePane({ rows }: { rows: SettingRow[] }) {
+function LakePane() {
   const lake = useLake();
   const t = lake.data ? totalsOf(lake.data) : null;
-  const path = rows.find((s) => s.key === "adapters.duckdb.path");
-  const where = typeof path?.value === "string" ? path.value : "";
   return (
     <>
       {liveCard(
         <>
           <LiveRow label="Name" desc="What the lake is called.">
             <Value>Local lake</Value>
-          </LiveRow>
-          <LiveRow
-            label="Kept in"
-            desc={
-              <>
-                The DuckDB database file (<span className="font-mono">adapters.duckdb.path</span>). Empty keeps the lake in memory, gone after a restart.
-              </>
-            }
-          >
-            <Value>{where ? `${where}${path?.live ? "" : " (default)"}` : `in memory${path?.live ? "" : " (default)"}`}</Value>
           </LiveRow>
           <LiveRow label="Holds" desc="Counted from the lake as it is now.">
             <Value>
@@ -490,9 +479,9 @@ function InterfacePane() {
   );
 }
 
-function DeveloperPane({ rows }: { rows: SettingRow[] }) {
+function DeveloperPane({ list, pub }: { list: Setting[]; pub: boolean | null }) {
   const [asText, setAsText] = useState(true);
-  const file = useMemo(() => yamlOf(rows), [rows]);
+  const file = useMemo(() => yamlOf(list, hiddenKeys(list, pub)), [list, pub]);
   return (
     <>
       <Card className={GLASS} bodyClass="p-0">
@@ -500,8 +489,8 @@ function DeveloperPane({ rows }: { rows: SettingRow[] }) {
           <div className="min-w-0 flex-1">
             <p className="text-[13.5px] font-medium">The file as text</p>
             <p className="text-muted-foreground text-[12.5px]">
-              The settings as a config YAML, for <span className="font-mono">--config</span> or AHTO_CONFIG. Values the gateway reports are as it runs; the rest are
-              marked default. <span className="font-mono">ahto config</span> prints the settings in effect.
+              Every key the gateway lists (GET /v1/settings) as a config YAML, for <span className="font-mono">--config</span> or AHTO_CONFIG, with the value in
+              effect; keys nothing sets are marked default. <span className="font-mono">ahto config</span> prints the same.
             </p>
           </div>
           <button type="button" className={outlineButton} onClick={() => setAsText(!asText)}>
@@ -541,24 +530,21 @@ function Rows({ items, focus, dev }: { items: SettingRow[]; focus: string | null
 function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
   const [info, setInfo] = useState(false);
   const shown = info || dev;
-  const differs = changed(s);
+  const moved = differs(s);
   return (
     <li id={`setting-${s.key}`} className={cn("@container px-4 py-2.5 transition-shadow", focus && "ring-ring/40 rounded-lg ring-2")}>
       <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-4">
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2">
             <span className="text-[13.5px] font-medium">{s.label}</span>
-            {differs && (
+            {moved && (
               <span
-                title={`Changed from the default, ${show(s.default)}`}
+                title={`Changed from the default, ${show(s.default_value)}`}
                 aria-label="Changed from the default"
                 className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]"
               />
             )}
-            {s.tags?.map((t) => (
-              <Tag key={t}>{t}</Tag>
-            ))}
-            {!s.live && <Tag className="text-muted-foreground">default</Tag>}
+            {s.hidden ? !s.wait && <Tag className="text-muted-foreground">hidden</Tag> : known(s) && s.source === "default" && <Tag className="text-muted-foreground">default</Tag>}
             {dev && <span className="text-muted-foreground truncate font-mono text-[11px]">{s.key}</span>}
           </p>
           <p className="text-muted-foreground truncate text-[12.5px]" title={s.help}>
@@ -584,25 +570,32 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
         <div className="bg-muted/50 mt-2 rounded-md px-3 py-2 text-[12px]">
           <p className="text-muted-foreground">{s.help}</p>
           <p className="text-muted-foreground mt-1 font-mono text-[11px]">
-            {s.key} · default {show(s.default)}
+            {s.key}
+            {s.hidden ? "" : ` · default ${show(s.default_value)}`}
             {s.options ? ` · one of ${s.options.join(", ")}` : ""}
           </p>
-          <p className="text-muted-foreground mt-1">Used by: {s.used_by.join(", ")}</p>
           <p className="text-muted-foreground mt-1">
-            {s.live
-              ? "As the running gateway reports it (GET /v1/base/info)."
-              : "Not read live: the gateway does not report this yet, so this is the default. `ahto config` prints the value in effect."}
+            {s.hidden
+              ? `${HIDDEN}: the gateway does not report it here.`
+              : known(s)
+                ? `As the gateway reports it (GET /v1/settings), from ${s.source}. ${s.apply === "live" ? "A change applies at once." : "A change needs a restart."}`
+                : "The gateway has not answered, so there is no value."}
           </p>
           <p className="text-muted-foreground mt-1">
-            Change it:{" "}
-            {s.change ? (
-              s.change
+            {s.locked_reason ? (
+              <>Locked: {s.locked_reason}.</>
             ) : (
               <>
-                set <span className="font-mono text-[11px]">{s.key}</span> in the config YAML or <span className="font-mono text-[11px]">{s.env}</span>
+                Change it: set <span className="font-mono text-[11px]">{s.key}</span> in the config YAML
+                {s.env && (
+                  <>
+                    {" "}
+                    or <span className="font-mono text-[11px]">{s.env}</span>
+                  </>
+                )}
+                , then {s.apply === "live" ? "it applies at once" : "restart the gateway"}.
               </>
             )}
-            , then restart the gateway.
           </p>
         </div>
       )}
@@ -612,14 +605,15 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
 
 /** The value, read only, in the look of the shell's controls: a switch, or a field dimmed while it is the default. */
 function Control({ s }: { s: SettingRow }) {
-  if (s.kind === "bool") return <Switch on={s.value === true} label={s.label} />;
+  if (isBool(s) && !s.hidden) return <Switch on={s.value === "true"} label={s.label} />;
+  const text = valueText(s);
   return (
     <input
       readOnly
-      value={show(s.value)}
+      value={text}
       aria-label={s.label}
-      title={show(s.value)}
-      className={cn(FIELD, "font-mono text-[12.5px]", !s.live && "text-muted-foreground")}
+      title={text}
+      className={cn(FIELD, "font-mono text-[12.5px]", (s.hidden || s.source === "default" || !known(s)) && "text-muted-foreground")}
     />
   );
 }
