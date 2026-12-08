@@ -115,13 +115,20 @@ func Discover(ctx context.Context, s lake.Settings, in Input, sel Selection) (Pl
 	}
 	r := in.runner
 	var err error
+	if s.Git.NoRedirects {
+		// A fetch a remote caller started reaches the host it names: a redirect within the
+		// host is followed here, one to another host stops the crawl (issue #1239).
+		if p.Remote.FetchURL, err = git.SameHostURL(ctx, in.Remote.FetchURL); err != nil {
+			return p, fmt.Errorf("crawl: %q: %w", in.Arg, err)
+		}
+	}
 	if p.Git, err = r.RequireVersion(ctx); err != nil {
 		return p, err
 	}
 	if level, msg := git.CheckVersion(p.Git); level == git.CheckWarn {
 		p.Warning = msg
 	}
-	if p.Advertised, err = r.LsRemote(ctx, in.Remote.FetchURL, sel.Patterns()); err != nil {
+	if p.Advertised, err = r.LsRemote(ctx, p.Remote.FetchURL, sel.Patterns()); err != nil {
 		if in.Remote.Scheme == "file" {
 			log.Debug().Err(err).Msg("git ls-remote of a local path failed")
 			return p, fmt.Errorf("crawl: %q is not a git repository git can read (exit %d; --log-level debug shows git's message)", in.Arg, git.ExitCode(err))

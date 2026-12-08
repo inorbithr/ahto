@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"crypto"
 	"net/http"
 	"slices"
 	"strings"
@@ -228,7 +229,7 @@ func TestGrantByName(t *testing.T) {
 	}
 
 	for _, bad := range []*identityv1.GrantRoleRequest{
-		{PrincipalId: "p2", Grants: []string{"source.write"}}, // not served yet
+		{PrincipalId: "p2", Grants: []string{"runs.dispatch"}, Resource: "github.com/acme/*"}, // network-wide, like tasks.write (D3)
 		{PrincipalId: "p2", Grants: []string{"tasks"}},
 		{PrincipalId: "p2"},
 		{Grants: []string{"read"}},
@@ -240,7 +241,7 @@ func TestGrantByName(t *testing.T) {
 		}
 	}
 	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"nope"}})
-	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, tasks.write") {
+	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, tasks.write, source.write, runs.dispatch") {
 		t.Errorf("unknown grant: %q", msg)
 	}
 }
@@ -289,7 +290,7 @@ func TestGrantsOfCallerAndCallNote(t *testing.T) {
 		{"p1", RoleMember, "", []string{"read"}},
 		{"p2", RoleTasksWrite, "", []string{"tasks.write"}},
 		{"p3", RoleMember | RoleTasksWrite, "", []string{"read", "tasks.write"}},
-		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write"}},
+		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write", "source.write", "runs.dispatch"}},
 	} {
 		if got := f.svc.Grants(incoming(sessionID(t, f.session(t, f.person(t, r.id, r.roles, r.glob))))); !slices.Equal(got, r.want) {
 			t.Errorf("%s holds %v, want %v", r.id, got, r.want)
@@ -328,4 +329,124 @@ func incoming(session string) context.Context {
 		md.Set(protocol.MDSession, session)
 	}
 	return metadata.NewIncomingContext(context.Background(), md)
+}
+
+// A bit an invite gave is taken back like a grant's (atlas/rfc/0047, P2, issue 1190): by the
+// join's id, or by naming the person and the grant, which takes it from every entry that
+// gives it and keeps what else that entry gave. The first ungrant of a join fences the log to
+// reader 6.
+func TestRevokeRoleOfAJoin(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	join := func() (person string, key []byte, joinID string) {
+		inv, err := f.client.CreateInvite(as, &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER, Grants: []string{"tasks.write"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev := newDevice(t)
+		resp, _, err := f.accept(ctx(origin, ""), inv.GetToken(), dev, possession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, _ = p2p.KeyV2(dev)
+		person = resp.GetPerson().GetId()
+		for _, g := range resp.GetPerson().GetGrants() {
+			joinID = g.GetId()
+		}
+		return
+	}
+	held := func(key []byte) p2p.RoleSet { g, _ := f.log.Snapshot().Credential(key); return g.Roles }
+	kinds := func(n int) (out []uint8) {
+		all := f.log.Since(uint64(len(f.log.Since(0)) - n))
+		for _, raw := range all {
+			e, _ := p2p.ParseV2(raw)
+			out = append(out, e.Kind)
+		}
+		return
+	}
+
+	// By name: the join's tasks.write goes, read stays (granted again), the person stays.
+	bob, bobKey, joinID := join()
+	if held(bobKey) != RoleMember|RoleTasksWrite || joinID == "" {
+		t.Fatalf("after the join: %b %q", held(bobKey), joinID)
+	}
+	if got := f.log.Snapshot().Rotation().MinReader; got >= p2p.UngrantJoinReader {
+		t.Fatalf("the log needs reader %d before any ungrant of a join", got)
+	}
+	resp, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: bob, Grants: []string{"tasks.write"}})
+	if err != nil || !slices.Equal(resp.GetGrantIds(), []string{joinID}) {
+		t.Fatalf("revoke by name: %v %v", resp, err)
+	}
+	if got := held(bobKey); got != RoleMember {
+		t.Fatalf("bob holds %b after, want read only", got)
+	}
+	if g, _ := f.log.Snapshot().Credential(bobKey); !g.Live {
+		t.Error("the person was revoked, not only the bit")
+	}
+	if got := kinds(3); !slices.Equal(got, []uint8{p2p.KindMinReader, p2p.KindGrant, p2p.KindUngrant}) {
+		t.Errorf("entries written: %v, want the reader fence, the roles kept, the ungrant", got)
+	}
+	if got := f.log.Snapshot().Rotation().MinReader; got != p2p.UngrantJoinReader {
+		t.Errorf("min reader %d, want %d", got, p2p.UngrantJoinReader)
+	}
+	// Nothing left to take: NotFound. And no second fence for a later ungrant.
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: bob, Grants: []string{"tasks.write"}}); status.Code(err) != codes.NotFound {
+		t.Errorf("a grant the person no longer holds: %v", err)
+	}
+
+	// Two sources of one bit: a grant and the join. Revoking the bit takes both.
+	carl, carlKey, _ := join()
+	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: carl, Grants: []string{"tasks.write"}}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: carl, Grants: []string{"tasks.write"}}); err != nil || len(resp.GetGrantIds()) != 2 {
+		t.Fatalf("revoke a bit from two sources: %v %v", resp, err)
+	}
+	if got := held(carlKey); got != RoleMember {
+		t.Errorf("carl holds %b, a bit survived in a source", got)
+	}
+
+	// By the join's id.
+	dan, danKey, danJoin := join()
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: danJoin}); err != nil {
+		t.Fatal(err)
+	}
+	if got := held(danKey); got != 0 {
+		t.Errorf("%s holds %b after its join was taken back", dan, got)
+	}
+
+	// The last admin keeps admin, and a refused ungrant loses nothing.
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: "p1", Grants: []string{"network.admin"}}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("the last admin's admin: %v", err)
+	}
+	if got, _ := f.log.Snapshot().Credential(mustKey(t, admin)); got.Roles&RoleAdmin == 0 {
+		t.Error("the last admin lost admin")
+	}
+
+	for name, req := range map[string]*identityv1.RevokeRoleRequest{
+		"neither":       {},
+		"both":          {GrantId: danJoin, PrincipalId: bob, Grants: []string{"read"}},
+		"no grants":     {PrincipalId: bob},
+		"no person":     {Grants: []string{"read"}},
+		"unknown grant": {PrincipalId: bob, Grants: []string{"nope"}},
+		"not a hash":    {GrantId: "zz"},
+	} {
+		if _, err := f.client.RevokeRole(as, req); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{PrincipalId: "nobody", Grants: []string{"read"}}); status.Code(err) != codes.NotFound {
+		t.Errorf("an unknown person: %v", err)
+	}
+}
+
+func mustKey(t *testing.T, dev crypto.Signer) []byte {
+	t.Helper()
+	k, err := p2p.KeyV2(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

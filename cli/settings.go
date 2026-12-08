@@ -167,6 +167,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	if m != nil {
+		ags.SetStanding(m.svc.Standing) // a caller that is not an admin reads the runs it started
+	}
 	dec := decide.NewServer(cfg.Decide, ags)
 	dec.SetPublic(cfg.Public)
 	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })

@@ -15,6 +15,9 @@ import { docUrl } from "../docs-data.ts";
 import { agoText } from "../format.ts";
 import {
   addPasskey,
+  dismissPasskeyOffer,
+  passkeySignInError,
+  shouldOfferPasskey,
   clientText,
   codeFromHash,
   codeInput,
@@ -26,8 +29,9 @@ import {
   leaseText,
   listCredentials,
   listSessions,
-  passkeyHost,
-  passkeysHere,
+  canUsePasskey,
+  rememberPasskey,
+  signInOffer,
   type Person,
   personName,
   revokeSession,
@@ -64,10 +68,15 @@ const GateKind = createContext<IdState["kind"] | null>(null);
 export function IdentityGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<IdState | null>(null);
   const [failed, setFailed] = useState("");
+  const [offer, setOffer] = useState(false);
   // One check at a time: a check asked for while one runs runs once after it, so an answer from before a
   // sign-in never lands after it.
   const running = useRef(false);
   const again = useRef(false);
+  // "Is this server public?" is GetInfo.public (ADR 0005), asked once before the first session read: a public
+  // server has no identity service, and the UI does not request what it refuses. A failed read is not asked
+  // again here (a 401 would fire SIGNIN_EVENT, which would only run this check again).
+  const isPublic = useRef<boolean | null>(null);
   const check = useCallback(async () => {
     if (running.current) {
       again.current = true;
@@ -79,6 +88,11 @@ export function IdentityGate({ children }: { children: ReactNode }) {
         again.current = false;
         let got: SessionAnswer | null = null;
         let err: unknown = null;
+        if (isPublic.current === null) isPublic.current = await getInfo().then((i) => i.public === true, () => false);
+        if (isPublic.current) {
+          setState({ kind: "off" });
+          continue;
+        }
         try {
           got = await getSession();
         } catch (e) {
@@ -92,6 +106,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
         if (code && (next.kind === "signin" || (next.kind === "in" && next.session.needs_reauth))) {
           try {
             next = identityState(await signInWithCode(code), null);
+            setOffer(shouldOfferPasskey(location));
           } catch (e) {
             setFailed(signInError(e));
           }
@@ -128,8 +143,9 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     if (outages > 0 && kind.current === "error") void check();
   }, [outages, check]);
 
-  const signedIn = useCallback((a: SessionAnswer) => {
+  const signedIn = useCallback((a: SessionAnswer, how?: "code" | "passkey") => {
     setFailed("");
+    setOffer(how === "code" && shouldOfferPasskey(location));
     setState(identityState(a, null));
   }, []);
   const out = useCallback(async () => {
@@ -148,25 +164,48 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     <IdentityContext.Provider value={{ person: state.person, session: state.session, signOut: out }}>
       {children}
       <LeaseBanner />
+      {offer ? <PasskeyOffer person={state.person} done={() => setOffer(false)} /> : null}
     </IdentityContext.Provider>
   );
 }
 
 /** The whole window while nobody is signed in: a passkey, or the one-time code from `ahto ui`. */
-export function SignInPage({ failed, again, onIn, onOut }: { failed: string; again?: Person; onIn: (a: SessionAnswer) => void; onOut?: () => void }) {
+export function SignInPage({ failed, again, onIn, onOut }: { failed: string; again?: Person; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOut?: () => void }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"" | "code" | "passkey">("");
   const [error, setError] = useState(failed);
   useEffect(() => setError(failed), [failed]);
-  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+  // One primary action (identity.ts signInOffer). A passkey this browser has used leads, with the code behind a
+  // link. Otherwise the code leads and the passkey is a second outline button below it (a passkey synced from
+  // another device is not recorded here). No passkey at all on an IP host or without WebAuthn.
+  const offer = signInOffer(location);
+  const passkeyFirst = offer.passkeyFirst;
+  const [showCode, setShowCode] = useState(false);
+  // A failed passkey opens the code form and moves focus to it (the effect runs after the form is there).
+  const codeField = useRef<HTMLInputElement>(null);
+  const [focusCode, setFocusCode] = useState(0);
+  useEffect(() => {
+    if (focusCode > 0) codeField.current?.focus();
+  }, [focusCode]);
+  const codeOpen = !passkeyFirst || showCode;
+  const passkeyButton = (
+    <button type="button" className={cn(outlineButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
+      <KeyRound aria-hidden />
+      {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
+    </button>
+  );
 
   const run = async (kind: "code" | "passkey", f: () => Promise<SessionAnswer>) => {
     setBusy(kind);
     setError("");
     try {
-      onIn(await f());
+      onIn(await f(), kind);
     } catch (e) {
-      setError(signInError(e));
+      if (kind === "passkey") {
+        setError(passkeySignInError(e));
+        setShowCode(true);
+        setFocusCode((n) => n + 1);
+      } else setError(signInError(e));
       setBusy("");
     }
   };
@@ -184,52 +223,57 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
           <p className="text-muted-foreground text-[13px] leading-relaxed">
             {again
               ? `This network asks for a fresh sign-in every so often. Sign in again as ${personName(again)} to go on.`
-              : "This gateway is in a private network. Sign in with a passkey, or with a one-time code."}
+              : passkeyFirst
+                ? "This gateway is in a private network. Sign in with your passkey."
+                : "This gateway is in a private network. Sign in with a one-time code."}
           </p>
         </div>
         <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">
-          {canPasskey ? (
-            <>
-              <button type="button" className={cn(primaryButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
-                <KeyRound aria-hidden />
-                {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
-              </button>
-              <div className="text-muted-foreground flex items-center gap-3 text-[11.5px]">
-                <span className="h-px flex-1 bg-current opacity-20" />
-                or a one-time code
-                <span className="h-px flex-1 bg-current opacity-20" />
-              </div>
-            </>
-          ) : null}
-          <form onSubmit={submit} className="space-y-2">
-            <label htmlFor="signin-code" className={EYEBROW}>
-              One-time code
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="signin-code"
-                value={code}
-                onChange={(e) => setCode(codeInput(e.target.value))}
-                autoComplete="one-time-code"
-                autoCapitalize="characters"
-                spellCheck={false}
-                inputMode="text"
-                placeholder="ABCD2345"
-                aria-describedby="signin-code-help"
-                className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
-              />
-              <button type="submit" className={cn(canPasskey ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
-                {busy === "code" ? "Signing in…" : "Sign in"}
-              </button>
-            </div>
-            <p id="signin-code-help" className="text-muted-foreground text-[12px] leading-relaxed">
-              Run <code className="bg-muted rounded px-1 py-0.5 font-mono text-[11.5px]">ahto ui</code> on the gateway&apos;s machine. It prints a code
-              that works once, for a few minutes, and opens this page signed in.
+          {offer.localhost ? (
+            <p className="text-muted-foreground text-[12px] leading-relaxed">
+              Passkeys need a host name, not an IP address.{" "}
+              <a href={offer.localhost} className="text-foreground underline underline-offset-2">
+                Open this page on localhost
+              </a>{" "}
+              to use one.
             </p>
-          </form>
-          {!canPasskey && passkeysHere() ? (
-            <p className="text-muted-foreground text-[12px] leading-relaxed">Passkeys need a host name. Open this page on localhost or the gateway&apos;s domain to use one.</p>
           ) : null}
+          {passkeyFirst ? passkeyButton : null}
+          {passkeyFirst && !showCode ? (
+            <button type="button" className="text-muted-foreground hover:text-foreground mx-auto block text-[12.5px] underline-offset-2 hover:underline" onClick={() => setShowCode(true)}>
+              No passkey here? Use a one-time code
+            </button>
+          ) : null}
+          {codeOpen ? (
+            <form onSubmit={submit} className="space-y-2">
+              <label htmlFor="signin-code" className={EYEBROW}>
+                One-time code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="signin-code"
+                  ref={codeField}
+                  value={code}
+                  onChange={(e) => setCode(codeInput(e.target.value))}
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  inputMode="text"
+                  placeholder="ABCD2345"
+                  aria-describedby="signin-code-help"
+                  className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
+                />
+                <button type="submit" className={cn(passkeyFirst ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
+                  {busy === "code" ? "Signing in…" : "Sign in"}
+                </button>
+              </div>
+              <p id="signin-code-help" className="text-muted-foreground text-[12px] leading-relaxed">
+                Run <code className="bg-muted rounded px-1 py-0.5 font-mono text-[11.5px]">ahto ui</code> on the gateway&apos;s machine. It prints a code
+                that works once, for a few minutes, and opens this page signed in.
+              </p>
+            </form>
+          ) : null}
+          {offer.passkey && !passkeyFirst ? passkeyButton : null}
           {error ? (
             <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
               {error}
@@ -243,6 +287,49 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
         ) : null}
       </div>
     </main>
+  );
+}
+
+/** The one add-passkey action, for the account menu and the notice after a code sign-in (identity.ts addPasskey). */
+const addPasskeyHere = (person: Person) => addPasskey(person, clientText(navigator.userAgent));
+
+/** Offered once after a one-time-code sign-in on a host that can hold a passkey. Dismissing is remembered
+ *  (identity.ts dismissPasskeyOffer); the account menu keeps "Add a passkey". */
+export function PasskeyOffer({ person, done }: { person: Person; done: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dismiss = () => {
+    dismissPasskeyOffer();
+    done();
+  };
+  const add = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await addPasskeyHere(person);
+      done();
+    } catch (e) {
+      setError(signInError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="status" className="bg-card fixed right-3 bottom-3 z-50 w-[min(24rem,calc(100vw-1.5rem))] rounded-lg border p-3.5 text-[12.5px] shadow-md">
+      <p className="leading-relaxed">
+        Add a passkey to sign in without a code? It is saved for <span className="font-mono">{location.hostname}</span> and reaches your other devices only through your
+        password manager&apos;s sync.
+      </p>
+      {error ? <p className="mt-2 text-red-700 dark:text-red-300">{error}</p> : null}
+      <div className="mt-2.5 flex gap-2">
+        <button type="button" className={cn(outlineButton, "h-8")} disabled={busy} onClick={() => void add()}>
+          <KeyRound aria-hidden />
+          {busy ? "Waiting for the passkey…" : "Add a passkey"}
+        </button>
+        <button type="button" className="text-muted-foreground hover:text-foreground px-2 text-[12.5px]" disabled={busy} onClick={dismiss}>
+          Not now
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -318,7 +405,10 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
         (e) => signal?.aborted || setError(signInError(e)),
       );
       listCredentials(me.person.id, signal).then(
-        (r) => setKeys(r.credentials ?? []),
+        (r) => {
+          setKeys(r.credentials ?? []);
+          if (r.credentials?.some((k) => k.kind === "KIND_PASSKEY")) rememberPasskey();
+        },
         (e) => signal?.aborted || setError(signInError(e)),
       );
     },
@@ -342,7 +432,7 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
       setBusy("");
     }
   };
-  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+  const canPasskey = canUsePasskey(location);
   const since = me.session.created_at ? Date.parse(me.session.created_at) : NaN;
 
   return (
@@ -424,7 +514,7 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
             className={cn(outlineButton, "w-full")}
             disabled={!canPasskey || !!busy}
             title={canPasskey ? undefined : "Passkeys need a host name: open this page on localhost or the gateway's domain."}
-            onClick={() => void act("passkey", () => addPasskey(me.person, clientText(navigator.userAgent)))}
+            onClick={() => void act("passkey", () => addPasskeyHere(me.person))}
           >
             <Plus aria-hidden />
             {busy === "passkey" ? "Waiting for the passkey…" : "Add a passkey"}

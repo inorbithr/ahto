@@ -583,14 +583,20 @@ class GrantRoleResponse(_message.Message):
     def __init__(self, grant: _Optional[_Union[Grant, _Mapping]] = ...) -> None: ...
 
 class RevokeRoleRequest(_message.Message):
-    __slots__ = ("grant_id",)
+    __slots__ = ("grant_id", "principal_id", "grants")
     GRANT_ID_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     grant_id: str
-    def __init__(self, grant_id: _Optional[str] = ...) -> None: ...
+    principal_id: str
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, grant_id: _Optional[str] = ..., principal_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RevokeRoleResponse(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("grant_ids",)
+    GRANT_IDS_FIELD_NUMBER: _ClassVar[int]
+    grant_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, grant_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RevokeRequest(_message.Message):
     __slots__ = ("person_id", "credential_id", "workload_id", "invite_id", "reason")

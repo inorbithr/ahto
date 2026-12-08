@@ -97,7 +97,10 @@ func TestLastAdminAtApply(t *testing.T) {
 		"revoke person": func(f *fixture, id string) (p2p.Draft, error) {
 			return f.svc.revoke(&identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_PersonId{PersonId: id}})
 		},
-		"revoke role": func(f *fixture, id string) (p2p.Draft, error) { return f.svc.ungrant(grantOf(f, id)) },
+		"revoke role": func(f *fixture, id string) (p2p.Draft, error) {
+			st, err := f.svc.ungrant(grantOf(f, id))
+			return st.draft, err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

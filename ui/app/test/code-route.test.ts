@@ -1,7 +1,7 @@
 // The code browser's routes in src/code-route.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCode, isCommitId, monthHref,
+import { OVERVIEW_TABS, overviewTabAt, overviewTabHref, formatCode, isCommitId, monthHref,
   withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, renamedHref, repoLinkOf, repoPathOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
@@ -175,4 +175,29 @@ test("repoPathOf: where a relative href sits in the repository, a folder marked"
   assert.equal(repoPathOf("README.md", "../x"), null);
   assert.equal(repoPathOf("README.md", "https://golang.org/a.jpg"), null);
   assert.equal(repoPathOf("README.md", "//host/a.png"), null);
+});
+
+test("overview tabs: each tab is its own ?tab= address, Overview is none, an unknown one reads as Overview", () => {
+  const at = "#/code/github.com%2Fgolang%2Fgo";
+  assert.deepEqual(OVERVIEW_TABS.map((t) => overviewTabHref(at, t)), [at, `${at}?tab=activity`, `${at}?tab=hotspots`, `${at}?tab=people`, `${at}?tab=security`]);
+  for (const t of OVERVIEW_TABS) assert.equal(overviewTabAt(overviewTabHref(at, t)), t);
+  assert.equal(overviewTabAt(`${at}?tab=nonesuch`), "Overview");
+  assert.equal(overviewTabAt(`${at}?tab=`), "Overview");
+  assert.equal(overviewTabAt(at), "Overview");
+  // the other query values stay, in their order, and a tab replaces the one before
+  assert.equal(overviewTabHref(`${at}?month=2026-11&tab=people`, "Hot spots"), `${at}?month=2026-11&tab=hotspots`);
+  assert.equal(overviewTabHref(`${at}?month=2026-11&tab=people`, "Overview"), `${at}?month=2026-11`);
+  // the route itself ignores the query, so the tab survives parse and format
+  assert.deepEqual(parseCode("github.com%2Fgolang%2Fgo", "tab=hotspots"), { view: "overview", repo: "github.com/golang/go", ref: "", path: "" });
+});
+
+test("security tabs: the same ?tab= scheme, a tab change drops the open advisory and keeps the lens address", () => {
+  const at = "#/code/github.com%2Fgolang%2Fgo/security/HEAD";
+  for (const k of ["findings", "dependencies", "advisories", "maintenance", "sources"]) {
+    const h = withQuery(`${at}?tab=overview&id=GHSA-1`, { tab: k, id: null });
+    assert.equal(h, `${at}?tab=${k}`);
+    assert.equal(new URLSearchParams(h.split("?")[1]).get("tab"), k);
+  }
+  assert.equal(withQuery(`${at}?tab=findings&fsev=high`, { tab: null, id: null }), `${at}?fsev=high`);
+  assert.deepEqual(parseCode("github.com%2Fgolang%2Fgo/security/HEAD", "tab=sources"), { view: "security", repo: "github.com/golang/go", ref: "HEAD", path: "" });
 });

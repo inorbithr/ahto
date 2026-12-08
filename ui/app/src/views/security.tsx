@@ -19,6 +19,7 @@ import {
   busFactor,
   changeMap,
   codeCheck,
+  feedFailed,
   ecosystems,
   foldersLine,
   gradedCount,
@@ -140,7 +141,7 @@ function useSafety(here: At, now: number) {
           ? "GetUpkeep for this path"
           : up.data.last === undefined
             ? "the lake has no commits for this path"
-            : `last change ${dayText(up.data.last)}, ${monthsText(up.data.idle)} ago`,
+            : `last change ${dayText(up.data.last)}${up.data.idle ? `, ${monthsText(up.data.idle)} ago` : ", this month"}`,
     ),
     up.data
       ? ownershipCheck(busFactor(up.data.active), up.data.active.length)
@@ -159,7 +160,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
   const base = formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: here.path });
   return (
     <div className="@container flex flex-col gap-3">
-      {posture.error && !p ? <Note>ahto could not grade this commit: {posture.error}.</Note> : null}
+      {posture.error && !p ? <Note>ahto could not check this commit: {posture.error}.</Note> : null}
       <Verdict posture={p} checks={checks} base={base} />
       <PostureKpis posture={p} graded={graded.data ?? null} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
       <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
@@ -276,7 +277,7 @@ function levelWord(checks: readonly Check[], feeds?: FeedState) {
  *  its own timer; the page only reads (no sync button: the public site is read-only). */
 function SourcesTab({ sources, error, now }: { sources: GetSourcesResponse | null; error: string | null; now: number }) {
   const rows = sources?.sources ?? [];
-  const failed = rows.filter((s) => s.status !== "ok").length;
+  const failed = rows.filter(feedFailed).length;
   const records = rows.reduce((n, s) => n + int(s.records), 0);
   const bytes = rows.reduce((n, s) => n + int(s.bytes), 0);
   const oldest = rows.length ? Math.min(...rows.map((s) => ms(s.fetched) ?? 0)) : 0;
@@ -311,7 +312,7 @@ function SourcesTab({ sources, error, now }: { sources: GetSourcesResponse | nul
               </thead>
               <tbody className="divide-y">
                 {rows.map((s) => {
-                  const ok = s.status === "ok";
+                  const bad = feedFailed(s);
                   const fetched = ms(s.fetched);
                   const changed = ms(s.changed);
                   return (
@@ -322,16 +323,16 @@ function SourcesTab({ sources, error, now }: { sources: GetSourcesResponse | nul
                         {s.error ? <span className="text-destructive block text-[11.5px] text-pretty">{s.error}</span> : null}
                       </td>
                       <td className="px-3 py-2">
-                        <span className={cn("inline-flex items-center gap-1.5", ok ? "text-success" : "text-destructive")}>
-                          <Dot tone={ok ? "ok" : "bad"} />
-                          {ok ? "Synced" : s.status || "Failed"}
+                        <span className={cn("inline-flex items-center gap-1.5", bad ? "text-destructive" : "text-success")}>
+                          <Dot tone={bad ? "bad" : "ok"} />
+                          {bad ? (s.status && s.status !== "failed" ? s.status : "Failed") : s.status === "unchanged" ? "Unchanged" : "Synced"}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums">{num(int(s.records))}</td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">{bytesText(int(s.bytes))}</td>
+                      <td className="px-3 py-2 text-right font-mono whitespace-nowrap tabular-nums">{bytesText(int(s.bytes))}</td>
                       <td className="text-muted-foreground px-3 py-2 whitespace-nowrap">{fetched ? `${ageShort(now - fetched)} ago` : DASH}</td>
                       <td className="text-muted-foreground px-3 py-2 whitespace-nowrap">{changed ? dayText(changed) : DASH}</td>
-                      <td className="text-muted-foreground px-3.5 py-2 text-right font-mono tabular-nums">{s.durationMs ? `${(int(s.durationMs) / 1000).toFixed(1)} s` : DASH}</td>
+                      <td className="text-muted-foreground px-3.5 py-2 text-right font-mono whitespace-nowrap tabular-nums">{s.durationMs ? `${(int(s.durationMs) / 1000).toFixed(1)} s` : DASH}</td>
                     </tr>
                   );
                 })}
@@ -390,10 +391,10 @@ function UpkeepPanel({
           </p>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] @xl:grid-cols-3">
             <Fact k="Last change" v={d.last !== undefined ? dayText(d.last) : DASH} />
-            <Fact k="Without a change" v={d.last !== undefined ? monthsText(d.idle) : DASH} />
+            <Fact k="Without a change" v={d.last !== undefined ? (d.idle ? monthsText(d.idle) : "Under a month") : DASH} />
             <Fact k="Commits, 12 mo" v={lastYear === null ? DASH : num(lastYear)} />
             <Fact k="People in all" v={num(d.authors)} />
-            <Fact k="Bus factor, 12 mo" v={bus.n ? `${num(bus.n)} of ${num(d.active.length)}` : DASH} />
+            <Fact k="Bus factor" v={bus.n ? `${num(bus.n)} of ${num(d.active.length)}` : DASH} />
             <Fact k="Judged at" v={dayText(d.asOf)} />
           </dl>
           {months?.some((m) => m.commits) ? <Activity months={months} /> : null}
@@ -401,7 +402,7 @@ function UpkeepPanel({
             <div className="flex flex-col gap-1.5">
               <span className="text-muted-foreground flex items-baseline justify-between gap-2 text-[11px] font-semibold tracking-[0.06em] uppercase">
                 Still changing it
-                <span className="font-normal tracking-normal normal-case">share of {num(bus.total)} commits, 12 months</span>
+                <span className="font-normal tracking-normal normal-case">share of their {num(bus.total)} commits in all</span>
               </span>
               <ul className="flex flex-col">
                 {shown.map((p) => (
@@ -413,11 +414,11 @@ function UpkeepPanel({
               ) : null}
                   {d.active.length === 1 && d.authors > 1 ? (
                 <span className="text-muted-foreground text-[12px] text-pretty">
-                  One person carries all of this year's changes: if they stop, so does the upkeep.
+                  One person is the only one still changing it: if they stop, so does the upkeep.
                 </span>
               ) : bus.n === 1 && d.active.length > 1 ? (
                 <span className="text-muted-foreground text-[12px] text-pretty">
-                  {shown[0].name} made {Math.round(bus.top * 100)}% of this year's changes: the upkeep rests on one person.
+                  {shown[0].name} has {Math.round(bus.top * 100)}% of the commits of those still changing it: the upkeep rests on one person.
                 </span>
               ) : null}
             </div>
@@ -461,7 +462,7 @@ function Activity({ months }: { months: Month[] }) {
   );
 }
 
-/** One person still changing the path: their share of the year's commits as a bar, the count written. */
+/** One person still changing the path: their share of the commits of those still changing it as a bar, the count written. */
 function PersonRow({ p, at, share }: { p: Person; at: string; share: number }) {
   const pct = Math.round(share * 100);
   return (
