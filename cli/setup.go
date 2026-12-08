@@ -57,7 +57,7 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "connect Claude Code, Codex, Grok, Gemini, Antigravity, Cursor and VS Code to ahto",
+		Usage:    "connect Claude Code, Codex, Grok, Gemini, Antigravity, Cursor, VS Code to ahto",
 		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +

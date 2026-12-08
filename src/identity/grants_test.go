@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -183,8 +185,8 @@ func TestGrantByName(t *testing.T) {
 	if e := f.lastEntry(t); e.Kind != p2p.KindGrant || p2p.RoleSet(e.Arg) != RoleTasksWrite {
 		t.Fatalf("the grant entry is %v with bits %b", e.Kind, e.Arg)
 	}
-	if gr := g.GetGrant(); !slices.Equal(gr.GetGrants(), []string{"tasks.write"}) || gr.GetRole() != identityv1.Role_ROLE_MEMBER {
-		t.Fatalf("grant %v", gr)
+	if gr := g.GetGrant(); !slices.Equal(gr.GetGrants(), []string{"tasks.write"}) || gr.GetRole() != identityv1.Role_ROLE_UNSPECIFIED {
+		t.Fatalf("grant %v", gr) // write grants alone are no role (rolePB)
 	}
 	if got, _ := f.log.Snapshot().Credential(key); got.Roles != RoleMember|RoleTasksWrite {
 		t.Fatalf("p2 holds %b", got.Roles)
@@ -272,4 +274,58 @@ func TestParseAgentGrants(t *testing.T) {
 	if g, _ := ParseAgentGrants("tasks.write"); g.Role() != identityv1.Role_ROLE_UNSPECIFIED {
 		t.Error("a write-only credential has no role")
 	}
+}
+
+// GetInfo's grants and the call log's person and grant (atlas/rfc/0047, P5 and P7): what
+// the caller holds, by name, and who a decision let through and by which grant.
+func TestGrantsOfCallerAndCallNote(t *testing.T) {
+	f := newFixture(t)
+	for _, r := range []struct {
+		id    string
+		roles p2p.RoleSet
+		glob  string
+		want  []string
+	}{
+		{"p1", RoleMember, "", []string{"read"}},
+		{"p2", RoleTasksWrite, "", []string{"tasks.write"}},
+		{"p3", RoleMember | RoleTasksWrite, "", []string{"read", "tasks.write"}},
+		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write"}},
+	} {
+		if got := f.svc.Grants(incoming(sessionID(t, f.session(t, f.person(t, r.id, r.roles, r.glob))))); !slices.Equal(got, r.want) {
+			t.Errorf("%s holds %v, want %v", r.id, got, r.want)
+		}
+	}
+	if got := f.svc.Grants(incoming("")); got != nil {
+		t.Errorf("no session holds %v", got)
+	}
+
+	// The note of an allowed call has the person and the grant relied on; a refused one the
+	// person and no grant; an admin's write relies on network.admin.
+	reader := caller(t, f.session(t, f.person(t, "n1", RoleMember, "")))
+	admin := caller(t, f.session(t, f.person(t, "n2", RoleAdmin, "")))
+	for _, r := range []struct {
+		name          string
+		c             *protocol.Caller
+		rpc           string
+		person, grant string
+	}{
+		{"read of a reader", reader, "ListTasks", "n1", "read"},
+		{"write of a reader", reader, "AddTask", "n1", ""},
+		{"write of an admin", admin, "AddTask", "n2", "network.admin"},
+	} {
+		var n protocol.CallNote
+		_, _ = f.svc.Authorize(r.c.WithNote(&n), taskRpc(t, r.rpc), nil)
+		if n.Person != r.person || n.Grant != r.grant {
+			t.Errorf("%s: noted %+v, want %s and %q", r.name, n, r.person, r.grant)
+		}
+	}
+}
+
+// incoming is the context a service reads its caller's session from when the gateway calls it.
+func incoming(session string) context.Context {
+	md := metadata.Pairs()
+	if session != "" {
+		md.Set(protocol.MDSession, session)
+	}
+	return metadata.NewIncomingContext(context.Background(), md)
 }

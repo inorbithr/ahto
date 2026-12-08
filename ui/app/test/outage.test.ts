@@ -13,7 +13,7 @@ import { ApiError, call } from "../src/api.ts";
 async function settle(turns = 8) {
   for (let i = 0; i < turns; i++) await new Promise((r) => realTimeout(r, 1));
 }
-import { BACKOFF_MS, MAX_RETRIES, gatewayDown, gatewayUp, holdForRetry, isRead, outageNote, resetOutage, retryDelay, retryable } from "../src/outage.ts";
+import { BACKOFF_MS, MAX_RETRIES, ReadTimedOut, REQUEST_TIMEOUT_MS, timedSignal, gatewayDown, gatewayUp, holdForRetry, isRead, outageNote, resetOutage, retryDelay, retryable } from "../src/outage.ts";
 
 const realFetch = globalThis.fetch;
 const realTimeout = globalThis.setTimeout;
@@ -77,8 +77,9 @@ test("a read through a 502, a 503 and a dropped connection succeeds, with the ou
   const body = await call<{ ok: boolean }>("/v1/x");
   assert.deepEqual(body, { ok: true });
   assert.equal(calls.length, 4);
-  assert.equal(waits.length, 3, "one wait before each retry");
-  assert.ok(waits[0] >= 375 && waits[0] <= 625 && waits[1] >= 750 && waits[1] <= 1250);
+  const retries = waits.filter((w) => w !== REQUEST_TIMEOUT_MS); // the request timers are not the backoff
+  assert.equal(retries.length, 3, "one wait before each retry");
+  assert.ok(retries[0] >= 375 && retries[0] <= 625 && retries[1] >= 750 && retries[1] <= 1250);
   // The outage ended with the answer: ending it again changes nothing.
   const before = outageNote(false);
   gatewayUp();
@@ -118,7 +119,8 @@ test("an abort ends the wait between tries", async () => {
 /** Timers that wait to be fired by the test; `fire()` runs the oldest one. */
 function manual() {
   const timers: { fn: () => void; ms: number }[] = [];
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => (timers.push({ fn, ms: ms ?? 0 }), timers.length)) as unknown as typeof setTimeout;
+  // The read timers (REQUEST_TIMEOUT_MS) are not the outage's ticks: they never fire here.
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === REQUEST_TIMEOUT_MS ? 0 : (timers.push({ fn, ms: ms ?? 0 }), timers.length))) as unknown as typeof setTimeout;
   globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
   return {
     timers,
@@ -146,7 +148,7 @@ test("reads of one page share one retry budget: N reads in an outage cost MAX_RE
   const reads = Array.from({ length: 5 }, (_, i) => call(`/v1/r${i}`));
   const results = await Promise.allSettled(reads);
   for (const r of results) assert.ok(r.status === "rejected" && r.reason instanceof ApiError && r.reason.status === 503);
-  assert.equal(waits.length, MAX_RETRIES, "one schedule for all five reads");
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, MAX_RETRIES, "one schedule for all five reads");
   assert.equal(urls.length, 5 * (MAX_RETRIES + 1), "every read tried at each shared tick");
 });
 
@@ -158,7 +160,7 @@ test("once the budget is spent a new read fails at once, and the banner line is 
   const waits = fast();
   await assert.rejects(call("/v1/b"), (e: unknown) => e instanceof ApiError && e.status === 503);
   assert.equal(urls.length, before + 1, "one try, no schedule of its own");
-  assert.equal(waits.length, 0);
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, 0);
 });
 
 test("a read that starts during an outage waits for the shared tick, and the first answer wakes every waiter", async () => {
@@ -301,4 +303,94 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   h.unmount();
   banner.unmount();
   delete (globalThis as { window?: unknown }).window;
+});
+
+// ── The sign-in page's one path (RFC 0014, simplified sign-in) ───────────────
+type Node_ = { type: unknown; props: { children?: unknown; href?: string; className?: string } } | string | null | false | undefined | Node_[];
+/** Every element of a rendered tree, flattened, with the text each holds. */
+function walk(n: Node_, out: { tag: string; text: string; href?: string; className?: string }[] = []) {
+  if (Array.isArray(n)) n.forEach((c) => walk(c, out));
+  else if (n && typeof n === "object") {
+    const text = (k: unknown): string => (Array.isArray(k) ? k.map(text).join("") : typeof k === "string" ? k : k && typeof k === "object" ? text((k as { props: { children?: unknown } }).props.children) : "");
+    out.push({ tag: String(n.type), text: text(n.props.children), href: n.props.href, className: n.props.className });
+    walk(n.props.children as Node_, out);
+  }
+  return out;
+}
+
+test("the sign-in page leads with the code unless a passkey is known here, offers the passkey second, and links a loopback IP to localhost", async () => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, localStorage: g.localStorage, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const page = (hostname: string, known: boolean) => {
+    g.location = { protocol: "http:", hostname, port: "8080", pathname: "/", search: "", hash: "" };
+    g.window = { PublicKeyCredential: class {} };
+    Object.defineProperty(globalThis, "navigator", { value: { credentials: {} }, configurable: true });
+    g.localStorage = { getItem: () => (known ? "1" : null), setItem: () => undefined };
+    const h = mount(gate.SignInPage as unknown as (p: { failed: string; onIn: () => void }) => unknown, { failed: "", onIn: () => undefined });
+    const els = walk(h.out as Node_);
+    h.unmount();
+    return els;
+  };
+  try {
+    const ip = page("127.0.0.1", true);
+    assert.ok(!ip.some((e) => /Sign in with a passkey/.test(e.text) && e.tag === "button"), "no passkey button on an IP host");
+    assert.ok(ip.some((e) => e.tag === "form"), "the code leads");
+    assert.equal(ip.find((e) => e.tag === "a")?.href, "http://localhost:8080/");
+    const none = page("localhost", false);
+    const codeIdx = none.findIndex((e) => e.tag === "form");
+    const keyIdx = none.findIndex((e) => e.tag === "button" && e.text === "Sign in with a passkey");
+    assert.ok(codeIdx >= 0, "no flag: the code leads");
+    assert.ok(keyIdx > codeIdx, "and the passkey is a second button after the code form");
+    assert.match(none[keyIdx].className ?? "", /outline|border/i, "a full outline button, never a quiet link");
+    assert.ok(!none.some((e) => e.tag === "a"));
+    assert.ok(!none.some((e) => e.tag === "button" && /one-time code/.test(e.text)), "no fallback link: the code is already open");
+    const lan = page("192.168.1.5", true);
+    assert.ok(!lan.some((e) => e.tag === "a"), "a LAN IP is never offered a rewrite");
+    const known = page("demo.ahto.dev", true);
+    const btn = known.find((e) => e.tag === "button" && e.text === "Sign in with a passkey");
+    assert.ok(btn, "the passkey button shows when one is known here");
+    assert.match(btn.className ?? "", /outline|border/i, "a full outline button, never a quiet link");
+    assert.ok(!known.some((e) => e.tag === "form"), "the code is a quiet fallback behind a link");
+    assert.ok(known.some((e) => e.tag === "button" && /one-time code/.test(e.text)));
+  } finally {
+    for (const k of ["location", "window", "localStorage"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+  }
+});
+
+test("a read the gateway never answers is timed out, tried again, and ends in ReadTimedOut; a write is not timed", async () => {
+  const waits = fast();
+  let calls = 0;
+  // A gateway that is up and never replies: the fetch ends only when its signal aborts.
+  globalThis.fetch = ((_u: string, init?: RequestInit) => {
+    calls++;
+    return new Promise((_ok, fail) => init?.signal?.addEventListener("abort", () => fail(new DOMException("aborted", "AbortError"))));
+  }) as typeof fetch;
+  await assert.rejects(call("/v1/security/findings"), (e: Error) => e instanceof ReadTimedOut && /did not answer within 30 s/.test(e.message));
+  assert.equal(calls, MAX_RETRIES + 1, "every try was timed");
+  assert.ok(waits.includes(REQUEST_TIMEOUT_MS), "the timer was REQUEST_TIMEOUT_MS");
+  // a write carries no timer signal of its own
+  let signal: AbortSignal | null | undefined = undefined;
+  globalThis.fetch = (async (_u: string, init?: RequestInit) => ((signal = init?.signal), new Response("{}"))) as typeof fetch;
+  await call("/v1/x", { method: "POST" });
+  assert.equal(signal, undefined);
+});
+
+test("timedSignal: the timer aborts it and says so; the caller's abort is not a time out; stop ends the timer", async () => {
+  const t = timedSignal(null, 10);
+  await new Promise((r) => realTimeout(r, 40));
+  assert.ok(t.signal.aborted && t.timedOut());
+  const ctl = new AbortController();
+  const c = timedSignal(ctl.signal, 1000);
+  ctl.abort();
+  assert.ok(c.signal.aborted && !c.timedOut());
+  c.stop();
+  const s = timedSignal(null, 10);
+  s.stop();
+  await new Promise((r) => realTimeout(r, 40));
+  assert.ok(!s.signal.aborted, "an answer that started is not timed");
 });

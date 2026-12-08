@@ -58,7 +58,7 @@ A tool's name starts with its group.
 |---|---|---|
 | `source` | Reads the lake: repositories, history, blame, files, search, commits, authors and SQL over every table. Also adds and syncs repositories. | `source_list_history` with `{"repo": "<id>", "path": "src/main.go", "limit": 10}` |
 | `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
-| `security` | Advisories, dependency findings and a grade from A to F per repository and commit. | `security_get_posture` with `{"repo": "<id>"}` |
+| `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
 | `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"repository_id": "<id>"}` |
 | `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
 | `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
