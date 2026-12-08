@@ -1247,3 +1247,34 @@ run a project's tests (named in the issue as a separate, smaller change).
 - Two writers of an agent's MCP entry: `claudeMCP` (`src/agent/claude.go:182`) for runs and
   `agentSetup.register` (`cli/setup.go:365`) for a person's machine. They share nothing, and
   this RFC reuses the first only.
+
+### Owner decisions (2026-12-08) and chunk plan
+
+The owner confirmed A, B and C as proposed: a per-run credential (A), a pin mode (B), opt-in
+and off by default (C). Fixed rules for every chunk: reuse `egress.NewHandler`,
+`memberSession` and `admitAgentKey` (`cli/mcpheaders.go`), `claudeMCP` (`src/agent/claude.go`)
+and `scopeRepo`; the per-run credential is a new secret made at run start and revoked at run
+end, and it never replaces, rotates or touches an existing key, token or secret; the route is
+off unless a run asks; `authorize.go`, `ui/` and the SDK are not changed.
+
+1. Pin mode (issue 1253, chunk 1). 2. Path mux for `Gate.Route` with the MCP route and its own
+token. 3. Per-run credential, made and revoked per run. 4. `args(vm)` plus `claudeMCP` behind
+`sandbox_mcp` / `--mcp`. 5. Live check on the build server. 6. The with-MCP arm of 1220.
+
+Built (2026-12-08, chunk 1): `?pin=1` on `/mcp?repo=`. `scopeRepo(repo, pin)` in
+`src/protocol/mcpviews.go` makes the view a read-only window on one repository: it refuses
+another repository (name, id and identity key of one repository count as the same, through the
+new `Options.ResolveRepo`, set from `source.ResolveRepo` in `cli/settings.go`), several
+(`repositories`, refused by name), any tool with no repository argument (`source_list_repositories`,
+`source_run_query`, `task_*`), every write tool, and `function_call` (a wasm function may query
+the whole lake; the direct built-ins stay). Resources are held to the pin (`readFile` answers
+not found for another repository; the schema resource is not offered). `pin` without `repo` is a
+400. `describe_tools` stays. Tests: `TestScopeRepoPin`, `TestPinnedResources`,
+`TestRequestView` and the pinned session in `TestMCPLinePages`. Documented in `docs/mcp.md`.
+Review fix (same day): the first cut compared the literal string, left `resources/read`
+unscoped (another repository's file was readable), and let writes and `function_call` through.
+The route is still not built, so nothing in a sandbox changes.
+
+Duplicate noted: `identity.Service.Resolve` (set from `src.ResolveRepo`) and
+`protocol.Options.ResolveRepo` are the same hook set twice in `cli/settings.go`; fold them
+when the per-run credential (chunk 3) touches both.

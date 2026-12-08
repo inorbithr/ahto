@@ -250,6 +250,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
+		ResolveRepo:     src.ResolveRepo,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
