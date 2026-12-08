@@ -32,7 +32,7 @@ func countsFixture(t *testing.T) (f *fixtureServer, repo string) {
 			"1.json": rec("GO-2026-0001", "", pkg("Go", "example.com/fetch")),
 			"2.json": rec("GO-2026-0002", "", pkg("Go", "example.com/gen")),
 			"3.json": rec("GO-2026-0003", `"withdrawn":"2026-11-02T10:00:00Z",`, pkg("Go", "example.com/other")), // withdrawn
-			"4.json": rec("GO-2026-0004", "", pkg("npm", "left-pad")),                                           // a Go feed record, no Go package
+			"4.json": rec("GO-2026-0004", "", pkg("npm", "left-pad")),                                            // a Go feed record, no Go package
 		})},
 		fakeFeed{"osv:npm", advisory.OSV, osvZip(t, map[string]string{
 			"5.json": rec("GHSA-2026-0005", "", pkg("npm", "left-pad"), pkg("Go", "example.com/both")), // names a Go package, other feed
