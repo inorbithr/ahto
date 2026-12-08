@@ -5392,6 +5392,54 @@ move into Settings.
   not have yet. They go to the backend session as asks.
 - The add dialog's stage counts are an example frame, not measured.
 
+### Chunk 106: one sign-in path, no dead passkey button, a loopback IP goes to localhost (2026-12-08)
+
+**Asked** (RFC 0014, section "2026-12-08: simplified sign-in", the two quick wins): one path, passkey plus link, that
+removes steps and choices and never a protection (log entries stay signed, passkeys stay origin-bound, invites stay
+sealed and single-use). (1) Show the passkey action only when it can work on this device; otherwise lead with the one
+primary action and make the code a quiet fallback. When a passkey does exist, its button is a full outline button with
+its key icon. (2) At `127.0.0.1` or `[::1]` a passkey silently refuses (`passkeyHost` rejects IPs): send the person to
+`localhost` or say so in one line with the link, without touching the public demo host or any other IP.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, 2026-12-08):
+- The sign-in page showed the passkey button whenever `passkeysHere()` and `passkeyHost(location.hostname)` held, so a
+  browser with WebAuthn and a host name always got a button, also when no passkey had ever been made: dead until one
+  was registered. The code form sat under it as a co-equal block ("or a one-time code").
+- No check for known credentials existed. A browser cannot be asked whether it holds a passkey for a site, and the
+  sign-in page is unauthenticated, so `ListCredentials` cannot be read there either. Availability checks are the only
+  existing probes (`passkeysHere`, `passkeyHost`).
+- On an IP host the page said "Passkeys need a host name" in small print under the code form, with no link.
+- One `ahto ui` link keeps the code in the hash; `takeHashCode` runs when the module loads and strips it, so a redirect
+  that happens later would lose the code, and one that happens first would send the code to a second origin.
+- Duplicates: `passkeysHere() && passkeyHost(location.hostname)` was written twice (the sign-in page and the account
+  menu). The sign-in page now takes its answer from one function, `signInOffer` in `identity.ts`; the account menu keeps
+  its own check on purpose, since adding a passkey needs only availability and a host name, not a known credential.
+
+**Decided:**
+- Item 1: the passkey action shows when the browser has WebAuthn, the host is a name, and a passkey is **known on this
+  browser**. "Known" is one local flag (`ahto.passkey` in localStorage) set when a passkey is made, used to sign in, or
+  seen in the account menu's credential list. This is the smallest honest stand-in for a credential probe the platform
+  does not offer; it asks the person for nothing and reveals nothing to the gateway. A person whose passkey was made
+  elsewhere sees the code first and the flag is set by their first passkey use; the invite-accept flow (RFC item 3) is
+  where a first passkey is made and will set it. With a passkey the page says "Sign in with your passkey", the button is
+  an outline button with the key icon, and the code is a quiet link, "No passkey here? Use a one-time code", that opens
+  the same form. Without one the code form leads as the primary action and no passkey is mentioned.
+- Item 2: a **notice with a link**, not a redirect. A redirect would lose the one-time code (stripped from the hash at
+  load) or carry it to another origin, and a gateway bound to one loopback address may not answer on `localhost`; the
+  notice changes nothing until the person follows it. The link keeps scheme, port, path, query and hash and appears only
+  for `127.0.0.1` and `[::1]` in a browser that has passkeys. The code still signs in on the IP page. Every other host,
+  including a LAN IP and the public demo name, is left alone.
+
+**Built:** `localhostUrl`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
+the account menu remembers a passkey it lists.
+
+**Proven:** `test/identity.test.ts` (rewrite and refusal cases, the offer for each host and state, the flag with working
+and throwing storage) and `test/outage.test.ts` (the page rendered with the mini-react fixture on an IP host, a name with
+no passkey known, a LAN IP and a name with one known). `tsc --noEmit` is clean. Not run live: no gateway on this machine.
+
+**Follow-ups:** RFC items 3 and 4 are not here: the invite-accept screen as a single "Create passkey" (which will set the
+flag for a first passkey), and the returning-user one-primary-action flow; then `ahto ui` opening signed in with a QR.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -5801,3 +5849,4 @@ move into Settings.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
 - 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
+- 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).

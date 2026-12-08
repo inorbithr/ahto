@@ -79,6 +79,40 @@ export const passkeysHere = () => typeof window !== "undefined" && !!window.Publ
  *  address (127.0.0.1 or [::1]), so `ahto ui`'s address needs `localhost` instead. */
 export const passkeyHost = (hostname: string) => !!hostname && !/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) && !hostname.includes(":") && !hostname.startsWith("[");
 
+/** The same page on `localhost` when it is open on a loopback IP (127.0.0.1 or [::1], which `ahto ui` may
+ *  print): same scheme, port, path, query and hash. Null for any other host, so a public name or a LAN
+ *  address is never rewritten. */
+export function localhostUrl(loc: Pick<Location, "protocol" | "hostname" | "port" | "pathname" | "search" | "hash">): string | null {
+  if (loc.hostname !== "127.0.0.1" && loc.hostname !== "[::1]" && loc.hostname !== "::1") return null;
+  return `${loc.protocol}//localhost${loc.port ? `:${loc.port}` : ""}${loc.pathname}${loc.search}${loc.hash}`;
+}
+
+// A browser cannot be asked whether it holds a passkey for this gateway (that would leak which sites a person
+// uses), so this browser remembers that one worked here: made in the account menu, or used to sign in. The
+// sign-in page shows the passkey action only then.
+const PASSKEY_KEY = "ahto.passkey";
+export function passkeyKnown(): boolean {
+  try {
+    return localStorage.getItem(PASSKEY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function rememberPasskey(): void {
+  try {
+    localStorage.setItem(PASSKEY_KEY, "1");
+  } catch {
+    // Storage is off: the page falls back to the code, which always works.
+  }
+}
+
+/** What the sign-in page offers on this host: the passkey action only when it can work here (a browser with
+ *  passkeys, a host name rather than an IP, a passkey known on this browser); on a loopback IP, the link to the
+ *  same page on localhost, where one can. */
+export function signInOffer(loc: Parameters<typeof localhostUrl>[0], here = passkeysHere(), known = passkeyKnown()): { passkey: boolean; localhost: string | null } {
+  return { passkey: here && known && passkeyHost(loc.hostname), localhost: here ? localhostUrl(loc) : null };
+}
+
 /** Sign in, or sign in again, with a passkey this device or a phone holds. */
 export async function signInWithPasskey(): Promise<SessionAnswer> {
   const ch = await createChallenge();
@@ -87,7 +121,7 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
   })) as PublicKeyCredential | null;
   if (!got) throw new Error("No passkey was chosen.");
   const a = got.response as AuthenticatorAssertionResponse;
-  return post<SessionAnswer>("/v1/identity/signin", {
+  const answer = await post<SessionAnswer>("/v1/identity/signin", {
     nonce: ch.nonce,
     passkey: {
       credential_id: b64url(new Uint8Array(got.rawId)),
@@ -97,6 +131,8 @@ export async function signInWithPasskey(): Promise<SessionAnswer> {
       user_handle: a.userHandle ? b64(new Uint8Array(a.userHandle)) : "",
     },
   });
+  rememberPasskey();
+  return answer;
 }
 
 /** Make a passkey for the signed-in person and add it to their credentials. The gateway takes it only within
@@ -124,6 +160,7 @@ export async function addPasskey(person: Person, label: string): Promise<Credent
     nonce: ch.nonce,
     credential: { label, passkey: { client_data_json: b64(new Uint8Array(r.clientDataJSON)), attestation_object: b64(new Uint8Array(r.attestationObject)) } },
   });
+  rememberPasskey();
   return got.credential;
 }
 

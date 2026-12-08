@@ -13,7 +13,11 @@ import {
   codeInput,
   identityState,
   leaseText,
+  localhostUrl,
   passkeyHost,
+  passkeyKnown,
+  rememberPasskey,
+  signInOffer,
   personName,
   roleOf,
   type Session,
@@ -132,4 +136,43 @@ test("sign-in is off shows only on a private gateway without identity", () => {
   assert.equal(showSignInOff("in", { public: false }), false);
   assert.equal(showSignInOff("error", { public: false }), false);
   assert.equal(showSignInOff(null, { public: false }), false);
+});
+
+const at = (hostname: string, port = "8080", hash = "") => ({ protocol: "http:", hostname, port, pathname: "/code/x", search: "?a=1", hash });
+
+test("a loopback IP is sent to localhost, same port, path, query and hash; nothing else is rewritten", () => {
+  assert.equal(localhostUrl(at("127.0.0.1")), "http://localhost:8080/code/x?a=1");
+  assert.equal(localhostUrl(at("[::1]", "9090", "#ABCD2345")), "http://localhost:9090/code/x?a=1#ABCD2345");
+  assert.equal(localhostUrl({ ...at("127.0.0.1", ""), protocol: "https:" }), "https://localhost/code/x?a=1");
+  for (const h of ["localhost", "demo.ahto.dev", "192.168.1.5", "10.0.0.2", "127.0.0.2.example.com", ""]) assert.equal(localhostUrl(at(h)), null, h);
+});
+
+test("the passkey action shows only where it can work: a browser with passkeys, a host name, a passkey known here", () => {
+  assert.deepEqual(signInOffer(at("localhost"), true, true), { passkey: true, localhost: null });
+  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, true), { passkey: true, localhost: null });
+  assert.equal(signInOffer(at("localhost"), true, false).passkey, false, "no passkey known on this browser: no dead button");
+  assert.equal(signInOffer(at("localhost"), false, true).passkey, false, "no WebAuthn in this browser");
+  assert.deepEqual(signInOffer(at("127.0.0.1"), true, true), { passkey: false, localhost: "http://localhost:8080/code/x?a=1" });
+  assert.deepEqual(signInOffer(at("192.168.1.5"), true, true), { passkey: false, localhost: null }, "a LAN IP is never rewritten");
+  assert.equal(signInOffer(at("127.0.0.1"), false, true).localhost, null, "no notice where passkeys cannot exist at all");
+});
+
+test("a passkey is remembered on this browser once one worked, and storage that throws says no", () => {
+  const store = new Map<string, string>();
+  const g = globalThis as { localStorage?: unknown };
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  assert.equal(passkeyKnown(), false);
+  rememberPasskey();
+  assert.equal(passkeyKnown(), true);
+  g.localStorage = {
+    getItem: () => {
+      throw new Error("denied");
+    },
+    setItem: () => {
+      throw new Error("denied");
+    },
+  };
+  assert.equal(passkeyKnown(), false);
+  assert.doesNotThrow(rememberPasskey);
+  delete g.localStorage;
 });

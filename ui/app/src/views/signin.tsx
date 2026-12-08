@@ -28,6 +28,8 @@ import {
   listSessions,
   passkeyHost,
   passkeysHere,
+  rememberPasskey,
+  signInOffer,
   type Person,
   personName,
   revokeSession,
@@ -158,7 +160,12 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   const [busy, setBusy] = useState<"" | "code" | "passkey">("");
   const [error, setError] = useState(failed);
   useEffect(() => setError(failed), [failed]);
-  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+  // One primary action. The passkey action only where it can work (identity.ts signInOffer); otherwise the code
+  // leads. With a passkey, the code is a quiet fallback behind a link.
+  const offer = signInOffer(location);
+  const canPasskey = offer.passkey;
+  const [showCode, setShowCode] = useState(false);
+  const codeOpen = !canPasskey || showCode;
 
   const run = async (kind: "code" | "passkey", f: () => Promise<SessionAnswer>) => {
     setBusy(kind);
@@ -184,51 +191,59 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
           <p className="text-muted-foreground text-[13px] leading-relaxed">
             {again
               ? `This network asks for a fresh sign-in every so often. Sign in again as ${personName(again)} to go on.`
-              : "This gateway is in a private network. Sign in with a passkey, or with a one-time code."}
+              : canPasskey
+                ? "This gateway is in a private network. Sign in with your passkey."
+                : "This gateway is in a private network. Sign in with a one-time code."}
           </p>
         </div>
         <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">
-          {canPasskey ? (
-            <>
-              <button type="button" className={cn(primaryButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
-                <KeyRound aria-hidden />
-                {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
-              </button>
-              <div className="text-muted-foreground flex items-center gap-3 text-[11.5px]">
-                <span className="h-px flex-1 bg-current opacity-20" />
-                or a one-time code
-                <span className="h-px flex-1 bg-current opacity-20" />
-              </div>
-            </>
-          ) : null}
-          <form onSubmit={submit} className="space-y-2">
-            <label htmlFor="signin-code" className={EYEBROW}>
-              One-time code
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="signin-code"
-                value={code}
-                onChange={(e) => setCode(codeInput(e.target.value))}
-                autoComplete="one-time-code"
-                autoCapitalize="characters"
-                spellCheck={false}
-                inputMode="text"
-                placeholder="ABCD2345"
-                aria-describedby="signin-code-help"
-                className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
-              />
-              <button type="submit" className={cn(canPasskey ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
-                {busy === "code" ? "Signing in…" : "Sign in"}
-              </button>
-            </div>
-            <p id="signin-code-help" className="text-muted-foreground text-[12px] leading-relaxed">
-              Run <code className="bg-muted rounded px-1 py-0.5 font-mono text-[11.5px]">ahto ui</code> on the gateway&apos;s machine. It prints a code
-              that works once, for a few minutes, and opens this page signed in.
+          {offer.localhost ? (
+            <p className="text-muted-foreground text-[12px] leading-relaxed">
+              Passkeys need a host name, not an IP address.{" "}
+              <a href={offer.localhost} className="text-foreground underline underline-offset-2">
+                Open this page on localhost
+              </a>{" "}
+              to use one.
             </p>
-          </form>
-          {!canPasskey && passkeysHere() ? (
-            <p className="text-muted-foreground text-[12px] leading-relaxed">Passkeys need a host name. Open this page on localhost or the gateway&apos;s domain to use one.</p>
+          ) : null}
+          {canPasskey ? (
+            <button type="button" className={cn(outlineButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
+              <KeyRound aria-hidden />
+              {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
+            </button>
+          ) : null}
+          {canPasskey && !showCode ? (
+            <button type="button" className="text-muted-foreground hover:text-foreground mx-auto block text-[12.5px] underline-offset-2 hover:underline" onClick={() => setShowCode(true)}>
+              No passkey here? Use a one-time code
+            </button>
+          ) : null}
+          {codeOpen ? (
+            <form onSubmit={submit} className="space-y-2">
+              <label htmlFor="signin-code" className={EYEBROW}>
+                One-time code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="signin-code"
+                  value={code}
+                  onChange={(e) => setCode(codeInput(e.target.value))}
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  inputMode="text"
+                  placeholder="ABCD2345"
+                  aria-describedby="signin-code-help"
+                  className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
+                />
+                <button type="submit" className={cn(canPasskey ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
+                  {busy === "code" ? "Signing in…" : "Sign in"}
+                </button>
+              </div>
+              <p id="signin-code-help" className="text-muted-foreground text-[12px] leading-relaxed">
+                Run <code className="bg-muted rounded px-1 py-0.5 font-mono text-[11.5px]">ahto ui</code> on the gateway&apos;s machine. It prints a code
+                that works once, for a few minutes, and opens this page signed in.
+              </p>
+            </form>
           ) : null}
           {error ? (
             <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
@@ -318,7 +333,10 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
         (e) => signal?.aborted || setError(signInError(e)),
       );
       listCredentials(me.person.id, signal).then(
-        (r) => setKeys(r.credentials ?? []),
+        (r) => {
+          setKeys(r.credentials ?? []);
+          if (r.credentials?.some((k) => k.kind === "KIND_PASSKEY")) rememberPasskey();
+        },
         (e) => signal?.aborted || setError(signInError(e)),
       );
     },
