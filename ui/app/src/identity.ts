@@ -311,9 +311,10 @@ export function signInError(e: unknown): string {
 }
 
 export const NO_PASSKEY_HINT = "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.";
-/** A failed or cancelled passkey sign-in as a person reads it: a hint that leads to the one-time code. A host or
- *  browser that cannot do passkeys at all keeps its own, more exact line. */
+/** A failed passkey sign-in as a person reads it. Only a cancelled, timed-out or refused passkey request (the browser
+ *  has no passkey to offer) gets the hint that leads to the one-time code; every other failure (a gateway error, a
+ *  rejected signature, a network failure, an unsupported host) keeps its own line from signInError. */
 export function passkeySignInError(e: unknown): string {
-  if (e instanceof DOMException && (e.name === "SecurityError" || e.name === "NotSupportedError")) return signInError(e);
-  return NO_PASSKEY_HINT;
+  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) return NO_PASSKEY_HINT;
+  return signInError(e);
 }

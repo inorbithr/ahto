@@ -191,11 +191,14 @@ test("a passkey is remembered on this browser once one worked, and storage that 
   delete g.localStorage;
 });
 
-test("a cancelled or failed passkey sign-in leads to the code; a host that cannot do passkeys keeps its own line", () => {
+test("only a cancelled or refused passkey leads to the code hint; every other failure keeps its own line", () => {
   assert.equal(NO_PASSKEY_HINT, "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.");
   assert.equal(passkeySignInError(new DOMException("x", "NotAllowedError")), NO_PASSKEY_HINT);
   assert.equal(passkeySignInError(new DOMException("x", "AbortError")), NO_PASSKEY_HINT);
-  assert.equal(passkeySignInError(new Error("No passkey was chosen.")), NO_PASSKEY_HINT);
+  assert.equal(passkeySignInError(new Error("No passkey was chosen.")), "No passkey was chosen.");
+  assert.equal(passkeySignInError(new Error("rpc error: code = Internal desc = signature rejected")), "signature rejected");
+  assert.equal(passkeySignInError(new TypeError("Failed to fetch")), "Failed to fetch");
+  assert.equal(passkeySignInError(new DOMException("x", "InvalidStateError")), "This device already holds a passkey for you here.");
   assert.match(passkeySignInError(new DOMException("x", "SecurityError")), /host name, not an IP/);
 });
 
