@@ -384,6 +384,11 @@ pub struct AddTaskRequest {
     /// and an issue URL). A link that does not parse is refused and no task is made.
     #[prost(message, optional, tag="15")]
     pub issue: ::core::option::Option<IssueRef>,
+    /// File a GitHub issue for the task on the repository of repository_id and link it
+    /// (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+    /// even when the issue cannot be (see issue_error). Not with issue.
+    #[prost(bool, tag="16")]
+    pub issue_create: bool,
 }
 /// AddTaskResponse is the output of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -391,6 +396,26 @@ pub struct AddTaskResponse {
     /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
+    /// Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+    #[prost(string, tag="2")]
+    pub issue_error: ::prost::alloc::string::String,
+}
+/// CreateTaskIssueRequest is the input of CreateTaskIssue.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateTaskIssueRequest {
+    /// The task. It must have a repository_id and no issue link.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// CreateTaskIssueResponse is the output of CreateTaskIssue.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CreateTaskIssueResponse {
+    /// The task as it is now, with its issue link.
+    #[prost(message, optional, tag="1")]
+    pub task: ::core::option::Option<Task>,
+    /// True when this call filed the issue; false when it found the one an earlier try filed.
+    #[prost(bool, tag="2")]
+    pub created: bool,
 }
 /// UpdateTaskRequest is the input of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]

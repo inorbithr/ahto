@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -20,6 +21,8 @@ type fakeForge struct {
 	requests int
 	comments []string
 	closed   int
+	// filed are the issues CreateIssue made; FindIssue looks through them.
+	filed []forge.NewIssue
 }
 
 func (f *fakeForge) GetIssue(_ context.Context, _ string, n int64) (*forge.Issue, error) {
@@ -36,6 +39,23 @@ func (f *fakeForge) CommentIssue(_ context.Context, _ string, _ int64, text stri
 	f.requests++
 	f.comments = append(f.comments, text)
 	return nil
+}
+
+func (f *fakeForge) CreateIssue(_ context.Context, _ string, in forge.NewIssue) (int64, string, error) {
+	f.requests++
+	f.filed = append(f.filed, in)
+	n := int64(100 + len(f.filed))
+	return n, forge.IssueURL(testRepo, n), nil
+}
+
+func (f *fakeForge) FindIssue(_ context.Context, _, marker, _ string, _ time.Time) (int64, string, error) {
+	f.requests++
+	for i, in := range f.filed {
+		if strings.Contains(in.Body, marker) {
+			return int64(101 + i), forge.IssueURL(testRepo, int64(101+i)), nil
+		}
+	}
+	return 0, "", nil
 }
 
 func (f *fakeForge) CloseIssueNotPlanned(context.Context, string, int64) error {
@@ -371,5 +391,121 @@ func TestSyncErrorIsRecordedAndRateLimitStopsThePass(t *testing.T) {
 	}
 	if e := get(t, st, a.GetId()).GetIssue().GetObserved().GetLastError(); !strings.Contains(e, "rate limited") {
 		t.Errorf("last_error = %q", e)
+	}
+}
+
+func repoTask(t testing.TB, st *Store, repo string) *taskv1.Task {
+	return add(t, st, "", "write the docs", func(r *taskv1.AddTaskRequest) {
+		r.RepositoryId, r.Body = repo, "Explain the setting."
+		r.Acceptance, r.Labels = []string{"the page exists", "it is linked"}, []string{"docs"}
+	})
+}
+
+// TestCreateOnRequest: create files one issue with the marker and a checklist, links it,
+// and a retry, a restart (a new sync over the same store) and a second ask file nothing
+// more.
+func TestCreateOnRequest(t *testing.T) {
+	st := openStore(t)
+	k := repoTask(t, st, testRepo)
+	f := &fakeForge{}
+	y := syncer(st, f)
+	r, created, err := y.Create(t.Context(), k.GetId())
+	if err != nil || !created {
+		t.Fatalf("create: %v created=%v", err, created)
+	}
+	if r.Issue != testRepo+"#101" {
+		t.Errorf("link = %q", r.Issue)
+	}
+	in := f.filed[0]
+	for _, want := range []string{"Explain the setting.", "- [ ] the page exists", "- [ ] it is linked", "<!-- ahto-task:" + k.GetId() + " -->"} {
+		if !strings.Contains(in.Body, want) {
+			t.Errorf("issue body lacks %q:\n%s", want, in.Body)
+		}
+	}
+	if in.Title != "write the docs" || len(in.Labels) != 1 || in.Labels[0] != "docs" {
+		t.Errorf("issue = %+v", in)
+	}
+	// The link is lost (a crash after the create call): the retry finds the issue by its
+	// marker and links it.
+	if _, err := st.UpdateTask(t.Context(), &taskv1.UpdateTaskRequest{Id: k.GetId(), Task: &taskv1.Task{},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"issue"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r, created, err = syncer(st, f).Create(t.Context(), k.GetId())
+	if err != nil || created || r.Issue != testRepo+"#101" || len(f.filed) != 1 {
+		t.Fatalf("retry: %v created=%v link=%q filed=%d, want the found issue and one filed", err, created, r.Issue, len(f.filed))
+	}
+	if _, _, err := y.Create(t.Context(), k.GetId()); err == nil {
+		t.Error("a linked task was filed again")
+	}
+}
+
+// TestCreateIsRefusedBeforeAnyRequest: off, no repository, not GitHub, not allowed.
+func TestCreateIsRefusedBeforeAnyRequest(t *testing.T) {
+	st := openStore(t)
+	f := &fakeForge{}
+	k := repoTask(t, st, testRepo)
+	bare := add(t, st, "", "no repo")
+	other := repoTask(t, st, "github.com/other/app")
+	gitlab := repoTask(t, st, "gitlab.com/acme/app")
+	for name, c := range map[string]struct {
+		y    *IssueSync
+		id   string
+		want string
+	}{
+		"off":         {NewIssueSync(st, f, IssueSettings{}), k.GetId(), "tasks.issues.repos"},
+		"no repo":     {syncer(st, f), bare.GetId(), "repository_id"},
+		"not allowed": {syncer(st, f), other.GetId(), "not allowed"},
+		"not GitHub":  {syncer(st, f), gitlab.GetId(), "not a GitHub"},
+	} {
+		if _, _, err := c.y.Create(t.Context(), c.id); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	if f.requests != 0 {
+		t.Errorf("%d requests for refused creates, want 0", f.requests)
+	}
+}
+
+// TestCreateWaitsForAnEarlierTry: a note written a moment ago and no issue found yet means
+// the earlier try may still be filing; nothing is filed.
+func TestCreateWaitsForAnEarlierTry(t *testing.T) {
+	st := openStore(t)
+	k := repoTask(t, st, testRepo)
+	if _, err := st.db.ExecContext(t.Context(), `INSERT INTO task_issue_intent VALUES (?, ?, ?)`, k.GetId(), testRepo, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeForge{}
+	if _, _, err := syncer(st, f).Create(t.Context(), k.GetId()); err == nil || len(f.filed) != 0 {
+		t.Errorf("err %v filed %d: want a refusal and no issue", err, len(f.filed))
+	}
+}
+
+// TestAddTaskFilesOnlyWhenAsked: the server files an issue for issue_create and for nothing
+// else; a refusal still makes the task and says why in issue_error.
+func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
+	st := openStore(t)
+	f := &fakeForge{}
+	srv := NewServer(st, nil).WithIssues(syncer(st, f))
+	req := func(create bool, repo string) *taskv1.AddTaskRequest {
+		return &taskv1.AddTaskRequest{Title: "t", RepositoryId: repo, IssueCreate: create}
+	}
+	// Not asked: a repository, a label, an allowed glob: no issue, no request.
+	if _, err := srv.AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "t", RepositoryId: testRepo, Labels: []string{"issue"}}); err != nil || f.requests != 0 {
+		t.Fatalf("err %v, %d requests without being asked", err, f.requests)
+	}
+	out, err := srv.AddTask(t.Context(), req(true, testRepo))
+	if err != nil || out.GetIssueError() != "" || out.GetTask().GetIssue().GetNumber() != 101 {
+		t.Fatalf("asked: err %v issue_error %q task %v", err, out.GetIssueError(), out.GetTask().GetIssue())
+	}
+	out, err = srv.AddTask(t.Context(), req(true, "github.com/other/app"))
+	if err != nil || out.GetTask().GetId() == "" || !strings.Contains(out.GetIssueError(), "not allowed") {
+		t.Fatalf("refused: err %v issue_error %q", err, out.GetIssueError())
+	}
+	if _, err := srv.AddTask(t.Context(), &taskv1.AddTaskRequest{Title: "t", IssueCreate: true, Issue: &taskv1.IssueRef{Repo: testRepo, Number: 1}}); err == nil {
+		t.Error("issue and issue_create together were accepted")
+	}
+	if _, err := NewServer(st, nil).CreateTaskIssue(t.Context(), &taskv1.CreateTaskIssueRequest{Id: out.GetTask().GetId()}); err == nil {
+		t.Error("a server with no sync filed an issue")
 	}
 }

@@ -235,7 +235,7 @@ func fieldFlags() []struct {
 		{&ucli.StringFlag{Name: "assignee", Usage: "who does it"}, "assignee"},
 		{&ucli.StringFlag{Name: "repo", Usage: "the repository id it is about"}, "repository_id"},
 		{&ucli.StringSliceFlag{Name: "accept", Usage: "an acceptance criterion; repeat for more"}, "acceptance"},
-		{&ucli.StringFlag{Name: "issue", Usage: "link a GitHub issue: owner/repo#123 or its address; none removes the link"}, "issue"},
+		{&ucli.StringFlag{Name: "issue", Usage: "link a GitHub issue: owner/repo#123 or its address; create files one on the task's repository (tasks.issues.repos must list it); none removes the link"}, "issue"},
 	}
 }
 
@@ -246,7 +246,7 @@ func fields(cmd *ucli.Command) (*taskv1.Task, []string, error) {
 		StartOn: cmd.String("start"), DueOn: cmd.String("due"), Labels: cmd.StringSlice("label"),
 		Assignee: cmd.String("assignee"), RepositoryId: cmd.String("repo"), Acceptance: cmd.StringSlice("accept"),
 	}
-	if v := strings.TrimSpace(cmd.String("issue")); v != "" && v != "none" {
+	if v := strings.TrimSpace(cmd.String("issue")); v != "" && v != "none" && v != issueCreate {
 		repo, n, err := forge.ParseIssueRef(v)
 		if err != nil {
 			return nil, nil, fmt.Errorf("--issue: %w", err)
@@ -255,12 +255,18 @@ func fields(cmd *ucli.Command) (*taskv1.Task, []string, error) {
 	}
 	var paths []string
 	for _, f := range fieldFlags() {
-		if cmd.IsSet(f.flag.Names()[0]) {
+		if cmd.IsSet(f.flag.Names()[0]) && (f.path != "issue" || !wantsIssue(cmd)) {
 			paths = append(paths, f.path)
 		}
 	}
 	return t, paths, nil
 }
+
+// issueCreate is the value of --issue that files a new issue instead of linking one.
+const issueCreate = "create"
+
+// wantsIssue says whether --issue asks to file an issue (nothing files one otherwise).
+func wantsIssue(cmd *ucli.Command) bool { return strings.TrimSpace(cmd.String("issue")) == issueCreate }
 
 func flagsOf(skip string, more ...ucli.Flag) []ucli.Flag {
 	var out []ucli.Flag
@@ -300,12 +306,15 @@ func taskAdd() *ucli.Command {
 			req := &taskv1.AddTaskRequest{
 				ParentId: cmd.String("parent"), Title: title, Body: k.Body, State: state, Size: k.Size, Hours: k.Hours,
 				StartOn: k.StartOn, DueOn: k.DueOn, Labels: k.Labels, Assignee: k.Assignee, RepositoryId: k.RepositoryId,
-				Acceptance: k.Acceptance, BeforeId: cmd.String("before"), AfterId: cmd.String("after"), Issue: k.Issue,
+				Acceptance: k.Acceptance, BeforeId: cmd.String("before"), AfterId: cmd.String("after"), Issue: k.Issue, IssueCreate: wantsIssue(cmd),
 			}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
 				out, err := tc.AddTask(ctx, req)
 				if err != nil {
 					return err
+				}
+				if e := out.GetIssueError(); e != "" {
+					_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "the task is added, but no issue was filed: "+e)
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
@@ -333,14 +342,27 @@ func taskUpdate() *ucli.Command {
 			if err != nil {
 				return err
 			}
-			if len(paths) == 0 {
+			if len(paths) == 0 && !wantsIssue(cmd) {
 				return errors.New("name a field to change, such as --title or --due")
 			}
 			req := &taskv1.UpdateTaskRequest{Id: id, ExpectedVersion: cmd.String("expect"), Task: k, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths}}
 			return withTasks(ctx, cmd, func(tc taskv1.TaskServiceClient) error {
-				out, err := tc.UpdateTask(ctx, req)
-				if err != nil {
-					return err
+				var out interface {
+					proto.Message
+					GetTask() *taskv1.Task
+				}
+				if len(paths) > 0 {
+					var err error
+					if out, err = tc.UpdateTask(ctx, req); err != nil {
+						return err
+					}
+				}
+				if wantsIssue(cmd) {
+					made, err := tc.CreateTaskIssue(ctx, &taskv1.CreateTaskIssueRequest{Id: id})
+					if err != nil {
+						return err
+					}
+					out = made
 				}
 				return printTasks(cmd, []*taskv1.Task{out.GetTask()}, out)
 			})
