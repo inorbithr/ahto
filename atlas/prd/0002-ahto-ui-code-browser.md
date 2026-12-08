@@ -5009,6 +5009,47 @@ a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 
+### Chunk 104: a gateway that restarts is one banner and a retry, not a page of errors (2026-12-08)
+
+**Asked** (issue #1174: the public demo restarts often, and for the seconds it is down about 16 of the 64 front-page
+calls get 502 or 503): when the gateway answers 502, 503 or 504, or does not answer, retry the reads with a capped
+backoff, show one app-wide state ("The server is restarting. Retrying..."), let each panel show its failure only
+after the retries are spent, and let the page recover by itself, without a reload. Writes are never retried. The
+server side is another person's; the Security tabs are changed on #1092 (`views/security*.tsx` not touched here).
+
+**Found** (a read-only fault proxy in front of the demo's `/api`, Vite on 8296 over it, headless Chrome, a 12 s
+window of 502 after the app had loaded, then recovery; 2026-12-08):
+- No retry existed. `send` in `api.ts` made one `fetch`; `useLoad` (and `useRead` over it) ran a read once, kept the
+  error, and re-asked only on a poll (the gateway read, 10 s) or on a click of Try again.
+- Home: 24 of 28 calls during the window failed; 12 s after the gateway was back the page still showed "Could not read
+  the lake" with Try again, and the status bar "lake not answering". The gateway need said "Check that ahto is
+  running, then reload the page."
+- Repository page: the explorer and the tiles each drew their own text; mostly recovered by later reads.
+- Security > Findings: the raw body "502 Bad Gateway" appeared in two places (explorer, main pane), blank inspector,
+  "lake not answering", and nothing re-asked after recovery.
+- Duplicates: no second retry system existed, but errors were drawn in several ways (`ReadFailed`, the gateway need,
+  the workbench status text, raw `serverText` in panes). Left as they are: they now only show when the retries are
+  spent. `useRead` (`views/security-advisories.tsx`) is a thin wrapper of `useLoad`, so it gets the change as is.
+
+**Decided:** one module, `src/outage.ts`: `retryable` (read methods only; 502, 503, 504, or a fetch `TypeError`),
+`retryDelay` (0.5, 1, 2, 4 s, then 4 s, each times 0.75 to 1.25, nine retries, about 28 s), and the app's one outage
+state (`gatewayDown`, `gatewayUp`, a counter of ended outages). `send` loops on it, so every read (`call`,
+`callText`, `callBytes`, the SSE fallback of streams) gets it and no caller changes; an abort ends the wait.
+`ServerBanner` (`notifications.tsx`) is mounted above the sign-in gate in `main.tsx`, because the session check is
+the first read to meet a gateway that is down. `useLoad` re-runs a read that failed when an outage ends, and the
+gate re-checks after an `error` answer, so the page recovers by itself. The gateway need's text no longer says to
+reload.
+
+**Built:** `src/outage.ts`, `src/api.ts` (`send`, `useLoad`), `src/notifications.tsx` (`ServerBanner`),
+`src/main.tsx`, `src/views/signin.tsx`, `test/outage.test.ts` (decision, backoff and cap, banner line, `call`
+through 502/503/network error, spent retries, writes and 4xx not repeated, abort).
+
+**Not built:** per-request timeout (a hung connection is not an error; #1092 adds a read timeout in the shared
+`useRead`, and it ends in `ReadFailed` after the retries here: the two fold together by timing out inside the
+`fetch` that `send` retries); WebSocket stream reconnects (streams already fall back to SSE, which is retried).
+
+**Proof:** see the pull request.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -5678,3 +5719,4 @@ move into Settings.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
+- 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.

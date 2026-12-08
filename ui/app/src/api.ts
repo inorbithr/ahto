@@ -5,6 +5,7 @@
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 import type { ParsedLanguage } from "./code-graph.ts";
+import { gatewayDown, gatewayUp, retryable, retryDelay, sleep, useOutageEpoch } from "./outage.ts";
 
 export const API = "/api";
 
@@ -126,8 +127,37 @@ export const serverText = (e: unknown) =>
 /** Fired on window when a call answers 401 outside the identity routes. */
 export const SIGNIN_EVENT = "ahto:signin";
 
+/** One fetch of the gateway. A read that meets no gateway (502, 503, 504 or a network error) is tried again after
+ *  a capped, jittered wait (src/outage.ts) while the shell shows one "restarting" line; a write is never repeated.
+ *  Only when the tries are spent does the caller see the failure, and its panel draw it. */
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(`${API}${path}`, init);
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(`${API}${path}`, init);
+    } catch (e) {
+      // A browser fails a fetch it could not make (no connection, reset, refused) with a TypeError.
+      if (!(e instanceof TypeError) || init?.signal?.aborted || !retryable(init?.method)) throw e;
+      gatewayDown();
+      const wait = retryDelay(attempt);
+      if (wait === null) throw e;
+      await sleep(wait, init?.signal ?? undefined);
+      continue;
+    }
+    if (retryable(init?.method, res.status)) {
+      gatewayDown();
+      const wait = retryDelay(attempt);
+      if (wait !== null) {
+        await res.body?.cancel();
+        await sleep(wait, init?.signal ?? undefined);
+        continue;
+      }
+    } else gatewayUp();
+    return failOn(path, res);
+  }
+}
+
+async function failOn(path: string, res: Response): Promise<Response> {
   if (!res.ok) {
     let line = `${res.status} ${res.statusText}`.trim();
     let code = "";
@@ -253,6 +283,13 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
   const [nudge, setNudge] = useState(0);
   const loader = useRef(load);
   loader.current = load;
+  // A read that gave up during an outage runs again when the gateway is back, without a reload.
+  const outages = useOutageEpoch();
+  const failed = useRef(false);
+  failed.current = error !== null;
+  useEffect(() => {
+    if (outages > 0 && failed.current) setNudge((n) => n + 1);
+  }, [outages]);
   useEffect(() => {
     let ctl = new AbortController();
     const run = () => {
