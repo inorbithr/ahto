@@ -51,7 +51,10 @@ type Stream struct {
 func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	args := []string{"cat-file", "--batch-command", "--buffer"}
-	cmd := r.Command(ctx, gitDir, args...)
+	// The stream lives as long as its reader and visits objects at random: bound the packs
+	// it keeps mapped, so a repository the size of the Linux kernel does not grow it to the
+	// size of its pack (a stuck stream was 5.4 GB, #1174). Measured: no slower.
+	cmd := r.Command(ctx, gitDir, append([]string{"-c", "core.packedGitLimit=256m", "-c", "core.packedGitWindowSize=32m"}, args...)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
