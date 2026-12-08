@@ -55,14 +55,26 @@ func (s *Service) Reauthorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.
 // authorize is the one decision; journal says whether it notes a refusal and an allowed
 // write.
 func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Message, journal bool) (string, error) {
+	// Who the call ran as and the grant it relied on go to the call log (c.Note), refused
+	// calls with no grant.
+	allow := func(person, grant string) (string, error) {
+		if journal {
+			c.Note(person, grant)
+		}
+		return person, nil
+	}
 	deny := func(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
 		if journal {
+			c.Note(person, "")
 			return s.refused(m, person, cred, err)
 		}
 		return err
 	}
 	if !s.on() {
 		return "", nil
+	}
+	if journal {
+		c.Note("", "")
 	}
 	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
 		if s.lease != nil && !s.lease.Voter() {
@@ -79,7 +91,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if (c == nil || !c.Loopback) && local(m.Name(), req) {
 			return "", deny(m, "", nil, errLocal)
 		}
-		return "", nil
+		return allow("", protocol.NeedName(need))
 	}
 	if own && m.Name() == "RekeyCA" && s.rekeyByKey(rekeyRequest(req)) {
 		return "", nil // a guardian's own key proves the step, no session (RFC 0014)
@@ -93,7 +105,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if cur == nil {
 		// A visitor of a public gateway may call what only reads and needs only read.
 		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
-			return "", nil
+			return allow("", "public")
 		}
 		return "", errNoSession
 	}
@@ -103,7 +115,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return "", errNoSession
 	}
 	if own && idleOK(m.Name()) {
-		return g.Person, nil
+		return allow(g.Person, "session")
 	}
 	if stale {
 		return "", errReauth
@@ -111,7 +123,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if own && m.Name() == "SignQuorumRequest" {
 		// The guardian's signature is the authority, checked by the log against the set in
 		// force; the caller only hands it in, so any live session may.
-		return g.Person, nil
+		return allow(g.Person, "session")
 	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {
@@ -152,16 +164,25 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if journal {
 			s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
 		}
-		return g.Person, nil
+		return allow(g.Person, relied(roles, need))
 	case roles&RoleAdmin != 0:
-		return g.Person, nil
+		return allow(g.Person, "network.admin")
 	case need == optionsv1.Need_NEED_READ && roles&RoleMember != 0, need == optionsv1.Need_NEED_SESSION && roles != 0:
 		if own && !s.yours(g.Person, m.Name(), req) {
 			return "", deny(m, g.Person, cur.cred, errYours)
 		}
-		return g.Person, nil
+		return allow(g.Person, protocol.NeedName(need))
 	}
 	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
+}
+
+// relied is the grant an allowed write relied on: network.admin when the caller holds it,
+// else the need's own grant.
+func relied(roles p2p.RoleSet, need optionsv1.Need) string {
+	if roles&RoleAdmin != 0 {
+		return "network.admin"
+	}
+	return protocol.NeedName(need)
 }
 
 // idleOK is the identity rpcs a session may call after it went idle: it reads what the
@@ -222,6 +243,32 @@ func (s *Service) heldBy(c *protocol.Caller) (p2p.RoleSet, bool) {
 		held |= sc.Roles
 	}
 	return held, true
+}
+
+// Grants names the grants the caller of ctx holds, for GetInfo (atlas/rfc/0047, P5): those
+// of its credential network-wide and on any glob, in table order, every grant for an
+// admin. Empty with identity off, with no live session, and for a credential no longer in
+// the log. It reads the log, not the call: it is no check.
+func (s *Service) Grants(ctx context.Context) []string {
+	if !s.on() {
+		return nil
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil || stale {
+		return nil
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		return nil
+	}
+	held := g.Roles
+	for _, sc := range g.Scoped {
+		held |= sc.Roles
+	}
+	if held&RoleAdmin != 0 {
+		held = ^p2p.RoleSet(0)
+	}
+	return grantNames(held)
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the
