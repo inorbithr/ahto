@@ -879,8 +879,7 @@ Ecosystems panel's own `ASIDE` regex in `ui/app/src/security-data.ts` is gone: i
 file's server role (`test`, `vendor`). `src/bench/history/make.go` skips vendored paths through
 `filerole.VendorDir`; `src/debug/code.go` and `src/selfreview/passes.go` already did.
 
-Not done: the `generic-secret` rule still reads key names and prose as secrets; `pem-file`
-flags public certificates; `ScanCode` calls `filerole.Of` with `generated=false` because the
+Not done: the `generic-secret` rule still reads key names and prose as secrets (`pem-file` on public certificates was closed 2026-12-07, see the last section); `ScanCode` calls `filerole.Of` with `generated=false` because the
 generated flag is a crawl column (`file_versions.is_generated`) that the scan's file query does
 not read, so generated files are not set aside; `src/deps/deps.go` keeps its own list of
 skipped folders (`testdata`, `fixtures`, `site-packages`, `.venv`), which drops those manifests
@@ -1082,3 +1081,119 @@ when the server says synced.
 One `FeedsBanner` in `views/security-charts.tsx` shows it above the verdict and above Home's
 posture list; Home's lowest-grade tile adds the title and loses its green.
 Built: the above, with unit tests in `ui/app/test/security-data.test.ts`.
+
+## Key files in kernel selftest folders (2026-12-07)
+
+Asked: the public demo listed a critical `private-key` finding (CWE-321) for
+`github.com/torvalds/linux` at `tools/testing/selftests/sgx/sign_key.pem`, seen 2026-12-07. It is
+a signing key the selftests carry; it is not a leak and should be set aside, not counted.
+
+Found: `filerole.KeyFixture` asks `IsTest(p, true)`, whose folder list is `tests?`, `testdata`,
+`fixtures` and the like. `testing/` and `selftests/` are not in it, and no test file in the folder
+names the key (the sgx Makefile does), so neither path rule (a) nor the same-folder rule (b) above
+held. The findings cache is the in-memory `kept` LRU in `src/source`, keyed by repository and
+commit, with no version constant: a gateway restart (every deploy) rescans on first use, so no
+bump is needed. Public certificates: no content rule reports `-----BEGIN CERTIFICATE-----` as a secret (the
+`private-key` rule needs `PRIVATE KEY`; `TestCertificateIsNotSecret`). The by-name `pem-file` rule,
+however, flagged every `.pem` file, certificates included, at medium.
+
+Decided: a key or certificate file under a `selftests?/`, `kselftests?/`, `testing/`,
+`testsuites?/`, `unit-?tests?/` or `testcases?/` folder is a fixture. The list is one regexp,
+`keyFixtureDir` in `src/filerole/role.go`, read only by `KeyFixture`. It is deliberately not part
+of `testPath` or `nonProductTest`: golang/go's `src/testing/` is shipped code and a source file
+there stays graded. A key in a product folder (`certs/signing_key.pem`) stays graded.
+
+Built: `keyFixtureDir` and the `KeyFixture` change; tests `TestKeyFixture` (new rows),
+`TestKeyFixtureDirNotForSource`, `TestKeyFixtures` (kernel path set aside, `certs/` key graded) and
+`TestCertificateIsNotSecret`. Scan benchmarks unchanged (`BenchmarkFixtureKeys` about 7.9 ms
+before and after on 100,000 files; `BenchmarkKeyFile` about 30 ns).
+
+Same day, certificates: a `.pem` whose content holds a CERTIFICATE block and no `PRIVATE KEY` block
+of any kind (`secscan.PublicCertOnly`) is no longer a `pem-file` finding, in a product or a test
+folder: a public certificate in a repository is normal. `ScanCode` holds the by-name `pem-file` hit
+until the content it already reads for the secret rules is in hand, then drops it for a
+certificate-only file; a file it cannot read (too big, binary, lost blob) keeps the by-name hit as
+before, and every other by-name rule is emitted at once. No second read pass. Cost: two substring
+searches over a `.pem` file's bytes, about 3.3 us for a 4 KB file (`BenchmarkPublicCertOnly`), paid
+only by `.pem` files; `BenchmarkFixtureKeys` unchanged (about 7.8 ms). A `.pem` with a private key
+keeps both findings. Tests: `TestPublicCertOnly`, `TestKeyFixtures` (cert-only `certs/ca.pem` and a
+selftest copy give no finding; the private keys in `certs/` and `selftests/` behave as before).
+Not changed: `.crt`, `.cer`, `.der` are not sensitive-file names, so they never had a by-name hit.
+
+## Version ranges decide when the head's version is known (2026-12-07)
+
+Asked: the public demo graded torvalds/linux at its head D because of three `vulnerable_commit`
+findings (CVE-2026-98941, CVE-2026-98938, CVE-2026-68086). Each fix commit is on a stable branch
+and has diverged from the head; two commit messages say the fix is not needed in mainline.
+Requirement: one rule for every repository; release-branch backports are common in many projects.
+
+Found (records read from the public OSV vulns endpoint, 2026-12-07): each record has one GIT range
+(introduced = a mainline commit, fixed = one stable commit) and one ECOSYSTEM range for package
+`Kernel` with release numbers (introduced 6.19.0, 6.18.0 and 5.4.0; fixed 7.2.10, 7.2.10 and 7.1.4).
+No `last_affected`, no `limit`, no unaffected marker, no mainline fix commit or version.
+`MatchCommits` (`src/query/commitvuln.go`, the only GIT range evaluator) followed the OSV rule
+"introduced reached, no fixed commit reached". A release branch's backport is never reached from
+another branch, and a crawl of the default branch does not hold it (the demo's lake lacks all
+three), so the head was reported. Earlier attempts were dropped: "the lake has the backport"
+cannot fire on such a crawl, and a repository-specific check broke the one-rule requirement.
+
+Decided: when an advisory that matched by commit range also has version ranges that apply to the
+repository, and the head's version is known, those ranges decide: the match stays only if one holds
+the version (OSV's [introduced, fixed), compared by `deps.Compare` in the range's ecosystem; the
+kernel's -rc-before-release is an ordering rule there, `deps.ParseKernel`). Otherwise the commit
+ranges decide as before. The version ranges can clear a commit match but not make one, so the
+candidates stay the advisories whose commit ranges name the repository and the introducing commit
+still has to be in the history.
+
+Which version (`headVersion`, `src/query/headversion.go`): a version declared by a top-level file
+(`versionFiles`: a kernel-style `Makefile`, `VERSION`, `package.json`, `Cargo.toml` `[package]`)
+counts only when it is a pre-release (7.4.0-rc6, 2.1.0-dev sort below the release they name, so a
+fix in that release is still ahead of the commit) or when a release tag the commit reaches names the
+same version. A project often bumps its file right after a release, before that release's fixes are
+in. Otherwise the highest release tag the commit reaches counts, a floor. Neither: the commit ranges
+decide. The refs table lists every advertised tag with the commit it peels to even when the crawl
+took the default branch only, so tags work unselected. The demo's linux head resolves from its
+Makefile (VERSION 7, PATCHLEVEL 4, SUBLEVEL 0, EXTRAVERSION -rc6) to 7.4.0-rc6, with or without
+tags in the lake.
+
+Which ranges apply: SEMVER ranges, and ECOSYSTEM ranges whose ecosystem is the one the version came
+from (Makefile: Linux; package.json: npm; Cargo.toml: crates.io) and, when the file names its
+package, whose package is that name. A tag or a `VERSION` file is judged by SEMVER ranges only. A
+distro's range (Debian, Alpine, Ubuntu) never judges an upstream version. With no applicable range
+the match stays.
+
+Notes. Only the root files are read: a monorepo's root version is not another package's version,
+hence the package-name check. The limits: a head on a stable line fixed earlier than the merged end
+of a range (a 6.6.x head against "introduced 5.4.0, fixed 7.1.4") is still called affected, which
+over-reports and never under-reports; when one advisory lists several packages any applicable
+range that holds the version keeps it. The CNA's conversion merges the series of a flaw into one
+range up to the newest stable fix and gives no mainline fix version, so a head on a newer series
+than every fix is called fixed. Checked on 2,322 real kernel records (2026-12-07): their ranges are
+per series, and the -rc window (a head before the mainline fix lands, with only a stable fix
+listed) arises only for old snapshots or stable-only records.
+
+Two edges closed (2026-12-07, issue 1106; both only keep more findings). A file's version counts as
+a pre-release only with a real marker (alpha, beta, rc, pre, preview, dev, snapshot, canary,
+nightly, as `-rc6` or `-dev.3`); a hyphen alone does not, because a post-release or packaging suffix
+(`1.2.3-1`, `1.2.3-r1`) is no pre-release of an unreleased version (`deps.Compare` may rank it below
+`1.2.3`, but the file may still be ahead of the commit), so trusting it less is the safe side.
+A SEMVER range has no package check of its own, so it now judges a version only when the version
+can be that package's: a file that names another package never meets it, and a bare release tag
+meets it only when the repository's tags are repository-wide (no tag that carries a version in a
+per-package name such as `api-v1.2.0`) or the range's package is the repository's own name (the
+name it is shown by or its last path element). Unsure: the match stays.
+A version that is only a floor (the highest reachable release tag, also what is left when a file is
+not trusted) never clears a range through `introduced`: the true version may be higher. It clears
+a range only when the range's last event is a fixed one and the floor is at or above its highest
+fixed value; below `introduced` or between fixes the finding stays. Loose and equal to before, a
+possible follow-up: `samePackage` also accepts the repository's last path element, and a trusted
+file without a package name meets every applicable range.
+
+Built: `headVersion`, `versionFiles` and `byVersion` in `src/query/headversion.go`; `MatchCommits`
+calls `byVersion`; the version text check is `deps.IsVersion`; `deps.Linux`, `deps.ParseKernel` and
+the `kernel` rule in `deps.Compare`. Tests: `TestVersionRangesDecide` (a kernel mainline head, a
+kernel stable head, no known version, a library main bumped to a pre-release, a file naming a tagged
+release, a file ahead of the commit with no tag, a pre-release before its release, a monorepo
+root file against another package's range, a distro range, a version from a tag with SEMVER and
+with ECOSYSTEM ranges, a tag that is no release; each makes an MCP `security_list_findings` call),
+`TestVersionFiles` and `TestCompareKernel`.

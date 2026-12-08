@@ -30,6 +30,8 @@ func Rule(ecosystem string) string {
 		return "semver"
 	case PyPI:
 		return "pep440"
+	case Linux:
+		return "kernel"
 	}
 	return "generic"
 }
@@ -55,6 +57,12 @@ func Compare(ecosystem, a, b string) int {
 			}
 			return strings.Compare(sa, sb) // differ only in build metadata
 		}
+	case "kernel":
+		ka, oka := ParseKernel(a)
+		kb, okb := ParseKernel(b)
+		if oka && okb {
+			return slices.Compare(ka[:], kb[:])
+		}
 	case "pep440":
 		pa, oka := parsePEP440(a)
 		pb, okb := parsePEP440(b)
@@ -63,6 +71,30 @@ func Compare(ecosystem, a, b string) int {
 		}
 	}
 	return compareGeneric(a, b)
+}
+
+// Linux is the ecosystem the kernel CNA's OSV records give the kernel's own releases.
+const Linux = "Linux"
+
+var kernelRe = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-?rc(\d+))?$`)
+
+// ParseKernel reads a kernel release such as 6.19.0, 7.2.10, 6.6 or 7.3-rc2 as four numbers
+// that order as the releases do: major, minor, patch and a last number that is the rc
+// number for a release candidate and a large one for the release, so -rc releases sort
+// before their release. ok is false for anything else.
+func ParseKernel(s string) (v [4]int, ok bool) {
+	m := kernelRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(s)))
+	if m == nil {
+		return v, false
+	}
+	for i := range 3 {
+		v[i], _ = strconv.Atoi(m[i+1])
+	}
+	v[3] = 1 << 30
+	if m[4] != "" {
+		v[3], _ = strconv.Atoi(m[4])
+	}
+	return v, true
 }
 
 // Affected says whether version of a package is affected by an advisory's ranges and

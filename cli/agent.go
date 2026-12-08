@@ -35,7 +35,7 @@ func AgentCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "agent",
 		Usage:       "run a coding agent here or on a peer, and read its runs",
-		Description: "Calls the agent service of the gateway at protocol.listen, or at --gateway. A gateway on this machine is signed in to with this node's key.",
+		Description: "Calls the agent service of the gateway at --listen, or at protocol.listen. A gateway on this machine is signed in to with this node's key.",
 		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag(""),
@@ -353,33 +353,21 @@ func stamp(ts *timestamppb.Timestamp) string {
 	return ts.AsTime().Local().Format(time.DateTime)
 }
 
-// gatewayFlag is the --gateway flag of a command that calls a gateway; usage says what it
-// replaces, and is the default text when empty.
-func gatewayFlag(usage string) ucli.Flag {
-	if usage == "" {
-		usage = "host:port of the gateway to call instead of the one at protocol.listen"
-	}
-	return &ucli.StringFlag{Name: "gateway", Usage: usage}
-}
-
-// withAgents calls fn with the agent service of the gateway at --gateway or at
+// withAgents calls fn with the agent service of the gateway at --listen or at
 // protocol.listen, and a context signed in to it when it runs on this machine.
 func withAgents(ctx context.Context, cmd *ucli.Command, fn func(context.Context, agentv1.AgentServiceClient) error) error {
 	return withGateway(ctx, cmd, agentv1.NewAgentServiceClient, fn)
 }
 
-// withGateway dials the gateway (--gateway, or protocol.listen), signs in to it as
+// withGateway dials the gateway (--listen, or protocol.listen), signs in to it as
 // signInLocal says, and calls fn with the client that newClient makes for it. A gateway
 // that does not answer is told to the person with how to start it.
 func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
-	addr := cmd.String("gateway")
-	if addr == "" {
-		addr = gatewayAddr(cfg.Protocol.Listen)
-	}
+	addr := gatewayTarget(cfg, cmd)
 	err := callGateway(ctx, cfg, addr, true, newClient, fn)
 	if status.Code(err) == codes.Unavailable {
-		return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`: %w", addr, plain(err))
+		return dialFailed(addr, err)
 	}
 	return plain(err)
 }

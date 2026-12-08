@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -477,7 +478,7 @@ func TestFetchWaitsForTheDestinationLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lf.Close() }()
-	if err := lake.LockFile(t.Context(), lf, time.Second); err != nil {
+	if err := filelock.Lock(t.Context(), lf, time.Second); err != nil {
 		t.Fatal(err)
 	}
 

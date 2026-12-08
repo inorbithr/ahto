@@ -17,8 +17,8 @@ import (
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/identity"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -44,15 +44,7 @@ func MCPHeadersCommand() *ucli.Command {
 		Flags: []ucli.Flag{listenFlag, memberFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			addr := cfg.Protocol.Listen
-			if cmd.IsSet("listen") {
-				addr = cmd.String("listen")
-			}
-			if addr == "" {
-				addr = protocol.DefaultListen
-			}
-			addr = gatewayAddr(addr)
-			h, err := mcpHeaders(ctx, cfg, addr, cmd.Bool("member"))
+			h, err := mcpHeaders(ctx, cfg, gatewayTarget(cfg, cmd), cmd.Bool("member"))
 			if err != nil {
 				return err
 			}
@@ -94,7 +86,7 @@ func mcpHeadersOn(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface
 func headersWith(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, cache string, sign func(context.Context) (string, error)) (map[string]string, error) {
 	session, err := liveSession(ctx, cc, addr, cache, sign)
 	if status.Code(err) == codes.Unavailable {
-		return nil, fmt.Errorf("the gateway at %s did not answer: %w", addr, plain(err))
+		return nil, dialFailed(addr, err)
 	}
 	if err != nil {
 		return nil, plain(err)
@@ -194,7 +186,7 @@ func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lake.LockFile(ctx, f, time.Minute); err != nil {
+	if err := filelock.Lock(ctx, f, time.Minute); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("another ahto process is admitting the agent credential: %w", err)
 	}

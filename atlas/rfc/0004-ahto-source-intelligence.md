@@ -4563,3 +4563,383 @@ SetDefaults plus temp dir plus `OpenWrite` steps in about 60 other test sites (s
 src/function/derive, other src/query files) that also set fields on the settings before the open; they are a follow-up.
 `queryservice/metadata_test.go` still checks the Close error and opens by hand. Test-only, so no bench or MCP smoke.
 Built: 8 files, what each test checks is unchanged.
+
+## The parse stage lists only the blobs it may have to parse (2026-12-07)
+
+Asked: a crawl of one new repository into a demo lake of eight repositories (golang/go among them) fetched, published
+and derived, then the parse stage failed with `parse: list the blobs to parse: out of memory error` at
+`lake.limits.query_memory` 2500MB and again at 1500MB, within about three seconds either way. A long-running gateway
+runs the same stage on each sync that finds new commits, so it can feed restarts for memory.
+
+Found: `candidates` in `src/parse/run.go` ran one SQL statement that grouped every blob of `file_versions` (and the
+`tree_files` blobs no file version has), joined `blobs` and a grouped copy of all of `parse_status`, and sorted the
+result. It returned every blob of the lake as rows, and Go dropped the parsed ones afterwards with the seen index. The
+cost followed the size of the lake, not of the crawl. The gateway's sync takes the same path (`syncer.Run`,
+`syncer.Refresh`, `parse.Run`, no `Repos`), as does `ahto parse`. Reproduced on 2026-12-07 on a copy of a local lake of
+ten repositories (420,510 blobs, 6.4 million `tree_files` rows, golang/go and tokio among them) with a repository added:
+`query_memory` 256MB failed on main with the same message ("could not allocate block of size 256.0 KiB (243.9 MiB/244.1
+MiB used)"), 512MB and above passed.
+
+Decided: do the filtering in the query and do not hold the lake in it.
+
+- A blob leaves the query only when it may need parsing: it has no `parse_status` row, one older than the extraction
+  version of its language, or one skipped as generated while a path is not. That test reads one row at a time and is a
+  superset of the exact test in `HAVING`, so the result is the same blobs, in the same order, as before; Go still checks
+  the seen index. `ahto parse --rebuild` skips the filter.
+- The query runs once per range of blob ids (`query.BucketCount`: as few ranges as keep a range within the engine's
+  `memory_limit` at 5000 bytes per row, for the larger of the lake's `blobs` and `tree_files` rows, a power of two from 1
+  to 16; `Engine.EngineMemory` reads `current_setting('memory_limit')`; `query.BlobBuckets` and `BlobRange.SQL` are in
+  `src/query/buckets.go`, written so the derive stage can use them), and each result is read a row at a time
+  (`Engine.Each`), so the tables DuckDB builds hold a part of the lake. The ranges in order give the blobs in order.
+  History of the sizing: a first version always used 16 ranges, which a review found 3 to 9 times slower than one query
+  where one fits, while one query alone failed 1 run in 4 at 256MB on a 420k-blob lake. A second sized by 2500 bytes per
+  blob, which had no margin: on a lake of 930,000 blobs with kubernetes and node the branch still ran out of memory at
+  256MB (10 of 10, at the 16-range cap) and at 512MB (2 of 11), and the cost follows the `tree_files` rows too; a patch
+  at 5000 bytes passed 512MB 8 of 8. So 5000 per row, and the larger of the two counts.
+- Not done: scoping by repository. `blobs`, `file_versions` and `parse_status` are content-addressed and have no
+  repository column; a blob seen in two repositories is parsed once, so "the blobs not parsed yet" is the right scope.
+
+Built: `candidatesQuery(bucket, rebuild)` and `candidates(ctx, l, rebuild)` in `src/parse/run.go`;
+`TestCandidatesOnlyNewBlobs` in `src/parse/candidates_test.go` (a second repository crawled after the first was parsed
+lists only its own new blobs; it listed all four before the change; a rebuild lists all four, in blob order, the same
+in 16 ranges as in one); `TestBucketCount` (the larger of blobs and tree_files rows, against memory) and `TestBlobBuckets` in `src/query/buckets_test.go`. A stale extraction
+version and a generated-only skip stay covered by `TestReparse` and `TestRunSharedGeneratedBlob`.
+
+Proof, a Linux host with 48 cores (2026-12-07; golang/go, tokio and kubernetes crawled in: 829,319 blobs, 49,645
+`tree_files` rows, 597,036 parsed; then golang/tools added, 46,757 blobs). Seconds, three runs each, the value is the
+same in all three unless a range is shown.
+
+| | main, 256MB | branch, 256MB | main, 512MB | branch, 512MB | main, 2GB | branch, 2GB |
+| --- | --- | --- | --- | --- | --- | --- |
+| list step, parsed lake (whole `ahto parse` run) | out of memory | 3.1 | 1.46 | 1.50 | 1.27 | 0.63 |
+| time to parse start, new repository | not run | not run | 2.6 to 3.05 | 3.1 to 3.35 | 2.4 | 2.0 |
+
+At 2GB the branch reads 2 ranges and is faster than main; at
+512MB it reads 8 and costs about 0.5 s more; at 256MB it reads 16 and main fails. Peak RSS at the parse start, 512MB:
+main 550 to 590 MB, branch 450 MB; 2GB: main 1.0 GB, branch 0.7 GB.
+
+The measured floor: on this lake of about 830k blobs main needed 512MB and the branch 256MB. On the lake of 930,000
+blobs with kubernetes and node a review ran, main needed 1GB and the branch 512MB or more, a lake of that size needing
+512MB or more. Earlier on a local lake of 420,510 blobs and 6.4 million `tree_files` rows, with the 2500-byte sizing,
+main failed at 256MB and the branch got through; that margin did not hold on the larger lake, hence 5000.
+A scratch gateway (`ahto serve --stdio`, its own data directory) answered `explain_symbol` for a function of a newly
+parsed repository.
+
+Same pattern, not changed here: `candidatesQuery` in `src/function/derive/derive.go` also lists every file blob of the
+lake and groups it (it only runs when a function is installed). RFC 0007 already noted the two queries as alike and
+left them apart; the range helpers in `src/query/buckets.go` are the part they can share (issue 1100).
+
+## The derive stage lists file blobs in ranges, with the code the parse stage uses (2026-12-07, issue 1100)
+
+Asked: `candidatesQuery` and `candidates` in `src/function/derive/derive.go` listed every file blob of the lake and
+grouped and sorted them in one query, as the parse stage did until the section above. Installing a function (or any
+derive run with an `on_blob` function present) on a large lake could run `lake.limits.query_memory` out. The section
+above left this as a follow-up.
+
+Found: the two stages held the same CTE twice in two spellings (the file blobs of `file_versions`, plus the
+`tree_files` blobs no file version has, mode `100644` or `100755`), and only the parse stage read in ranges. A grep of
+`src/` for `file_versions` next to `tree_files` finds no other copy.
+
+Decided: one implementation, in `src/query/buckets.go`.
+
+- `FileBlobsSQL(range)` is the CTE body both stages use: `blob_oid`, `path`, `language`, `is_generated`, each table
+  limited to the range. Derive reads `blob_oid`, `path` and `language`; the parse stage adds its extension fallback and
+  language filter on top, which selects the same rows as its two separate filters did, because every extension it knows
+  maps to a language it parses.
+- `Engine.BlobRanges` counts the blobs and `tree_files` rows, reads the memory limit and returns the ranges
+  (`BucketCount`, `BlobBuckets`); `Engine.EachBlobRange` and `Engine.EachInRanges` run one query per range and hand
+  each row to a callback. Both stages call them. A lake that fits is one query, as before.
+- Derive's result is unchanged: the same candidates in the same order (each range is ordered by blob id and the ranges
+  are in order). Only the memory a query holds changes.
+
+Built: `candidatesQuery(range, allPaths)`, `candidates` and `listCandidates` in `src/function/derive/derive.go`;
+`TestCandidatesInRanges` in `src/function/derive/candidates_test.go` (a fixture lake with a full crawl and a shallow one,
+so both halves of the CTE are read, compared row by row with a copy of the old single query, in 8 ranges and through
+`candidates`).
+
+Query shape: a first version of `FileBlobsSQL` emitted every file row of both tables and the parse stage filtered on top,
+so the anti-join and `regexp_extract` ran over all `tree_files` rows and the parse listing was slower than main's.
+`FileBlobsSQL(range, onVersions, onTrees)` now takes an optional condition for each half, applied inside the half before
+the anti-join: the parse stage passes its language and extension filters, derive passes none. One CTE stays shared and
+the rows selected are the same.
+
+Proof (2026-12-07, one machine, `lake.limits.query_memory` set per run, a lake of 300,000 blobs in one commit, all
+parsed; three runs each, seconds and peak RSS from `time -l`). Derive is run for a function that matches by path (every
+path of every blob in a list), the larger query. At 64MiB the old derive listing ran out of memory and the ranged one
+passed (0.39 s, 288 MB). At 128MiB: old 0.28 s and 415 to 450 MB, ranged 0.37 to 0.42 s and 270 to 290 MB. At 2GiB: old
+0.17 s and 485 to 495 MB, ranged 0.17 s and 436 to 443 MB. The parse listing is the same as main's: 0.34 to 0.37 s at
+128MiB and 0.08 s at 2GiB on both, peak RSS 230 to 255 MB. A smaller lake (10,845 blobs) fits in one range and pays
+about 60 ms for the count and the memory read; skipping that count when the memory limit alone says one range is enough
+is left for later. A lake of several hundred thousand blobs with deep history, as the parse section used, was not
+rebuilt for derive.
+
+## A sync parses its own repository's blobs, in slices (2026-12-07, issue 1110)
+
+Asked: on the public demo a scheduled sync of one small repository (about 2,000 files) entered the parse stage with
+4,400,411 source files, the unparsed backlog of every repository in the lake, and held the lake's write lock for hours.
+Four later sync jobs and a push webhook stayed queued. The backlog had built up while the listing ran out of memory
+(section "The parse stage lists only the blobs it may have to parse", above).
+
+Found: `parse.candidates` listed the unparsed blobs of the whole lake; `RunOptions.Repos` only chose which mirrors to
+read. `syncer.Refresh` and `ahto crawl` ran the parse with no `Repos`. One run published once per pass (tips, then the
+rest), so nothing was committed until the whole list was parsed. The earlier section of this RFC said scoping by
+repository was not done because `blobs`, `file_versions` and `parse_status` have no repository column. That is still
+true, but the repository's blobs can be named through `repo_commits`: the `new_oid` of the `changes` of its commits and
+the `tree_files` of the root trees of its commits.
+
+Decided:
+
+- `candidatesQuery(bucket, repos, rebuild)` and `candidates(ctx, l, repos, rebuild)`: with repos, a CTE `own` holds those
+  blobs, and `p`, `f` and the blobs join read only them, so the backlog of the other repositories costs nothing. A blob
+  shared with another repository is parsed once, as before. No repos is the lake-wide listing: `ahto parse` with no
+  `--repo` is the explicit run for a backlog.
+- `syncer.RefreshOptions.Repos` is passed to `parse.RunOptions.Repos`. `syncer.Run` sets it to the crawled repository;
+  `ahto crawl` sets it to the repositories it crawled. The job's parse total (`Step.Total`) is therefore the count of its
+  own repositories' files.
+- `parse.RunOptions.Slice` (default `DefaultSlice`, 50,000 blobs): a run parses and publishes one slice at a time, so an
+  interrupted run keeps what it published and the next run lists only the rest (the seen index and `parse_status`).
+  `RunOptions.Between` is called after each published slice while blobs remain; it may close the lake and open it again.
+  `ahto parse` does: it closes the lake, waits 100 ms (a waiting writer polls every 1 to 20 ms), and opens it again with
+  the run's lock timeout (a minute when none is set), so a writer that waits gets the gap and the parse waits its turn.
+  A first version reopened at once with a lock timeout of 0: a concurrent `ahto crawl --lock-timeout 120s` got none of 4
+  gaps, and a waiter that had won one would have made the parse fail.
+- `lake.LocateBlobs` and `lake.ReadBlobs` split `EachBlob` in two: the mirrors' objects are listed once for the run and
+  each slice reads its blobs from where they were found. `EachBlob` is the two together (derive still uses it). Listing
+  the objects of every mirror again for each slice cost some 10 s a slice (+32% on a 75k-blob lake-wide parse in the
+  first version).
+- `own` approximates the garbage collector's recursive tree walk (`gcSets` in `src/query/storage.go`): the `new_oid` of
+  the changes of the repository's commits plus the files of their root trees. A review checked it equal to the lake-wide
+  set on a 1.38M-blob lake, a blob shared by two repositories parsed once.
+- A crawl with no repository id (none is published) leaves `Repos` empty, and the parse then reads the whole lake.
+- Not done: the syncer's sync job does not give the write lock back between slices. The syncer runs one job at a time
+  from one queue, so releasing the lock would not let a queued job start; that needs the job to requeue itself. With the
+  parse limited to the synced repositories the job is short; the lake-wide backlog is `ahto parse`, which releases the
+  lock between slices. Follow-up filed with this change.
+
+Built: `TestRunReposParsesOwnBlobsOnly` and `TestRunSlicesReleaseTheLock` in `src/parse/candidates_test.go`,
+`TestRunParsesOnlyItsOwnRepository` in `src/syncer/syncer_test.go` (it parsed 2 blobs of 1, total 2, without the change).
+
+Proof, a Linux host with 48 cores (2026-12-07): a lake of golang/go, tokio, kubernetes, node and others (about 830,000
+blobs, query memory 2GB) plus prometheus crawled with `--no-parse` as the backlog; then `ahto crawl` of ripgrep. main:
+parse total 39,465 files, 29.8 s of parse, 65 s wall, peak RSS 2.76 GB. Branch: total 2,607, 3.4 s of parse, 9.2 s wall,
+peak RSS 1.52 GB. A lake-wide `ahto parse` of the same backlog on the branch (36,858 blobs) took 29.5 s and published 21
+manifests in slices. A scratch gateway (`ahto serve --stdio`, own data directories, GOMEMLIMIT 2500MiB, query 2GB,
+search 512MiB, answer 128MiB) on the synced lake answered initialize, tools/list and `source_list_repositories`.
+
+Proof of the second round (2026-12-07, same host; lake of about 830k blobs plus prometheus, etcd and cargo crawled with
+`--no-parse`: a backlog of 119,007 blobs; a fresh copy for each run). Lake-wide `ahto parse`, three runs each: main 55.2,
+43.5, 41.7 s (27 manifests); branch 42.8, 41.5, 41.6 s (29 manifests); peak RSS 3.1 to 3.3 GB on both. Hand-off: a lake-wide
+parse of the branch (63.4 s) and, 12 s in, `ahto crawl --lock-timeout 300s` of ripgrep: the crawl got the lock in a gap
+and finished at 26.4 s, the parse at 63.4 s with all 119,007 blobs. `-race` on src/parse, src/syncer, src/lake and cli
+passes.
+
+## A long sync job gives the lake back between parse slices (2026-12-07, issue 1111)
+
+Asked: the syncer runs one job at a time from one queue, so closing the lake inside a job (what `ahto parse` does
+between slices) does not let a queued sync or a push webhook start. A long parse should hand the slot back.
+
+Found: `Syncer.run` is one loop that takes a job id from `queue` and returns when the job is done; the write slot
+(`Syncer.write`) is only contended by `Remove` and `OpenWrite` callers. So the gap has to be at the queue: the job must
+leave the loop and come back behind the others.
+
+Decided:
+
+- `parse.ErrYield`: a `Between` returns it to end the run cleanly after a published slice. `Run` returns the stats and
+  the error; the slices published stay, and the next run over the same repositories lists only what the seen index does
+  not hold. `syncer.RefreshOptions` gains `Slice`, `Yield` (asked after each slice while blobs remain), `ParseOnly` (a
+  continuation skips the read models and functions) and `ParseBase` (added to the step's done and total). `Refresh`
+  returns true when it yielded; `Run` returns `ErrYielded` with the crawl's result.
+- `Syncer.othersWait` is the yield test: another job in the queue, or a caller of `OpenWrite` waiting for the write
+  slot (`Remove`, an advisory sync). With nothing waiting the parse keeps the lake and its slices, as before; the cost
+  of a gap is one reopen and one candidate listing.
+- The yielding job is not a new job. It goes back to `queued` (stage "waiting"), keeps its id, its `Started` time and its
+  parse step, with `resume`, the crawl's result and the blobs done so far, and its id is put at the back of the queue.
+  The repository still has one visible job (`ActiveJob`, `sync`, `Sync` return it). When it runs again it opens the lake,
+  parses the rest from the seen index and finishes as done with the first pass's result. Step counts continue from the
+  blobs done, over the whole job's total.
+- A push or change that arrives while the continuation is queued (`follow`) sets `recrawl`: the job then crawls first,
+  then parses what is left, so the new commits are not missed and no second job appears. If that crawl is unchanged
+  (`Fresh` skips the steps after it), the job still runs the parse with `ParseOnly`, and keeps the first pass's result;
+  the gate found 155 of 162 blobs parsed without this. The step counts continue from `ParseBase` on this path too.
+- An add job has no repository until its crawl publishes; on a yield it takes `Repo` and `RepoName` from the crawl's
+  result, so `follow` and `ActiveJob` find the queued continuation and a push does not make a second job.
+- `parse.Run` locates the blobs in the mirrors once per run (`LocateBlobs`) and every slice of the run reads through the
+  same homes; a continuation after a yield is a new `Run` and locates once more for the blobs left.
+- `Options.ParseSlice` sets the slice (default `parse.DefaultSlice`, 50,000 blobs).
+
+Built: `TestParseYieldsToQueuedJob` in `src/syncer/syncer_test.go`: a long job (6 Go blobs, slice 1) and a queued second
+job; the second starts before the first finishes, the repository has one job, the counts only rise, 7 blobs are parsed
+in the end. With `othersWait` forced to false the second job starts after the first finished and the test fails.
+
+Not done: jobs live in memory, so a queued continuation is forgotten when the gateway restarts, and the next sync of
+an unchanged repository does not parse the rest (the schedule's `Fresh` skip); `ahto parse` catches it up. A job that yields on every slice behind a steady stream of webhooks parses slowly; the slice is the knob.
+
+## A parse that fails fails the sync job, and a parse checks free space first (2026-12-07, issue 1115)
+
+Asked: on the public demo a scheduled sync parsed a 4.4 million file backlog for about two hours, then failed with
+`no space left on device` while writing its run files. The log had `crawl: parsing the source files failed; run ahto
+parse`, but the job was listed `done` with status `published`, and the next sync parsed the same backlog from zero.
+
+Found: `syncer.Refresh` logged a parse error and returned nothing, so `syncer.Run` and the job loop saw a clean crawl.
+`ahto crawl` ignored it too. The slices of the section above already publish one by one, so what a failed run had
+published was kept; the repeat from zero was the backlog not being scoped (#1110) and one publish per pass, both done.
+`src/internal/diskfree` already asks the system for free space (nodestats and `ahto bundle fetch` use it).
+
+Decided:
+
+- `Refresh` returns `(yielded bool, err error)`. A parse failure is logged as before and returned as `parsing the source
+  files failed: ...`. `Run` returns it with the crawl's result, so the job takes the existing `failed` state with the
+  error text; the crawl stays published. A stop for a gateway shutdown is returned too (the job is failed, not done).
+  `ahto crawl` adds it to the command's errors after printing its table. The derive steps still only log: their tables
+  fall back to the base tables and the next sync catches them up.
+- `parse.Run` calls `checkSpace` before every slice: the slice's source bytes times 4 with syntax_nodes (1 without,
+  golang/go measured about 16 KB of syntax_nodes per Go blob) plus `lake.parse.min_free_bytes` (default 1 GiB) against the
+  bytes free on the disk of the lake's data folder. Short of it, the run returns `parse.ErrNoSpace` with the folder, the
+  bytes needed, the part kept free and the bytes free, and says the published slices are kept. When the system does not say
+  how much is free the run goes on. The factor is an estimate, not a bound; the reserve covers the rest.
+- `diskfree.Free(dir)` is the one `func(dir) (free, ok)` and `bundle` uses it instead of its own wrapper.
+  `parse.RunOptions.Free` is the test hook.
+
+Built: `TestRunStopsEarlyWhenTheDiskIsFull` (`src/parse`: no room writes nothing; room for one slice keeps that slice;
+the run after it parses the 3 left) and `TestParseFailureFailsTheJob` (`src/syncer`: the job is `failed` with the error).
+
+Not done: an ENOSPC that comes from the writer in the middle of a slice is still the error of that slice (it aborts the
+slice, the earlier ones stay), and is now returned as a failed job; there is no injectable writer. Guidance for
+`lake.parse.syntax_nodes` on very large lakes (point 3 of the issue) is not written. Belongs to the continuation issue: a
+continuation queued in memory is lost on restart, and an unchanged sync does not finish a partial parse.
+
+Follow-up (2026-12-07, refs 1115, 1116): the merge gate of the check above found two faults. The factor 4 overestimated
+by about 10 times (the gate measured, per source byte, 0.85 with syntax_nodes and 0.25 without on a 75,000 blob lake; the
+first check measured 0.93 and 0.23 on ahto's own history), and
+`min_free_bytes: 0` still left the estimate in force. Now the estimate is the slice's source bytes times the ratio of the
+lake's own published parse files (manifest bytes over the source bytes in `parse_status`) with 25 percent headroom; without
+history it is 1 with syntax_nodes and 0.5 without (measured on a 6,373 file lake: 0.93 and 0.23). `min_free_bytes` stays
+the one rule: positive is the reserve, 0 is no reserve, negative turns the check off. Tests: `TestCheckSpaceEstimate`.
+The gate also measured the cost of the listing on a Linux-sized lake: a listing with a partial parse took 4.3 s with a 1.63 GB
+peak, and already-parsed repositories took 0.6 to 1.4 s each, once per restart.
+
+## An unchanged sync finishes a partial parse, and a shutdown does not fail the job (2026-12-07, issue 1114)
+
+Asked: sync jobs live in memory, so a queued parse continuation is lost when the gateway restarts, and a parse that
+failed (a full disk, section above) is not resumed either. The next sync of that repository finds nothing new, `Fresh`
+skips the steps after the crawl, and the rest of the backlog stays unparsed until `ahto parse` or a sync with new
+commits. Also: a gateway stop in the middle of a parse left the job `failed` and delayed its next scheduled run by up to
+`retryAfter` (10 minutes).
+
+Found: the parse stage already lists a repository's own unparsed blobs (`parse.candidates` with `Repos`, the seen index
+and `parse_status`), and returns at once when the list is empty. There is no second check to write.
+
+Decided:
+
+- `syncer.Run`: when the sync is `Fresh`, it still runs `Refresh` with `ParseOnly` (no read models, no functions) for the
+  repository. The check is the parse stage's own listing; there is no second check to write.
+- Review found the listing costs real time under the write lock on a big lake, on every unchanged sync. `ParseMarks`
+  (in memory, `syncer.go`) remembers the snapshot id of each repository whose parse ran to its end in this process
+  (not yielded, not failed, not cut short, parsing on). An unchanged sync whose snapshot is marked skips the listing.
+  A restart empties the marks, so the first unchanged sync of each repository lists once, which is what finishes a parse
+  the restart cut short. The extraction version cannot move inside a process, so the snapshot is the whole key. Blobs no
+  mirror has are listed again by every parse run; a run that ended without error counts them as done, so they cost
+  nothing more until the snapshot changes. The marks were chosen over a marker in the manifest or `parse_status` because
+  those would need a schema change and be written on every crawl.
+- Jobs stay in memory. The unchanged-sync resume covers the restart case.
+- A job whose error comes with a cancelled syncer context and wraps `context.Canceled` (gateway shutdown) ends as
+  `failed` with the error `stopped: the gateway shut down` (`ErrStopped`) and sets no `retryAfter`. The job states have
+  no cancelled or stopped state, and `queued` would leave a job nothing runs, which `wait` and `follow` would take for
+  live. A parse cut by the cancel reports it as a git process error, so `Refresh` wraps it with `context.Canceled`,
+  unless it is the out-of-space error, which stays a plain failure.
+
+Built: `TestUnchangedSyncFinishesAPartialParse`, `TestUnchangedSyncWithNothingLeftSkipsTheParse`,
+`TestUnchangedSyncCostWithAParsedSnapshot`, `TestShutdownDoesNotFailTheJob`, `TestShutdownInsideAParseSlice`,
+`TestParseErrorOfAScheduledSyncStaysFailed` in `src/syncer/syncer_test.go`. Cost, unchanged sync of a 3,000 file
+repository, best of 5: 60 ms with the listing, 25 ms with the mark. The listing grows with the lake's blob tables (the
+repository's own part is scoped by `own`, but the seen index and `parse_status` are read lake-wide), so on a lake of
+millions of blobs it is seconds a sync under the write lock; the mark removes it for every unchanged sync after the first.
+
+## Compaction sorts a big table in ranges (2026-12-07, issue 1165)
+
+### Asked
+
+On a demo-sized lake (27 GB of parse tables, 1.1 GB of path_changes) the compaction of
+path_changes ran out of memory at the full and at the half memory share, logged a warning
+and left the table in thousands of small files (#1165, measured in #1145's review on
+2026-12-07). Find what needs more than the share and make it fit, without raising the share.
+Keep the rows and their order.
+
+### Found
+
+- `maintenance.rewrite` (compaction, gc) and `derivePathChanges` (rebuild) both sorted the
+  whole table in one `COPY (SELECT ... ORDER BY key)`, and `maintenance.export` then checked
+  the staged files with two `row_number()` windows over every row. The sort reads every file
+  at once and holds a sort run per DuckDB thread, so the memory it needs grows with the
+  table's rows, not with its files. Other tables compact the same way; none had a ranged
+  path. The only ranged code in the lake is `BlobRange`/`BucketCount` (buckets.go), cut by
+  hex digit for the blob tables, which does not fit path_changes: its first sort column is
+  the path.
+- Reproduced on a Linux host in a 10 GB scope with 8 CPUs, `GOMEMLIMIT=4GiB`, 4,000 to 5,500
+  files, a synthetic path_changes (`TestCompactPathChangesMemory`: 70-character subjects, 5%
+  raw paths, repeated keys). 7.3 M rows, 1.1 GB, 5,408 files: `Out of Memory Error: failed to
+  pin block of size 256.0 KiB (953.6 MiB/953.6 MiB used)` at `query_memory` 1000MB and 700MB,
+  success at 1500MB and 3GB. 22 M rows, 3.1 GB, 5,500 files: the same error at 1500MB (1.3
+  GiB used, the figure #1145 saw), success at 3GB.
+- The check windows and the sort both scale with the rows of the table, so a table twice the
+  size fails at twice the memory; the failure is early (8 to 26 s), in the sort.
+
+### Decided
+
+- Cut the sort into ranges of the table's first sort column: sample the column (100,000
+  rows), take quantiles as cuts, and sort, write and check each range alone. The ranges in
+  order are in key order, a value never spans two ranges and the last range holds the NULLs
+  (they sort last), so the output equals the one-sort output row for row.
+- The number of ranges comes from the engine's memory limit and the table's compressed bytes
+  per row at `SortBytesPerRow` (10; 4 was tried, see "Follow-up" below): rows per range = memory / (bytes per row x 10), at
+  least 250,000, at most 64 ranges. A table that fits stays one sort, as before, with one
+  extra `current_setting('memory_limit')` query. The size is not raised and no setting is
+  added; #1145's engine settings are untouched.
+- One implementation (`exportSorted`) serves compaction, gc and the path_changes rebuild.
+  Its first sort column must be text; otherwise it sorts in one go.
+- Cost: a range is a pass over the table's files, and each range writes its own last file,
+  so a ranged table ends as a few more files (4 to 24 here) than one sort would write (2).
+
+### Built
+
+- `exportSorted`, `sortCuts` and `sortedSource` in `src/query/storage.go`; `rewrite` and
+  `derivePathChanges` call it. `docs/lake.md` says so.
+- `TestCompactPathChangesRowForRow`: 9,000 rows in 90 files, with repeated keys, NULL paths
+  and ties, compacted in at least five ranges; the table equals the input stable-sorted by
+  (path, path_raw, commit_oid), row for row. `TestCompactPathChangesMemory` (skipped unless
+  `AHTO_COMPACT_ROWS` is set) builds and compacts the large table for the measurement.
+- Peak anonymous memory of the scope (sampled every 100 ms) and wall time, main against the
+  fix, same lakes:
+
+| Lake | query_memory | main | fix |
+|---|---|---|---|
+| 7.3 M rows, 1.1 GB | 1000MB | out of memory (1.54 GiB anon) | done, 1.24 GiB, 12 files |
+| 7.3 M rows, 1.1 GB | 1500MB | done, 2.09 GiB, 47 s | done, 1.64 GiB, 35 s |
+| 7.3 M rows, 1.1 GB | 3GB | done, 3.41 GiB, 33 s | done, 2.74 GiB, 20 s |
+| 22 M rows, 3.1 GB | 1500MB | out of memory (2.36 GiB anon) | done, 1.69 GiB |
+| 22 M rows, 3.1 GB | 3GB | done, 3.68 GiB, 169 s | done, 2.80 GiB, 65 s |
+
+### Follow-up: file count against memory safety (2026-12-08)
+
+The gate of #1169 found reads of a ranged table slower: history_path +5 to +6% (12.4 to
+13.1 ms) with 8 files against 2 on 7.3 M rows at 1500MB. Each range ends in its own file, so
+the number of files follows the number of ranges.
+
+- Tried: writing the sorted ranges again as one stream (no sort) to get 2 files back. It
+  broke the order: DuckDB's parallel COPY with a file size limit does not keep the order of
+  a read of several files, and an ORDER BY would bring the big sort back. Dropped.
+- Tried: `SortBytesPerRow` 4 instead of 10 (ranges 2.5 times larger, files fewer). It passed
+  1000MB and 1500MB, but the re-gate found it fails at `query_memory` 512MB on the 22 M row
+  table ("Out of Memory Error", 488 MiB of 488 MiB), where 10 passes. Back to 10.
+- The earlier read-cost figure does not hold on the real read paths. `Repo.touching`
+  (history_path, history_dir) and `changesQuery` join the commits' first-parent chain
+  (fp_chain), which takes about 140 ms a call and dominates; 5 files against 10 measured
+  -0.1%, -0.1% and 0.0%. The +5 to +6% was from synthetic path lookups that skip the join.
+  So the file count does not show in read cost, and it is not worth trading memory safety
+  for.
+- With 10, on the 22 M row, 3.1 GB table (8 CPUs, 10 GB scope, GOMEMLIMIT 4GiB, busy host):
+  512MB passes, 0.51 GiB anonymous peak, 64 files, 890 s; 1000MB passes, 0.76 GiB, 64 files,
+  635 s. Earlier on the same table at 1500MB: 10 files, 1.92 GiB; at 3GB: 5 files, 3.36 GiB.
+- `TestCompactPathChangesLowDistinct` (from the gate): two, three and five distinct paths,
+  NULL paths and ranges of 500 rows; path, path_raw, commit_oid and new_oid exact, in file
+  order (the compaction contract; no ORDER BY on read).

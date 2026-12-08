@@ -67,6 +67,49 @@ pub struct Task {
     /// When the last op changed it.
     #[prost(message, optional, tag="21")]
     pub updated_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
+    #[prost(message, optional, tag="22")]
+    pub issue: ::core::option::Option<IssueRef>,
+}
+/// IssueRef is the link from a task to a forge issue. The link is task data: it travels
+/// with the op log. What the node last read from the forge (observed) is node-local.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct IssueRef {
+    /// github_issue. Gerrit changes are not linked yet.
+    #[prost(string, tag="1")]
+    pub kind: ::prost::alloc::string::String,
+    /// The repository's identity key, as host/owner/repo (github.com/acme/app).
+    #[prost(string, tag="2")]
+    pub repo: ::prost::alloc::string::String,
+    /// The issue number in that repository.
+    #[prost(int64, tag="3")]
+    pub number: i64,
+    /// The issue's web address. Set by the node; ignored on input.
+    #[prost(string, tag="4")]
+    pub url: ::prost::alloc::string::String,
+    /// What this node last read. Set by the node; ignored on input.
+    #[prost(message, optional, tag="5")]
+    pub observed: ::core::option::Option<IssueObserved>,
+}
+/// IssueObserved is what one node last read from the forge about a linked issue, and how
+/// its last pass went. It is not part of the op log and is left out of exports.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct IssueObserved {
+    /// open, closed_completed, closed_not_planned, or unknown (never read).
+    #[prost(string, tag="1")]
+    pub state: ::prost::alloc::string::String,
+    /// The open or merged pull request linked to the issue, if any.
+    #[prost(string, tag="2")]
+    pub pr: ::prost::alloc::string::String,
+    /// When the issue was last read.
+    #[prost(message, optional, tag="3")]
+    pub read_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// When the last pass that reached the forge ended.
+    #[prost(message, optional, tag="4")]
+    pub synced_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// Why the last pass failed, in words that carry no secret. Empty when it worked.
+    #[prost(string, tag="5")]
+    pub last_error: ::prost::alloc::string::String,
 }
 /// Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
 /// not counted; dropped tasks are counted in dropped only.
@@ -137,6 +180,10 @@ pub struct Op {
     /// When it was written, from hlc.
     #[prost(message, optional, tag="9")]
     pub at: ::core::option::Option<::prost_types::Timestamp>,
+    /// Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
+    /// otherwise.
+    #[prost(string, tag="10")]
+    pub actor: ::prost::alloc::string::String,
 }
 /// Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -290,7 +337,8 @@ pub struct TreeNode {
 /// AddTaskRequest is the input of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AddTaskRequest {
-    /// The parent. Empty adds a project.
+    /// The parent. Empty adds a project. A done or dropped parent is refused (guard
+    /// parent_closed): reopen it first.
     #[prost(string, tag="1")]
     pub parent_id: ::prost::alloc::string::String,
     /// A short title. Required.
@@ -332,6 +380,10 @@ pub struct AddTaskRequest {
     /// Place it just after this sibling.
     #[prost(string, tag="14")]
     pub after_id: ::prost::alloc::string::String,
+    /// Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
+    /// and an issue URL). A link that does not parse is refused and no task is made.
+    #[prost(message, optional, tag="15")]
+    pub issue: ::core::option::Option<IssueRef>,
 }
 /// AddTaskResponse is the output of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -353,7 +405,7 @@ pub struct UpdateTaskRequest {
     #[prost(message, optional, tag="3")]
     pub task: ::core::option::Option<Task>,
     /// The fields to change: title, body, size, hours, start_on, due_on, labels,
-    /// assignee, repository_id, acceptance, evidence and pr.
+    /// assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::prost_types::FieldMask>,
 }
@@ -363,6 +415,32 @@ pub struct UpdateTaskResponse {
     /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
+}
+/// SyncIssuesRequest is the input of SyncIssues.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SyncIssuesRequest {
+    /// Only this task. Empty is every linked task.
+    #[prost(string, tag="1")]
+    pub task_id: ::prost::alloc::string::String,
+}
+/// SyncIssuesResponse is the output of SyncIssues.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SyncIssuesResponse {
+    /// How many linked tasks the pass visited.
+    #[prost(int32, tag="1")]
+    pub visited: i32,
+    /// How many issues were read from the forge.
+    #[prost(int32, tag="2")]
+    pub read: i32,
+    /// How many task changes and issue writes the pass made.
+    #[prost(int32, tag="3")]
+    pub written: i32,
+    /// How many linked tasks were left alone: repository not allowed, or nothing changed.
+    #[prost(int32, tag="4")]
+    pub skipped: i32,
+    /// One line per task the pass could not finish, with no secret in it.
+    #[prost(string, repeated, tag="5")]
+    pub errors: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// MoveTaskRequest is the input of MoveTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -557,7 +635,7 @@ pub struct ListNextResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Set when no task is ready but open tasks are in backlog: it says how many and how
-    /// to make one ready.
+    /// to make one ready. Also set when no task is open at all (every task is done or dropped).
     #[prost(string, tag="3")]
     pub hint: ::prost::alloc::string::String,
 }
@@ -601,6 +679,9 @@ pub struct PlanTasksResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="6")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="7")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// PlanDay is one day of a plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -638,7 +719,7 @@ pub struct PlanItem {
 /// Miss is a task that is late or cannot fit.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Miss {
-    /// The task that cannot be planned in time: only its id and title, read the rest
+    /// The task that cannot be planned in time: its id, title and hours, read the rest
     /// with GetTask.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
@@ -685,6 +766,9 @@ pub struct GetChainResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="4")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="5")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// ListLateRequest is the input of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -715,6 +799,9 @@ pub struct ListLateResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is open under the root: every task is done or dropped, or there are none.
+    #[prost(string, tag="3")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// WatchTasksRequest is the input of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

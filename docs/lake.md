@@ -37,7 +37,9 @@ aside for a moment and put back if that fails). Two fetches into the same direct
 turns: a lock file beside it (`.fetch-<name>.lock`, safe to leave) is held from the first
 request to the install. Redirects are held to the same rule as the URL: https, or http to
 this machine only. Add the directory under `lake.locations`
-for the repositories it holds. A bundle carries no git mirror, so the next crawl fetches the
+for the repositories it holds. Each mirror's `HEAD` is the tip of the default branch the last crawl read (detached), so a
+tool that runs `git rev-parse HEAD` or `git log` in a mirror gets the default branch; a crawl
+of an unchanged repository sets it in a mirror made before. A bundle carries no git mirror, so the next crawl fetches the
 full history again but reads and writes only the commits that are new.
 
 ## Looking after it
@@ -55,7 +57,9 @@ ahto storage verify          # check every file, row count and id index of the l
 
 Every crawl and sync compacts on its own the tables that have more than 64 files of under
 1 MB each on average, such as crawl_runs, which gets a file on every sync. Run
-`ahto storage compact` for the big tables.
+`ahto storage compact` for the big tables. A table too big to sort within the query
+memory is rewritten in ranges of its first sort column, one range at a time, so it ends
+as a few files more than one range per file would; the rows and their order are the same.
 
 ## Reading it with other tools
 

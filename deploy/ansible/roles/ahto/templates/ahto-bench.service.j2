@@ -1,0 +1,36 @@
+[Unit]
+Description=ahto agent benchmark on the demo for the site (lookup and cross_repo, capped)
+OnFailure=ahto-failed@%n.service
+After=network-online.target ahto.service
+Wants=network-online.target ahto.service
+# Fails closed: nothing runs until the claude CLI and the bench binary are on the host. The
+# owner installs them and fills {{ ahto_bench_env_file }} (the CLI's credentials); no key is in
+# this repository.
+ConditionPathExists={{ ahto_bench_claude_bin }}
+ConditionPathExists={{ ahto_bench_bin }}
+ConditionPathExists={{ ahto_bench_env_file }}
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+EnvironmentFile={{ ahto_bench_env_file }}
+Environment=HOME=/var/lib/ahto-bench
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=BENCH={{ ahto_bench_bin }}
+Environment=LAKE={{ ahto_bench_lake }} MCP={{ ahto_bench_mcp }}
+Environment=ONLY={{ ahto_bench_only }} SEEDS={{ ahto_bench_seeds }} PARALLEL={{ ahto_bench_parallel }}
+Environment=MAX_USD={{ ahto_bench_max_usd }}
+Environment=ARCHIVE=/var/lib/ahto-bench/runs OUT=/srv/ahto-site/bench/latest.json
+ExecStart=/opt/ahto/src/scripts/bench-publish.sh
+TimeoutStartSec=3h
+MemoryMax={{ ahto_bench_memory_max }}
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# The lake is read without a lock, so the run works while ahto serve runs.
+ReadOnlyPaths=/var/lib/ahto
+ReadWritePaths=/var/lib/ahto-bench /srv/ahto-site/bench

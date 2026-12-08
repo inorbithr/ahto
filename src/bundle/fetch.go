@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
@@ -101,7 +102,7 @@ func needed(bytes int64) uint64 {
 func (f *Fetcher) checkSpace(dir string, bytes int64) error {
 	free := f.Free
 	if free == nil {
-		free = func(d string) (uint64, bool) { _, fr, ok := diskfree.Usage(d); return fr, ok }
+		free = diskfree.Free
 	}
 	avail, ok := free(dir)
 	if !ok || bytes <= 0 {
@@ -240,7 +241,7 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 		return res, err
 	}
 	defer func() { _ = lockf.Close() }() // closing releases the lock
-	if err = lake.LockFile(ctx, lockf, lockWait); err != nil {
+	if err = filelock.Lock(ctx, lockf, lockWait); err != nil {
 		return res, fmt.Errorf("bundle: another fetch into %s is running: %w", dest, err)
 	}
 	latest, m, err := f.resolve(ctx, prefix)

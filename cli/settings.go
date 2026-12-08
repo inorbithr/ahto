@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	rtdebug "runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -21,12 +23,14 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/agenttap"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/decide"
+	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
@@ -228,16 +232,18 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		local = append(local, one)
 	}
 	opts := protocol.Options{
-		Version:     cmd.Root().Version,
-		Environment: string(cfg.Env),
-		Logger:      log.Logger,
-		Public:      cfg.Public,
-		Parsed:      parsedLanguages(),
-		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
-		Binary:      src.Binaries(),
-		UI:          webApp(cmd),
-		Calls:       calls,
-		Builtin:     fns.IsBuiltin,
+		Version:         cmd.Root().Version,
+		Environment:     string(cfg.Env),
+		Logger:          log.Logger,
+		Public:          cfg.Public,
+		Parsed:          parsedLanguages(),
+		RestartsRecent:  restartsFrom(ctx).Recent,
+		LastUncleanStop: restartsFrom(ctx).LastUncleanText(),
+		Surfaces:        append(src.Surfaces(), fns.Surfaces()...),
+		Binary:          src.Binaries(),
+		UI:              webApp(cmd),
+		Calls:           calls,
+		Builtin:         fns.IsBuiltin,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -345,12 +351,17 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 	if cmd.Name != "serve" {
 		return task.NewServer(nil, nil), peer, func() {}
 	}
+	cfg.Tasks.Limits = storeLimits(cfg)
 	st, err := task.Open(ctx, cfg.Tasks, o)
 	if err != nil {
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
 		return task.NewServer(nil, err), peer, func() {}
 	}
-	return task.NewServer(st, nil), st.PeerID(), func() { _ = st.Close() }
+	y := task.NewIssueSync(st, &forge.Client{}, cfg.Tasks.Issues)
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); y.Run(runCtx) }()
+	return task.NewServer(st, nil).WithIssues(y), st.PeerID(), func() { stop(); <-done; _ = st.Close() }
 }
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only
@@ -367,6 +378,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	if cmd.Name != "serve" {
 		return func() {}
 	}
+	cfg.Runs.Limits = storeLimits(cfg)
 	st, err := runs.Open(ctx, cfg.Runs, runs.Options{})
 	if err != nil {
 		log.Warn().Err(err).Msg("the run table is not open; agent runs answer UNAVAILABLE")
@@ -542,6 +554,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 			}
 			// allow_remote: the debug service stays closed (every read refused), but the
 			// token-guarded write-only intake feeds the store (atlas/rfc/0021, 2026-12-04).
+			cfg.Debug.Limits = storeLimits(cfg)
 			stop, err := remoteIngest(ctx, cfg.Debug, tok)
 			return srv, stop, err
 		}
@@ -603,6 +616,7 @@ func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debu
 		}
 		stops = append(stops, tapStop)
 	}
+	cfg.Debug.Limits = storeLimits(cfg)
 	st, err := debug.Open(ctx, cfg.Debug)
 	if err != nil {
 		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
@@ -690,6 +704,13 @@ func otlpListen(ctx context.Context, cmd *ucli.Command, st *debug.Store) (string
 	return bound, err
 }
 
+// storeLimits are the threads and memory the small DuckDB stores (tasks, runs, debug) open
+// with: lake.Limits.StoreEngine, the one rule beside the lake engines' (EngineThreads).
+func storeLimits(cfg Settings) duckdb.StoreLimits {
+	t, m := cfg.Lake.Limits.StoreEngine(runtime.GOMAXPROCS(0), lake.HostMemory())
+	return duckdb.StoreLimits{Threads: t, MemoryLimit: m}
+}
+
 // taskOptions are what the node gives its task store: with p2p on and its key there, ops
 // carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
 // open the store with them.
@@ -767,10 +788,28 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 	})
 }
 
+// setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
+// host's memory, which a systemd MemoryMax or a container limit lowers, unless GOMEMLIMIT
+// is set: the Go runtime reads no cgroup file, so a gateway under a 10 GiB unit let its
+// heap grow past it and the kernel killed it. It logs the limit once.
+func setGoMemoryLimit(l lake.Limits, total uint64, envSet bool, set func(int64) int64) {
+	if envSet {
+		return
+	}
+	n := l.GoMemoryLimit(total)
+	if n <= 0 {
+		return
+	}
+	set(n)
+	log.Info().Int64("go_memory_limit", n).Uint64("host_memory", total).Str("query_memory", l.QueryMemory).
+		Msg("startup: Go memory limit set from the host's memory")
+}
+
 // backends opens the source service over the lake and the function service over its
 // functions folder, with the built-ins of the source service. The gateway serves both;
 // `ahto function` calls the function service in this process. closeBack closes both.
 func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source.Server, fns *function.Server, closeBack func(), err error) {
+	setGoMemoryLimit(cfg.Lake.Limits, lake.HostMemory(), os.Getenv("GOMEMLIMIT") != "", rtdebug.SetMemoryLimit)
 	src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger)
 	if err != nil {
 		return nil, nil, nil, err
@@ -904,7 +943,7 @@ func ServeCommand() *ucli.Command {
 			tapListenFlag(),
 			&ucli.BoolFlag{Name: "tap-bodies", Sources: ucli.EnvVars(EnvPrefix + "TAP_BODIES"), Usage: "the agent tap keeps each request body, and each reply body that was not streamed, masked and cut to 4 KiB; off, it keeps no prompt or output text"},
 		},
-		Action: func(ctx context.Context, cmd *ucli.Command) error {
+		Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
 			if cmd.Bool("stop") {
 				return serveStop(ctx, cmd)
 			}
@@ -932,6 +971,21 @@ func ServeCommand() *ucli.Command {
 					out = os.Stdout
 				}
 				return g.ServeMCP(ctx, in, out)
+			}
+			// The restart record: a clean stop (the signal that ends serve) resets it, any
+			// failure leaves it, so a loop of starts shows (issue 1148).
+			cfg, _ := config.FromContext[Settings](ctx)
+			listen := cfg.Protocol.Listen
+			if cmd.IsSet("listen") {
+				listen = cmd.String("listen")
+			}
+			ctx, run := beginRestarts(ctx, cfg, listen)
+			if run != nil {
+				defer func() {
+					if err == nil {
+						_ = run.Stop()
+					}
+				}()
 			}
 			m, net, stop, err := serveP2P(ctx)
 			if err != nil {

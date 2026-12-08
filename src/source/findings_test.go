@@ -7,10 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
@@ -190,6 +195,154 @@ func TestCommitFindings(t *testing.T) {
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 5 ||
 		p.GetByKind()[1].GetCount() != 1 || p.GetAdvisories() != 1 {
 		t.Fatalf("posture = %v", &p)
+	}
+}
+
+// TestVersionRangesDecide: an advisory's version ranges (ECOSYSTEM) decide a commit range
+// match when the head's version is known, for any repository. The kernel's records (seen on
+// the demo on 2026-12-07) list a stable backport as the fixed commit, which a crawl of the
+// default branch never holds; a release branch's backport in any project is the same. The
+// version comes from a declared file (Makefile, package.json), else the highest release tag
+// the head reaches. Unknown version: the commit ranges decide alone.
+func TestVersionRangesDecide(t *testing.T) {
+	kernelHead := "VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc2\nNAME = Test\n"
+	kernelStable := "VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 5\nEXTRAVERSION =\nNAME = Test\n"
+	type vers struct{ eco, rt, pkg, lo, old, above string } // the records' ranges for the project
+	kernel := vers{"Linux", "ECOSYSTEM", "Kernel", "6.19.0", "7.2.10", "7.3.0"}
+	lib := vers{"npm", "ECOSYSTEM", "p", "1.0.0", "2.0.5", "3.0.0"}
+	libSemver := vers{"npm", "SEMVER", "p", "1.0.0", "2.0.5", "3.0.0"}
+	fixedAtHead := vers{"npm", "ECOSYSTEM", "p", "1.0.0", "2.1.0", "3.0.0"}
+	debian := vers{"Debian:12", "ECOSYSTEM", "p", "1.0.0", "2.0.5", "3.0.0"}
+	// 0101 fixed below the head (the demo's shape); 0102 open, no fix; 0103 fixed above the
+	// head; 0104 a record with commit ranges only.
+	all := "0101 0102 0103 0104"
+	for _, c := range []struct {
+		name  string
+		v     vers
+		files map[string]string
+		tag   string
+		want  string
+	}{
+		{"kernel mainline head, Makefile 7.3-rc", kernel, map[string]string{"Makefile": kernelHead}, "", "0102 0103 0104"},
+		{"kernel stable head 7.2.5", kernel, map[string]string{"Makefile": kernelStable}, "", all},
+		{"kernel, no version known", kernel, nil, "", all},
+		{"library main bumped to a pre-release after a backport", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-dev"}`}, "", "0102 0103 0104"},
+		{"library file names a release a tag names", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "v2.1.0", "0102 0103 0104"},
+		{"library file is ahead of the commit: release 2.1.0, no tag", fixedAtHead, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "", all},
+		{"library release branch before the backport", lib, map[string]string{"package.json": `{"name":"p","version":"2.0.1-dev"}`}, "", all},
+		{"library pre-release 2.1.0-rc1 before its release", fixedAtHead, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc1"}`}, "", all},
+		{"monorepo root file against another package's range", lib, map[string]string{"package.json": `{"name":"root","version":"2.1.0-rc1"}`}, "", all},
+		{"a distro's range against an upstream version", debian, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc1"}`}, "", all},
+		{"version from a release tag, SEMVER ranges", libSemver, nil, "v2.1.0", "0102 0103 0104"},
+		{"version from a release tag, ECOSYSTEM ranges do not apply", lib, nil, "v2.1.0", all},
+		{"tag that is no release", libSemver, nil, "nightly", all},
+		// A hyphen alone is no pre-release: a packaging or post-release suffix does not sort
+		// below its release, so the file may be ahead of the commit (found 2026-12-07, #1106).
+		{"file with a packaging suffix 2.1.0-1 is not trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "", all},
+		{"file with a distro suffix 2.1.0-r1 is not trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-r1"}`}, "", all},
+		{"VERSION file with a post-release suffix 2.1.0-2 is not trusted", libSemver, map[string]string{"VERSION": "2.1.0-2\n"}, "", all},
+		{"pre-release dev.3 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-dev.3"}`}, "", "0102 0103 0104"},
+		{"pre-release beta2 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-beta2"}`}, "", "0102 0103 0104"},
+		{"marker in capitals -RC1 still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-RC1"}`}, "", "0102 0103 0104"},
+		{"bare marker -rc still trusted", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-rc"}`}, "", "0102 0103 0104"},
+		{"-devel is no marker", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-devel"}`}, "", all},
+		{"-predicate is no marker", lib, map[string]string{"package.json": `{"name":"p","version":"2.1.0-predicate"}`}, "", all},
+		// A tag floor never clears a range through "introduced": the true version may be higher.
+		{"untrusted file 2.1.0-1, tag floor 1.9.0 below introduced 2.0.0", vers{"npm", "SEMVER", "p", "2.0.0", "2.5.0", "3.0.0"}, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "v1.9.0", all},
+		{"plain file 2.1.0 without its tag, tag floor 1.9.0 below introduced 2.0.0", vers{"npm", "SEMVER", "p", "2.0.0", "2.5.0", "3.0.0"}, map[string]string{"package.json": `{"name":"p","version":"2.1.0"}`}, "v1.9.0", all},
+		{"untrusted file 2.1.0-1, tag floor 2.1.0 above fixed 2.0.5 still clears", libSemver, map[string]string{"package.json": `{"name":"p","version":"2.1.0-1"}`}, "v2.1.0", "0102 0103 0104"},
+		// Per-package tags in a monorepo: a bare v3.0.0 may be another package's.
+		{"monorepo with per-package tags, SEMVER range of package p", libSemver, nil, "v2.1.0 p-v1.2.0", all},
+		{"pkg@1.2.0 tag is per-package", libSemver, nil, "v2.1.0 p@1.2.0", all},
+		{"monorepo with per-package tags, range names the repository", vers{"npm", "SEMVER", "@repo", "1.0.0", "2.0.5", "3.0.0"}, nil, "v2.1.0 p-v1.2.0", "0102 0103 0104"},
+		{"SEMVER range of another package than the file names", libSemver, map[string]string{"package.json": `{"name":"root","version":"2.1.0-rc1"}`}, "", all},
+		{"repository-wide tags, SEMVER range still decides", libSemver, nil, "v2.1.0 v2.0.0", "0102 0103 0104"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w0 := gittest.Init(t)
+			gittest.Commit(t, w0, "a.c", "int a;\n", "base")
+			intro := gittest.Commit(t, w0, "b.c", "int b;\n", "introduce the flaw")
+			for _, tag := range strings.Fields(c.tag) {
+				gittest.Git(t, w0, "tag", tag)
+			}
+			head := gittest.Commit(t, w0, "d.c", "int d;\n", "head")
+			for name, body := range c.files {
+				head = gittest.Commit(t, w0, name, body, "version")
+			}
+			gittest.Git(t, w0, "tag", "nightly-head")
+			if c.v.pkg == "@repo" { // the range's package is this repository
+				c.v.pkg = filepath.Base(w0)
+			}
+			missing := strings.Repeat("d", 40) // a release branch's backport the crawl does not hold
+			repoURL := "file://" + w0
+			rec := func(id, git, eco string) string {
+				affected := `{"ranges":[{"type":"GIT","repo":"` + repoURL + `","events":[` + git + `]}]}`
+				if eco != "" {
+					affected += `,{"package":{"name":"` + c.v.pkg + `","ecosystem":"` + c.v.eco + `"},"ranges":[{"type":"` + c.v.rt + `","events":[` + eco + `]}]}`
+				}
+				return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z","affected":[` + affected + `]}`
+			}
+			fixedGit := `{"introduced":"` + intro + `"},{"fixed":"` + missing + `"}`
+			recs := map[string]string{
+				"a.json": rec("GIT-2026-0101", fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.old+`"}`),
+				"b.json": rec("GIT-2026-0102", fixedGit, `{"introduced":"`+c.v.lo+`"}`),
+				"c.json": rec("GIT-2026-0103", fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.above+`"}`),
+				"d.json": rec("GIT-2026-0104", fixedGit, ""),
+			}
+			// AHTO_BENCH_KERNEL=n adds n records of the demo's shape and logs the cold time of
+			// the head's findings (a bench of the kernel step, not a check).
+			n, _ := strconv.Atoi(os.Getenv("AHTO_BENCH_KERNEL"))
+			for i := range n {
+				recs[fmt.Sprintf("x%d.json", i)] = rec(fmt.Sprintf("GIT-2026-%04d", 1000+i), fixedGit, `{"introduced":"`+c.v.lo+`"},{"fixed":"`+c.v.old+`"}`)
+			}
+			osvFeed(t, "osv:GIT", recs)
+			var s lake.Settings
+			s.SetDefaults()
+			s.Dir = filepath.Join(t.TempDir(), "lake")
+			crawlInto(t, s, w0, false)
+			f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+				local, err := src.Security().Local()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return []protocol.Local{local}, nil
+			})
+			if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+				t.Fatalf("sync: %d %s", code, body)
+			}
+			var repos sourcev1.ListRepositoriesResponse
+			f.rest(t, "/v1/source/repositories", nil, &repos)
+			repo := repos.GetRepositories()[0].GetId()
+			var fl securityv1.ListFindingsResponse
+			start := time.Now()
+			f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {head}}, &fl)
+			if n > 0 {
+				t.Logf("%s records=%d findings at the head: %v", c.name, n+4, time.Since(start))
+				return
+			}
+			var out []string
+			for _, x := range fl.GetFindings() {
+				out = append(out, strings.TrimPrefix(x.GetAdvisory().GetId(), "GIT-2026-"))
+			}
+			slices.Sort(out)
+			if got := strings.Join(out, " "); got != c.want {
+				t.Errorf("findings = %q, want %q", got, c.want)
+			}
+			// The MCP tool answers the same: a fixture advisory, a tiny repo, one call.
+			session := mcpSession(t, f.url, "", nil)
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "security_list_findings",
+				Arguments: map[string]any{"repo": repo, "commit": head}})
+			if err != nil || res.IsError || len(res.Content) == 0 {
+				t.Fatalf("security_list_findings: %v %v", err, res)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			for _, id := range []string{"0101", "0102", "0103", "0104"} {
+				if strings.Contains(text, "GIT-2026-"+id) != strings.Contains(" "+c.want+" ", " "+id+" ") {
+					t.Errorf("security_list_findings: %s presence wrong in %s", id, text)
+				}
+			}
+		})
 	}
 }
 

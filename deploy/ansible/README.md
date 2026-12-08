@@ -51,6 +51,11 @@ All are in `roles/ahto/defaults/main.yml`.
 | `ahto_binary_path` | empty | for `path`: a file on the machine running Ansible |
 | `ahto_apt_url` | `https://lake.ahto.dev/apt` | for `apt` |
 | `ahto_timers_enabled` | advisories, speed, bundle | which timers run |
+| `ahto_bench_enabled` | `false` | the nightly agent benchmark timer (`ahto-bench.timer`, 04:30 UTC, after speed); the unit is always written, the timer runs only when `true` |
+| `ahto_bench_claude_bin`, `ahto_bench_bin`, `ahto_bench_env_file` | `/usr/local/bin/claude`, `/usr/local/bin/bench`, `/etc/ahto/bench.env` | the service starts only when all three exist; the env file holds the claude CLI's credentials and is yours to create |
+| `ahto_bench_max_usd`, `ahto_bench_seeds`, `ahto_bench_parallel`, `ahto_bench_only` | `3.5`, `3`, `4`, `lookup,cross_repo` | the bench's dollar cap per night, seeds, runs at once and task families |
+| `ahto_bench_max_age_min` | `2160` | `ahto-bench-fresh.timer` (every 6 h, on with the bench timer) fails, and so alerts through `ahto-failed@`, when `bench/latest.json` is older than this many minutes |
+| `ahto_bench_memory_max`, `ahto_bench_lake`, `ahto_bench_mcp` | `3G`, the demo's lake, the demo's MCP | limit and inputs of the bench job |
 | `ahto_caddy_repo`, `ahto_caddy_repo_url`, `ahto_caddy_repo_key_url` | `false`, the vendor's repository | `true` adds the vendor's Caddy APT repository (signed key) before `caddy` is installed |
 | `ahto_manage_packages`, `_caddy`, `_firewall`, `_services` | `true` | turn a part off when something else owns it |
 

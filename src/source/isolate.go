@@ -218,10 +218,13 @@ const memoryHeadroom = 4 << 30
 // workerSlots is how many workers run at once: lake.limits.query_running, in every mode.
 func workerSlots(l lake.Limits) int { return max(cmp.Or(l.QueryRunning, lake.DefaultQueryRunning), 1) }
 
+// hostMemory is the memory this process may use; a variable so a test can set the host.
+var hostMemory = sysmem.Total
+
 // workerCaps are the memory DuckDB may take in a worker (the memory_limit, "" to leave it
 // to DuckDB) and the caps of its process for a query that may run for timeout. The memory
-// is the share of lake.limits.query_memory one worker gets: the limit divided by the
-// worker slots, so all workers together stay within it. A package variable so a test can
+// is the share of lake.limits.query_memory one worker gets: the limit (cut with the stage
+// share to half of the host, Limits.QueryBytes) divided by the worker slots, so all workers together stay within it. A package variable so a test can
 // tighten it.
 var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
 	// DuckDB runs a query on every core, so its CPU time is about its wall time times the
@@ -230,8 +233,8 @@ var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, c
 	// The worker answers many statements: the kernel stops it at four times the most one
 	// statement may use, and it retires at half of that.
 	c.Life = 4 * cpuCap(max(timeout, query.MaxSelectTime), cpus)
-	n, err := lake.MemoryBytes(l.QueryMemory, sysmem.Total())
-	if l.QueryMemory == "" || err != nil || n <= 0 {
+	n := l.QueryBytes(hostMemory())
+	if n <= 0 {
 		return l.QueryMemory, c
 	}
 	n /= int64(workerSlots(l))
@@ -1081,16 +1084,13 @@ func (h *heldEngine) open(ctx context.Context, req workerRequest) (*query.Engine
 	h.close()
 	var err error
 	if req.RunsOnly {
-		h.engine, err = query.OpenRuns(ctx, req.Settings)
+		h.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenRuns(ctx, req.Settings) })
 	} else {
 		if h.ls, err = lake.OpenAll(ctx, req.Settings); err != nil {
 			h.close()
 			return nil, grpcstatus.Errorf(codes.Unavailable, "the lake is not readable: %v", err)
 		}
-		h.engine, err = query.OpenLakes(ctx, h.ls)
-	}
-	if err == nil {
-		err = h.engine.LockDown(ctx)
+		h.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenLakes(ctx, h.ls) })
 	}
 	if err != nil {
 		h.close()

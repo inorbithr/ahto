@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
+	"golang.org/x/sync/errgroup"
 )
 
 // PollInterval is how often the server looks for a new manifest.
@@ -106,6 +108,11 @@ type Server struct {
 	slotMu         sync.Mutex
 	slots          map[string]string // the key each slot of codeIndexes holds (index)
 	codeIndexLimit int64
+	codeIndexBytes int64 // search_memory itself, the bound codeIndexLimit leaves room in (indexLimit)
+	// heavy lets one memory-heavy startup step run at a time: an index build or a
+	// repository's security warm. Without it a new manifest's warm, a search that starts a
+	// build and the warm already running each hold their working set at once.
+	heavy chan struct{}
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -125,9 +132,11 @@ type state struct {
 	// lakeID is the lake's id, the ids of every lake joined with "+" over several.
 	lakeID string
 	// at is every lake's id and manifest seq: the server reloads when it changes.
-	at      string
-	lakes   []*lake.Lake
-	engine  *query.Engine
+	at     string
+	lakes  []*lake.Lake
+	engine *query.Engine
+	// retired closes when retire has closed the engine and the lakes; nil where nothing waits for it.
+	retired chan struct{}
 	catalog *crawl.Catalog
 	// repos are the repositories that are not removed and have a snapshot, by id.
 	repos map[string]*query.Repo
@@ -187,11 +196,11 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
+		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
-		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+		srv.codeIndexes, srv.codeIndexLimit, srv.codeIndexBytes = newWholeLRU(codeIndexEntries, n), n-n/4, n // room for the paths and filters
 	}
 	return srv, nil
 }
@@ -345,7 +354,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		}
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -368,10 +377,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 			}
 		}
 	}
-	if st.engine, err = query.OpenLakes(ctx, ls); err != nil {
-		return fail(err)
-	}
-	if err := st.engine.LockDown(ctx); err != nil {
+	if st.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenLakes(ctx, ls) }); err != nil {
 		return fail(err)
 	}
 	for _, row := range st.catalog.Repos() {
@@ -418,7 +424,8 @@ func (s *Server) swap(st *state) {
 	if st.engine != nil {
 		// Repositories whose refs did not change keep the head_reach rows the state
 		// being replaced filled: the warm-up walks only the rest.
-		if old := s.peek(); old != nil {
+		old := s.peek()
+		if old != nil {
 			st.engine.InheritHeads(old.engine)
 		}
 		// A one-shot command (ahto function call, query sql) opens the lake on its first call
@@ -427,7 +434,18 @@ func (s *Server) swap(st *state) {
 		// section=definition, 2026-12-07, Study 0055). Only Start warms.
 		if s.warming.Load() {
 			st.users.Add(1) // retire waits for the warm-up as for a call
-			go s.warmHeads(st)
+			go func() {
+				// The warm-up is what fills the new engine's memory: it starts once the
+				// engine it replaces is closed, so the two do not both count against
+				// query_memory (#1089).
+				if old != nil && old.retired != nil {
+					select {
+					case <-old.retired:
+					case <-st.gone:
+					}
+				}
+				s.warmHeads(st)
+			}()
 		}
 	}
 	s.mu.Lock()
@@ -509,33 +527,37 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
-	var wg sync.WaitGroup
-	for _, r := range repos {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := r.WarmAuthors(ctx); err != nil && ctx.Err() == nil {
-				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
-			}
-		}()
-	}
+	// At most one warm-up per core runs at once, not one per repository (#1090), and each
+	// holds the heavy slot: a walk of a large history beside the security warm and the index
+	// loop took the public demo past its memory limit (#1174).
+	warmed := make(chan struct{})
+	go func() { // the head index must not wait for the last of them
+		defer close(warmed)
+		s.warmAuthors(ctx, repos, authorWarmers(), s.heavily((*query.Repo).WarmAuthors))
+	}()
 	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
-	wg.Wait()
-	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
-	// The head files are ready: a read waiting on them goes on now. The uses index (which
-	// head blobs call or refer to a name) is built after them, off that wait, since it only
+	// The head files are ready: a read waiting on them goes on now, not after the author
+	// warm-up, which may wait a long while for the heavy slot. The uses index (which head
+	// blobs call or refer to a name) is built after them, off that wait, since it only
 	// narrows explain_symbol and impact and a read without it scans as before.
 	st.closeIndexed()
+	<-warmed
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
 	if st.engine == nil || !st.headIdxDone.Load() {
 		return
 	}
-	start = time.Now()
-	if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
-		s.logger.Warn().Err(err).Msg("source: head uses warm-up")
-	}
-	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
+	// It joins the heavy slot too: it holds a join over every repository's symbols, calls and
+	// references (#1174).
+	_ = s.withHeavy(ctx, func() error {
+		start := time.Now()
+		if err := st.engine.IndexHeadUses(ctx, repos); err != nil && ctx.Err() == nil {
+			s.logger.Warn().Err(err).Msg("source: head uses warm-up")
+		}
+		s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
+		return nil
+	})
 }
 
 // buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
@@ -598,6 +620,9 @@ func (st *state) closeIndexed() {
 
 // retire waits for the calls on the state, then closes its engine and lake.
 func (st *state) retire() {
+	if st.retired != nil {
+		defer close(st.retired)
+	}
 	st.users.Wait()
 	st.closeIndexed()
 	if st.engine != nil {
@@ -914,4 +939,46 @@ func PublicStatusOf(err error) error {
 		return status.Error(codes.Internal, "the query failed inside the service")
 	}
 	return st
+}
+
+// authorWarmers is how many repositories warm their authors at once: one per CPU, at most
+// four, so a host with many repositories does not start them all together (#1090).
+func authorWarmers() int { return max(1, min(runtime.GOMAXPROCS(0), 4)) }
+
+// warmAuthors runs warm on every repository, at most limit at a time (errgroup.SetLimit, as
+// depwatch does), and logs a failure that is not the state going away.
+func (s *Server) warmAuthors(ctx context.Context, repos []*query.Repo, limit int, warm func(*query.Repo, context.Context) error) {
+	var g errgroup.Group
+	g.SetLimit(limit)
+	for _, r := range repos {
+		g.Go(func() error {
+			if err := warm(r, ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+// heavily runs warm holding the heavy slot (withHeavy), so it never runs beside a security
+// warm or an index build, and returns the error of waiting for the slot when ctx ends first.
+func (s *Server) heavily(warm func(*query.Repo, context.Context) error) func(*query.Repo, context.Context) error {
+	return func(r *query.Repo, ctx context.Context) error {
+		return s.withHeavy(ctx, func() error { return warm(r, ctx) })
+	}
+}
+
+// openLocked opens an engine with open and locks it down (Engine.LockDown), closing it when
+// the lock fails; every engine a call reads is opened this way.
+func openLocked(ctx context.Context, open func() (*query.Engine, error)) (*query.Engine, error) {
+	e, err := open()
+	if err != nil {
+		return nil, err
+	}
+	if err := e.LockDown(ctx); err != nil {
+		_ = e.Close()
+		return nil, err
+	}
+	return e, nil
 }

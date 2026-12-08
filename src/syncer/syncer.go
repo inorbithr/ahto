@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -31,6 +32,28 @@ type RefreshOptions struct {
 	NoParse bool
 	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
 	NoSyntaxNodes bool
+	// Repos are the repository ids the parse stage is limited to: the blobs of the
+	// repositories a crawl wrote, not the backlog of the lake (parse.RunOptions.Repos).
+	// Empty means every repository, as `ahto parse` does.
+	Repos []string
+	// Slice is the parse run's slice (parse.RunOptions.Slice); 0 means parse.DefaultSlice.
+	Slice int
+	// Yield, when set, is asked after each published parse slice while blobs remain; true
+	// stops the parse there (Refresh returns true, Run returns ErrYielded) so the caller
+	// can give the lake's write lock back and continue later. The slices published stay.
+	Yield func() bool
+	// ParseOnly continues a parse a Yield cut short: the read models and the functions
+	// are not run again.
+	ParseOnly bool
+	// ParseBase is added to the parse step's done and total, so a continuation reports the
+	// blobs of the whole job, not only those left.
+	ParseBase int64
+	// Marks, when set, remembers the repositories whose parse finished for a snapshot, so
+	// Run skips the parse of an unchanged sync without listing the repository's blobs.
+	Marks *ParseMarks
+	// beforeRefresh is set by tests only: called each time a run goes on to the parse
+	// stage instead of skipping it by a mark.
+	beforeRefresh func()
 	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
 	// not set) and the steps after it: crawl.StageDerive (the read models, the logins, then
 	// the functions with the blobs run of those to run), then crawl.StageParse with the
@@ -42,8 +65,11 @@ type RefreshOptions struct {
 // published crawl. A failure is logged, not returned: the crawl is published, the views
 // fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
 // up the parse tables. A gateway that is stopping cancels ctx: then the step it was in
-// logs one info line and the steps after it do not start.
-func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) {
+// logs one info line and the steps after it do not start. It returns true when o.Yield
+// stopped the parse with blobs left. A parse that fails (a full disk, a read error) is
+// returned as err after it is logged: the crawl is published and the slices parsed before
+// the failure stay, but the caller must not report the sync as done.
+func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) (yielded bool, err error) {
 	report := func(p crawl.Progress) {
 		if o.Progress != nil {
 			o.Progress(p)
@@ -57,13 +83,63 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		logger.Info().Str("step", step).Msg("crawl: stopped while " + step + "; " + after)
 		return true
 	}
+	if !o.ParseOnly && !refreshDerived(ctx, l, report, stopped, logger) {
+		return false, nil
+	}
+	if !l.Settings().Parse.Enabled || o.NoParse {
+		return false, nil
+	}
+	if !o.ParseOnly || o.ParseBase > 0 {
+		// A parse-only pass of an unchanged sync may find nothing to do: it shows the step
+		// when the parse reports its first count.
+		report(crawl.Progress{Stage: crawl.StageParse, Done: o.ParseBase, Total: o.ParseBase, Detail: "new source files"})
+	}
+	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes, Repos: o.Repos, Slice: o.Slice}
+	if o.Progress != nil {
+		ro.Progress = func(done, total int64) {
+			report(crawl.Progress{Stage: crawl.StageParse, Done: o.ParseBase + done, Total: o.ParseBase + total, Detail: "source files"})
+		}
+	}
+	if o.Yield != nil {
+		ro.Between = func(context.Context) (*lake.Lake, error) {
+			if o.Yield() {
+				return nil, parse.ErrYield
+			}
+			return l, nil
+		}
+	}
+	st, err := parse.Run(ctx, l, ro)
+	if errors.Is(err, parse.ErrYield) {
+		logger.Info().Int64("parsed", st.Parsed).Dur("took", st.Duration).Msg("crawl: gave the lake back between parse slices; the rest of the source files continue after the queued jobs")
+		return true, nil
+	}
+	if err != nil {
+		if !errors.Is(err, parse.ErrNoSpace) && stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
+			// The cancel reaches the parse as whatever its git processes report ("exec:
+			// canceling Cmd"), so the error says it: the caller tells a shutdown from a failure.
+			// An error that came just before the cancel would be lost, so it is logged.
+			logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parse stopped by shutdown; last error")
+			return false, fmt.Errorf("crawl published; parsing the source files was stopped: %w: %w", context.Canceled, err)
+		}
+		logger.Warn().Err(err).Int64("parsed", st.Parsed).Msg("crawl: parsing the source files failed; the slices published before stay; run ahto parse")
+		return false, fmt.Errorf("crawl published; parsing the source files failed: %w", err)
+	}
+	if st.Parsed > 0 || st.Skipped > 0 {
+		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
+			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new source files")
+	}
+	return false, nil
+}
+
+// refreshDerived runs the steps of Refresh before the parse; false when ctx ended in one.
+func refreshDerived(ctx context.Context, l *lake.Lake, report func(crawl.Progress), stopped func(step, after string) bool, logger zerolog.Logger) bool {
 	// The crawl's object maps are garbage now; hand their memory back to the OS before
 	// DuckDB takes its share (lake.limits.query_memory) for the read models.
 	debug.FreeOSMemory()
 	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
 		if stopped("deriving the read models", "the next sync derives them") {
-			return
+			return false
 		}
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
 	}
@@ -72,7 +148,7 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		res, err := query.ResolveLogins(ctx, l, f.CommitLogins)
 		if err != nil {
 			if stopped("asking GitHub for the authors' logins", "run ahto storage logins") {
-				return
+				return false
 			}
 			logger.Warn().Err(err).Msg("crawl: asking GitHub for the authors' logins failed; run ahto storage logins")
 		}
@@ -88,7 +164,7 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	})
 	if err != nil {
 		if stopped("running the functions", "the next sync runs them") {
-			return
+			return false
 		}
 		logger.Warn().Err(err).Msg("crawl: running the functions failed; the next sync runs them again")
 	}
@@ -96,27 +172,7 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		logger.Info().Str("table", table).Int64("blobs", n).Int64("rows", fst.Rows[table]).Int64("failed", fst.Failed[table]).
 			Dur("took", fst.Duration).Msg("crawl: ran a function over the new blobs")
 	}
-	if !l.Settings().Parse.Enabled || o.NoParse {
-		return
-	}
-	report(crawl.Progress{Stage: crawl.StageParse, Detail: "new source files"})
-	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes}
-	if o.Progress != nil {
-		ro.Progress = func(done, total int64) {
-			report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "source files"})
-		}
-	}
-	st, err := parse.Run(ctx, l, ro)
-	if err != nil {
-		if !stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
-			logger.Warn().Err(err).Msg("crawl: parsing the source files failed; run ahto parse")
-		}
-		return
-	}
-	if st.Parsed > 0 || st.Skipped > 0 {
-		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
-			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new source files")
-	}
+	return true
 }
 
 // LastRuns is the latest crawl run of every repository, by repository id.
@@ -174,6 +230,10 @@ func Again(l *lake.Lake, name, version string) (lake.RepositoryRow, crawl.Input,
 	return repo, in, o, err
 }
 
+// ErrYielded is what Run returns, with the crawl's result, when RefreshOptions.Yield
+// stopped the parse after a slice: the crawl is published, the rest of the parse is left.
+var ErrYielded = errors.New("syncer: the parse yielded the lake between slices")
+
 // Run is one crawl of a lake opened for writing and the steps after it: Again for a
 // repository of the lake, or a new input.
 func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro RefreshOptions, logger zerolog.Logger) (crawl.Result, error) {
@@ -188,19 +248,97 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
 	}
 	CompactSmall(ctx, l, logger)
-	if Fresh(l, res) {
-		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
-		// three every 300 s for nothing (an MCP play, 2026-11-27).
-		return res, nil
+	// A crawl with no repository id leaves Repos empty, and the parse stage then reads the
+	// whole lake, as ahto parse does.
+	if len(ro.Repos) == 0 && res.RepoID != "" {
+		ro.Repos = []string{res.RepoID}
 	}
-	Refresh(ctx, l, ro, logger)
+	if Fresh(l, res) {
+		// Nothing new to derive or link: a scheduled sync of golang/go re-ran all of it
+		// every 300 s for nothing (an MCP play, 2026-11-27). The parse still looks for
+		// blobs of the repository it has not parsed: a parse that a restart, a failure or a
+		// full disk cut short is finished by the next sync, new commits or not. When this
+		// process finished the parse of this very snapshot (ro.Marks) the listing is
+		// skipped: it reads the lake's tables under the write lock, which a lake of
+		// millions of blobs makes slow.
+		if ro.Marks.Done(res) {
+			return res, nil
+		}
+		ro.ParseOnly = true
+	}
+	yielded, err := refreshMarked(ctx, l, ro, res, logger)
+	if err != nil {
+		return res, err
+	}
+	if yielded {
+		return res, ErrYielded
+	}
 	return res, nil
 }
 
-// Fresh is whether the steps after crawl res have nothing to do: the crawl found nothing
-// new and the read models match the lake. A Refresh that failed before is caught up by
-// the next crawl that finds something, by ahto crawl, or by ahto storage derive and
-// ahto parse.
+// refreshMarked is Refresh for the crawl res, and marks the snapshot as parsed when the
+// parse ran to its end: not yielded, not failed, not cut short by ctx, parsing on.
+func refreshMarked(ctx context.Context, l *lake.Lake, ro RefreshOptions, res crawl.Result, logger zerolog.Logger) (bool, error) {
+	if ro.beforeRefresh != nil {
+		ro.beforeRefresh()
+	}
+	yielded, err := Refresh(ctx, l, ro, logger)
+	if err == nil && !yielded && ctx.Err() == nil && !ro.NoParse && l.Settings().Parse.Enabled {
+		ro.Marks.Set(res)
+	}
+	return yielded, err
+}
+
+// ParseMarks remembers, in memory, the snapshot of each repository whose parse finished.
+// A restart forgets them, and the next unchanged sync of each repository lists its
+// unparsed blobs once, which is what finishes a parse the restart cut short. The extraction
+// version cannot move while the process runs, so the snapshot is the whole key. A nil
+// *ParseMarks marks nothing.
+//
+// Blobs that no mirror has are listed again by every parse run, but a run that ended
+// without error counts them as done: they cost nothing more until the snapshot changes.
+type ParseMarks struct {
+	mu sync.Mutex
+	by map[string]string
+}
+
+// Done is whether the parse of the snapshot of res finished.
+func (m *ParseMarks) Done(res crawl.Result) bool {
+	if m == nil || res.RepoID == "" || res.SnapshotID == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.by[res.RepoID] == res.SnapshotID
+}
+
+// Forget drops the mark of a repository: a removed repository added again has the same
+// snapshot id with none of its blobs parsed.
+func (m *ParseMarks) Forget(repoID string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.by, repoID)
+}
+
+// Set marks the snapshot of res as parsed.
+func (m *ParseMarks) Set(res crawl.Result) {
+	if m == nil || res.RepoID == "" || res.SnapshotID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.by == nil {
+		m.by = map[string]string{}
+	}
+	m.by[res.RepoID] = res.SnapshotID
+}
+
+// Fresh is whether the steps after crawl res before the parse have nothing to do: the
+// crawl found nothing new and the read models match the lake. The parse is not one of
+// them: Run lists the repository's unparsed blobs even then.
 func Fresh(l *lake.Lake, res crawl.Result) bool {
 	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
 }
@@ -255,6 +393,9 @@ func micros(us int64) time.Time {
 	}
 	return time.UnixMicro(us).UTC()
 }
+
+// ErrStopped is the error of a job that the gateway's shutdown cut short.
+var ErrStopped = errors.New("stopped: the gateway shut down")
 
 // errBusy is a job that could not take the lake's write lock.
 var errBusy = errors.New("another ahto is writing the lake (a crawl, a parse or storage gc); sync again when it finishes")

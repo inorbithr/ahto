@@ -348,3 +348,130 @@ tens of thousands of them.
     6.67 s mean against 6.68 s for files and git, 0.0179 against 0.0231 USD a run, 2.35
     turns (was 2.60). Study 0009, section "Symbol answers that read only their own files".
   - Follow-up: D5 (have the warm-up build what explain_symbol's first call reads) is still open.
+
+## Startup memory under a host limit (2026-12-07)
+
+### Asked
+
+A public demo gateway runs under a service manager with a memory cap (10 GiB on a 15 GiB
+host), `query_memory: 4GB` and the default `search_memory` (1GiB), over seven repositories
+from golang/go to nodejs/node. After every start the kernel killed it within about two and
+a half minutes, in the middle of the code and search index builds, and it restarted in a
+loop. Does `search_memory` bound the indexes, what is the peak while one builds, and does
+anything set the Go memory limit from the cgroup?
+
+### Found (code at 10447c76, 2026-12-07)
+
+- `search_memory` bounded what the cache kept, not what a build held. Each build was cut
+  at 75% of it on its own (`Server.codeIndexLimit`, `src/source/source.go`), so node's code
+  index (612 MB) and search index (405 MB) both passed. The cache evicted older repositories
+  only after the new index was stored, so held indexes and the build coexisted in memory.
+  The code text also grows by `append`, which holds the old and the new array while it
+  copies.
+- The warm ran one repository at a time, but nothing kept a second warm (a new manifest),
+  a search that starts a build, or `indexHeads` from running beside it; a security warm of
+  a large repository (35 to 45 s for the largest) and an index build held their working sets
+  together.
+- Go sets no memory limit from a cgroup, and ahto set none. The heap grew to twice its live
+  size past `search_memory`, the answer caches and the garbage of the builds, outside the
+  4 GB DuckDB takes.
+- `sysmem.Total` read `MemTotal`, so `query_memory: 50%` and the other shares were shares of
+  the host's 15 GiB, not of the 10 GiB the unit allowed.
+
+### Decided
+
+1. At startup, with no `GOMEMLIMIT`, the gateway sets the Go soft limit to 75% of the
+   memory it may use (the machine's, or its cgroup v2 `memory.max`, the lowest up the tree),
+   less `query_memory`, never below a quarter of it. One log line names it. An owner's
+   `GOMEMLIMIT` wins. `search_memory` is not taken off: the code and search index text is
+   Go heap, so it stays inside this limit. The free quarter is for what no budget counts:
+   DuckDB past its `memory_limit`, cgo (tree-sitter, index builds) and stacks.
+   Note (2026-12-07): the first share was 90%. On a 10 GiB unit with `query_memory` 4GB that
+   gave a Go limit of 5.66 GB, so Go plus DuckDB was 9.66 GB and 0.34 GB was left; the
+   kernel OOM-killed the unit four times that day (anon-rss 9.8 GB at the last). With 75%
+   the limit is 4.05 GB, Go plus `query_memory` is 75% of the unit and 25% is free. A host
+   with `GOMEMLIMIT=4GiB` and `query_memory` 3GB, nine parallel history, upkeep and
+   activity calls peaked at 6.9 GB with no kill.
+2. `sysmem.Total` is the lower of the machine's memory and the cgroup's, so every share
+   (`query_memory`, `answer_memory`, `search_memory`) means a share of what the process may
+   use.
+3. A build gets the room `search_memory` leaves, by its real size. It evicts nothing when it
+   starts: as the text it holds grows past what is known to fit, it evicts the oldest
+   indexes of other repositories just far enough (`Server.indexReserver`), and when even
+   that is not enough the index is `too_big` before more memory is held. Indexes that fit
+   with the build stay. The other kind's index of the same repository narrows the limit.
+   (A first version reserved the 75% worst case up front and evicted three 200 MB indexes
+   in 1 GiB for a build that had not started; the gate caught it.)
+4. One slot (`Server.heavy`) serves every index build and every repository's security warm,
+   so they never run on top of each other.
+
+### Built
+
+`src/internal/sysmem` (`CgroupLimit`, `Total`), `lake.Limits.GoMemoryLimit` and
+`lake.HostMemory`, `setGoMemoryLimit` in `cli/settings.go`, `Server.indexLimit` and
+`Server.acquireHeavy` in `src/source/codeindex.go`, the slot in the security warm
+(`src/source/posture.go`). Tests: the cgroup parser, `GoMemoryLimit`, `setGoMemoryLimit`,
+the room made before a build, and builds running one at a time.
+
+Update 2026-12-08 (#1177): the slot was taken open-coded in four places (index build, security
+warm, head author warm-up, head uses warm-up). `Server.withHeavy(ctx, fn)` in
+`src/source/codeindex.go` now does it for all four: it waits for the slot, returns the context
+error without running fn, and frees the slot when fn returns or panics. No behaviour change.
+
+Measured on a Linux build host under a cgroup scope (not the demo), three repositories
+(about 100 MB of indexes in all), main against the branch, max RSS: default limits and a
+12 GB cap 1.22 GB on main, 1.31 GB on the branch; `search_memory: 64MiB`, `query_memory:
+512MB` and a 1.5 GB cap 1.04 GB on main, 1.03 GB on the branch. These are equal within
+noise: the repositories are too small for the builds to matter. What the runs show is that
+the branch reads the scope's cap (a Go limit of 0.9 GB for the 1.5 GB scope) and serves the
+code search. The demo's multi-gigabyte peak is not proven.
+
+### Still open
+
+The append of the code text holds the old and new array while it grows (a size known
+before the read would allocate once). A new manifest opens a second DuckDB engine while the
+old one drains, so `query_memory` can count twice for a moment. Each is a follow-up.
+
+## Follow-ups to the startup memory bound (2026-12-07)
+
+Issues #1088, #1089 and #1090, found while bounding startup memory above.
+
+### Found (code at 261580a9, 2026-12-07)
+
+- `buildCodeIndex` appended each blob to `x.text`. While the slice grows, the old and the
+  new array live together, up to about twice the final text, and the allocation total is a
+  few texts. `cat-file` reports every blob size before its body.
+- A new manifest opens a second DuckDB engine in `Server.open`. The old state keeps its
+  engine until its calls end (`state.retire`). The configuration of an engine is locked
+  after `LockDown`, so the old engine's `memory_limit` cannot be lowered. What fills the
+  new engine is the warm-up (`warmHeads`), which `swap` started at once.
+- `indexHeads` started one `WarmAuthors` goroutine per repository.
+
+### Decided
+
+1. Two passes over the blob ids: the first asks `cat-file` for the sizes only (the `info`
+   verb, no contents) and sums the blobs; the text is allocated once at that sum, capped by
+   the limit. Binary blobs are in the sum, so it is an upper bound; when more than an
+   eighth of it stays unused the text is copied once to its exact size.
+2. The new state's warm-up waits for the old state to retire (`state.retired`), or for the
+   new state to be replaced. The old engine is closed before the new one fills. The first
+   state has nothing to wait for. A lowered limit on the old engine was ruled out by the lock.
+3. `warmAuthors` runs the authors warm-up with at most `authorWarmers()` (GOMAXPROCS, at most four) at a time (the same
+   `errgroup.SetLimit` the schema reader uses), off the goroutine that builds the head index.
+
+### Built
+
+`src/source/codeindex.go` (two passes), `src/source/source.go` (`swap`, `retire`,
+`warmAuthors`). Tests: `TestCodeIndexTextIsOneExactArray`, `TestCodeIndexTextAllocatedOnce`,
+`TestWarmAuthorsRunsAtMostLimitAtOnce`, `TestWarmUpWaitsForOldEngine`. The text allocation and
+the author cap come from draft PR #1099 (the two-pass size read and the cap of four warmers);
+this change supersedes it, drops its up-front reservation (summing binary blobs could evict other
+repositories' indexes for room the text never takes) and adds #1089. Each kept blob still asks
+the reserver for its own room.
+
+Bench of the final head (2026-12-07, a Linux build host, a 4.4 GB lake of six public
+repositories, GOMEMLIMIT=2500MiB, query_memory 2GB, search_memory 512MiB, alternating runs):
+ready 3.6-4.0 s against main's 3.2-6.0 s; peak RSS 2,618-2,706 MB against 2,670-2,877 MB;
+code index build of loki 1,523 ms against 2,238 ms, consul 466 against 545 ms, cli 154 against
+199 ms. The code index output is byte-identical to main's on five repositories.
+

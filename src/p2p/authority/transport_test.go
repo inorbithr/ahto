@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,19 @@ import (
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/testwait"
 )
+
+// synced holds the name of every log file the tests' Store "synced", for TestStoreSyncsEachBatch.
+var synced sync.Map
+
+// TestMain takes the disk out of the Raft commit path. Each lease round waits for a Barrier
+// that commits through two fsyncs of the log, and on a loaded machine one fsync took up to
+// 1.6 s, longer than the L/4 a round gets: the test then saw a lapse that no lease logic
+// causes (#1094, #1095). The lease and Raft tests prove timing, not durability; the Store's
+// sync is proved by TestStoreSyncsEachBatch.
+func TestMain(m *testing.M) {
+	syncLog = func(f *os.File) error { synced.Store(f.Name(), true); return nil }
+	os.Exit(m.Run())
+}
 
 // member is one node of a test group on a real libp2p host on loopback.
 type member struct {

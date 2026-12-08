@@ -2337,16 +2337,33 @@ copy-on-write copy of the lake. 162 runs (18 tasks x 3 seeds x 3 arms), 3.26 USD
 sha256 `be5066ed8f7a8bb17ca261062311dee12616ed3ec7b03461d9587914d01afdde`) is what ahto.dev's
 /benchmarks, /proof and the front page render; the raw runs are archived on the Linux box.
 
-Found, per arm (54 runs each):
+The run is two summary files. The lookup-only file holds 144 runs (16 questions x 3 seeds x
+3 arms), `measured_at` 2026-12-07T04:38:21Z, 2.75 USD. The cross_repo runs are 18 (2 tasks x
+3 seeds x 3 arms), 0.51 USD. The combined file holds the 162 at 2026-12-07T04:43:28Z.
 
-| Arm | Right | USD a try | Mean (s) | P95 (s) |
-|---|---|---|---|---|
-| ahto_only | 100% | 0.0111 | 6.5 | 10.0 |
-| files_git | 94.4% | 0.0227 | 7.4 | 13.6 |
-| files_git_ahto | 100% | 0.0266 | 7.1 | 12.3 |
+Found, per arm. The summary file has no sd, so that column of the 2026-12-05 and
+2026-12-06 sections is left out; "Tool calls" is the file's mean tool calls a run, not the
+turns of those sections. Cost is USD a run; tokens are means a run (input is uncached).
 
-- Lookup family, ahto alone: 6.2 s mean (7.8 s in the 2026-12-03 run), 0.0106 USD a try
-  (was 0.023), 1.08 tool calls a try (was 1.58).
+Lookup only (48 runs an arm):
+
+| Arm | n | Right | Mean (s) | Median | P95 | P99 | Tool calls | Cost | Output tokens | Input tokens |
+|---|---|---|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 6.7 | 6.1 | 9.8 | 10.5 | 1.17 | 0.0218 | 344 | 4,100 |
+| files, git and ahto | 48 | 48/48 | 6.6 | 5.8 | 9.7 | 13.0 | 1.25 | 0.0250 | 350 | 4,669 |
+| ahto alone | 48 | 48/48 | 6.2 | 6.0 | 8.0 | 10.0 | 1.08 | 0.0106 | 356 | 1,406 |
+
+Combined, lookup and cross_repo (54 runs an arm):
+
+| Arm | n | Right | Mean (s) | Median | P95 | P99 | Tool calls | Cost | Output tokens | Input tokens |
+|---|---|---|---|---|---|---|---|---|---|---|
+| files and git | 54 | 51/54 (94.4%) | 7.4 | 6.6 | 13.6 | 18.9 | 1.31 | 0.0227 | 385 | 4,188 |
+| files, git and ahto | 54 | 54/54 | 7.1 | 6.1 | 12.3 | 13.8 | 1.39 | 0.0266 | 380 | 4,944 |
+| ahto alone | 54 | 54/54 | 6.5 | 6.0 | 10.0 | 11.0 | 1.15 | 0.0111 | 369 | 1,498 |
+
+- Lookup family, ahto alone: 6.2 s mean and 0.0106 USD a run, against 7.77 s and 0.0230 USD
+  in the earlier-build run of the section "Public rerun on main (2026-12-03 ...)". The study
+  records no earlier tool calls a run for that run, so none is compared with 1.08.
 - cross_repo family: files_git 50% right (on one task it counted 19 authors where the
   answer is 20), ahto alone 100%. ahto alone cost 0.0157 USD and 8.7 s a try, files_git
   0.0302 USD and 13.2 s.
@@ -2359,3 +2376,257 @@ Not done:
 - Two cross_repo tasks are too few for a rate; the 50% is one question files_git got
   wrong on all three seeds.
 - The home page tiles read the summary file on the server; this PR does not place it.
+
+## A hard set and a held-out set for the History bench (2026-12-07, written and checked, not run)
+
+Asked: two new question sets for the History bench, written and checked by script only, with
+no agent run and no spend. Each answer comes from plain git at a pinned commit
+(`src/bench/history/truth.go` style, no ahto code), and the existing 62 questions, ahto's
+tools and its built-in functions are untouched.
+
+Sets, kept apart in the data and in every report:
+
+| Set | Where | Questions | Repositories |
+|---|---|---|---|
+| tuned | `lookup.json`, `cross.json` (18); the older `tasks.json` families (44) | 18 (62 with the older families) | golang/go, tokio-rs/tokio |
+| hard | `hard.json`, family `hard` | 11 | golang/go, tokio-rs/tokio |
+| held out | `heldout.json`, family `held_out`, ids `held_out-*` | 10 | spf13/cobra, BurntSushi/ripgrep (new to the bench) |
+
+Pins: golang/go `c58fec1c4493` (2026-11-30), tokio-rs/tokio `d64421a1fcd5` (2026-12-02),
+spf13/cobra `adbc88139018` (2026-07-10, 1,106 commits), BurntSushi/ripgrep `3e85c6c148fd`
+(2026-11-24, 2,381 commits). The checks ran on a build server against bare mirrors laid out
+as the lake lays them out (`git/<id>.git`); `bench history check` passes for all 21 new
+questions and the 62 older ones, each with exactly one accepted answer set.
+
+Hard set (11), the kind an agent with only git and a shell needs about ten turns for:
+
+- `impact` (3): how many functions of a Go package reach a function by calls, at any depth.
+  Truth parses the package's non-test files with the standard library's `go/parser` at the
+  pin and walks callers by name (`x.f()` counts as a call of every `f`). A name that must be
+  followed and is declared twice gives no truth, so each answer rests on one reading only.
+  `net/http` could not be used: the pin holds syntax the parser rejects.
+- `introduced` (3): the oldest commit that raised a file's count of a string, anywhere in the
+  repository, renames not detected (`git log --reverse --no-renames -S`). The three strings
+  sit in files that were moved later, so a log limited to the current path gives a wrong id.
+- `who_to_ask` (3): the author with the most non-merge commits under a directory since
+  2026-01-01, by committer date. Identity rule: author email after the repository's
+  `.mailmap`; the answer may be the name or the email. The margin is 5 to 20 commits.
+- `co_change` (2): the other directory changed in the most commits that touch a directory,
+  commits that change more than 20 files left out, a directory counted once per commit.
+
+Held-out set (10), questions a developer asks: commit count of a file, the commit that
+deleted a file, a file's first path before a rename, who wrote a line (blame), how many people
+committed since a date, the file of a directory changed most since a date, the commit that
+first added a dependency to a manifest, the commit whose message holds a phrase, the commit
+that created a file, who last changed a file. Truths reuse the bench's git readers
+(`firstAdded`, `regression`, `securityFix`, `people`) under questions written on their own.
+Author questions state the same email-after-mailmap rule.
+
+How the held-out set was kept blind: the questions were chosen from what one asks of a
+repository (history, ownership, deletions, renames, dependencies, messages) before the
+author opened ahto's tool descriptions, the built-in function list, the MCP catalog or the
+docs that list them; only the bench's own sources (`task.go`, `truth.go`, `check.go`, `make.go`,
+`lookup.go` and the JSON files) were read. The set was committed before any of those were
+opened. Its repositories are ones the bench, the demo and the tuning work had not used. It
+is reported on its own and is not to be used to tune tools: a failure there is a finding to
+file, and a fix to a tool is checked on the tuned set, not by rerunning the held-out one
+until it passes. Caveat: the author knew the tuned kinds (`lookup.go`), so the held-out
+kinds differ in wording and rule but overlap in idea (a first-added file, a hot file).
+
+What was built: `hard.go` (kinds, questions, truths), the families `hard` and `held_out` in
+`Families` (left out of `PickedFamilies`, so `make` never rewrites them), `hard.json`,
+`heldout.json`, a `dir` answer field, `peopleArgs` and `peopleTruth` extracted from the
+ownership code for reuse, and `hard_test.go` (a hand-checked repository for every kind).
+The two new repositories carry lake ids of their own (`01a30000-...c0b2` for cobra, `...a1b3`
+for ripgrep); a lake that is to run them must ingest the repositories under those ids.
+
+Estimate, nothing run: 21 questions x 3 tries x 3 arms (files_git, files_git_ahto,
+ahto_only) is 189 agent tries: 33 hard and 30 held out per arm, so 99 and 90 over three arms. With two arms it is 126. Earlier lookup runs cost 0.011 to 0.025
+USD and about 1.2 tool calls a try; ten-turn hard tries are likely to cost several times
+that, so a rough 10 to 25 USD for 189 tries, to be replaced by a measured figure.
+
+Answers as `bench history check` printed them (accepted answer; for authors the winner's
+commits and the runner-up's):
+
+| Question | Repo | Accepted |
+|---|---|---|
+| hard-impact-go-01 `indirectInterface`, src/text/template | go | 29 |
+| hard-impact-go-02 `appendFoldedRange`, src/regexp/syntax | go | 16 |
+| hard-impact-go-03 `appendEscapedRune`, src/strconv | go | 17 |
+| hard-introduced-go-01 "cookiejar: internal error in punycode encoding" | go | ffa0f830 |
+| hard-introduced-go-02 "use of builtin %v not in function call" | go | 8c195bdf |
+| hard-introduced-tokio-01 "provided length would overflow after adjustment" | tokio | b9db119b |
+| hard-who_to_ask-go-01 src/cmd/link (29, 22) | go | cherry mui / cherryyz@google.com |
+| hard-who_to_ask-go-02 src/go/types (55, 35) | go | gri@golang.org / robert griesemer |
+| hard-who_to_ask-tokio-01 tokio/src/sync (12, 5) | tokio | alice ryhl / aliceryhl@google.com |
+| hard-co_change-go-01 src/os/exec (17, 12) | go | src/os |
+| hard-co_change-tokio-01 tokio/src/time (49, 39) | tokio | tokio/tests |
+| held_out-cobra-01 commits to command.go | cobra | 251 |
+| held_out-cobra-02 deletion of command_go120.go | cobra | 40b5bc14 |
+| held_out-cobra-03 first path of completions.go | cobra | custom_completions.go |
+| held_out-cobra-04 blame of line 101, bash_completionsV2.go | cobra | marc khouzam / marc.khouzam@montreal.ca |
+| held_out-cobra-05 people committing since 2026-01-01 | cobra | 5 |
+| held_out-ripgrep-01 top file of crates/searcher since 2025-01-01 (9, 7) | ripgrep | crates/searcher/Cargo.toml |
+| held_out-ripgrep-02 first commit naming `anyhow` in Cargo.toml | ripgrep | 92c81b12 |
+| held_out-ripgrep-03 message with "exorbitant memory usage" | ripgrep | 2a6532ae |
+| held_out-ripgrep-04 creation of build.rs | ripgrep | 92dc402f |
+| held_out-ripgrep-05 last author of crates/core/flags/mod.rs | ripgrep | andrew gallant / jamslam@gmail.com |
+
+The thinnest margin is held_out-ripgrep-01 (9 against 7).
+
+## MCP protocol revision 2026-07-28 and what happens across a restart (2026-12-07, #1149)
+
+Asked: a local check of a gateway restart (#1149) found that `initialize` answers a
+2026-07-28 request with 2025-11-25. Does ahto have to serve 2026-07-28, and what does it
+cost not to?
+
+### What the revision changes
+
+Read on 2026-12-07 from the official site: the key changes page
+(modelcontextprotocol.io/specification/2026-07-28/changelog), the versioning page and the
+backward-compatibility section of "Versioning and Compatibility". The versioning page lists
+2026-07-28 as the current revision.
+
+- No handshake and no session. `initialize`, `notifications/initialized`, the
+  `Mcp-Session-Id` header and SSE resumability (`Last-Event-ID`) are gone. Every request
+  carries `io.modelcontextprotocol/protocolVersion` and `clientCapabilities` in `_meta`, and
+  on HTTP the `MCP-Protocol-Version` header plus the new `Mcp-Method` (and `Mcp-Name`) headers.
+  A version the server does not speak gets `UnsupportedProtocolVersionError` (-32022) with the
+  list of versions it does.
+- `server/discover` is a required RPC: supported versions, capabilities, identity.
+- `subscriptions/listen` replaces the HTTP GET stream and resource subscriptions; `ping`,
+  `logging/setLevel` and roots list-changed notifications are removed; Roots, Sampling and
+  Logging are deprecated.
+- Every result has `resultType` (`complete` or `input_required`); server-initiated requests
+  become multi round-trip requests. Tasks move into an extension.
+- List results and `server/discover` carry `ttlMs` and `cacheScope`. Resource-not-found is
+  -32602. Tool schemas may use any JSON Schema 2020-12 keyword. Error codes -32020 to -32099
+  are reserved for the specification.
+- A server may be dual-era: a request with modern `_meta` is served statelessly, an
+  `initialize` selects the legacy handshake and is answered with a legacy version.
+
+### What ahto serves today
+
+The answer to `initialize` is not a gap. The spec makes `initialize` a legacy call, and the
+Go SDK ahto uses (go-sdk v1.9.0; v1.9.1 was published the same day) caps the answer to it at
+2025-11-25 on purpose, even when the client asks for 2026-07-28. A modern client does not
+send `initialize`.
+
+Measured on 2026-12-07 on a scratch gateway built from main (loopback, write token sent), with
+the modern headers and `_meta`:
+
+| Request | Answer |
+|---|---|
+| `server/discover` | 200, `supportedVersions` 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, `resultType` complete, `ttlMs`, `cacheScope`, server identity in `_meta` |
+| `tools/list` | 200, `resultType` complete |
+| `tools/call source_list_repositories` | 200, `resultType` complete |
+| modern `_meta` without the `Mcp-Method` header | 400, code -32020 |
+| `_meta` version without the `MCP-Protocol-Version` header | 400, code -32020 |
+
+So ahto is already dual-era on `/mcp`: it is stateless (`Stateless: true`, JSON responses), has
+no session to remove, and the SDK supplies `server/discover`, `resultType`, the cache fields
+and the header checks. This matches the restart measurement of #1149, where a fresh
+connection needed no prior `initialize`.
+
+### What ahto would still need
+
+Nothing to be reachable. To be tidy:
+
+- a test that pins the modern path (`server/discover` and `tools/list` with the headers above
+  answer 200), so an SDK change or an ahto middleware cannot drop it unnoticed;
+- the mcp docs page saying that both eras are served;
+- the SDK bump to v1.9.1, under the usual "latest direct modules" rule;
+- a look at `tools/list` order: the revision asks for a deterministic order, which the
+  generated catalog gives, but nothing tests it.
+
+Not used: `subscriptions/listen` (ahto sends no list-changed notifications over stateless
+HTTP), tasks, multi round-trip requests, `x-mcp-header` tool parameters.
+
+### The risk of not acting
+
+Low. The risk would have been a modern client getting `UnsupportedProtocolVersionError` or a
+400 and not falling back; the measurement shows it gets answers. The remaining risks are a
+regression nobody sees (no test pins the modern path) and a client that sends `initialize`
+asking for 2026-07-28 and treats the 2025-11-25 reply as a refusal; the SDK documents that
+reply as the spec's required behaviour, and a modern client would not send `initialize`.
+The `/sse` transport (2024-11-05) is deprecated in the spec as of this revision and is kept
+for older clients only.
+
+### Recommendation
+
+Do not change the protocol code. Add the pinning test and the docs sentence in a later,
+small change, and bump the SDK with the next dependency sweep.
+
+Open decision (owner): whether to keep serving the legacy handshake (and `/sse`) next to the
+modern path, or to narrow `ServerOptions.SupportedProtocolVersions` to modern versions at some
+date. Recommended: keep both until the spec removes the deprecated features (at least twelve
+months after deprecation, per the feature lifecycle policy).
+
+### What a restart shows a client (#1149)
+
+A client that kept a session across a gateway restart sees about 5 s of refused connections,
+then answers; the gateway holds no MCP session, so nothing is lost. After the restart
+`source_list_repositories` showed `needs_attention_count` 1.
+
+Cause: a repository needs attention when it has no readable snapshot or its newest ended sync
+job failed. Sync jobs live in memory, so a restart forgets every job and the count starts from
+nothing. The new process also forgets which repositories were checked and found unchanged, so
+at start it syncs every repository whose last run is older than its interval. One of those
+syncs that fails (a source that is gone, a refused fetch, a network not yet up) is the
+repository that needs attention. Reproduced on 2026-12-07 on a scratch gateway with four
+small local repositories and a one-minute interval: with the source folder of one removed,
+`ok_count` 3 and `needs_attention_count` 1 with that sync's error, and 4 and 0 once the
+folder was back and the next sync ran. A restart during an add or a sync left the lake whole
+(counts stayed 4 and 0) and the interrupted work was done again by the next process.
+
+What a restart should not cause: a job cut short by the shutdown. The syncer ends such a job as
+failed with `ErrStopped`, and a recent change keeps it from setting the retry delay. Two gaps
+remained, both inside the stopping process: the cut was only recognised when the error
+wrapped `context.Canceled`, but a git child the cancel kills reports its stderr or "signal:
+killed" (the logs showed `git version: context canceled` as a plain failure), and
+`ListRepositories` counted a job that ended with `ErrStopped` as a failure. Fixed in
+`src/syncer/jobs.go` (`stoppedBy`: any error after the syncer's context is done is a stop) and
+`src/source/repositories.go` (`lastFailure` skips a stopped job and reads the one before it),
+with a test each.
+
+Not settled: which repository needed attention on the local gateway that was measured. The
+list of that gateway was not read; the code gives the two ways above, and the first
+post-restart sync of that repository is the likely one.
+
+### Restart measurements and the decision on #1149 (2026-12-08)
+
+Asked: what does an MCP client see when the gateway restarts, and does anything have to be
+built for it?
+
+Measured on 2026-12-07 on a local gateway in a container (host network, sign-in on), four
+restarts with `docker restart -t 10`:
+
+| Check | Result |
+|---|---|
+| Time from restart command to the first good tool call | about 5.4 s |
+| What a client sees meanwhile | one connection reset, then about 5 s of refused connections, then 200 |
+| 401 or 503 phase | none; the port goes from refused straight to 200 |
+| Session taken before the restart, used after it | accepted, tool call answers |
+| Tool call on a fresh connection with no `initialize` | 200 (`tools/list` and `tools/call`); the server is stateless at the MCP layer |
+| Real Claude Code client, restart during a 75 s wait between two calls | second call worked without help, no error |
+| `initialize` asking for 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | answered with the same version |
+| `initialize` asking for 2026-07-28 | answered 2025-11-25 (the SDK caps the legacy handshake there; the modern path is served without `initialize`, see above) |
+
+Not measured: a long-old session, a restart that needs the kill path (stop takes over 10 s),
+a recreated container or replaced data volume, whether Claude Code reuses a connection, and
+a client that sends `Mcp-Session-Id` (the server never sets one).
+
+Decision (2026-12-08): good enough, close #1149. A restart recovers in about 5 s and clients
+carry on, so nothing more is built:
+
+- no `Retry-After` or 503 phase while the gateway starts. The window is short, clients
+  already retry, and a phase would add a listener that answers before the gateway is ready;
+- no change to the 2025-11-25 answer for a 2026-07-28 `initialize`. That reply is the SDK's
+  documented behaviour, and a modern client uses `server/discover` instead.
+
+The pinning test, the docs sentence and the SDK bump listed under "What ahto would still need"
+stay optional and are not part of this decision. Revisit if a client is found that fails to
+reconnect after a restart.
+
+The `needs_attention_count` of 1 seen after the restart is explained above (a sync of one
+repository failing after the restart); it is not a protocol matter.

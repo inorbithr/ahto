@@ -329,12 +329,14 @@ func joinNetwork(ctx context.Context, p joinParams) (joinResult, error) {
 		}
 	}
 	// A log file with entries is kept: only a missing or empty one gets the genesis.
-	if held, err := p2p.ReadEntries(s.LogPath(n)); err != nil {
-		return joinResult{}, err
-	} else if len(held) == 0 {
-		if err := l.Save(s.LogPath(n)); err != nil {
-			return joinResult{}, err
+	if err := p2p.WithLogLock(s.LogPath(n), func() error {
+		held, err := p2p.ReadEntries(s.LogPath(n))
+		if err != nil || len(held) > 0 {
+			return err
 		}
+		return l.Save(s.LogPath(n))
+	}); err != nil {
+		return joinResult{}, err
 	}
 	grantPub := ""
 	if inv.NeedsPSK {

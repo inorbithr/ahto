@@ -221,6 +221,9 @@ message GetSelfResponse {
   repeated Bootstrap bootstrap = 8;
   // Entries in the membership log. 0 for an open network.
   uint64 log_entries = 9;
+  // Whether every address in addrs is private, loopback or link-local, so a peer outside
+  // this node's network cannot dial it. Set announce to an address they can reach.
+  bool private_only = 10;
 }
 
 // Bootstrap is one bootstrap peer of a network.
@@ -297,6 +300,9 @@ message Member {
   bool live = 6;
   // Whether it is connected to this node now.
   bool connected = 7;
+  // Whether it is not connected and this node knows no address it may dial: it announces
+  // only private, loopback or link-local addresses, or none. False for this node itself.
+  bool no_dialable_address = 8;
 }
 
 // GetMemberAtRequest is the input of GetMemberAt.

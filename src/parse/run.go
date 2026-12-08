@@ -8,17 +8,23 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"math"
+	"math/big"
 	"runtime"
+	rtdebug "runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/semaphore"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -28,10 +34,28 @@ type RunOptions struct {
 	// Repos limits the run to the blobs of these repositories; empty means every
 	// repository of the lake.
 	Repos []string
+	// Slice is how many blobs one lake run parses and publishes before the next starts: a
+	// long run commits as it goes, so an interrupted one resumes with the blobs that were
+	// published already parsed, and Between has a place to give the write lock back. 0
+	// means DefaultSlice.
+	Slice int
+	// Between, when set, is called after each published slice while blobs remain. It may
+	// close l, wait a moment, and open the lake again (ahto parse does, so a writer that
+	// polls for the lock gets it in the gap and the run waits its turn); it returns the
+	// lake the next slice writes to. An error ends the run; the slices published stay.
+	// It may return ErrYield to stop after the slice.
+	Between func(ctx context.Context) (*lake.Lake, error)
+	// Free reports the bytes free on the disk that holds dir; nil asks the system
+	// (diskfree.Free). A test hands in a fake.
+	Free func(dir string) (free uint64, ok bool)
+	// History reports what the lake's published parse runs wrote, for the free-space
+	// estimate; nil measures the lake. A test hands in a fake.
+	History func(ctx context.Context) (History, error)
 	// NoSyntaxNodes leaves syntax_nodes out for this run, whatever lake.parse.syntax_nodes
 	// says. The blobs still count as parsed: a later run does not add their nodes.
 	NoSyntaxNodes bool
-	// Workers is how many blobs are parsed at once. Default GOMAXPROCS.
+	// Workers is how many blobs are parsed at once. Default: lake.parse.workers, else
+	// GOMAXPROCS or fewer when the memory settings hold fewer (Settings.ParseWorkers).
 	Workers int
 	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
 	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
@@ -41,6 +65,16 @@ type RunOptions struct {
 	// the end of each pass. It is called from one goroutine.
 	Progress func(done, total int64)
 }
+
+// ErrYield is what a Between returns to end the run cleanly after a published slice: the
+// blobs left are not parsed, and the next Run over the same lake picks them up from the
+// seen index. Run returns it with the stats so far.
+var ErrYield = errors.New("parse: yielded after a slice; the next run continues")
+
+// DefaultSlice is the blobs one lake run parses before it publishes, when RunOptions.Slice
+// is 0: some two minutes of work at the 265 blobs a second the demo server parsed on
+// 2026-11-29, and a manifest a slice.
+const DefaultSlice = 50_000
 
 // Stats is what a parse run did.
 type Stats struct {
@@ -69,37 +103,104 @@ type Stats struct {
 // true when its row says it was skipped as generated: a path added later that is not
 // generated makes it stale. tip is true for a blob at a ref tip or a
 // head a crawl selected (any tree_files row names it).
-func candidatesQuery() string {
-	var langs, exts []string
+//
+// repos, when not empty, limits the blobs to those of these repositories: a blob a change
+// of one of their commits adds, or one a tree_files row of the root tree of one of their
+// commits names. A sync of one repository parses its own blobs, not the backlog of the
+// lake (2026-12-07: 4.4 million files for a repository of 2,000).
+//
+// bucket limits every table the query reads to one range of blob ids, so candidates can
+// read the lake a range at a time. Unless rebuild is set only the blobs that may need
+// parsing are returned: those with no parse_status row, a row older than the extraction
+// version of their language, or one skipped as generated while a path is not (CTE n, read
+// a row at a time, so a superset of the exact test in HAVING). With rebuild every blob of
+// the range is returned.
+func candidatesQuery(bucket query.BlobRange, repos []string, rebuild bool) string {
+	var langs []string
 	for _, l := range Languages() {
 		langs = append(langs, duckdb.QuoteText(l))
 	}
-	byExt := "CASE"
+	// ext is the extension of a path; byExt the language of an extension (CASE on e).
+	const ext = `lower(regexp_extract(path, '\.[^./]+$'))`
+	var exts []string
+	byExt := func(e string) string {
+		s := "CASE"
+		for _, x := range Extensions() {
+			s += " WHEN " + e + " = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
+		}
+		return s + " END"
+	}
 	for _, x := range Extensions() {
 		exts = append(exts, duckdb.QuoteText(x))
-		byExt += " WHEN e = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
 	}
-	byExt += " END"
-	return `WITH p AS (
+	// need is the extraction version that parses a language today (versionOf in SQL).
+	need := func(col string) string {
+		s := "CASE " + col
+		for _, l := range Languages() {
+			s += " WHEN " + duckdb.QuoteText(l) + " THEN " + strconv.Itoa(versionOf(l))
+		}
+		return s + " ELSE " + strconv.Itoa(TreeSitterVersion) + " END"
+	}
+	in := bucket.SQL
+	// Only the blobs that may need parsing leave the query: n names the blobs with no
+	// parse_status row, or one older than need(), or skipped as generated while a path
+	// is not. It reads each row alone, so it is a superset of the exact test in HAVING
+	// (the group's language is one of its rows' languages). Without it the query would
+	// group and sort every blob of the lake, which ran a 2.5 GB limit out on a lake of
+	// eight repositories (2026-12-07). A rebuild parses every blob and skips n.
+	semi, having, tipOf := "", "", "(SELECT DISTINCT oid FROM tree_files WHERE "+in("oid")+")"
+	if !rebuild {
+		semi = " AND v.blob_oid IN (SELECT blob_oid FROM n)"
+		having = ` HAVING any_value(p.version) IS NULL OR any_value(p.version) < (` + need("min(v.language)") + `)
+  OR (bool_or(p.skipped_generated) AND NOT bool_and(v.is_generated))`
+		tipOf = "(SELECT DISTINCT oid FROM tree_files WHERE " + in("oid") + " AND oid IN (SELECT blob_oid FROM n))"
+	}
+	nCTE := ""
+	if !rebuild {
+		nCTE = `,
+n AS (
+  SELECT DISTINCT f.blob_oid FROM f LEFT JOIN p ON p.blob_oid = f.blob_oid
+  WHERE p.blob_oid IS NULL OR p.version < (` + need("f.language") + `)
+    OR (p.skipped_generated AND NOT f.is_generated))`
+	}
+	// own names the blobs of repos; the CTEs read only those, so a lake-wide backlog costs
+	// a run over one repository nothing.
+	ownCTE, ownP, ownV, ownT, ownB := "", "", "", "", ""
+	if len(repos) > 0 {
+		var ids []string
+		for _, r := range repos {
+			ids = append(ids, duckdb.QuoteText(r))
+		}
+		rc := "(SELECT commit_oid FROM repo_commits WHERE repo_id IN (" + strings.Join(ids, ", ") + "))"
+		ownCTE = `own AS (
+  SELECT DISTINCT new_oid AS oid FROM changes WHERE new_oid IS NOT NULL AND ` + in("new_oid") + ` AND commit_oid IN ` + rc + `
+  UNION
+  SELECT DISTINCT oid FROM tree_files WHERE ` + in("oid") + ` AND tree_oid IN (SELECT tree_oid FROM commits WHERE commit_oid IN ` + rc + `)),
+`
+		ownP, ownV, ownT, ownB = " AND blob_oid IN (SELECT oid FROM own)", "blob_oid IN (SELECT oid FROM own) AND ",
+			"oid IN (SELECT oid FROM own) AND ", " AND b.blob_oid IN (SELECT oid FROM own)"
+	}
+	// Each half of the shared listing keeps only the files this stage parses, before its
+	// anti-join: file_versions by language (its own, else the extension's), tree_files by
+	// extension.
+	files := query.FileBlobsSQL(bucket,
+		ownV+"coalesce(language, "+byExt(ext)+") IN ("+strings.Join(langs, ", ")+")",
+		ownT+ext+" IN ("+strings.Join(exts, ", ")+")")
+	return `WITH ` + ownCTE + `p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version,
     bool_and(status = '` + lake.ParseSkippedGenerated + `') AS skipped_generated
-  FROM parse_status GROUP BY blob_oid),
-g AS (
-  SELECT blob_oid, is_generated, language FROM (
-    SELECT blob_oid, is_generated, coalesce(language, ` + byExt + `) AS language
-    FROM (SELECT blob_oid, is_generated, language, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM file_versions
-      WHERE mode IN ('100644', '100755')))
-  WHERE language IN (` + strings.Join(langs, ", ") + `)
-  UNION ALL
-  SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
-    WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
-  WHERE e IN (` + strings.Join(exts, ", ") + `))
+  FROM parse_status WHERE ` + in("blob_oid") + ownP + ` GROUP BY blob_oid),
+f AS (
+  SELECT blob_oid, is_generated, coalesce(language, ` + byExt("e") + `) AS language
+  FROM (SELECT blob_oid, is_generated, language, ` + ext + ` AS e FROM (` + files + `)))` + nCTE + `
 SELECT v.blob_oid, any_value(b.size) AS size, bool_and(v.is_generated) AS generated, any_value(p.version) AS version,
   min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip,
   bool_or(p.skipped_generated) AS skipped_generated
-FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
-LEFT JOIN (SELECT DISTINCT oid FROM tree_files) t ON t.oid = v.blob_oid
-GROUP BY v.blob_oid ORDER BY v.blob_oid`
+FROM f v JOIN blobs b ON b.blob_oid = v.blob_oid AND ` + in("b.blob_oid") + ownB + ` LEFT JOIN p ON p.blob_oid = v.blob_oid
+LEFT JOIN ` + tipOf + ` t ON t.oid = v.blob_oid
+WHERE true` + semi + `
+GROUP BY v.blob_oid` + having + `
+ORDER BY v.blob_oid`
 }
 
 type candidate struct {
@@ -166,7 +267,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil || len(repos) == 0 {
 		return st, err
 	}
-	cands, err := candidates(ctx, l)
+	cands, err := candidates(ctx, l, o.Repos, o.Rebuild)
 	if err != nil || len(cands) == 0 {
 		st.Duration = time.Since(t0)
 		return st, err
@@ -200,22 +301,237 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil {
 		return st, err
 	}
+	// The mirrors' objects are listed once for the whole run, not for each slice.
+	homes, err := func() (*lake.BlobHomes, error) {
+		want := make([]git.OID, 0, len(tips)+len(rest))
+		for _, c := range tips {
+			want = append(want, c.oid)
+		}
+		for _, c := range rest {
+			want = append(want, c.oid)
+		}
+		return l.LocateBlobs(ctx, runner, repos, want)
+	}()
+	if err != nil {
+		return st, fmt.Errorf("parse: %w", err)
+	}
 	total, done := int64(len(tips)+len(rest)), int64(0)
+	slice := o.Slice
+	if slice <= 0 {
+		slice = DefaultSlice
+	}
+	var space spaceCheck
 	for _, todo := range [][]candidate{tips, rest} {
-		if len(todo) == 0 {
-			continue
+		for len(todo) > 0 {
+			n := min(slice, len(todo))
+			progress := o.Progress
+			if progress != nil {
+				progress = func(d, _ int64) { o.Progress(done+d, total) }
+			}
+			if err := checkSpace(ctx, l, o, &space, todo[:n], st.SyntaxNodes); err != nil {
+				st.Duration = time.Since(t0)
+				return st, err
+			}
+			if err := runOnce(ctx, l, o, &st, runner, homes, todo[:n], old, progress); err != nil {
+				return st, err
+			}
+			done += int64(n)
+			todo = todo[n:]
+			if done < total && o.Between != nil {
+				if l, err = o.Between(ctx); err != nil {
+					st.Duration = time.Since(t0)
+					return st, err
+				}
+			}
 		}
-		progress := o.Progress
-		if progress != nil {
-			progress = func(d, _ int64) { o.Progress(done+d, total) }
-		}
-		if err := runOnce(ctx, l, o, &st, runner, repos, todo, old, progress); err != nil {
-			return st, err
-		}
-		done += int64(len(todo))
 	}
 	st.Duration = time.Since(t0)
 	return st, nil
+}
+
+// ErrNoSpace is what a parse run returns when the data folder's disk has too little room
+// for the next slice. The slices published before it stay.
+var ErrNoSpace = errors.New("parse: not enough free disk space")
+
+// Without history a slice is estimated at defaultNodeRatio (with syntax_nodes) or
+// defaultRowRatio (without) bytes written per byte of source. Measured on 2026-12-07 on a
+// lake of 6,373 source files (113.6 MB): 0.93 with syntax_nodes and 0.23 without. The merge
+// gate measured 0.85 with syntax_nodes and 0.25 without on a 75,000-blob lake. The defaults
+// sit above those with room to spare, and a lake with history uses its own ratio times
+// spaceHeadroom instead.
+const (
+	defaultNodeRatio = 1.0
+	defaultRowRatio  = 0.5
+	spaceHeadroom    = 1.25
+	minRatio         = 0.05 // a lake of huge source and few table bytes cannot make the estimate near zero
+)
+
+// History is what the lake's published parse runs wrote: the bytes of the parsing tables
+// (Tables, syntax_nodes apart), the bytes of syntax_nodes, and the source bytes they were
+// parsed from.
+type History struct {
+	Tables, Nodes, Source int64
+	// Mixed is true when some parsed blobs have no syntax_nodes rows (a run without them),
+	// so the measured ratio is lower than a run with them will write.
+	Mixed bool
+}
+
+// Ratio is the bytes written per source byte that h measured for a run with or without
+// syntax_nodes, and false when h cannot tell (no parsed source yet, or no syntax_nodes
+// written when the run wants them).
+func (h History) Ratio(nodes bool) (float64, bool) {
+	out := h.Tables
+	if nodes {
+		out += h.Nodes
+	}
+	if h.Source <= 0 || out <= 0 || nodes && h.Nodes <= 0 {
+		return 0, false
+	}
+	return float64(out) / float64(h.Source), true
+}
+
+// measure reads History from the lake: the file sizes of the manifest, and the source bytes
+// of the blobs parse_status says were parsed.
+func measure(ctx context.Context, l *lake.Lake) (History, error) {
+	var h History
+	var nodeRows int64
+	for table, files := range l.Current().Tables {
+		if !slices.Contains(lake.ParseTables, table) {
+			continue
+		}
+		for _, f := range files {
+			if table == lake.TableSyntaxNodes {
+				h.Nodes += f.Bytes
+				nodeRows += f.Rows
+			} else {
+				h.Tables += f.Bytes
+			}
+		}
+	}
+	if h.Tables == 0 {
+		return h, nil
+	}
+	e, err := query.OpenStage(ctx, l)
+	if err != nil {
+		return h, err
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(ctx, "SELECT coalesce(sum(bytes), 0)::BIGINT, coalesce(sum(nodes), 0)::BIGINT FROM parse_status WHERE status IN ('"+lake.ParseOK+"', '"+lake.ParseSyntaxError+"')")
+	if err != nil {
+		return h, err
+	}
+	if len(res.Rows) == 1 {
+		src, ok := asInt64(res.Rows[0][0])
+		nodes, ok2 := asInt64(res.Rows[0][1])
+		if !ok || !ok2 {
+			return h, fmt.Errorf("parse: history query returned %T and %T, not integers", res.Rows[0][0], res.Rows[0][1])
+		}
+		h.Source = src
+		// parse_status.nodes counts the tree's nodes whether or not syntax_nodes kept them.
+		h.Mixed = nodeRows < nodes
+	}
+	return h, nil
+}
+
+// asInt64 reads any integer type DuckDB can return for a sum, or reports false.
+func asInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int32:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int8:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case uint16:
+		return int64(n), true
+	case uint32:
+		return int64(n), true
+	case uint64:
+		if n <= math.MaxInt64 {
+			return int64(n), true
+		}
+	case *big.Int:
+		if n != nil && n.IsInt64() {
+			return n.Int64(), true
+		}
+	}
+	return 0, false
+}
+
+// spaceCheck estimates what the slices of one run write. It measures the lake's history
+// once, when the first slice needs it.
+type spaceCheck struct {
+	ratio float64
+	known bool
+}
+
+// factor is the bytes a slice writes per source byte: the lake's measured ratio with
+// headroom, else the default for the run's syntax_nodes setting. A lake that cannot be
+// measured gets the default: the check is a guard, not a reason to stop.
+func (c *spaceCheck) factor(ctx context.Context, l *lake.Lake, o RunOptions, nodes bool) float64 {
+	if !c.known {
+		c.known = true
+		get := o.History
+		if get == nil {
+			get = func(ctx context.Context) (History, error) { return measure(ctx, l) }
+		}
+		c.ratio = defaultRowRatio
+		if nodes {
+			c.ratio = defaultNodeRatio
+		}
+		h, err := get(ctx)
+		if err != nil {
+			log.Warn().Err(err).Msg("parse: the lake's history could not be read; the free-space estimate uses the default ratio")
+		} else {
+			if r, ok := h.Ratio(nodes); ok {
+				c.ratio = max(r*spaceHeadroom, minRatio)
+				if nodes && h.Mixed {
+					c.ratio = max(c.ratio, defaultNodeRatio)
+				}
+			}
+		}
+	}
+	return c.ratio
+}
+
+// checkSpace stops a run before a slice that the disk of the data folder cannot take:
+// the slice's source bytes times the written-per-source ratio (measured from the lake's own
+// published runs, else a default), plus lake.parse.min_free_bytes, against the bytes free.
+// A negative lake.parse.min_free_bytes turns the check off; 0 keeps no reserve and refuses a
+// slice only when the estimate itself does not fit. A full disk used to show only two hours
+// in, as ENOSPC while writing the run files (the public demo, 2026-12-07). When the system
+// does not say how much is free the run goes on.
+func checkSpace(ctx context.Context, l *lake.Lake, o RunOptions, c *spaceCheck, todo []candidate, nodes bool) error {
+	if l.Settings().Parse.MinFree < 0 {
+		return nil
+	}
+	dir := l.Store().Root().Name()
+	free := o.Free
+	if free == nil {
+		free = diskfree.Free
+	}
+	avail, ok := free(dir)
+	if !ok {
+		return nil
+	}
+	var src int64
+	for _, cand := range todo {
+		src += cand.size
+	}
+	tables := int64(math.Ceil(float64(src) * c.factor(ctx, l, o, nodes)))
+	reserve := l.Settings().Parse.MinFree
+	need := uint64(tables) + uint64(reserve) //nolint:gosec // sizes are not negative
+	if avail < need {
+		return fmt.Errorf("%w: the next slice of %d source files (%d bytes) needs about %d bytes in %s (%d for its tables, %d kept free), and %d are free; free space or set lake.parse.min_free_bytes lower, then run ahto parse again: the slices already published are kept",
+			ErrNoSpace, len(todo), src, need, dir, tables, reserve, avail)
+	}
+	return nil
 }
 
 // openSeen opens the seen index "parsed" of one hash format that manifest m names, nil
@@ -235,7 +551,7 @@ func openSeen(l *lake.Lake, m lake.Manifest, format string) (*lake.Seen, error) 
 // runOnce parses todo in one lake run and publishes it. old is the seen indexes as Run
 // began, which say what was parsed before; the indexes it merges into are the current ones,
 // which also hold what an earlier runOnce of the same Run published.
-func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, repos []string, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
+func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
 	set := l.Settings().Parse
 	r, err := l.Begin(ctx)
 	if err != nil {
@@ -244,11 +560,22 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	workers := o.Workers
+	workers, rule := o.Workers, "option"
 	if workers <= 0 {
-		workers = runtime.GOMAXPROCS(0)
+		// The Go limit in force: a GOMEMLIMIT the operator set, or what the CLI set from the
+		// host's memory; math.MaxInt64 when none, which ParseWorkers derives itself.
+		goLimit := rtdebug.SetMemoryLimit(-1)
+		if goLimit == math.MaxInt64 {
+			goLimit = 0
+		}
+		workers, rule = l.Settings().ParseWorkers(runtime.GOMAXPROCS(0), lake.HostMemory(), goLimit)
 	}
-	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
+	if small := max(1, len(todo)/64); workers > small { // a small run writes few files
+		workers, rule = small, "small run"
+	}
+	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
 	out := newTables(l, r, workers)
@@ -259,7 +586,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		wg.Go(func() { ws[i].run(ctx, jobs, cancel, inFlight) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, progress)
+	readErr := feed(ctx, l, runner, homes, todo, set, inFlight, jobs, progress)
 	close(jobs)
 	wg.Wait()
 
@@ -328,18 +655,20 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 	return want, nil
 }
 
-func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
-	e, err := query.Open(ctx, l)
+// candidates lists the blobs a run may have to parse, in blob order: those the lake has
+// no parse_status row for, or an old one (every blob with rebuild). It reads the lake in
+// ranges of blob ids, as many as query.BucketCount says for the lake's size and the engine's memory limit (one
+// when the lake fits), and keeps one row per blob that may need parsing, so its memory does not grow
+// with the lake: a blob parsed already is never listed. With repos only the blobs of those
+// repositories are listed.
+func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool) ([]candidate, error) {
+	e, err := query.OpenStage(ctx, l)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(ctx, candidatesQuery())
-	if err != nil {
-		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
-	}
-	out := make([]candidate, 0, len(res.Rows))
-	for _, row := range res.Rows {
+	var out []candidate
+	each := func(row []any) error {
 		c := candidate{oid: git.OID(row[0].(string))}
 		if v, ok := row[1].(int64); ok {
 			c.size = v
@@ -355,13 +684,17 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 			c.stale = true
 		}
 		out = append(out, c)
+		return nil
+	}
+	if err := e.EachBlobRange(ctx, func(b query.BlobRange) string { return candidatesQuery(b, repos, rebuild) }, each); err != nil {
+		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
 	}
 	return out, nil
 }
 
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
-func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
+func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, homes *lake.BlobHomes, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
 	for _, c := range todo {
 		left[c.oid] = c
@@ -395,7 +728,7 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 		}
 		return true, nil
 	}
-	err := l.EachBlob(ctx, runner, repos, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
+	err := l.ReadBlobs(ctx, runner, homes, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
 		w, err := inFlight.take(ctx, int64(len(b)))
 		if err != nil {
 			return err

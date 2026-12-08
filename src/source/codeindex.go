@@ -119,7 +119,7 @@ func (ib *indexBuilder) bloom(b []byte) []uint64 {
 // buildCodeIndex reads the text files of commit in the mirror at dir. It skips what git
 // grep -I skips: symlinks, submodules, and blobs with a NUL in their first 8,000 bytes. A head whose
 // text passes limit bytes is a tooBig index.
-func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64) (*codeIndex, error) {
+func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64, reserve func(int64) bool) (*codeIndex, error) {
 	type entry struct {
 		path string
 		oid  git.OID
@@ -151,20 +151,46 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 		binary    bool
 	}
 	blobs := make(map[git.OID]*blob, len(entries))
-	ids := func(yield func(git.OID) bool) {
-		for _, e := range entries {
-			if _, ok := blobs[e.oid]; ok {
-				continue
-			}
-			blobs[e.oid] = nil
-			if !yield(e.oid) {
-				return
+	// ids yields each distinct blob of entries once; a pass makes its own set.
+	ids := func() iter.Seq[git.OID] {
+		seen := make(map[git.OID]struct{}, len(entries))
+		return func(yield func(git.OID) bool) {
+			for _, e := range entries {
+				if _, ok := seen[e.oid]; ok {
+					continue
+				}
+				seen[e.oid] = struct{}{}
+				if !yield(e.oid) {
+					return
+				}
 			}
 		}
 	}
+	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" }
 	x := &codeIndex{}
+	// The sizes are known before the bodies are read (git cat-file reports them), so the text
+	// is allocated once at its largest size, not grown by append, which holds the old and the
+	// new array together while it copies (#1088). Binary blobs are counted too (they are known
+	// only when read), so the text may end shorter and is then copied once to its size. The
+	// sum is capped at the limit and is not asked of reserve: a repository of assets would
+	// evict other indexes for room its text never takes. Each blob asks for the text it keeps.
+	var want int64
+	if err := stream.Each(ctx, ids(), func(info git.ObjectInfo) bool {
+		if isBlob(info) {
+			want += info.Size
+		}
+		return false
+	}, func(git.ObjectInfo, []byte) error { return nil }); err != nil {
+		return nil, err
+	}
+	if limit > 0 {
+		want = min(want, limit)
+	}
+	if want > 0 {
+		x.text = make([]byte, 0, want)
+	}
 	ib := newIndexBuilder(limit)
-	err = stream.Each(ctx, iter.Seq[git.OID](ids), func(info git.ObjectInfo) bool { return info.Type == "blob" },
+	err = stream.Each(ctx, ids(), isBlob,
 		func(info git.ObjectInfo, b []byte) error {
 			if b == nil {
 				return nil
@@ -176,6 +202,9 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 			if ib.limit > 0 && int64(len(x.text)+len(b)) > ib.limit {
 				return errIndexTooBig
 			}
+			if reserve != nil && !reserve(int64(len(x.text)+len(b))) {
+				return errIndexTooBig
+			}
 			blobs[info.OID] = &blob{off: len(x.text), size: len(b), bloom: ib.bloom(b)}
 			x.text = append(x.text, b...)
 			return nil
@@ -185,6 +214,9 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cap(x.text)-len(x.text) > len(x.text)/8 {
+		x.text = slices.Clone(x.text) // binary blobs left a wide gap: keep only the text
 	}
 	x.text = x.text[:len(x.text):len(x.text)]
 	x.files = make([]indexedFile, 0, len(entries))
@@ -337,7 +369,15 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	st.users.Add(1)
 	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
-		return build(ctx)
+		var v any
+		err := s.withHeavy(ctx, func() (err error) {
+			v, err = build(ctx)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return v, nil
 	}, func(v any) {
 		s.codeIndexes.add(key, v)
 		s.slotMu.Lock()
@@ -366,6 +406,97 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	return f.wait(ctx, what, nil)
 }
 
+// withHeavy runs fn holding the one slot of heavy startup work (Server.heavy), so it never
+// runs beside a security warm, an index build or another warm. It returns the error of waiting
+// for the slot when ctx ends first (fn does not run), else the error of fn. The slot is freed
+// when fn returns or panics.
+func (s *Server) withHeavy(ctx context.Context, fn func() error) error {
+	release, err := s.acquireHeavy(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}
+
+// acquireHeavy waits for the one slot of heavy startup work (Server.heavy) and returns what
+// frees it. Use withHeavy.
+func (s *Server) acquireHeavy(ctx context.Context) (func(), error) {
+	select {
+	case s.heavy <- struct{}{}:
+		return func() { <-s.heavy }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// indexLimit is the most bytes a build of an index of repo may hold: search_memory less
+// what the other kind's index of the same repository holds, so the two never pass the bound
+// between them, and at most codeIndexLimit (room for the paths and filters). It evicts
+// nothing: the indexes held stay until the build really needs their room (indexReserver).
+func (s *Server) indexLimit(repo, kind string) int64 {
+	if s.codeIndexes == nil || s.codeIndexBytes <= 0 {
+		return s.codeIndexLimit
+	}
+	same, _ := s.heldIndexes(repo, kind)
+	return max(min(s.codeIndexLimit, s.codeIndexBytes-same), 1)
+}
+
+type heldIndex struct {
+	key  string
+	size int64
+}
+
+// heldIndexes is the bytes the other kind's index of repo holds, and the other indexes (of
+// other repositories, and of repo's own kind, which the build replaces), oldest first.
+func (s *Server) heldIndexes(repo, kind string) (same int64, others []heldIndex) {
+	s.codeIndexes.c.Oldest(func(key string, v any) bool {
+		k, r, _ := strings.Cut(key, "\x00")
+		r, _, _ = strings.Cut(r, "\x00")
+		if r == repo && k != kind {
+			same += sizeOf(v)
+		} else {
+			others = append(others, heldIndex{key, sizeOf(v)})
+		}
+		return true
+	})
+	return same, others
+}
+
+// indexReserver is what a build calls with the text it holds so far, before it grows past
+// what is known to fit. It evicts the oldest indexes of other repositories only as far as
+// the real size needs, and says false when the build does not fit even with all of them
+// gone: then the index is too_big before more memory is held. Indexes that fit together
+// with the build stay. Nil without a byte bound.
+func (s *Server) indexReserver(repo, kind string) func(int64) bool {
+	if s.codeIndexes == nil || s.codeIndexBytes <= 0 {
+		return nil
+	}
+	var fits int64 // the size already known to fit
+	return func(total int64) bool {
+		if total <= fits {
+			return true
+		}
+		same, others := s.heldIndexes(repo, kind)
+		held := same
+		for _, h := range others {
+			held += h.size
+		}
+		for _, h := range others {
+			if held+total <= s.codeIndexBytes {
+				break
+			}
+			s.codeIndexes.del(h.key)
+			held -= h.size
+		}
+		if held+total > s.codeIndexBytes {
+			return false
+		}
+		fits = s.codeIndexBytes - held
+		return true
+	}
+}
+
 // codeIndex is the code index of r at commit when it is built, else nil (see index).
 func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*codeIndex, error) {
 	if s.codeIndexes == nil {
@@ -377,10 +508,12 @@ func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit
 	}
 	v, err := s.index(ctx, st, codeIndexKey(r.Row.RepoID, commit), "codeindex\x00"+r.Row.RepoID, "the code index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
-		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.codeIndexLimit)
+		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.indexLimit(r.Row.RepoID, "codeindex"), s.indexReserver(r.Row.RepoID, "codeindex"))
 		if err != nil {
 			// The git error names the mirror's directory: the log has it, the client not.
-			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")
+			if ctx.Err() == nil { // a build the process stopped is not a failure to report
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")
+			}
 			return nil, fmt.Errorf("code index of %s failed", r.Row.DisplayName)
 		}
 		s.logger.Info().Str("repo", r.Row.DisplayName).Int("files", len(x.files)).Int("bytes", len(x.text)).

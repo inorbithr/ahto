@@ -95,11 +95,16 @@ func (s *Server) agentTools() []function.Builtin {
 			Description: "The blast radius of a change, from a unified diff (git diff), a list of paths, a symbol name or a directory: the symbols it changes, their callers, " +
 				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
-				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match.",
+				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match. " +
+				"With signatures=yes a symbol row also carries signature and exported, so a caller can pick targets without parsing the file again; by default those two columns are empty, which keeps the answer fast.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: append(append(append([]function.Param{}, changeParams...), function.Param{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
-				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"}), sectionLimit(50)),
-			Columns: sectionCols,
+				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"},
+				function.Param{Name: "signatures", Type: function.ParamChoice, Choices: []string{"no", "yes"}, Default: "no",
+					Description: "yes fills signature and exported on the symbol rows (it reads the declaration lines from the file text); no leaves them empty"}), sectionLimit(50)),
+			Columns: append(append([]function.Col{}, sectionCols...),
+				function.Col{Name: "signature", Type: function.Text, Description: "symbol rows: the declaration as written up to its body, for example func (s *Server) Open(ctx context.Context, name string) (*Engine, error); the declaration line alone for a type; empty on other rows"},
+				function.Col{Name: "exported", Type: function.Bool, Description: "symbol rows: whether the symbol is visible outside its file or package by its language's rule (Go upper-case first letter, TypeScript and JavaScript export or default export); empty on other rows"}),
 		}, agentQuery(impact)),
 		s.lake(function.Builtin{
 			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
@@ -393,11 +398,11 @@ func isTestFile(col string, poly bool) string {
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
 var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+  s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc, s.exported`
 
 // nsymCols is the columns of symbols that nsym (addRule) keeps: those symbolCols and
 // DeclLineSQL read.
-const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc`
+const nsymCols = `blob_oid, idx, kind, name, container, start_line, name_line, end_line, signature, body_hash, doc, exported`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
 // clause over f and symbols s, or nsym s for a name) with line: the line after the last
@@ -408,7 +413,7 @@ func addSymbols(p *parts, name, from string, args ...any) {
 	// _dc reads the doc comments of the rows of _s that have no name_line only (query.DocEndSQL).
 	p.sql(name+"_dc", query.DocEndSQL(`SELECT blob_oid, idx FROM `+name+`_s WHERE name_line IS NULL`))
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
+  `+query.DeclLineFromSQL("ds", "dc.l")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc, ds.exported
 FROM `+name+`_s ds LEFT JOIN `+name+`_dc dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
 }
 
@@ -988,11 +993,22 @@ const memberBranch = `
 // whose name is the section and whose detail says how many rows were left out. A row
 // with rn 0 or less is always kept and not counted.
 func cut(call function.BuiltinCall, extra string) string {
+	return cutOver(call, extra, "", "")
+}
+
+// cutOver is cut with columns read from a table joined to the kept rows of u: join is the
+// JOIN clause (it may name u), cols the columns it adds to a kept row (an expression list led
+// by a comma, as extra is), and names those columns' names, NULL on a more row.
+func cutOver(call function.BuiltinCall, extra, join, cols string, names ...string) string {
 	n := limit(call)
+	pad := ""
+	for _, c := range names {
+		pad += ", NULL AS " + c
+	}
 	return `SELECT section, path, line, name, detail` + extra + ` FROM (
-  SELECT o, rn, section, path, line, name, detail FROM u WHERE rn <= ` + n + `
+  SELECT u.o, u.rn, u.section, u.path, u.line, u.name, u.detail` + cols + ` FROM u ` + join + ` WHERE u.rn <= ` + n + `
   UNION ALL
-  SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'
+  SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'` + pad + `
   FROM u WHERE rn > 0 GROUP BY o, section HAVING count(*) > ` + n + `
 ) ORDER BY o, rn`
 }
@@ -1312,7 +1328,17 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 		return "", nil, err
 	}
 	changeSections(c, call, p, target, false)
-	return cut(call, ""), nil, nil
+	if call.Args["signatures"] != "yes" {
+		return cut(call, ", NULL::VARCHAR AS signature, NULL::BOOLEAN AS exported"), nil, nil
+	}
+	// sx is the extra columns of the symbol rows, ranked as the symbol section ranks them, for
+	// the kept rows only (the first limit of the section), so the file text is read for their
+	// files and not for every changed file.
+	p.sql("sx", `SELECT x.rn, decl_signature(coalesce((SELECT string_split(b.text, chr(10))[x.line] FROM blob_contents b WHERE b.blob_oid = x.blob_oid), ''), x.name, coalesce(x.signature, '')) AS signature,
+  x.exported
+FROM (SELECT path, blob_oid, line, name, signature, exported, row_number() OVER (ORDER BY path, `+symbolKeys("")+`) AS rn FROM d QUALIFY rn <= `+limit(call)+`) x`)
+	return cutOver(call, ", signature, exported", "LEFT JOIN sx ON u.section = 'symbol' AND sx.rn = u.rn",
+		", sx.signature, sx.exported", "signature", "exported"), nil, nil
 }
 
 // explainChange is explain_change: explain_symbol for a name alone, else the impact of

@@ -118,9 +118,11 @@ type gitRange struct {
 // itself, and, when the range has limit events, is reached from one of them. A fixed
 // commit the lake does not have is not in this history, so it fixes nothing here. Ranges
 // are picked in SQL by their repo URL first, then decided against one reach set of commit.
+// When the advisory also has version ranges (ECOSYSTEM or SEMVER) and the version of commit
+// is known (headVersion), the version ranges have the last word on a match (byVersion).
 // An advisory is one finding however many of its ranges hold commit; advisories of one
 // flaw fold by alias as dependency findings do.
-func (r *Repo) MatchCommits(ctx context.Context, commit git.OID) ([]Finding, error) {
+func (r *Repo) MatchCommits(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) ([]Finding, error) {
 	keys, err := r.repoKeys(ctx)
 	if err != nil {
 		return nil, err
@@ -233,6 +235,9 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 				h.fixed = append(h.fixed, f)
 			}
 		}
+	}
+	if ids, err = r.byVersion(ctx, commit, read, g, s, ids); err != nil {
+		return nil, err
 	}
 	if len(ids) == 0 {
 		return nil, nil

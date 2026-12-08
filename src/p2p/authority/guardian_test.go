@@ -5,8 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,7 +149,7 @@ func TestGuardianRefusesLaterRenewal(t *testing.T) {
 // every lease of a 3-node group held throughout.
 func TestRenewalKeepsLeases(t *testing.T) {
 	fr, _ := frames(t)
-	_, ms := cluster(t, 3, 3)
+	_, ms := clusterOf(t, 3, 3, true)
 	l := leader(t, ms...)
 	apply(t, l, fr...)
 	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
@@ -182,35 +185,71 @@ func TestRenewalKeepsLeases(t *testing.T) {
 			t.Fatalf("a retried renewal: %v", err)
 		}
 	}
+	term := raftTerm(ms)
 	lost := make(chan *member, len(ms))
-	end := now.Add(testL * 3 / 2)
+	end := now.Add(LeaseTerm * 3 / 2)
+	var stall atomic.Int64           // the longest gap between two looks of the watcher, in ns
+	var churn atomic.Pointer[string] // why the leader was not steady, once it was not
+	steady := func() {
+		if why := unsteady(ms, l, term); why != "" {
+			churn.CompareAndSwap(nil, &why)
+		}
+	}
 	go func() {
-		for time.Now().Before(end) {
+		for last := time.Now(); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			stall.Store(max(stall.Load(), int64(time.Since(last))))
+			last = time.Now()
+			steady()
 			for _, m := range ms {
 				if !m.le.Leased() {
 					lost <- m
 					return
 				}
 			}
-			time.Sleep(time.Millisecond)
 		}
 		close(lost)
 	}()
 	propose(t, l, nodeKey(t, l), p2p.SignedCert(body, sigs))
 	if m, ok := <-lost; ok {
-		t.Fatalf("%s lost its lease during the renewal", m.nd.ID())
+		// A lease lapses by design when no leader answers for over half a term. A member that
+		// lost sight of the leader, or an election, in the window is a starved scheduler
+		// (#1086), not a renewal fault: only a lapse under a steady leader fails the test.
+		steady()
+		if why := churn.Load(); why != nil {
+			t.Skipf("no steady leader in the window (%s): %s lost its lease, which proves nothing about renewal", *why, m.nd.ID())
+		}
+		t.Fatalf("%s lost its lease during the renewal, %v into the window, longest stall of the process %v", m.nd.ID(), time.Since(now).Round(time.Millisecond), time.Duration(stall.Load()).Round(time.Millisecond))
 	}
 	want := old.NotAfter + int64(p2p.EpochLifetime/time.Second)
 	for _, m := range ms {
 		if c := m.log.Snapshot().Cert(); c.Epoch != 2 || c.NotAfter != want {
 			t.Fatalf("after the renewal: epoch %d, not_after %d, want 2 and %d", c.Epoch, c.NotAfter, want)
 		}
-		for end := time.Now().Add(testL); !m.le.Leased() || grantEpoch(m) != 2; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("%s took no lease under epoch 2", m.nd.ID())
-			}
+		testwait.Eventually(t, m.nd.ID().String()+" a lease under epoch 2", func() bool { return m.le.Leased() && grantEpoch(m) == 2 })
+	}
+}
+
+// unsteady says why the lead of lead was not steady since Raft term term, or "" when it was:
+// an election moved the term, or a member of ms does not see lead as its leader.
+func unsteady(ms []*member, lead *member, term uint64) string {
+	if now := raftTerm(ms); now != term {
+		return fmt.Sprintf("Raft term %d to %d", term, now)
+	}
+	for _, m := range ms {
+		if addr, _ := m.g.LeaderWithID(); string(addr) != lead.nd.ID().String() {
+			return fmt.Sprintf("%s saw leader %q", m.nd.ID(), addr)
 		}
 	}
+	return ""
+}
+
+// raftTerm is the highest Raft term of ms; it moves only when an election starts.
+func raftTerm(ms []*member) (top uint64) {
+	for _, m := range ms {
+		n, _ := strconv.ParseUint(m.g.Stats()["term"], 10, 64)
+		top = max(top, n)
+	}
+	return top
 }
 
 // A guardian signs a quorum request it can read, for its network, still open and within

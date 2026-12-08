@@ -79,8 +79,8 @@ description = "Run ahto from source: mise run run -- --env staging config"
 run = "go run ./entrypoint"
 
 [tasks.dev]
-description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
-run = "go run ./entrypoint --env development --log-level debug serve"
+description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp) and the memory limits of scripts/lib/dev-limits.sh. Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
+run = ". scripts/lib/dev-limits.sh && dev_limits && go run ./entrypoint --env development --log-level debug serve"
 
 [tasks.serve]
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
@@ -105,7 +105,7 @@ run = "scripts/build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 
 [tasks.clean]
 description = "Remove build output"
-run = "rm -rf dist ahto coverage.out"
+run = "rm -rf dist ahto coverage.out; find src/webui/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +"
 
 # ---- format and static checks ----
 
@@ -275,6 +275,10 @@ run = "docker compose logs --follow --tail 100"
 description = "Lint the Helm chart (values.schema.json included) and render it with the default values and every deploy/helm/ahto/ci/*-values.yaml; needs no cluster"
 run = "scripts/deploy-check.sh helm"
 
+[tasks."agent:path"]
+description = "Walk a new agent's path against a gateway in a container with sign-in on: ahto setup, the helper's session, the skill's examples, a restart, ahto task and p2p status (AHTO_IMAGE=<image>, such as ahto:dev from docker:build). Needs docker; CI runs it (release.yml, agent-path.yml), not a Mac"
+run = "scripts/deploy-check.sh agent-path"
+
 [tasks."helm:kind"]
 description = "Install deploy/helm/ahto in a throwaway kind cluster with the latest release's image: /healthz, helm test, upgrade, uninstall. Needs docker; CI runs it (helm-kind.yml), not a Mac"
 tools = { kind = "0.33.0", kubectl = "1.37.3" }
@@ -339,6 +343,12 @@ description = "Run the pinned jactionlint (the maintained actionlint fork) over 
 tools = { "github:jdx/jactionlint" = "2.7.0" }
 run = "scripts/actionlint.sh"
 
+# Two parallel builds and an exec loop on dist/: no "text file busy" (ETXTBSY, CI 2026-12-07).
+# Run by the build:race:test entry of ci/checks.json.
+[tasks."build:race:test"]
+description = "Prove scripts/build.sh renames its output into place: two parallel builds and an exec loop never hit text file busy"
+run = "scripts/build-race-test.sh"
+
 # Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
 # needs gpg and gpgv: skips without them on a dev machine, fails when CI is set. Run by the
 # apt:probe:test entry of ci/checks.json (not by `mise run check`, which CI does not call).
@@ -348,6 +358,10 @@ run = "scripts/apt-probe-test.sh"
 
 # Proves scripts/wait-ready.sh, the deploy's wait for /readyz, against a fake gateway on loopback
 # (python3 and curl, about 10 s). Run by the deploy:wait:test entry of ci/checks.json.
+[tasks."dev:limits:test"]
+description = "Prove the memory limits of the dev scripts (scripts/lib/dev-limits.sh): defaults, caller overrides, the one-line message"
+run = "scripts/dev-limits-test.sh"
+
 [tasks."deploy:wait:test"]
 description = "Prove the deploy's readiness wait: ready after a delay, never ready, closed port, no listen key"
 run = "scripts/wait-ready-test.sh"

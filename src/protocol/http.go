@@ -1,22 +1,26 @@
 package protocol
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
-// MaxBodyBytes is the largest request body the REST surface reads.
-const MaxBodyBytes = 4 << 20
+// MaxBodyBytes is the largest request body the REST surface reads, and the largest message
+// of a call through the gateway's loopback: one number, inproc.DefaultMaxRecv.
+const MaxBodyBytes = inproc.DefaultMaxRecv
 
 // MaxLocalMsgBytes is the largest request a local service takes in-process. The built-in
 // surfaces stop at MaxBodyBytes; a program's own surface may send more, up to this (the
@@ -25,7 +29,7 @@ const MaxLocalMsgBytes = 80 << 20
 
 // Router returns the HTTP handler of the gateway:
 //
-//	GET /healthz   the process is up
+//	GET /healthz   the process is up; ?verbose adds the start time and the restart record
 //	GET /readyz    200 when every backend is ready, else 503; the body lists them
 //
 // and every surface that is on, at its path (see Surfaces). By default:
@@ -44,9 +48,7 @@ const MaxLocalMsgBytes = 80 << 20
 // app answers the other GET paths and all of the above is also below /api (ui.go).
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
-	})
+	mux.HandleFunc("GET /healthz", g.healthz)
 	mux.HandleFunc("GET /readyz", g.ready)
 	g.mount(mux)
 	var h http.Handler = mux
@@ -94,6 +96,27 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		ctx := WithCaller(withVisit(r.Context(), v), callerOf(w, r, local))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// healthz answers {"status":"ok"}; with ?verbose it adds the start time and the restart
+// record, so a restart loop shows in a plain curl.
+func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
+	if !r.URL.Query().Has("verbose") {
+		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
+		return
+	}
+	body, err := json.Marshal(struct {
+		Status          string `json:"status"`
+		Version         string `json:"version"`
+		StartedAt       string `json:"started_at"`
+		RestartsRecent  int    `json:"restarts_recent"`
+		LastUncleanStop string `json:"last_unclean_stop"`
+	}{"ok", g.opts.Version, g.started.UTC().Format(time.RFC3339), g.opts.RestartsRecent, g.opts.LastUncleanStop})
+	if err != nil {
+		writeProblem(w, FromError(err))
+		return
+	}
+	WriteJSON(w, http.StatusOK, body)
 }
 
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {

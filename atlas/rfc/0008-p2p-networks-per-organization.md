@@ -1394,6 +1394,28 @@ branch was open, main landed the same split as `sendReload` (`cli/reload_unix_te
 `sendReload` stub only returns an error. No other `cli` test uses `syscall.Kill`. Not changed: the server's
 SIGHUP reload, and `.github/workflows/windows.yml` (#786).
 
+## One lock for the members log file (2026-12-07, issue 1081)
+
+Found: a node's `saveLocked` read the log file, merged, and renamed its own copy over it. An
+admin command that wrote the file between the read and the rename lost its entry (seen as a flaky
+`TestMembers` "a cuts b off", 7 of 200 runs under load). The admin writers had the same shape:
+`signEntry` (admit, revoke, the gateway's AdmitMember), `ca init` (genesis) and `join` (the
+genesis of a joined network) each read the file, then wrote it back with no lock.
+
+Decided: every writer of `<id>.members` takes one exclusive lock around its read, merge and write
+(`p2p.WithLogLock`), and the node's save is `Log.SaveMerged`, the one read, merge and write.
+The lock is on a sidecar file, `<id>.members.lock`, because the rename that replaces the log
+would drop a lock held on it. The lock is the lake's flock (unix) and LockFileEx (Windows)
+code, moved from `src/lake` to `src/filelock` so `p2p` does not import the lake and its
+database; the lake, the bundle fetch and the agent key lock use that one package. Admin writers
+read the file under the lock and add to what they read, so they merge and never overwrite.
+flock queues no waiter, so a writer that locked again at once could starve one that waited (the
+race test timed out after the 30 second wait, 3 runs in 30 under load). `filelock.Lock` now polls
+after 1 ms, doubling to a 20 ms cap with random spread (it was a fixed 100 ms), and a log writer
+pauses 5 ms after it released the lock so a waiter takes it first. The lake, the bundle fetch and
+the agent key get the shorter poll too. `TestLogFileWritersLoseNothing` races the node's save
+(with a pause between saves, as a node has) against admin writes and fails without the lock. Not changed: readers (`ReloadLog`, `LoadLog`) take no lock, because the file is replaced
+by rename and a reader sees a whole old or a whole new file.
 ## Test note: the admin's file write can be lost to a node save (2026-12-07)
 
 Main CI on 714db9f7 failed `TestMembers` at "a cuts b off" once in 40 runs. With GOMAXPROCS=2 and
@@ -1405,4 +1427,87 @@ save finds (issue 408, `TestMembersRevokeTakenInBySave`); the lost write is the 
 save's read and its rename. Decided: the test writes and reloads again until the node holds the
 entries (`adminSave`, on `testwait.Eventually`), as an admin re-running a command would. After the
 change: 0 of 200 fail. The cross-process window itself is a product gap (an admin append can be
-lost to a node save); it needs a file lock shared with the admin tool and is filed as a follow-up.
+lost to a node save); the section above closes it with a file lock.
+
+## Test note: TestRenewalKeepsLeases under CPU starvation (2026-12-07, issue #1086)
+
+Asked: `TestRenewalKeepsLeases` (`src/p2p/authority/guardian_test.go`) failed with "lost its
+lease during the renewal" on an unmodified main when the machine was starved. It must prove that
+renewal keeps a lease while the cluster is healthy, and must not fail on the scheduler. The lease
+semantics in `lease.go` stay as they are.
+
+Found: the test used the fast test cluster (150 ms Raft timeouts, 2 s lease term). On a starved
+scheduler the leader flaps, renewals miss L/2 and the lease lapses by design. Recipe: GOMAXPROCS=2,
+6 processes at once, 15 runs each, `-race`, load average 25 to 35, 2026-12-07. Main: 47 of 90 runs
+failed (22 "lost its lease", 17 "a leader" timeouts, 3 "a lease under epoch 1", 3 "a lease under
+epoch 2", 1 enqueue timeout, 1 wrong epoch). Debug prints on the remaining failures after the
+cluster change showed a follower whose view of the leader turned empty with no change of Raft
+term, and in one run a renewal stream that hung to its L/4 deadline while the process itself was
+not stalled. Neither is a renewal that should have succeeded, so no product bug was found.
+
+Decided and built, test only:
+
+- The test runs on the existing real cluster (`clusterOf(..., true)`: Raft defaults, `LeaseTerm`),
+  so one flap of 150 ms timeouts no longer costs a lease. The watch window and setup waits use
+  `LeaseTerm`; the epoch-2 wait is `testwait.Eventually`.
+- A lapse counts as a failure only under a steady leader. The watcher notes any member whose view
+  of the leader is not the proposing leader, and the test notes a Raft term change. Either one
+  turns the lapse into a skip that names the cause. A lapse under a steady leader still fails, and
+  says how far into the window it happened and the longest stall of the process.
+
+After the change, same recipe: 4 of 90 failed and 4 more skipped (a lapse with no steady leader).
+Other load levels gave 0 and 9 of 90 on the way, so the figure follows the machine load. The
+remaining failures lapse under a steady leader view at a tiny process stall; they are not
+explained and are filed as a follow-up. The test now takes about 18 s.
+
+## Test note: lapses under a steady leader come from slow log fsyncs (2026-12-07, issues #1094, #1095)
+
+Asked: find out whether the remaining `TestRenewalKeepsLeases` lapses (about 4 in 90 under load,
+leader view steady, a renewal stream hung to its L/4 deadline) and the `TestLeasePartition`
+failure ("the majority lost its lease") are a product bug in `Lease.run`, `Layer.cut` or
+`Layer.redial`, or starvation.
+
+Found (timing logs, not committed; GOMAXPROCS=2, 6 processes at once, `-race`, load average 20 to
+45, a macOS development machine):
+
+- `cut` takes microseconds and `redial` clears a map entry; no lock is held across network I/O in
+  `Lease`. `run` retries after L/16, `ask` and `applied` each wait at most L/4, so one hung round
+  plus its retry fits inside the L/2 left, as designed.
+- In the lapsing runs the leader's `Barrier` took 2.3 to 3.4 s, while the process stall was under
+  120 ms. The `Barrier` timeout bounds only the enqueue, not the commit. The commit waits for two
+  `Store.StoreLogs` batches (leader, then follower), each ending in `f.Sync()`, and the logged sync
+  times in the same runs were 0.5 to 1.6 s (15 of 17 over 50 ms in one batch). Three stores share
+  one disk in the test process. The follower's stream then hit L/4 (2.5 s), the retry started late,
+  and the lease ran out at L.
+- With the log sync turned off in a scratch build, the same recipe lost 0 leases in 60 runs; with
+  it, 3 in 78 lost one (4 of 90 reported in #1094).
+- `TestLeasePartition` on the fast cluster (150 ms timeouts, L = 2 s, so a round gets 500 ms) cannot
+  hold a round across one 0.9 s fsync, and under this load it mostly fails to elect at all
+  (76 of 90 runs before the change, "a leader" timeout at the first election).
+
+Decided: no product bug. A lease is signed only after a committed `Barrier`, so a commit that
+takes longer than L/4 costs the round; that is the lease rule, not a defect, and a slow disk or
+scheduler is outside what the lease can fix. Changing the L/4 or L/16 constants was not proven
+useful and is left alone.
+
+Built, test only: `syncLog` is the one call that syncs an appended log batch; the package's
+`TestMain` swaps it for a no-op so the disk is out of the commit path of the lease and Raft tests,
+and `TestStoreSyncsEachBatch` proves the Store still syncs every batch through it. `TestLeasePartition`
+runs on the real cluster (`clusterOf(..., true)`, Raft defaults, `LeaseTerm`), as `TestRenewalKeepsLeases`
+does since #1096. `TestLeasePartition` also skips, naming the cause, when the majority's lapse follows a Raft term
+change or a member that lost sight of the new leader; a lapse under a steady leader still fails.
+A lapse under a steady, unstarved cluster still fails both tests.
+
+After the change, same recipe (3 loops on the old binary and 3 on the new at once, so the load is
+the same): `TestLeasePartition` lost the majority lease in 4 of 45 runs before and 1 of 38 after
+(that run, before the steady-leader skip was added). The fast cluster failed 76 of 90 runs of an
+earlier batch at a load average of 45, at the first election. For `TestRenewalKeepsLeases` the
+counts are small: 0 of 15 before and 0 of 17 after at that load, against 3 of 78 earlier with the
+sync and 0 of 60 with it off; they show the direction, not a rate. `go test -race -count=3
+./src/p2p/authority/` passes at a load average of about 20. One earlier package run failed
+`TestLeaseFailover` (a leader after 1.02 s, limit 1 s) under the same load; that fixed limit is a
+separate flake, filed as a follow-up.
+
+Hand-rolled poll loops left as they are (none sits in a test touched here): `lease_test.go:377`
+and the `measureFailover` loop; `transport_test.go:215` (`converge`), `:299`, `:403`, `:506` and
+`:511`. Each is a candidate for `testwait.Eventually` when its test is next changed.

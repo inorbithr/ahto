@@ -53,6 +53,39 @@ A blob is parsed once, and parsed again only in two cases:
 Either way the new rows and the dropped ones are published together, so a blob never
 counts twice. `ahto parse` reports how many blobs it parsed again as `reparsed`.
 
+## Free disk space
+
+Before each slice of a parse, ahto estimates what the slice will write and stops with an
+error that names the data folder if the free space is below that estimate plus
+`lake.parse.min_free_bytes` (default 1 GiB). Slices already published are kept, and a later
+`ahto parse` continues.
+
+The estimate is the slice's source bytes times the ratio your own lake measured: the bytes of
+its published parse files divided by the source bytes they were parsed from, with a quarter
+added as headroom. Before the lake has any parse history the ratio is 1 with `syntax_nodes`
+and 0.5 without. For a sense of scale, a lake of 6,400 source files wrote 0.93 of the source
+size with `syntax_nodes` and 0.23 without.
+
+`min_free_bytes` is the one setting that loosens the check:
+
+- A positive value is the reserve kept free beyond the estimate. A host with less than that
+  free refuses to parse.
+- `0` keeps no reserve: a slice is refused only when the estimate itself does not fit.
+- A negative value, for example `-1`, turns the check off.
+
+Set it in the `lake.parse` section of the configuration.
+
+## Memory and workers
+
+A parse runs one worker per CPU, and each worker keeps tree-sitter's C memory, which sits
+outside the Go heap (`GOMEMLIMIT`) and outside DuckDB's `lake.limits.query_memory`. On a
+gateway with a memory cap, such as a systemd `MemoryMax` or a container limit, that memory
+adds up with the other two, so the worker count is the smaller of the CPUs and what the
+memory left over by those two limits holds, at 256 MiB per worker: a 10 GiB unit with
+`query_memory: 3GB` holds 15 workers, a 4 GiB host with the default `query_memory` 6. The gateway's DuckDB engine counts, the stage share does not: a stage engine runs before the workers start or after they end. `lake.parse.workers` sets the count yourself;
+0, the default, derives it. When `GOMEMLIMIT` is set, the count is derived from that limit instead of the one ahto computes, so a host with `GOMEMLIMIT=4GiB` on a big machine keeps its workers. Each run logs one `parse: workers` line with the count, the CPUs, the host memory and the rule that chose it. A host without a limit, or with plenty of memory, keeps one
+worker per CPU. The source bytes in flight stay bounded by `lake.parse.max_bytes`.
+
 ## Syntax trees
 
 `ahto inspect --ast <ref>:<path>` prints the syntax tree of one file, and the `GetSyntax`

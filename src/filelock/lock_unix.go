@@ -1,6 +1,6 @@
 //go:build unix
 
-package lake
+package filelock
 
 import (
 	"errors"
@@ -14,7 +14,7 @@ func tryLock(f *os.File) (busy bool, err error) {
 	return errors.Is(err, syscall.EWOULDBLOCK), err
 }
 
-// unlock releases the flock; closing the file releases it too.
-func unlock(f *os.File) error {
+// Unlock releases the flock; closing the file releases it too.
+func Unlock(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:gosec // a file descriptor fits an int
 }

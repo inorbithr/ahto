@@ -16,8 +16,8 @@ const pages = 10
 // prRef is the "(#123)" GitHub adds to a squash-merged subject.
 var prRef = regexp.MustCompile(`\(#(\d+)\)\s*$`)
 
-// githubRepo splits github.com/<owner>/<repo>.
-func githubRepo(name string) (owner, repo string, ok bool) {
+// GitHubRepo splits github.com/<owner>/<repo>.
+func GitHubRepo(name string) (owner, repo string, ok bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSuffix(name, ".git"), "github.com/")
 	if !ok {
 		return "", "", false

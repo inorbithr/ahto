@@ -3,6 +3,8 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
+Every command that calls a running gateway (`task`, `agent`, `decide`, `query` with `--remote`, `self-review --write-tasks`, `p2p status`, `p2p guardian`, `p2p members`, `node`, `ui`, `mcp-headers`, `mcp-proxy`) takes `--listen host:port` (also written `--gateway`) for a gateway on another address than `protocol.listen`. Without it they use `protocol.listen`; `AHTO_PROTOCOL_LISTEN` still works. `task`, `query` and `p2p status` go to that gateway at once instead of opening the store or the lake here.
+
 ## Start here
 
 | Command | What it does |
@@ -21,6 +23,9 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `query sql`, `query file`, `query explain`, `query export` | SQL over the lake, a file of SQL, a query plan, and export to JSON, CSV, Parquet or Arrow ([querying](querying.md)); `query sql` and `query file` take `--gateway` or `--remote` to run on a [running gateway](querying.md#query-a-running-gateway) |
 | `query tables`, `query schema` | the tables with their files, rows and bytes, and their columns with what each means |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
+| `cat <path>` | print a file at a commit (`--at`), whole or by `--start-line`, `--end-line` or `--match`; the code of `source_get_file` |
+| `show [commit]` | print a commit with its message and files (`source_get_commit`), then its diff against the first parent (the [`commit_diff` function](querying.md#functions)); `--path` cuts the diff to a path, `--no-diff` leaves it out, `--max-bytes` caps it (default 1 MiB, at most 3 MiB) |
+| `search <words...>` | find files, symbols, commits, people and code lines holding every word, as `source_search`; `--kind` picks the kinds, so `search --kind commit fix` lists fix commits. For the commits whose diff added or removed an exact text, `function call introduced_by text=...`, or `match=regex` for a regular expression |
 | `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a source file |
 | `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |
 | `security search`, `security show` | search the advisories, and one advisory with the lake commits it names |
@@ -33,7 +38,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `repo list`, `repo show`, `repo rm` | the repositories in the lake |
+| `repo list`, `repo show`, `repo rm` | the repositories in the lake; `repo list` shows each one's name (`repositories.display_name`, the `name` of `source_list_repositories`), its id (`repo_id` in every table) and its identity key (`repositories.identity_key`, what `crawl` prints); `--repo` takes any of the three ([names](querying.md#repository-names)) |
 | `login` | show, check or keep the login for an https remote ([private repositories](private-repositories.md)) |
 | `parse` | parse the source files a crawl has not parsed yet; `--rebuild` parses them all again ([parsing](parsing.md)) |
 | `storage status`, `storage compact`, `storage gc`, `storage derive`, `storage verify` | the lake on disk and its read models ([the lake](lake.md)) |
@@ -59,7 +64,8 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
 | `agent tap` | the calls your local agents made through the [agent tap](debugger.md#agent-traffic), with P50, P95 and P99; `--follow` prints each call as it ends, and `agent tap -- claude ...` runs an agent through the tap and prints its calls on stderr ([debugger](debugger.md#watch-it-from-the-command-line)) |
 | `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |
-| `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link |
+| `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link; `--issue owner/repo#123` (or the issue's address) links a GitHub issue to a task on `add` and `update`, `--issue none` removes the link |
+| `task sync` | one pass of the [issue sync](gateway.md#the-task-service): moves each linked task as its GitHub issue and pull request moved, and mirrors a dropped or done task back |
 | `task ready`, `task plan`, `task chain`, `task late` | the tasks to start next, the open tasks fitted into days at `--hours-per-day` from `--start`, the longest chain of dependencies by hours, and what is late |
 | `task export`, `task import` | the whole task log in the `ahto.task.v1` format to a file or stdout, and adding the ops another node's export has that this one lacks |
 | `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
@@ -99,6 +105,6 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `--config <file or dir>` | a YAML config, or a directory of them; repeat to layer (`AHTO_CONFIG`) |
 | `--env <name>` | `development`, `test`, `staging` or `production` (`AHTO_ENV`) |
 | `--profile <dir>` | write Go profiles (cpu, heap, mutex and more) to this directory; `report` prints a table of spans, `trace` adds an execution trace (large, and slow for cgo-heavy commands such as parse) |
-| `--log-level`, `--log-format` | how much to log, and as console text or JSON |
+| `--log-level`, `--log-format` | how much to log, and as console text or JSON; the development default level is `debug`, and the "config loaded" debug line appears only when you pass `--log-level` or set `AHTO_LOG_LEVEL` (or a file sets another level than the default) |
 | `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |
