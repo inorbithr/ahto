@@ -174,7 +174,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	dec.SetPublic(cfg.Public)
 	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
 	dec.AllowRemote(cfg.Protocol.AllowRemote)
-	set, err := settingsService(ctx, cmd, cfg, agents)
+	set, err := settingsService(ctx, cmd, cfg, agents, m)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
@@ -741,7 +741,7 @@ var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys().
 // reloads agents. Custom agents and MCP servers are saved one entry at a time, and a
 // secret (a key, an MCP header) may be saved, never read back, while no remote client
 // can reach the gateway.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry, m *member) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -763,6 +763,7 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 		Running:   running,
 		SavedFile: tracer.SavedFile,
 		Public:    cfg.Public,
+		Admin:     adminOf(m),
 		EnvPrefix: EnvPrefix,
 		Live:      liveSettings,
 		Apply: func(_ context.Context, traced []config.Traced) error {
@@ -792,6 +793,15 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
 		},
 	})
+}
+
+// adminOf says whether the caller of a context is an admin, from the grants GetInfo
+// reports; nil without sign-in.
+func adminOf(m *member) func(context.Context) bool {
+	if m == nil {
+		return nil
+	}
+	return func(ctx context.Context) bool { return slices.Contains(m.svc.Grants(ctx), "network.admin") }
 }
 
 // setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
