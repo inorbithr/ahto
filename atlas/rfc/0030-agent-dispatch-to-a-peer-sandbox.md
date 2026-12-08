@@ -1278,3 +1278,20 @@ The route is still not built, so nothing in a sandbox changes.
 Duplicate noted: `identity.Service.Resolve` (set from `src.ResolveRepo`) and
 `protocol.Options.ResolveRepo` are the same hook set twice in `cli/settings.go`; fold them
 when the per-run credential (chunk 3) touches both.
+
+Built (2026-12-08, chunk 2): the egress side, off by default. `egress.Mux(def, "/ahto/", h)`
+(`src/egress/egress.go`) serves a path under `/ahto/` with a second handler and every other
+path with the model route, unchanged and with no path cleaning. The second handler sees the
+path without `/ahto` and without the guest's query, so the guest cannot add to the upstream's
+`?tools=core&repo=<run repo>&pin=1`. `sandboxRun.mcpBase` (the gateway's loopback base URL,
+empty by default) builds it with `egress.NewHandler` in `mcpRoute` (`src/agent/sandboxed.go`)
+with its own per-run token (`Authorization: Bearer`, scrubbed from events like the model
+credential), `Prefix` `/mcp` and a new `Route.NoCredential` (http loopback upstream only, no
+value; the guest's own auth headers are still dropped). The flag that sets `mcpBase` is chunk 4.
+Until chunk 3 the route adds no ahto session, so the gateway treats the call as any loopback
+call, and the route exists only when a run opted in. Nothing in the guest changes and there is
+no new vsock port. Tests: `TestGateMuxTwoRoutes` (a token for one route fails on the other,
+both ways; path and query as the upstream sees them), `TestNoCredentialRouteIsHTTPOnly`,
+`TestSandboxedMCPRoute` (off by default; on, pinned to the run's repository). Also folded the
+chunk 1 review nits: `docs/mcp.md` has one pin paragraph, and `function_call` on a pinned
+view is refused with "can read every repository" (`pinRefusal`).

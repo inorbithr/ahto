@@ -417,6 +417,10 @@ func TestScopeRepoPin(t *testing.T) {
 			t.Errorf("pin %s %s: %q refused=%v; want %q refused=%v", c.tool, c.args, got, refused, c.want, c.refused)
 		}
 	}
+	// function_call is refused for what it can read, not as a write.
+	if msg := g.pinRefusal(&argSet{}, "function_call", "repository", "tokio"); !strings.Contains(msg, "can read every repository") {
+		t.Errorf("function_call refusal %q", msg)
+	}
 	// Unpinned, the refused calls are served as written.
 	for _, c := range []struct{ tool, args string }{
 		{"source_search", `{"repo":"go/go"}`}, {"source_list_repositories", `{}`}, {"source_remove_repository", `{"repo":"tokio"}`},
