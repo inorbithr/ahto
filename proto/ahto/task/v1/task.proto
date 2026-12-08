@@ -27,6 +27,7 @@ service TaskService {
   // parent_id, the subtree under that task to depth levels; without it, every task.
   // The filters combine with AND. Paged with page_size and page_token.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks"};
   }
@@ -34,6 +35,7 @@ service TaskService {
   // subtree (done of total, hours, latest due date) and its links both ways. Pass its
   // version as expected_version to the write that follows.
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/{id}"};
   }
@@ -41,13 +43,16 @@ service TaskService {
   // rollup of everything under it. Without id, every project and what is under it.
   // Paged with page_size and page_token.
   rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/tree"};
   }
   // Adds a task. Without parent_id it is a new project. It goes last among its
   // siblings unless before_id or after_id names a sibling to stand next to. The state
-  // is backlog unless given; it cannot start as done or dropped.
+  // is backlog unless given; it cannot start as done or dropped. With issue_create it
+  // also files a GitHub issue with the node's credentials, which needs network.admin.
   rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
       post: "/v1/tasks"
       body: "*"
@@ -57,6 +62,7 @@ service TaskService {
   // not name keep their values. The state, the parent and the place are changed with
   // SetState and MoveTask. The old values stay in the history.
   rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       patch: "/v1/tasks/{id}"
@@ -66,6 +72,7 @@ service TaskService {
   // Moves a task, with its subtree, under another parent (or to the top as a project)
   // and places it among its new siblings. A move under its own subtree is refused.
   rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       post: "/v1/tasks/{id}/move"
@@ -77,6 +84,7 @@ service TaskService {
   // children; dropped, and leaving done, need a reason. force_reason skips them.
   // Evidence given here is added to the task's evidence.
   rpc SetState(SetStateRequest) returns (SetStateResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       post: "/v1/tasks/{id}/state"
@@ -87,6 +95,7 @@ service TaskService {
   // exist, and a dependency that would close a loop is refused. Linking twice is the
   // same as once.
   rpc AddLink(AddLinkRequest) returns (AddLinkResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
     option (google.api.http) = {
       post: "/v1/tasks/{from_id}/links"
@@ -95,6 +104,7 @@ service TaskService {
   }
   // Removes a link. Removing a link that is not there does nothing.
   rpc RemoveLink(RemoveLinkRequest) returns (RemoveLinkResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
     option (google.api.http) = {
       post: "/v1/tasks/{from_id}/links/remove"
@@ -104,6 +114,7 @@ service TaskService {
   // Adds a comment to a task. Comments are ops: ListHistory with kinds COMMENT reads
   // them back.
   rpc AddComment(AddCommentRequest) returns (AddCommentResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
       post: "/v1/tasks/{task_id}/comments"
       body: "*"
@@ -112,6 +123,7 @@ service TaskService {
   // Removes a task and everything under it. They are marked removed (a tombstone)
   // rather than deleted, so the history keeps them; lists leave them out.
   rpc RemoveTask(RemoveTaskRequest) returns (RemoveTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {destructive: true};
     option (google.api.http) = {delete: "/v1/tasks/{id}"};
   }
@@ -119,12 +131,14 @@ service TaskService {
   // changed what and when, the comments, and the force_reason of each forced write.
   // Paged with page_size and page_token.
   rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/history"};
   }
   // Lists what to work on next: ready tasks whose dependencies are all done, soonest
   // due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
   rpc ListNext(ListNextRequest) returns (ListNextResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/next"};
   }
@@ -137,6 +151,7 @@ service TaskService {
   // horizon. A task without hours takes none and is counted in unestimated. Every day
   // counts as a work day. Paged by day with page_size and page_token.
   rpc PlanTasks(PlanTasksRequest) returns (PlanTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/plan"};
   }
@@ -144,18 +159,21 @@ service TaskService {
   // for the one before (it depends on it, or it is its parent). The first task is the
   // one to start first. Paged with page_size and page_token.
   rpc GetChain(GetChainRequest) returns (GetChainResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/chain"};
   }
   // Lists what is late: open tasks past their due day, and tasks the plan (as
   // PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
   rpc ListLate(ListLateRequest) returns (ListLateResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/late"};
   }
   // Streams each op as it is written, from now on, or from after after_hlc first. With
   // task_id, only the ops of that task and its subtree.
   rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/watch"};
   }
@@ -164,6 +182,7 @@ service TaskService {
   // its pull request moved, and mirrors a dropped or done task back to the issue. With
   // task_id, only that task.
   rpc SyncIssues(SyncIssuesRequest) returns (SyncIssuesResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {
       destructive: false
       idempotent: true
@@ -178,6 +197,7 @@ service TaskService {
   // task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
   // an earlier try filed by its marker and links it: one issue per task.
   rpc CreateTaskIssue(CreateTaskIssueRequest) returns (CreateTaskIssueResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {
       destructive: false
       idempotent: true
@@ -190,6 +210,7 @@ service TaskService {
   // Exports the node's op log: every op, oldest first. Import reads it back, here or on
   // another node, and the tree, the links and the history come back the same.
   rpc Export(ExportRequest) returns (ExportResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/export"};
   }
@@ -197,6 +218,7 @@ service TaskService {
   // worked out again from the whole log. Any other format is refused. Importing the
   // same export twice is the same as once.
   rpc Import(ImportRequest) returns (ImportResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {
       destructive: false
       idempotent: true
@@ -538,7 +560,8 @@ message AddTaskRequest {
   IssueRef issue = 15;
   // File a GitHub issue for the task on the repository of repository_id and link it
   // (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
-  // even when the issue cannot be (see issue_error). Not with issue.
+  // even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+  // tasks.write alone does not file issues (atlas/rfc/0047).
   bool issue_create = 16;
 }
 
