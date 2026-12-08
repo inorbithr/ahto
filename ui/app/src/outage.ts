@@ -135,3 +135,38 @@ export function resetOutage() {
   endTick();
   emit();
 }
+
+/** How long a read may wait for the gateway's answer (its headers) before it counts as no answer: a gateway that
+ *  is up but never replies. It is retried like a network error, and when the tries are spent the caller sees
+ *  `ReadTimedOut`. The body of a long answer (a stream) is not timed: the timer stops when the answer starts. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** The failure of a read that got no answer within REQUEST_TIMEOUT_MS on every try. */
+export class ReadTimedOut extends Error {
+  constructor(ms: number = REQUEST_TIMEOUT_MS) {
+    super(`The gateway did not answer within ${Math.round(ms / 1000)} s.`);
+    this.name = "ReadTimedOut";
+  }
+}
+
+/** A signal that aborts when `caller` does or after `ms` (a read; a write is not timed), with `stop()` to end the
+ *  timer once the answer has started and `timedOut()` to tell the timer's abort from the caller's. */
+export function timedSignal(caller: AbortSignal | null | undefined, ms: number = REQUEST_TIMEOUT_MS) {
+  const ctl = new AbortController();
+  let late = false;
+  const onCaller = () => ctl.abort();
+  if (caller?.aborted) ctl.abort();
+  else caller?.addEventListener("abort", onCaller, { once: true });
+  const timer = setTimeout(() => {
+    late = !caller?.aborted;
+    ctl.abort();
+  }, ms);
+  return {
+    signal: ctl.signal,
+    stop: () => {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", onCaller);
+    },
+    timedOut: () => late,
+  };
+}

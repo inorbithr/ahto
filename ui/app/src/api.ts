@@ -5,7 +5,7 @@
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 import type { ParsedLanguage } from "./code-graph.ts";
-import { gatewayDown, gatewayUp, holdForRetry, retryable, useOutageEpoch, waitOutTick } from "./outage.ts";
+import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
 export const API = "/api";
 
@@ -135,9 +135,19 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   if (retryable(init?.method)) await waitOutTick(init?.signal ?? undefined);
   for (;;) {
     let res: Response;
+    // A read is timed until the answer starts; a write is not (it is never repeated).
+    const timed = isRead(init?.method) ? timedSignal(init?.signal) : null;
     try {
-      res = await fetch(`${API}${path}`, init);
+      res = await fetch(`${API}${path}`, timed ? { ...init, signal: timed.signal } : init);
+      timed?.stop();
     } catch (e) {
+      timed?.stop();
+      if (timed?.timedOut() && !(e instanceof TypeError)) {
+        // No answer in time: the same as a gateway that is not there, tried again, then said.
+        gatewayDown();
+        if (!(await holdForRetry(init?.signal ?? undefined))) throw new ReadTimedOut();
+        continue;
+      }
       // A browser fails a fetch it could not make (no connection, reset, refused) with a TypeError.
       if (!(e instanceof TypeError) || init?.signal?.aborted || !retryable(init?.method)) throw e;
       gatewayDown();
