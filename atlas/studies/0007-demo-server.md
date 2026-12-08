@@ -2170,7 +2170,6 @@ against 2.40 GB with the old script. The host's memory is large, so the old defa
 reach the Mac's 20 GB in this short workload; the limits are a ceiling, not a measured cure.
 The Mac's growth was not reproduced.
 
-<<<<<<< HEAD
 ## Local Docker gateway in an OOM restart loop, and MCP with sign-in on (2026-12-07)
 
 Asked: get the MCP server of the local ahto (the `ahto` container on the Mac, Colima VM with
@@ -2225,7 +2224,6 @@ Not done: no code change. Open: `ahto setup --helper-prefix` should pass the hos
 against docs/mcp.md on loopback; `nevio-k8s` announcing an address peers outside its cluster
 can dial; the local image is still 37 commits behind main; what holds the memory outside the
 three limits.
-||||||| 211d93e1
 
 ## A restart loop of serve was invisible (2026-12-07, #1148)
 
@@ -2362,4 +2360,3 @@ idle cat-file processes (one per repository, kept after the warm) are a candidat
 a stream idle for a minute would free about 1 GB here and more with the kernel.
 
 Not proven: the demo's kill with the kernel and rust repositories.
->>>>>>> origin/main
