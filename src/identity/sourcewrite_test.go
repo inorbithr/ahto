@@ -136,10 +136,6 @@ func TestSourceWriteByName(t *testing.T) {
 	if RoleAdmin != p2p.RoleAdmin {
 		t.Error("the admin bit of the table and the log's last-admin rule differ")
 	}
-	// runs.dispatch is declared but not served: a request that names it is refused.
-	if _, err := grantBits([]string{"runs.dispatch"}); status.Code(err) != codes.InvalidArgument {
-		t.Errorf("runs.dispatch before it is served: %v", err)
-	}
 	g, err := ParseAgentGrants("source")
 	if err != nil || g.Key != "source" || strings.Join(g.Grants, ",") != "read,source.write" || g.Role() != identityv1.Role_ROLE_MEMBER {
 		t.Errorf("the source preset: %+v %v", g, err)

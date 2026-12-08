@@ -365,8 +365,42 @@ const (
 	MaxRunPage     = 200
 )
 
+// ownerOnly is the person whose runs the caller of ctx may read: "" for an admin, or with no
+// standing function (identity off), who read every run; else the caller's own person. A
+// caller whose standing cannot be read gets the error, never every run. Run rows hold the
+// prompts, tool calls and answers of whoever started them.
+func (s *Server) ownerOnly(ctx context.Context) (string, error) {
+	if s.standing == nil {
+		return "", nil
+	}
+	person, admin, err := s.standing(ctx)
+	switch {
+	case err != nil:
+		return "", err
+	case admin:
+		return "", nil
+	case person == "":
+		return "", status.Error(codes.PermissionDenied, "reading runs needs a signed-in person or admin")
+	}
+	return person, nil
+}
+
+// readable is r as the caller may read it: a run another person started is NotFound for a
+// caller that is not an admin, so the answer does not tell that the run exists; so is a
+// run that records no starter, which no one but an admin may read.
+func readable(own string, id string, r runs.Run) error {
+	if own != "" && r.StartedBy != own {
+		return runErr(id, runs.ErrNotFound)
+	}
+	return nil
+}
+
 func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*agentv1.ListRunsResponse, error) {
 	if err := s.Refuse(ctx); err != nil {
+		return nil, err
+	}
+	own, err := s.ownerOnly(ctx)
+	if err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -382,7 +416,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, err
 	}
-	f := runs.Filter{Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
+	f := runs.Filter{StartedBy: own, Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: after, Limit: size}
 	for _, v := range req.GetStates() {
 		state := runs.State(v)
 		if !state.Valid() {
@@ -411,6 +445,10 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
+	own, err := s.ownerOnly(ctx)
+	if err != nil {
+		return nil, err
+	}
 	st, err := s.table()
 	if err != nil {
 		return nil, err
@@ -419,11 +457,18 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 	if err != nil {
 		return nil, runErr(req.GetId(), err)
 	}
+	if err := readable(own, req.GetId(), r); err != nil {
+		return nil, err
+	}
 	return &agentv1.GetRunResponse{Run: runPB(r)}, nil
 }
 
 func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRequest) (*agentv1.ListRunEventsResponse, error) {
 	if err := s.Refuse(ctx); err != nil {
+		return nil, err
+	}
+	own, err := s.ownerOnly(ctx)
+	if err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -432,6 +477,15 @@ func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRe
 	}
 	if req.GetAfterSeq() < 0 || req.GetLimit() < 0 {
 		return nil, status.Error(codes.InvalidArgument, "after_seq and limit are not negative")
+	}
+	if own != "" {
+		r, err := st.Get(ctx, req.GetId())
+		if err != nil {
+			return nil, runErr(req.GetId(), err)
+		}
+		if err := readable(own, req.GetId(), r); err != nil {
+			return nil, err
+		}
 	}
 	evs, err := st.Events(ctx, req.GetId(), req.GetAfterSeq(), int(req.GetLimit()))
 	if err != nil {

@@ -158,10 +158,18 @@ logs read the same and `admin` and `member` keep their meaning:
 | `read` | every read, and its own sessions and credentials; the role `member` |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
 | `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
+| `runs.dispatch` | starting agent runs and calling a wasm function; reading the runs it started (see below) |
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
-Removing a repository or a function stays admin only. `runs.dispatch` is designed in RFC 0047 and not served yet.
+Removing a repository or a function stays admin only.
+
+`runs.dispatch` starts an agent run (`AgentService`: `Run`, `Ask`, and the list of agents) and calls a wasm function; a
+built-in function needs `read` only. A holder who is not an admin reads the runs it started and no others
+(`ListRuns`, `GetRun`, `ListRunEvents`); a run another person started is `NOT_FOUND` to it. `Dispatch`, the call a
+peer makes with the node's key, stays admin only. No `--agent-role` preset gives `runs.dispatch` yet (RFC 0047, D4); name it in a
+list (`--agent-role read,runs.dispatch`) or grant it to a person. It is network-wide: a glob is refused. A run spends the
+owner's subscription or key, so give it with care.
 
 `source.write` reaches further than it looks: `AddRepository` takes any git URL or a folder on the
 server, and adding a function takes a fetch URL. A holder can make the node fetch from an address

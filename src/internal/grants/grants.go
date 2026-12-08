@@ -16,7 +16,7 @@ const (
 	Read         uint32 = 1 << 1 // read: reads, and its own sessions and credentials
 	TasksWrite   uint32 = 1 << 2 // tasks.write: the writes of TaskService
 	SourceWrite  uint32 = 1 << 3 // source.write: adding and syncing repositories, functions, feeds
-	RunsDispatch uint32 = 1 << 4 // runs.dispatch: starting an agent run, and reading its own runs (not served yet)
+	RunsDispatch uint32 = 1 << 4 // runs.dispatch: starting an agent run, and reading its own runs
 )
 
 // Row is one need. Bit is the grant's bit in the log, 0 for a need that is not a grant
@@ -36,7 +36,7 @@ var Table = []Row{
 	{"read", Read, optionsv1.Need_NEED_READ, false},
 	{"tasks.write", TasksWrite, optionsv1.Need_NEED_TASKS_WRITE, true},
 	{"source.write", SourceWrite, optionsv1.Need_NEED_SOURCE_WRITE, true},
-	{"runs.dispatch", 0, optionsv1.Need_NEED_RUNS_DISPATCH, true}, // no bit until the grant is served: network.admin only
+	{"runs.dispatch", RunsDispatch, optionsv1.Need_NEED_RUNS_DISPATCH, true},
 	{"public", 0, optionsv1.Need_NEED_PUBLIC, false},
 	{"session", 0, optionsv1.Need_NEED_SESSION, false},
 }

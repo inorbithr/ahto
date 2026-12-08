@@ -20,10 +20,11 @@ import (
 // the log's type. 5 to 15 are kept for ahto's later grants, 16 to 31 for a network's own
 // method table.
 const (
-	RoleAdmin                   = p2p.RoleAdmin                   // network.admin: may call everything; the log keeps one live admin
-	RoleMember      p2p.RoleSet = p2p.RoleSet(grants.Read)        // read: reads, and its own sessions and credentials
-	RoleTasksWrite  p2p.RoleSet = p2p.RoleSet(grants.TasksWrite)  // tasks.write: the writes of TaskService
-	RoleSourceWrite p2p.RoleSet = p2p.RoleSet(grants.SourceWrite) // source.write: adding and syncing repositories, functions, feeds
+	RoleAdmin                    = p2p.RoleAdmin                    // network.admin: may call everything; the log keeps one live admin
+	RoleMember       p2p.RoleSet = p2p.RoleSet(grants.Read)         // read: reads, and its own sessions and credentials
+	RoleTasksWrite   p2p.RoleSet = p2p.RoleSet(grants.TasksWrite)   // tasks.write: the writes of TaskService
+	RoleSourceWrite  p2p.RoleSet = p2p.RoleSet(grants.SourceWrite)  // source.write: adding and syncing repositories, functions, feeds
+	RoleRunsDispatch p2p.RoleSet = p2p.RoleSet(grants.RunsDispatch) // runs.dispatch: starting an agent run, and reading its own runs
 )
 
 // grantBits is the role set the grant names name, or an InvalidArgument that lists the
