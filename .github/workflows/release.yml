@@ -64,8 +64,9 @@ concurrency:
 
 jobs:
   # The tag looks like vX.Y.Z (or vX.Y.Z-pre), the rehearsal's tag does not exist yet, and a
-  # release that is not a pre-release has its highlights, docs/releases/<tag>.md: what a
-  # user gains or must change, above the generated list of pull requests (docs/development.md).
+  # release has its highlights, docs/releases/<tag>.md (a pre-release may use its base
+  # version's file): what a user gains or must change, above the generated list of pull
+  # requests (docs/development.md).
   tag:
     name: tag and highlights
     runs-on: ubuntu-latest
@@ -86,11 +87,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != push ] && git ls-remote --exit-code --tags origin "refs/tags/$AHTO_VERSION" >/dev/null; then
             echo "::error::$AHTO_VERSION exists already; rehearse the next tag"; exit 1
           fi
-          case "$AHTO_VERSION" in
-            *-*) ;; # a pre-release may go without highlights
-            *) test -s "docs/releases/$AHTO_VERSION.md" || {
-                 echo "::error::docs/releases/$AHTO_VERSION.md is missing: write the release's highlights first (docs/development.md)"; exit 1; } ;;
-          esac
+          # Every tag needs highlights; a '-' tag may use its base version's file, the one the
+          # final tag will use (scripts/release-notes.sh).
+          scripts/release-notes.sh "$AHTO_VERSION" >/dev/null
           echo "tag=$AHTO_VERSION" >>"$GITHUB_OUTPUT"
 
   web-app:
@@ -346,10 +345,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # docs/releases/<tag>.md, when it exists, is the highlights: gh puts its text first
-          # and the generated notes after it. No file means generated notes only.
+          # The highlights (scripts/release-notes.sh: docs/releases/<tag>.md, or for a '-' tag
+          # its base version's file with a release-candidate line on top, built under
+          # RUNNER_TEMP): gh puts its text first and the generated notes after it. No file means
+          # generated notes only.
           notes=()
-          if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
+          if file=$(scripts/release-notes.sh "$TAG" 2>/dev/null); then notes=(--notes-file "$file"); fi
           # Start the generated notes at the last published release, not the previous tag: a tag
           # whose build failed publishes no release, so its PRs would drop out of the next notes.
           prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
