@@ -1278,3 +1278,66 @@ The route is still not built, so nothing in a sandbox changes.
 Duplicate noted: `identity.Service.Resolve` (set from `src.ResolveRepo`) and
 `protocol.Options.ResolveRepo` are the same hook set twice in `cli/settings.go`; fold them
 when the per-run credential (chunk 3) touches both.
+
+Built (2026-12-08, chunk 2): the egress side, off by default. `egress.Mux(def, "/ahto/", h)`
+(`src/egress/egress.go`) serves a path under `/ahto/` with a second handler and every other
+path with the model route, unchanged and with no path cleaning. The second handler sees the
+path without `/ahto` and without the guest's query, so the guest cannot add to the upstream's
+`?tools=core&repo=<run repo>&pin=1`. `sandboxRun.mcpBase` (the gateway's loopback base URL,
+empty by default) builds it with `egress.NewHandler` in `mcpRoute` (`src/agent/sandboxed.go`)
+with its own per-run token (`Authorization: Bearer`, scrubbed from events like the model
+credential), `Prefix` `/mcp` and a new `Route.NoCredential` (http loopback upstream only, no
+value; the guest's own auth headers are still dropped). The flag that sets `mcpBase` is chunk 4.
+Until chunk 3 the route adds no ahto session, so the gateway treats the call as any loopback
+call, and the route exists only when a run opted in. Nothing in the guest changes and there is
+no new vsock port. Tests: `TestGateMuxTwoRoutes` (a token for one route fails on the other,
+both ways; path and query as the upstream sees them), `TestNoCredentialRouteIsHTTPOnly`,
+`TestSandboxedMCPRoute` (off by default; on, pinned to the run's repository). Also folded the
+chunk 1 review nits: `docs/mcp.md` has one pin paragraph, and `function_call` on a pinned
+view is refused with "can read every repository" (`pinRefusal`).
+
+Built (2026-12-09, chunk 3): the per-run credential, still off by default (the flag that sets
+`mcpBase` and `mcpCred` is chunk 4). `runCredential` (`cli/mcpheaders.go`) is the
+`agent.RunCredential`: it admits a new device key through `admitAgentKey` (the invite can only
+carry network-wide read), then as the owner takes network-wide read back (`RevokeRole`) and
+grants read on the one repository's identity key (`GrantRole` with a resource glob), before the
+session is handed on. The key lives in a throwaway folder; `revoke` ends the person it made
+(`Revoke`) and removes the folder. It never touches the node key, any existing agent key,
+session or token. With identity off, or no node key, it makes none (session `""`, the pin is
+the only protection). `sandboxRun.run` calls it before the route is built and revokes with a
+context that outlives the run, so a failed run revokes too; the session is on the scrub list
+beside the two tokens. `egress.Route` got `Send` (the header the upstream gets the credential
+in, `ahto-session`, while the guest sends its token in `Authorization`; the guest's own copy of
+it is dropped) and `Path` (exact: only `/mcp`, so `/ahto/mcpx` and `/ahto/mcp/` are refused,
+the chunk 2 review nit). The route has `Value` set when there is a credential, `NoCredential`
+otherwise. `authorize.go` is unchanged. Folded: `identity.Service.Resolve` is now set from
+`opts.ResolveRepo`, one hook in `cli/settings.go`. Tests: `TestRunCredential` (only the scoped
+read, a different one per run, revoked on its own, owner session untouched, unknown repository
+refused), `TestRunCredentialIdentityOff`, `TestSandboxedMCPCredentialRoute` (the route sends it,
+the guest's session and Authorization are dropped, exact path), `TestSandboxedMCPCredentialLife`
+(revoked on success and on a failed run, never given to the guest, none with MCP off).
+Review fixes (2026-12-09, security hold on PR 1307): (1) an invite cannot carry a scoped
+grant (it has no resource), so the key still joins with network-wide read; every failure after
+the join now ends the person by its key (`revokeRunKey`: sign in with the run key, read its
+person, revoke it), so a lost join answer, a failed sign-in, a failed session lookup or a
+cancel mid-admit leaves no grant (cleanup runs on a context without the run's cancel). (2) Each
+credential has a folder in `os.TempDir()/ahto-run-credentials` with its key and a lock held
+while the run lives; before each new run a sweep revokes the person of every folder whose
+lock is free (a killed gateway) and removes it. Only a person whose key sits in such a folder
+is ever revoked. (3) The revoke has a 30 s bound and a failed one is logged (no secret in it)
+and keeps its folder for the sweep. (4) `sandboxRun.run` has a pointer receiver, so the error
+scrub in `sandboxed` sees the tokens and the session. (5) `runCredential` asks a
+`(key, ok)` resolver, `ResolveRepo` answers `(id, key, ok)`: `repoKey` adapts it, for chunk 4
+to use. Tests: `TestRunCredentialFailsClean`, `TestRunCredentialSweep`.
+
+Second review fixes (2026-12-09, PR 1307): (1) `admitKey` with `keep` leaves the run key when the
+join fails, so a join whose answer was lost is still found by its key and revoked
+(`TestRunCredentialFailsClean`, case "the join's answer is lost after it happened"). (2) The
+folders moved from the temp folder to `run-credentials` in the gateway's data folder, next to the
+agent key, so a reboot or a temp cleaner keeps them; a different gateway has its own data folder.
+Not done, and why: a label on the person in the membership log. `AcceptInvite` checks the display
+name and the credential label and keeps neither ("a name is personal data the append-only log
+could not erase"; `ListCredentials`: "the log keeps no label"), so no marker exists to sweep by.
+Adding one is a log format change with a reader-version fence, a decision for the owner. Until
+then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
+`newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.
