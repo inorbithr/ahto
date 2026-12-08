@@ -1038,6 +1038,34 @@ git, forge, bundle, decide, depwatch; tests `TestActionsRefuseAnotherHost`,
 `TestApplyActionsRefuseAnotherHost` (fail before: git ran and followed the move),
 `TestProvidersFollowNoRedirect`; `TestTools` no longer reaches github.com.
 
+### The probe reaches the forge like git does, and the fifth check folds in (issue 1283, 2026-12-08)
+
+Asked: `git.SameHostURL` probed with Go's default transport, so a forge that git reaches
+through a CA or a proxy could fail the probe and lose the same-host redirect. Also fold in the
+fifth redirect check, `function.download` (its own `CheckRedirect` and `errRedirectedAway`).
+
+Found (main `f060997e`): the git child runs with `GIT_CONFIG_GLOBAL=/dev/null` and
+`GIT_CONFIG_SYSTEM=/dev/null` and an environment cut to `childenv.Base`: the proxy variables
+(a proxy with a login dropped), `SSL_CERT_FILE` and `SSL_CERT_DIR`. So `http.sslCAInfo`,
+`http.proxy` and `http.sslVerify` are not read by the fetch at all. Go's default transport
+differed from the child in two ways: it kept a proxy with a login, and it ignored `ALL_PROXY`,
+which curl reads.
+
+Decided: the narrower option. The probe uses what the child uses, no more: `probeClient`
+builds its transport from `childenv.Build(env, childenv.Base)`: proxy from `HTTPS_PROXY`,
+`HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (x/net `httpproxy`, now a direct module), and the
+system roots plus the PEM files of `SSL_CERT_FILE` and `SSL_CERT_DIR`. Reading git config
+would let the probe trust or reach more than the fetch, which would then fail on the address
+the probe chose, and `http.sslVerify=false` would switch off a check; TLS verification stays
+on. The fifth check now uses `redirect.Policy`: the zero rule (same host, 10 hops) and a
+`Scheme` hook that requires the scheme to equal the address given, as before; a client's own
+`CheckRedirect` still runs after it. `errRedirectedAway` is `redirect.ErrCrossHost`.
+
+Built: `src/git/redirect.go` (`probeClient`, `extraRoots`), `src/function/service.go`; tests
+`TestProbeClientFollowsTheChildEnvironment` (CA by `SSL_CERT_FILE`, git-only TLS variables
+ignored, proxy rows), and a redirect-loop row in `TestFetch` (10 hops kept). Packages
+changed: src/git, src/function (source fetch code), go.mod (x/net direct).
+
 ## 2026-12-08: Phone sign-in through an invite-link QR (issue #1265)
 
 Asked: a person signs in on a phone by scanning a QR of an invite link, then registers a

@@ -140,6 +140,7 @@ func TestFetch(t *testing.T) {
 		http.Redirect(w, r, elsewhere+"/m.wasm", http.StatusFound)
 	})
 	mux.HandleFunc("/same.wasm", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/m.wasm", http.StatusFound) })
+	mux.HandleFunc("/loop.wasm", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/loop.wasm", http.StatusFound) })
 	mux.HandleFunc("/big.wasm", func(w http.ResponseWriter, _ *http.Request) {
 		chunk := make([]byte, 1<<20)
 		for range MaxModuleBytes>>20 + 1 {
@@ -185,6 +186,7 @@ func TestFetch(t *testing.T) {
 		"bad sha":   {fetch(tlsSrv.URL+"/m.wasm", "abc"), codes.InvalidArgument, "not a hex SHA-256"},
 		// The guard that stays under source.write (atlas/rfc/0047): a fetch follows no redirect to another host.
 		"redirect away": {fetch(tlsSrv.URL+"/away.wasm", ""), codes.FailedPrecondition, "another host"},
+		"redirect loop": {fetch(tlsSrv.URL+"/loop.wasm", ""), codes.Unavailable, "stopped after 10 redirects"},
 		"not found":     {fetch(tlsSrv.URL+"/none.wasm", ""), codes.FailedPrecondition, "404"},
 		"too big":       {fetch(tlsSrv.URL+"/big.wasm", ""), codes.InvalidArgument, "more than"},
 		"http, remote":  {fetch(plainSrv.URL+"/m.wasm", ""), codes.InvalidArgument, "must be https"},
