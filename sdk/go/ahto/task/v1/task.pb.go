@@ -1633,7 +1633,11 @@ type AddTaskRequest struct {
 	AfterId string `protobuf:"bytes,14,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
 	// Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
 	// and an issue URL). A link that does not parse is refused and no task is made.
-	Issue         *IssueRef `protobuf:"bytes,15,opt,name=issue,proto3" json:"issue,omitempty"`
+	Issue *IssueRef `protobuf:"bytes,15,opt,name=issue,proto3" json:"issue,omitempty"`
+	// File a GitHub issue for the task on the repository of repository_id and link it
+	// (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+	// even when the issue cannot be (see issue_error). Not with issue.
+	IssueCreate   bool `protobuf:"varint,16,opt,name=issue_create,json=issueCreate,proto3" json:"issue_create,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1773,11 +1777,20 @@ func (x *AddTaskRequest) GetIssue() *IssueRef {
 	return nil
 }
 
+func (x *AddTaskRequest) GetIssueCreate() bool {
+	if x != nil {
+		return x.IssueCreate
+	}
+	return false
+}
+
 // AddTaskResponse is the output of AddTask.
 type AddTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task as it is now.
-	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+	IssueError    string `protobuf:"bytes,2,opt,name=issue_error,json=issueError,proto3" json:"issue_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1819,6 +1832,114 @@ func (x *AddTaskResponse) GetTask() *Task {
 	return nil
 }
 
+func (x *AddTaskResponse) GetIssueError() string {
+	if x != nil {
+		return x.IssueError
+	}
+	return ""
+}
+
+// CreateTaskIssueRequest is the input of CreateTaskIssue.
+type CreateTaskIssueRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task. It must have a repository_id and no issue link.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateTaskIssueRequest) Reset() {
+	*x = CreateTaskIssueRequest{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateTaskIssueRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateTaskIssueRequest) ProtoMessage() {}
+
+func (x *CreateTaskIssueRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateTaskIssueRequest.ProtoReflect.Descriptor instead.
+func (*CreateTaskIssueRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *CreateTaskIssueRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// CreateTaskIssueResponse is the output of CreateTaskIssue.
+type CreateTaskIssueResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task as it is now, with its issue link.
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// True when this call filed the issue; false when it found the one an earlier try filed.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateTaskIssueResponse) Reset() {
+	*x = CreateTaskIssueResponse{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateTaskIssueResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateTaskIssueResponse) ProtoMessage() {}
+
+func (x *CreateTaskIssueResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateTaskIssueResponse.ProtoReflect.Descriptor instead.
+func (*CreateTaskIssueResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *CreateTaskIssueResponse) GetTask() *Task {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+func (x *CreateTaskIssueResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
 // UpdateTaskRequest is the input of UpdateTask.
 type UpdateTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1837,7 +1958,7 @@ type UpdateTaskRequest struct {
 
 func (x *UpdateTaskRequest) Reset() {
 	*x = UpdateTaskRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[17]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1849,7 +1970,7 @@ func (x *UpdateTaskRequest) String() string {
 func (*UpdateTaskRequest) ProtoMessage() {}
 
 func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[17]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1862,7 +1983,7 @@ func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{17}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *UpdateTaskRequest) GetId() string {
@@ -1904,7 +2025,7 @@ type UpdateTaskResponse struct {
 
 func (x *UpdateTaskResponse) Reset() {
 	*x = UpdateTaskResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[18]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1916,7 +2037,7 @@ func (x *UpdateTaskResponse) String() string {
 func (*UpdateTaskResponse) ProtoMessage() {}
 
 func (x *UpdateTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[18]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1929,7 +2050,7 @@ func (x *UpdateTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTaskResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{18}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UpdateTaskResponse) GetTask() *Task {
@@ -1950,7 +2071,7 @@ type SyncIssuesRequest struct {
 
 func (x *SyncIssuesRequest) Reset() {
 	*x = SyncIssuesRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[19]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1962,7 +2083,7 @@ func (x *SyncIssuesRequest) String() string {
 func (*SyncIssuesRequest) ProtoMessage() {}
 
 func (x *SyncIssuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[19]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1975,7 +2096,7 @@ func (x *SyncIssuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncIssuesRequest.ProtoReflect.Descriptor instead.
 func (*SyncIssuesRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{19}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SyncIssuesRequest) GetTaskId() string {
@@ -2004,7 +2125,7 @@ type SyncIssuesResponse struct {
 
 func (x *SyncIssuesResponse) Reset() {
 	*x = SyncIssuesResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[20]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2016,7 +2137,7 @@ func (x *SyncIssuesResponse) String() string {
 func (*SyncIssuesResponse) ProtoMessage() {}
 
 func (x *SyncIssuesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[20]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2029,7 +2150,7 @@ func (x *SyncIssuesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncIssuesResponse.ProtoReflect.Descriptor instead.
 func (*SyncIssuesResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{20}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SyncIssuesResponse) GetVisited() int32 {
@@ -2086,7 +2207,7 @@ type MoveTaskRequest struct {
 
 func (x *MoveTaskRequest) Reset() {
 	*x = MoveTaskRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[21]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2098,7 +2219,7 @@ func (x *MoveTaskRequest) String() string {
 func (*MoveTaskRequest) ProtoMessage() {}
 
 func (x *MoveTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[21]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2111,7 +2232,7 @@ func (x *MoveTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveTaskRequest.ProtoReflect.Descriptor instead.
 func (*MoveTaskRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{21}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *MoveTaskRequest) GetId() string {
@@ -2160,7 +2281,7 @@ type MoveTaskResponse struct {
 
 func (x *MoveTaskResponse) Reset() {
 	*x = MoveTaskResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[22]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2172,7 +2293,7 @@ func (x *MoveTaskResponse) String() string {
 func (*MoveTaskResponse) ProtoMessage() {}
 
 func (x *MoveTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[22]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2185,7 +2306,7 @@ func (x *MoveTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveTaskResponse.ProtoReflect.Descriptor instead.
 func (*MoveTaskResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{22}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *MoveTaskResponse) GetTask() *Task {
@@ -2218,7 +2339,7 @@ type SetStateRequest struct {
 
 func (x *SetStateRequest) Reset() {
 	*x = SetStateRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[23]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2230,7 +2351,7 @@ func (x *SetStateRequest) String() string {
 func (*SetStateRequest) ProtoMessage() {}
 
 func (x *SetStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[23]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2243,7 +2364,7 @@ func (x *SetStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetStateRequest.ProtoReflect.Descriptor instead.
 func (*SetStateRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{23}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SetStateRequest) GetId() string {
@@ -2306,7 +2427,7 @@ type SetStateResponse struct {
 
 func (x *SetStateResponse) Reset() {
 	*x = SetStateResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[24]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2318,7 +2439,7 @@ func (x *SetStateResponse) String() string {
 func (*SetStateResponse) ProtoMessage() {}
 
 func (x *SetStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[24]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2331,7 +2452,7 @@ func (x *SetStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetStateResponse.ProtoReflect.Descriptor instead.
 func (*SetStateResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{24}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SetStateResponse) GetTask() *Task {
@@ -2356,7 +2477,7 @@ type AddLinkRequest struct {
 
 func (x *AddLinkRequest) Reset() {
 	*x = AddLinkRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[25]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2368,7 +2489,7 @@ func (x *AddLinkRequest) String() string {
 func (*AddLinkRequest) ProtoMessage() {}
 
 func (x *AddLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[25]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2381,7 +2502,7 @@ func (x *AddLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddLinkRequest.ProtoReflect.Descriptor instead.
 func (*AddLinkRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{25}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AddLinkRequest) GetFromId() string {
@@ -2416,7 +2537,7 @@ type AddLinkResponse struct {
 
 func (x *AddLinkResponse) Reset() {
 	*x = AddLinkResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[26]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2428,7 +2549,7 @@ func (x *AddLinkResponse) String() string {
 func (*AddLinkResponse) ProtoMessage() {}
 
 func (x *AddLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[26]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2441,7 +2562,7 @@ func (x *AddLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddLinkResponse.ProtoReflect.Descriptor instead.
 func (*AddLinkResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{26}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *AddLinkResponse) GetLink() *Link {
@@ -2466,7 +2587,7 @@ type RemoveLinkRequest struct {
 
 func (x *RemoveLinkRequest) Reset() {
 	*x = RemoveLinkRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[27]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2478,7 +2599,7 @@ func (x *RemoveLinkRequest) String() string {
 func (*RemoveLinkRequest) ProtoMessage() {}
 
 func (x *RemoveLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[27]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2491,7 +2612,7 @@ func (x *RemoveLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveLinkRequest.ProtoReflect.Descriptor instead.
 func (*RemoveLinkRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{27}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RemoveLinkRequest) GetFromId() string {
@@ -2524,7 +2645,7 @@ type RemoveLinkResponse struct {
 
 func (x *RemoveLinkResponse) Reset() {
 	*x = RemoveLinkResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[28]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2536,7 +2657,7 @@ func (x *RemoveLinkResponse) String() string {
 func (*RemoveLinkResponse) ProtoMessage() {}
 
 func (x *RemoveLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[28]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2549,7 +2670,7 @@ func (x *RemoveLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveLinkResponse.ProtoReflect.Descriptor instead.
 func (*RemoveLinkResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{28}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{30}
 }
 
 // AddCommentRequest is the input of AddComment.
@@ -2565,7 +2686,7 @@ type AddCommentRequest struct {
 
 func (x *AddCommentRequest) Reset() {
 	*x = AddCommentRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[29]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2577,7 +2698,7 @@ func (x *AddCommentRequest) String() string {
 func (*AddCommentRequest) ProtoMessage() {}
 
 func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[29]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2590,7 +2711,7 @@ func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentRequest.ProtoReflect.Descriptor instead.
 func (*AddCommentRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{29}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *AddCommentRequest) GetTaskId() string {
@@ -2618,7 +2739,7 @@ type AddCommentResponse struct {
 
 func (x *AddCommentResponse) Reset() {
 	*x = AddCommentResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[30]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2630,7 +2751,7 @@ func (x *AddCommentResponse) String() string {
 func (*AddCommentResponse) ProtoMessage() {}
 
 func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[30]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2643,7 +2764,7 @@ func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentResponse.ProtoReflect.Descriptor instead.
 func (*AddCommentResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{30}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AddCommentResponse) GetOp() *Op {
@@ -2668,7 +2789,7 @@ type RemoveTaskRequest struct {
 
 func (x *RemoveTaskRequest) Reset() {
 	*x = RemoveTaskRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[31]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2680,7 +2801,7 @@ func (x *RemoveTaskRequest) String() string {
 func (*RemoveTaskRequest) ProtoMessage() {}
 
 func (x *RemoveTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[31]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2693,7 +2814,7 @@ func (x *RemoveTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveTaskRequest.ProtoReflect.Descriptor instead.
 func (*RemoveTaskRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{31}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RemoveTaskRequest) GetId() string {
@@ -2728,7 +2849,7 @@ type RemoveTaskResponse struct {
 
 func (x *RemoveTaskResponse) Reset() {
 	*x = RemoveTaskResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[32]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2740,7 +2861,7 @@ func (x *RemoveTaskResponse) String() string {
 func (*RemoveTaskResponse) ProtoMessage() {}
 
 func (x *RemoveTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[32]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2753,7 +2874,7 @@ func (x *RemoveTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveTaskResponse.ProtoReflect.Descriptor instead.
 func (*RemoveTaskResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{32}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RemoveTaskResponse) GetRemoved() int32 {
@@ -2782,7 +2903,7 @@ type ListHistoryRequest struct {
 
 func (x *ListHistoryRequest) Reset() {
 	*x = ListHistoryRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2794,7 +2915,7 @@ func (x *ListHistoryRequest) String() string {
 func (*ListHistoryRequest) ProtoMessage() {}
 
 func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2807,7 +2928,7 @@ func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ListHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{33}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListHistoryRequest) GetTaskId() string {
@@ -2858,7 +2979,7 @@ type ListHistoryResponse struct {
 
 func (x *ListHistoryResponse) Reset() {
 	*x = ListHistoryResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2870,7 +2991,7 @@ func (x *ListHistoryResponse) String() string {
 func (*ListHistoryResponse) ProtoMessage() {}
 
 func (x *ListHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2883,7 +3004,7 @@ func (x *ListHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ListHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{34}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ListHistoryResponse) GetOps() []*Op {
@@ -2921,7 +3042,7 @@ type ListNextRequest struct {
 
 func (x *ListNextRequest) Reset() {
 	*x = ListNextRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2933,7 +3054,7 @@ func (x *ListNextRequest) String() string {
 func (*ListNextRequest) ProtoMessage() {}
 
 func (x *ListNextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2946,7 +3067,7 @@ func (x *ListNextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNextRequest.ProtoReflect.Descriptor instead.
 func (*ListNextRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{35}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ListNextRequest) GetParentId() string {
@@ -3007,7 +3128,7 @@ type ListNextResponse struct {
 
 func (x *ListNextResponse) Reset() {
 	*x = ListNextResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3019,7 +3140,7 @@ func (x *ListNextResponse) String() string {
 func (*ListNextResponse) ProtoMessage() {}
 
 func (x *ListNextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3032,7 +3153,7 @@ func (x *ListNextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNextResponse.ProtoReflect.Descriptor instead.
 func (*ListNextResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{36}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListNextResponse) GetTasks() []*Task {
@@ -3075,7 +3196,7 @@ type PlanTasksRequest struct {
 
 func (x *PlanTasksRequest) Reset() {
 	*x = PlanTasksRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3087,7 +3208,7 @@ func (x *PlanTasksRequest) String() string {
 func (*PlanTasksRequest) ProtoMessage() {}
 
 func (x *PlanTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3100,7 +3221,7 @@ func (x *PlanTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanTasksRequest.ProtoReflect.Descriptor instead.
 func (*PlanTasksRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{37}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PlanTasksRequest) GetRootId() string {
@@ -3161,7 +3282,7 @@ type PlanTasksResponse struct {
 
 func (x *PlanTasksResponse) Reset() {
 	*x = PlanTasksResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3173,7 +3294,7 @@ func (x *PlanTasksResponse) String() string {
 func (*PlanTasksResponse) ProtoMessage() {}
 
 func (x *PlanTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3186,7 +3307,7 @@ func (x *PlanTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanTasksResponse.ProtoReflect.Descriptor instead.
 func (*PlanTasksResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{38}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *PlanTasksResponse) GetDays() []*PlanDay {
@@ -3253,7 +3374,7 @@ type PlanDay struct {
 
 func (x *PlanDay) Reset() {
 	*x = PlanDay{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3265,7 +3386,7 @@ func (x *PlanDay) String() string {
 func (*PlanDay) ProtoMessage() {}
 
 func (x *PlanDay) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3278,7 +3399,7 @@ func (x *PlanDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDay.ProtoReflect.Descriptor instead.
 func (*PlanDay) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{39}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *PlanDay) GetDay() string {
@@ -3322,7 +3443,7 @@ type PlanItem struct {
 
 func (x *PlanItem) Reset() {
 	*x = PlanItem{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3334,7 +3455,7 @@ func (x *PlanItem) String() string {
 func (*PlanItem) ProtoMessage() {}
 
 func (x *PlanItem) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3347,7 +3468,7 @@ func (x *PlanItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanItem.ProtoReflect.Descriptor instead.
 func (*PlanItem) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{40}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PlanItem) GetTaskId() string {
@@ -3407,7 +3528,7 @@ type Miss struct {
 
 func (x *Miss) Reset() {
 	*x = Miss{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3419,7 +3540,7 @@ func (x *Miss) String() string {
 func (*Miss) ProtoMessage() {}
 
 func (x *Miss) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3432,7 +3553,7 @@ func (x *Miss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Miss.ProtoReflect.Descriptor instead.
 func (*Miss) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{41}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *Miss) GetTask() *Task {
@@ -3485,7 +3606,7 @@ type GetChainRequest struct {
 
 func (x *GetChainRequest) Reset() {
 	*x = GetChainRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3497,7 +3618,7 @@ func (x *GetChainRequest) String() string {
 func (*GetChainRequest) ProtoMessage() {}
 
 func (x *GetChainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3510,7 +3631,7 @@ func (x *GetChainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChainRequest.ProtoReflect.Descriptor instead.
 func (*GetChainRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{42}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetChainRequest) GetRootId() string {
@@ -3553,7 +3674,7 @@ type GetChainResponse struct {
 
 func (x *GetChainResponse) Reset() {
 	*x = GetChainResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3565,7 +3686,7 @@ func (x *GetChainResponse) String() string {
 func (*GetChainResponse) ProtoMessage() {}
 
 func (x *GetChainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3578,7 +3699,7 @@ func (x *GetChainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChainResponse.ProtoReflect.Descriptor instead.
 func (*GetChainResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{43}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetChainResponse) GetTasks() []*Task {
@@ -3636,7 +3757,7 @@ type ListLateRequest struct {
 
 func (x *ListLateRequest) Reset() {
 	*x = ListLateRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3648,7 +3769,7 @@ func (x *ListLateRequest) String() string {
 func (*ListLateRequest) ProtoMessage() {}
 
 func (x *ListLateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3661,7 +3782,7 @@ func (x *ListLateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLateRequest.ProtoReflect.Descriptor instead.
 func (*ListLateRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{44}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ListLateRequest) GetRootId() string {
@@ -3714,7 +3835,7 @@ type ListLateResponse struct {
 
 func (x *ListLateResponse) Reset() {
 	*x = ListLateResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3726,7 +3847,7 @@ func (x *ListLateResponse) String() string {
 func (*ListLateResponse) ProtoMessage() {}
 
 func (x *ListLateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3739,7 +3860,7 @@ func (x *ListLateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLateResponse.ProtoReflect.Descriptor instead.
 func (*ListLateResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{45}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListLateResponse) GetTasks() []*Miss {
@@ -3776,7 +3897,7 @@ type WatchTasksRequest struct {
 
 func (x *WatchTasksRequest) Reset() {
 	*x = WatchTasksRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3788,7 +3909,7 @@ func (x *WatchTasksRequest) String() string {
 func (*WatchTasksRequest) ProtoMessage() {}
 
 func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3801,7 +3922,7 @@ func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTasksRequest.ProtoReflect.Descriptor instead.
 func (*WatchTasksRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{46}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *WatchTasksRequest) GetTaskId() string {
@@ -3829,7 +3950,7 @@ type WatchTasksResponse struct {
 
 func (x *WatchTasksResponse) Reset() {
 	*x = WatchTasksResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3841,7 +3962,7 @@ func (x *WatchTasksResponse) String() string {
 func (*WatchTasksResponse) ProtoMessage() {}
 
 func (x *WatchTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3854,7 +3975,7 @@ func (x *WatchTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTasksResponse.ProtoReflect.Descriptor instead.
 func (*WatchTasksResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{47}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *WatchTasksResponse) GetOp() *Op {
@@ -3873,7 +3994,7 @@ type ExportRequest struct {
 
 func (x *ExportRequest) Reset() {
 	*x = ExportRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3885,7 +4006,7 @@ func (x *ExportRequest) String() string {
 func (*ExportRequest) ProtoMessage() {}
 
 func (x *ExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3898,7 +4019,7 @@ func (x *ExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
 func (*ExportRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{48}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{50}
 }
 
 // ExportResponse is the output of Export.
@@ -3912,7 +4033,7 @@ type ExportResponse struct {
 
 func (x *ExportResponse) Reset() {
 	*x = ExportResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[49]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3924,7 +4045,7 @@ func (x *ExportResponse) String() string {
 func (*ExportResponse) ProtoMessage() {}
 
 func (x *ExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[49]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3937,7 +4058,7 @@ func (x *ExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
 func (*ExportResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{49}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ExportResponse) GetExport() *TaskExport {
@@ -3964,7 +4085,7 @@ type TaskExport struct {
 
 func (x *TaskExport) Reset() {
 	*x = TaskExport{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[50]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3976,7 +4097,7 @@ func (x *TaskExport) String() string {
 func (*TaskExport) ProtoMessage() {}
 
 func (x *TaskExport) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[50]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3989,7 +4110,7 @@ func (x *TaskExport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskExport.ProtoReflect.Descriptor instead.
 func (*TaskExport) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{50}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *TaskExport) GetFormat() string {
@@ -4031,7 +4152,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[51]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4043,7 +4164,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[51]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4056,7 +4177,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{51}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ImportRequest) GetExport() *TaskExport {
@@ -4081,7 +4202,7 @@ type ImportResponse struct {
 
 func (x *ImportResponse) Reset() {
 	*x = ImportResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[52]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4093,7 +4214,7 @@ func (x *ImportResponse) String() string {
 func (*ImportResponse) ProtoMessage() {}
 
 func (x *ImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[52]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4106,7 +4227,7 @@ func (x *ImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
 func (*ImportResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{52}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ImportResponse) GetAdded() int32 {
@@ -4249,7 +4370,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bTreeNode\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12,\n" +
-	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xc2\x03\n" +
+	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\xe5\x03\n" +
 	"\x0eAddTaskRequest\x12\x1b\n" +
 	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x19\n" +
 	"\x05title\x18\x02 \x01(\tB\x03\xe0A\x02R\x05title\x12\x12\n" +
@@ -4268,9 +4389,17 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"acceptance\x12\x1b\n" +
 	"\tbefore_id\x18\r \x01(\tR\bbeforeId\x12\x19\n" +
 	"\bafter_id\x18\x0e \x01(\tR\aafterId\x12,\n" +
-	"\x05issue\x18\x0f \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\"9\n" +
+	"\x05issue\x18\x0f \x01(\v2\x16.ahto.task.v1.IssueRefR\x05issue\x12!\n" +
+	"\fissue_create\x18\x10 \x01(\bR\vissueCreate\"Z\n" +
 	"\x0fAddTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xc2\x01\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x1f\n" +
+	"\vissue_error\x18\x02 \x01(\tR\n" +
+	"issueError\"-\n" +
+	"\x16CreateTaskIssueRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"[\n" +
+	"\x17CreateTaskIssueResponse\x12&\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\xc2\x01\n" +
 	"\x11UpdateTaskRequest\x12\x13\n" +
 	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12+\n" +
@@ -4446,7 +4575,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\fOP_KIND_LINK\x10\x05\x12\x12\n" +
 	"\x0eOP_KIND_UNLINK\x10\x06\x12\x13\n" +
 	"\x0fOP_KIND_COMMENT\x10\a\x12\x12\n" +
-	"\x0eOP_KIND_DELETE\x10\b2\x90\x11\n" +
+	"\x0eOP_KIND_DELETE\x10\b2\x9a\x12\n" +
 	"\vTaskService\x12b\n" +
 	"\tListTasks\x12\x1e.ahto.task.v1.ListTasksRequest\x1a\x1f.ahto.task.v1.ListTasksResponse\"\x14\x82\xd3\xe4\x93\x02\v\x12\t/v1/tasks\x90\x02\x01\x12a\n" +
 	"\aGetTask\x12\x1c.ahto.task.v1.GetTaskRequest\x1a\x1d.ahto.task.v1.GetTaskResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/{id}\x90\x02\x01\x12a\n" +
@@ -4471,7 +4600,8 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"WatchTasks\x12\x1f.ahto.task.v1.WatchTasksRequest\x1a .ahto.task.v1.WatchTasksResponse\"\x1a\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/watch\x90\x02\x010\x01\x12y\n" +
 	"\n" +
-	"SyncIssues\x12\x1f.ahto.task.v1.SyncIssuesRequest\x1a .ahto.task.v1.SyncIssuesResponse\"(\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/tasks/sync-issues\x12`\n" +
+	"SyncIssues\x12\x1f.ahto.task.v1.SyncIssuesRequest\x1a .ahto.task.v1.SyncIssuesResponse\"(\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/tasks/sync-issues\x12\x87\x01\n" +
+	"\x0fCreateTaskIssue\x12$.ahto.task.v1.CreateTaskIssueRequest\x1a%.ahto.task.v1.CreateTaskIssueResponse\"'\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/tasks/{id}/issue\x12`\n" +
 	"\x06Export\x12\x1b.ahto.task.v1.ExportRequest\x1a\x1c.ahto.task.v1.ExportResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/tasks/export\x90\x02\x01\x12h\n" +
 	"\x06Import\x12\x1b.ahto.task.v1.ImportRequest\x1a\x1c.ahto.task.v1.ImportResponse\"#\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/tasks/importB6Z4github.com/inorbithr/ahto/sdk/go/ahto/task/v1;taskv1b\x06proto3"
 
@@ -4488,79 +4618,81 @@ func file_ahto_task_v1_task_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_task_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
 var file_ahto_task_v1_task_proto_goTypes = []any{
-	(State)(0),                    // 0: ahto.task.v1.State
-	(LinkKind)(0),                 // 1: ahto.task.v1.LinkKind
-	(OpKind)(0),                   // 2: ahto.task.v1.OpKind
-	(*Task)(nil),                  // 3: ahto.task.v1.Task
-	(*IssueRef)(nil),              // 4: ahto.task.v1.IssueRef
-	(*IssueObserved)(nil),         // 5: ahto.task.v1.IssueObserved
-	(*Rollup)(nil),                // 6: ahto.task.v1.Rollup
-	(*Link)(nil),                  // 7: ahto.task.v1.Link
-	(*Op)(nil),                    // 8: ahto.task.v1.Op
-	(*Refusal)(nil),               // 9: ahto.task.v1.Refusal
-	(*Conflict)(nil),              // 10: ahto.task.v1.Conflict
-	(*ListTasksRequest)(nil),      // 11: ahto.task.v1.ListTasksRequest
-	(*ListTasksResponse)(nil),     // 12: ahto.task.v1.ListTasksResponse
-	(*GetTaskRequest)(nil),        // 13: ahto.task.v1.GetTaskRequest
-	(*GetTaskResponse)(nil),       // 14: ahto.task.v1.GetTaskResponse
-	(*GetTreeRequest)(nil),        // 15: ahto.task.v1.GetTreeRequest
-	(*GetTreeResponse)(nil),       // 16: ahto.task.v1.GetTreeResponse
-	(*TreeNode)(nil),              // 17: ahto.task.v1.TreeNode
-	(*AddTaskRequest)(nil),        // 18: ahto.task.v1.AddTaskRequest
-	(*AddTaskResponse)(nil),       // 19: ahto.task.v1.AddTaskResponse
-	(*UpdateTaskRequest)(nil),     // 20: ahto.task.v1.UpdateTaskRequest
-	(*UpdateTaskResponse)(nil),    // 21: ahto.task.v1.UpdateTaskResponse
-	(*SyncIssuesRequest)(nil),     // 22: ahto.task.v1.SyncIssuesRequest
-	(*SyncIssuesResponse)(nil),    // 23: ahto.task.v1.SyncIssuesResponse
-	(*MoveTaskRequest)(nil),       // 24: ahto.task.v1.MoveTaskRequest
-	(*MoveTaskResponse)(nil),      // 25: ahto.task.v1.MoveTaskResponse
-	(*SetStateRequest)(nil),       // 26: ahto.task.v1.SetStateRequest
-	(*SetStateResponse)(nil),      // 27: ahto.task.v1.SetStateResponse
-	(*AddLinkRequest)(nil),        // 28: ahto.task.v1.AddLinkRequest
-	(*AddLinkResponse)(nil),       // 29: ahto.task.v1.AddLinkResponse
-	(*RemoveLinkRequest)(nil),     // 30: ahto.task.v1.RemoveLinkRequest
-	(*RemoveLinkResponse)(nil),    // 31: ahto.task.v1.RemoveLinkResponse
-	(*AddCommentRequest)(nil),     // 32: ahto.task.v1.AddCommentRequest
-	(*AddCommentResponse)(nil),    // 33: ahto.task.v1.AddCommentResponse
-	(*RemoveTaskRequest)(nil),     // 34: ahto.task.v1.RemoveTaskRequest
-	(*RemoveTaskResponse)(nil),    // 35: ahto.task.v1.RemoveTaskResponse
-	(*ListHistoryRequest)(nil),    // 36: ahto.task.v1.ListHistoryRequest
-	(*ListHistoryResponse)(nil),   // 37: ahto.task.v1.ListHistoryResponse
-	(*ListNextRequest)(nil),       // 38: ahto.task.v1.ListNextRequest
-	(*ListNextResponse)(nil),      // 39: ahto.task.v1.ListNextResponse
-	(*PlanTasksRequest)(nil),      // 40: ahto.task.v1.PlanTasksRequest
-	(*PlanTasksResponse)(nil),     // 41: ahto.task.v1.PlanTasksResponse
-	(*PlanDay)(nil),               // 42: ahto.task.v1.PlanDay
-	(*PlanItem)(nil),              // 43: ahto.task.v1.PlanItem
-	(*Miss)(nil),                  // 44: ahto.task.v1.Miss
-	(*GetChainRequest)(nil),       // 45: ahto.task.v1.GetChainRequest
-	(*GetChainResponse)(nil),      // 46: ahto.task.v1.GetChainResponse
-	(*ListLateRequest)(nil),       // 47: ahto.task.v1.ListLateRequest
-	(*ListLateResponse)(nil),      // 48: ahto.task.v1.ListLateResponse
-	(*WatchTasksRequest)(nil),     // 49: ahto.task.v1.WatchTasksRequest
-	(*WatchTasksResponse)(nil),    // 50: ahto.task.v1.WatchTasksResponse
-	(*ExportRequest)(nil),         // 51: ahto.task.v1.ExportRequest
-	(*ExportResponse)(nil),        // 52: ahto.task.v1.ExportResponse
-	(*TaskExport)(nil),            // 53: ahto.task.v1.TaskExport
-	(*ImportRequest)(nil),         // 54: ahto.task.v1.ImportRequest
-	(*ImportResponse)(nil),        // 55: ahto.task.v1.ImportResponse
-	(*timestamppb.Timestamp)(nil), // 56: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil), // 57: google.protobuf.FieldMask
+	(State)(0),                      // 0: ahto.task.v1.State
+	(LinkKind)(0),                   // 1: ahto.task.v1.LinkKind
+	(OpKind)(0),                     // 2: ahto.task.v1.OpKind
+	(*Task)(nil),                    // 3: ahto.task.v1.Task
+	(*IssueRef)(nil),                // 4: ahto.task.v1.IssueRef
+	(*IssueObserved)(nil),           // 5: ahto.task.v1.IssueObserved
+	(*Rollup)(nil),                  // 6: ahto.task.v1.Rollup
+	(*Link)(nil),                    // 7: ahto.task.v1.Link
+	(*Op)(nil),                      // 8: ahto.task.v1.Op
+	(*Refusal)(nil),                 // 9: ahto.task.v1.Refusal
+	(*Conflict)(nil),                // 10: ahto.task.v1.Conflict
+	(*ListTasksRequest)(nil),        // 11: ahto.task.v1.ListTasksRequest
+	(*ListTasksResponse)(nil),       // 12: ahto.task.v1.ListTasksResponse
+	(*GetTaskRequest)(nil),          // 13: ahto.task.v1.GetTaskRequest
+	(*GetTaskResponse)(nil),         // 14: ahto.task.v1.GetTaskResponse
+	(*GetTreeRequest)(nil),          // 15: ahto.task.v1.GetTreeRequest
+	(*GetTreeResponse)(nil),         // 16: ahto.task.v1.GetTreeResponse
+	(*TreeNode)(nil),                // 17: ahto.task.v1.TreeNode
+	(*AddTaskRequest)(nil),          // 18: ahto.task.v1.AddTaskRequest
+	(*AddTaskResponse)(nil),         // 19: ahto.task.v1.AddTaskResponse
+	(*CreateTaskIssueRequest)(nil),  // 20: ahto.task.v1.CreateTaskIssueRequest
+	(*CreateTaskIssueResponse)(nil), // 21: ahto.task.v1.CreateTaskIssueResponse
+	(*UpdateTaskRequest)(nil),       // 22: ahto.task.v1.UpdateTaskRequest
+	(*UpdateTaskResponse)(nil),      // 23: ahto.task.v1.UpdateTaskResponse
+	(*SyncIssuesRequest)(nil),       // 24: ahto.task.v1.SyncIssuesRequest
+	(*SyncIssuesResponse)(nil),      // 25: ahto.task.v1.SyncIssuesResponse
+	(*MoveTaskRequest)(nil),         // 26: ahto.task.v1.MoveTaskRequest
+	(*MoveTaskResponse)(nil),        // 27: ahto.task.v1.MoveTaskResponse
+	(*SetStateRequest)(nil),         // 28: ahto.task.v1.SetStateRequest
+	(*SetStateResponse)(nil),        // 29: ahto.task.v1.SetStateResponse
+	(*AddLinkRequest)(nil),          // 30: ahto.task.v1.AddLinkRequest
+	(*AddLinkResponse)(nil),         // 31: ahto.task.v1.AddLinkResponse
+	(*RemoveLinkRequest)(nil),       // 32: ahto.task.v1.RemoveLinkRequest
+	(*RemoveLinkResponse)(nil),      // 33: ahto.task.v1.RemoveLinkResponse
+	(*AddCommentRequest)(nil),       // 34: ahto.task.v1.AddCommentRequest
+	(*AddCommentResponse)(nil),      // 35: ahto.task.v1.AddCommentResponse
+	(*RemoveTaskRequest)(nil),       // 36: ahto.task.v1.RemoveTaskRequest
+	(*RemoveTaskResponse)(nil),      // 37: ahto.task.v1.RemoveTaskResponse
+	(*ListHistoryRequest)(nil),      // 38: ahto.task.v1.ListHistoryRequest
+	(*ListHistoryResponse)(nil),     // 39: ahto.task.v1.ListHistoryResponse
+	(*ListNextRequest)(nil),         // 40: ahto.task.v1.ListNextRequest
+	(*ListNextResponse)(nil),        // 41: ahto.task.v1.ListNextResponse
+	(*PlanTasksRequest)(nil),        // 42: ahto.task.v1.PlanTasksRequest
+	(*PlanTasksResponse)(nil),       // 43: ahto.task.v1.PlanTasksResponse
+	(*PlanDay)(nil),                 // 44: ahto.task.v1.PlanDay
+	(*PlanItem)(nil),                // 45: ahto.task.v1.PlanItem
+	(*Miss)(nil),                    // 46: ahto.task.v1.Miss
+	(*GetChainRequest)(nil),         // 47: ahto.task.v1.GetChainRequest
+	(*GetChainResponse)(nil),        // 48: ahto.task.v1.GetChainResponse
+	(*ListLateRequest)(nil),         // 49: ahto.task.v1.ListLateRequest
+	(*ListLateResponse)(nil),        // 50: ahto.task.v1.ListLateResponse
+	(*WatchTasksRequest)(nil),       // 51: ahto.task.v1.WatchTasksRequest
+	(*WatchTasksResponse)(nil),      // 52: ahto.task.v1.WatchTasksResponse
+	(*ExportRequest)(nil),           // 53: ahto.task.v1.ExportRequest
+	(*ExportResponse)(nil),          // 54: ahto.task.v1.ExportResponse
+	(*TaskExport)(nil),              // 55: ahto.task.v1.TaskExport
+	(*ImportRequest)(nil),           // 56: ahto.task.v1.ImportRequest
+	(*ImportResponse)(nil),          // 57: ahto.task.v1.ImportResponse
+	(*timestamppb.Timestamp)(nil),   // 58: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),   // 59: google.protobuf.FieldMask
 }
 var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,  // 0: ahto.task.v1.Task.state:type_name -> ahto.task.v1.State
-	56, // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	56, // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	58, // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	58, // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 3: ahto.task.v1.Task.issue:type_name -> ahto.task.v1.IssueRef
 	5,  // 4: ahto.task.v1.IssueRef.observed:type_name -> ahto.task.v1.IssueObserved
-	56, // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
-	56, // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
+	58, // 5: ahto.task.v1.IssueObserved.read_at:type_name -> google.protobuf.Timestamp
+	58, // 6: ahto.task.v1.IssueObserved.synced_at:type_name -> google.protobuf.Timestamp
 	1,  // 7: ahto.task.v1.Link.kind:type_name -> ahto.task.v1.LinkKind
 	0,  // 8: ahto.task.v1.Link.state:type_name -> ahto.task.v1.State
 	2,  // 9: ahto.task.v1.Op.kind:type_name -> ahto.task.v1.OpKind
-	56, // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
+	58, // 10: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
 	3,  // 11: ahto.task.v1.Conflict.current:type_name -> ahto.task.v1.Task
 	0,  // 12: ahto.task.v1.ListTasksRequest.states:type_name -> ahto.task.v1.State
 	3,  // 13: ahto.task.v1.ListTasksResponse.tasks:type_name -> ahto.task.v1.Task
@@ -4574,75 +4706,78 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,  // 21: ahto.task.v1.AddTaskRequest.state:type_name -> ahto.task.v1.State
 	4,  // 22: ahto.task.v1.AddTaskRequest.issue:type_name -> ahto.task.v1.IssueRef
 	3,  // 23: ahto.task.v1.AddTaskResponse.task:type_name -> ahto.task.v1.Task
-	3,  // 24: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
-	57, // 25: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
-	3,  // 26: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
-	3,  // 27: ahto.task.v1.MoveTaskResponse.task:type_name -> ahto.task.v1.Task
-	0,  // 28: ahto.task.v1.SetStateRequest.state:type_name -> ahto.task.v1.State
-	3,  // 29: ahto.task.v1.SetStateResponse.task:type_name -> ahto.task.v1.Task
-	1,  // 30: ahto.task.v1.AddLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
-	7,  // 31: ahto.task.v1.AddLinkResponse.link:type_name -> ahto.task.v1.Link
-	1,  // 32: ahto.task.v1.RemoveLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
-	8,  // 33: ahto.task.v1.AddCommentResponse.op:type_name -> ahto.task.v1.Op
-	2,  // 34: ahto.task.v1.ListHistoryRequest.kinds:type_name -> ahto.task.v1.OpKind
-	8,  // 35: ahto.task.v1.ListHistoryResponse.ops:type_name -> ahto.task.v1.Op
-	3,  // 36: ahto.task.v1.ListNextResponse.tasks:type_name -> ahto.task.v1.Task
-	42, // 37: ahto.task.v1.PlanTasksResponse.days:type_name -> ahto.task.v1.PlanDay
-	44, // 38: ahto.task.v1.PlanTasksResponse.misses:type_name -> ahto.task.v1.Miss
-	43, // 39: ahto.task.v1.PlanDay.items:type_name -> ahto.task.v1.PlanItem
-	3,  // 40: ahto.task.v1.Miss.task:type_name -> ahto.task.v1.Task
-	3,  // 41: ahto.task.v1.GetChainResponse.tasks:type_name -> ahto.task.v1.Task
-	44, // 42: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
-	8,  // 43: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
-	53, // 44: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
-	56, // 45: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
-	8,  // 46: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
-	53, // 47: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
-	11, // 48: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
-	13, // 49: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
-	15, // 50: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
-	18, // 51: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
-	20, // 52: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
-	24, // 53: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
-	26, // 54: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
-	28, // 55: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
-	30, // 56: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
-	32, // 57: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
-	34, // 58: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
-	36, // 59: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
-	38, // 60: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
-	40, // 61: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
-	45, // 62: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
-	47, // 63: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
-	49, // 64: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
-	22, // 65: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
-	51, // 66: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
-	54, // 67: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
-	12, // 68: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
-	14, // 69: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
-	16, // 70: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
-	19, // 71: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
-	21, // 72: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
-	25, // 73: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
-	27, // 74: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
-	29, // 75: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
-	31, // 76: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
-	33, // 77: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
-	35, // 78: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
-	37, // 79: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
-	39, // 80: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
-	41, // 81: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
-	46, // 82: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
-	48, // 83: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
-	50, // 84: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
-	23, // 85: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
-	52, // 86: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
-	55, // 87: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
-	68, // [68:88] is the sub-list for method output_type
-	48, // [48:68] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	3,  // 24: ahto.task.v1.CreateTaskIssueResponse.task:type_name -> ahto.task.v1.Task
+	3,  // 25: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
+	59, // 26: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
+	3,  // 27: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
+	3,  // 28: ahto.task.v1.MoveTaskResponse.task:type_name -> ahto.task.v1.Task
+	0,  // 29: ahto.task.v1.SetStateRequest.state:type_name -> ahto.task.v1.State
+	3,  // 30: ahto.task.v1.SetStateResponse.task:type_name -> ahto.task.v1.Task
+	1,  // 31: ahto.task.v1.AddLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
+	7,  // 32: ahto.task.v1.AddLinkResponse.link:type_name -> ahto.task.v1.Link
+	1,  // 33: ahto.task.v1.RemoveLinkRequest.kind:type_name -> ahto.task.v1.LinkKind
+	8,  // 34: ahto.task.v1.AddCommentResponse.op:type_name -> ahto.task.v1.Op
+	2,  // 35: ahto.task.v1.ListHistoryRequest.kinds:type_name -> ahto.task.v1.OpKind
+	8,  // 36: ahto.task.v1.ListHistoryResponse.ops:type_name -> ahto.task.v1.Op
+	3,  // 37: ahto.task.v1.ListNextResponse.tasks:type_name -> ahto.task.v1.Task
+	44, // 38: ahto.task.v1.PlanTasksResponse.days:type_name -> ahto.task.v1.PlanDay
+	46, // 39: ahto.task.v1.PlanTasksResponse.misses:type_name -> ahto.task.v1.Miss
+	45, // 40: ahto.task.v1.PlanDay.items:type_name -> ahto.task.v1.PlanItem
+	3,  // 41: ahto.task.v1.Miss.task:type_name -> ahto.task.v1.Task
+	3,  // 42: ahto.task.v1.GetChainResponse.tasks:type_name -> ahto.task.v1.Task
+	46, // 43: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
+	8,  // 44: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
+	55, // 45: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
+	58, // 46: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
+	8,  // 47: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
+	55, // 48: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
+	11, // 49: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
+	13, // 50: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
+	15, // 51: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
+	18, // 52: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
+	22, // 53: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
+	26, // 54: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
+	28, // 55: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
+	30, // 56: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
+	32, // 57: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
+	34, // 58: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
+	36, // 59: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
+	38, // 60: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
+	40, // 61: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
+	42, // 62: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
+	47, // 63: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
+	49, // 64: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
+	51, // 65: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
+	24, // 66: ahto.task.v1.TaskService.SyncIssues:input_type -> ahto.task.v1.SyncIssuesRequest
+	20, // 67: ahto.task.v1.TaskService.CreateTaskIssue:input_type -> ahto.task.v1.CreateTaskIssueRequest
+	53, // 68: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
+	56, // 69: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
+	12, // 70: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
+	14, // 71: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
+	16, // 72: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
+	19, // 73: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
+	23, // 74: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
+	27, // 75: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
+	29, // 76: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
+	31, // 77: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
+	33, // 78: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
+	35, // 79: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
+	37, // 80: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
+	39, // 81: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
+	41, // 82: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
+	43, // 83: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
+	48, // 84: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
+	50, // 85: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
+	52, // 86: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
+	25, // 87: ahto.task.v1.TaskService.SyncIssues:output_type -> ahto.task.v1.SyncIssuesResponse
+	21, // 88: ahto.task.v1.TaskService.CreateTaskIssue:output_type -> ahto.task.v1.CreateTaskIssueResponse
+	54, // 89: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
+	57, // 90: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
+	70, // [70:91] is the sub-list for method output_type
+	49, // [49:70] is the sub-list for method input_type
+	49, // [49:49] is the sub-list for extension type_name
+	49, // [49:49] is the sub-list for extension extendee
+	0,  // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_ahto_task_v1_task_proto_init() }
@@ -4656,7 +4791,7 @@ func file_ahto_task_v1_task_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_task_v1_task_proto_rawDesc), len(file_ahto_task_v1_task_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   53,
+			NumMessages:   55,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -448,3 +448,13 @@ What changes per answer:
     secret rules of D4 (chunk 3), ETags, GraphQL batching and the backoff helper of D5 (a
     rate limit now ends the pass and is shown as `last_error`), the `ListTasks` issue filter,
     Gerrit links.
+- 2026-12-08, chunk 2 (create on request): `AddTaskRequest.issue_create` and
+  `AddTaskResponse.issue_error`, rpc `CreateTaskIssue` (`ahto task add|update --issue create`).
+  `IssueSync.Create` refuses before any request unless the sync is on and the repository of
+  `repository_id` is a GitHub repository matched by `tasks.issues.repos` (in `ahto serve` the id
+  is resolved by `source.Server.ResolveRepo`; a process with no lake reads it as an identity
+  key). It finds an earlier try by the body marker (search, then a scan of issues changed since
+  the note or the last hour), keeps a note in `task_issue_intent` (migration 00015) before the
+  create call, and refuses a retry while a note under two minutes old finds no issue. The
+  residual cross-node race of D2 stays as described: only the node asked files. Nothing else
+  files: a test asserts zero requests for an add with a repository, a label and an allowed glob.

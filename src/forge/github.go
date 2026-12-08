@@ -190,7 +190,11 @@ func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPu
 
 // pagesOf reads every page of a GitHub list into out, up to pages pages.
 func pagesOf[T any](ctx context.Context, c *Client, url string, out *[]T) error {
-	url += "?per_page=100"
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	url += sep + "per_page=100"
 	for i := 0; url != "" && i < pages; i++ {
 		var page []T
 		next, err := GetJSON(ctx, c.client(), url, c.token(), &page)

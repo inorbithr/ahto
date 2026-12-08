@@ -999,6 +999,13 @@
   },
   {
     "tag": "task",
+    "name": "CreateTaskIssue",
+    "method": "POST",
+    "path": "/v1/tasks/{id}/issue",
+    "description": "Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the\nbody, the acceptance lines as a checklist and a marker line go to the repository of the\ntask's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue\nan earlier try filed by its marker and links it: one issue per task."
+  },
+  {
+    "tag": "task",
     "name": "Export",
     "method": "GET",
     "path": "/v1/tasks/export",
