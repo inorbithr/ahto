@@ -444,3 +444,19 @@ Decided: the test sets one worker slot for its three-file lake, so the cap is fo
 production default changed, no retry or skip.
 Built: one line of settings in src/source/mcpstructured_test.go.
 Follow-up to consider: a worker's RSS cap could count growth over the Maxrss it started with.
+
+Follow-up done in #1299, below.
+
+## A query worker's memory cap counted what it started with, 2026-12-08 (#1299)
+
+**Asked.** #1299: the worker's memory check compared its Maxrss (a high-water mark) with its cap (`workerCaps` in `src/source/isolate.go`: `query_memory / query_running * 1.5 + 1 GiB`, from the host's total memory). A worker that started high was refused even `SELECT 1` with resource_exhausted (main CI run 48160835455). PR #1298 worked around it in a test by giving it one slot.
+
+**Found.** `capWatch` in `src/source/isolate_unix.go` read `ru.Maxrss` and stopped the statement at `rss >= c.RSS`, and `end` retired the worker at half of the cap by the same number. Maxrss never falls, so whatever the worker had before the statement (its Go heap, a warm worker's earlier statements) counted against the cap of the next one. On a small host with many slots the cap is only a little over 1 GiB.
+
+**Decided.** The cap limits what a statement adds. `begin` takes a baseline of the resident memory; the watch and `end` compare the growth over it (`grown`). Where the system tells the current resident memory (Linux, `/proc/self/statm`, `currentRSS`) that is used, so memory a worker gave back is not counted twice; elsewhere (macOS) the Maxrss peak is the fallback, and its baseline is the peak at the start, so growth past the old peak is still counted. Cap semantics for runaway queries are unchanged: growth of `c.RSS` stops the statement.
+
+**Built.** `src/source/isolate_unix.go` (`usage`, `grown`, `capWatch.base`), `isolate_linux.go` and `isolate_notlinux.go` (`currentRSS`), test `isolate_rss_test.go` (`TestCapWatchCountsGrowthOverBaseline`: baseline of three times the cap, a tiny statement must not be stopped, growth past the cap must be). Failing first: with the old `isolate_unix.go` the test fails with the watch firing five times in 0.5 s. Package changed: `src/source` only (query path: bench and MCP smoke are the coordinator's gate).
+
+**Duplicates seen.** Six tests (`isolate_test.go`, `isolate_warm_test.go`) swap `workerCaps` with the same save, set, restore lines; `capCPU` in `isolate_test.go` is the one helper for the CPU-only case. Not folded here.
+
+With a per-statement baseline, total worker memory is bounded by RLIMIT_AS (1.5n + 4 GiB) and the 256-statement limit, not by retained RSS.
