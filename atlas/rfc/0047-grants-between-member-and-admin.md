@@ -615,7 +615,6 @@ Duplicates found while building: the role bits were declared in two packages
 of the `p2p` constant the log's last-admin rule needs. The four name lists of `authorize.go`
 and `LogV2.methods` remain, as listed under "Pieces to reuse".
 
-||||||| b2235d05
 ## Not built
 
 - Time-limited grants (an expiry on a grant). The log has no expiry per grant; see D9.
