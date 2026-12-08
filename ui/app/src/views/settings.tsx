@@ -7,7 +7,7 @@
 // default. The file view is the same list as YAML. A public server hides its listen address and lake directory. The one pane that writes is Agents and connections (views/agents-pane.tsx,
 // RFC 0016), through the settings API (GET and POST /v1/settings, RFC 0011).
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Bot, CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
+import { Bot, CircleAlert, Database, FileCode, Info, Layers, Minus, Monitor, Network, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { listSettings, type Setting } from "../agents-settings.ts";
@@ -26,13 +26,16 @@ import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
+import { CODE_KEY, CODE_THEMES, CODE_THEME_LABEL, LEADING_RANGE, SIZE_RANGE, codeBoxStyle, resetCodePrefs, setCodePrefs, useCodePrefs, type CodeTheme } from "../code-prefs.ts";
+import { codeLines } from "../code-highlight.ts";
+import { Pieces, useLanguage } from "../code.tsx";
 import { AboutCard, AboutSystem } from "./about.tsx";
 import { AgentsPane } from "./agents-pane.tsx";
 import { IntervalSelect, openAdd, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
-/** What Reset layout clears: the keys devmode.ts, theme.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */
-const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY, PICK_KEY, ...HOME_KEYS];
+/** What Reset layout clears: the keys devmode.ts, theme.ts, code-prefs.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */
+const KEYS = ["ahto.devmode", THEME_KEY, CODE_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY, PICK_KEY, ...HOME_KEYS];
 /** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
@@ -40,7 +43,6 @@ const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
   lake: Layers,
   agents: Bot,
   interface: Monitor,
-  mode: Code,
   general: SlidersHorizontal,
   gateway: Network,
   backends: Database,
@@ -57,13 +59,14 @@ const GROUPS: [Pane["group"], string][] = [
   ["foot", ""],
 ];
 
-const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === v)?.id ?? null;
+/** "mode" was a pane of its own until 2026-12-08; its switch is under Appearance now, so an old link still lands. */
+const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === (v === "mode" ? "interface" : v))?.id ?? null;
 /** The pane a need belongs to, for the warn dot in the pane list. */
 const needPane = (n: Need): PaneId => (n.id.startsWith("backend:") ? "backends" : "gateway");
 
 export function SettingsPage({ pane }: { pane: string }) {
   const [q, setQ] = useState("");
-  const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? "lake");
+  const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? ALL[0].id);
   const setOpen = (id: PaneId) => {
     setOpenState(id);
     history.replaceState(null, "", `#/settings?pane=${id}`);
@@ -276,14 +279,15 @@ function PaneTitle({ pane, onOpen }: { pane: Pane; onOpen?: () => void }) {
   );
 }
 
-function LiveRow({ label, desc, children }: { label: string; desc?: ReactNode; children?: ReactNode }) {
+/** `stack`: on a phone the control goes under the text instead of beside it (a control too wide for half the row). */
+function LiveRow({ label, desc, children, stack }: { label: string; desc?: ReactNode; children?: ReactNode; stack?: boolean }) {
   return (
-    <li className="flex items-center gap-4 px-4 py-2.5">
+    <li className={cn("flex gap-4 px-4 py-2.5", stack ? "flex-col items-start sm:flex-row sm:items-center" : "items-center")}>
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-medium">{label}</div>
         {desc ? <div className="text-muted-foreground text-[12.5px] text-pretty">{desc}</div> : null}
       </div>
-      {children != null ? <div className="flex max-w-[min(24rem,50%)] shrink-0 items-center justify-end gap-3">{children}</div> : null}
+      {children != null ? <div className={cn("flex shrink-0 items-center justify-end gap-3", stack ? "sm:max-w-[min(24rem,50%)]" : "max-w-[min(24rem,50%)]")}>{children}</div> : null}
     </li>
   );
 }
@@ -330,8 +334,7 @@ function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: stri
 function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean | null; g: Gateway | null; error: string | null }) {
   if (id === "lake") return <LakePane />;
   if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
-  if (id === "interface") return <InterfacePane />;
-  if (id === "mode") return <ModePane dev={dev} />;
+  if (id === "interface") return <InterfacePane dev={dev} />;
   if (id === "developer") return <DeveloperPane list={list} pub={pub} />;
   if (id === "about")
     return (
@@ -427,26 +430,73 @@ function LakePane() {
   );
 }
 
-/** Developer mode: setting keys and Info panels open, and the pages for developers. Parked on while Simple mode is. */
-function ModePane({ dev }: { dev: boolean }) {
-  return liveCard(
-    <LiveRow
-      label="Developer mode"
-      desc={
-        SIMPLE_MODE
-          ? "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Off for everyday use."
-          : "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Always on for now: Simple mode is parked."
-      }
-    >
-      <Switch on={dev} label="Developer mode" onChange={SIMPLE_MODE ? setDevMode : undefined} />
-    </LiveRow>,
+const PREVIEW = `// Fetch one repository and report what changed.
+func (l *Lake) Sync(ctx context.Context, name string) (*Result, error) {
+	repo, err := l.open(name)
+	if err != nil {
+		return nil, fmt.Errorf("open %q: %w", name, err)
+	}
+	budget := 3 * time.Second // a long line that shows how wrapping works: the fetch is retried with a longer budget each time
+	for attempt := 0; attempt < 5; attempt++ {
+		if res, err := repo.Fetch(ctx, budget); err == nil {
+			return res, nil
+		}
+	}
+	return nil, ErrGaveUp
+}`;
+
+/** Code as the file view draws it: the same highlighter (codeLines, Pieces) and the same size, line height, wrap and
+ *  numbers (code-prefs.ts), so the preview is what the file view will show. */
+function CodePreview() {
+  const cp = useCodePrefs();
+  const ready = useLanguage("go");
+  const lines = useMemo(() => codeLines(PREVIEW, "go"), [ready]);
+  const width = `${String(lines.length).length + 1}ch`;
+  return (
+    <pre aria-label="Code preview" className={cn("bg-background/70 overflow-x-auto py-2.5 font-mono", cp.wrap ? "w-full" : "min-w-0")} style={codeBoxStyle(cp)}>
+      {lines.map((line, i) => (
+        <div key={i} className="flex">
+          {cp.numbers && (
+            <span aria-hidden className="text-muted-foreground/55 shrink-0 pr-4 pl-4 text-right select-none" style={{ minWidth: `calc(${width} + 2rem)` }}>
+              {i + 1}
+            </span>
+          )}
+          <span className={cn("pr-6", cp.wrap ? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre", !cp.numbers && "pl-4")}>
+            <Pieces line={line} />
+            {line.length ? null : " "}
+          </span>
+        </div>
+      ))}
+    </pre>
   );
 }
 
-/** Appearance: the theme and the layout, kept in this browser only. */
-function InterfacePane() {
+/** A number with a minus and a plus, held to its range. */
+function Stepper({ value, label, text, range, onChange }: { value: number; label: string; text: string; range: { min: number; max: number; step: number }; onChange: (n: number) => void }) {
+  const step = (d: number) => onChange(Math.round((Math.min(range.max, Math.max(range.min, value + d * range.step))) * 100) / 100);
+  const btn = "text-muted-foreground hover:text-foreground flex size-7 items-center justify-center rounded disabled:opacity-35";
+  return (
+    <div role="group" aria-label={label} className="bg-background/70 inline-flex h-8 items-center rounded-md border px-0.5">
+      <button type="button" aria-label={`Smaller ${label}`} className={btn} disabled={value <= range.min} onClick={() => step(-1)}>
+        <Minus className="size-3.5" />
+      </button>
+      <span className="min-w-12 text-center font-mono text-[12.5px] tabular-nums">{text}</span>
+      <button type="button" aria-label={`Larger ${label}`} className={btn} disabled={value >= range.max} onClick={() => step(1)}>
+        <Plus className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+const Eyebrow = ({ children }: { children: ReactNode }) => <p className={cn(EYEBROW_NAV, "mt-4 mb-1.5 px-1 first:mt-0")}>{children}</p>;
+
+/** Appearance: the theme, how code reads, and Developer mode, kept in this browser only (browser preferences, not rows of
+ *  GET /v1/settings, so "Changed from default" never counts them). */
+function InterfacePane({ dev }: { dev: boolean }) {
   const theme = useTheme();
+  const cp = useCodePrefs();
   const reset = () => {
+    resetCodePrefs();
     try {
       [...KEYS, ...OLD_KEYS].forEach((k) => (localStorage.removeItem(k), localStorage.removeItem(`${k}.prev`)));
     } catch {
@@ -455,27 +505,82 @@ function InterfacePane() {
     location.reload();
   };
   return (
-    <Card className={GLASS} bodyClass="p-0">
-      <div className="flex items-center gap-4 border-b px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium">Theme</p>
-          <p className="text-muted-foreground text-[12.5px]">Light, dark, or as this Mac is set.</p>
+    <>
+      <Eyebrow>Theme</Eyebrow>
+      {liveCard(
+        <LiveRow stack label="Theme" desc="Light, dark, or as this Mac is set.">
+          <Seg value={theme} options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]} onChange={setTheme} label="Theme" />
+        </LiveRow>,
+      )}
+      <Eyebrow>Code view</Eyebrow>
+      {liveCard(
+        <>
+          <LiveRow label="Syntax highlighting" desc="The colours of code in the file view.">
+            <select
+              aria-label="Syntax highlighting"
+              value={cp.theme}
+              onChange={(e) => setCodePrefs({ theme: e.target.value as CodeTheme })}
+              className={cn(FIELD, "w-52 font-sans text-[12.5px]")}
+            >
+              {CODE_THEMES.map((t) => (
+                <option key={t} value={t}>
+                  {CODE_THEME_LABEL[t]}
+                </option>
+              ))}
+            </select>
+          </LiveRow>
+          <LiveRow label="Code font size" desc="In pixels.">
+            <Stepper value={cp.size} label="code font size" text={`${cp.size}px`} range={SIZE_RANGE} onChange={(size) => setCodePrefs({ size })} />
+          </LiveRow>
+          <LiveRow label="Code line height" desc="Space between lines.">
+            <Stepper value={cp.leading} label="code line height" text={cp.leading.toFixed(1)} range={LEADING_RANGE} onChange={(leading) => setCodePrefs({ leading })} />
+          </LiveRow>
+          <LiveRow label="Wrap long lines" desc="Off scrolls sideways. A file of over 3,000 lines always scrolls sideways.">
+            <Switch on={cp.wrap} label="Wrap long lines" onChange={(wrap) => setCodePrefs({ wrap })} />
+          </LiveRow>
+          <LiveRow label="Line numbers" desc="Show them beside code. Without them a line is picked from the address.">
+            <Switch on={cp.numbers} label="Line numbers" onChange={(numbers) => setCodePrefs({ numbers })} />
+          </LiveRow>
+        </>,
+      )}
+      <Eyebrow>Developer</Eyebrow>
+      {liveCard(
+        <LiveRow
+          label="Developer mode"
+          desc={
+            SIMPLE_MODE
+              ? "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Off for everyday use."
+              : "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Always on for now: Simple mode is parked."
+          }
+        >
+          <Switch on={dev} label="Developer mode" onChange={SIMPLE_MODE ? setDevMode : undefined} />
+        </LiveRow>,
+      )}
+      <Eyebrow>Preview</Eyebrow>
+      <Card className={cn(GLASS, "mb-3")} bodyClass="p-0">
+        <div className="text-muted-foreground flex items-center justify-between gap-3 border-b px-4 py-2 text-[12.5px]">
+          <span>Code as it will read in the file view</span>
+          <span className="shrink-0 font-mono text-[11.5px] whitespace-nowrap">
+            {cp.size}px · {cp.leading.toFixed(1)}
+          </span>
         </div>
-        <Seg value={theme} options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]} onChange={setTheme} label="Theme" />
-      </div>
-      <div className="flex items-center gap-4 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium">Reset the layout</p>
-          <p className="text-muted-foreground text-[12.5px]">
-            Puts the theme, Developer mode and the workbench's inspector (⌘J) back to how they start, and forgets how long the lake took to read.
-          </p>
-          <p className="text-muted-foreground mt-1 font-mono text-[11px]">{KEYS.join(", ")}</p>
+        <CodePreview />
+      </Card>
+      <Card className={GLASS} bodyClass="p-0">
+        <div className="flex items-center gap-4 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] font-medium">Reset the layout</p>
+            <p className="text-muted-foreground text-[12.5px]">
+              Puts the theme, the code view, Developer mode and the workbench's inspector (⌘J) back to how they start, and forgets how long the lake took to read.
+            </p>
+            <p className="text-muted-foreground mt-1 font-mono text-[11px] break-all">{KEYS.join(", ")}</p>
+          </div>
+          <button type="button" className={outlineButton} onClick={reset}>
+            Reset
+          </button>
         </div>
-        <button type="button" className={outlineButton} onClick={reset}>
-          Reset
-        </button>
-      </div>
-    </Card>
+      </Card>
+    </>
   );
 }
 

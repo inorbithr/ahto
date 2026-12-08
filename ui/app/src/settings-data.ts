@@ -7,16 +7,15 @@
 // has no row and the file view holds no key the gateway does not have.
 import { type Setting, type SettingsList, unquote } from "./agents-settings.ts";
 
-export type PaneId = "lake" | "agents" | "interface" | "mode" | "general" | "gateway" | "backends" | "developer" | "about";
+export type PaneId = "lake" | "agents" | "interface" | "general" | "gateway" | "backends" | "developer" | "about";
 /** `group` places the pane in the nav as the design's Settings board does (2026-11-24): ahto's own panes, the
  *  ones for developers, and About and system at the foot. */
 export type Pane = { id: PaneId; label: string; blurb: string; group: "ahto" | "dev" | "foot" };
 
 export const ALL: Pane[] = [
+  { id: "interface", label: "Appearance", blurb: "This browser only: how ahto and its code look. Nothing here is sent to the gateway.", group: "ahto" },
   { id: "lake", label: "Lake and repositories", blurb: "Where ahto keeps what it read, and how it stays current.", group: "ahto" },
   { id: "agents", label: "Agents and connections", blurb: "Who answers the ask bar, and the tools every agent gets.", group: "ahto" },
-  { id: "interface", label: "Appearance", blurb: "This browser only: the layout.", group: "ahto" },
-  { id: "mode", label: "Developer mode", blurb: "Every setting's key and Info panel, and the pages for developers.", group: "dev" },
   { id: "general", label: "Environment and log", blurb: "The environment and the log.", group: "dev" },
   { id: "gateway", label: "Gateway", blurb: "Where the gateway listens and the protocols it speaks.", group: "dev" },
   { id: "backends", label: "Backends and storage", blurb: "The gRPC backends it forwards to and the storage adapters.", group: "dev" },
@@ -29,8 +28,8 @@ export const EXTRA: Record<PaneId, string> = {
   lake: "lake repositories sync interval crawl depth branches database file holds",
   agents:
     "agents claude codex grok mistral ollama deepseek subscription api key sign in model sandbox default custom api protocol anthropic openai base url mcp servers tools headers environment test",
-  interface: "appearance layout sidebar reset local storage browser inspector",
-  mode: "developer mode simple keys info",
+  interface:
+    "appearance theme light dark system syntax highlighting code theme github solarized high contrast font size line height wrap long lines line numbers developer mode simple keys info layout reset local storage browser inspector preview",
   general: "",
   gateway: "",
   backends: "services ready descriptors reflection arrow duckdb_arrow build tag",
