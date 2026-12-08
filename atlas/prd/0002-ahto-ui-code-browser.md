@@ -5642,6 +5642,50 @@ predated #1255, which gates `useAgents` by `usePublic()`.
 null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
 fail). Not run live: no gateway was started for this change.
 
+### Chunk 109: join from an invite link with one passkey (2026-12-08, issue 1280)
+
+**Asked** (RFC 0014, "simplified sign-in", item 3; issue 1280, the UI half of 1265): the page that reads
+`#invite=<token>`, so a phone that scans the QR `ahto ui --phone` prints joins with a single "Create passkey" (Face ID)
+and is in. Every protection stays: invites sealed and single-use, passkeys bound to the origin, log entries signed.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, `networks.ts`, 2026-12-08):
+- No invite code existed in the identity UI. `networks.ts` has `createInvite` and `joinNetwork` for p2p network invites
+  (a different service: `/v1/p2p/networks`), not the identity invite; nothing to reuse there, and not a duplicate.
+- The passkey creation lived inside `addPasskey`. Joining needs the same `navigator.credentials.create` call over a
+  different user handle, so it was lifted into one `registerPasskey` that both use (not a second copy).
+- `takeHashCode` stripped only the one-time code. It became `takeHash`, which strips the code or the invite token and
+  returns both, so there is one place the address is cleaned.
+- Backend (src/identity, main `2cbfdcae`): `CreateSignInChallenge` and `AcceptInvite` are open to a caller with no
+  session; the passkey `user.id` is the UTF-8 of `joinID` (the hex of the first 16 bytes of SHA-256 over the prefix
+  `ahto/person/v1\n` and the nonce bytes); the invite answer sets the session. PR 1281 adds the CLI QR only.
+
+**Decided:**
+- The token is read from `#invite=<43 base64url characters>` when the app loads or the hash changes, removed from the
+  address with `history.replaceState` at once, and held in React state only: never in storage, a query or a log.
+- A person who is not signed in and holds an invite gets `InvitePage`: one primary "Create passkey" button, the line
+  "Sign in another way" and nothing else. No name field: `AcceptInvite` does not keep a display name (the log is
+  append-only and a name is personal data), so the page sends none and the person shows by id until a name exists.
+- `joinWithInvite` (identity.ts): challenge, one passkey for relying party = the page's host with user handle =
+  `joinPersonId(nonce)`, then `AcceptInvite` with `{token, nonce, display_name: "", credential: {passkey}}`; it sets
+  `ahto.passkey`, so the next visit leads with the passkey. The passkey offer after a code sign-in is not shown after
+  a join (it passed `how = "passkey"`).
+- A signed-in person who opens an invite link has it dropped. A refused invite says "This invite link has expired or
+  was already used. Ask for a new one."; the used-meanwhile refusal, a lapsed challenge and a cancelled Face ID each
+  have their own line (`signInError`); none mentions the one-time code.
+- A browser or address that cannot make a passkey (no WebAuthn, or an IP host) gets the page with the button off and
+  one line saying why.
+
+**Built:** `inviteFromHash`, `joinPersonId`, `joinWithInvite`, `registerPasskey` and new `signInError` lines in
+`identity.ts`; `takeHash`, `InvitePage` and the gate's invite state in `views/signin.tsx`.
+
+**Proven:** `test/identity.test.ts` (the token reader, the join id against an independent SHA-256 vector, the whole
+join call sequence with the user handle, challenge, relying party and body, the error lines) and `test/outage.test.ts`
+(the gate reads the hash, strips it from the address and shows the invite page; the page is one button and a way out; an
+expired invite shows its own line; a good invite hands the answer to the gate). `tsc --noEmit` is clean. Not run live.
+
+**Follow-ups:** the live proof of issue 1280 (a scratch gateway behind https and a phone-width screenshot); a display
+name at join if the log ever keeps one; the returning-user one-primary-action flow (RFC item 4).
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.

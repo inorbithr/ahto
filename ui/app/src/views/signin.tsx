@@ -5,7 +5,9 @@
 // session menu in the top bar; neither means the sign-in page, since every route but /healthz then answers
 // 401. A later 401 (signed out in another tab, the session revoked or expired) asks again (api.ts fires
 // SIGNIN_EVENT). The one-time code `ahto ui` prints opens the page as `/#CODE`: the code leaves the address
-// before it is sent, so it never stays in the history.
+// before it is sent, so it never stays in the history. The invite link `ahto ui --phone` prints a QR of
+// opens it as `/#invite=TOKEN`: the token is stripped the same way and held in memory only, and a person
+// who is not signed in gets the one-button invite page (InvitePage) instead of the sign-in page.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -21,6 +23,8 @@ import {
   clientText,
   codeFromHash,
   codeInput,
+  inviteFromHash,
+  joinWithInvite,
   type Credential,
   getAuthority,
   getSession,
@@ -48,15 +52,19 @@ import { go } from "../nav.ts";
 import { useOutageEpoch } from "../outage.ts";
 import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton } from "../parts.tsx";
 
-/** The code from `/#CODE`, taken when the app loads or the address changes to it (the `ahto ui` link opened in
- *  a tab that already shows the sign-in page only changes the hash), and dropped from the address at once. */
-function takeHashCode(): string | null {
-  if (typeof location === "undefined") return null;
+/** The code from `/#CODE` or the invite token from `/#invite=TOKEN`, taken when the app loads or the address
+ *  changes to it (the link opened in a tab that already shows the sign-in page only changes the hash), and
+ *  dropped from the address at once. */
+function takeHash(): { code: string | null; invite: string | null } {
+  if (typeof location === "undefined") return { code: null, invite: null };
   const code = codeFromHash(location.hash);
-  if (code) history.replaceState(history.state, "", location.pathname + location.search);
-  return code;
+  const invite = inviteFromHash(location.hash);
+  if (code || invite) history.replaceState(history.state, "", location.pathname + location.search);
+  return { code, invite };
 }
-let hashCode = takeHashCode();
+const first = takeHash();
+let hashCode = first.code;
+let hashInvite = first.invite;
 
 type Identity = { person: Person; session: Session; signOut: () => Promise<void> };
 const IdentityContext = createContext<Identity | null>(null);
@@ -69,6 +77,12 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<IdState | null>(null);
   const [failed, setFailed] = useState("");
   const [offer, setOffer] = useState(false);
+  // The invite from the address, held in memory until it is used or set aside; never written anywhere.
+  const [invite, setInvite] = useState<string | null>(() => {
+    const t = hashInvite;
+    hashInvite = null;
+    return t;
+  });
   // One check at a time: a check asked for while one runs runs once after it, so an answer from before a
   // sign-in never lands after it.
   const running = useRef(false);
@@ -111,6 +125,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
             setFailed(signInError(e));
           }
         }
+        if (next.kind === "in" && !next.session.needs_reauth) setInvite(null);
         setState(next);
       } while (again.current);
     } finally {
@@ -121,7 +136,13 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     void check();
     const on = () => void check();
     const onHash = () => {
-      const code = takeHashCode();
+      const { code, invite: token } = takeHash();
+      if (token) {
+        setInvite(token);
+        setFailed("");
+        void check();
+        return;
+      }
       if (!code) return;
       hashCode = code;
       setFailed("");
@@ -145,6 +166,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
 
   const signedIn = useCallback((a: SessionAnswer, how?: "code" | "passkey") => {
     setFailed("");
+    setInvite(null);
     setOffer(how === "code" && shouldOfferPasskey(location));
     setState(identityState(a, null));
   }, []);
@@ -157,6 +179,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!state) return <div className="bg-background h-dvh" />;
+  if (state.kind === "signin" && invite) return <InvitePage token={invite} onIn={signedIn} onOther={() => setInvite(null)} />;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
   if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
@@ -285,6 +308,55 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
             Sign out instead
           </button>
         ) : null}
+      </div>
+    </main>
+  );
+}
+
+/** The whole window for a person who opened an invite link and is not signed in: one button, "Create passkey",
+ *  which makes a passkey for this host and joins with it (identity.ts joinWithInvite). The invite is sealed and
+ *  works once; a refused one (expired, used) says so and offers the usual sign-in page. */
+export function InvitePage({ token, onIn, onOther }: { token: string; onIn: (a: SessionAnswer, how?: "code" | "passkey") => void; onOther: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const can = canUsePasskey(location);
+  const join = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      onIn(await joinWithInvite(token, clientText(navigator.userAgent)), "passkey");
+    } catch (e) {
+      setError(signInError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
+      <div className="w-full max-w-[22rem]">
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <AhtoMark className="size-9" />
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">Join ahto</h1>
+          <p className="text-muted-foreground text-[13px] leading-relaxed">You were invited to this gateway. Create a passkey on this device to join; next time you sign in with it.</p>
+        </div>
+        <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">
+          <button type="button" className={cn(primaryButton, "h-10 w-full")} disabled={!can || busy} onClick={() => void join()}>
+            <KeyRound aria-hidden />
+            {busy ? "Waiting for the passkey…" : "Create passkey"}
+          </button>
+          {can ? null : (
+            <p className="text-muted-foreground text-[12px] leading-relaxed">
+              This browser or address cannot make a passkey. Open the invite link in a browser with passkeys, at the gateway&apos;s https address.
+            </p>
+          )}
+          {error ? (
+            <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <button type="button" className="text-muted-foreground hover:text-foreground mx-auto mt-4 block text-[12.5px] underline-offset-2 hover:underline" disabled={busy} onClick={onOther}>
+          Sign in another way
+        </button>
       </div>
     </main>
   );
