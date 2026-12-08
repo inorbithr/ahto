@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -17,12 +16,12 @@ import (
 // loginBatch is the most commits asked in one GraphQL query, one alias each.
 const loginBatch = 100
 
-// ErrNoToken is CommitLogins without a GitHub token: GitHub's GraphQL API answers no
-// anonymous call.
-var ErrNoToken = errors.New("no GitHub token (set GH_TOKEN or GITHUB_TOKEN)")
+// ErrNoToken is a call that needs a GitHub token (CommitLogins: GitHub's GraphQL API answers
+// no anonymous call; every write) made without one.
+var ErrNoToken = errors.New("no GitHub token (set tasks.issues.token, GH_TOKEN or GITHUB_TOKEN, or sign in with gh)")
 
 // HasToken is whether the Client has a GitHub token to send.
-func (c *Client) HasToken() bool { return c.token() != "" }
+func (c *Client) HasToken() bool { return c.token(context.Background()) != "" }
 
 // CommitLogins asks GitHub which account authored each commit of oids in the repository
 // named name (github.com/<owner>/<repo>): the login of the account GitHub links the
@@ -30,11 +29,11 @@ func (c *Client) HasToken() bool { return c.token() != "" }
 // left out. It sends loginBatch commits per query and needs a token (ErrNoToken); a name
 // that is not a GitHub repository answers nothing. It reads the login only, never an email.
 func (c *Client) CommitLogins(ctx context.Context, name string, oids []string) (map[string]string, error) {
-	owner, repo, ok := githubRepo(name)
+	owner, repo, ok := GitHubRepo(name)
 	if !ok {
 		return nil, nil
 	}
-	token := c.token()
+	token := c.token(ctx).reveal()
 	if token == "" {
 		return nil, ErrNoToken
 	}
@@ -65,14 +64,11 @@ func (c *Client) commitLogins(ctx context.Context, token, owner, repo string, oi
 	if api == "" {
 		api = GitHubAPI
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/graphql", bytes.NewReader(body))
+	req, err := request(ctx, http.MethodPost, api+"/graphql", token, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "ahto")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.client().Do(req)
+	resp, err := pinned(c.client()).Do(req)
 	if err != nil {
 		return fmt.Errorf("asking GitHub: %w", err)
 	}

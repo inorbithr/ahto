@@ -159,6 +159,11 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		if roles&(RoleAdmin|bit) == 0 {
 			return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 		}
+		// A task write that also files a forge issue (AddTask's issue_create) writes outside
+		// the node with its credentials: that part needs admin (atlas/rfc/0047, chunk 1).
+		if roles&RoleAdmin == 0 && flag(req, "issue_create") {
+			return "", deny(m, g.Person, cur.cred, errNeeds(basev1.Need_NEED_ADMIN, roles))
+		}
 		if journal {
 			s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
 		}
@@ -333,6 +338,16 @@ func field(req proto.Message, name protoreflect.Name) string {
 		return ""
 	}
 	return m.Get(fd).String()
+}
+
+// flag is a bool field of req by name, false when it has none.
+func flag(req proto.Message, name protoreflect.Name) bool {
+	if req == nil {
+		return false
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(name)
+	return fd != nil && fd.Kind() == protoreflect.BoolKind && !fd.IsList() && m.Get(fd).Bool()
 }
 
 // pin sets the string field name of req to v.

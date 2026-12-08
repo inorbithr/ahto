@@ -101,6 +101,16 @@ class TaskServiceStub:
                 request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksRequest.SerializeToString,
                 response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksResponse.FromString,
                 _registered_method=True)
+        self.SyncIssues = channel.unary_unary(
+                '/ahto.task.v1.TaskService/SyncIssues',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesResponse.FromString,
+                _registered_method=True)
+        self.CreateTaskIssue = channel.unary_unary(
+                '/ahto.task.v1.TaskService/CreateTaskIssue',
+                request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueRequest.SerializeToString,
+                response_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueResponse.FromString,
+                _registered_method=True)
         self.Export = channel.unary_unary(
                 '/ahto.task.v1.TaskService/Export',
                 request_serializer=ahto_dot_task_dot_v1_dot_task__pb2.ExportRequest.SerializeToString,
@@ -148,7 +158,8 @@ class TaskServiceServicer:
     def AddTask(self, request, context):
         """Adds a task. Without parent_id it is a new project. It goes last among its
         siblings unless before_id or after_id names a sibling to stand next to. The state
-        is backlog unless given; it cannot start as done or dropped.
+        is backlog unless given; it cannot start as done or dropped. With issue_create it
+        also files a GitHub issue with the node's credentials, which needs network.admin.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -269,6 +280,26 @@ class TaskServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SyncIssues(self, request, context):
+        """Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+        allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+        its pull request moved, and mirrors a dropped or done task back to the issue. With
+        task_id, only that task.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateTaskIssue(self, request, context):
+        """Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+        body, the acceptance lines as a checklist and a marker line go to the repository of the
+        task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+        an earlier try filed by its marker and links it: one issue per task.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Export(self, request, context):
         """Exports the node's op log: every op, oldest first. Import reads it back, here or on
         another node, and the tree, the links and the history come back the same.
@@ -373,6 +404,16 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     servicer.WatchTasks,
                     request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksRequest.FromString,
                     response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksResponse.SerializeToString,
+            ),
+            'SyncIssues': grpc.unary_unary_rpc_method_handler(
+                    servicer.SyncIssues,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesResponse.SerializeToString,
+            ),
+            'CreateTaskIssue': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateTaskIssue,
+                    request_deserializer=ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueRequest.FromString,
+                    response_serializer=ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueResponse.SerializeToString,
             ),
             'Export': grpc.unary_unary_rpc_method_handler(
                     servicer.Export,
@@ -846,6 +887,60 @@ class TaskService:
             '/ahto.task.v1.TaskService/WatchTasks',
             ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksRequest.SerializeToString,
             ahto_dot_task_dot_v1_dot_task__pb2.WatchTasksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SyncIssues(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/SyncIssues',
+            ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.SyncIssuesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateTaskIssue(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.task.v1.TaskService/CreateTaskIssue',
+            ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueRequest.SerializeToString,
+            ahto_dot_task_dot_v1_dot_task__pb2.CreateTaskIssueResponse.FromString,
             options,
             channel_credentials,
             insecure,

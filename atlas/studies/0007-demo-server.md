@@ -2170,6 +2170,59 @@ against 2.40 GB with the old script. The host's memory is large, so the old defa
 reach the Mac's 20 GB in this short workload; the limits are a ceiling, not a measured cure.
 The Mac's growth was not reproduced.
 
+## Local Docker gateway in an OOM restart loop, and MCP with sign-in on (2026-12-07)
+
+Asked: get the MCP server of the local ahto (the `ahto` container on the Mac, Colima VM with
+6 GiB and 4 CPUs, host network, `serve --listen 127.0.0.1:8088`, image `ahto:89a3d358`, 37
+commits behind main) answering again, for a test of the `dogfood` p2p network.
+
+Found, 2026-12-07 about 19:10 to 19:20 UTC:
+
+- The restart loop itself (1,896 restarts, every 11 to 14 s, `OOMKilled=false`, exit 0) is
+  recorded in "A restart loop of serve was invisible (#1148)". New here: the VM's kernel log
+  named the cause, `global_oom`, `Killed process (ahto) anon-rss:5734676kB`. The container had no
+  memory limit, so the gateway sized its shares from the VM's 6 GiB and reached 5.7 GiB of
+  resident memory within about 12 seconds, 1 to 4 seconds after `gateway is listening`.
+- Mitigation: the old container was renamed `ahto-oom-89a3d358` (kept) and the same image,
+  volume, mounts and command were started with `--memory 4500m --memory-swap 4500m` and the
+  limits of "Dev gateway memory on a laptop", except `GOMEMLIMIT=1536MiB` and
+  `AHTO_LAKE_LIMITS_QUERY_MEMORY=1500MB` (that section has 2GB; `search_memory` is the same
+  512MiB). Result: healthy after 20 seconds, 0 restarts in 5 minutes, resident memory 3.05 GiB at
+  rest and 3.68 GiB at the peak, above the 3.5 GiB the three limits add up to, so some memory
+  sits outside them. With 512 MiB the log repeats `the code and search indexes do not fit in
+  search_memory` for four repositories.
+- With `authority.member: true` every call needs a session, on loopback too: REST and MCP
+  tool calls from inside the container at `127.0.0.1:8088` answered 401 `sign in first`
+  (`tools/list` and `initialize` answer without one). docs/identity.md ("When it applies")
+  says a loopback gateway without `allow_remote` never asks; docs/mcp.md ("When the gateway
+  has sign-in on") says every call needs a session. The gateway does what mcp.md says.
+- Observed on the older binary (v0.2.0-30-gd2ae2e34), fixed by #1150: `ahto setup --agent
+  claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto" --agent-role
+  owner` wrote the helper `docker exec
+  ahto ahto mcp-headers`. Inside the container that command dials `protocol.listen`, which is
+  the default 127.0.0.1:8080 because the port is given to `serve` as a flag, and fails with
+  `the gateway at 127.0.0.1:8080 did not answer`. Claude Code still shows the server as
+  connected, since `initialize` needs no session; every tool call would answer `sign in
+  first`. With `--listen 127.0.0.1:8088` added to the helper it signs in and
+  `source_list_repositories`, `GET /v1/p2p/networks/dogfood/members` and `.../self` answer.
+- The same run wrote the entry to Claude Code's user scope; docs/mcp.md says a local-scope
+  entry for the folder it ran in. The folder was not a git repository.
+- p2p at the time: `dogfood` has 2 live members, `mac-docker` (this node) and a cluster node,
+  which was connected inbound through the VM's port forward, so its address reads
+  `/ip4/127.0.0.1/tcp/43670`. This node's own dial to a cluster node fails: the log holds only
+  its pod address <pod address>:4100, which the Mac cannot reach. This node's `reachability`
+  stays `unknown` and its routing table has 1 entry.
+
+Decided: keep the limits on the local container as the mitigation, and register the server by
+hand with the corrected helper (`claude mcp add-json -s user ahto` with `headersHelper`
+`docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088`).
+
+Not done: no code change. The helper's `--listen` gap is fixed on main by #1150 (the helper now
+finds the gateway's port). Open: the setup scope against the docs; docs/identity.md
+against docs/mcp.md on loopback; a cluster node announcing an address peers outside its cluster
+can dial; the local image is still 37 commits behind main; what holds the memory outside the
+three limits.
+
 ## A restart loop of serve was invisible (2026-12-07, #1148)
 
 Asked: the local Docker gateway was killed by memory every 11 to 14 s, 1,896 times over 15 hours, and nothing said so. `docker inspect` showed `OOMKilled=false`, exit 0 and health `starting`; `docker ps` showed "Up 6 seconds". An agent found it only because MCP did not answer (numbers on #1118). Wanted: the gateway says it loops (log, GetInfo, `/healthz?verbose`, `ahto serve --status`), a cgroup OOM is named, and the Docker docs show `--memory` and the limit settings.
@@ -2254,3 +2307,54 @@ repositories lower `lake.limits.query_memory` and GOMEMLIMIT (below the 10 G uni
 by the sum of DuckDB, the Go heap, the mapped files and one git child).
 
 Not proven: the kill on the demo's own repositories after this change.
+
+### Follow-up: a build that ends at its limit waited for git (2026-12-08, #1174)
+
+Asked: lower the startup memory peak of the gateway in code (the demo's memory settings are
+tracked in #1176). Leads: the `too_big` guard in `buildCodeIndex`, the git
+children of the warm loop, and anything that holds a repository at once.
+
+Found, on a Linux host with a copy of the 7-repository lake (golang/go, kubernetes,
+nodejs/node, tokio, small ones; sync and the advisory feed off, nothing cloned),
+`GOMEMLIMIT=4GiB`, query 2GB, search 512MiB, `--pprof-listen`:
+
+- The code index of nodejs/node ends `too_big` (text over search_memory). The callback of
+  `Stream.Each` returns `errIndexTooBig`; `Stream.round` then called `Close`, which closes
+  git's stdin and waits for git to exit. `git cat-file --batch-command --buffer` was blocked
+  writing to a stdout nobody read, so `Close` waited until the runner's timeout (1 h by
+  default), or until the process was stopped. Main took 88 s to 267 s per too-big repository
+  (goroutine dump: `Stream.Close` in `cmd.Wait`; the child sat at 1 GB), all of it inside the
+  heavy slot, with the child's mapped pack and the build's text held. On the demo the kernel
+  and rust repositories end the same way, and a stuck child of the kernel repository is the 5.4 GB
+  `git` process of the issue.
+- With the stream stopped on error the same index ends in 2 s and the whole warm (security,
+  code and search indexes of 7 repositories) is done about 40 s after start. Main was still
+  in the node index after 5 minutes.
+- Peak resident size on this lake did not change much, because its repositories are small
+  next to the kernel: gateway plus git children 4.08 GB (main) and 3.94 GB (branch), of which
+  the gateway was 3.09 and 3.03 GB (2.97 and 2.91 GB anonymous). At the peak the Go heap in use
+  was 0.3 to 0.5 GB (`IndexHeadUses`, string clones, `slices.Clone` of the text after a build,
+  protobuf descriptors); the rest is DuckDB under query_memory and the ~8 idle cat-file
+  processes (one per repository, 5 to 340 MB each, about 1 GB together). What the change
+  removes is the time at the peak: a stuck child and a held slot for minutes per big
+  repository, which is what the demo's kill (every ~3 minutes) matches.
+- Lead 1 (`buildCodeIndex` allocates `min(sum, limit)` first): the sum counts binary blobs
+  too, so it cannot say a head is too big before the bodies are read, and the limit check
+  already runs before each append, so the text never passes the limit. The up-front array is
+  not resident until written. Left as it is; the real waste was the wait after the guard.
+- Lead 3: nothing else of the warm path holds a repository whole; the entry list and blooms
+  are small next to the text.
+
+Decided and built: `Stream.round` stops git (cancels its context) before it closes the
+stream on a read error. `OpenStream` bounds the packs a stream keeps mapped
+(`core.packedGitLimit=256m`, `core.packedGitWindowSize=32m`; on kubernetes and node
+`cat-file --batch` over the head's blobs went from 228 to 144 MB and 317 to 199 MB resident,
+same time). Tests: `TestStreamEachErrorStopsGit` (git) and `TestCodeIndexTooBigStopsAtLimit`
+(source), both fail on main (20 s) and pass. `BenchmarkCodeIndex/Build`, main against branch,
+3 runs each twice: 6.3 to 8.6 ms against 6.5 to 8.3 ms, no difference.
+
+Duplicates seen: none new (one git runner; one slot helper, `withHeavy`, after #1178). The
+idle cat-file processes (one per repository, kept after the warm) are a candidate: closing
+a stream idle for a minute would free about 1 GB here and more with the kernel.
+
+Not proven: the demo's kill with the kernel and rust repositories.

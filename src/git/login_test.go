@@ -362,3 +362,28 @@ func TestLoginNeverPrintsTheSecret(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsToken: Token is the first login of Logins for a host, as a bare token: a
+// lake.git.credentials entry first, then the machine's logins, gh among them; with
+// local_logins off only the configured entries.
+func TestSettingsToken(t *testing.T) {
+	isolateUser(t, map[string]string{"gh": `test "$1 $2" = "auth token" && echo gh-token`})
+	s := loginSettings()
+	if tok, src := s.Token(t.Context(), "github.com"); tok != "gh-token" || src != "gh" {
+		t.Errorf("gh sign-in = %q from %q", tok, src)
+	}
+	t.Setenv("GH_TOKEN", "env-token")
+	if tok, src := s.Token(t.Context(), "github.com"); tok != "env-token" || src != "GH_TOKEN" {
+		t.Errorf("env = %q from %q, want it before gh", tok, src)
+	}
+	t.Setenv("CONFIGURED", "cfg-token")
+	s.Credentials = []Credential{{Host: "github.com", Password: adapters.Secret{Env: "CONFIGURED"}}}
+	if tok, src := s.Token(t.Context(), "github.com"); tok != "cfg-token" || src != "lake.git.credentials[0]" {
+		t.Errorf("configured = %q from %q, want it before the machine's logins", tok, src)
+	}
+	s.LocalLogins = false
+	s.Credentials = nil
+	if tok, _ := s.Token(t.Context(), "github.com"); tok != "" {
+		t.Errorf("local_logins off still found %q", tok)
+	}
+}

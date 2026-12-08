@@ -49,7 +49,8 @@ service TaskService {
   }
   // Adds a task. Without parent_id it is a new project. It goes last among its
   // siblings unless before_id or after_id names a sibling to stand next to. The state
-  // is backlog unless given; it cannot start as done or dropped.
+  // is backlog unless given; it cannot start as done or dropped. With issue_create it
+  // also files a GitHub issue with the node's credentials, which needs network.admin.
   rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
     option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
@@ -176,6 +177,36 @@ service TaskService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/watch"};
   }
+  // Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+  // allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+  // its pull request moved, and mirrors a dropped or done task back to the issue. With
+  // task_id, only that task.
+  rpc SyncIssues(SyncIssuesRequest) returns (SyncIssuesResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/sync-issues"
+      body: "*"
+    };
+  }
+  // Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+  // body, the acceptance lines as a checklist and a marker line go to the repository of the
+  // task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+  // an earlier try filed by its marker and links it: one issue per task.
+  rpc CreateTaskIssue(CreateTaskIssueRequest) returns (CreateTaskIssueResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}/issue"
+      body: "*"
+    };
+  }
   // Exports the node's op log: every op, oldest first. Import reads it back, here or on
   // another node, and the tree, the links and the history come back the same.
   rpc Export(ExportRequest) returns (ExportResponse) {
@@ -293,6 +324,38 @@ message Task {
   string created_by = 20;
   // When the last op changed it.
   google.protobuf.Timestamp updated_at = 21;
+  // The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
+  IssueRef issue = 22;
+}
+
+// IssueRef is the link from a task to a forge issue. The link is task data: it travels
+// with the op log. What the node last read from the forge (observed) is node-local.
+message IssueRef {
+  // github_issue. Gerrit changes are not linked yet.
+  string kind = 1;
+  // The repository's identity key, as host/owner/repo (github.com/acme/app).
+  string repo = 2;
+  // The issue number in that repository.
+  int64 number = 3;
+  // The issue's web address. Set by the node; ignored on input.
+  string url = 4;
+  // What this node last read. Set by the node; ignored on input.
+  IssueObserved observed = 5;
+}
+
+// IssueObserved is what one node last read from the forge about a linked issue, and how
+// its last pass went. It is not part of the op log and is left out of exports.
+message IssueObserved {
+  // open, closed_completed, closed_not_planned, or unknown (never read).
+  string state = 1;
+  // The open or merged pull request linked to the issue, if any.
+  string pr = 2;
+  // When the issue was last read.
+  google.protobuf.Timestamp read_at = 3;
+  // When the last pass that reached the forge ended.
+  google.protobuf.Timestamp synced_at = 4;
+  // Why the last pass failed, in words that carry no secret. Empty when it worked.
+  string last_error = 5;
 }
 
 // Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
@@ -344,6 +407,9 @@ message Op {
   bytes sig = 8;
   // When it was written, from hlc.
   google.protobuf.Timestamp at = 9;
+  // Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
+  // otherwise.
+  string actor = 10;
 }
 
 // Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
@@ -489,12 +555,36 @@ message AddTaskRequest {
   string before_id = 13;
   // Place it just after this sibling.
   string after_id = 14;
+  // Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
+  // and an issue URL). A link that does not parse is refused and no task is made.
+  IssueRef issue = 15;
+  // File a GitHub issue for the task on the repository of repository_id and link it
+  // (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+  // even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+  // tasks.write alone does not file issues (atlas/rfc/0047).
+  bool issue_create = 16;
 }
 
 // AddTaskResponse is the output of AddTask.
 message AddTaskResponse {
   // The task as it is now.
   Task task = 1;
+  // Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+  string issue_error = 2;
+}
+
+// CreateTaskIssueRequest is the input of CreateTaskIssue.
+message CreateTaskIssueRequest {
+  // The task. It must have a repository_id and no issue link.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CreateTaskIssueResponse is the output of CreateTaskIssue.
+message CreateTaskIssueResponse {
+  // The task as it is now, with its issue link.
+  Task task = 1;
+  // True when this call filed the issue; false when it found the one an earlier try filed.
+  bool created = 2;
 }
 
 // UpdateTaskRequest is the input of UpdateTask.
@@ -506,7 +596,7 @@ message UpdateTaskRequest {
   // The new values of the fields update_mask names.
   Task task = 3 [(google.api.field_behavior) = REQUIRED];
   // The fields to change: title, body, size, hours, start_on, due_on, labels,
-  // assignee, repository_id, acceptance, evidence and pr.
+  // assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -514,6 +604,26 @@ message UpdateTaskRequest {
 message UpdateTaskResponse {
   // The task as it is now.
   Task task = 1;
+}
+
+// SyncIssuesRequest is the input of SyncIssues.
+message SyncIssuesRequest {
+  // Only this task. Empty is every linked task.
+  string task_id = 1;
+}
+
+// SyncIssuesResponse is the output of SyncIssues.
+message SyncIssuesResponse {
+  // How many linked tasks the pass visited.
+  int32 visited = 1;
+  // How many issues were read from the forge.
+  int32 read = 2;
+  // How many task changes and issue writes the pass made.
+  int32 written = 3;
+  // How many linked tasks were left alone: repository not allowed, or nothing changed.
+  int32 skipped = 4;
+  // One line per task the pass could not finish, with no secret in it.
+  repeated string errors = 5;
 }
 
 // MoveTaskRequest is the input of MoveTask.

@@ -5,6 +5,7 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,22 @@ var (
 	// ErrRateLimited is GitHub's rate limit for anonymous or token calls.
 	ErrRateLimited = errors.New("rate limited")
 )
+
+// pinned is client with a redirect rule: a request is never followed to another host, so
+// the token goes to the host it was built for and nowhere else.
+func pinned(client *http.Client) *http.Client {
+	c := *client
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			return errors.New("GitHub redirected to another host; not followed")
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	return &c
+}
 
 // Review is a pull request or a change, with its people named and never their emails.
 type Review struct {
@@ -76,8 +93,13 @@ type Client struct {
 	HTTP *http.Client
 	// GitHubAPI overrides GitHubAPI (tests).
 	GitHubAPI string
-	// GitHubToken is sent to GitHub only; empty reads GH_TOKEN, then GITHUB_TOKEN.
+	// GitHubToken is sent to GitHub only; empty asks Token, or, when that is nil, reads
+	// GH_TOKEN, then GITHUB_TOKEN.
 	GitHubToken string
+	// Token finds the GitHub token when GitHubToken is empty: the node gives it the one
+	// resolver of its logins (settings, then the machine's logins, gh included). It is asked
+	// for each request, so it should remember its answer. Nil leaves GH_TOKEN and GITHUB_TOKEN.
+	Token func(ctx context.Context) string
 	// GerritBase maps a Gerrit host to its base URL (tests); nil means https://<host>.
 	GerritBase func(host string) string
 }
@@ -89,7 +111,7 @@ func (c *Client) Find(ctx context.Context, name, sha, message string) (*Review, 
 	if ref, ok := reviewedOn(message); ok {
 		return c.gerrit(ctx, ref)
 	}
-	if owner, repo, ok := githubRepo(name); ok {
+	if owner, repo, ok := GitHubRepo(name); ok {
 		return c.github(ctx, owner, repo, sha, message)
 	}
 	return nil, nil
@@ -102,30 +124,76 @@ func (c *Client) client() *http.Client {
 	return &http.Client{Timeout: timeout}
 }
 
-func (c *Client) token() string {
-	if c.GitHubToken != "" {
-		return c.GitHubToken
+// secret is a token. It prints as *** however it is formatted or encoded, so one that
+// reaches a log line, an error or a JSON document by mistake does not leak; reveal is the
+// only way to the text, and request is the only caller.
+type secret string
+
+func (secret) String() string               { return "***" }
+func (secret) GoString() string             { return "forge.secret(***)" }
+func (secret) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, "***") }
+func (secret) MarshalJSON() ([]byte, error) { return []byte(`"***"`), nil }
+func (secret) MarshalText() ([]byte, error) { return []byte("***"), nil }
+func (s secret) reveal() string             { return string(s) }
+
+func (c *Client) token(ctx context.Context) secret {
+	switch {
+	case c.GitHubToken != "":
+		return secret(c.GitHubToken)
+	case c.Token != nil:
+		return secret(c.Token(ctx))
 	}
 	if t := os.Getenv("GH_TOKEN"); t != "" {
-		return t
+		return secret(t)
 	}
-	return os.Getenv("GITHUB_TOKEN")
+	return secret(os.Getenv("GITHUB_TOKEN"))
+}
+
+// get is GetJSON with this client's http client and token.
+func (c *Client) get(ctx context.Context, url string, v any) (string, error) {
+	return GetJSON(ctx, c.client(), url, c.token(ctx).reveal(), v)
 }
 
 // GetJSON GETs url into v with GitHub's JSON headers; a non-empty token goes in the
 // Authorization header. It returns the next page from the Link header, if any. A 404
 // wraps ErrNotFound and a spent rate limit wraps ErrRateLimited.
 func GetJSON(ctx context.Context, client *http.Client, url, token string, v any) (next string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return send(ctx, client, http.MethodGet, url, token, nil, v)
+}
+
+// request builds one GitHub request. It is the only place the headers are set, and so the
+// only place the token touches one.
+func request(ctx context.Context, method, url, token string, body []byte) (*http.Request, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "ahto")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := client.Do(req)
+	return req, nil
+}
+
+// send makes one GitHub request: body (JSON, or nil) goes out and a 2xx answer is decoded
+// into v when v is not nil. It returns the next page from the Link header, if any.
+func send(ctx context.Context, client *http.Client, method, url, token string, body []byte, v any) (next string, err error) {
+	if token == "" && method != http.MethodGet {
+		return "", ErrNoToken
+	}
+	req, err := request(ctx, method, url, token, body)
+	if err != nil {
+		return "", err
+	}
+	resp, err := pinned(client).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("asking GitHub: %w", err)
 	}
@@ -133,15 +201,17 @@ func GetJSON(ctx context.Context, client *http.Client, url, token string, v any)
 	if err := status(resp, "GitHub"); err != nil {
 		return "", err
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(v); err != nil {
-		return "", fmt.Errorf("reading GitHub's answer: %w", err)
+	if v != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(v); err != nil {
+			return "", fmt.Errorf("reading GitHub's answer: %w", err)
+		}
 	}
 	return nextLink(resp.Header.Get("Link")), nil
 }
 
 func status(resp *http.Response, who string) error {
 	switch {
-	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode/100 == 2:
 		return nil
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%s answered 404 for %s: %w", who, resp.Request.URL.Path, ErrNotFound)
