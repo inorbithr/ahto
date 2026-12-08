@@ -205,6 +205,9 @@ func CheckArms(arms []string) error {
 		return errors.New("no arm given")
 	}
 	for _, a := range arms {
+		if contains(ClaudeArms, a) {
+			return fmt.Errorf("arm %q bills a subscription and has its own guarded command: bench history claude-code", a)
+		}
 		if !contains(Arms, a) {
 			return fmt.Errorf("unknown arm %q; the arms are %s", a, strings.Join(Arms, ", "))
 		}
@@ -318,12 +321,7 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if sh, err := exec.LookPath("bash"); err == nil {
 			_ = os.Setenv("SHELL", sh)
 		}
-		newAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
-			s := agent.Settings{Enabled: true, Default: agent.Claude, Claude: f.Claude, MCP: agent.MCP{Servers: servers}}
-			s.SetDefaults()
-			s.Claude.Enabled, s.Claude.Model, s.Claude.Timeout = true, f.Model, f.Timeout
-			return agent.NewRegistry(s, agent.Options{Version: "bench"}).Get(agent.Claude)
-		}
+		newAgent = claudeAgents(f)
 	}
 	if b.plain, err = newAgent(nil); err != nil {
 		return err
@@ -467,6 +465,16 @@ feed:
 	return ctx.Err()
 }
 
+// claudeAgents makes the claude agent of f, one per set of MCP servers.
+func claudeAgents(f RunOptions) func(servers map[string]agent.MCPServer) (agent.Agent, error) {
+	return func(servers map[string]agent.MCPServer) (agent.Agent, error) {
+		s := agent.Settings{Enabled: true, Default: agent.Claude, Claude: f.Claude, MCP: agent.MCP{Servers: servers}}
+		s.SetDefaults()
+		s.Claude.Enabled, s.Claude.Model, s.Claude.Timeout = true, f.Model, f.Timeout
+		return agent.NewRegistry(s, agent.Options{Version: "bench"}).Get(agent.Claude)
+	}
+}
+
 type bench struct {
 	f         RunOptions
 	stderr    io.Writer
@@ -480,6 +488,9 @@ type bench struct {
 	withAhto  agent.Agent            // the arms with ahto's MCP
 	scoped    map[string]agent.Agent // repo id to the ahto arms' agent whose MCP reads that repository
 	lakeAbs   string                 // the lake, which the plain git arms may not read
+	// guarded is a claude-code arm's run: a rate or usage limit ends it with ErrLimit and an
+	// init line that does not say "no API key" with ErrKeySource, both unrecorded.
+	guarded bool
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -541,7 +552,30 @@ func (b *bench) ahtoDenied() []string {
 func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, error) {
 	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
 	at, a := b.task(t, arm)
+	var check func() error
+	if at.Sandboxed {
+		check = func() error {
+			for _, p := range t.Pins() {
+				if err := checkClone(ctx, b.clones[p.RepoID], p.Commit); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	return b.execute(ctx, rec, t, at, a, check)
+}
+
+// execute runs at on a, fills rec from what came back, checks the clones with check (when
+// not nil) and grades the reply. The claude-code arms (claudecode.go) run through it too.
+func (b *bench) execute(ctx context.Context, rec Record, t Task, at agent.Task, a agent.Agent, check func() error) (Record, error) {
 	start := time.Now()
+	keyErr := func() error { return nil }
+	if b.guarded {
+		var cancel context.CancelFunc
+		ctx, at.OnInit, keyErr, cancel = guardKey(ctx)
+		defer cancel()
+	}
 	ch, err := a.Run(ctx, at)
 	if err != nil {
 		return rec, err
@@ -574,12 +608,18 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 		}
 	}
 	rec.Reply = tail(res.Text, 600)
-	if at.Sandboxed {
-		for _, p := range t.Pins() {
-			if err := checkClone(ctx, b.clones[p.RepoID], p.Commit); err != nil {
-				rec.Error = err.Error()
-				return rec, fmt.Errorf("%w: %w", errDirty, err)
-			}
+	if err := keyErr(); err != nil {
+		rec.Error = err.Error()
+		return rec, err
+	}
+	if b.guarded && runErr != nil && isLimit(runErr.Error()) {
+		rec.Error = runErr.Error()
+		return rec, fmt.Errorf("%w: %w", ErrLimit, runErr)
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			rec.Error = err.Error()
+			return rec, fmt.Errorf("%w: %w", errDirty, err)
 		}
 	}
 	if runErr != nil {
@@ -650,7 +690,7 @@ func linkClones(work string, ts []Task, clones map[string]string) (map[string]st
 
 // checkClone says whether a clone is still as makeClones left it: HEAD at the pin, no ref
 // (the default branch was never born), no FETCH_HEAD, and no file changed or added.
-func checkClone(ctx context.Context, dir, pin string) error {
+func checkClone(ctx context.Context, dir, pin string, allow ...string) error {
 	head, err := gitOut(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("%s: HEAD: %w", dir, err)
@@ -667,6 +707,9 @@ func checkClone(ctx context.Context, dir, pin string) error {
 	st, err := gitOut(ctx, dir, "status", "--porcelain", "--ignored")
 	if err != nil {
 		return fmt.Errorf("%s: status: %w", dir, err)
+	}
+	for _, a := range allow { // lines the caller put there on purpose, such as "!! .claude/"
+		st = strings.TrimSpace(strings.ReplaceAll(st, a, ""))
 	}
 	if st != "" {
 		return fmt.Errorf("%s: the clone changed: %s", dir, shorten(st, 200))

@@ -108,7 +108,7 @@ A coding agent signs in the same way: `ahto mcp-headers` signs in with the node'
 session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
 `ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); with the node's key (`--agent-role owner`) the agent has the owner's rights.
+(`--member`); `--agent-role tasks` adds `tasks.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
 
 ## Bring someone in
 

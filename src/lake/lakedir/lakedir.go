@@ -90,9 +90,22 @@ func DefaultMCPSession() string { return datadir.Join("mcp-session") }
 
 // DefaultMemberSession is DefaultMCPSession for the agent credential (`ahto mcp-headers
 // --member`): the session of a member who may only read, kept apart from the owner's.
-func DefaultMemberSession() string { return datadir.Join("mcp-session-member") }
+func DefaultMemberSession() string { return AgentSession("member") }
+
+// AgentSession is the session file of the agent credential key names (an identity
+// AgentGrants key: member, a preset or a list's hash), "" when there is no data dir.
+func AgentSession(key string) string { return datadir.Join("mcp-session-" + key) }
 
 // DefaultAgentKey is the device key of the member credential coding agents sign in with
 // (0600). `ahto setup` does not make it: the first `ahto mcp-headers --member` or
 // `ahto mcp-proxy --member` call does. "" when there is no data dir.
-func DefaultAgentKey() string { return datadir.Join("agent-key") }
+func DefaultAgentKey() string { return AgentKey("member") }
+
+// AgentKey is the device key of the agent credential key names: agent-key for member, as
+// before presets, else agent-key-<key>.
+func AgentKey(key string) string {
+	if key == "member" {
+		return datadir.Join("agent-key")
+	}
+	return datadir.Join("agent-key-" + key)
+}
