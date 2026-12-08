@@ -18,7 +18,7 @@ import (
 // host, and does follow one within the host (issue #1239).
 func TestAddRedirects(t *testing.T) {
 	gittest.RequireGit(t)
-	out, err := exec.Command("git", "--exec-path").Output()
+	out, err := exec.CommandContext(t.Context(), "git", "--exec-path").Output()
 	if err != nil {
 		t.Skip("no git exec path")
 	}
