@@ -127,11 +127,11 @@ bucket. The owner applies it once, with a token that has the `Workers R2 Storage
 permission (never the publisher's token), from the repository root:
 
 ```sh
-npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json --jurisdiction eu
 ```
 
 `set` replaces all lifecycle rules of the bucket. If the bucket has others, run
-`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
+`npx wrangler r2 bucket lifecycle list <bucket> --jurisdiction eu` first and add them to the file.
 
 Without npx, the file is the body of the Cloudflare API call. The token and the account id
 come from the environment and are never printed:
