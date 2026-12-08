@@ -1,6 +1,6 @@
 // The gateway that does not answer (issue #1174: the public demo restarts, and for the seconds it takes every read
 // got a 502 or 503 and each panel drew its own error and stayed that way). One place decides what is worth a
-// second try, how long to wait, and whether the app is in an outage; `send` in api.ts uses it for every call,
+// second try, how long to wait (once, for all the reads of a page), and whether the app is in an outage; `send` in api.ts uses it for every call,
 // and the shell shows the one state (ServerBanner, notifications.tsx). No other retry exists in the app.
 import { useSyncExternalStore } from "react";
 
@@ -33,9 +33,15 @@ export function retryDelay(attempt: number, rand: () => number = Math.random): n
 }
 
 // ── The app's one outage state ──────────────────────────────────────────────
+// One outage, one schedule: the first read to meet a dead gateway starts it, every read that fails after that
+// (or starts meanwhile) waits on the same pending tick, and the budget of MAX_RETRIES ticks (about 28 s) is spent
+// once for all of them, not once per read. The first answer ends it and wakes every waiter at once.
 
 let isDown = false;
+let spent = false;
+let step = 0;
 let epoch = 0;
+let tick: { done: Promise<void>; wake: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
@@ -46,19 +52,73 @@ export function gatewayDown() {
   emit();
 }
 
-/** The gateway answered (with anything that is not a retry status). Ends an outage and counts it, so the reads
- *  that gave up in the meantime run again (`useLoad`, api.ts). */
+/** The gateway answered (with anything that is not a retry status). Ends the outage, wakes every read waiting on
+ *  it, and counts it, so the reads that gave up in the meantime run again (`useLoad`, api.ts). */
 export function gatewayUp() {
   if (!isDown) return;
   isDown = false;
+  spent = false;
+  step = 0;
   epoch++;
+  endTick();
   emit();
 }
 
+function endTick() {
+  if (!tick) return;
+  clearTimeout(tick.timer);
+  tick.wake();
+  tick = null;
+}
+
+/** `p`, or an AbortError when `signal` aborts first; the abort of one waiter leaves the others waiting. */
+function abortable(p: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return p;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    void p.then(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    });
+  });
+}
+
+/** A read that failed in an outage asks: wait here for the outage's next shared tick, then true (try again), or
+ *  false when the outage's one budget is spent (give the caller its failure). Reads share the tick; the next
+ *  tick is scheduled only when none is pending, so N reads cost one step, not N. `rand` is for a test. */
+export async function holdForRetry(signal?: AbortSignal, rand: () => number = Math.random): Promise<boolean> {
+  if (spent) return false;
+  if (!tick) {
+    const ms = retryDelay(step, rand);
+    if (ms === null) {
+      spent = true;
+      emit();
+      return false;
+    }
+    step++;
+    let wake!: () => void;
+    const done = new Promise<void>((r) => (wake = r));
+    const timer = setTimeout(() => {
+      tick = null;
+      wake();
+    }, ms);
+    tick = { done, wake, timer };
+  }
+  await abortable(tick.done, signal);
+  return true;
+}
+
+/** A read that is about to start while the outage has a tick pending waits for it instead of firing a call that
+ *  is sure to fail. With no tick pending (or no outage, or a spent one) it goes at once. */
+export const waitOutTick = (signal?: AbortSignal): Promise<void> => (tick && !spent ? abortable(tick.done, signal) : Promise.resolve());
+
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
-/** Whether the gateway is in an outage now. */
-export const useGatewayDown = () => useSyncExternalStore(subscribe, () => isDown, () => false);
+/** Whether the app shows an outage now: the gateway is not answering and reads are still trying. When the budget
+ *  is spent the panels show their failures and the line goes. */
+export const useGatewayDown = () => useSyncExternalStore(subscribe, () => isDown && !spent, () => false);
 
 /** How many outages have ended; a change means "read again what failed". */
 export const useOutageEpoch = () => useSyncExternalStore(subscribe, () => epoch, () => 0);
@@ -69,22 +129,9 @@ export const outageNote = (down: boolean) => (down ? "The server is restarting. 
 /** For a test: back to no outage. */
 export function resetOutage() {
   isDown = false;
+  spent = false;
+  step = 0;
   epoch = 0;
+  endTick();
   emit();
-}
-
-/** Waits `ms`, ending early with an AbortError when `signal` aborts. */
-export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new DOMException("The operation was aborted.", "AbortError"));
-    const stop = () => {
-      clearTimeout(t);
-      reject(new DOMException("The operation was aborted.", "AbortError"));
-    };
-    const t = setTimeout(() => {
-      signal?.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", stop, { once: true });
-  });
 }

@@ -1,14 +1,24 @@
 // The retry decision and the outage state (src/outage.ts), and `call` in src/api.ts under them: a read meets a
 // gateway that is not there (502, 503, 504, no connection), is tried again after a capped wait while the shell's
-// one "restarting" line shows, and clears on the first answer. A stubbed fetch; no network. Issue #1174.
+// one "restarting" line shows, and clears on the first answer. The outage is one shared state: its backoff and its
+// budget are spent once for every read of a page, and the first answer wakes them all. A stubbed fetch; no
+// network. Issue #1174.
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createServer, type ViteDevServer } from "vite";
 import { ApiError, call } from "../src/api.ts";
-import { BACKOFF_MS, MAX_RETRIES, gatewayDown, gatewayUp, isRead, outageNote, resetOutage, retryDelay, retryable, sleep } from "../src/outage.ts";
+
+/** Lets promises, microtasks and the 0 ms timers of `fast()` run for a few turns of 1 ms. */
+async function settle(turns = 8) {
+  for (let i = 0; i < turns; i++) await new Promise((r) => realTimeout(r, 1));
+}
+import { BACKOFF_MS, MAX_RETRIES, gatewayDown, gatewayUp, holdForRetry, isRead, outageNote, resetOutage, retryDelay, retryable } from "../src/outage.ts";
 
 const realFetch = globalThis.fetch;
 const realTimeout = globalThis.setTimeout;
 afterEach(() => {
+  outageMod?.resetOutage();
   globalThis.fetch = realFetch;
   globalThis.setTimeout = realTimeout;
   resetOutage();
@@ -101,5 +111,194 @@ test("an abort ends the wait between tries", async () => {
   const p = call("/v1/x", { signal: ctl.signal });
   setTimeout(() => ctl.abort(), 20);
   await assert.rejects(p, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
-  await assert.rejects(sleep(10, ctl.signal), /abort/i);
+});
+
+// ── One outage for every read ────────────────────────────────────────────────
+
+/** Timers that wait to be fired by the test; `fire()` runs the oldest one. */
+function manual() {
+  const timers: { fn: () => void; ms: number }[] = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (timers.push({ fn, ms: ms ?? 0 }), timers.length)) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  return {
+    timers,
+    fire: () => timers.shift()?.fn(),
+  };
+}
+const realClear = globalThis.clearTimeout;
+afterEach(() => {
+  globalThis.clearTimeout = realClear;
+});
+
+/** A fetch whose answer is `up()`: 200 when the gateway is up, 503 when not; `urls` lists every call made. */
+function gateway(up: () => boolean) {
+  const urls: string[] = [];
+  globalThis.fetch = (async (u: string) => {
+    urls.push(u);
+    return up() ? new Response('{"ok":true}', { status: 200 }) : new Response("down", { status: 503 });
+  }) as typeof fetch;
+  return urls;
+}
+
+test("reads of one page share one retry budget: N reads in an outage cost MAX_RETRIES waits, not N x MAX_RETRIES", async () => {
+  const waits = fast();
+  const urls = gateway(() => false);
+  const reads = Array.from({ length: 5 }, (_, i) => call(`/v1/r${i}`));
+  const results = await Promise.allSettled(reads);
+  for (const r of results) assert.ok(r.status === "rejected" && r.reason instanceof ApiError && r.reason.status === 503);
+  assert.equal(waits.length, MAX_RETRIES, "one schedule for all five reads");
+  assert.equal(urls.length, 5 * (MAX_RETRIES + 1), "every read tried at each shared tick");
+});
+
+test("once the budget is spent a new read fails at once, and the banner line is gone", async () => {
+  fast();
+  const urls = gateway(() => false);
+  await assert.rejects(call("/v1/a"), ApiError);
+  const before = urls.length;
+  const waits = fast();
+  await assert.rejects(call("/v1/b"), (e: unknown) => e instanceof ApiError && e.status === 503);
+  assert.equal(urls.length, before + 1, "one try, no schedule of its own");
+  assert.equal(waits.length, 0);
+});
+
+test("a read that starts during an outage waits for the shared tick, and the first answer wakes every waiter", async () => {
+  const t = manual();
+  let up = false;
+  const urls = gateway(() => up);
+  const a = call("/v1/a");
+  const b = call("/v1/b");
+  await settle();
+  assert.equal(t.timers.length, 1, "one tick pending for both");
+  assert.equal(urls.length, 2);
+  const c = call("/v1/c"); // starts in the outage: no call until the tick
+  await settle();
+  assert.equal(urls.length, 2, "the new read did not fire a call that is sure to fail");
+  assert.equal(t.timers.length, 1, "and did not start a schedule");
+  up = true;
+  t.fire();
+  assert.deepEqual(await Promise.all([a, b, c]), [{ ok: true }, { ok: true }, { ok: true }]);
+  assert.equal(urls.length, 5);
+  assert.equal(await holdForRetryIsSpent(), false, "the outage ended: the budget is whole again");
+});
+
+test("an abort of one waiting read leaves the others waiting", async () => {
+  const t = manual();
+  let up = false;
+  gateway(() => up);
+  const ctl = new AbortController();
+  const a = call("/v1/a", { signal: ctl.signal });
+  const b = call("/v1/b");
+  await settle();
+  ctl.abort();
+  await assert.rejects(a, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
+  up = true;
+  t.fire();
+  assert.deepEqual(await b, { ok: true });
+});
+
+/** Whether a fresh outage would find its budget spent now (it must not after an answer). */
+async function holdForRetryIsSpent() {
+  const t = manual();
+  gatewayDown();
+  const p = holdForRetry();
+  t.fire();
+  return !(await p);
+}
+
+// ── What a page does with it: useLoad and the sign-in gate, run with a small hook runtime ──────────────
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+let vite: ViteDevServer;
+let apiMod: typeof import("../src/api.ts");
+let outageMod: typeof import("../src/outage.ts");
+let gate: typeof import("../src/views/signin.tsx");
+let mini: typeof import("./fixtures/mini-react.ts");
+
+before(async () => {
+  vite = await createServer({
+    root,
+    configFile: false,
+    server: { middlewareMode: true },
+    appType: "custom",
+    logLevel: "silent",
+    optimizeDeps: { noDiscovery: true },
+    resolve: { alias: [{ find: /^react$/, replacement: `${root}/test/fixtures/mini-react.ts` }] },
+    plugins: [
+      (await import("@vitejs/plugin-react")).default(),
+    ],
+  });
+  [apiMod, outageMod, gate, mini] = await Promise.all([
+    vite.ssrLoadModule("/src/api.ts"),
+    vite.ssrLoadModule("/src/outage.ts"),
+    vite.ssrLoadModule("/src/views/signin.tsx"),
+    vite.ssrLoadModule("/test/fixtures/mini-react.ts"),
+  ]) as [typeof apiMod, typeof outageMod, typeof gate, typeof mini];
+});
+after(async () => {
+  await vite.close();
+});
+
+test("useLoad runs a read that gave up again when the outage ends, without a reload", async () => {
+  const { mount } = mini;
+  const tick = settle;
+  fast();
+  let answers: (number | "ok")[] = [503];
+  let n = 0;
+  globalThis.fetch = (async () => {
+    n++;
+    const a = answers[Math.min(n - 1, answers.length - 1)];
+    return a === "ok" ? new Response('{"n":' + n + "}", { status: 200 }) : new Response("down", { status: 503 });
+  }) as typeof fetch;
+  // Only the outage module the api module loaded may be driven: the test's own copy is a different instance.
+  const load = (s: AbortSignal) => apiMod.call<{ n: number }>("/v1/x", { signal: s });
+  const h = mount(() => apiMod.useLoad(load, "k"), undefined);
+  await tick(200);
+  assert.ok(h.out.error, "the read gave up after its budget");
+  assert.equal(h.out.data, null);
+  const calls = n;
+  // The gateway is back: a different read of the page succeeds, which ends the outage for everyone.
+  answers = ["ok"];
+  n = 0;
+  await apiMod.call("/v1/other");
+  await tick(20);
+  assert.ok(n >= 2, "the failed read ran again without a reload");
+  assert.deepEqual(h.out.data, { n: n });
+  assert.equal(h.out.error, null);
+  assert.ok(calls > 1);
+  h.unmount();
+});
+
+test("the sign-in gate shows the restarting state in an outage, no sign-in error, and recovers", async () => {
+  const { mount } = mini;
+  const tick = settle;
+  const seen: string[] = [];
+  let up = false;
+  const t = manual();
+  globalThis.fetch = (async (u: string) => {
+    seen.push(String(u));
+    if (!up) return new Response("Bad Gateway", { status: 502 });
+    return new Response(JSON.stringify({ session: { person_id: "p1", needs_reauth: false }, person: { id: "p1", display_name: "Ada" } }), { status: 200 });
+  }) as typeof fetch;
+  (globalThis as { window?: unknown }).window = new EventTarget();
+  const kids = "page-content";
+  const h = mount(gate.IdentityGate as unknown as (p: { children: string }) => unknown, { children: kids });
+  await tick(5);
+  // While the gateway is down the gate holds on the blank frame: no sign-in page, no error text.
+  assert.ok(seen.length >= 1 && seen.every((s) => s.includes("/v1/identity/")), "the gate asked for the session and nothing else");
+  const banner = mount(outageMod.useGatewayDown, undefined);
+  assert.equal(banner.out, true, "the shell's banner is on: the server is restarting");
+  type El = { type: string | { name?: string }; props: { children?: unknown; failed?: string } };
+  const el = () => h.out as El;
+  assert.equal(el().type, "div", "the gate holds on its blank frame while the check waits out the outage");
+  assert.equal(t.timers.length, 1, "one shared wait is pending");
+  up = true;
+  t.fire();
+  await tick(20);
+  assert.notEqual((el().type as { name?: string }).name, "SignInPage", "recovered, not sent to sign in");
+  assert.deepEqual([el().props.children].flat().includes("page-content"), true, "the gate lets the page through once the gateway answers");
+  await tick(5);
+  assert.equal(banner.out, false, "and the banner is gone");
+  h.unmount();
+  banner.unmount();
+  delete (globalThis as { window?: unknown }).window;
 });

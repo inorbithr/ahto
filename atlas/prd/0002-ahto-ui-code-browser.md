@@ -5040,9 +5040,20 @@ the first read to meet a gateway that is down. `useLoad` re-runs a read that fai
 gate re-checks after an `error` answer, so the page recovers by itself. The gateway need's text no longer says to
 reload.
 
+**Review hold, 2026-12-08 (one budget):** the first build gave each read its own schedule, so a page that fires N
+reads in a restart made N x 9 retries and the reads gave up at different times. The outage is now one shared
+schedule in `src/outage.ts`: the first failing read starts it, every read that fails or starts meanwhile waits on the
+same pending tick (`holdForRetry`, `waitOutTick`), the nine-step budget (about 28 s) is spent once for all of them,
+and the first answer ends the outage and wakes every waiter at once (`gatewayUp`). When the budget is spent the
+banner goes, the panels show their failures, and a later read tries once and fails at once until an answer ends the
+outage. No second retry mechanism: `send` still loops, and the only change is that its wait comes from the outage.
+
 **Built:** `src/outage.ts`, `src/api.ts` (`send`, `useLoad`), `src/notifications.tsx` (`ServerBanner`),
 `src/main.tsx`, `src/views/signin.tsx`, `test/outage.test.ts` (decision, backoff and cap, banner line, `call`
-through 502/503/network error, spent retries, writes and 4xx not repeated, abort).
+through 502/503/network error, spent retries, writes and 4xx not repeated, abort; N reads share one budget, a new
+read waits for the shared tick, the first answer wakes every waiter, a spent outage fails new reads at once, and,
+through a small hook runtime in `test/fixtures/mini-react.ts`, `useLoad` re-running a read that gave up when the
+outage ends and the sign-in gate showing the blank frame, not a sign-in error, for a 502 and recovering).
 
 **Not built:** per-request timeout (a hung connection is not an error; #1092 adds a read timeout in the shared
 `useRead`, and it ends in `ReadFailed` after the retries here: the two fold together by timing out inside the
