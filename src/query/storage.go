@@ -155,7 +155,7 @@ type sortedSource struct {
 
 // SortBytesPerRow is the memory DuckDB needs to sort a row and write it as parquet, about,
 // as a multiple of the row's bytes in the table's compressed files (#1165).
-const SortBytesPerRow = 4
+const SortBytesPerRow = 10
 
 // exportSorted stages the rows of src sorted by the key of table t, into the run's
 // directory dir (dir-1, dir-2 and so on when there are ranges), as files of about

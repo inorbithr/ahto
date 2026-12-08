@@ -4891,7 +4891,7 @@ Keep the rows and their order.
   order are in key order, a value never spans two ranges and the last range holds the NULLs
   (they sort last), so the output equals the one-sort output row for row.
 - The number of ranges comes from the engine's memory limit and the table's compressed bytes
-  per row at `SortBytesPerRow` (4, first 10, see "Follow-up" below): rows per range = memory / (bytes per row x 4), at
+  per row at `SortBytesPerRow` (10; 4 was tried, see "Follow-up" below): rows per range = memory / (bytes per row x 10), at
   least 250,000, at most 64 ranges. A table that fits stays one sort, as before, with one
   extra `current_setting('memory_limit')` query. The size is not raised and no setting is
   added; #1145's engine settings are untouched.
@@ -4919,28 +4919,27 @@ Keep the rows and their order.
 | 22 M rows, 3.1 GB | 1500MB | out of memory (2.36 GiB anon) | done, 1.69 GiB |
 | 22 M rows, 3.1 GB | 3GB | done, 3.68 GiB, 169 s | done, 2.80 GiB, 65 s |
 
-### Follow-up: fewer files, same memory (2026-12-08)
+### Follow-up: file count against memory safety (2026-12-08)
 
-The gate of #1169 found reads of a ranged table slower: history_path +5 to +6% (12.4 to 13.1 ms)
-with 8 files against 2 on 7.3 M rows at 1500MB. Each range ends in its own file, so the
-number of files follows the number of ranges, and a read opens every file.
+The gate of #1169 found reads of a ranged table slower: history_path +5 to +6% (12.4 to
+13.1 ms) with 8 files against 2 on 7.3 M rows at 1500MB. Each range ends in its own file, so
+the number of files follows the number of ranges.
 
-- Tried first: writing the sorted ranges again as one stream (no sort) to get the 2 files
-  back. It broke the order: DuckDB's parallel COPY with a file size limit does not keep the
-  order of a read of several files, and an ORDER BY would bring the big sort back. Dropped.
-- Measured instead how many rows one sort holds: on the 7.3 M row table at 1000MB, ranges of
-  2.5 M rows pass (1.43 GiB anonymous), where one sort of all of it fails. So the cost
-  factor of 10 was far too careful. `SortBytesPerRow` is 4: the ranges are 2.5 times larger
-  and the files 2.5 times fewer.
-- Read cost on the 7.3 M row table compacted at 1500MB, 3 alternating rounds main against the
-  fix (2 files against 4; load 8 to 27, reads pinned to 8 CPUs), median of 50 reads each:
-  history_path 11.66 to 11.92 ms (+2.2%), change_paths 11.19 to 11.44 ms (+2.2%), a path
-  prefix count 9.72 to 9.93 ms (+1.6%).
-- Memory with factor 4 (anonymous peak, files): 1000MB 1.38 GiB, 5 files; 1500MB 1.77 GiB,
-  4 files; 3GB 3.06 GiB, 2 files (one sort per half). The default 3GB share gives the files
-  main gives.
+- Tried: writing the sorted ranges again as one stream (no sort) to get 2 files back. It
+  broke the order: DuckDB's parallel COPY with a file size limit does not keep the order of
+  a read of several files, and an ORDER BY would bring the big sort back. Dropped.
+- Tried: `SortBytesPerRow` 4 instead of 10 (ranges 2.5 times larger, files fewer). It passed
+  1000MB and 1500MB, but the re-gate found it fails at `query_memory` 512MB on the 22 M row
+  table ("Out of Memory Error", 488 MiB of 488 MiB), where 10 passes. Back to 10.
+- The earlier read-cost figure does not hold on the real read paths. `Repo.touching`
+  (history_path, history_dir) and `changesQuery` join the commits' first-parent chain
+  (fp_chain), which takes about 140 ms a call and dominates; 5 files against 10 measured
+  -0.1%, -0.1% and 0.0%. The +5 to +6% was from synthetic path lookups that skip the join.
+  So the file count does not show in read cost, and it is not worth trading memory safety
+  for.
+- With 10, on the 22 M row, 3.1 GB table (8 CPUs, 10 GB scope, GOMEMLIMIT 4GiB, busy host):
+  512MB passes, 0.51 GiB anonymous peak, 64 files, 890 s; 1000MB passes, 0.76 GiB, 64 files,
+  635 s. Earlier on the same table at 1500MB: 10 files, 1.92 GiB; at 3GB: 5 files, 3.36 GiB.
 - `TestCompactPathChangesLowDistinct` (from the gate): two, three and five distinct paths,
-  NULL paths and ranges of 500 rows; rows and order exact. `TestPathChangesReadCost` times
-  the reads (set `AHTO_COMPACT_READS`).
-- The 22 M row, 3.1 GB table with factor 4: 1500MB passes at 1.92 GiB in 10 files, where main
-  fails with the demo's error (1.3 GiB used); 3GB 3.36 GiB in 5 files, main 3.68 GiB in 5.
+  NULL paths and ranges of 500 rows; path, path_raw, commit_oid and new_oid exact, in file
+  order (the compaction contract; no ORDER BY on read).
