@@ -16,9 +16,9 @@ import (
 // and 4 are kept for source.write and runs.dispatch, 5 to 15 for ahto's later grants,
 // and 16 to 31 for a network's own method table.
 const (
-	RoleAdmin      = p2p.RoleAdmin // network.admin: may call everything; the log keeps one live admin
-	RoleMember     p2p.RoleSet = 1 << 1 // read: reads, and its own sessions and credentials
-	RoleTasksWrite p2p.RoleSet = 1 << 2 // tasks.write: the writes of TaskService
+	RoleAdmin                  = p2p.RoleAdmin // network.admin: may call everything; the log keeps one live admin
+	RoleMember     p2p.RoleSet = 1 << 1        // read: reads, and its own sessions and credentials
+	RoleTasksWrite p2p.RoleSet = 1 << 2        // tasks.write: the writes of TaskService
 )
 
 // grant is one row of the grants table: the name the API, the refusal text and the docs
