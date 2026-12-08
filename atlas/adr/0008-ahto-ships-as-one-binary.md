@@ -906,3 +906,37 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     `:latest`), `scripts/winget.sh` and the winget job's `if` in `release.yml`.
   - That a pre-release gets no MSI or winget manifest: `scripts/winget.sh`, `release.yml`,
     `.github/workflows/windows.yml` and this ADR's review section.
+
+### The tap token can come from the organization's release app (#1261, 2026-12-08)
+
+- **Asked.** Stop relying on credentials made by hand only for ahto. `AHTO_TAP_TOKEN` (a
+  personal fine-grained token) got HTTP 403 on v0.1.8 and v0.2.0, and the temporary-credentials
+  scheme for the bucket got 403 on v0.2.0 (#897). Reuse what the organization already has, and
+  compare the apt and bundle publish path with the SDK's.
+- **Found (2026-12-08).**
+  - The SDK's release workflow (`inorbithr/sdk`, `.github/workflows/release.yml`, read only)
+    mints its tap token with `actions/create-github-app-token` from the GitHub App
+    `inorbithr-release`: `vars.RELEASE_APP_ID`, `secrets.RELEASE_APP_PRIVATE_KEY`, `owner`
+    `inorbithr`, `repositories: homebrew-tap`, Contents and Pull requests write. Pin
+    `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` (v3.3.0).
+  - The SDK publishes apt with plain bucket keys: secrets `R2_ACCESS_KEY_ID`,
+    `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT` plus the signing secrets, then `mise run cli:apt
+    --publish`, which runs `aws --endpoint-url "$R2_ENDPOINT" s3 cp` for `pool/`, `dists/` and
+    `InRelease` last (`cli/release/apt.sh`).
+  - ahto asks Cloudflare for one-hour credentials limited to a prefix and a list of S3 actions
+    (`src/objstore/r2temp.go`, `POST /accounts/{account}/r2/temp-access-credentials`) from an
+    API token, an account id and a parent key id (three secrets).
+  - jactionlint marks `app-id` as deprecated for `client-id`.
+- **Decided.** The `tap` job and the ops-check tap step use the release app when
+  `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` are present, and otherwise use `AHTO_TAP_TOKEN`
+  as before. The app path is added beside the old one; no secret is removed or changed, and
+  removing `AHTO_TAP_TOKEN` is a later owner decision. Same action and pin, `owner` and
+  `repositories: homebrew-tap`, so the token reaches the tap only. The key is read by the mint
+  step and the presence check only; later steps read the step output. `app-id` stays because the
+  shared variable holds the numeric id; the deprecation finding is ignored for this one action
+  in `scripts/actionlint.sh`. The bucket scheme is unchanged; see the comment on #1261.
+- **Built.** `release.yml` job `tap`, `ops-check.yml` tap check, `scripts/tap.sh` error text,
+  `scripts/actionlint.sh` ignore, `CREDENTIALS.md` rows for `RELEASE_APP_ID` and
+  `RELEASE_APP_PRIVATE_KEY`.
+- **Not proven live.** The app id and key are not yet in the `release` environment, and the app
+  must be installed on the tap. Proof is the next tag push or the ops-check run.

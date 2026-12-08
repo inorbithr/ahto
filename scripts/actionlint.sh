@@ -10,7 +10,10 @@
 # (timeouts, concurrency) and security rules that zizmor already covers, so they stay off here.
 # The rule IDs shellcheck and pyflakes are ignored so the verdict does not depend on what the
 # machine has installed (the CI image and a Mac differ); this check is about expressions and
-# workflow syntax.
+# workflow syntax. One more finding is ignored: `app-id` of actions/create-github-app-token is
+# deprecated for `client-id`, but the organization's release app is configured by its numeric id
+# (vars.RELEASE_APP_ID, as in the SDK's release workflow); ahto reuses that, not a second
+# variable (#1261).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,4 +34,4 @@ if command -v sha256sum >/dev/null; then got=$(sha256sum "$(command -v jactionli
 else got=$(shasum -a 256 "$(command -v jactionlint)" | cut -d' ' -f1); fi
 [ "$got" = "$want" ] || { echo "jactionlint binary does not match the pinned 2.7.0 release (sha256 $got)" >&2; exit 1; }
 
-exec jactionlint --profile correctness --no-hints -i '^(shellcheck|pyflakes)$' .github/workflows/*.yml
+exec jactionlint --profile correctness --no-hints -i '^(shellcheck|pyflakes)$' -i 'deprecated input "app-id" in action "actions/create-github-app-token@' .github/workflows/*.yml

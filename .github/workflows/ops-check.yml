@@ -12,7 +12,7 @@
 #      Cloudflare API with the publish token; the same read `ahto doctor` does for its
 #      multipart-abort line (src/objstore/lifecycle.go), here listed rule by rule;
 #   2. `ahto bundle probe` and `ahto doctor` of a released binary against the real bucket;
-#   3. whether AHTO_TAP_TOKEN can push to inorbithr/homebrew-tap, read only: the repository's
+#   3. whether the tap token (the release app's, else AHTO_TAP_TOKEN) can push to inorbithr/homebrew-tap, read only: the repository's
 #      permissions.push, the main ref and the pull request list (Pull requests read).
 # The `release` environment only lets the tags v* and the branches named in its deployment
 # rules in (#597): `main` must be one of them for this run to start (CREDENTIALS.md).
@@ -59,10 +59,29 @@ jobs:
         run: |
           scripts/gate.sh "R2 checks" AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
             AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID
+      # The release app of the organization (the same app and action pin as the SDK's release
+      # workflow): a short-lived token for the tap only. Without RELEASE_APP_ID and
+      # RELEASE_APP_PRIVATE_KEY the job falls back to AHTO_TAP_TOKEN (#1261).
+      - id: app-present
+        env:
+          RELEASE_APP_ID: ${{ vars.RELEASE_APP_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$RELEASE_APP_ID" ] && [ -n "$RELEASE_APP_PRIVATE_KEY" ]; then echo "use=true" >>"$GITHUB_OUTPUT"; else echo "use=false" >>"$GITHUB_OUTPUT"; fi
+      - id: app
+        if: steps.app-present.outputs.use == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: inorbithr
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
       - id: gate-tap
         env:
-          AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
-        run: scripts/gate.sh "tap token check" AHTO_TAP_TOKEN
+          AHTO_TAP_TOKEN: ${{ steps.app.outputs.token || secrets.AHTO_TAP_TOKEN }}
+        run: scripts/gate.sh "tap token check (RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY, or AHTO_TAP_TOKEN)" AHTO_TAP_TOKEN
 
       # 1. The lifecycle rules. The call is GET /accounts/{account}/r2/buckets/{bucket}/lifecycle
       # with the cf-r2-jurisdiction header, as src/objstore/lifecycle.go makes it. The token goes
@@ -139,7 +158,7 @@ jobs:
         if: ${{ !cancelled() && steps.gate-tap.outputs.run == 'true' }}
         timeout-minutes: 3
         env:
-          GH_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.AHTO_TAP_TOKEN }}
         run: |
           err="$(mktemp)"
           trap 'rm -f "$err"' EXIT
@@ -155,7 +174,7 @@ jobs:
           push="$(gh api "repos/$TAP_REPO" --jq .permissions.push 2>"$err")" || fail "read the repository"
           if [ "$push" != true ]; then
             echo "- FAILED: the token has no push permission on the tap (permissions.push=$push)" >>"$GITHUB_STEP_SUMMARY"
-            echo "::error::AHTO_TAP_TOKEN has no push permission on $TAP_REPO"
+            echo "::error::the tap token has no push permission on $TAP_REPO"
             exit 1
           fi
           echo "- ok: the token has push permission (Contents write)" >>"$GITHUB_STEP_SUMMARY"

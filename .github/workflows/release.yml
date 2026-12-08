@@ -743,9 +743,10 @@ jobs:
   # Proposes the Homebrew formula to the tap as a pull request (scripts/tap.sh, the shape the
   # iohr CLI uses, SDK ADR 0010). It runs after the release exists and reads that release's
   # SHA256SUMS, so a tap problem never blocks the release. The token is the owner's to create
-  # (AHTO_TAP_TOKEN, in the `release` environment, a token for the tap repository only); until it exists the job warns,
-  # names the secret in the step summary and skips. The token is in the env of the one step
-  # that needs it, and is never printed.
+  # (the organization's release app, RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY in the `release`
+  # environment, minted for the tap repository only; else AHTO_TAP_TOKEN, a token for the tap
+  # repository only); until one exists the job warns, names the secrets in the step summary and
+  # skips. The token is in the env of the steps that need it, and is never printed.
   tap:
     name: homebrew tap
     needs: publish
@@ -759,10 +760,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The release app of the organization (the same app and action pin as the SDK's release
+      # workflow): a short-lived token for the tap only. Without RELEASE_APP_ID and
+      # RELEASE_APP_PRIVATE_KEY the job falls back to AHTO_TAP_TOKEN (#1261).
+      - id: app-present
+        env:
+          RELEASE_APP_ID: ${{ vars.RELEASE_APP_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$RELEASE_APP_ID" ] && [ -n "$RELEASE_APP_PRIVATE_KEY" ]; then echo "use=true" >>"$GITHUB_OUTPUT"; else echo "use=false" >>"$GITHUB_OUTPUT"; fi
+      - id: app
+        if: steps.app-present.outputs.use == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: inorbithr
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
       - id: gate
         env:
-          AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
-        run: scripts/gate.sh "homebrew tap" AHTO_TAP_TOKEN
+          AHTO_TAP_TOKEN: ${{ steps.app.outputs.token || secrets.AHTO_TAP_TOKEN }}
+        run: scripts/gate.sh "homebrew tap (RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY, or AHTO_TAP_TOKEN)" AHTO_TAP_TOKEN
       - if: steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -770,7 +790,7 @@ jobs:
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
       - if: steps.gate.outputs.run == 'true'
         env:
-          GH_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.AHTO_TAP_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: scripts/tap.sh "$TAG" "$RUNNER_TEMP/release/SHA256SUMS"
 

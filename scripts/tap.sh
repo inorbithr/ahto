@@ -29,7 +29,7 @@ step() {
 	if "$@" 2>"$err"; then return 0; fi
 	echo "::error::tap.sh: $what failed: $(tr '\n' ' ' <"$err")" >&2
 	if grep -q -E 'HTTP (401|403|404)' "$err"; then
-		echo "::error::tap.sh: the secret AHTO_TAP_TOKEN (release environment) cannot do this on $tap; it needs Contents and Pull requests read and write on that repository, and the organization must allow the token. The value is the owner's to fix." >&2
+		echo "::error::tap.sh: the tap token (the release app's, or the secret AHTO_TAP_TOKEN, release environment) cannot do this on $tap; it needs Contents and Pull requests read and write on that repository, and the organization must allow the token. The value is the owner's to fix." >&2
 	fi
 	return 1
 }
