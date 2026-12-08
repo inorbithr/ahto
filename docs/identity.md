@@ -153,6 +153,8 @@ Give an agent's person task writes with `POST /v1/identity/roles/grant` and
 back with `/roles/revoke` and its id; a bit that came from an invite stays until the person is
 revoked (RFC 0047 plans the ungrant of a join).
 
+Every rpc declares the grant it needs, and [grants.md](grants.md) lists them all (generated from the protos).
+
 A refusal names what the call needed and what you hold, for example
 `needs tasks.write; you hold read`. Over MCP, a signed-in agent's tool list leaves out the task
 writes it may not call, and each such tool names its need in `_meta` (`"ahto/needs":

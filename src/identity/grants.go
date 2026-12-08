@@ -76,12 +76,13 @@ func needBit(n optionsv1.Need) (p2p.RoleSet, bool) {
 	return 0, false
 }
 
-// adminNeed says whether a declared need is met by network.admin only: NEED_ADMIN, and
-// the grants this node does not serve yet (source.write, runs.dispatch), so an rpc that
-// declares one before its grant is served is closed, never open.
+// adminNeed says whether a need is met by network.admin only: NEED_ADMIN, no need declared
+// (or an option that cannot be read), and the grants this node does not serve yet
+// (source.write, runs.dispatch), so an rpc that declares one before its grant is served is
+// closed, never open.
 func adminNeed(n optionsv1.Need) bool {
 	switch n {
-	case optionsv1.Need_NEED_ADMIN, optionsv1.Need_NEED_SOURCE_WRITE, optionsv1.Need_NEED_RUNS_DISPATCH:
+	case optionsv1.Need_NEED_UNSPECIFIED, optionsv1.Need_NEED_ADMIN, optionsv1.Need_NEED_SOURCE_WRITE, optionsv1.Need_NEED_RUNS_DISPATCH:
 		return true
 	}
 	return false

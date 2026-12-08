@@ -1,0 +1,98 @@
+package identity
+
+import (
+	"net/http"
+	"testing"
+
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// Every rpc the gateway can serve is decided by its declared need alone (atlas/rfc/0047,
+// P4): for a reader, a writer without read, both, an admin and, in public mode, a visitor.
+// The expectation is written from the need, not from the code, and the rows below pin the
+// ones that matter by name, so a wrong option in a proto fails here and in docs/grants.md.
+func TestEveryRpcAuthorize(t *testing.T) {
+	f := newFixture(t)
+	type who struct {
+		name  string
+		c     *protocol.Caller
+		read  bool
+		write bool
+		admin bool
+	}
+	people := []who{
+		{"read", caller(t, f.session(t, f.person(t, "p1", RoleMember, ""))), true, false, false},
+		{"write only", caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, ""))), false, true, false},
+		{"read and write", caller(t, f.session(t, f.person(t, "p3", RoleMember|RoleTasksWrite, ""))), true, true, false},
+		{"admin", caller(t, f.session(t, f.person(t, "p4", RoleAdmin, ""))), true, true, true},
+	}
+	visitor := &protocol.Caller{Loopback: true}
+	for _, rpc := range protocol.CatalogRpcs() {
+		full, n, own := rpc.Method.FullName(), protocol.Needs(rpc), rpc.Method.Parent().FullName() == service
+		if n == optionsv1.Need_NEED_PUBLIC {
+			if _, err := f.svc.Authorize(visitor, rpc, nil); own && err != nil && status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s: a public rpc is refused a visitor: %v", full, err)
+			}
+			continue
+		}
+		for _, p := range people {
+			want := p.admin
+			switch n {
+			case optionsv1.Need_NEED_SESSION:
+				want = true
+			case optionsv1.Need_NEED_READ:
+				want = p.read
+			case optionsv1.Need_NEED_TASKS_WRITE:
+				want = p.write
+			}
+			if _, err := f.svc.Authorize(p.c, rpc, nil); (err == nil) != want {
+				t.Errorf("%s needs %s: %s allowed %v (%v), want %v", full, protocol.NeedName(n), p.name, err == nil, err, want)
+			} else if err != nil && !own && status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s: %s refused with %v", full, p.name, err)
+			}
+		}
+		f.svc.Public = true
+		_, err := f.svc.Authorize(visitor, rpc, nil)
+		f.svc.Public = false
+		if want := !own && n == optionsv1.Need_NEED_READ && protocol.ReadOnly(rpc); (err == nil) != want {
+			t.Errorf("%s as a visitor of a public gateway: allowed %v, want %v", full, err == nil, want)
+		}
+	}
+}
+
+// FunctionService.Call declares runs.dispatch and the request lowers it to read for a
+// built-in; a wasm function keeps the stronger need, so a read-only credential is refused
+// on it (atlas/rfc/0047, P3).
+func TestFunctionCallLowersToRead(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Builtin = func(name string) bool { return name == "builtin" }
+	reader := caller(t, f.session(t, f.person(t, "p1", RoleMember, "")))
+	writer := caller(t, f.session(t, f.person(t, "p2", RoleTasksWrite, "")))
+	admin := caller(t, f.session(t, f.person(t, "p3", RoleAdmin, "")))
+	md := functionv1.File_ahto_function_v1_service_proto.Services().ByName("FunctionService").Methods().ByName("Call")
+	call := &transcode.Rpc{Backend: "function", Method: md, Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
+	for _, r := range []struct {
+		name string
+		c    *protocol.Caller
+		fn   string
+		ok   bool
+	}{
+		{"reader built-in", reader, "builtin", true},
+		{"reader wasm", reader, "wasm", false},
+		{"writer built-in", writer, "builtin", false}, // no read
+		{"admin wasm", admin, "wasm", true},
+	} {
+		_, err := f.svc.Authorize(r.c, call, &functionv1.CallRequest{Name: r.fn})
+		if (err == nil) != r.ok {
+			t.Errorf("%s: %v, want allowed %v", r.name, err, r.ok)
+		}
+	}
+	if f.svc.Hide(reader, call) {
+		t.Error("function_call is hidden from a reader, who may call a built-in")
+	}
+}
