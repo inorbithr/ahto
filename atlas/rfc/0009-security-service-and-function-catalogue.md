@@ -938,15 +938,18 @@ Found (code read 2026-12-08, `src/query/analysis.go`, `src/advisory/sync.go`,
 Decided: the numbers mean different things, so they are documented, not forced to agree
 (`Source.records` and `SearchAdvisoriesResponse.ecosystems` in `security.proto`). For the aside
 gap the dependency carries the same reason as the finding: `Dependency.aside` (empty when its findings
-count) and `ListDependenciesResponse.aside` (how many matching dependencies are set aside). `findings`
+count) and `ListDependenciesResponse.aside` (how many matching dependencies are set aside; it counts
+dependencies, while `ListFindingsResponse.aside` counts findings, so a dependency with two
+advisories is 1 and 2). `findings`
 still counts them; a client says "set aside" when `aside` is set, or subtracts. The UI should read
 `Dependency.aside` per row and `ListDependenciesResponse.aside` for the tab note.
 
 Built: `Package.Aside` in `src/query/analysis.go`, the fields in `src/source/posture.go`, the proto,
 regenerated SDKs. Tests in `src/source/security_counts_test.go`: `TestDependencyAside` (a module
-pinned only in `_gen/go.mod` is `tooling`, the other empty, the counts match `ListFindings.aside`;
+pinned only in `_gen/go.mod` is `tooling`, the other empty, one dependency set aside is the findings aside count of its advisories (a second
+advisory on the aside module gives 1 dependency and 2 findings);
 does not compile on main) and `TestFeedRecordsVersusFacet` (a small fixture: osv:Go gives 4
-records, 1 withdrawn and 1 npm-only; osv:npm gives 1 and repeats one id; the Go facet is 3).
+records, 1 withdrawn and 1 npm-only; osv:npm gives 2 and repeats one id; the Go facet is 4).
 
 ## Update 2026-12-04: no feed synced is unknown, not clean (issue 756)
 

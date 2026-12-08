@@ -362,7 +362,7 @@ type Source struct {
 	// Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
 	// records and those with no package of its ecosystem, and not an id an earlier feed gave,
 	// so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
-	// that ecosystem, from any feed, withdrawn left out).
+	// that ecosystem, from any feed, withdrawn left out by default).
 	Records int64 `protobuf:"varint,5,opt,name=records,proto3" json:"records,omitempty"`
 	// The downloaded size.
 	Bytes int64 `protobuf:"varint,6,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -1184,7 +1184,8 @@ type SearchAdvisoriesResponse struct {
 	// Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
 	// every key present), with every filter applied; and how many are in KEV. An ecosystem
 	// counts the advisories that name one of its packages, whichever feed gave them, withdrawn
-	// ones left out, so it differs from Source.records of that ecosystem's feed.
+	// ones left out by default (include_withdrawn), so it differs from Source.records of that
+	// ecosystem's feed.
 	Ecosystems []*Facet `protobuf:"bytes,4,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
 	// Matches per severity, over every page.
 	Severities []*Facet `protobuf:"bytes,5,rep,name=severities,proto3" json:"severities,omitempty"`
@@ -2829,7 +2830,9 @@ type ListDependenciesResponse struct {
 	// Per ecosystem, with the other filters applied.
 	Ecosystems []*Facet `protobuf:"bytes,6,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
 	// How many of the dependencies that match (over every page) have findings set aside, the
-	// ones ListFindings leaves out unless aside is set; the Overview does not count them.
+	// ones ListFindings leaves out unless aside is set; the Overview does not count them. It
+	// counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
+	// dependency with two advisories adds 1 here and 2 there.
 	Aside         int64 `protobuf:"varint,7,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

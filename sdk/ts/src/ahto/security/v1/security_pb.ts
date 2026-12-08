@@ -65,7 +65,7 @@ export type Source = Message<"ahto.security.v1.Source"> & {
    * Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
    * records and those with no package of its ecosystem, and not an id an earlier feed gave,
    * so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
-   * that ecosystem, from any feed, withdrawn left out).
+   * that ecosystem, from any feed, withdrawn left out by default).
    *
    * @generated from field: int64 records = 5;
    */
@@ -568,7 +568,8 @@ export type SearchAdvisoriesResponse = Message<"ahto.security.v1.SearchAdvisorie
    * Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
    * every key present), with every filter applied; and how many are in KEV. An ecosystem
    * counts the advisories that name one of its packages, whichever feed gave them, withdrawn
-   * ones left out, so it differs from Source.records of that ecosystem's feed.
+   * ones left out by default (include_withdrawn), so it differs from Source.records of that
+   * ecosystem's feed.
    *
    * @generated from field: repeated ahto.security.v1.Facet ecosystems = 4;
    */
@@ -1602,7 +1603,9 @@ export type ListDependenciesResponse = Message<"ahto.security.v1.ListDependencie
 
   /**
    * How many of the dependencies that match (over every page) have findings set aside, the
-   * ones ListFindings leaves out unless aside is set; the Overview does not count them.
+   * ones ListFindings leaves out unless aside is set; the Overview does not count them. It
+   * counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
+   * dependency with two advisories adds 1 here and 2 there.
    *
    * @generated from field: int64 aside = 7;
    */

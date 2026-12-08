@@ -37,6 +37,7 @@ func countsFixture(t *testing.T) (f *fixtureServer, repo string) {
 		fakeFeed{"osv:npm", advisory.OSV, osvZip(t, map[string]string{
 			"5.json": rec("GHSA-2026-0005", "", pkg("npm", "left-pad"), pkg("Go", "example.com/both")), // names a Go package, other feed
 			"6.json": rec("GO-2026-0001", "", pkg("Go", "example.com/fetch")),                          // an id the Go feed gave first
+			"7.json": rec("GHSA-2026-0007", "", pkg("Go", "example.com/gen")),                          // a second advisory for the aside module
 		})})
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "go.mod", "module x\n\ngo 1.25\n\nrequire example.com/fetch v1.4.0\n", "root")
@@ -76,10 +77,11 @@ func TestDependencyAside(t *testing.T) {
 			t.Errorf("%s aside = %q, want %q", d.GetName(), d.GetAside(), want)
 		}
 	}
-	// The findings list counts the same: one counted finding, one set aside.
+	// The aside count is dependencies; the findings list counts advisories. example.com/gen has
+	// two advisories, so one dependency set aside is two findings set aside.
 	var fl securityv1.ListFindingsResponse
 	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"vulnerable_dependency"}}, &fl)
-	if fl.GetTotal() != 1 || fl.GetAside() != dl.GetAside() {
+	if fl.GetTotal() != 1 || fl.GetAside() != 2 || dl.GetAside() != 1 {
 		t.Fatalf("findings total %d aside %d, dependencies aside %d", fl.GetTotal(), fl.GetAside(), dl.GetAside())
 	}
 }
@@ -95,7 +97,7 @@ func TestFeedRecordsVersusFacet(t *testing.T) {
 	for _, s := range src.GetSources() {
 		records[s.GetName()] = s.GetRecords()
 	}
-	if records["osv:Go"] != 4 || records["osv:npm"] != 1 { // GO-2026-0001 in osv:npm is a duplicate
+	if records["osv:Go"] != 4 || records["osv:npm"] != 2 { // GO-2026-0001 in osv:npm is a duplicate
 		t.Fatalf("records = %v", records)
 	}
 	var page securityv1.SearchAdvisoriesResponse
@@ -104,8 +106,8 @@ func TestFeedRecordsVersusFacet(t *testing.T) {
 	for _, e := range page.GetEcosystems() {
 		facet[e.GetValue()] = e.GetCount()
 	}
-	// Go: GO-0001, GO-0002 and the npm feed's GHSA-0005; not the withdrawn GO-0003, not GO-0004.
-	if facet["Go"] != 3 || facet["npm"] != 2 || page.GetTotal() != 4 {
+	// Go: GO-0001, GO-0002 and the npm feed's GHSA-0005 and GHSA-0007; not the withdrawn GO-0003, not GO-0004.
+	if facet["Go"] != 4 || facet["npm"] != 2 || page.GetTotal() != 5 {
 		t.Fatalf("facet = %v total %d", facet, page.GetTotal())
 	}
 }

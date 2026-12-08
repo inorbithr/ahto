@@ -18,7 +18,7 @@ pub struct Source {
     /// Rows it gave: advisories, KEV entries or EPSS scores; an OSV feed counts its withdrawn
     /// records and those with no package of its ecosystem, and not an id an earlier feed gave,
     /// so it differs from the ecosystem facet of SearchAdvisories (advisories naming a package of
-    /// that ecosystem, from any feed, withdrawn left out).
+    /// that ecosystem, from any feed, withdrawn left out by default).
     #[prost(int64, tag="5")]
     pub records: i64,
     /// The downloaded size.
@@ -218,7 +218,8 @@ pub struct SearchAdvisoriesResponse {
     /// Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
     /// every key present), with every filter applied; and how many are in KEV. An ecosystem
     /// counts the advisories that name one of its packages, whichever feed gave them, withdrawn
-    /// ones left out, so it differs from Source.records of that ecosystem's feed.
+    /// ones left out by default (include_withdrawn), so it differs from Source.records of that
+    /// ecosystem's feed.
     #[prost(message, repeated, tag="4")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
     /// Matches per severity, over every page.
@@ -636,7 +637,9 @@ pub struct ListDependenciesResponse {
     #[prost(message, repeated, tag="6")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
     /// How many of the dependencies that match (over every page) have findings set aside, the
-    /// ones ListFindings leaves out unless aside is set; the Overview does not count them.
+    /// ones ListFindings leaves out unless aside is set; the Overview does not count them. It
+    /// counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
+    /// dependency with two advisories adds 1 here and 2 there.
     #[prost(int64, tag="7")]
     pub aside: i64,
 }
