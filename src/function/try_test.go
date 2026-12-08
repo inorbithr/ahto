@@ -135,6 +135,11 @@ func TestFetch(t *testing.T) {
 	sum := sha256.Sum256(mod)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/m.wasm", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(mod) })
+	var elsewhere string // another host's address, set once its server is up
+	mux.HandleFunc("/away.wasm", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere+"/m.wasm", http.StatusFound)
+	})
+	mux.HandleFunc("/same.wasm", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/m.wasm", http.StatusFound) })
 	mux.HandleFunc("/big.wasm", func(w http.ResponseWriter, _ *http.Request) {
 		chunk := make([]byte, 1<<20)
 		for range MaxModuleBytes>>20 + 1 {
@@ -147,6 +152,7 @@ func TestFetch(t *testing.T) {
 	defer tlsSrv.Close()
 	plainSrv := httptest.NewServer(mux)
 	defer plainSrv.Close()
+	elsewhere = plainSrv.URL
 
 	s, err := NewServer(ServerOptions{Dir: t.TempDir(), HTTPClient: tlsSrv.Client(), CompileDir: compileDir})
 	if err != nil {
@@ -167,13 +173,18 @@ func TestFetch(t *testing.T) {
 	if err := try(fetch(tlsSrv.URL+"/m.wasm", "")); err != nil {
 		t.Errorf("https with no sha: %v", err)
 	}
+	if err := try(fetch(tlsSrv.URL+"/same.wasm", "")); err != nil {
+		t.Errorf("a redirect within the host: %v", err)
+	}
 	for name, c := range map[string]struct {
 		f    *functionv1.Fetch
 		code codes.Code
 		msg  string
 	}{
-		"wrong sha":     {fetch(tlsSrv.URL+"/m.wasm", strings.Repeat("0", 64)), codes.InvalidArgument, "SHA-256 is"},
-		"bad sha":       {fetch(tlsSrv.URL+"/m.wasm", "abc"), codes.InvalidArgument, "not a hex SHA-256"},
+		"wrong sha": {fetch(tlsSrv.URL+"/m.wasm", strings.Repeat("0", 64)), codes.InvalidArgument, "SHA-256 is"},
+		"bad sha":   {fetch(tlsSrv.URL+"/m.wasm", "abc"), codes.InvalidArgument, "not a hex SHA-256"},
+		// The guard that stays under source.write (atlas/rfc/0047): a fetch follows no redirect to another host.
+		"redirect away": {fetch(tlsSrv.URL+"/away.wasm", ""), codes.FailedPrecondition, "another host"},
 		"not found":     {fetch(tlsSrv.URL+"/none.wasm", ""), codes.FailedPrecondition, "404"},
 		"too big":       {fetch(tlsSrv.URL+"/big.wasm", ""), codes.InvalidArgument, "more than"},
 		"http, remote":  {fetch(plainSrv.URL+"/m.wasm", ""), codes.InvalidArgument, "must be https"},

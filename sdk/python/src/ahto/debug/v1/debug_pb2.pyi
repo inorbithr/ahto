@@ -536,7 +536,7 @@ class AgentSession(_message.Message):
     def __init__(self, id: _Optional[str] = ..., transport: _Optional[str] = ..., client: _Optional[str] = ..., start_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., calls: _Optional[int] = ..., errors: _Optional[int] = ...) -> None: ...
 
 class AgentCall(_message.Message):
-    __slots__ = ("seq", "time", "tool", "duration_ms", "error", "arguments", "arguments_cut", "result", "result_cut", "result_bytes")
+    __slots__ = ("seq", "time", "tool", "duration_ms", "error", "arguments", "arguments_cut", "result", "result_cut", "result_bytes", "person", "grant")
     SEQ_FIELD_NUMBER: _ClassVar[int]
     TIME_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
@@ -547,6 +547,8 @@ class AgentCall(_message.Message):
     RESULT_FIELD_NUMBER: _ClassVar[int]
     RESULT_CUT_FIELD_NUMBER: _ClassVar[int]
     RESULT_BYTES_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    GRANT_FIELD_NUMBER: _ClassVar[int]
     seq: int
     time: _timestamp_pb2.Timestamp
     tool: str
@@ -557,7 +559,9 @@ class AgentCall(_message.Message):
     result: str
     result_cut: bool
     result_bytes: int
-    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., tool: _Optional[str] = ..., duration_ms: _Optional[int] = ..., error: _Optional[str] = ..., arguments: _Optional[str] = ..., arguments_cut: _Optional[bool] = ..., result: _Optional[str] = ..., result_cut: _Optional[bool] = ..., result_bytes: _Optional[int] = ...) -> None: ...
+    person: str
+    grant: str
+    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., tool: _Optional[str] = ..., duration_ms: _Optional[int] = ..., error: _Optional[str] = ..., arguments: _Optional[str] = ..., arguments_cut: _Optional[bool] = ..., result: _Optional[str] = ..., result_cut: _Optional[bool] = ..., result_bytes: _Optional[int] = ..., person: _Optional[str] = ..., grant: _Optional[str] = ...) -> None: ...
 
 class ListAgentSessionsRequest(_message.Message):
     __slots__ = ()
