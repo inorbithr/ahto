@@ -2592,3 +2592,41 @@ with a test each.
 Not settled: which repository needed attention on the local gateway that was measured. The
 list of that gateway was not read; the code gives the two ways above, and the first
 post-restart sync of that repository is the likely one.
+
+### Restart measurements and the decision on #1149 (2026-12-08)
+
+Asked: what does an MCP client see when the gateway restarts, and does anything have to be
+built for it?
+
+Measured on 2026-12-07 on a local gateway in a container (host network, sign-in on), four
+restarts with `docker restart -t 10`:
+
+| Check | Result |
+|---|---|
+| Time from restart command to the first good tool call | about 5.4 s |
+| What a client sees meanwhile | one connection reset, then about 5 s of refused connections, then 200 |
+| 401 or 503 phase | none; the port goes from refused straight to 200 |
+| Session taken before the restart, used after it | accepted, tool call answers |
+| Tool call on a fresh connection with no `initialize` | 200 (`tools/list` and `tools/call`); the server is stateless at the MCP layer |
+| Real Claude Code client, restart during a 75 s wait between two calls | second call worked without help, no error |
+| `initialize` asking for 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | answered with the same version |
+| `initialize` asking for 2026-07-28 | answered 2025-11-25 (the SDK caps the legacy handshake there; the modern path is served without `initialize`, see above) |
+
+Not measured: a long-old session, a restart that needs the kill path (stop takes over 10 s),
+a recreated container or replaced data volume, whether Claude Code reuses a connection, and
+a client that sends `Mcp-Session-Id` (the server never sets one).
+
+Decision (2026-12-08): good enough, close #1149. A restart recovers in about 5 s and clients
+carry on, so nothing more is built:
+
+- no `Retry-After` or 503 phase while the gateway starts. The window is short, clients
+  already retry, and a phase would add a listener that answers before the gateway is ready;
+- no change to the 2025-11-25 answer for a 2026-07-28 `initialize`. That reply is the SDK's
+  documented behaviour, and a modern client uses `server/discover` instead.
+
+The pinning test, the docs sentence and the SDK bump listed under "What ahto would still need"
+stay optional and are not part of this decision. Revisit if a client is found that fails to
+reconnect after a restart.
+
+The `needs_attention_count` of 1 seen after the restart is explained above (a sync of one
+repository failing after the restart); it is not a protocol matter.
