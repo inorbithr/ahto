@@ -179,7 +179,7 @@ func (a *Analysis) Grade() (grade, reason string) {
 	for _, f := range a.Findings {
 		switch {
 		case f.Aside != "":
-			// set aside: listed on request, neither graded nor counted
+			// set aside: listed on request, not counted
 		case f.Kind == KindDangerous:
 			dangerous++
 		case f.Graded():
@@ -195,19 +195,19 @@ func (a *Analysis) Grade() (grade, reason string) {
 	}
 	grade, reason = a.grade(graded)
 	if len(graded) == 0 && notAffected+accepted > 0 {
-		reason = "no graded finding among " + words.Count(len(a.Packages), "package") // "no known vulnerable version" would be untrue
+		reason = "no finding counted among " + words.Count(len(a.Packages), "package") // "no known vulnerable version" would be untrue
 	}
 	if dangerous > 0 {
-		reason += "; " + words.Count(dangerous, "dangerous call") + " listed, not graded"
+		reason += "; " + words.Count(dangerous, "dangerous call") + " listed, not counted"
 	}
 	if notAffected > 0 {
-		reason += "; " + strconv.Itoa(notAffected) + " not affected (with evidence), listed, not graded"
+		reason += "; " + strconv.Itoa(notAffected) + " not affected (with evidence), listed, not counted"
 	}
 	if accepted > 0 {
-		reason += "; " + strconv.Itoa(accepted) + " accepted (with evidence), listed, not graded"
+		reason += "; " + strconv.Itoa(accepted) + " accepted (with evidence), listed, not counted"
 	}
 	if lapsed > 0 {
-		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, graded again"
+		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, counted again"
 	}
 	if a.VEX.Error != "" {
 		reason += "; " + a.VEX.Source + " refused, none of its records apply: " + strings.ReplaceAll(a.VEX.Error, "\n", "; ")
@@ -263,7 +263,7 @@ func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 			worst = f.Severity
 		}
 	}
-	n := words.Count(len(graded), "graded finding")
+	n := words.Count(len(graded), "finding") + " counted"
 	switch {
 	case kev > 0:
 		verb := " are"

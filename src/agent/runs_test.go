@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -490,5 +492,81 @@ func TestRunsRecordRefusedPaths(t *testing.T) {
 				t.Errorf("refused_paths = %q (%d events); want %q", got, n, c.want)
 			}
 		})
+	}
+}
+
+// TestRunsReadOnlyOwn: with a standing function (identity on), a caller that is not an admin
+// reads the runs it started and no others, in ListRuns, GetRun and ListRunEvents; a run of
+// another person, and one that records no starter, is NotFound to it, which does not tell the
+// run exists. An admin reads every run (atlas/rfc/0047, "Runs").
+func TestRunsReadOnlyOwn(t *testing.T) {
+	f := &fakeChat{models: []string{"m1"}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	st := openRuns(t)
+	srv.SetRuns(Runs{Store: st, Peer: "p"})
+	as := func(person string) context.Context {
+		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(protocol.MDPerson, person))
+	}
+	srv.SetStanding(func(ctx context.Context) (string, bool, error) {
+		p := protocol.FromGateway(ctx, protocol.MDPerson)
+		switch p {
+		case "":
+			return "", false, status.Error(codes.Unauthenticated, "no session")
+		case "root":
+			return p, true, nil
+		}
+		return p, false, nil
+	})
+	id := map[string]string{}
+	for _, by := range []string{"ann", "bob", ""} {
+		r, err := st.Create(context.Background(), runs.New{Agent: "claude", StartedBy: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id[by] = r.ID
+	}
+	list := func(person string) (n int, only string) {
+		resp, err := srv.ListRuns(as(person), &agentv1.ListRunsRequest{})
+		if err != nil {
+			t.Fatalf("ListRuns as %s: %v", person, err)
+		}
+		for _, r := range resp.GetRuns() {
+			only = r.GetId()
+		}
+		return len(resp.GetRuns()), only
+	}
+	if n, only := list("ann"); n != 1 || only != id["ann"] {
+		t.Errorf("ann lists %d runs (last %s), want hers only (%s)", n, only, id["ann"])
+	}
+	if n, _ := list("bob"); n != 1 {
+		t.Errorf("bob lists %d runs, want 1", n)
+	}
+	if n, _ := list("root"); n != 3 {
+		t.Errorf("an admin lists %d runs, want 3, the one with no starter too", n)
+	}
+	for _, c := range []struct {
+		by, run string
+		want    codes.Code
+	}{
+		{"ann", id["ann"], codes.OK}, {"ann", id["bob"], codes.NotFound}, {"ann", id[""], codes.NotFound},
+		{"root", id["bob"], codes.OK}, {"root", id[""], codes.OK},
+	} {
+		_, err := srv.GetRun(as(c.by), &agentv1.GetRunRequest{Id: c.run})
+		if code(err) != c.want {
+			t.Errorf("GetRun %s as %s: %v, want %v", c.run, c.by, err, c.want)
+		}
+		_, err = srv.ListRunEvents(as(c.by), &agentv1.ListRunEventsRequest{Id: c.run})
+		if code(err) != c.want {
+			t.Errorf("ListRunEvents %s as %s: %v, want %v", c.run, c.by, err, c.want)
+		}
+	}
+	// A caller whose standing cannot be read gets the error and no run.
+	if _, err := srv.ListRuns(context.Background(), &agentv1.ListRunsRequest{}); code(err) != codes.Unauthenticated {
+		t.Errorf("no session: %v", err)
+	}
+	// With no standing function (identity off) every run is read, as before.
+	srv.SetStanding(nil)
+	if resp, err := srv.ListRuns(context.Background(), &agentv1.ListRunsRequest{}); err != nil || len(resp.GetRuns()) != 3 {
+		t.Errorf("identity off: %v %v, want 3 runs", resp.GetRuns(), err)
 	}
 }

@@ -9,7 +9,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | Rpc | Needs | Kind |
 |---|---|---|
 | `ahto.agent.v1.AgentService.Ask` | runs.dispatch | write |
-| `ahto.agent.v1.AgentService.Dispatch` | runs.dispatch | write, stream |
+| `ahto.agent.v1.AgentService.Dispatch` | network.admin | write, stream |
 | `ahto.agent.v1.AgentService.GetRun` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListAgents` | runs.dispatch | read |
 | `ahto.agent.v1.AgentService.ListRunEvents` | runs.dispatch | read |

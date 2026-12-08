@@ -943,3 +943,40 @@ the scoped grant, the journal, `Hide` and `Holds`), `TestSourceWriteByName`,
 `TestRpcWithoutANeedIsAdminOnly` (no option, `NEED_UNSPECIFIED` and an unknown value, in public
 mode too), the redirect rows in `TestFetch`, `TestEveryRpcAuthorize` over a source writer. The
 before and after of `Authorize` over every rpc is in the pull request.
+
+## 2026-12-08: `runs.dispatch` and the caller's own runs (issue #1189)
+
+Asked: serve `runs.dispatch` (bit 4) on `AgentService` and on `FunctionService.Call` (read for a
+built-in), with `GetRun`, `ListRuns` and `WatchRuns` limited to the caller's own runs for a
+non-admin. No preset gives it (D4).
+
+Found (stacked on #1188, main `496fa8cb`, 2026-12-08):
+
+- Every `AgentService` rpc declared `NEED_RUNS_DISPATCH` since chunk 3 and was admin only because
+  the bit had no row. The run row already keeps who started it (`runs.started_by`, filled from the
+  gateway's person in `agent.begin`); nothing read it back for `ListRuns`, `GetRun` or
+  `ListRunEvents`, which returned every run to whoever could call them.
+- There is no `AgentService.WatchRuns`. `FunctionService.WatchRuns` streams the runs of one
+  wasm function, with a `read` need, and the function run table keeps no starter; it is not the
+  agent run table and is left as it is. The own-runs rule covers the three agent reads.
+- `Standing` (the answer the run built-ins use) refused a credential with no `read`, and
+  `Recheck` is the long-call check for `AgentService.Dispatch` only.
+- `Authorize` journaled `call.write` for any call whose need is a write grant, which would
+  have made `ListRuns` (a read that declares `runs.dispatch`) a write in the journal.
+
+Decided: `Dispatch`, the call a peer's gateway makes with the node's key, moves from
+`NEED_RUNS_DISPATCH` to `NEED_ADMIN`: it is admin only today and its own comment says so, and
+a holder of the grant starts a run through `Run` or `Ask`, which reach a peer with the node's key
+when `on` is set. So no rpc widens beyond what the owner listed for a holder, and `Recheck`
+stays admin only. A non-admin reads the runs whose `started_by` is its own person; another
+person's run and a run that records no starter are `NOT_FOUND` to it (no tell that the run
+exists), and an admin reads all. A caller whose standing cannot be read gets that error, never
+every run. The grant is network-wide: `GrantRole` refuses a glob with it, as with `tasks.write`.
+`Standing` also lets a `runs.dispatch` holder through. `call.write` is noted only for a call
+that is not read-only.
+
+Built: the row's bit; `runs.Filter.StartedBy`; `agent.Server.SetStanding` (wired in `cli` to
+`identity.Service.Standing`), `ownerOnly` and `readable` in `src/agent/runs.go`;
+`TestRunsDispatchGrant` (every agent rpc per credential, function call per credential and
+function, the journal, `Hide` and `Holds`, `Standing`, `Recheck`), `TestRunsReadOnlyOwn`,
+`TestEveryRpcAuthorize` over a runs holder. The before and after table is in the pull request.

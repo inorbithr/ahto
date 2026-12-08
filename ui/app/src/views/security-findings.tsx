@@ -245,7 +245,7 @@ export function FindingsTab({ here }: { here: At }) {
       {aside > 0 ? (
         <p className="text-muted-foreground text-[12.5px]">
           {q.aside
-            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted or graded.`
+            ? `These ${num(total)} findings are in tests, examples or generator folders: real in the file, not issues of what the project ships, so they are not counted.`
             : `${num(aside)} ${aside === 1 ? "finding is" : "findings are"} set aside, not counted: in tests, examples or generator folders, not what the project ships.`}
         </p>
       ) : null}
@@ -589,6 +589,11 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                             <SevBadge sev={severityKey(d.maxSeverity)} />
                             <span className="font-mono text-[12px] tabular-nums">{num(k)}</span>
                             {d.kev ? <KevMark short /> : null}
+                            {d.aside ? (
+                              <span className="text-muted-foreground border-border rounded border px-1 text-[10.5px]" title={`Not counted as an issue: ${d.aside}`}>
+                                set aside · {d.aside}
+                              </span>
+                            ) : null}
                           </a>
                         ) : (
                           <span className="text-muted-foreground inline-flex items-center gap-1 text-[11.5px]">

@@ -113,10 +113,10 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if err != nil {
 		return nil, err
 	}
-	if roles&RoleTasksWrite != 0 && req.GetResource() != "" {
-		// A task request names no repository, so a scoped task grant would allow nothing
-		// (atlas/rfc/0047, D3).
-		return nil, status.Error(codes.InvalidArgument, "tasks.write is network-wide: leave resource empty")
+	if roles&(RoleTasksWrite|RoleRunsDispatch) != 0 && req.GetResource() != "" {
+		// A task or an agent request names no repository, so a scoped grant of either would
+		// allow nothing (atlas/rfc/0047, D3).
+		return nil, status.Error(codes.InvalidArgument, "tasks.write and runs.dispatch are network-wide: leave resource empty")
 	}
 	raw, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}, cur.cred, "")
 	if err != nil {
