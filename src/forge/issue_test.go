@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -128,5 +129,64 @@ func TestFindIssueSurvivesSearchLag(t *testing.T) {
 	n, _, err = c.FindIssue(context.Background(), "github.com/acme/app", marker, "01ABC", time.Now().Add(-time.Hour))
 	if err != nil || n != 5 || searches != 1 || lists != 1 {
 		t.Errorf("find = %d %v (searches %d, lists %d), want issue 5 through the scan", n, err, searches, lists)
+	}
+}
+
+// TestSecretHidesItself: a token that reaches a format verb, a Go-syntax print or a JSON
+// document by mistake prints as ***.
+func TestSecretHidesItself(t *testing.T) {
+	s := secret("ghp_CANARY")
+	b, _ := json.Marshal(struct{ T secret }{s})
+	for _, got := range []string{fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s), string(b), fmt.Sprint(&s)} {
+		if strings.Contains(got, "CANARY") || !strings.Contains(got, "***") {
+			t.Errorf("a secret printed as %q", got)
+		}
+	}
+	if s.reveal() != "ghp_CANARY" {
+		t.Error("reveal lost the text")
+	}
+}
+
+// TestTokenGoesToTheAPIHostOnly: the token is on a request to the API host, a redirect to
+// another host is not followed, and a write with no token makes no request.
+func TestTokenGoesToTheAPIHostOnly(t *testing.T) {
+	var elsewhere, requests int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere++
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the token reached another host")
+		}
+	}))
+	defer other.Close()
+	var auth string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		auth = r.Header.Get("Authorization")
+		if strings.HasSuffix(r.URL.Path, "/9") {
+			http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/timeline") {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+	}))
+	defer api.Close()
+	c := &Client{HTTP: api.Client(), GitHubAPI: api.URL, Token: func(context.Context) string { return "tok" }}
+	if _, err := c.GetIssue(context.Background(), "github.com/acme/app", 7); err != nil || auth != "Bearer tok" {
+		t.Fatalf("read: %v auth %q", err, auth)
+	}
+	_, err := c.GetIssue(context.Background(), "github.com/acme/app", 9)
+	if err == nil || elsewhere != 0 {
+		t.Errorf("redirect: err %v, other host hit %d times", err, elsewhere)
+	}
+	before := requests
+	none := &Client{HTTP: api.Client(), GitHubAPI: api.URL, Token: func(context.Context) string { return "" }}
+	if err := none.CloseIssueNotPlanned(context.Background(), "github.com/acme/app", 7); !errors.Is(err, ErrNoToken) || requests != before {
+		t.Errorf("write with no token: %v, %d requests", err, requests-before)
+	}
+	if _, _, err := none.CreateIssue(context.Background(), "github.com/acme/app", NewIssue{Title: "t"}); !errors.Is(err, ErrNoToken) {
+		t.Errorf("create with no token: %v", err)
 	}
 }

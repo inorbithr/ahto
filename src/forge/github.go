@@ -156,7 +156,7 @@ func (c *Client) github(ctx context.Context, owner, repo, sha, message string) (
 // subject names with "(#N)" when it is merged.
 func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPull, error) {
 	var pulls []ghPull
-	_, err := GetJSON(ctx, c.client(), base+"/commits/"+sha+"/pulls", c.token(), &pulls)
+	_, err := c.get(ctx, base+"/commits/"+sha+"/pulls", &pulls)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPu
 		return nil, nil
 	}
 	var pr ghPull
-	if _, err := GetJSON(ctx, c.client(), base+"/pulls/"+m[1], c.token(), &pr); err != nil {
+	if _, err := c.get(ctx, base+"/pulls/"+m[1], &pr); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return nil, nil
 		}
@@ -197,7 +197,7 @@ func pagesOf[T any](ctx context.Context, c *Client, url string, out *[]T) error 
 	url += sep + "per_page=100"
 	for i := 0; url != "" && i < pages; i++ {
 		var page []T
-		next, err := GetJSON(ctx, c.client(), url, c.token(), &page)
+		next, err := c.get(ctx, url, &page)
 		if err != nil {
 			return err
 		}
