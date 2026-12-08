@@ -69,6 +69,10 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   // sign-in never lands after it.
   const running = useRef(false);
   const again = useRef(false);
+  // "Is this server public?" is GetInfo.public (ADR 0005), asked once before the first session read: a public
+  // server has no identity service, and the UI does not request what it refuses. A failed read is not asked
+  // again here (a 401 would fire SIGNIN_EVENT, which would only run this check again).
+  const isPublic = useRef<boolean | null>(null);
   const check = useCallback(async () => {
     if (running.current) {
       again.current = true;
@@ -80,6 +84,11 @@ export function IdentityGate({ children }: { children: ReactNode }) {
         again.current = false;
         let got: SessionAnswer | null = null;
         let err: unknown = null;
+        if (isPublic.current === null) isPublic.current = await getInfo().then((i) => i.public === true, () => false);
+        if (isPublic.current) {
+          setState({ kind: "off" });
+          continue;
+        }
         try {
           got = await getSession();
         } catch (e) {
