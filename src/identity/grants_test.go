@@ -139,8 +139,8 @@ func TestTasksWriteGrant(t *testing.T) {
 			t.Errorf("hide %s: %v, want %v", h.name, got, h.hide)
 		}
 	}
-	if f.svc.Hide(reader, admit()) {
-		t.Error("an rpc that declares no need is hidden")
+	if !f.svc.Hide(reader, admit()) || f.svc.Hide(admin, admit()) {
+		t.Error("an admin-only rpc is hidden from a reader and not from an admin")
 	}
 
 	// tools/list adds a write tool for the caller that holds its grant (task_add_task for

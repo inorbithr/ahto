@@ -18,6 +18,7 @@
 package securityv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -3904,7 +3905,7 @@ var File_ahto_security_v1_security_proto protoreflect.FileDescriptor
 
 const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/security/v1/security.proto\x12\x10ahto.security.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x99\x02\n" +
+	"\x1fahto/security/v1/security.proto\x12\x10ahto.security.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x99\x02\n" +
 	"\x06Source\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
@@ -4268,18 +4269,18 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x19FINDING_ORDER_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FINDING_ORDER_EPSS\x10\x01\x12\x1b\n" +
 	"\x17FINDING_ORDER_PUBLISHED\x10\x02\x12\x19\n" +
-	"\x15FINDING_ORDER_PACKAGE\x10\x032\xb0\b\n" +
-	"\x0fSecurityService\x12u\n" +
+	"\x15FINDING_ORDER_PACKAGE\x10\x032\xd1\b\n" +
+	"\x0fSecurityService\x12y\n" +
 	"\n" +
-	"GetSources\x12#.ahto.security.v1.GetSourcesRequest\x1a$.ahto.security.v1.GetSourcesResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/sources\x12\x83\x01\n" +
-	"\x0eSyncAdvisories\x12'.ahto.security.v1.SyncAdvisoriesRequest\x1a(.ahto.security.v1.SyncAdvisoriesResponse\"\x1c\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/security/sync0\x01\x12\x8a\x01\n" +
-	"\x10SearchAdvisories\x12).ahto.security.v1.SearchAdvisoriesRequest\x1a*.ahto.security.v1.SearchAdvisoriesResponse\"\x1f\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/security/advisories\x12\x80\x01\n" +
-	"\vGetAdvisory\x12$.ahto.security.v1.GetAdvisoryRequest\x1a%.ahto.security.v1.GetAdvisoryResponse\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/advisories/{id}\x12u\n" +
+	"GetSources\x12#.ahto.security.v1.GetSourcesRequest\x1a$.ahto.security.v1.GetSourcesResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/sources\x12\x87\x01\n" +
+	"\x0eSyncAdvisories\x12'.ahto.security.v1.SyncAdvisoriesRequest\x1a(.ahto.security.v1.SyncAdvisoriesResponse\" \xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/security/sync0\x01\x12\x8e\x01\n" +
+	"\x10SearchAdvisories\x12).ahto.security.v1.SearchAdvisoriesRequest\x1a*.ahto.security.v1.SearchAdvisoriesResponse\"#\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/security/advisories\x12\x84\x01\n" +
+	"\vGetAdvisory\x12$.ahto.security.v1.GetAdvisoryRequest\x1a%.ahto.security.v1.GetAdvisoryResponse\"(\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/advisories/{id}\x12y\n" +
 	"\n" +
-	"GetPosture\x12#.ahto.security.v1.GetPostureRequest\x1a$.ahto.security.v1.GetPostureResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/posture\x12\x8c\x01\n" +
-	"\x10ListDependencies\x12).ahto.security.v1.ListDependenciesRequest\x1a*.ahto.security.v1.ListDependenciesResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/security/dependencies\x12|\n" +
-	"\fListFindings\x12%.ahto.security.v1.ListFindingsRequest\x1a&.ahto.security.v1.ListFindingsResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/security/findings\x12\x8b\x01\n" +
-	"\x0eStreamFindings\x12'.ahto.security.v1.StreamFindingsRequest\x1a(.ahto.security.v1.StreamFindingsResponse\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/findings/stream0\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/security/v1;securityv1b\x06proto3"
+	"GetPosture\x12#.ahto.security.v1.GetPostureRequest\x1a$.ahto.security.v1.GetPostureResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/posture\x12\x90\x01\n" +
+	"\x10ListDependencies\x12).ahto.security.v1.ListDependenciesRequest\x1a*.ahto.security.v1.ListDependenciesResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/security/dependencies\x12\x80\x01\n" +
+	"\fListFindings\x12%.ahto.security.v1.ListFindingsRequest\x1a&.ahto.security.v1.ListFindingsResponse\"!\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/security/findings\x12\x8f\x01\n" +
+	"\x0eStreamFindings\x12'.ahto.security.v1.StreamFindingsRequest\x1a(.ahto.security.v1.StreamFindingsResponse\"(\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/findings/stream0\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/security/v1;securityv1b\x06proto3"
 
 var (
 	file_ahto_security_v1_security_proto_rawDescOnce sync.Once

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -96,21 +97,21 @@ const NeedsMeta = "ahto/needs"
 // NeedName is the grant a need names, as the API, the refusal text and the docs spell it
 // (atlas/rfc/0047): "tasks.write" for NEED_TASKS_WRITE; "public" and "session" for the two
 // needs that are not grants.
-func NeedName(n basev1.Need) string {
+func NeedName(n optionsv1.Need) string {
 	switch n {
-	case basev1.Need_NEED_PUBLIC:
+	case optionsv1.Need_NEED_PUBLIC:
 		return "public"
-	case basev1.Need_NEED_SESSION:
+	case optionsv1.Need_NEED_SESSION:
 		return "session"
-	case basev1.Need_NEED_READ:
+	case optionsv1.Need_NEED_READ:
 		return "read"
-	case basev1.Need_NEED_TASKS_WRITE:
+	case optionsv1.Need_NEED_TASKS_WRITE:
 		return "tasks.write"
-	case basev1.Need_NEED_SOURCE_WRITE:
+	case optionsv1.Need_NEED_SOURCE_WRITE:
 		return "source.write"
-	case basev1.Need_NEED_RUNS_DISPATCH:
+	case optionsv1.Need_NEED_RUNS_DISPATCH:
 		return "runs.dispatch"
-	case basev1.Need_NEED_ADMIN:
+	case optionsv1.Need_NEED_ADMIN:
 		return "network.admin"
 	}
 	return ""
@@ -233,7 +234,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	if over.Idempotent != nil {
 		tool.Annotations.IdempotentHint = *over.Idempotent
 	}
-	if n := Needs(rpc); n != basev1.Need_NEED_UNSPECIFIED {
+	if n := Needs(rpc); n != optionsv1.Need_NEED_UNSPECIFIED {
 		// What a caller must hold to call it with identity on (atlas/rfc/0047, D6).
 		tool.Meta = mcp.Meta{NeedsMeta: NeedName(n)}
 	}
@@ -506,24 +507,24 @@ func hints(rpc *transcode.Rpc) *basev1.ToolHints {
 }
 
 // Needs is what a caller must hold to call rpc when identity is on: its
-// (ahto.base.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
+// (ahto.options.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
 // An rpc whose options cannot be read declares none, and the gateway's older rules
 // decide it. It reads the option as hints does, so a backend served by reflection,
 // whose options arrive as unknown bytes, is read the same way.
-func Needs(rpc *transcode.Rpc) basev1.Need {
+func Needs(rpc *transcode.Rpc) optionsv1.Need {
 	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
 	if opts == nil {
-		return basev1.Need_NEED_UNSPECIFIED
+		return optionsv1.Need_NEED_UNSPECIFIED
 	}
-	if !proto.HasExtension(opts, basev1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+	if !proto.HasExtension(opts, optionsv1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
 		b, err := proto.Marshal(opts)
 		again := &descriptorpb.MethodOptions{}
 		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
-			return basev1.Need_NEED_UNSPECIFIED
+			return optionsv1.Need_NEED_UNSPECIFIED
 		}
 		opts = again
 	}
-	n, _ := proto.GetExtension(opts, basev1.E_Needs).(basev1.Need)
+	n, _ := proto.GetExtension(opts, optionsv1.E_Needs).(optionsv1.Need)
 	return n
 }
 

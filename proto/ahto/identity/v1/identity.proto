@@ -14,6 +14,7 @@ syntax = "proto3";
 // this service.
 package ahto.identity.v1;
 
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
@@ -27,6 +28,7 @@ service IdentityService {
   // and the caller's origin. The device key or passkey signs it, and VerifySignIn checks
   // the signature. Needs no session and takes no input.
   rpc CreateSignInChallenge(CreateSignInChallengeRequest) returns (CreateSignInChallengeResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
       post: "/v1/identity/signin/challenge"
       body: "*"
@@ -39,6 +41,7 @@ service IdentityService {
   // hour idle. Needs no session. The one-time code is refused whenever allow_remote is
   // true, and over a remote connection.
   rpc VerifySignIn(VerifySignInRequest) returns (VerifySignInResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
       post: "/v1/identity/signin"
       body: "*"
@@ -50,6 +53,7 @@ service IdentityService {
   // session, but works over loopback only: it is refused from any other address, and
   // whenever allow_remote is true.
   rpc CreateOneTimeCode(CreateOneTimeCodeRequest) returns (CreateOneTimeCodeResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
       post: "/v1/identity/signin/code"
       body: "*"
@@ -58,6 +62,7 @@ service IdentityService {
   // Returns the caller's session and person. UNAUTHENTICATED when there is none. Works
   // for a session that needs reauthentication, so a client can read needs_reauth.
   rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/session"};
   }
@@ -66,6 +71,7 @@ service IdentityService {
   // network's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,
   // and total_size counts them all.
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/sessions"};
   }
@@ -74,6 +80,7 @@ service IdentityService {
   // Errors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is
   // no such session.
   rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option (google.api.http) = {
       post: "/v1/identity/sessions/revoke"
       body: "*"
@@ -82,6 +89,7 @@ service IdentityService {
   // Ends the caller's own session and clears the session cookie. Takes no input and
   // returns nothing. Works for a session that needs reauthentication.
   rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option (google.api.http) = {
       post: "/v1/identity/signout"
       body: "*"
@@ -93,6 +101,7 @@ service IdentityService {
   // RECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log
   // and identity is off. Takes no input.
   rpc GetAuthorityStatus(GetAuthorityStatusRequest) returns (GetAuthorityStatusResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/authority"};
   }
@@ -101,6 +110,7 @@ service IdentityService {
   // include_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token
   // reads on, and total_size counts them all.
   rpc ListPersons(ListPersonsRequest) returns (ListPersonsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/persons"};
   }
@@ -108,6 +118,7 @@ service IdentityService {
   // another person is for an admin, and NOT_FOUND for anyone else, so ids cannot be
   // probed.
   rpc GetPerson(GetPersonRequest) returns (GetPersonResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/persons/{id}"};
   }
@@ -116,6 +127,7 @@ service IdentityService {
   // may name another person. The log keeps no label or times for a credential, so those
   // stay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on.
   rpc ListCredentials(ListCredentialsRequest) returns (ListCredentialsResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/credentials"};
   }
@@ -125,6 +137,7 @@ service IdentityService {
   // otherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to
   // the membership log.
   rpc AddCredential(AddCredentialRequest) returns (AddCredentialResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option (google.api.http) = {
       post: "/v1/identity/credentials"
       body: "*"
@@ -134,12 +147,14 @@ service IdentityService {
   // is never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads
   // on.
   rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/workloads"};
   }
   // Admits a service principal by its peer id and returns it. It gets no role until
   // GrantRole gives it one (default deny). Admins only. Writes to the membership log.
   rpc AdmitWorkload(AdmitWorkloadRequest) returns (AdmitWorkloadResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/workloads"
       body: "*"
@@ -150,6 +165,7 @@ service IdentityService {
   // meaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a
   // role that is not admin or member or a ttl over the longest an invite may live.
   rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/invites"
       body: "*"
@@ -159,6 +175,7 @@ service IdentityService {
   // page_size 0 means 50, at most 200; next_page_token reads on, and total_size counts
   // them all.
   rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/invites"};
   }
@@ -169,6 +186,7 @@ service IdentityService {
   // expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
   // already.
   rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {
+    option (ahto.options.v1.needs) = NEED_PUBLIC;
     option (google.api.http) = {
       post: "/v1/identity/invites/accept"
       body: "*"
@@ -178,6 +196,7 @@ service IdentityService {
   // resource is a glob over a repository name, and empty means the whole network. Admins
   // only. Writes to the membership log.
   rpc GrantRole(GrantRoleRequest) returns (GrantRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/roles/grant"
       body: "*"
@@ -186,6 +205,7 @@ service IdentityService {
   // Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an
   // unknown grant; FAILED_PRECONDITION when it would leave the network with no admin.
   rpc RevokeRole(RevokeRoleRequest) returns (RevokeRoleResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/roles/revoke"
       body: "*"
@@ -197,6 +217,7 @@ service IdentityService {
   // personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
   // it would revoke the last admin or an invite that is used already.
   rpc Revoke(RevokeRequest) returns (RevokeResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/revoke"
       body: "*"
@@ -205,6 +226,7 @@ service IdentityService {
   // Returns the network-wide rules: the session profile and its timeouts, the outage
   // policy and the passkey authenticator rules. Takes no input.
   rpc GetNetworkPolicy(GetNetworkPolicyRequest) returns (GetNetworkPolicyResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/policy"};
   }
@@ -213,6 +235,7 @@ service IdentityService {
   // and epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.
   // FAILED_PRECONDITION when the change would refuse the caller's own passkey.
   rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/policy"
       body: "*"
@@ -221,6 +244,7 @@ service IdentityService {
   // Lists the guardians who can recover the network, the threshold, when a rehearsal last
   // passed and the quorum requests still open. Admins only. Takes no input.
   rpc ListGuardians(ListGuardiansRequest) returns (ListGuardiansResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/guardians"};
   }
@@ -228,6 +252,7 @@ service IdentityService {
   // it. The set replaces the one in force and applies once enough current guardians sign
   // the request (SignQuorumRequest). Admins only.
   rpc SetGuardians(SetGuardiansRequest) returns (SetGuardiansResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/guardians"
       body: "*"
@@ -237,6 +262,7 @@ service IdentityService {
   // throwaway successor, which proves the network can be recovered; it passes once the
   // threshold have signed (SignQuorumRequest). Admins only. Takes no input.
   rpc StartRecoveryRehearsal(StartRecoveryRehearsalRequest) returns (StartRecoveryRehearsalResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/guardians/rehearsal"
       body: "*"
@@ -249,6 +275,7 @@ service IdentityService {
   // unsigned checkpoint draft for the CA to sign offline, and with signed set commits the
   // entry the CA signed from it; those two work on any member of the authority group.
   rpc CheckpointLog(CheckpointLogRequest) returns (CheckpointLogResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/checkpoint"
       body: "*"
@@ -260,6 +287,7 @@ service IdentityService {
   // signed-in caller may hand it in. FAILED_PRECONDITION when no open request has that
   // id.
   rpc SignQuorumRequest(SignQuorumRequestRequest) returns (SignQuorumRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_SESSION;
     option (google.api.http) = {
       post: "/v1/identity/quorum/{id}/sign"
       body: "*"
@@ -269,6 +297,7 @@ service IdentityService {
   // in state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that
   // id.
   rpc CancelQuorumRequest(CancelQuorumRequestRequest) returns (CancelQuorumRequestResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/quorum/{id}/cancel"
       body: "*"
@@ -287,6 +316,7 @@ service IdentityService {
   // happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
   // answers the open request and the rotation in force.
   rpc RekeyCA(RekeyCARequest) returns (RekeyCAResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/identity/ca/rekey"
       body: "*"
@@ -297,6 +327,7 @@ service IdentityService {
   // only. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and
   // total_size counts them all.
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/audit"};
   }
@@ -304,6 +335,7 @@ service IdentityService {
   // or an archive. Admins only. Server stream: it ends after the last event up to until
   // (or now).
   rpc ExportAuditEvents(ExportAuditEventsRequest) returns (stream ExportAuditEventsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/audit/export"};
   }

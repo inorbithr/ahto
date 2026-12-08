@@ -9,6 +9,7 @@ syntax = "proto3";
 // here. There is no sign-in: a public gateway (public: true) refuses UpdateSettings.
 package ahto.settings.v1;
 
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1";
@@ -20,6 +21,7 @@ service SettingsService {
   // restart. Takes no input. Also says whether settings can be saved here (writable) and
   // why not. A setting that holds a secret is shown as a fingerprint, never its value.
   rpc ListSettings(ListSettingsRequest) returns (ListSettingsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/settings"};
   }
@@ -30,6 +32,7 @@ service SettingsService {
   // nothing to change, an unknown or locked key, or a value that does not read;
   // FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
   rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/settings"
       body: "*"

@@ -19,6 +19,7 @@ package p2pv1
 
 import (
 	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -2125,7 +2126,7 @@ var File_ahto_p2p_v1_p2p_proto protoreflect.FileDescriptor
 
 const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\n" +
-	"\x15ahto/p2p/v1/p2p.proto\x12\vahto.p2p.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n" +
+	"\x15ahto/p2p/v1/p2p.proto\x12\vahto.p2p.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n" +
 	"\x13ListNetworksRequest\"H\n" +
 	"\x14ListNetworksResponse\x120\n" +
 	"\bnetworks\x18\x01 \x03(\v2\x14.ahto.p2p.v1.NetworkR\bnetworks\"\x9e\x02\n" +
@@ -2270,24 +2271,24 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x12FinishJoinResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x19\n" +
 	"\bpsk_file\x18\x02 \x01(\tR\apskFile\x12)\n" +
-	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired2\xfd\v\n" +
+	"\x10restart_required\x18\x03 \x01(\bR\x0frestartRequired2\xb0\f\n" +
 	"\n" +
-	"P2PService\x12s\n" +
-	"\rCreateNetwork\x12!.ahto.p2p.v1.CreateNetworkRequest\x1a\".ahto.p2p.v1.CreateNetworkResponse\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/p2p/networks\x12\x88\x01\n" +
-	"\fCreateInvite\x12 .ahto.p2p.v1.CreateInviteRequest\x1a!.ahto.p2p.v1.CreateInviteResponse\"3\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/p2p/networks/{network}/invites\x12x\n" +
-	"\vJoinNetwork\x12\x1f.ahto.p2p.v1.JoinNetworkRequest\x1a .ahto.p2p.v1.JoinNetworkResponse\"&\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/p2p/networks:join\x12\x85\x01\n" +
-	"\vAdmitMember\x12\x1f.ahto.p2p.v1.AdmitMemberRequest\x1a .ahto.p2p.v1.AdmitMemberResponse\"3\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/p2p/networks/{network}/members\x12\x80\x01\n" +
+	"P2PService\x12w\n" +
+	"\rCreateNetwork\x12!.ahto.p2p.v1.CreateNetworkRequest\x1a\".ahto.p2p.v1.CreateNetworkResponse\"\x1f\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/p2p/networks\x12\x8c\x01\n" +
+	"\fCreateInvite\x12 .ahto.p2p.v1.CreateInviteRequest\x1a!.ahto.p2p.v1.CreateInviteResponse\"7\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/p2p/networks/{network}/invites\x12|\n" +
+	"\vJoinNetwork\x12\x1f.ahto.p2p.v1.JoinNetworkRequest\x1a .ahto.p2p.v1.JoinNetworkResponse\"*\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/p2p/networks:join\x12\x89\x01\n" +
+	"\vAdmitMember\x12\x1f.ahto.p2p.v1.AdmitMemberRequest\x1a .ahto.p2p.v1.AdmitMemberResponse\"7\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/p2p/networks/{network}/members\x12\x84\x01\n" +
 	"\n" +
-	"PublishLog\x12\x1e.ahto.p2p.v1.PublishLogRequest\x1a\x1f.ahto.p2p.v1.PublishLogResponse\"1\x82\xd3\xe4\x93\x02+:\x01*\"&/v1/p2p/networks/{network}/log:publish\x12|\n" +
+	"PublishLog\x12\x1e.ahto.p2p.v1.PublishLogRequest\x1a\x1f.ahto.p2p.v1.PublishLogResponse\"5\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02+:\x01*\"&/v1/p2p/networks/{network}/log:publish\x12\x80\x01\n" +
 	"\n" +
-	"FinishJoin\x12\x1e.ahto.p2p.v1.FinishJoinRequest\x1a\x1f.ahto.p2p.v1.FinishJoinResponse\"-\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/p2p/networks:finish-join\x12p\n" +
-	"\fListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x90\x02\x01\x12p\n" +
-	"\aGetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\"*\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x90\x02\x01\x12w\n" +
-	"\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"+\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x90\x02\x01\x12\x7f\n" +
+	"FinishJoin\x12\x1e.ahto.p2p.v1.FinishJoinRequest\x1a\x1f.ahto.p2p.v1.FinishJoinResponse\"1\xc2\xf3\x18\x02 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/p2p/networks:finish-join\x12t\n" +
+	"\fListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1f\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x90\x02\x01\x12t\n" +
+	"\aGetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\".\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x90\x02\x01\x12{\n" +
+	"\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"/\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x90\x02\x01\x12\x83\x01\n" +
 	"\n" +
-	"WatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\".\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x7f\n" +
-	"\vListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"-\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x90\x02\x01\x12\x8c\x01\n" +
-	"\vGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\":\x82\xd3\xe4\x93\x021\x12//v1/p2p/networks/{network}/members/{peer_id}/at\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
+	"WatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\"2\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x83\x01\n" +
+	"\vListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"1\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x90\x02\x01\x12\x90\x01\n" +
+	"\vGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\">\xc8\xf3\x18\a\x82\xd3\xe4\x93\x021\x12//v1/p2p/networks/{network}/members/{peer_id}/at\x90\x02\x01B4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3"
 
 var (
 	file_ahto_p2p_v1_p2p_proto_rawDescOnce sync.Once

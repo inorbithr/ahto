@@ -12,6 +12,7 @@ syntax = "proto3";
 // There is no sign-in. A sync writes the lake, so it is refused in public mode.
 package ahto.security.v1;
 
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
@@ -24,6 +25,7 @@ service SecurityService {
   // arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
   // lake is not open.
   rpc GetSources(GetSourcesRequest) returns (GetSourcesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/sources"};
   }
   // Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
@@ -34,6 +36,7 @@ service SecurityService {
   // INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
   // Over REST it is a server-sent event stream.
   rpc SyncAdvisories(SyncAdvisoriesRequest) returns (stream SyncAdvisoriesResponse) {
+    option (ahto.options.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/security/sync"
       body: "*"
@@ -45,6 +48,7 @@ service SecurityService {
   // advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
   // size or token, and with UNAVAILABLE while the lake is not open.
   rpc SearchAdvisories(SearchAdvisoriesRequest) returns (SearchAdvisoriesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/advisories"};
   }
   // Gets one advisory by its id or any alias, with its affected ranges, references, the
@@ -52,6 +56,7 @@ service SecurityService {
   // Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
   // that id or alias.
   rpc GetAdvisory(GetAdvisoryRequest) returns (GetAdvisoryResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/advisories/{id}"};
   }
   // Gets how safe a repository is at a commit: a grade from A to F, its findings by
@@ -60,6 +65,7 @@ service SecurityService {
   // when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
   // the repository or commit is not in the lake.
   rpc GetPosture(GetPostureRequest) returns (GetPostureResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/posture"};
   }
   // Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
@@ -68,6 +74,7 @@ service SecurityService {
   // Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
   // or commit is not in the lake.
   rpc ListDependencies(ListDependenciesRequest) returns (ListDependenciesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/dependencies"};
   }
   // Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
@@ -77,6 +84,7 @@ service SecurityService {
   // at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
   // with NOT_FOUND when the repository or commit is not in the lake.
   rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/findings"};
   }
   // Streams the findings of a repository at a commit as they are found, with the filters
@@ -84,6 +92,7 @@ service SecurityService {
   // the files are scanned, then a last message with phase done and the counts. Fails like
   // ListFindings. Over REST it is a server-sent event stream.
   rpc StreamFindings(StreamFindingsRequest) returns (stream StreamFindingsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/findings/stream"};
   }
 }
