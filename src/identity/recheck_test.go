@@ -88,7 +88,7 @@ func TestStreamEndsWhenTheGrantIsTakenBack(t *testing.T) {
 		// End the idle Recv and wait for it before Close reads the stream's error.
 		cancel()
 		if !recheck {
-			<-got
+			_ = <-got
 		}
 		s.Close()
 		g.Close()
