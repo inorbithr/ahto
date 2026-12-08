@@ -193,6 +193,9 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The server's crawls, from AddRepository and SyncRepository, reach the host they name
+	// and follow no redirect to another (issue #1239); git's own default would.
+	s.Git.NoRedirects = true
 	ctx, cancel := context.WithCancel(context.Background())
 	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{}, checked: map[string]time.Time{},
 		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
