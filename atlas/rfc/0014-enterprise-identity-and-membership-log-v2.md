@@ -4100,3 +4100,19 @@ signed in and prints a QR; any `src/identity` origin normalization. **UI** —
 button until one exists, the `127.0.0.1`→`localhost` fix, and the invite-accept screen = a
 single "Create passkey". Quick wins first (dead button, IP trap); then QR + auto-open.
 Build each as its own PR; this section is the shared contract.
+
+### Build note (2026-12-08): `ahto ui` opens the local browser signed in
+
+Built (`cli/ui.go`): `ahto ui` still mints the one-time code over loopback and prints
+`code:` and `open:`. It now also opens that URL in the default browser, best effort: only
+when stdout is a terminal, the process is not in a container (`/.dockerenv`) and, on Linux,
+a display exists. A failed launch prints a note and exits 0, so `docker exec ahto ahto ui`
+and CI stay print-only. `--print` never opens; `--url <origin>` swaps the origin in the
+address. Reuse: the repo had no browser-open helper; the opener is ~15 lines of `os/exec`
+(`open`, `xdg-open`, `rundll32`). Nothing in `src/identity` changed: loopback-only,
+single-use, five-minute codes and passkey origin rules are as before.
+
+Decided (2026-12-08): no QR in this change. The one-time code is minted and redeemed over
+loopback only, so a QR of it could not sign a phone in. A phone signs in through an invite
+link (`CreateInvite`/`AcceptInvite`, then a passkey), which is remote-safe; that is the
+next item. Not done: the invite link QR, and the code being hidden from the print-out.

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -42,4 +44,41 @@ func TestListenTarget(t *testing.T) {
 			t.Errorf("listenTarget(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestOpenLink(t *testing.T) {
+	const link = "http://127.0.0.1:8088/#abc123"
+	orig := openBrowser
+	t.Cleanup(func() { openBrowser = orig })
+
+	t.Run("opens the link and prints no QR", func(t *testing.T) {
+		var got string
+		openBrowser = func(l string) error { got = l; return nil }
+		var b strings.Builder
+		openLink(&b, link)
+		if got != link || b.Len() != 0 {
+			t.Errorf("opened %q, printed %q", got, b.String())
+		}
+	})
+	t.Run("a failed open is a note, not an error", func(t *testing.T) {
+		openBrowser = func(string) error { return errors.New("no xdg-open") }
+		var b strings.Builder
+		openLink(&b, link)
+		if !strings.Contains(b.String(), "could not open a browser: no xdg-open") {
+			t.Errorf("no note in %q", b.String())
+		}
+	})
+	t.Run("a pipe is not a terminal, so no auto-open", func(t *testing.T) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+		orig := os.Stdout
+		os.Stdout = w
+		defer func() { os.Stdout = orig }()
+		if stdoutIsTerminal() || canOpenBrowser() {
+			t.Error("a pipe counted as a terminal")
+		}
+	})
 }
