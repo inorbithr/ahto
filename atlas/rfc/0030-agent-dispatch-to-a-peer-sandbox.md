@@ -1329,3 +1329,15 @@ and keeps its folder for the sweep. (4) `sandboxRun.run` has a pointer receiver,
 scrub in `sandboxed` sees the tokens and the session. (5) `runCredential` asks a
 `(key, ok)` resolver, `ResolveRepo` answers `(id, key, ok)`: `repoKey` adapts it, for chunk 4
 to use. Tests: `TestRunCredentialFailsClean`, `TestRunCredentialSweep`.
+
+Second review fixes (2026-12-09, PR 1307): (1) `admitKey` with `keep` leaves the run key when the
+join fails, so a join whose answer was lost is still found by its key and revoked
+(`TestRunCredentialFailsClean`, case "the join's answer is lost after it happened"). (2) The
+folders moved from the temp folder to `run-credentials` in the gateway's data folder, next to the
+agent key, so a reboot or a temp cleaner keeps them; a different gateway has its own data folder.
+Not done, and why: a label on the person in the membership log. `AcceptInvite` checks the display
+name and the credential label and keeps neither ("a name is personal data the append-only log
+could not erase"; `ListCredentials`: "the log keeps no label"), so no marker exists to sweep by.
+Adding one is a log format change with a reader-version fence, a decision for the owner. Until
+then a run credential whose key folder is deleted by hand leaks its scoped read person. (3)
+`newRunKey` waits up to 5 s for its lock, so a sweep holding it for an instant does not fail a run.

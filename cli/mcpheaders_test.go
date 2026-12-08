@@ -395,7 +395,7 @@ func TestMCPHeadersWithoutAKeyNamesTheFix(t *testing.T) {
 // one repository and nothing network-wide, a different one per run, ended by its revoke, and
 // none with identity off. The node's own key and session are not touched.
 func TestRunCredential(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
 		var protocols http.Protocols
@@ -490,6 +490,7 @@ type faultConn struct {
 	err    error
 	cancel func()
 	seen   map[string]int
+	lost   bool // the call goes through, but its answer is lost: err comes back instead
 }
 
 func (c *faultConn) Invoke(ctx context.Context, method string, in, out any, opts ...grpc.CallOption) error {
@@ -500,6 +501,9 @@ func (c *faultConn) Invoke(ctx context.Context, method string, in, out any, opts
 	if strings.HasSuffix(method, "/"+c.method) && c.seen[method] == c.nth {
 		if c.cancel != nil {
 			c.cancel()
+		}
+		if c.lost {
+			_ = c.ClientConnInterface.Invoke(ctx, method, in, out, opts...)
 		}
 		return c.err
 	}
@@ -526,7 +530,7 @@ func activePersons(t *testing.T, ctx context.Context, cc grpc.ClientConnInterfac
 // join fails, the session lookup fails, or the run is cancelled in the middle of the admit.
 // Each time the key's folder is gone too.
 func TestRunCredentialFailsClean(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
 		var protocols http.Protocols
@@ -554,9 +558,11 @@ func TestRunCredentialFailsClean(t *testing.T) {
 			{"the session lookup fails", "GetSession", 1, false},
 			{"the run is cancelled mid-admit", "VerifySignIn", 2, true},
 			{"the scoping fails", "GrantRole", 1, false},
+			{"the join's answer is lost after it happened", "AcceptInvite", 1, false},
 		} {
 			rctx, cancel := context.WithCancel(ctx)
 			fc := &faultConn{ClientConnInterface: dial(t, addr), method: c.method, nth: c.nth, err: boom}
+			fc.lost = c.method == "AcceptInvite"
 			if c.cancelMidAdmit {
 				fc.cancel, fc.err = cancel, context.Canceled
 			}
@@ -579,7 +585,7 @@ func TestRunCredentialFailsClean(t *testing.T) {
 // revokes it and removes the folder. A run that lives (its lock is held) and a person that
 // is no run credential (an agent member) are never touched.
 func TestRunCredentialSweep(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
 		srv := httptest.NewUnstartedServer(h)
 		var protocols http.Protocols

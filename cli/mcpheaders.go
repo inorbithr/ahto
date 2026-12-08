@@ -251,6 +251,13 @@ func lockAgentKey(ctx context.Context, keyPath string) (func(), error) {
 // admitAgentKey makes the agent credential at keyPath and has the owner admit it with g's
 // grants. The key file is removed again when the join fails, so the next call tries again.
 func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string, g identity.AgentGrants) (string, error) {
+	return admitKey(ctx, cfg, cc, addr, keyPath, self, g, false)
+}
+
+// admitKey is admitAgentKey; with keep a failed join leaves the key file, since the gateway
+// may have made the person and lost the answer, and only the key finds that person again
+// (a run credential's caller removes the key once it knows the person is gone).
+func admitKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface, addr, keyPath, self string, g identity.AgentGrants, keep bool) (string, error) {
 	owner, err := localSession(ctx, cfg, cc, addr)
 	if err != nil || owner == "" {
 		return "", err
@@ -272,7 +279,9 @@ func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 		err = identity.JoinWithKey(ctx, cc, k, inv.GetToken())
 	}
 	if err != nil {
-		_ = os.Remove(keyPath)
+		if !keep {
+			_ = os.Remove(keyPath)
+		}
 		return "", fmt.Errorf("could not admit the agent credential: %w", plain(err))
 	}
 	return identity.SignIn(ctx, cc, k, "", self)
@@ -282,7 +291,14 @@ func admitAgentKey(ctx context.Context, cfg Settings, cc grpc.ClientConnInterfac
 // key and a lock held while its run lives. It is what makes a run credential recognisable:
 // a sweep revokes the person whose key a folder holds, and no other person. A run killed
 // with the gateway leaves its folder, and the next run's sweep ends it.
-func runCredentialsDir() string { return filepath.Join(os.TempDir(), "ahto-run-credentials") }
+// It is in the gateway's data folder, next to the agent key, so a reboot or a temp cleaner
+// does not lose it; with no data folder it falls back to the temp folder.
+func runCredentialsDir() string {
+	if k := lakedir.AgentKey("member"); k != "" {
+		return filepath.Join(filepath.Dir(k), "run-credentials")
+	}
+	return filepath.Join(os.TempDir(), "ahto-run-credentials")
+}
 
 // revokeTimeout bounds the calls that end a run credential, which must not hang a run's end.
 const revokeTimeout = 30 * time.Second
@@ -330,7 +346,7 @@ func runCredential(cfg Settings, cc grpc.ClientConnInterface, addr string, resol
 			rc.release()
 		}
 		read, _ := identity.ParseAgentGrants("member")
-		session, err := admitAgentKey(ctx, cfg, cc, addr, rc.keyPath(), self, read)
+		session, err := admitKey(ctx, cfg, cc, addr, rc.keyPath(), self, read, true)
 		if err == nil && session != "" {
 			err = scopeRunKey(ctx, cfg, cc, addr, session, key)
 		}
@@ -364,7 +380,7 @@ func newRunKey() (*runKey, error) {
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // inside the run's own folder
 	if err == nil {
-		err = filelock.Lock(context.Background(), f, 0)
+		err = filelock.Lock(context.Background(), f, 5*time.Second) // a sweep may hold it for an instant
 	}
 	if err != nil {
 		_ = os.RemoveAll(dir)
