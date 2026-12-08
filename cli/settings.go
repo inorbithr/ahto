@@ -795,13 +795,24 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 	})
 }
 
-// adminOf says whether the caller of a context is an admin, from the grants GetInfo
-// reports; nil without sign-in.
+// adminOf says whether the caller of a context is an admin network-wide, for the settings
+// that hide server paths from anyone else; nil without sign-in.
 func adminOf(m *member) func(context.Context) bool {
 	if m == nil {
 		return nil
 	}
-	return func(ctx context.Context) bool { return slices.Contains(m.svc.Grants(ctx), "network.admin") }
+	return adminFrom(m.svc.Standing)
+}
+
+// adminFrom builds the settings admin check on identity's Standing: a signed-in person who
+// holds admin network-wide. A grant scoped to one repository does not count, and Standing's
+// answer for identity off (no person, admin) does not either: it would show a public
+// gateway's paths to everyone.
+func adminFrom(standing func(context.Context) (string, bool, error)) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		person, admin, err := standing(ctx)
+		return err == nil && admin && person != ""
+	}
 }
 
 // setGoMemoryLimit sets the Go heap's soft limit (lake.Limits.GoMemoryLimit) from the
