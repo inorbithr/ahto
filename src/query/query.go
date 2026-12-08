@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,9 @@ type Engine struct {
 	// spill is the temporary spill folder open made, removed on Close; empty when the
 	// caller named one.
 	spill string
+	// memory is the engine's memory_limit and threads its thread count, as openViews set them.
+	memory  string
+	threads int
 	// derived is whether path_changes matches changes, so browse.go reads it.
 	derived bool
 
@@ -225,7 +229,23 @@ func (e *Engine) makeMacros(ctx context.Context) error {
 // Open reads the lake's current manifest and opens an engine over it. A table with no
 // files is an empty view with its columns.
 func Open(ctx context.Context, l *lake.Lake) (*Engine, error) {
-	return open(ctx, l, false, "")
+	return open(ctx, l, false, "", queryMemory(l))
+}
+
+// queryMemory is the memory_limit of the engine that answers queries.
+func queryMemory(l *lake.Lake) string { return l.Settings().Limits.QueryLimit(lake.HostMemory()) }
+
+// stageMemory is the memory_limit of an engine a stage opens next to it: the one place the
+// stage share is chosen (lake.limits.stage_memory, else half of query_memory).
+func stageMemory(l *lake.Lake) string { return l.Settings().Limits.StageLimit(lake.HostMemory()) }
+
+// OpenStage is Open for a stage of a run (the parse stage's candidates and measure): an
+// engine that opens next to the one that answers queries, so it gets the share of
+// lake.limits.stage_memory that stageMemory gives, and a stage opens one at a
+// time. Together with the gateway's engine the two stay within what Limits.GoMemoryLimit
+// leaves for DuckDB.
+func OpenStage(ctx context.Context, l *lake.Lake) (*Engine, error) {
+	return open(ctx, l, false, "", stageMemory(l))
 }
 
 // functions are the Go functions every query may call.
@@ -236,15 +256,63 @@ var functions = []duckdb.Function{
 	duckdb.Scalar3("file_role", func(_ context.Context, path, language string, generated bool) (string, error) {
 		return filerole.Of(path, language, generated), nil
 	}),
+	// decl_signature(line, name, signature) is the declaration as written, up to its body: see DeclSignature.
+	duckdb.Scalar3("decl_signature", func(_ context.Context, line, name, signature string) (string, error) {
+		return DeclSignature(line, name, signature), nil
+	}),
+}
+
+// DeclSignature is the signature of a declaration as written: the text of its own line
+// before the name (func (s *Server) , export async function ), the name, and the parsed
+// signature (type parameters, parameters and results, whitespace collapsed). The line is
+// the declaration's name line; when the signature does not follow the name there (an arrow
+// function, a type, a multi-line header) the line itself is answered, trimmed and without
+// a trailing opening brace. An empty line (the file text is not held) gives the name and the
+// parsed signature, as stored.
+func DeclSignature(line, name, signature string) string {
+	return capSignature(declSignature(line, name, signature))
+}
+
+// maxSignature is the most bytes of a signature answered: a minified file has one huge line.
+const maxSignature = 300
+
+func capSignature(s string) string {
+	if len(s) <= maxSignature {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxSignature], "") + "..."
+}
+
+func declSignature(line, name, signature string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return name + signature
+	}
+	if signature != "" {
+		for i := strings.LastIndex(line, name); i >= 0; i = strings.LastIndex(line[:i], name) {
+			rest := line[i+len(name):]
+			if i > 0 && isIdentByte(line[i-1]) || strings.HasPrefix(rest, " ") || !strings.HasPrefix(rest, signature[:1]) {
+				continue
+			}
+			return line[:i] + name + signature
+		}
+	}
+	return strings.TrimSpace(strings.TrimSuffix(line, "{"))
+}
+
+func isIdentByte(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }
 
 // open is Open. With raw, each view has every row of its files: removed repositories are
 // not hidden and the latest tables keep their history, as storage gc needs. spill, when
 // set, is where DuckDB spills what does not fit in memory. When it is empty the engine
-// spills into a folder of its own under the system temporary folder, removed on Close:
-// DuckDB's own default is .tmp in the working directory, which a service may not write
-// (systemd ProtectSystem=strict runs ahto serve in a read-only /).
-func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, error) {
+// spills into a folder of its own under the lake's tmp/, removed on Close, else under the
+// system temporary folder (spillFolder): DuckDB's own default is .tmp in the working
+// directory, which a service may not write (systemd ProtectSystem=strict runs ahto serve in
+// a read-only /), and a system temporary folder on a tmpfs makes spill memory (#1209).
+// memory is the engine's memory_limit.
+func open(ctx context.Context, l *lake.Lake, raw bool, spill, memory string) (*Engine, error) {
 	defer perf.Span(ctx, "engine.open")()
 	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
@@ -255,7 +323,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, views, l.Settings().Limits.QueryMemory, spill)
+	e, err := openViews(ctx, views, l.Settings().Limits, memory, spill, l.TmpDir())
 	if err != nil {
 		return nil, err
 	}
@@ -314,13 +382,14 @@ func (v *lazyView) get() (string, error) {
 // gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
 // Every lake table is missing from it, and LockDown lets it read no file.
 func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
-	return openViews(ctx, map[string]*lazyView{}, s.Limits.QueryMemory, "")
+	return openViews(ctx, map[string]*lazyView{}, s.Limits, s.Limits.QueryLimit(lake.HostMemory()), "", lake.TmpDir(s.Dir))
 }
 
 // openViews opens DuckDB with views as the lake's tables, and the run views, limited to
-// memory and spilling into spill (see open). The caller sets the engine's lake, manifest,
-// directory and derived.
-func openViews(ctx context.Context, views map[string]*lazyView, memory, spill string) (*Engine, error) {
+// memory and to the threads lim.EngineThreads gives for it, and spilling into spill, or,
+// when that is empty, into a folder under tmp (see open and spillFolder). Every engine is opened here. The caller sets the engine's lake, manifest, directory
+// and derived.
+func openViews(ctx context.Context, views map[string]*lazyView, lim lake.Limits, memory, spill, tmp string) (*Engine, error) {
 	// The run views read the live run table through their table functions, and only in a
 	// query the caller was admitted to (runs.go).
 	for _, v := range runs.Views {
@@ -330,15 +399,19 @@ func openViews(ctx context.Context, views map[string]*lazyView, memory, spill st
 	own := ""
 	var err error
 	if spill == "" {
-		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
+		if own, err = spillFolder(tmp); err != nil {
 			return nil, fmt.Errorf("query: spill folder: %w", err)
 		}
 		spill = own
 	}
+	warnTmpfs(spill)
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
 	s.MemoryLimit = memory
+	var rule string
+	s.Threads, rule = lim.EngineThreads(runtime.GOMAXPROCS(0), memory, lake.HostMemory())
+	logThreads(s.Threads, runtime.GOMAXPROCS(0), memory, rule)
 	endDB := perf.Span(ctx, "engine.duckdb")
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
 		Functions: slices.Concat(functions, runFunctions()),
@@ -360,7 +433,8 @@ func openViews(ctx context.Context, views map[string]*lazyView, memory, spill st
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, spill: own, views: views}
+	e := &Engine{db: db, spill: own, views: views, memory: memory, threads: s.Threads}
+	observed(e, true)
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting
@@ -525,6 +599,7 @@ func bySchema(paths []string) ([][]string, error) {
 // Close closes the database.
 func (e *Engine) Close() error {
 	err := e.db.Close()
+	observed(e, false)
 	if e.spill != "" {
 		err = errors.Join(err, os.RemoveAll(e.spill))
 	}

@@ -28,6 +28,9 @@ type Settings struct {
 	// Path is the DuckDB file of the store. The default is runs/runs.duckdb in ahto's
 	// data folder ($XDG_DATA_HOME/ahto, or ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Limits cap the table's DuckDB threads and memory. The node sets them at open time from
+	// lake.Limits.StoreEngine; they are not a setting.
+	Limits duckdb.StoreLimits `yaml:"-"`
 	// Lease is how long a run the node holds stays its own without a renewal. The node
 	// renews it every third of that while the run lives. Default DefaultLease.
 	Lease time.Duration `yaml:"lease"`
@@ -106,7 +109,7 @@ type Store struct {
 // duckdb.StoreFile). Of the settings it reads only the path: the lease, the expire
 // interval and the keep are the node's to apply.
 func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
-	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "run", Migrations: "runs", Key: "runs.path", Path: s.Path, Private: true})
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "run", Migrations: "runs", Key: "runs.path", Path: s.Path, Private: true, Limits: s.Limits})
 	if err != nil {
 		return nil, err
 	}

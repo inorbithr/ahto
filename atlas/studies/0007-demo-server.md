@@ -2071,6 +2071,60 @@ Decision: the worker count is now the smallest of `lake.parse.workers` (0 derive
 
 Not proven: the demo unit's 9.96 GB, which these runs did not reproduce.
 
+## DuckDB threads and the engines of a stage (2026-12-07, #1124)
+
+Asked: #1118's follow-up measured Supersede at 3.11 GiB with 48 CPUs and 1.66 GiB with DuckDB's threads capped at 8 (23 GB of parse tables), and found that nothing sets DuckDB's thread count and that every `query.Open` is its own engine with the whole `query_memory`, while the Go limit subtracts `query_memory` once.
+
+Found in the code (2026-12-07): the parse stage's engines never run at the same time. `candidates` and `measure` close their engine before the run goes on, and `Supersede` opens and closes its own at the end of each slice. So a parse run adds at most one engine to the gateway's. Sharing one engine for the whole run does not fit: an engine reads the manifest as it was when it opened, Supersede needs the raw views and the run's own spill folder, and the manifest changes after every slice. The simpler sound rule is a share: an engine a stage opens (candidates, measure, Supersede, derive, compaction, gc, login resolution, the seen check) gets `lake.limits.stage_memory`, by default half of `query_memory` (`Limits.StageLimit`, chosen in one place, `stageMemory` in the query package). `Limits.DuckDBBytes` is the gateway's engine plus that share, held to half of the host (both cut by one factor when over), and `Limits.GoMemoryLimit` subtracts it, so the Go limit is never under a quarter of the host and a quarter is free for what no budget counts. The default `query_memory: 50%` plus its half share is 75%, so it now runs as 33% and 17%. On a 10 GiB unit with `query_memory: 3GB` the derived Go limit goes from 5.0 to 3.3 GiB; the demo sets `GOMEMLIMIT=4GiB` itself and is not changed. `ParseWorkers` counts the gateway's engine and not the stage share, because a stage engine never runs while the workers parse; its worker count on a derived Go limit rises (64 CPUs, 10 GiB, `query_memory: 3GB`: 10 to 15).
+
+Decision: every engine is opened in `openViews`, which sets the thread count from `Limits.EngineThreads`: `lake.limits.query_threads` when set, else the CPUs, or fewer when the engine's memory holds fewer at 256 MiB per thread. A 3GB engine gets 11 threads on 48 CPUs and the half share 5; a query worker (a quarter of `query_memory`) gets 2 or 3. One `query: engine threads` line, with `chosen_by`, is logged per distinct choice and process.
+
+Measured 1, a Linux test host (48 CPUs): torvalds/linux at depth 1 through a rate-limited proxy, `ahto serve` in a 10G memory scope with `GOMEMLIMIT=4GiB`, `query_memory: 3GB`, `syntax_nodes` off, 12 parse workers, a query every two seconds; 65,880 source files. Peak is RssAnon of every process in the scope, sampled every 50 ms. "A" is a parse of a crawled lake, "B" a second sync after the tree-sitter parse version was raised, so Supersede runs. Two runs each:
+
+| Case | Binary | Peak anon (GiB) | Sync wall (s) |
+|---|---|---|---|
+| A parse | main | 4.28, 4.05 | 28, 34 |
+| A parse | head | 4.50, 3.53 | 30, 42 |
+| B reparse | main | 4.22, 3.41 | 30, 36 |
+| B reparse | head | 3.52, 3.66 | 44, 32 |
+
+The peak there is the Go heap at its limit, and the runs differ by more than main and head do. That lake is too small for Supersede to matter.
+
+Measured 2, the same host and limits, the lake of #1124's measurement rebuilt: golang/go at depth 1 crawled and parsed once (12,238 Go blobs, 36 MB of parse tables), then every parse table file copied 640 times under new blob ids with a scratch tool, 27.3 GB of parse tables. A second sync after the Go parse version was raised parses every Go blob again and runs Supersede over all of it, inside `ahto serve`, with a query every two seconds. (This forces the reparse by a version bump, not by `--rebuild`; the code path is the same, the blobs are listed as reparsed.) Peak anonymous memory of the scope, and the time of the parse stage (`crawl: parsed ... took`, which includes Supersede):
+
+| Case | Peak anon (GiB) | Parse stage (s) | Outcome |
+|---|---|---|---|
+| main | 3.93, 3.87 | 6.4, 5.8 | done; 6 queries refused in one run |
+| head, default share (1.4 GB, 5 threads) | 2.56, 3.27 | 9.3, 8.6 | done; every query answered |
+| head, `stage_memory: 700MB` (2 threads) | 2.58 | 16.8 | done |
+| head, `stage_memory: 350MB` (1 thread) | 2.52 | 25.9 | done |
+
+Supersede succeeded on head at the default share and at a quarter of it, so the default has a margin of more than 4. The thread cap costs time (about 45% on the parse stage at 5 threads, 3x at 1 thread). In every run, main and head alike, the compaction that follows the parse stage reports "could not compact the small files" with an out-of-memory error (main: parse_status at 2.7 GiB used; head: parse_status or imports at the share), a warning that leaves the files as they are: the 640 copies are 640 small files per table, which the lake would not have.
+
+Measured 3, the shape of the public demo's incident (2026-12-07): `taskset -c 0-7` (8 CPUs), `systemd-run --user --scope -p MemoryMax=10G`, `GOMEMLIMIT=4GiB`, no `GOMAXPROCS`, `query_memory: 3GB`, `lake.parse.workers: 4`, `syntax_nodes` off. The lake: golang/go crawled and parsed once, the parse tables copied 640 times under new blob ids (27.4 GB), and path_changes grown to 1.1 GB in 5,501 files averaging 200 KB (the compaction rule takes a table of more than 64 files under 1 MiB each). `ahto serve`, then a sync after a Go parse version bump (it crawls, compacts, parses with Supersede), a query every two seconds. On main DuckDB reports 48 threads under that 8-CPU affinity (head: 8 for the gateway's engine, 5 for a stage engine, 2 for a query worker). Peak anonymous memory of the scope in GiB per phase, two runs each:
+
+| Phase | main | head |
+|---|---|---|
+| before the sync | 0.54, 1.38 | 1.22, 1.22 |
+| crawl, derive and compaction | 4.13, 3.79 | 2.26, 2.28 |
+| parse with Supersede (22 to 24 s) | 2.65, 2.27 | 2.39, 2.45 |
+| rest of the job | 2.43, 2.13 | 1.96, 2.27 |
+| whole run | 4.13, 3.79 | 2.39, 2.45 |
+
+Sync wall time 30 s on main, 27 s on head. Neither was OOM-killed. Both hit the same DuckDB error as the demo, "Out of Memory Error" while rewriting path_changes in the compaction that follows the crawl (main at 2.8 GiB of 2.7 GiB, head at the 1.3 GiB share), and both left the files as they were. Every query was answered on head; on main one run refused 14 queries (resource exhausted). The demo's 8.3 to 10 GB was not reproduced (main peaked at 4.1 GiB here, on a smaller path_changes), but the phase that the demo's OOM error came from is the one the thread cap cuts most (4.1 to 2.3 GiB), and parse with Supersede is unchanged. The compaction of a table this size fails with half of `query_memory` as it does with all of it: a follow-up.
+
+Not proven: the 9.96 GB of the demo, and compaction or derive on a real large lake under half of `query_memory` (compaction fails at 3GB too on this one).
+
+## The small stores keep DuckDB's defaults (2026-12-08, #1170)
+
+Asked: after #1145 every lake engine takes its threads from `Limits.EngineThreads` and a memory limit from the budgets, but the task store, the run table and the debug store open through `adapters/duckdb.OpenStore` with `Threads: 0` and no memory limit. They keep DuckDB's defaults: a thread per host core and 80% of host memory.
+
+Found in the code (2026-12-08): `OpenStore` has three callers, `task.Open`, `runs.Open` and `debug.Open` (opened in cli/settings.go and cli/task.go, plus the remote-ingest open). None of the three packages knows `lake`, and `lake` does not import the DuckDB adapter, so the rule is passed in rather than imported.
+
+Decision: `Limits.StoreEngine` (src/lake/settings.go) is the one rule for a store. Memory is the query budget (`budgets`, so cut with the stage share) divided by `StoreDivisor` (8), at least 128 MiB. Threads are `EngineThreads` for that memory, at most `StoreMaxThreads` (4), so even `query_threads: 32` does not give a metadata store 32. A 10 GiB host with the default `query_memory` gives a store 436906KiB and 1 thread; a large host gives 4. The cli computes it once (`storeLimits`) and hands it to each store as `Settings.Limits` (`duckdb.StoreLimits`, not a YAML key); `OpenStore` applies it at open. A zero `StoreLimits` still leaves DuckDB's defaults, which is what tests and `query_memory` that is not a size get.
+
+Built: `TestStoreEngine` (the rule), `TestOpenStoreLimits` (a store opened under 2 threads and 256MiB reports `current_setting('threads')` 2 and its memory limit). Follow-up #1173 (2026-12-08): `OpenStore` also logs one debug line per store, `store opened`, with `store`, `path`, and the `threads` and `memory_limit` DuckDB reports back from `current_setting`, through the package-wide zerolog logger. A log line, not a status field, because the stores have no status surface of their own and the query engine line is a log too. `TestOpenStoreLimits` reads the line back.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
@@ -2115,3 +2169,266 @@ build host, under four code searches and two History-style listings: 1.94 GB wit
 against 2.40 GB with the old script. The host's memory is large, so the old defaults did not
 reach the Mac's 20 GB in this short workload; the limits are a ceiling, not a measured cure.
 The Mac's growth was not reproduced.
+
+## Local Docker gateway in an OOM restart loop, and MCP with sign-in on (2026-12-07)
+
+Asked: get the MCP server of the local ahto (the `ahto` container on the Mac, Colima VM with
+6 GiB and 4 CPUs, host network, `serve --listen 127.0.0.1:8088`, image `ahto:89a3d358`, 37
+commits behind main) answering again, for a test of the `dogfood` p2p network.
+
+Found, 2026-12-07 about 19:10 to 19:20 UTC:
+
+- The restart loop itself (1,896 restarts, every 11 to 14 s, `OOMKilled=false`, exit 0) is
+  recorded in "A restart loop of serve was invisible (#1148)". New here: the VM's kernel log
+  named the cause, `global_oom`, `Killed process (ahto) anon-rss:5734676kB`. The container had no
+  memory limit, so the gateway sized its shares from the VM's 6 GiB and reached 5.7 GiB of
+  resident memory within about 12 seconds, 1 to 4 seconds after `gateway is listening`.
+- Mitigation: the old container was renamed `ahto-oom-89a3d358` (kept) and the same image,
+  volume, mounts and command were started with `--memory 4500m --memory-swap 4500m` and the
+  limits of "Dev gateway memory on a laptop", except `GOMEMLIMIT=1536MiB` and
+  `AHTO_LAKE_LIMITS_QUERY_MEMORY=1500MB` (that section has 2GB; `search_memory` is the same
+  512MiB). Result: healthy after 20 seconds, 0 restarts in 5 minutes, resident memory 3.05 GiB at
+  rest and 3.68 GiB at the peak, above the 3.5 GiB the three limits add up to, so some memory
+  sits outside them. With 512 MiB the log repeats `the code and search indexes do not fit in
+  search_memory` for four repositories.
+- With `authority.member: true` every call needs a session, on loopback too: REST and MCP
+  tool calls from inside the container at `127.0.0.1:8088` answered 401 `sign in first`
+  (`tools/list` and `initialize` answer without one). docs/identity.md ("When it applies")
+  says a loopback gateway without `allow_remote` never asks; docs/mcp.md ("When the gateway
+  has sign-in on") says every call needs a session. The gateway does what mcp.md says.
+- Observed on the older binary (v0.2.0-30-gd2ae2e34), fixed by #1150: `ahto setup --agent
+  claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto" --agent-role
+  owner` wrote the helper `docker exec
+  ahto ahto mcp-headers`. Inside the container that command dials `protocol.listen`, which is
+  the default 127.0.0.1:8080 because the port is given to `serve` as a flag, and fails with
+  `the gateway at 127.0.0.1:8080 did not answer`. Claude Code still shows the server as
+  connected, since `initialize` needs no session; every tool call would answer `sign in
+  first`. With `--listen 127.0.0.1:8088` added to the helper it signs in and
+  `source_list_repositories`, `GET /v1/p2p/networks/dogfood/members` and `.../self` answer.
+- The same run wrote the entry to Claude Code's user scope; docs/mcp.md says a local-scope
+  entry for the folder it ran in. The folder was not a git repository.
+- p2p at the time: `dogfood` has 2 live members, `mac-docker` (this node) and a cluster node,
+  which was connected inbound through the VM's port forward, so its address reads
+  `/ip4/127.0.0.1/tcp/43670`. This node's own dial to a cluster node fails: the log holds only
+  its pod address <pod address>:4100, which the Mac cannot reach. This node's `reachability`
+  stays `unknown` and its routing table has 1 entry.
+
+Decided: keep the limits on the local container as the mitigation, and register the server by
+hand with the corrected helper (`claude mcp add-json -s user ahto` with `headersHelper`
+`docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088`).
+
+Not done: no code change. The helper's `--listen` gap is fixed on main by #1150 (the helper now
+finds the gateway's port). Open: the setup scope against the docs; docs/identity.md
+against docs/mcp.md on loopback; a cluster node announcing an address peers outside its cluster
+can dial; the local image is still 37 commits behind main; what holds the memory outside the
+three limits.
+
+## A restart loop of serve was invisible (2026-12-07, #1148)
+
+Asked: the local Docker gateway was killed by memory every 11 to 14 s, 1,896 times over 15 hours, and nothing said so. `docker inspect` showed `OOMKilled=false`, exit 0 and health `starting`; `docker ps` showed "Up 6 seconds". An agent found it only because MCP did not answer (numbers on #1118). Wanted: the gateway says it loops (log, GetInfo, `/healthz?verbose`, `ahto serve --status`), a cgroup OOM is named, and the Docker docs show `--memory` and the limit settings.
+
+Found: `serve` kept no record of its starts. The one cgroup reader is `src/internal/sysmem` (the memory.max walk behind `lake.HostMemory`, the Go heap limit, the parse worker count and `nodestats`); `src/internal/cgroup2` is a different job (ending sandbox groups) and reads no memory file. `/healthz` answered a fixed `{"status":"ok"}`. The VM had no container limit, so the kill was the machine's and left no counter in any cgroup. A container made anew at each restart also starts with `oom_kill 0`, so a counter read at start can miss a kill that happened in the last run's cgroup.
+
+Decided: `src/restartlog` keeps one JSON file beside the lake (`serve-starts.json`): at most 16 start times since the last clean stop, a heartbeat (3 s) with the last cgroup `memory.current`, `memory.max` and `oom_kill`, written through a temporary file and a rename (`atomicfile`). A clean stop (the signal that ends `serve`, not a failure) empties it. A start that finds 3 or more starts within 10 minutes logs one ERR line; the cause is the cgroup `oom_kill` rise if there is one, else the last run seen at 90% or more of its limit (the case of a cgroup made anew), else on Linux that there is no container limit, with `--memory` and the three limit settings named. `sysmem` gained `OwnCgroup` (limit, `memory.current`, `oom_kill`) and the old limit reader is a view of it, so there is still one reader. `GetInfoResponse` gained `restarts_recent` (17) and `last_unclean_stop` (18).
+
+Built: the package, the proto fields, `/healthz?verbose`, the `serve --status` lines, the docs (getting started, configuration, the compose file with `mem_limit`). Not done: the owner's local update script (item 4 of the issue), which writes only a log line when it rolls back.
+
+### A client finds the gateway's port (2026-12-07, #1150)
+
+Asked: a command run beside a gateway started with `serve --listen <other port>` (a `docker exec`, no `protocol.listen` in settings) dialed 127.0.0.1:8080 and failed, and `task` reported its store as locked first. Found: `gatewayListen` read only `--listen` and `protocol.listen`, and settings loading fills `protocol.listen` with the default, so a recorded address can only win over the default value. Decided: the restart record also keeps the listen address of the running gateway (cleared by a clean stop); the order is flag, a `protocol.listen` that is not the default, the recorded address, the default. A dial failure says in one line that `--listen` or `AHTO_PROTOCOL_LISTEN` names another address (one helper, `dialFailed`, for the three places that said "did not answer"). A killed gateway leaves its address; a client then gets that one-line failure.
+
+## A member in Kubernetes known only by its pod address (2026-12-07, #1131)
+
+Asked: issue #1131. Found on a two-member network (a Docker node on a laptop and a pod): the
+laptop's log said `member not reached` on every start with a raw list of dials, among them its
+own `127.0.0.1:4100` (`dial to self attempted`) and the pod's private address (timeout). The link
+existed only because the pod dialed in. `self` reported `reachability: unknown`. The pod
+advertised its pod address and loopback; the laptop stored both.
+
+Found in code (src/p2p): `announce` already replaced the advertised list through libp2p's
+`AddrsFactory`, and the chart already took `config.p2p.announce`; nothing filtered what a peer told
+us. libp2p's `manet` helpers had loopback, IPv6 link-local and unspecified checks; IPv4 link-local
+was the only gap (one `netip` check next to them). No second address-filtering implementation was
+found in the repo.
+
+Decided: one filter (`localOnly` in addrs.go over `manet`) used three ways.
+1. The connection gater refuses to dial a loopback or link-local address, or one of the node's own
+   addresses, unless the node has no other address of its own (a loopback-only node, a client), so
+   existing single-host setups and tests keep working. The peerstore is pruned of such addresses
+   before a member dial, and loading or saving `<id>.addrs` drops them.
+2. A node without `announce` advertises its addresses minus loopback and link-local when it has
+   others; with `announce` it advertises those only (already so; now tested). The chart gained
+   `p2p.announceHost`, `p2p.announcePort` and `p2p.announce`, which it writes into the config.
+3. `GetSelf.private_only` and `ListMembers.no_dialable_address` (new proto fields), a note in
+   `ahto p2p status`, and one `no dialable address known` reason in the `member not reached` log.
+
+Not decided here: relay (`/p2p-circuit`) as a fallback, and reading the Service address from the
+cluster; neither is built. Built and proven: unit tests for the filter, the self-dial refusal and the
+announce test in src/p2p/addrs_test.go, a two-node run on a Linux host, `helm lint` and
+`helm template` for the new values (`ci/p2p-announce-values.yaml`).
+
+## The public demo killed for memory about 3 minutes after every start (2026-12-08, #1174)
+
+Asked: stop the public demo from being OOM-killed about 3 minutes after each start.
+
+Found (issue #1174 measurement, 2026-12-08): the unit (10 G limit) was killed about every
+3 minutes. Anonymous memory was 4.2 to 5.4 GiB during the startup warm and 7.5 GiB just
+before the kill. The gateway reached 6.5 to 7.6 GB resident (about 3.2 GB file-backed
+mappings, 3.4 to 4.3 GB anonymous), and in one cycle a `git` child reached 5.4 GB.
+`indexHeads` (author warm-up over the git history, head file index, `IndexHeadUses`) runs
+from "heads ready" and was not behind the heavy slot, so it overlapped the security warm and
+the "search indexes last" loop, which are.
+
+Reproduction on a Linux host, a copy of a lake of 7 repositories (golang/go,
+kubernetes/kubernetes, nodejs/node, tokio, and small ones; no kernel or rust repository was
+on the host, and nothing was cloned), the gateway in a 10 G scope with GOMEMLIMIT 4GiB,
+query_memory 3GB, `--pprof-listen`, sampled every second:
+
+- The scope peaked at 5.1 GiB anonymous and 5.3 GiB resident. It did not reach the demo's
+  7.5 GiB, so the kill itself was not reproduced; the larger repositories are what the demo
+  adds.
+- At the peak the Go heap in use was 1.3 GB (`buildCodeIndex`, `buildSymbols`, string
+  clones). About 3.5 GB of the resident size was outside the Go heap: DuckDB memory under
+  query_memory, which GOMEMLIMIT does not count. It stayed at about 4.4 GiB after the warm,
+  so most of the footprint is the engine and the held indexes, not a transient.
+- The overlap is real: the head uses join, the head file index and the author walk ran while
+  the security warm and the index builds held the slot.
+
+Decided: the smallest change that reuses what exists. The author warm-up (per repository,
+`Server.heavily`) and `IndexHeadUses` now take the heavy slot (`acquireHeavy`), so only one
+memory-heavy startup step runs at a time. The head file index stays outside the slot, since
+a read waits on it, and `state.indexed` now closes when the head files are built, not after
+the author warm-up, so a read never waits for the slot. Test:
+`TestIndexHeadsWaitsForHeavySlot` (fails before, passes after).
+
+Measured on the same lake, before and after: see the PR. The change lowers the peak but does
+not remove the baseline of DuckDB and the held indexes; on a host with the kernel and rust
+repositories lower `lake.limits.query_memory` and GOMEMLIMIT (below the 10 G unit limit
+by the sum of DuckDB, the Go heap, the mapped files and one git child).
+
+Not proven: the kill on the demo's own repositories after this change.
+
+### Follow-up: a build that ends at its limit waited for git (2026-12-08, #1174)
+
+Asked: lower the startup memory peak of the gateway in code (the demo's memory settings are
+tracked in #1176). Leads: the `too_big` guard in `buildCodeIndex`, the git
+children of the warm loop, and anything that holds a repository at once.
+
+Found, on a Linux host with a copy of the 7-repository lake (golang/go, kubernetes,
+nodejs/node, tokio, small ones; sync and the advisory feed off, nothing cloned),
+`GOMEMLIMIT=4GiB`, query 2GB, search 512MiB, `--pprof-listen`:
+
+- The code index of nodejs/node ends `too_big` (text over search_memory). The callback of
+  `Stream.Each` returns `errIndexTooBig`; `Stream.round` then called `Close`, which closes
+  git's stdin and waits for git to exit. `git cat-file --batch-command --buffer` was blocked
+  writing to a stdout nobody read, so `Close` waited until the runner's timeout (1 h by
+  default), or until the process was stopped. Main took 88 s to 267 s per too-big repository
+  (goroutine dump: `Stream.Close` in `cmd.Wait`; the child sat at 1 GB), all of it inside the
+  heavy slot, with the child's mapped pack and the build's text held. On the demo the kernel
+  and rust repositories end the same way, and a stuck child of the kernel repository is the 5.4 GB
+  `git` process of the issue.
+- With the stream stopped on error the same index ends in 2 s and the whole warm (security,
+  code and search indexes of 7 repositories) is done about 40 s after start. Main was still
+  in the node index after 5 minutes.
+- Peak resident size on this lake did not change much, because its repositories are small
+  next to the kernel: gateway plus git children 4.08 GB (main) and 3.94 GB (branch), of which
+  the gateway was 3.09 and 3.03 GB (2.97 and 2.91 GB anonymous). At the peak the Go heap in use
+  was 0.3 to 0.5 GB (`IndexHeadUses`, string clones, `slices.Clone` of the text after a build,
+  protobuf descriptors); the rest is DuckDB under query_memory and the ~8 idle cat-file
+  processes (one per repository, 5 to 340 MB each, about 1 GB together). What the change
+  removes is the time at the peak: a stuck child and a held slot for minutes per big
+  repository, which is what the demo's kill (every ~3 minutes) matches.
+- Lead 1 (`buildCodeIndex` allocates `min(sum, limit)` first): the sum counts binary blobs
+  too, so it cannot say a head is too big before the bodies are read, and the limit check
+  already runs before each append, so the text never passes the limit. The up-front array is
+  not resident until written. Left as it is; the real waste was the wait after the guard.
+- Lead 3: nothing else of the warm path holds a repository whole; the entry list and blooms
+  are small next to the text.
+
+Decided and built: `Stream.round` stops git (cancels its context) before it closes the
+stream on a read error. `OpenStream` bounds the packs a stream keeps mapped
+(`core.packedGitLimit=256m`, `core.packedGitWindowSize=32m`; on kubernetes and node
+`cat-file --batch` over the head's blobs went from 228 to 144 MB and 317 to 199 MB resident,
+same time). Tests: `TestStreamEachErrorStopsGit` (git) and `TestCodeIndexTooBigStopsAtLimit`
+(source), both fail on main (20 s) and pass. `BenchmarkCodeIndex/Build`, main against branch,
+3 runs each twice: 6.3 to 8.6 ms against 6.5 to 8.3 ms, no difference.
+
+Duplicates seen: none new (one git runner; one slot helper, `withHeavy`, after #1178). The
+idle cat-file processes (one per repository, kept after the warm) are a candidate: closing
+a stream idle for a minute would free about 1 GB here and more with the kernel.
+
+Not proven: the demo's kill with the kernel and rust repositories.
+
+### Follow-up: idle cat-file streams are closed after a minute (2026-12-08, #1182)
+
+Asked: a gateway keeps one `git cat-file --batch-command` per repository after use; on a
+7-repository lake 8 idle ones held about 1 GB (measured 2026-12-08 during #1174). Close a
+stream idle for about a minute, reopen it on the next use.
+
+Found: only `blobs` in `src/source/raw.go` keeps streams (one `heldStream` per repository,
+used by /raw and by search for snippets); every other `OpenStream` caller closes its stream
+when its call ends. The stream's own timer (`Stream.idle`) stops git after the runner's
+timeout but leaves the held entry, so the next read fails and then reopens; it did not free
+memory early.
+
+Decided and built: `heldStream` gets a timer (`heldIdle`, one minute, a package variable
+so a test can shorten it, not a setting). A read ends with `touch`, which stamps the time
+and re-arms the timer. `expire` takes the same lock a read holds for its whole round, so a
+stream in use is never closed; it closes the stream only if the last read is older than
+`heldIdle`, else waits out the rest. The next `read` sees no stream and opens one.
+`blobs.reset` stops the timers. No second pool: `blobs` and `git.Stream` are the existing
+ones. Test: `TestHeldStreamClosesIdleAndReopens` (8 goroutines x 20 reads, then idle
+close, then reopen with a new stream), run with `-race`.
+
+Measured on a scratch gateway (own data dir, GOMEMLIMIT 4GiB, query 2GB, search 512MiB)
+over a lake of five repositories already on the host (ahto, captain-claw, go-ethereum, go,
+php-src; 8.6 GB lake), cat-file children of the gateway sampled every 15 s:
+
+| | t=16 s | t=32 s | 2 min | 6 min |
+|---|---|---|---|---|
+| #1180 (base): processes, RSS | 4, 247 MB | 5, 473 MB | 5, 473 MB | 5, 473 MB |
+| with idle close: processes, RSS | 3, 189 MB | 5, 473 MB | 0, 0 MB | 0, 0 MB |
+
+The streams opened during the warm are all gone about 90 s after the warm's last read; the
+base holds its 473 MB for as long as the gateway runs. Gateway RSS beside them was not
+changed by this (the warm's own working set, 1.3 to 2.4 GB in both runs, moves with GC).
+Speed, 2026-12-08, back to back against main (74eb78f7), three interleaved runs, medians, on a
+shared host: `BenchmarkGetFile*` between -3.5% and +2.3%, `BenchmarkSearch*` between -0.6% and
++2.7%, `BenchmarkMCPCall` between -1.6% and +3.1%. No variant is slower beyond noise.
+
+Not proven: the demo's own lake (kernel, rust) with the kernel's 340 MB stream; a read
+that lands exactly as the timer fires only waits for the lock and reopens (covered by the
+race test, not by a live gateway).
+
+## Spill on a tmpfs (2026-12-08, #1209)
+
+Asked: stop the public demo from being OOM-killed at its 10 GiB cgroup limit, whose kill was
+measured to hold 3.8 to 4.6 GiB of shmem.
+
+Found (measurement of 2026-12-08): at each kill the cgroup held 3.8 to 4.6 GiB of shmem, and
+it was DuckDB's spill files, `duckdb_temp_*_storage_*.tmp`, which grew to 1.7 GiB within 30
+seconds of the start. The service runs with systemd `PrivateTmp=yes`, so `/tmp` is a tmpfs,
+and `openViews` made its spill folder with `os.MkdirTemp("", "ahto-spill-")` when no folder was
+given. On a tmpfs with no swap, spill is memory charged to the cgroup: it does the opposite
+of spilling.
+
+Decided: the smallest change that reuses what exists. An engine with no spill folder given
+spills into `spill-<pid>-XXXX` under the lake's `tmp/` (`lake.TmpDir`, the folder recovery
+already empties on a write open), else under the system temporary folder as before. A
+spill folder given (the storage stage's) still wins. The pid is in the name because a crawl
+and the gateway can share a lake: a start removes the folders of a pid that is gone, or of
+its own pid from before it started, and never another running process's. On Linux one
+warning is logged when the spill folder is on a tmpfs (statfs type `TMPFS_MAGIC`).
+
+Built: `query.spillFolder`, `cleanStaleSpill`, `warnTmpfs`; tests `TestSpillDefaultsToLakeTmp`,
+`TestSpillExplicitFolderWins`, `TestCleanStaleSpillRemovesOnlyItsOwn`. `max_temp_directory_size`
+is not set: `lake.Limits` has no field that fits.
+
+Found on the first demo try (2026-12-08): lake recovery empties `tmp/` on every write open, so
+the gateway's own write open deleted its live spill and every search index build failed with
+"Cannot open file ... duckdb_temp_*.tmp: No such file or directory". Recovery now keeps the
+`spill-<pid>-*` folders of a pid that runs (`lake.SpillOwner`, `lake.PidAlive`, the one liveness
+check for both callers); a dead pid's folder still goes. Tests: `TestWriteOpenKeepsLiveSpillFolders`,
+`TestSpillSurvivesWriteOpen`.
+
+Not proven: the demo's memory after this change (its spill now uses the disk of the lake).

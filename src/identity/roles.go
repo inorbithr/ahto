@@ -26,6 +26,21 @@ func roleBits(r identityv1.Role) (p2p.RoleSet, bool) {
 	return 0, false
 }
 
+// grantSet is the role set a request names: its role, its grants by name, or both
+// together (atlas/rfc/0047). It is an InvalidArgument when neither names a grant.
+func grantSet(r identityv1.Role, names []string, what string) (p2p.RoleSet, error) {
+	set, err := grantBits(names)
+	if err != nil {
+		return 0, err
+	}
+	if b, ok := roleBits(r); ok {
+		set |= b
+	} else if r != identityv1.Role_ROLE_UNSPECIFIED || set == 0 {
+		return 0, status.Errorf(codes.InvalidArgument, "%s names the role admin or member, or grants by name", what)
+	}
+	return set, nil
+}
+
 // rolePB is the role the API shows for roles: admin when it holds admin.
 func rolePB(roles p2p.RoleSet) identityv1.Role {
 	if roles&RoleAdmin != 0 {
@@ -86,9 +101,17 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	if err != nil {
 		return nil, err
 	}
-	roles, ok := roleBits(req.GetRole())
-	if !ok || req.GetPrincipalId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "a grant names a principal and the role admin or member")
+	if req.GetPrincipalId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "a grant names a principal")
+	}
+	roles, err := grantSet(req.GetRole(), req.GetGrants(), "a grant")
+	if err != nil {
+		return nil, err
+	}
+	if roles&RoleTasksWrite != 0 && req.GetResource() != "" {
+		// A task request names no repository, so a scoped task grant would allow nothing
+		// (atlas/rfc/0047, D3).
+		return nil, status.Error(codes.InvalidArgument, "tasks.write is network-wide: leave resource empty")
 	}
 	raw, err := s.write(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{principal(req.GetPrincipalId()), []byte(req.GetResource())}}, cur.cred, "")
 	if err != nil {
@@ -96,7 +119,7 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	}
 	h := sha256.Sum256(raw)
 	return &identityv1.GrantRoleResponse{Grant: &identityv1.Grant{
-		Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: req.GetRole(), Resource: req.GetResource(),
+		Id: hex.EncodeToString(h[:]), PrincipalId: req.GetPrincipalId(), Role: rolePB(roles), Resource: req.GetResource(), Grants: grantNames(roles),
 	}}, nil
 }
 

@@ -628,6 +628,28 @@ func TestAgentTools(t *testing.T) {
 		}
 	}
 
+	// explain_change shares the change sections with impact: its rows are pinned in
+	// testdata/explain_change.golden (rewrite with AHTO_UPDATE_GOLDEN=1).
+	var golden strings.Builder
+	for _, args := range []map[string]string{{"diff": diff}, {"paths": "pkg/a/b.go"}, {"paths": "pkg/a/a.go", "limit": "1"}, {"paths": "no/such.go"}, {"diff": diff, "tests": "direct"}} {
+		fmt.Fprintf(&golden, "%v\n", args)
+		for _, r := range must(runTool(t, f, "explain_change", args)) {
+			fmt.Fprintf(&golden, "  %v\n", r)
+		}
+	}
+	if os.Getenv("AHTO_UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile("testdata/explain_change.golden", []byte(golden.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile("testdata/explain_change.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if golden.String() != string(want) {
+		t.Errorf("explain_change rows changed:\n%s\nwant:\n%s", golden.String(), want)
+	}
+
 	// relevant_tests: the test that calls Open with the command that runs it, and the other
 	// test files beside the change.
 	rows = must(runTool(t, f, "relevant_tests", map[string]string{"name": "Open"}))
@@ -2026,5 +2048,94 @@ func TestExplainSymbolScansTheNameOnce(t *testing.T) {
 	}
 	if strings.Contains(n.SQL, "JOIN symbols s ON s.blob_oid = h.new_oid") && !strings.Contains(n.SQL, "s.blob_oid IN (SELECT new_oid FROM h)") {
 		t.Error("the versions join symbols without limiting them to the history's blobs")
+	}
+}
+
+// TestImpactSymbolSignature checks the signature and exported that an impact
+// symbol row carries: a Go method with a pointer receiver, a generic function, an
+// unexported function, and TypeScript functions with and without export.
+func TestImpactSymbolSignature(t *testing.T) {
+	t.Parallel()
+	w := sharedRepo(t, "impact-signature", func(t *testing.T) string {
+		w := gittest.Init(t)
+		gittest.Commit(t, w, "srv/srv.go", `package srv
+
+import "context"
+
+type Server struct{}
+type Engine struct{}
+
+// Open opens name.
+func (s *Server) Open(ctx context.Context,
+	name string) (*Engine, error) {
+	return nil, nil
+}
+
+func Map[T any, U any](xs []T, f func(T) U) []U { return nil }
+
+func helper(n int) int { return n }
+`, "add srv")
+		gittest.Commit(t, w, "web/a.ts", "export function add(a: number, b: number): number { return a + b; }\n\nfunction hidden(x: string) { return x; }\n", "add web")
+		gittest.Git(t, w, "tag", "v1")
+		return w
+	})
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts", "signatures": "yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"section": "symbol", "name": "Server.Open", "exported": "true", "signature": "func (s *Server) Open(ctx context.Context, name string) (*Engine, error)"},
+		{"section": "symbol", "name": "Map", "exported": "true", "signature": "func Map[T any, U any](xs []T, f func(T) U) []U"},
+		{"section": "symbol", "name": "helper", "exported": "false", "signature": "func helper(n int) int"},
+		{"section": "symbol", "name": "add", "exported": "true", "signature": "export function add(a: number, b: number): number"},
+		{"section": "symbol", "name": "hidden", "exported": "false"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("impact has no row %v in\n%v", want, rows)
+		}
+	}
+	// Without signatures=yes the two columns are empty on every row.
+	plain, err := runTool(t, f, "impact", map[string]string{"paths": "srv/srv.go,web/a.ts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range plain {
+		if r["signature"] != "" || r["exported"] != "" {
+			t.Errorf("impact without signatures=yes has symbol columns: %v", r)
+		}
+	}
+	for _, r := range rows {
+		if r["section"] != "symbol" && (r["signature"] != "" || r["exported"] != "") {
+			t.Errorf("impact row outside the symbol section has symbol columns: %v", r)
+		}
+	}
+}
+
+func TestDeclSignatureCap(t *testing.T) {
+	t.Parallel()
+	got := query.DeclSignature("var a = function f(){"+strings.Repeat("x", 5000), "f", "")
+	if len(got) > 310 || !strings.HasSuffix(got, "...") {
+		t.Errorf("long line gave %d bytes", len(got))
+	}
+}
+
+func TestDeclSignature(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ line, name, sig, want string }{
+		{"func (s *Server) Open(ctx context.Context) error {", "Open", "(ctx context.Context) error", "func (s *Server) Open(ctx context.Context) error"},
+		{"type Server struct {", "Server", "", "type Server struct"},
+		{"export const f = (a) => a;", "f", "(a)", "export const f = (a) => a;"},
+		{"", "f", "(a)", "f(a)"},
+		{"func Open(a int) error {\r", "Open", "(a int) error", "func Open(a int) error"},
+		{"type T struct {\r", "T", "", "type T struct"},
+	} {
+		if got := query.DeclSignature(c.line, c.name, c.sig); got != c.want {
+			t.Errorf("DeclSignature(%q, %q, %q) = %q, want %q", c.line, c.name, c.sig, got, c.want)
+		}
 	}
 }

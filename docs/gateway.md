@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 120 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 122 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
@@ -400,6 +400,8 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `UpdateTask` | `PATCH /v1/tasks/{id}` | the fields in `update_mask` |
 | `MoveTask` | `POST /v1/tasks/{id}/move` | to another parent or place among siblings |
 | `SetState` | `POST /v1/tasks/{id}/state` | the state, with evidence, a pull request or a reason |
+| `CreateTaskIssue` | `POST /v1/tasks/{id}/issue` | files a GitHub issue for a task on request and links it; `AddTask` does the same with `issue_create` |
+| `SyncIssues` | `POST /v1/tasks/sync-issues` | one pass of the issue sync: linked tasks and their GitHub issues kept in step |
 | `AddLink`, `RemoveLink` | `POST /v1/tasks/{from_id}/links`, `.../links/remove` | `depends_on`, `relates`, `duplicates` |
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
@@ -419,7 +421,7 @@ naming the guard: `dependencies_done` (doing while a dependency is open), `open_
 (done while a child is open), `evidence` (done with no evidence and no pull request) and
 `reason` (dropped, or leaving done, without one). These four are skipped by a
 `force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
-`dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
+`dependency_cycle`, `missing`, `state` and `parent_closed` (an open task added or moved under a done or dropped parent) keep the tree whole and cannot be forced. Over REST
 a refusal is HTTP 400, and its `details` name their fields in snake_case (`task_ids`) like the body
 of every answer. Until 2026-12-02 the REST details used camelCase (`taskIds`); a client that read those keys must read
 the snake_case ones. This holds for the `Conflict` detail too: its `current` task has `due_on`,

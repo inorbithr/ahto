@@ -413,6 +413,11 @@ anything set the Go memory limit from the cgroup?
 (`src/source/posture.go`). Tests: the cgroup parser, `GoMemoryLimit`, `setGoMemoryLimit`,
 the room made before a build, and builds running one at a time.
 
+Update 2026-12-08 (#1177): the slot was taken open-coded in four places (index build, security
+warm, head author warm-up, head uses warm-up). `Server.withHeavy(ctx, fn)` in
+`src/source/codeindex.go` now does it for all four: it waits for the slot, returns the context
+error without running fn, and frees the slot when fn returns or panics. No behaviour change.
+
 Measured on a Linux build host under a cgroup scope (not the demo), three repositories
 (about 100 MB of indexes in all), main against the branch, max RSS: default limits and a
 12 GB cap 1.22 GB on main, 1.31 GB on the branch; `search_memory: 64MiB`, `query_memory:

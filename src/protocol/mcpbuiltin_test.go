@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // fnStub is a function service that records the calls that reach it.
@@ -187,4 +188,25 @@ type fnNotFound struct {
 
 func (*fnNotFound) Call(_ context.Context, r *functionv1.CallRequest) (*functionv1.CallResponse, error) {
 	return nil, status.Errorf(codes.NotFound, "no function %q", r.GetName())
+}
+
+// Every JSON example of the ahto-mcp skill is a call of the tool its fence names (```json
+// impact): sent as written, with the placeholders filled in, none may be refused as an
+// invalid argument. The skill is the one source: the embedded copy the gateway serves. The
+// same examples run against a gateway in a container in TestAgentPathSkills (src/testmcp).
+func TestSkillExamplesCall(t *testing.T) {
+	stub := new(fnStub)
+	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
+	_, url := serveWith(t, Settings{}, Options{
+		Local: []Local{fn},
+		Builtin: func(name string) bool {
+			return slices.Contains([]string{"explain_symbol", "impact", "relevant_tests", "explain_change"}, name)
+		},
+	})
+	session := connectTo(t, url+"/mcp")
+	for _, c := range testmcp.CallSkillExamples(t, session, testmcp.EmbeddedSkill(t), testmcp.StubSkillFill()) {
+		if c.Err != nil || c.Result.IsError {
+			t.Errorf("%s %v: %+v, %v", c.Tool, c.Args, c.Result, c.Err)
+		}
+	}
 }

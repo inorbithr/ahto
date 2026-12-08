@@ -1,0 +1,51 @@
+# The path of a new agent, end to end (scripts/deploy-check.sh agent-path, #1147): an image
+# built from this tree runs as a gateway with sign-in on, then ahto setup, the helper's
+# session, the skill's examples, a restart and ahto task. The release workflow runs the same
+# task on the image it is about to push. This one runs every night, by hand, and when the
+# script, its Go tests or the skill change; it is not a required check. Actions are pinned to
+# commits (the same pins as helm-kind.yml).
+name: agent-path
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - scripts/deploy-check.sh
+      - src/testmcp/**
+      - skills/**
+      - cli/setup.go
+      - .github/workflows/agent-path.yml
+  pull_request:
+    paths:
+      - scripts/deploy-check.sh
+      - src/testmcp/**
+      - skills/**
+      - cli/setup.go
+      - .github/workflows/agent-path.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-path-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go
+          cache: false
+      - run: mise run docker:build
+      - run: mise run agent:path
+        env:
+          AHTO_IMAGE: ahto:dev

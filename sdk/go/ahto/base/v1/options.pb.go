@@ -25,6 +25,81 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
+// The grant names are the ones the API, the refusal text and the docs use. Holding
+// network.admin holds every other grant. A write grant does not imply read.
+type Need int32
+
+const (
+	// Not declared: the gateway decides as it did before the rpc declared a need.
+	Need_NEED_UNSPECIFIED Need = 0
+	// No session (sign-in, accept an invite).
+	Need_NEED_PUBLIC Need = 1
+	// Any live session; the rpc checks that the call is about the caller's own.
+	Need_NEED_SESSION Need = 2
+	// The grant read.
+	Need_NEED_READ Need = 3
+	// The grant tasks.write: the writes of TaskService.
+	Need_NEED_TASKS_WRITE Need = 4
+	// The grant source.write. Not served yet: an rpc that declares it needs network.admin.
+	Need_NEED_SOURCE_WRITE Need = 5
+	// The grant runs.dispatch. Not served yet: an rpc that declares it needs network.admin.
+	Need_NEED_RUNS_DISPATCH Need = 6
+	// The grant network.admin.
+	Need_NEED_ADMIN Need = 7
+)
+
+// Enum value maps for Need.
+var (
+	Need_name = map[int32]string{
+		0: "NEED_UNSPECIFIED",
+		1: "NEED_PUBLIC",
+		2: "NEED_SESSION",
+		3: "NEED_READ",
+		4: "NEED_TASKS_WRITE",
+		5: "NEED_SOURCE_WRITE",
+		6: "NEED_RUNS_DISPATCH",
+		7: "NEED_ADMIN",
+	}
+	Need_value = map[string]int32{
+		"NEED_UNSPECIFIED":   0,
+		"NEED_PUBLIC":        1,
+		"NEED_SESSION":       2,
+		"NEED_READ":          3,
+		"NEED_TASKS_WRITE":   4,
+		"NEED_SOURCE_WRITE":  5,
+		"NEED_RUNS_DISPATCH": 6,
+		"NEED_ADMIN":         7,
+	}
+)
+
+func (x Need) Enum() *Need {
+	p := new(Need)
+	*p = x
+	return p
+}
+
+func (x Need) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Need) Descriptor() protoreflect.EnumDescriptor {
+	return file_ahto_base_v1_options_proto_enumTypes[0].Descriptor()
+}
+
+func (Need) Type() protoreflect.EnumType {
+	return &file_ahto_base_v1_options_proto_enumTypes[0]
+}
+
+func (x Need) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Need.Descriptor instead.
+func (Need) EnumDescriptor() ([]byte, []int) {
+	return file_ahto_base_v1_options_proto_rawDescGZIP(), []int{0}
+}
+
 // ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
 // the guess; a field left out keeps it. The guess: a GET route or NO_SIDE_EFFECTS is
 // read-only; a write is destructive unless its name starts with Add or Sync. The
@@ -113,6 +188,14 @@ var file_ahto_base_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 		Tag:           "bytes,51000,opt,name=tool",
 		Filename:      "ahto/base/v1/options.proto",
 	},
+	{
+		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
+		ExtensionType: (*Need)(nil),
+		Field:         51001,
+		Name:          "ahto.base.v1.needs",
+		Tag:           "varint,51001,opt,name=needs,enum=ahto.base.v1.Need",
+		Filename:      "ahto/base/v1/options.proto",
+	},
 }
 
 // Extension fields to descriptorpb.MethodOptions.
@@ -122,6 +205,11 @@ var (
 	//
 	// optional ahto.base.v1.ToolHints tool = 51000;
 	E_Tool = &file_ahto_base_v1_options_proto_extTypes[0]
+	// What a caller must hold to call the rpc, for example
+	// option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
+	//
+	// optional ahto.base.v1.Need needs = 51001;
+	E_Needs = &file_ahto_base_v1_options_proto_extTypes[1]
 )
 
 var File_ahto_base_v1_options_proto protoreflect.FileDescriptor
@@ -140,8 +228,19 @@ const file_ahto_base_v1_options_proto_rawDesc = "" +
 	"_read_onlyB\x0e\n" +
 	"\f_destructiveB\r\n" +
 	"\v_idempotentB\t\n" +
-	"\a_secret:M\n" +
-	"\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\v2\x17.ahto.base.v1.ToolHintsR\x04toolB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
+	"\a_secret*\xa3\x01\n" +
+	"\x04Need\x12\x14\n" +
+	"\x10NEED_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vNEED_PUBLIC\x10\x01\x12\x10\n" +
+	"\fNEED_SESSION\x10\x02\x12\r\n" +
+	"\tNEED_READ\x10\x03\x12\x14\n" +
+	"\x10NEED_TASKS_WRITE\x10\x04\x12\x15\n" +
+	"\x11NEED_SOURCE_WRITE\x10\x05\x12\x16\n" +
+	"\x12NEED_RUNS_DISPATCH\x10\x06\x12\x0e\n" +
+	"\n" +
+	"NEED_ADMIN\x10\a:M\n" +
+	"\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\v2\x17.ahto.base.v1.ToolHintsR\x04tool:J\n" +
+	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x12.ahto.base.v1.NeedR\x05needsB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
 
 var (
 	file_ahto_base_v1_options_proto_rawDescOnce sync.Once
@@ -155,18 +254,22 @@ func file_ahto_base_v1_options_proto_rawDescGZIP() []byte {
 	return file_ahto_base_v1_options_proto_rawDescData
 }
 
+var file_ahto_base_v1_options_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_ahto_base_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_ahto_base_v1_options_proto_goTypes = []any{
-	(*ToolHints)(nil),                  // 0: ahto.base.v1.ToolHints
-	(*descriptorpb.MethodOptions)(nil), // 1: google.protobuf.MethodOptions
+	(Need)(0),                          // 0: ahto.base.v1.Need
+	(*ToolHints)(nil),                  // 1: ahto.base.v1.ToolHints
+	(*descriptorpb.MethodOptions)(nil), // 2: google.protobuf.MethodOptions
 }
 var file_ahto_base_v1_options_proto_depIdxs = []int32{
-	1, // 0: ahto.base.v1.tool:extendee -> google.protobuf.MethodOptions
-	0, // 1: ahto.base.v1.tool:type_name -> ahto.base.v1.ToolHints
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	1, // [1:2] is the sub-list for extension type_name
-	0, // [0:1] is the sub-list for extension extendee
+	2, // 0: ahto.base.v1.tool:extendee -> google.protobuf.MethodOptions
+	2, // 1: ahto.base.v1.needs:extendee -> google.protobuf.MethodOptions
+	1, // 2: ahto.base.v1.tool:type_name -> ahto.base.v1.ToolHints
+	0, // 3: ahto.base.v1.needs:type_name -> ahto.base.v1.Need
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	2, // [2:4] is the sub-list for extension type_name
+	0, // [0:2] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
 }
 
@@ -181,13 +284,14 @@ func file_ahto_base_v1_options_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_base_v1_options_proto_rawDesc), len(file_ahto_base_v1_options_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   1,
-			NumExtensions: 1,
+			NumExtensions: 2,
 			NumServices:   0,
 		},
 		GoTypes:           file_ahto_base_v1_options_proto_goTypes,
 		DependencyIndexes: file_ahto_base_v1_options_proto_depIdxs,
+		EnumInfos:         file_ahto_base_v1_options_proto_enumTypes,
 		MessageInfos:      file_ahto_base_v1_options_proto_msgTypes,
 		ExtensionInfos:    file_ahto_base_v1_options_proto_extTypes,
 	}.Build()

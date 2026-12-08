@@ -27,6 +27,7 @@ service TaskService {
   // parent_id, the subtree under that task to depth levels; without it, every task.
   // The filters combine with AND. Paged with page_size and page_token.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks"};
   }
@@ -34,6 +35,7 @@ service TaskService {
   // subtree (done of total, hours, latest due date) and its links both ways. Pass its
   // version as expected_version to the write that follows.
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/{id}"};
   }
@@ -41,13 +43,16 @@ service TaskService {
   // rollup of everything under it. Without id, every project and what is under it.
   // Paged with page_size and page_token.
   rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/tree"};
   }
   // Adds a task. Without parent_id it is a new project. It goes last among its
   // siblings unless before_id or after_id names a sibling to stand next to. The state
-  // is backlog unless given; it cannot start as done or dropped.
+  // is backlog unless given; it cannot start as done or dropped. With issue_create it
+  // also files a GitHub issue with the node's credentials, which needs network.admin.
   rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
       post: "/v1/tasks"
       body: "*"
@@ -57,6 +62,7 @@ service TaskService {
   // not name keep their values. The state, the parent and the place are changed with
   // SetState and MoveTask. The old values stay in the history.
   rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       patch: "/v1/tasks/{id}"
@@ -66,6 +72,7 @@ service TaskService {
   // Moves a task, with its subtree, under another parent (or to the top as a project)
   // and places it among its new siblings. A move under its own subtree is refused.
   rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       post: "/v1/tasks/{id}/move"
@@ -77,6 +84,7 @@ service TaskService {
   // children; dropped, and leaving done, need a reason. force_reason skips them.
   // Evidence given here is added to the task's evidence.
   rpc SetState(SetStateRequest) returns (SetStateResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {destructive: false};
     option (google.api.http) = {
       post: "/v1/tasks/{id}/state"
@@ -87,6 +95,7 @@ service TaskService {
   // exist, and a dependency that would close a loop is refused. Linking twice is the
   // same as once.
   rpc AddLink(AddLinkRequest) returns (AddLinkResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
     option (google.api.http) = {
       post: "/v1/tasks/{from_id}/links"
@@ -95,6 +104,7 @@ service TaskService {
   }
   // Removes a link. Removing a link that is not there does nothing.
   rpc RemoveLink(RemoveLinkRequest) returns (RemoveLinkResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (ahto.base.v1.tool) = {idempotent: true};
     option (google.api.http) = {
       post: "/v1/tasks/{from_id}/links/remove"
@@ -104,6 +114,7 @@ service TaskService {
   // Adds a comment to a task. Comments are ops: ListHistory with kinds COMMENT reads
   // them back.
   rpc AddComment(AddCommentRequest) returns (AddCommentResponse) {
+    option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
       post: "/v1/tasks/{task_id}/comments"
       body: "*"
@@ -112,6 +123,7 @@ service TaskService {
   // Removes a task and everything under it. They are marked removed (a tombstone)
   // rather than deleted, so the history keeps them; lists leave them out.
   rpc RemoveTask(RemoveTaskRequest) returns (RemoveTaskResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {destructive: true};
     option (google.api.http) = {delete: "/v1/tasks/{id}"};
   }
@@ -119,12 +131,14 @@ service TaskService {
   // changed what and when, the comments, and the force_reason of each forced write.
   // Paged with page_size and page_token.
   rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/history"};
   }
   // Lists what to work on next: ready tasks whose dependencies are all done, soonest
   // due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
   rpc ListNext(ListNextRequest) returns (ListNextResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/next"};
   }
@@ -137,6 +151,7 @@ service TaskService {
   // horizon. A task without hours takes none and is counted in unestimated. Every day
   // counts as a work day. Paged by day with page_size and page_token.
   rpc PlanTasks(PlanTasksRequest) returns (PlanTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/plan"};
   }
@@ -144,24 +159,58 @@ service TaskService {
   // for the one before (it depends on it, or it is its parent). The first task is the
   // one to start first. Paged with page_size and page_token.
   rpc GetChain(GetChainRequest) returns (GetChainResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/chain"};
   }
   // Lists what is late: open tasks past their due day, and tasks the plan (as
   // PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
   rpc ListLate(ListLateRequest) returns (ListLateResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/late"};
   }
   // Streams each op as it is written, from now on, or from after after_hlc first. With
   // task_id, only the ops of that task and its subtree.
   rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/watch"};
+  }
+  // Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an
+  // allowed repository (settings tasks.issues.repos) and moves the task as the issue and
+  // its pull request moved, and mirrors a dropped or done task back to the issue. With
+  // task_id, only that task.
+  rpc SyncIssues(SyncIssuesRequest) returns (SyncIssuesResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/sync-issues"
+      body: "*"
+    };
+  }
+  // Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+  // body, the acceptance lines as a checklist and a marker line go to the repository of the
+  // task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+  // an earlier try filed by its marker and links it: one issue per task.
+  rpc CreateTaskIssue(CreateTaskIssueRequest) returns (CreateTaskIssueResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}/issue"
+      body: "*"
+    };
   }
   // Exports the node's op log: every op, oldest first. Import reads it back, here or on
   // another node, and the tree, the links and the history come back the same.
   rpc Export(ExportRequest) returns (ExportResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/export"};
   }
@@ -169,6 +218,7 @@ service TaskService {
   // worked out again from the whole log. Any other format is refused. Importing the
   // same export twice is the same as once.
   rpc Import(ImportRequest) returns (ImportResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (ahto.base.v1.tool) = {
       destructive: false
       idempotent: true
@@ -274,6 +324,38 @@ message Task {
   string created_by = 20;
   // When the last op changed it.
   google.protobuf.Timestamp updated_at = 21;
+  // The forge issue this task is linked to (atlas/rfc/0046). Unset is none.
+  IssueRef issue = 22;
+}
+
+// IssueRef is the link from a task to a forge issue. The link is task data: it travels
+// with the op log. What the node last read from the forge (observed) is node-local.
+message IssueRef {
+  // github_issue. Gerrit changes are not linked yet.
+  string kind = 1;
+  // The repository's identity key, as host/owner/repo (github.com/acme/app).
+  string repo = 2;
+  // The issue number in that repository.
+  int64 number = 3;
+  // The issue's web address. Set by the node; ignored on input.
+  string url = 4;
+  // What this node last read. Set by the node; ignored on input.
+  IssueObserved observed = 5;
+}
+
+// IssueObserved is what one node last read from the forge about a linked issue, and how
+// its last pass went. It is not part of the op log and is left out of exports.
+message IssueObserved {
+  // open, closed_completed, closed_not_planned, or unknown (never read).
+  string state = 1;
+  // The open or merged pull request linked to the issue, if any.
+  string pr = 2;
+  // When the issue was last read.
+  google.protobuf.Timestamp read_at = 3;
+  // When the last pass that reached the forge ended.
+  google.protobuf.Timestamp synced_at = 4;
+  // Why the last pass failed, in words that carry no secret. Empty when it worked.
+  string last_error = 5;
 }
 
 // Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
@@ -325,6 +407,9 @@ message Op {
   bytes sig = 8;
   // When it was written, from hlc.
   google.protobuf.Timestamp at = 9;
+  // Who wrote it when it was not a person at a node: forge-sync for the issue sync. Empty
+  // otherwise.
+  string actor = 10;
 }
 
 // Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
@@ -408,7 +493,7 @@ message GetTaskResponse {
 // GetTreeRequest is the input of GetTree.
 message GetTreeRequest {
   // The task at the top. Empty is every project.
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1;
   // How many levels under it: 0 is every level. At most 100.
   int32 depth = 2;
   // Include removed tasks.
@@ -441,7 +526,8 @@ message TreeNode {
 
 // AddTaskRequest is the input of AddTask.
 message AddTaskRequest {
-  // The parent. Empty adds a project.
+  // The parent. Empty adds a project. A done or dropped parent is refused (guard
+  // parent_closed): reopen it first.
   string parent_id = 1;
   // A short title. Required.
   string title = 2 [(google.api.field_behavior) = REQUIRED];
@@ -469,12 +555,36 @@ message AddTaskRequest {
   string before_id = 13;
   // Place it just after this sibling.
   string after_id = 14;
+  // Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
+  // and an issue URL). A link that does not parse is refused and no task is made.
+  IssueRef issue = 15;
+  // File a GitHub issue for the task on the repository of repository_id and link it
+  // (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+  // even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+  // tasks.write alone does not file issues (atlas/rfc/0047).
+  bool issue_create = 16;
 }
 
 // AddTaskResponse is the output of AddTask.
 message AddTaskResponse {
   // The task as it is now.
   Task task = 1;
+  // Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+  string issue_error = 2;
+}
+
+// CreateTaskIssueRequest is the input of CreateTaskIssue.
+message CreateTaskIssueRequest {
+  // The task. It must have a repository_id and no issue link.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CreateTaskIssueResponse is the output of CreateTaskIssue.
+message CreateTaskIssueResponse {
+  // The task as it is now, with its issue link.
+  Task task = 1;
+  // True when this call filed the issue; false when it found the one an earlier try filed.
+  bool created = 2;
 }
 
 // UpdateTaskRequest is the input of UpdateTask.
@@ -486,7 +596,7 @@ message UpdateTaskRequest {
   // The new values of the fields update_mask names.
   Task task = 3 [(google.api.field_behavior) = REQUIRED];
   // The fields to change: title, body, size, hours, start_on, due_on, labels,
-  // assignee, repository_id, acceptance, evidence and pr.
+  // assignee, repository_id, acceptance, evidence, pr and issue (an unset issue clears the link).
   google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -494,6 +604,26 @@ message UpdateTaskRequest {
 message UpdateTaskResponse {
   // The task as it is now.
   Task task = 1;
+}
+
+// SyncIssuesRequest is the input of SyncIssues.
+message SyncIssuesRequest {
+  // Only this task. Empty is every linked task.
+  string task_id = 1;
+}
+
+// SyncIssuesResponse is the output of SyncIssues.
+message SyncIssuesResponse {
+  // How many linked tasks the pass visited.
+  int32 visited = 1;
+  // How many issues were read from the forge.
+  int32 read = 2;
+  // How many task changes and issue writes the pass made.
+  int32 written = 3;
+  // How many linked tasks were left alone: repository not allowed, or nothing changed.
+  int32 skipped = 4;
+  // One line per task the pass could not finish, with no secret in it.
+  repeated string errors = 5;
 }
 
 // MoveTaskRequest is the input of MoveTask.
@@ -644,7 +774,7 @@ message ListNextResponse {
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
   // Set when no task is ready but open tasks are in backlog: it says how many and how
-  // to make one ready.
+  // to make one ready. Also set when no task is open at all (every task is done or dropped).
   string hint = 3;
 }
 
@@ -676,6 +806,8 @@ message PlanTasksResponse {
   string ends_on = 5;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 6;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 7;
 }
 
 // PlanDay is one day of a plan.
@@ -705,7 +837,7 @@ message PlanItem {
 
 // Miss is a task that is late or cannot fit.
 message Miss {
-  // The task that cannot be planned in time: only its id and title, read the rest
+  // The task that cannot be planned in time: its id, title and hours, read the rest
   // with GetTask.
   Task task = 1;
   // overdue (its due day is before the plan starts), after_due (the plan ends it after
@@ -740,6 +872,8 @@ message GetChainResponse {
   repeated string cycle_ids = 3;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 4;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 5;
 }
 
 // ListLateRequest is the input of ListLate.
@@ -763,6 +897,8 @@ message ListLateResponse {
   repeated Miss tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
+  // Set when no task is open under the root: every task is done or dropped, or there are none.
+  string hint = 3;
 }
 
 // WatchTasksRequest is the input of WatchTasks.

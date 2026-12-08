@@ -88,6 +88,16 @@ pub struct GetInfoResponse {
     /// instead of keeping its own list.
     #[prost(message, repeated, tag="16")]
     pub parsed_languages: ::prost::alloc::vec::Vec<ParsedLanguage>,
+    /// How many times serve started in the last ten minutes with no clean stop in between,
+    /// not counting this start. 3 or more is a restart loop (a kill by the kernel, a crash,
+    /// a supervisor that restarts it). 0 after a clean stop, and for a gateway with no data
+    /// folder to keep the record in.
+    #[prost(int32, tag="17")]
+    pub restarts_recent: i32,
+    /// When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
+    /// empty when the last stop was clean or there is none on record.
+    #[prost(string, tag="18")]
+    pub last_unclean_stop: ::prost::alloc::string::String,
 }
 /// ParsedLanguage is one language the build parses.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -242,6 +252,61 @@ pub struct ToolHints {
     /// identity_ tool is secret without it.
     #[prost(bool, optional, tag="4")]
     pub secret: ::core::option::Option<bool>,
+}
+/// Need is what a caller must hold to call an rpc, when identity is on (atlas/rfc/0047).
+/// The grant names are the ones the API, the refusal text and the docs use. Holding
+/// network.admin holds every other grant. A write grant does not imply read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Need {
+    /// Not declared: the gateway decides as it did before the rpc declared a need.
+    Unspecified = 0,
+    /// No session (sign-in, accept an invite).
+    Public = 1,
+    /// Any live session; the rpc checks that the call is about the caller's own.
+    Session = 2,
+    /// The grant read.
+    Read = 3,
+    /// The grant tasks.write: the writes of TaskService.
+    TasksWrite = 4,
+    /// The grant source.write. Not served yet: an rpc that declares it needs network.admin.
+    SourceWrite = 5,
+    /// The grant runs.dispatch. Not served yet: an rpc that declares it needs network.admin.
+    RunsDispatch = 6,
+    /// The grant network.admin.
+    Admin = 7,
+}
+impl Need {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "NEED_UNSPECIFIED",
+            Self::Public => "NEED_PUBLIC",
+            Self::Session => "NEED_SESSION",
+            Self::Read => "NEED_READ",
+            Self::TasksWrite => "NEED_TASKS_WRITE",
+            Self::SourceWrite => "NEED_SOURCE_WRITE",
+            Self::RunsDispatch => "NEED_RUNS_DISPATCH",
+            Self::Admin => "NEED_ADMIN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "NEED_UNSPECIFIED" => Some(Self::Unspecified),
+            "NEED_PUBLIC" => Some(Self::Public),
+            "NEED_SESSION" => Some(Self::Session),
+            "NEED_READ" => Some(Self::Read),
+            "NEED_TASKS_WRITE" => Some(Self::TasksWrite),
+            "NEED_SOURCE_WRITE" => Some(Self::SourceWrite),
+            "NEED_RUNS_DISPATCH" => Some(Self::RunsDispatch),
+            "NEED_ADMIN" => Some(Self::Admin),
+            _ => None,
+        }
+    }
 }
 include!("ahto.base.v1.tonic.rs");
 // @@protoc_insertion_point(module)

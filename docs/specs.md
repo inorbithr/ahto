@@ -52,6 +52,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 | `DataOut` | 3 kept (4 invariants, 2 properties), 1 window (`DataOut.unnamed`), a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
 | `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
+| `Grants` | 1 kept (8 invariants), 8 windows (7 show a rule's removal, 1 is open), under 15 seconds | Grants between member and admin: what a credential may call from the grants the log gives it, on a node built with grants and on an old one (RFC 0047). |
 
 ## Reading a trace
 
@@ -164,6 +165,24 @@ What each `LogV2` property means:
 | `ForkAlwaysIncident` | A fork signed by a key that was an admin at that index in our log is reported as a fork, including one signed by a key later demoted. An entry that chains elsewhere is only diverged; the v1 sync walks back to the entry where the branches part (`MembershipLog.forkclass`, and `MembershipLog.nowalk` shows the fork stays quiet without the walk). | Kept, `LogV2.forkclass` |
 | `NewSetRecoverable` | No weak set is completed by honest signers: a change installs only a set that passes the rule `RecoveryReady` holds (`k < n`, `2k - n > 1`; 3 of 4 is the smallest). The log still takes any `CheckGuardians` set, so old logs replay alike; the proposer (`identity.SetGuardians`) and the guardian signing (`Quorum.Signable`) refuse a weak set, and a node warns on loading one (#442). The model may start weak. Shown to fail when the signer refusal is dropped. | Kept, `LogV2.recovery` |
 | `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
+
+What each `Grants` property means (RFC 0047, P8). Each kept one has a cfg that removes its
+rule and expects it broken, so dropping the rule from the model, or from the code it cites,
+shows:
+
+| Property | Meaning | Kept or window |
+| --- | --- | --- |
+| `OnlyAuthorsGrant` | Every grant a node holds came from an entry the CA or a delegate signed. Whether the person who asked was an admin is the gateway's check (`GrantRole` is admin only), not the log's. | Kept; `Grants.forged` drops the signer check |
+| `NoEscalation` | A call is allowed only for a need the caller earned (a CA-signed grant or join at its own index, not ungranted, the person not revoked), or for an admin. | Kept; `Grants.readwrites` lets read stand in for `tasks.write` |
+| `AdminKept` | Some live credential holds admin after any entry (the last-admin rule over sets of grants). | Kept; `Grants.lastadmin` drops the rule |
+| `RevokedHoldsNothing` | A revoked credential is allowed nothing, whatever grants are still in the log. | Kept; `Grants.revoked` drops the live check |
+| `OldNodeNeverMore` | A node built before `tasks.write` allows at most what a new node allows on the same log: it fails closed. | Kept; `Grants.oldnode` reads any bit as a reader |
+| `GrantIsByHash` | An ungrant takes back the grant it names and leaves the others. | Kept; `Grants.byprincipal` ungrants every grant of the principal |
+| `ReplayInert` | An entry offered again at another index adds no grant, also after its ungrant. | Kept; `Grants.replay` drops the chain check |
+| `JoinBitsRevocable` | A bit an invite gave can be taken back without revoking the person. `RevokeRole` finds grants only; the ungrant of a join (RFC 0047, P2) closes it and needs reader 6. | Window, `Grants.joinungrant` |
+
+The model has one node whose view lags the log: nodes do not talk to each other in it and
+every property is per node.
 
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at
 accept or no admission test breaks `AcceptNeedsAdmissionAndShare` (exit 12), no cap breaks

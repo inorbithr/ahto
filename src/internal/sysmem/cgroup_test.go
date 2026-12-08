@@ -37,3 +37,33 @@ func TestCgroupLimitIn(t *testing.T) {
 		t.Errorf("limit of a cgroup v1 file = %d, want 0", got)
 	}
 }
+
+// The own group's use and oom_kill come from its own files, the limit from the lowest of the chain.
+func TestCgroupIn(t *testing.T) {
+	root := t.TempDir()
+	write := func(dir, name, v string) {
+		t.Helper()
+		d := filepath.Join(root, dir)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, name), []byte(v), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("system.slice", "memory.max", "max\n")
+	write("system.slice", "memory.events", "oom_kill 9\n")
+	write("system.slice/ahto.service", "memory.max", "314572800\n")
+	write("system.slice/ahto.service", "memory.current", "300000000\n")
+	write("system.slice/ahto.service", "memory.events", "low 0\nhigh 0\nmax 12\noom 3\noom_kill 2\noom_group_kill 0\n")
+	got := cgroupIn(root, "0::/system.slice/ahto.service\n")
+	if want := (Cgroup{Limit: 300 << 20, Current: 300000000, OOMKill: 2}); got != want {
+		t.Errorf("cgroup = %+v, want %+v", got, want)
+	}
+	if got := cgroupIn(root, "0::/missing\n"); got != (Cgroup{}) {
+		t.Errorf("cgroup of a missing group = %+v, want zero", got)
+	}
+	if got := cgroupIn(root, "1:name=x:/y\n"); got != (Cgroup{}) {
+		t.Errorf("cgroup of a v1 file = %+v, want zero", got)
+	}
+}

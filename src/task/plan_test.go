@@ -337,7 +337,7 @@ func TestNextHintCountsBlocked(t *testing.T) {
 	}
 }
 
-// A miss names its task by id and title; the plan reads the rest.
+// A miss names its task by id, title and hours; the plan reads the rest.
 func TestMissNamesTask(t *testing.T) {
 	st := openStore(t)
 	root, _ := build(t, st, []spec{{title: "a", hours: 8, due: "2026-11-01"}})
@@ -346,7 +346,7 @@ func TestMissNamesTask(t *testing.T) {
 		t.Fatalf("misses = %v, %v", plan.GetMisses(), err)
 	}
 	m := plan.GetMisses()[0]
-	if got := m.GetTask(); got.GetId() == "" || !proto.Equal(got, &taskv1.Task{Id: got.GetId(), Title: "a"}) || m.GetDueOn() != "2026-11-01" {
-		t.Fatalf("miss = %v, want the task's id and title only, and its due day beside it", m)
+	if got := m.GetTask(); got.GetId() == "" || !proto.Equal(got, &taskv1.Task{Id: got.GetId(), Title: "a", Hours: 8}) || m.GetDueOn() != "2026-11-01" {
+		t.Fatalf("miss = %v, want the task's id, title and hours only, and its due day beside it", m)
 	}
 }

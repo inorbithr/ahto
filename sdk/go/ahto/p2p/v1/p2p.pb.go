@@ -368,7 +368,10 @@ type GetSelfResponse struct {
 	// The bootstrap peers, and whether each is connected now.
 	Bootstrap []*Bootstrap `protobuf:"bytes,8,rep,name=bootstrap,proto3" json:"bootstrap,omitempty"`
 	// Entries in the membership log. 0 for an open network.
-	LogEntries    uint64 `protobuf:"varint,9,opt,name=log_entries,json=logEntries,proto3" json:"log_entries,omitempty"`
+	LogEntries uint64 `protobuf:"varint,9,opt,name=log_entries,json=logEntries,proto3" json:"log_entries,omitempty"`
+	// Whether every address in addrs is private, loopback or link-local, so a peer outside
+	// this node's network cannot dial it. Set announce to an address they can reach.
+	PrivateOnly   bool `protobuf:"varint,10,opt,name=private_only,json=privateOnly,proto3" json:"private_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -464,6 +467,13 @@ func (x *GetSelfResponse) GetLogEntries() uint64 {
 		return x.LogEntries
 	}
 	return 0
+}
+
+func (x *GetSelfResponse) GetPrivateOnly() bool {
+	if x != nil {
+		return x.PrivateOnly
+	}
+	return false
 }
 
 // Bootstrap is one bootstrap peer of a network.
@@ -895,9 +905,12 @@ type Member struct {
 	// Whether it may connect now: admitted, not revoked, not expired.
 	Live bool `protobuf:"varint,6,opt,name=live,proto3" json:"live,omitempty"`
 	// Whether it is connected to this node now.
-	Connected     bool `protobuf:"varint,7,opt,name=connected,proto3" json:"connected,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Connected bool `protobuf:"varint,7,opt,name=connected,proto3" json:"connected,omitempty"`
+	// Whether it is not connected and this node knows no address it may dial: it announces
+	// only private, loopback or link-local addresses, or none. False for this node itself.
+	NoDialableAddress bool `protobuf:"varint,8,opt,name=no_dialable_address,json=noDialableAddress,proto3" json:"no_dialable_address,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Member) Reset() {
@@ -975,6 +988,13 @@ func (x *Member) GetLive() bool {
 func (x *Member) GetConnected() bool {
 	if x != nil {
 		return x.Connected
+	}
+	return false
+}
+
+func (x *Member) GetNoDialableAddress() bool {
+	if x != nil {
+		return x.NoDialableAddress
 	}
 	return false
 }
@@ -2125,7 +2145,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06access\x18\x02 \x01(\tR\x06access\"*\n" +
 	"\x0eGetSelfRequest\x12\x18\n" +
-	"\anetwork\x18\x01 \x01(\tR\anetwork\"\x9b\x02\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\"\xbe\x02\n" +
 	"\x0fGetSelfResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n" +
@@ -2136,7 +2156,9 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\arouting\x18\a \x01(\rR\arouting\x124\n" +
 	"\tbootstrap\x18\b \x03(\v2\x16.ahto.p2p.v1.BootstrapR\tbootstrap\x12\x1f\n" +
 	"\vlog_entries\x18\t \x01(\x04R\n" +
-	"logEntries\"B\n" +
+	"logEntries\x12!\n" +
+	"\fprivate_only\x18\n" +
+	" \x01(\bR\vprivateOnly\"B\n" +
 	"\tBootstrap\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x1c\n" +
 	"\tconnected\x18\x02 \x01(\bR\tconnected\",\n" +
@@ -2158,7 +2180,7 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\x12ListMembersRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\"D\n" +
 	"\x13ListMembersResponse\x12-\n" +
-	"\amembers\x18\x01 \x03(\v2\x13.ahto.p2p.v1.MemberR\amembers\"\xcd\x01\n" +
+	"\amembers\x18\x01 \x03(\v2\x13.ahto.p2p.v1.MemberR\amembers\"\xfd\x01\n" +
 	"\x06Member\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2166,7 +2188,8 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\aexpires\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x18\n" +
 	"\arevoked\x18\x05 \x01(\bR\arevoked\x12\x12\n" +
 	"\x04live\x18\x06 \x01(\bR\x04live\x12\x1c\n" +
-	"\tconnected\x18\a \x01(\bR\tconnected\"s\n" +
+	"\tconnected\x18\a \x01(\bR\tconnected\x12.\n" +
+	"\x13no_dialable_address\x18\b \x01(\bR\x11noDialableAddress\"s\n" +
 	"\x12GetMemberAtRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x17\n" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12*\n" +

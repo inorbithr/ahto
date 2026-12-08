@@ -411,7 +411,7 @@ func measure(ctx context.Context, l *lake.Lake) (History, error) {
 	if h.Tables == 0 {
 		return h, nil
 	}
-	e, err := query.Open(ctx, l)
+	e, err := query.OpenStage(ctx, l)
 	if err != nil {
 		return h, err
 	}
@@ -662,7 +662,7 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 // with the lake: a blob parsed already is never listed. With repos only the blobs of those
 // repositories are listed.
 func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool) ([]candidate, error) {
-	e, err := query.Open(ctx, l)
+	e, err := query.OpenStage(ctx, l)
 	if err != nil {
 		return nil, err
 	}
