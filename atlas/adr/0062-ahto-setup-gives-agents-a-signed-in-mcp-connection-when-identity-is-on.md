@@ -318,3 +318,25 @@ prints that error at start; `ahto setup` signs in once before writing and writes
 that fails. Grok Build as an app is set up through the cursor entry. Built: tests
 `TestMCPHeadersWithoutAKeyNamesTheFix`, `TestSetupFindsGrokBuildApp`. Not done: Gemini CLI's
 replacement `antigravity-cli` (its command and config path are unread).
+
+## 2026-12-08: setup proves the proxy command it writes, and rewrites a broken entry (issue 1223, reopened)
+
+Asked and found: after the fix above, `ahto setup --helper-prefix "docker exec ahto"` still wrote
+`command: docker`, `args: [exec, ahto, ahto, mcp-proxy, ...]`. `docker exec` without `-i` gives
+the proxy no stdin, so a client got no answer and no error; with `-i` the same handshake returns
+27 tools (issue comment, 2026-12-08). The headers helper needs no stdin, the proxy does. Setup's
+one real call signed in but did not go through the command it writes. An existing proxy entry
+that ran on the host was "left as it is (it already signs in through ahto mcp-proxy)".
+Decided: (1) `interactivePrefix` adds `-i` to a `docker exec` or `podman exec` prefix for the
+proxy only (smaller and safer than refusing: the user's intent is clear, and the helper keeps
+the prefix as written); any other prefix is not guessed at. (2) `proveStdioMCP` runs the exact
+proxy command, sends `initialize`, `notifications/initialized` and `tools/list`, and setup
+writes nothing when `tools/list` gets no result (`proveProxy`, only when an agent that takes the
+proxy is in scope). A prefix that drops stdin fails here with a message saying so. (3) An
+existing proxy entry whose command differs from this run's under `--helper-prefix`, with the
+same role, is rewritten in place (`relaunch`, `proxyEntry` now returns the command it read for
+JSON and TOML); another role is kept, as before. Built: tests `TestInteractivePrefix`,
+`TestSetupProvesTheProxyItWrites`, `TestProveStdioMCPFailsWithoutStdin`,
+`TestSetupRewritesAProxyEntryThatRunsTheOtherWay` in `cli/setup_test.go`, with a fake `docker`
+that passes stdin only when given `-i`. Not done: the Claude Code headers helper behind a
+prefix is still not driven before writing; Gemini CLI's replacement `antigravity-cli`.
