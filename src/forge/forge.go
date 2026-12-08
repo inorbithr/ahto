@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/redirect"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
 
@@ -35,21 +36,9 @@ var (
 	ErrRateLimited = errors.New("rate limited")
 )
 
-// pinned is client with a redirect rule: a request is never followed to another host, so
-// the token goes to the host it was built for and nowhere else.
-func pinned(client *http.Client) *http.Client {
-	c := *client
-	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-			return errors.New("GitHub redirected to another host; not followed")
-		}
-		if len(via) >= 10 {
-			return errors.New("too many redirects")
-		}
-		return nil
-	}
-	return &c
-}
+// pinned is client with the shared redirect rule: a request is never followed to another
+// host, so the token goes to the host it was built for and nowhere else.
+func pinned(client *http.Client) *http.Client { return redirect.Policy{}.Client(client) }
 
 // Review is a pull request or a change, with its people named and never their emails.
 type Review struct {

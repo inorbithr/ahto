@@ -1008,6 +1008,36 @@ git call, so a redirect cannot carry a token anywhere.
 Built: `src/git/redirect.go`, a line in `Discover` (`src/crawl/plan.go`) and in `syncer.New`;
 tests `TestSameHostURL` and `TestAddRedirects` (Add and Sync, with a real `git http-backend`).
 
+### One redirect policy for every server fetch (issue 1258, 2026-12-08)
+
+Asked: the redirect rule was written four times (`src/git/redirect.go`, `pinned` in
+`src/forge/forge.go`, the scheme check in `src/bundle/fetch.go`, `noRedirect` in
+`src/decide/wire.go`), and the dependency watcher's `git ls-remote` (`src/depwatch/tools.go`,
+`src/depwatch/apply.go`) followed any redirect. The package and registry URLs it reads are
+not chosen by the caller of AddRepository, but the server fetches them, so the same rule holds.
+
+Found (main `2cbfdcae`): the git rule was the strictest that still allows a same-host move
+(same host, http to https, 10 hops). forge checked host only and allowed https to http; bundle
+checked the scheme only and any host; decide followed none. A same-host https to http downgrade
+was reported as "redirects to another host".
+
+Decided: one `src/internal/redirect` package (no dependencies, so any package may import it)
+with a `Policy`. The zero value is the git rule. Options keep each caller's own need:
+`None` (decide: the key stays where it was sent), `AnyHost` plus a `Scheme` hook (bundle: a
+bucket may sit behind a CDN, https or this machine only). forge and `git.SameHostURL` use the
+zero value; the downgrade is now its own error and wording. depwatch asks `git.SameHostURL`
+first and runs `git -c http.followRedirects=false ls-remote`, the way the crawl does.
+forge now also refuses https to http on the same host (it carries a token).
+
+Not done: the probe still uses Go's default transport, not git's CA, proxy or TLS settings
+(item 4 of the issue). A same-host redirect on a forge with an internal CA stops working
+because git then refuses the redirect; nothing is bypassed. Left as a follow-up issue.
+
+Built: `src/internal/redirect` (`TestPolicy`, `TestClientStopsAtAnotherHost`), callers in
+git, forge, bundle, decide, depwatch; tests `TestActionsRefuseAnotherHost`,
+`TestApplyActionsRefuseAnotherHost` (fail before: git ran and followed the move),
+`TestProvidersFollowNoRedirect`; `TestTools` no longer reaches github.com.
+
 ## 2026-12-08: Phone sign-in through an invite-link QR (issue #1265)
 
 Asked: a person signs in on a phone by scanning a QR of an invite link, then registers a
