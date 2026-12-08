@@ -5642,6 +5642,39 @@ predated #1255, which gates `useAgents` by `usePublic()`.
 null, ready, denied and public cases), `tsc --noEmit`, `node --test test/*.test.ts` (603 tests, 602 pass, 1 skipped, 0
 fail). Not run live: no gateway was started for this change.
 
+### Chunk 109: Settings shows only real keys, and a public server hides its listen address (2026-12-08)
+
+**Asked:** two bugs from study 0060: the Config file YAML names keys the gateway does not have (issue #1289), and a
+public server's Settings shows `127.0.0.1:8080` tagged default as its listen address (issue #1290). Not the nine-pane
+restructure: the layout stays.
+
+**Found** (study 0060, and a read of the demo's `GET /v1/settings`, 2026-12-08): 41 of the 54 hand-written rows named no
+gateway key (`adapters.<kind>.*`, `protocol.surfaces.<name>.enabled`, `protocol.tls`, the per-backend timeout). The page had
+two models of a setting, its own `SettingRow` (value, default, `live`, `used_by`, `change`) and the API's `Setting`. "Kept
+in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInfo.listen` is empty on a public server
+(ADR 0005) and the page could not tell hidden from default.
+
+**Decided:**
+- One model: the API's `Setting`. A `SettingRow` is that row plus the pane, label and help (a `META` table of 14 real
+  keys). Value, default, source, apply, `locked_reason` and the variable come from the API; `used_by`, `change`, `live`,
+  `tags`, `envVar()` and `logDefaults()` are gone.
+- The Config file YAML is built from every row `GET /v1/settings` lists (the keys `ahto config` prints; the gateway has no
+  other endpoint for it), nested, with "# default" where nothing set it. Secrets are left out.
+- The 41 phantom rows are dropped. The live "Surfaces on" row stays for the surfaces; `lake.dir` replaces "Kept in".
+- On a public server (`usePublic()`) the listen address and the lake directory read "hidden on a public server", carry no
+  default, and are left out of the YAML.
+- Follow-up (2026-12-08, issue #1292): the gateway marks every hidden row with value `""` and `locked_reason` "hidden on a
+  public server" (about 20 rows: paths, `*_file` keys, token sources, listens). The page hides on that mark, one constant
+  `HIDDEN`, in `rowsFor` and `yamlOf`. The client list `HIDDEN_ON_PUBLIC` stays only as a fallback for an older gateway.
+  While `usePublic()` is null the listen, dir and path rows show no value and stay out of the YAML.
+
+**Built:** `src/settings-data.ts` (model, `rowsFor(list, pub)`, `yamlOf(list, hide)`, `valueText`), `views/settings.tsx`
+(loads `listSettings`, Info panel says source, live or restart, locked reason).
+
+**Proven:** `test/settings.test.ts` (every row and every YAML key is an API key; a public list shows the hidden address),
+`tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
+after against the public demo's API (read only). Not run: a local writable gateway.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
