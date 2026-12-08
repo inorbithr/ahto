@@ -182,8 +182,11 @@ not for adding one.
 Give an agent's person task writes with `POST /v1/identity/roles/grant` and
 `{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same
 `grants` on `POST /v1/identity/invites`. `role` and `grants` together give both. Take a grant
-back with `/roles/revoke` and its id; a bit that came from an invite stays until the person is
-revoked (RFC 0047 plans the ungrant of a join).
+back with `/roles/revoke`: by an entry's id (a grant's, or the join that admitted the person with an
+invite's roles, which `ListPersons` shows as a grant), or by `{"principal_id": "...", "grants":
+["tasks.write"]}`, which takes the grant from every entry that gives it and grants again what else
+that entry gave. The first ungrant of a join writes `KindMinReader 6` to the log: a node older than
+that then authorizes nothing, until it is upgraded (never more than the grant gave).
 
 Every rpc declares the grant it needs, and [grants.md](grants.md) lists them all (generated from the protos).
 

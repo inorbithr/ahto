@@ -510,7 +510,7 @@
     "name": "RevokeRole",
     "method": "POST",
     "path": "/v1/identity/roles/revoke",
-    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin.",
+    "description": "Takes back roles. Name one grant by its id (a grant, or the join that admitted the\nperson with an invite's roles), or a person and the grants by name: every entry that\ngives the person one of those grants is taken back, and the other roles the entry gave\nare granted again, so a bit cannot stay in a source the caller did not know about.\nReturns the ids taken back. Admins only. The first ungrant of a join writes the\nminimum reader 6 to the log, which stops nodes older than that from authorizing\n(atlas/rfc/0047, P2). INVALID_ARGUMENT for both or neither form; NOT_FOUND for an\nunknown grant or a person who holds none of the grants named; FAILED_PRECONDITION when\nit would leave the network with no admin.",
     "secret": true
   },
   {
