@@ -390,3 +390,266 @@ func TestMCPHeadersWithoutAKeyNamesTheFix(t *testing.T) {
 		}
 	})
 }
+
+// The run's credential (RFC 0030, issue 1253, chunk 3): a new member that holds read on the
+// one repository and nothing network-wide, a different one per run, ended by its revoke, and
+// none with identity off. The node's own key and session are not touched.
+func TestRunCredential(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		resolve := func(repo string) (string, bool) { return "example.com/" + repo, repo == "acme/app" }
+		mint := runCredential(cfg, dial(t, addr), addr, resolve)
+		owner, err := localSession(ctx, cfg, dial(t, addr), addr)
+		if err != nil || owner == "" {
+			t.Fatalf("owner: %q %v", owner, err)
+		}
+		ic := identityv1.NewIdentityServiceClient(dial(t, addr))
+		with := func(s string) context.Context {
+			return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s)
+		}
+
+		s1, revoke1, err := mint(ctx, "acme/app")
+		if err != nil || s1 == "" {
+			t.Fatalf("credential: %q %v", s1, err)
+		}
+		got, err := ic.GetSession(with(s1), &identityv1.GetSessionRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res []string
+		for _, g := range got.GetPerson().GetGrants() {
+			res = append(res, g.GetResource()+"|"+strings.Join(g.GetGrants(), ","))
+		}
+		if len(res) != 1 || res[0] != "example.com/acme/app|read" {
+			t.Fatalf("the credential holds %v, want read on example.com/acme/app only", res)
+		}
+		if _, err := ic.CreateInvite(with(s1), &identityv1.CreateInviteRequest{Role: identityv1.Role_ROLE_MEMBER}); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("the credential invited: %v", err)
+		}
+		if _, err := ic.GetSession(with(owner), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("the owner's session was touched: %v", err)
+		}
+
+		s2, revoke2, err := mint(ctx, "acme/app")
+		if err != nil || s2 == "" || s2 == s1 {
+			t.Fatalf("second run: %q %v, first %q", s2, err, s1)
+		}
+
+		revoke1(ctx)
+		if _, err := ic.GetSession(with(s1), &identityv1.GetSessionRequest{}); err == nil {
+			t.Fatal("the first credential still works after its revoke")
+		}
+		if _, err := ic.GetSession(with(s2), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("revoking one run ended the other: %v", err)
+		}
+		revoke2(ctx)
+		if _, err := ic.GetSession(with(s2), &identityv1.GetSessionRequest{}); err == nil {
+			t.Fatal("the second credential still works after its revoke")
+		}
+		if _, err := ic.GetSession(with(owner), &identityv1.GetSessionRequest{}); err != nil {
+			t.Fatalf("the owner's session ended: %v", err)
+		}
+
+		if left, _ := os.ReadDir(runCredentialsDir()); len(left) != 0 {
+			t.Fatalf("folders left after both revokes: %d", len(left))
+		}
+		// A repository the gateway does not know gets no credential (and leaves none behind).
+		if s, _, err := mint(ctx, "other/repo"); err == nil || s != "" {
+			t.Fatalf("unknown repository: %q %v", s, err)
+		}
+	})
+}
+
+// With identity off no credential is made: the pin is the only protection.
+func TestRunCredentialIdentityOff(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	off := stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}
+	mint := runCredential(Settings{}, off, "127.0.0.1:1", func(string) (string, bool) { return "k", true })
+	s, revoke, err := mint(t.Context(), "r")
+	if err != nil || s != "" {
+		t.Fatalf("identity off: %q %v", s, err)
+	}
+	revoke(t.Context())
+}
+
+// faultConn is a gateway connection that fails one call: the nth call of method, with err
+// (cancel, when set, runs first: a run that is cancelled in the middle of the admit).
+type faultConn struct {
+	grpc.ClientConnInterface
+	method string
+	nth    int
+	err    error
+	cancel func()
+	seen   map[string]int
+	lost   bool // the call goes through, but its answer is lost: err comes back instead
+}
+
+func (c *faultConn) Invoke(ctx context.Context, method string, in, out any, opts ...grpc.CallOption) error {
+	if c.seen == nil {
+		c.seen = map[string]int{}
+	}
+	c.seen[method]++
+	if strings.HasSuffix(method, "/"+c.method) && c.seen[method] == c.nth {
+		if c.cancel != nil {
+			c.cancel()
+		}
+		if c.lost {
+			_ = c.ClientConnInterface.Invoke(ctx, method, in, out, opts...)
+		}
+		return c.err
+	}
+	return c.ClientConnInterface.Invoke(ctx, method, in, out, opts...)
+}
+
+// activePersons is the ids of the persons in force.
+func activePersons(t *testing.T, ctx context.Context, cc grpc.ClientConnInterface, owner string) map[string]bool {
+	t.Helper()
+	r, err := identityv1.NewIdentityServiceClient(cc).ListPersons(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, owner), &identityv1.ListPersonsRequest{PageSize: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, p := range r.GetPersons() {
+		if p.GetState() == identityv1.State_STATE_ACTIVE {
+			out[p.GetId()] = true
+		}
+	}
+	return out
+}
+
+// A credential that fails half-way leaves no person with a grant: the sign-in after the
+// join fails, the session lookup fails, or the run is cancelled in the middle of the admit.
+// Each time the key's folder is gone too.
+func TestRunCredentialFailsClean(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		resolve := func(string) (string, bool) { return "example.com/acme/app", true }
+		owner, err := localSession(ctx, cfg, dial(t, addr), addr)
+		if err != nil || owner == "" {
+			t.Fatalf("owner: %q %v", owner, err)
+		}
+		before := activePersons(t, ctx, dial(t, addr), owner)
+		boom := status.Error(codes.Internal, "boom")
+		for _, c := range []struct {
+			name           string
+			method         string
+			nth            int
+			cancelMidAdmit bool
+		}{
+			{"the sign-in after the join fails", "VerifySignIn", 2, false}, // 1 is the owner's, 2 the new key's
+			{"the session lookup fails", "GetSession", 1, false},
+			{"the run is cancelled mid-admit", "VerifySignIn", 2, true},
+			{"the scoping fails", "GrantRole", 1, false},
+			{"the join's answer is lost after it happened", "AcceptInvite", 1, false},
+		} {
+			rctx, cancel := context.WithCancel(ctx)
+			fc := &faultConn{ClientConnInterface: dial(t, addr), method: c.method, nth: c.nth, err: boom}
+			fc.lost = c.method == "AcceptInvite"
+			if c.cancelMidAdmit {
+				fc.cancel, fc.err = cancel, context.Canceled
+			}
+			s, _, err := runCredential(cfg, fc, addr, resolve)(rctx, "acme/app")
+			cancel()
+			if err == nil || s != "" {
+				t.Fatalf("%s: session %q, error %v", c.name, s, err)
+			}
+			if after := activePersons(t, ctx, dial(t, addr), owner); len(after) != len(before) {
+				t.Errorf("%s: persons in force %v, were %v", c.name, after, before)
+			}
+			if left, _ := os.ReadDir(runCredentialsDir()); len(left) != 0 {
+				t.Errorf("%s: %d key folders left", c.name, len(left))
+			}
+		}
+	})
+}
+
+// A run killed with the gateway leaves its person and key folder; the next run's sweep
+// revokes it and removes the folder. A run that lives (its lock is held) and a person that
+// is no run credential (an agent member) are never touched.
+func TestRunCredentialSweep(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		cfg := Settings{P2P: p2p.Settings{Dir: identityDir, Networks: []p2p.Network{{ID: "acme"}}}}
+		cc := dial(t, addr)
+		mint := runCredential(cfg, cc, addr, func(string) (string, bool) { return "example.com/acme/app", true })
+		ic := identityv1.NewIdentityServiceClient(cc)
+		alive := func(s string) bool {
+			_, err := ic.GetSession(metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s), &identityv1.GetSessionRequest{})
+			return err == nil
+		}
+		member, err := memberSession(ctx, cfg, cc, addr, filepath.Join(t.TempDir(), "agent-key"), memberGrants)
+		if err != nil || member == "" {
+			t.Fatalf("member: %q %v", member, err)
+		}
+		living, _, err := mint(ctx, "acme/app")
+		if err != nil || living == "" {
+			t.Fatal(err)
+		}
+		// A run killed after its credential was made: the same steps, then the lock goes.
+		_, self, _ := nodeKey(cfg)
+		rc, err := newRunKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, _ := identity.ParseAgentGrants("member")
+		orphan, err := admitAgentKey(ctx, cfg, cc, addr, rc.keyPath(), self, read)
+		if err != nil || orphan == "" {
+			t.Fatalf("orphan: %q %v", orphan, err)
+		}
+		rc.release()
+		if !alive(orphan) {
+			t.Fatal("the orphan was not admitted")
+		}
+		fresh, revokeFresh, err := mint(ctx, "acme/app")
+		if err != nil || fresh == "" {
+			t.Fatal(err)
+		}
+		if alive(orphan) {
+			t.Error("the orphan's person was not revoked by the sweep")
+		}
+		if _, err := os.Stat(rc.dir); err == nil {
+			t.Error("the orphan's key folder is still there")
+		}
+		if !alive(living) || !alive(member) || !alive(fresh) {
+			t.Error("a live run, the agent member or the new run was swept")
+		}
+		revokeFresh(ctx)
+	})
+}
+
+// repoKey answers the identity key of a ResolveRepo, which answers (id, key, ok).
+func TestRepoKey(t *testing.T) {
+	k, ok := repoKey(func(r string) (string, string, bool) { return "id-" + r, "host/" + r, r == "a" })("a")
+	if k != "host/a" || !ok {
+		t.Errorf("%q %v", k, ok)
+	}
+	if _, ok := repoKey(func(string) (string, string, bool) { return "", "", false })("b"); ok {
+		t.Error("an unknown repository resolved")
+	}
+}
