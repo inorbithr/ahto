@@ -774,3 +774,16 @@ Decided 2026-12-08: A. A new `Grants.tla` spec module.
 Read on 2026-12-07, origin/main at a6674843, the files and lines in the tables above;
 issue #1156; RFC 0014; RFC 0046 (task history names the actor; task sync, the second path to task writes); ADR 0062; `docs/mcp.md`, `docs/identity.md`, `docs/specs.md`;
 `AGENTS.md`. Open pull requests checked for a clashing RFC or ADR number: none uses 0047.
+
+## 2026-12-08: the list shows the writes a caller holds (issue 1219)
+
+Asked: a gate found that a credential with `tasks.write` did not see `task_add_task` in
+`tools/list`, although D6 says the list is what the session may call. Found (main `5e2112e5`):
+D6's `Options.Hide` only removes. The default list is the core list, which has no task tool,
+so removal left nothing to show; the docs described a hide-only rule as if it were a
+show-what-you-may-call rule. Decided: add `Options.Holds` beside `Hide`: a signed-in caller
+that holds the write grant an rpc declares (`tasks.write` today) sees that tool listed on
+every view, once, in the view's form; a reader, an anonymous caller and an admin-only tool
+get nothing added; the call is still decided by Authorize. Built: `identity.Service.Holds`
+(sharing `heldBy` with `Hide`), `protocol.shapeList`; the list syntax that reaches a whole
+group is in ADR 0059 (2026-12-08).

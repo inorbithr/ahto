@@ -72,8 +72,8 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
-	if g.opts.Hide != nil {
-		s.AddReceivingMiddleware(g.hideTools)
+	if g.opts.Hide != nil || g.opts.Holds != nil {
+		s.AddReceivingMiddleware(g.shapeList(v))
 	}
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
@@ -116,29 +116,45 @@ func NeedName(n basev1.Need) string {
 	return ""
 }
 
-// hideTools leaves out of tools/list the tools Options.Hide says the caller may not call
-// (atlas/rfc/0047, D6), so an agent does not try what it would be refused. It hides only:
-// a call by name still reaches Options.Authorize, which decides it.
-func (g *Gateway) hideTools(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		res, err := next(ctx, method, req)
-		list, ok := res.(*mcp.ListToolsResult)
-		if method != "tools/list" || err != nil || !ok {
+// shapeList makes tools/list fit the caller (atlas/rfc/0047, D6): it leaves out the tools
+// Options.Hide says the caller may not call, so an agent does not try what it would be
+// refused, and adds the tools the view does not list that Options.Holds says the caller
+// holds the grant for (task_add_task for a credential with tasks.write), so a client that
+// calls only listed tools can call what it may. A call by name still reaches
+// Options.Authorize, which decides it.
+func (g *Gateway) shapeList(v view) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			list, ok := res.(*mcp.ListToolsResult)
+			if method != "tools/list" || err != nil || !ok {
+				return res, err
+			}
+			c := CallerOf(ctx)
+			hide := map[string]bool{}
+			var add []*mcp.Tool
+			g.viewsMu.Lock()
+			for _, e := range g.entries {
+				switch {
+				case e.rpc == nil:
+				case g.opts.Hide != nil && g.opts.Hide(c, e.rpc):
+					hide[e.full.Name] = true
+				case g.opts.Holds != nil && !v.has(e.full.Name) && g.opts.Holds(c, e.rpc):
+					t, _ := v.form(e)
+					add = append(add, t)
+				}
+			}
+			g.viewsMu.Unlock()
+			if len(hide) > 0 || len(add) > 0 {
+				tools := slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool { return hide[t.Name] })
+				tools = append(tools, add...)
+				slices.SortFunc(tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
+				out := *list
+				out.Tools = tools
+				return &out, nil
+			}
 			return res, err
 		}
-		c := CallerOf(ctx)
-		hide := map[string]bool{}
-		g.viewsMu.Lock()
-		for _, e := range g.entries {
-			if e.rpc != nil && g.opts.Hide(c, e.rpc) {
-				hide[e.full.Name] = true
-			}
-		}
-		g.viewsMu.Unlock()
-		if len(hide) > 0 {
-			list.Tools = slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool { return hide[t.Name] })
-		}
-		return res, err
 	}
 }
 

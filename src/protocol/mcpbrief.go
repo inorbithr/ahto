@@ -70,13 +70,18 @@ func briefToolOut(full *mcp.Tool) *mcp.Tool {
 	return t
 }
 
+// unlistedNote is what describe_tools says of a tool the list does not show.
+const unlistedNote = "A tool the tool list does not show is called by name only by a client that lets the model send any tool name. " +
+	"A client that offers only listed tools (Claude Code among them) cannot call it. To list a group, connect with /mcp?tools=core+group " +
+	"(for example core+task); ahto setup --tools core+task writes that address."
+
 func describeTool() *mcp.Tool {
 	no := false
 	return &mcp.Tool{
 		Name:  DescribeTools,
 		Title: "Describe tools",
 		Description: "The full description and input schema of the tools named, as the full tool list gives them. " +
-			"With no names, the names of every tool the server answers, listed or not: each can be called by name.",
+			"With no names, the names of every tool the server answers, listed or not. An unlisted tool is not callable from a client that offers only listed tools (Claude Code): connect with /mcp?tools=core+group, such as core+task, to list a group.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -109,7 +114,8 @@ func (g *Gateway) describe(_ context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 		}
 		raw, err := json.Marshal(struct {
 			Names []string `json:"names"`
-		}{names})
+			Note  string   `json:"note"`
+		}{names, unlistedNote})
 		if err != nil {
 			return toolError(err), nil
 		}

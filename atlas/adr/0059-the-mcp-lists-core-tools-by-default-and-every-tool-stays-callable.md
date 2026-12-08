@@ -194,3 +194,44 @@ One behaviour change: arguments that are only whitespace (spaces, tabs, newlines
 empty, like a missing or null value, because `object()` trims with `bytes.TrimSpace`. The
 scope default (`withDefaultArg`) fills them in; before, it left them alone, as they did not
 decode. `TestArgSetKinds` pins this.
+
+## 2026-12-08: one connection lists core plus named groups (issue 1219)
+
+Asked: from Claude Code the task tools could not be reached. The bare `/mcp` lists the 16
+core tools, `?tools=core,task` narrowed to the core tools in the `task` group (only
+`describe_tools`), and a client that offers the model only listed tools cannot use "callable
+by name". The earlier workaround was a second `ahto` entry for the task group; the owner
+asked for a proper fix (issue 1219, release 0.2.1). Also found the same day by a gate: a
+`tasks` credential (`mcp-headers --grants tasks`) did not see `task_add_task` in
+`tools/list`, while docs/mcp.md said the list hides only the task writes an agent may not call.
+
+Found (code at main `5e2112e5`, 2026-12-08): `toolsView` read `?tools=` by commas only, with
+every group a narrowing; `hideTools` only removed tools, so a core list never gained a tool
+the caller holds the grant for; `describe_tools` and docs said every tool "can be called by
+name" with no caveat; stdio read only `protocol.mcp.default_tools`, which took `core` or
+`all`; `ahto setup` wrote the bare address and kept any existing entry unless it lacked auth;
+`mcp-proxy` forwards `--url` as written, so it already carried a query.
+
+Decided:
+- Syntax: a plus adds. `?tools=core+task` is the core tools, `describe_tools` and the task
+  group. The comma keeps narrowing, so `core,task` and every older form read as before.
+  Other forms considered: a separate `?groups=task` (a second parameter for the same list),
+  and `?tools=core,+task` (a sign inside a comma list is easy to misread). A plus in a raw
+  query is a space to a query parser, so the gateway reads the raw value (`+` and `%2B` are
+  both a plus). `core+`, `+task`, `core++task` and a keyword after a plus are 400. Without
+  `core`, a plus is a comma.
+- The view keeps a `plus` set, so the cache key (64 views) stays a small comparable struct.
+- Grant-aware list: a new `Options.Holds` (identity `Service.Holds`) adds, to any view, the
+  write tools the caller holds the grant for, next to `Hide`, which removes what it may not
+  call. Both share one role lookup (`heldBy`). The added tool is in the view's own form.
+- `protocol.mcp.default_tools` takes the same value, so stdio lists a group (`core+task`).
+- `describe_tools` (description and the no-names answer) and docs/mcp.md say a client that
+  offers only listed tools cannot call an unlisted one, and how to list it.
+- `ahto setup --tools core+task` writes the address with the query for Claude Code (remove
+  and add in its scope), the proxy entries (Codex, Grok, Cursor, Gemini CLI, VS Code) and
+  plain entries, updating an entry at the same gateway in place; `mcp-proxy` needed no code.
+
+Built: `parseTools`, `ValidateTools`, `shapeList`, `Holds`, `setup --tools`; tests
+`TestRequestView`, `TestMCPCorePlusGroups`, `TestDefaultToolsPlus`, `TestMCPListsHeldTools`,
+`TestTasksWriteGrant` (Holds), `TestSetupToolsUpdatesTheEntryInPlace`,
+`TestMCPProxyKeepsTheToolsQuery`. Results of the bench and the smoke are in the PR.

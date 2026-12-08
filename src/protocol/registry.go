@@ -71,6 +71,11 @@ type Options struct {
 	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
 	// Nil lists every tool.
 	Hide func(c *Caller, rpc *transcode.Rpc) bool
+	// Holds, when set, says whether MCP's tools/list adds rpc, a tool the view does not
+	// list, for the caller c: c holds the write grant rpc needs, so it may call it. Without
+	// it a core list never shows task_add_task to a credential with tasks.write, and a client
+	// that calls only listed tools cannot call it. Nil adds nothing.
+	Holds func(c *Caller, rpc *transcode.Rpc) bool
 	// Recheck, when set, asks again whether the caller of a stream that is still open may
 	// still call its rpc, with the request Authorize let through. It runs on every message
 	// the stream sends and at least every RecheckEvery while it is idle, and a refusal ends
