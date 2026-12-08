@@ -2258,7 +2258,7 @@ Not proven: the kill on the demo's own repositories after this change.
 ### Follow-up: a build that ends at its limit waited for git (2026-12-08, #1174)
 
 Asked: lower the startup memory peak of the gateway in code (the demo's memory settings are
-#1176 and wait on the owner). Leads: the `too_big` guard in `buildCodeIndex`, the git
+tracked in #1176). Leads: the `too_big` guard in `buildCodeIndex`, the git
 children of the warm loop, and anything that holds a repository at once.
 
 Found, on a Linux host with a copy of the 7-repository lake (golang/go, kubernetes,
