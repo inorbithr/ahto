@@ -1247,3 +1247,25 @@ run a project's tests (named in the issue as a separate, smaller change).
 - Two writers of an agent's MCP entry: `claudeMCP` (`src/agent/claude.go:182`) for runs and
   `agentSetup.register` (`cli/setup.go:365`) for a person's machine. They share nothing, and
   this RFC reuses the first only.
+
+### Owner decisions (2026-12-08) and chunk plan
+
+The owner confirmed A, B and C as proposed: a per-run credential (A), a pin mode (B), opt-in
+and off by default (C). Fixed rules for every chunk: reuse `egress.NewHandler`,
+`memberSession` and `admitAgentKey` (`cli/mcpheaders.go`), `claudeMCP` (`src/agent/claude.go`)
+and `scopeRepo`; the per-run credential is a new secret made at run start and revoked at run
+end, and it never replaces, rotates or touches an existing key, token or secret; the route is
+off unless a run asks; `authorize.go`, `ui/` and the SDK are not changed.
+
+1. Pin mode (issue 1253, chunk 1). 2. Path mux for `Gate.Route` with the MCP route and its own
+token. 3. Per-run credential, made and revoked per run. 4. `args(vm)` plus `claudeMCP` behind
+`sandbox_mcp` / `--mcp`. 5. Live check on the build server. 6. The with-MCP arm of 1220.
+
+Built (2026-12-08, chunk 1): `?pin=1` on `/mcp?repo=`. `scopeRepo(repo, pin)` in
+`src/protocol/mcpviews.go` refuses a call that names another repository (compared as
+written, ignoring case; a name and an id for the same repository count as different, so the
+host passes the form the agent will use), and refuses any tool with no repository argument
+(`source_list_repositories`, `source_run_query`, `task_*`), because those read across the
+lake. `describe_tools` stays. `pin` without `repo` is a 400. Tests: `TestScopeRepoPin`,
+`TestRequestView` (fail on main: no pin field). Documented in `docs/mcp.md`. The route is
+still not built, so nothing in a sandbox changes.

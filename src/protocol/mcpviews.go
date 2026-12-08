@@ -30,6 +30,7 @@ type view struct {
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
 	plus   string // groups added to the view whatever core and groups keep (?tools=core+task), sorted and comma-joined
 	repo   string // ?repo=: the repository a call that names none reads (scopeRepo)
+	pin    bool   // ?pin=1: repo is the only repository a call may read (scopeRepo)
 }
 
 // coreTools are the tools an agent answering questions about code and history calls:
@@ -97,6 +98,7 @@ func (v view) has(name string) bool {
 // A group no tool has keeps nothing.
 //
 // ?repo= names one repository, by id or name, that a call naming none reads (scopeRepo).
+// With ?pin=1 it is the only one: a call that names another is refused.
 func requestView(r *http.Request, def view) (view, error) {
 	if r == nil {
 		return def, nil
@@ -105,9 +107,28 @@ func requestView(r *http.Request, def view) (view, error) {
 	if strings.Contains(repo, ",") || len(repo) > maxRepoArg {
 		return def, fmt.Errorf("repo: %q is not one repository id or name", repo)
 	}
+	pin, err := pinParam(r.URL.Query().Get("pin"), repo)
+	if err != nil {
+		return def, err
+	}
 	v, err := toolsView(r, def)
-	v.repo = repo
+	v.repo, v.pin = repo, pin
 	return v, err
+}
+
+// pinParam reads ?pin=: "1" or "true" makes ?repo= the only repository a call may read;
+// "", "0" and "false" leave it a default. A pin with no repo, or any other value, is refused.
+func pinParam(raw, repo string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		if repo == "" {
+			return false, fmt.Errorf("pin: ?pin=1 needs ?repo= to name the repository")
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("pin: %q is not 1 or 0", raw)
 }
 
 // maxRepoArg bounds ?repo=, which is a view key: a repository id or an owner/name.
@@ -304,19 +325,55 @@ func (g *Gateway) requestServer(r *http.Request) *mcp.Server {
 // An agent working on one repository then reads only it: a call with no repository
 // otherwise answers from every repository in the lake (source_search), or is refused
 // when several hold the path or the name. A call that names a repository keeps it.
-func (g *Gateway) scopeRepo(repo string) mcp.Middleware {
+//
+// With pin (?pin=1) the repository is the only one the call may read, for a caller that
+// has no scoped grant to enforce it (identity off, atlas/rfc/0030): a call that names
+// another repository is refused, and so is a tool that takes no repository at all
+// (source_list_repositories, source_run_query), which would read across the lake.
+func (g *Gateway) scopeRepo(repo string, pin bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
-				if key, _ := g.repoArg(call.Params.Name); key != "" {
+				key, _ := g.repoArg(call.Params.Name)
+				if key == "" && pin && call.Params.Name != DescribeTools {
+					return toolError(invalid(fmt.Errorf("%s reads more than one repository: this connection is pinned to %s", call.Params.Name, repo))), nil
+				}
+				if key != "" {
 					var a *argSet
 					a, ctx = argsFor(ctx, call.Params.Arguments)
+					if pin {
+						if other := pinnedElsewhere(a, key, repo); other != "" {
+							return toolError(invalid(fmt.Errorf("%s: this connection is pinned to %s, not %s", key, repo, other))), nil
+						}
+					}
 					call.Params.Arguments = withDefaultArg(a, key, repo)
 				}
 			}
 			return next(ctx, method, req)
 		}
 	}
+}
+
+// pinnedElsewhere is the repository the arguments name when it is not pin; "" when they
+// name none, or pin. A key that is not a string cannot be pin, so it is returned as written.
+func pinnedElsewhere(a *argSet, key, pin string) string {
+	m, isObject := a.object()
+	if !isObject {
+		return ""
+	}
+	raw, ok := m[key]
+	if !ok {
+		return ""
+	}
+	var have string
+	if err := json.Unmarshal(raw, &have); err != nil {
+		return string(raw)
+	}
+	have = strings.TrimSpace(have)
+	if have == "" || strings.EqualFold(have, pin) {
+		return ""
+	}
+	return have
 }
 
 // repoArg is the argument that names a tool's repository, repo or repository; "" when

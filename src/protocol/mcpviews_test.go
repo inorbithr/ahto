@@ -170,13 +170,15 @@ func TestRequestView(t *testing.T) {
 		"repo=01ab":               {brief: true, core: true, repo: "01ab"},
 		"tools=full&repo=+go/go+": {repo: "go/go"},
 		"repo=":                   {brief: true, core: true},
+		"repo=01ab&pin=1":         {brief: true, core: true, repo: "01ab", pin: true},
+		"repo=01ab&pin=0":         {brief: true, core: true, repo: "01ab"},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?"+q, nil)
 		if got, err := requestView(r, view{brief: true, core: true}); err != nil || got != want {
 			t.Errorf("?%s: %+v, %v; want %+v", q, got, err, want)
 		}
 	}
-	for _, q := range []string{"repo=a,b", "repo=" + strings.Repeat("x", maxRepoArg+1)} {
+	for _, q := range []string{"pin=1", "repo=a&pin=yes", "repo=a,b", "repo=" + strings.Repeat("x", maxRepoArg+1)} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?"+q, nil)
 		if _, err := requestView(r, view{}); err == nil {
 			t.Errorf("?%.20s: no error", q)
@@ -313,7 +315,7 @@ func TestScopeRepo(t *testing.T) {
 		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
 		return nil, nil
 	}
-	scoped := g.scopeRepo("tokio")(next)
+	scoped := g.scopeRepo("tokio", false)(next)
 	for _, c := range []struct{ tool, args, want string }{
 		{"search", `{"q":"x"}`, `{"q":"x","repo":"tokio"}`},
 		{"search", `{"q":"x","repo":"go"}`, `{"q":"x","repo":"go"}`},
@@ -329,6 +331,53 @@ func TestScopeRepo(t *testing.T) {
 		if _, err := scoped(t.Context(), "tools/call", req); err != nil || seen != c.want {
 			t.Errorf("%s %s: %s, %v; want %s", c.tool, c.args, seen, err, c.want)
 		}
+	}
+}
+
+// A pinned view fills the repository like a scoped one, but refuses a call that names
+// another repository, and a tool that takes none (it would read across the lake). It fails
+// on a view without pin, where the same calls go through.
+func TestScopeRepoPin(t *testing.T) {
+	schema := func(key string) map[string]any {
+		return map[string]any{"type": "object", "properties": map[string]any{key: map[string]any{"type": "string"}, "q": map[string]any{"type": "string"}}}
+	}
+	g := &Gateway{}
+	g.setEntries([]toolEntry{
+		{full: &mcp.Tool{Name: "search", InputSchema: schema("repo")}},
+		{full: &mcp.Tool{Name: "fn", InputSchema: schema("repository")}},
+		{full: &mcp.Tool{Name: "source_list_repositories", InputSchema: schema("q")}},
+	})
+	var seen string
+	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
+		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
+		return nil, nil
+	}
+	for _, c := range []struct {
+		tool, args, want string
+		refused          bool
+	}{
+		{"search", `{"q":"x"}`, `{"q":"x","repo":"tokio"}`, false},
+		{"search", `{"repo":" "}`, `{"repo":"tokio"}`, false},
+		{"search", `{"repo":"Tokio"}`, `{"repo":"Tokio"}`, false},
+		{"fn", `{"repository":"tokio"}`, `{"repository":"tokio"}`, false},
+		{"search", `{"repo":"go/go"}`, "", true},
+		{"fn", `{"repository":"go/go"}`, "", true},
+		{"search", `{"repo":7}`, "", true},
+		{"source_list_repositories", `{}`, "", true},
+		{DescribeTools, `{}`, `{}`, false},
+	} {
+		seen = ""
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool, Arguments: json.RawMessage(c.args)}}
+		res, err := g.scopeRepo("tokio", true)(next)(t.Context(), "tools/call", req)
+		got, _ := res.(*mcp.CallToolResult)
+		if err != nil || c.refused != (got != nil && got.IsError) || seen != c.want {
+			t.Errorf("pin %s %s: %q, %+v, %v; want %q refused=%v", c.tool, c.args, seen, got, err, c.want, c.refused)
+		}
+	}
+	// The same refused calls are served when the view is not pinned.
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "search", Arguments: json.RawMessage(`{"repo":"go/go"}`)}}
+	if _, err := g.scopeRepo("tokio", false)(next)(t.Context(), "tools/call", req); err != nil || seen != `{"repo":"go/go"}` {
+		t.Errorf("unpinned: %q, %v", seen, err)
 	}
 }
 
