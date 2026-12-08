@@ -8,9 +8,9 @@
 // written once and shown back only as its fingerprint. Ready states are GET /v1/agents; Test is the existing
 // Ask. The data helpers are in ../agents-settings.ts.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Info, KeyRound, Layers, Link2, Lock, Play, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Info, Layers, Link2, Lock, Play, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { type Info as GatewayInfo, serverText, useLoad } from "../api.ts";
+import { serverText, useLoad } from "../api.ts";
 import {
   CLI_AGENTS,
   type Entry,
@@ -22,15 +22,11 @@ import {
   keyEnv,
   labelOf,
   listAgents,
-  listSettings,
   nameProblem,
   newAgent,
   newServer,
-  pendingOf,
   protocolLabel,
   protocolOf,
-  readOnlyReason,
-  saveSettings,
   serversOf,
   unquote,
   valueOf,
@@ -38,10 +34,10 @@ import {
 } from "../agents-settings.ts";
 import { int } from "../debug.ts";
 import { num } from "../format.ts";
+import { type Edit, SMALL, SettingControl, useEdit } from "./setting-controls.tsx";
 import { Avatar, Card, Dot, FIELD, GLASS, Seg, Switch, outlineButton, primaryButton } from "../parts.tsx";
 
 const TAG = "text-muted-foreground inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-none whitespace-nowrap";
-const SMALL = cn(outlineButton, "h-7 px-2.5 text-[12px]");
 const INPUT = cn(FIELD, "h-8 min-w-0 text-[12.5px]");
 
 /** Saved now, used after ahto restarts: keys, URLs, protocols, custom APIs and MCP servers (agent.LiveKeys). */
@@ -51,15 +47,10 @@ const Restart = () => (
   </span>
 );
 
-type Ctx = {
-  /** Why nothing can be changed here, or "". */
-  ro: string;
-  busy: boolean;
-  save: (values: Record<string, string>, unset?: string[], done?: string) => Promise<boolean>;
-};
+type Ctx = Edit;
 
 /** Why one row cannot be changed: the pane's reason, or the row's own. */
-const lockOf = (ctx: Ctx, s: Setting | undefined) => ctx.ro || (!s ? "Not a setting of this gateway." : s.editable ? "" : s.locked_reason || "Set elsewhere.");
+const lockOf = (ctx: Ctx, s: Setting | undefined) => ctx.why || (!s ? "Not a setting of this gateway." : s.editable ? "" : s.locked_reason || "Set elsewhere.");
 
 function Field({ label, extra, children }: { label: string; extra?: ReactNode; children: ReactNode }) {
   return (
@@ -69,104 +60,6 @@ function Field({ label, extra, children }: { label: string; extra?: ReactNode; c
         {extra}
       </div>
       {children}
-    </div>
-  );
-}
-
-/** A text row edited in place: saved on Enter or when the field loses focus, if it changed. */
-function TextRow({ ctx, s, label, placeholder, mono = true }: { ctx: Ctx; s: Setting | undefined; label: string; placeholder?: string; mono?: boolean }) {
-  const now = unquote(s?.next_value);
-  const [draft, setDraft] = useState<string | null>(null);
-  const lock = lockOf(ctx, s);
-  const commit = () => {
-    if (draft === null || !s) return;
-    const v = draft.trim();
-    setDraft(null);
-    if (v !== now) void ctx.save({ [s.key]: yamlText(v) }, [], `${label} saved.`);
-  };
-  return (
-    <input
-      value={draft ?? now}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        if (e.key === "Escape") setDraft(null);
-      }}
-      disabled={!!lock || ctx.busy}
-      title={lock || undefined}
-      aria-label={label}
-      placeholder={placeholder}
-      spellCheck={false}
-      className={cn(INPUT, mono && "font-mono")}
-    />
-  );
-}
-
-/** A secret: its fingerprint and Replace once saved, a password field until then. The value is sent once and
- *  never read back; the server answers with "sha256:" and 12 hex characters. */
-function SecretRow({ ctx, s, label, placeholder, done }: { ctx: Ctx; s: Setting | undefined; label: string; placeholder?: string; done: string }) {
-  const [replacing, setReplacing] = useState(false);
-  // An empty secret is the YAML text "" (two quotes), not a fingerprint.
-  const fp = unquote(s?.next_value);
-  const lock = lockOf(ctx, s);
-  if (fp && !replacing)
-    return (
-      <div className="flex items-center gap-2">
-        <span className="bg-muted/50 flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[12px]" aria-label={`${label}: saved, fingerprint ${fp}`}>
-          <KeyRound className="text-muted-foreground size-3.5 shrink-0" />
-          <span className="truncate">{fp}</span>
-        </span>
-        <button type="button" disabled={!!lock || ctx.busy} title={lock || undefined} onClick={() => setReplacing(true)} className={SMALL}>
-          Replace
-        </button>
-      </div>
-    );
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const input = e.currentTarget.elements.namedItem("key") as HTMLInputElement;
-    if (!s || !input.value.trim()) return;
-    if (await ctx.save({ [s.key]: yamlText(input.value.trim()) }, [], done)) setReplacing(false);
-    input.value = "";
-  };
-  return (
-    <form onSubmit={submit} className="flex items-center gap-2">
-      <input
-        name="key"
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        required
-        disabled={!!lock || ctx.busy}
-        title={lock || undefined}
-        aria-label={label}
-        placeholder={placeholder}
-        className={cn(INPUT, "font-mono")}
-      />
-      <button disabled={!!lock || ctx.busy} className={SMALL}>
-        Save
-      </button>
-      {fp ? (
-        <button type="button" onClick={() => setReplacing(false)} className={SMALL}>
-          Cancel
-        </button>
-      ) : null}
-    </form>
-  );
-}
-
-/** One choice row saved at once, like the switches. */
-function ChoiceRow({ ctx, s, label, options }: { ctx: Ctx; s: Setting | undefined; label: string; options: [string, string][] }) {
-  const lock = lockOf(ctx, s);
-  const value = unquote(s?.next_value) || options[0][0];
-  return (
-    <div title={lock || undefined} className="max-w-full">
-      <Seg
-        label={label}
-        value={value}
-        options={options.map(([v, t]) => [v, t, { disabled: !!lock || ctx.busy }])}
-        onChange={(v) => s && v !== value && void ctx.save({ [s.key]: yamlText(v) }, [], `${label}: ${options.find((o) => o[0] === v)?.[1] ?? v}.`)}
-      />
     </div>
   );
 }
@@ -247,22 +140,22 @@ function AgentCard({ ctx, e, ready, isDefault, defaultRow }: { ctx: Ctx; e: Entr
       <div className="flex flex-col gap-2.5 border-t pt-3">
         {cli ? (
           <Field label="Sign in" extra={auth === "subscription" ? <span className={TAG}>default</span> : null}>
-            <ChoiceRow ctx={ctx} s={e.fields.auth} label={`${name} sign-in`} options={[["subscription", "Subscription"], ["api_key", "API key"]]} />
+            {e.fields.auth ? <SettingControl s={e.fields.auth} label={`${name} sign-in`} /> : null}
           </Field>
         ) : null}
         {e.name === "deepseek" || e.custom ? (
           <Field label="Protocol" extra={restart("protocol")}>
-            <ChoiceRow ctx={ctx} s={e.fields.protocol} label={`${name} protocol`} options={PROTOCOLS} />
+            {e.fields.protocol ? <SettingControl s={e.fields.protocol} label={`${name} protocol`} /> : null}
           </Field>
         ) : null}
         {usesKey ? (
           <Field label="API key" extra={<>{restart("api_key")}{cli ? <span className="text-muted-foreground/80">through ahto's key proxy; the CLI never sees it</span> : keyHint}</>}>
-            <SecretRow ctx={ctx} s={e.fields.api_key} label={`${name} API key`} placeholder={e.name === "claude" ? "sk-ant-…" : "Paste a key"} done="Key saved. Only its fingerprint is kept; it applies after a restart." />
+            {e.fields.api_key ? <SettingControl s={e.fields.api_key} label={`${name} API key`} placeholder={e.name === "claude" ? "sk-ant-…" : "Paste a key"} done="Key saved. Only its fingerprint is kept." /> : null}
           </Field>
         ) : null}
         {e.custom || e.name === "ollama" || (cli && usesKey) ? (
           <Field label={cli ? "Base URL (optional)" : "Base URL"} extra={restart("base_url")}>
-            <TextRow ctx={ctx} s={e.fields.base_url} label={`${name} base URL`} placeholder={cli ? "the vendor's own API" : "https://…/v1"} />
+            {e.fields.base_url ? <SettingControl s={e.fields.base_url} label={`${name} base URL`} placeholder={cli ? "the vendor's own API" : "https://…/v1"} /> : null}
           </Field>
         ) : !cli && valueOf(e, "base_url") ? (
           <p className="text-muted-foreground -mt-1 truncate font-mono text-[11px]" title="The endpoint this agent calls">
@@ -271,11 +164,11 @@ function AgentCard({ ctx, e, ready, isDefault, defaultRow }: { ctx: Ctx; e: Entr
         ) : null}
         {cli ? (
           <Field label="Sandbox">
-            <ChoiceRow ctx={ctx} s={e.fields.sandbox} label={`${name} sandbox`} options={[["read_only", "Read only"], ["workspace_write", "Can edit the workspace"]]} />
+            {e.fields.sandbox ? <SettingControl s={e.fields.sandbox} label={`${name} sandbox`} /> : null}
           </Field>
         ) : null}
         <Field label="Model" extra={restart("model")}>
-          <TextRow ctx={ctx} s={e.fields.model} label={`${name} model`} placeholder={cli ? "the CLI's default" : "the model id the API expects"} />
+          {e.fields.model ? <SettingControl s={e.fields.model} label={`${name} model`} placeholder={cli ? "the CLI's default" : "the model id the API expects"} /> : null}
         </Field>
         {e.custom ? <CustomActions ctx={ctx} e={e} ready={ready} /> : null}
       </div>
@@ -399,7 +292,7 @@ function ServerCard({ ctx, e }: { ctx: Ctx; e: Entry }) {
       <p className="truncate border-t pt-1.5 font-mono text-[11.5px]">{url || valueOf(e, "command")}</p>
       {pairs.map((f) => (
         <Field key={f} label={f.slice(f.indexOf(".") + 1)}>
-          <SecretRow ctx={ctx} s={e.fields[f]} label={`${e.name} ${f}`} placeholder="the new value" done="Saved. Only its fingerprint is kept; it applies after a restart." />
+          {e.fields[f] ? <SettingControl s={e.fields[f]} label={`${e.name} ${f}`} placeholder="the new value" done="Saved. Only its fingerprint is kept." /> : null}
         </Field>
       ))}
       <div className="flex gap-2 pt-0.5">
@@ -491,32 +384,19 @@ const Note = ({ icon, children }: { icon: ReactNode; children: ReactNode }) => (
 
 type Tab = "agents" | "custom" | "mcp";
 
-export function AgentsPane({ info }: { info: GatewayInfo | null }) {
-  const [nonce, setNonce] = useState(0);
-  const list = useLoad(listSettings, `agents-settings-${nonce}`);
-  const states = useLoad(listAgents, `agents-states-${nonce}`);
+export function AgentsPane() {
+  // The page's copy of the settings and its one save (setting-controls.tsx): no second read, no second write.
+  const ed = useEdit();
+  const list = { data: ed.list, error: null as string | null };
+  const states = useLoad(listAgents, `agents-states-${ed.version}`);
   const [tab, setTab] = useState<Tab>("agents");
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const busy = ed.busy;
+  const save = ed.save;
 
   const rows = list.data?.settings ?? [];
-  const ro = readOnlyReason(list.data, info);
-  const save = async (values: Record<string, string>, unset: string[] = [], done = "Saved.") => {
-    setBusy(true);
-    try {
-      await saveSettings(values, unset);
-      setSaid({ ok: true, text: done });
-      setNonce((n) => n + 1);
-      return true;
-    } catch (e) {
-      setSaid({ ok: false, text: serverText(e) });
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  const ctx: Ctx = { ro, busy, save };
+  const ro = ed.why;
+  const ctx: Ctx = ed;
 
   if (list.error && !list.data)
     return (
@@ -535,7 +415,6 @@ export function AgentsPane({ info }: { info: GatewayInfo | null }) {
   const defaultRow = rows.find((s) => s.key === "agents.default");
   const enabled = unquote(enabledRow?.next_value) === "true";
   const def = unquote(defaultRow?.next_value) || states.data?.default_agent || "claude";
-  const pending = pendingOf(rows);
   const readyOf = (e: Entry): Ready => {
     const a = byName.get(e.name);
     const waits = Object.values(e.fields).some((s) => s.pending);
@@ -641,23 +520,9 @@ export function AgentsPane({ info }: { info: GatewayInfo | null }) {
           <Lock className="mt-px size-3.5 shrink-0" />
           Keys stay on this machine; the page only ever shows a fingerprint.
         </p>
-        {said ? (
-          <p role="status" className={cn("text-[12px]", said.ok ? "text-muted-foreground" : "text-destructive")}>
-            {said.text}
-          </p>
-        ) : null}
-        <div className="flex items-center gap-2 text-[12px]">
-          {pending.length || list.data.restart_needed ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <Dot tone="warn" />
-              <span className="truncate">
-                {pending.length === 1 ? "1 change applies" : `${pending.length || "Some"} changes apply`} after a restart: start ahto serve again.
-              </span>
-            </span>
-          ) : (
-            <span className="text-muted-foreground">Switches, models and the default apply at once.</span>
-          )}
-        </div>
+        <p className="text-muted-foreground text-[12px]">
+          Switches, models and the default apply at once. Keys, URLs, protocols, custom APIs and MCP servers wait for a restart, as the banner above lists.
+        </p>
       </footer>
     </Card>
   );
