@@ -42,3 +42,11 @@ func TestAgentSessions(t *testing.T) {
 		set(false)
 	}
 }
+
+// The person and the grant of a logged call reach the API (atlas/rfc/0047, P7).
+func TestAgentCallShowsPersonAndGrant(t *testing.T) {
+	got := agentCall(protocol.LoggedCall{Tool: "task_set_state", Person: "p1", Grant: "tasks.write"})
+	if got.GetPerson() != "p1" || got.GetGrant() != "tasks.write" || got.GetTool() != "task_set_state" {
+		t.Errorf("agentCall = %v", got)
+	}
+}

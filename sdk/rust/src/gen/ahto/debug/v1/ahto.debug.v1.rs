@@ -739,6 +739,14 @@ pub struct AgentCall {
     /// The size of the whole result, in bytes.
     #[prost(int64, tag="10")]
     pub result_bytes: i64,
+    /// The person the call ran as, when sign-in is on; empty with sign-in off and for a call
+    /// refused before it had one (RFC 0047, P7).
+    #[prost(string, tag="11")]
+    pub person: ::prost::alloc::string::String,
+    /// The grant that let the call through (network.admin, tasks.write, source.write, read,
+    /// public...); empty with sign-in off and for a refused call.
+    #[prost(string, tag="12")]
+    pub grant: ::prost::alloc::string::String,
 }
 /// ListAgentSessionsRequest is the input of ListAgentSessions.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

@@ -899,3 +899,47 @@ reader) and `TestRevokeRoleOfAJoin` (by name, two sources of one bit, by the joi
 admin, the refusals); `Grants.cfg` now has `UngrantJoin = TRUE` and checks `JoinBitsRevocable`,
 and `Grants.joinungrant` drops the ungrant of a join and expects it broken, so the window is a
 kept property.
+
+## 2026-12-08: `source.write` served (issue #1188), and the follow-ups of the #1197 and #1199 gate
+
+Asked: serve `source.write` (bit 3) for `AddRepository`, `SyncRepository`, `SetSyncSchedule`,
+function `Add`, and the security and dependency syncs, keep the local-folder and redirect
+guards under it with a test each, and add a `source` preset. From the gate of #1197 and #1199:
+(a) a test that an rpc with no `needs` option is refused for everyone but admin; (b) show the
+call log's `Person` and `Grant` in the API; (c) make `NeedName`, `needBit` and `adminNeed` read
+one table.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- The five rpcs already declared `NEED_SOURCE_WRITE` (chunk 3) and were decided as admin only
+  because `needBit` knew `tasks.write` alone. Serving the grant is the table row plus the bit.
+- `NeedName` (`src/protocol/mcp.go`) and `needBit` and `adminNeed` (`src/identity/grants.go`)
+  each re-spelled the same grants, beside the `grants` slice: three places for one fact. The
+  table cannot live in `identity` (it imports `protocol`) nor in `p2p` (it depends on
+  `protocol`), so it is a leaf, `src/internal/grants`: name, bit, need, write or not.
+- The local-folder guard exists and is tested at both entries (`syncer` for `AddRepository`,
+  `function` for `Add` and `Test`: a folder is `PermissionDenied` without
+  `protocol.allow_remote` being off). The redirect guard the RFC listed under "What
+  source.write reaches" did not exist for a function's fetch: the default client followed a
+  redirect to any host. A git URL given to `AddRepository` also follows git's own first
+  redirect (`NoRedirects` is set only for fetches made for another peer); that is a follow-up.
+- `AgentCall` in `debug.proto` did not carry `Person` and `Grant`, which `LoggedCall` has
+  held since #1199.
+
+Decided: the table has a row for every need; a row with no bit (`runs.dispatch` until #1189)
+is declared and not served, so an rpc that declares it is `network.admin` only, as before. A
+scoped `source.write` grant holds only for a call whose request has a `repo` field
+(`SyncRepository`, `SetSyncSchedule`); `AddRepository`, the function add and the syncs name no
+repository, so a scoped holder is refused there (closed, as for `tasks.write` in D3). A
+function's fetch refuses a redirect to another host or scheme: a change for admins too, and
+for a CDN that redirects release assets, whose final address the caller then gives. The
+person and the grant of a call are shown to whoever may read the agent session log, which is
+`network.admin` (`ListAgentSessions`, `GetAgentSession`).
+
+Built: `src/internal/grants`; `RoleSourceWrite`; the `source` preset (`--agent-role source`,
+`--grants source`, key `agent-key-source`); the redirect guard in `function.download`;
+`AgentCall.person` and `AgentCall.grant`; `TestSourceWriteGrant` (rows per credential and rpc,
+the scoped grant, the journal, `Hide` and `Holds`), `TestSourceWriteByName`,
+`TestRpcWithoutANeedIsAdminOnly` (no option, `NEED_UNSPECIFIED` and an unknown value, in public
+mode too), the redirect rows in `TestFetch`, `TestEveryRpcAuthorize` over a source writer. The
+before and after of `Authorize` over every rpc is in the pull request.

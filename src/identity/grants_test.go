@@ -229,7 +229,7 @@ func TestGrantByName(t *testing.T) {
 	}
 
 	for _, bad := range []*identityv1.GrantRoleRequest{
-		{PrincipalId: "p2", Grants: []string{"source.write"}}, // not served yet
+		{PrincipalId: "p2", Grants: []string{"runs.dispatch"}}, // not served yet
 		{PrincipalId: "p2", Grants: []string{"tasks"}},
 		{PrincipalId: "p2"},
 		{Grants: []string{"read"}},
@@ -241,7 +241,7 @@ func TestGrantByName(t *testing.T) {
 		}
 	}
 	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Grants: []string{"nope"}})
-	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, tasks.write") {
+	if msg := status.Convert(err).Message(); !strings.Contains(msg, "network.admin, read, tasks.write, source.write") {
 		t.Errorf("unknown grant: %q", msg)
 	}
 }
@@ -290,7 +290,7 @@ func TestGrantsOfCallerAndCallNote(t *testing.T) {
 		{"p1", RoleMember, "", []string{"read"}},
 		{"p2", RoleTasksWrite, "", []string{"tasks.write"}},
 		{"p3", RoleMember | RoleTasksWrite, "", []string{"read", "tasks.write"}},
-		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write"}},
+		{"p4", RoleAdmin, "", []string{"network.admin", "read", "tasks.write", "source.write"}},
 	} {
 		if got := f.svc.Grants(incoming(sessionID(t, f.session(t, f.person(t, r.id, r.roles, r.glob))))); !slices.Equal(got, r.want) {
 			t.Errorf("%s holds %v, want %v", r.id, got, r.want)

@@ -123,7 +123,7 @@ A coding agent signs in the same way: `ahto mcp-headers` signs in with the node'
 session as a header for the agent's MCP connection (`ahto setup` wires it for Claude Code, see
 [the gateway](mcp.md#when-the-gateway-has-sign-in-on)); the other agents go through
 `ahto mcp-proxy`. By default the session is a member's, from an agent credential of its own
-(`--member`); `--agent-role tasks` adds `tasks.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
+(`--member`); `--agent-role tasks` adds `tasks.write` and `--agent-role source` adds `source.write`; with the node's key (`--agent-role owner`) the agent has the owner's rights.
 
 ## Bring someone in
 
@@ -157,10 +157,19 @@ logs read the same and `admin` and `member` keep their meaning:
 | `network.admin` | everything; the role `admin` |
 | `read` | every read, and its own sessions and credentials; the role `member` |
 | `tasks.write` | the task writes: add, update, move, set state, link and unlink, comment |
+| `source.write` | adding and syncing repositories, sync schedules, adding a function, the advisory and version syncs (see below) |
 
 A write grant does not include `read`: give both for an agent that reads and moves tasks.
 Removing a task tree (`RemoveTask`) and importing an export (`Import`) stay admin only.
-`source.write` and `runs.dispatch` are designed in RFC 0047 and not served yet.
+Removing a repository or a function stays admin only. `runs.dispatch` is designed in RFC 0047 and not served yet.
+
+`source.write` reaches further than it looks: `AddRepository` takes any git URL or a folder on the
+server, and adding a function takes a fetch URL. A holder can make the node fetch from an address
+it chooses and replace a function other callers run, so give it to an agent whose owner accepts
+that. Two guards stay in force under the grant: a folder on the server is refused while the gateway
+accepts remote clients (`protocol.allow_remote`), and a function's fetch follows no redirect to
+another host. A grant on a repository glob holds for the calls that name a repository (sync, schedule),
+not for adding one.
 
 Give an agent's person task writes with `POST /v1/identity/roles/grant` and
 `{"principal_id": "...", "grants": ["read", "tasks.write"]}`, or invite it with the same
