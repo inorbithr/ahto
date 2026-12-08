@@ -12,7 +12,9 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
@@ -262,4 +264,95 @@ func TestCompactPathChangesMemory(t *testing.T) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	t.Logf("compacted: %+v; go heap sys %d MiB", ws, ms.Sys>>20)
+}
+
+// TestCompactPathChangesLowDistinct compacts tables with two, three and five distinct
+// paths (some NULL: raw) in ranges of 500 rows: a range must not be empty and lossy,
+// duplicated or overlapping, and the rows and their order must be exact. Ranges must
+// not be empty-and-lossy, duplicated or overlapping; rows and order must be exact.
+func TestCompactPathChangesLowDistinct(t *testing.T) {
+	old := compactRangeRows
+	t.Cleanup(func() { compactRangeRows = old })
+	for _, paths := range []int{2, 3, 5} {
+		var s lake.Settings
+		s.SetDefaults()
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		const rows = 6000
+		l, in := pathChangeFixture(t, s, rows, 100, paths)
+		compactRangeRows = 500
+		ws, err := Compact(t.Context(), l, []string{lake.TablePathChanges}, CompactMinFiles, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("paths=%d: %+v files %v", paths, ws, len(l.Current().Files(lake.TablePathChanges)))
+		if len(ws) != 1 || ws[0].RowsAfter != rows {
+			t.Fatalf("paths=%d compacted: %+v", paths, ws)
+		}
+		want := slices.Clone(in)
+		slices.SortStableFunc(want, pathChangeCmp)
+		e, err := Open(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := e.SQL(t.Context(), `SELECT path, hex(path_raw), commit_oid, new_oid FROM path_changes`)
+		_ = e.Close()
+		if err != nil || len(res.Rows) != rows {
+			t.Fatalf("rows %v %v", len(res.Rows), err)
+		}
+		for i, w := range want {
+			if *w.NewOID != res.Rows[i][3] {
+				t.Fatalf("paths=%d row %d new_oid differs", paths, i)
+			}
+		}
+	}
+}
+
+// TestPathChangesReadCost times the reads of path_changes on the lake in AHTO_COMPACT_DIR
+// (after TestCompactPathChangesMemory compacted it), for comparing a table in one file
+// with the same table in ranges (#1165). It runs only with AHTO_COMPACT_READS set.
+func TestPathChangesReadCost(t *testing.T) {
+	if os.Getenv("AHTO_COMPACT_READS") == "" {
+		t.Skip("set AHTO_COMPACT_READS to run")
+	}
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(os.Getenv("AHTO_COMPACT_DIR"), "lake")
+	l := laketest.OpenWrite(t, s)
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	var paths []string
+	for p := 1; len(paths) < 20; p += 7919 {
+		if p%97 != 0 {
+			paths = append(paths, fmt.Sprintf("'src/pkg%d/dir%d/file%d.go'", p%301, p%47, p))
+		}
+	}
+	qs := map[string]func(i int) string{
+		"history_path": func(i int) string {
+			return "SELECT commit_oid, author_ts, subject FROM path_changes WHERE path = " + paths[i%len(paths)] + " ORDER BY author_ts DESC LIMIT 50"
+		},
+		"change_paths": func(i int) string {
+			return "SELECT path, count(*), max(author_ts) FROM path_changes WHERE path IN (" + strings.Join(paths[i%10:i%10+10], ",") + ") GROUP BY path"
+		},
+		"prefix": func(i int) string {
+			return fmt.Sprintf("SELECT count(*), max(author_ts) FROM path_changes WHERE path LIKE 'src/pkg%d/dir%d/%%'", i%301, i%47)
+		},
+	}
+	t.Logf("path_changes: %d files", len(l.Current().Files(lake.TablePathChanges)))
+	for _, name := range []string{"history_path", "change_paths", "prefix"} {
+		var ds []time.Duration
+		for i := range 60 {
+			st := time.Now()
+			if _, err := e.SQL(t.Context(), qs[name](i)); err != nil {
+				t.Fatal(err)
+			}
+			if i >= 10 {
+				ds = append(ds, time.Since(st))
+			}
+		}
+		slices.Sort(ds)
+		t.Logf("READ %s median %.2f ms", name, float64(ds[len(ds)/2].Microseconds())/1000)
+	}
 }
