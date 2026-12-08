@@ -305,6 +305,63 @@ test("the sign-in gate shows the restarting state in an outage, no sign-in error
   delete (globalThis as { window?: unknown }).window;
 });
 
+// ── The sign-in page's one path (RFC 0014, simplified sign-in) ───────────────
+type Node_ = { type: unknown; props: { children?: unknown; href?: string; className?: string } } | string | null | false | undefined | Node_[];
+/** Every element of a rendered tree, flattened, with the text each holds. */
+function walk(n: Node_, out: { tag: string; text: string; href?: string; className?: string }[] = []) {
+  if (Array.isArray(n)) n.forEach((c) => walk(c, out));
+  else if (n && typeof n === "object") {
+    const text = (k: unknown): string => (Array.isArray(k) ? k.map(text).join("") : typeof k === "string" ? k : k && typeof k === "object" ? text((k as { props: { children?: unknown } }).props.children) : "");
+    out.push({ tag: String(n.type), text: text(n.props.children), href: n.props.href, className: n.props.className });
+    walk(n.props.children as Node_, out);
+  }
+  return out;
+}
+
+test("the sign-in page leads with the code unless a passkey is known here, offers the passkey second, and links a loopback IP to localhost", async () => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, localStorage: g.localStorage, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const page = (hostname: string, known: boolean) => {
+    g.location = { protocol: "http:", hostname, port: "8080", pathname: "/", search: "", hash: "" };
+    g.window = { PublicKeyCredential: class {} };
+    Object.defineProperty(globalThis, "navigator", { value: { credentials: {} }, configurable: true });
+    g.localStorage = { getItem: () => (known ? "1" : null), setItem: () => undefined };
+    const h = mount(gate.SignInPage as unknown as (p: { failed: string; onIn: () => void }) => unknown, { failed: "", onIn: () => undefined });
+    const els = walk(h.out as Node_);
+    h.unmount();
+    return els;
+  };
+  try {
+    const ip = page("127.0.0.1", true);
+    assert.ok(!ip.some((e) => /Sign in with a passkey/.test(e.text) && e.tag === "button"), "no passkey button on an IP host");
+    assert.ok(ip.some((e) => e.tag === "form"), "the code leads");
+    assert.equal(ip.find((e) => e.tag === "a")?.href, "http://localhost:8080/");
+    const none = page("localhost", false);
+    const codeIdx = none.findIndex((e) => e.tag === "form");
+    const keyIdx = none.findIndex((e) => e.tag === "button" && e.text === "Sign in with a passkey");
+    assert.ok(codeIdx >= 0, "no flag: the code leads");
+    assert.ok(keyIdx > codeIdx, "and the passkey is a second button after the code form");
+    assert.match(none[keyIdx].className ?? "", /outline|border/i, "a full outline button, never a quiet link");
+    assert.ok(!none.some((e) => e.tag === "a"));
+    assert.ok(!none.some((e) => e.tag === "button" && /one-time code/.test(e.text)), "no fallback link: the code is already open");
+    const lan = page("192.168.1.5", true);
+    assert.ok(!lan.some((e) => e.tag === "a"), "a LAN IP is never offered a rewrite");
+    const known = page("demo.ahto.dev", true);
+    const btn = known.find((e) => e.tag === "button" && e.text === "Sign in with a passkey");
+    assert.ok(btn, "the passkey button shows when one is known here");
+    assert.match(btn.className ?? "", /outline|border/i, "a full outline button, never a quiet link");
+    assert.ok(!known.some((e) => e.tag === "form"), "the code is a quiet fallback behind a link");
+    assert.ok(known.some((e) => e.tag === "button" && /one-time code/.test(e.text)));
+  } finally {
+    for (const k of ["location", "window", "localStorage"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+  }
+});
+
 test("a read the gateway never answers is timed out, tried again, and ends in ReadTimedOut; a write is not timed", async () => {
   const waits = fast();
   let calls = 0;
