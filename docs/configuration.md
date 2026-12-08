@@ -177,7 +177,20 @@ holds it, and calls the gateway at `protocol.listen` when one does.
 ```yaml
 tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
+  issues:
+    repos: []          # globs over host/owner/repo, as agents.dispatch.repos, such as github.com/acme/*; empty is off
+    sync_every: 5m     # how often `ahto serve` syncs linked tasks and issues; 0 turns the timer off
 ```
+
+A task can link a GitHub issue (`ahto task add --issue owner/repo#123`). The link is stored
+whatever `issues.repos` says, but the node reads or writes an issue only on a repository the
+globs match, and makes no request at all while the list is empty. A pass moves the task as the
+issue moved: an open pull request puts it in review, a merged one marks it done, closed as not
+planned drops it, a reopen reopens it. It mirrors two things back: a task a person drops closes
+the issue as not planned, with the reason as a comment, and a task set done with evidence adds
+a comment and leaves the issue open. The first read of a link only records what the issue
+looks like; it changes nothing. The token comes from `GH_TOKEN` or `GITHUB_TOKEN`
+([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
 
 ## Self-review
 

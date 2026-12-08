@@ -33,8 +33,12 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 	if isClosed(state) {
 		return nil, refusal(ruleState, "a task is added open; add it, then set it "+state+" with SetState")
 	}
+	link, err := issueKey(req.GetIssue())
+	if err != nil {
+		return nil, err
+	}
 	var out *row
-	err := st.write(ctx, func(w *writer) error {
+	err = st.write(ctx, func(w *writer) error {
 		parent := req.GetParentId()
 		if parent != "" {
 			p, err := w.live(parent)
@@ -56,12 +60,16 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		title, text, size, assignee, repo := req.GetTitle(), req.GetBody(), req.GetSize(), req.GetAssignee(), req.GetRepositoryId()
 		start, due, hours := req.GetStartOn(), req.GetDueOn(), req.GetHours()
 		labels, acceptance, evidence, pr := list(req.GetLabels()), list(req.GetAcceptance()), []string{}, ""
-		if _, err := w.append(id, "create", &body{
+		cb := &body{
 			ParentID: &parent, Rank: rank, State: state,
 			Title: &title, Body: &text, Size: &size, Hours: &hours, StartOn: &start, DueOn: &due,
 			Labels: &labels, Assignee: &assignee, RepositoryID: &repo, Acceptance: &acceptance,
 			Evidence: &evidence, PR: &pr,
-		}); err != nil {
+		}
+		if link != "" {
+			cb.Issue = &link
+		}
+		if _, err := w.append(id, "create", cb); err != nil {
 			return err
 		}
 		out, err = w.m.get(id)
@@ -141,8 +149,14 @@ func (st *Store) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) 
 			b.Evidence = new(list(t.GetEvidence()))
 		case "pr":
 			b.PR = new(t.GetPr())
+		case "issue":
+			link, err := issueKey(t.GetIssue())
+			if err != nil {
+				return nil, err
+			}
+			b.Issue = &link
 		default:
-			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, assignee, repository_id, acceptance, evidence, pr (the state, the parent and the place change with SetState and MoveTask)", p)
+			return nil, invalid("update_mask path %q is not one of title, body, size, hours, start_on, due_on, labels, assignee, repository_id, acceptance, evidence, pr, issue (the state, the parent and the place change with SetState and MoveTask)", p)
 		}
 	}
 	out, err := st.change(ctx, req.GetId(), req.GetExpectedVersion(), func(w *writer, r *row) error {

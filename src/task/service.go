@@ -21,6 +21,8 @@ type Server struct {
 	taskv1.UnimplementedTaskServiceServer
 
 	st *Store
+	// issues is the issue sync, nil when the node has none.
+	issues *IssueSync
 	// down says why there is no store, when st is nil.
 	down error
 	// public is public mode (SetPublic): the tree is the owner's own, so every call is
@@ -31,6 +33,9 @@ type Server struct {
 // NewServer serves st. With a nil st every call answers UNAVAILABLE with down: only
 // `ahto serve` opens the store, and the file may be held by another process.
 func NewServer(st *Store, down error) *Server { return &Server{st: st, down: down} }
+
+// WithIssues gives the server the issue sync that SyncIssues runs.
+func (s *Server) WithIssues(y *IssueSync) *Server { s.issues = y; return s }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -149,4 +154,14 @@ func (s *Server) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*ta
 
 func (s *Server) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*taskv1.ListLateResponse, error) {
 	return call(s, ctx, req, (*Store).ListLate)
+}
+
+func (s *Server) SyncIssues(ctx context.Context, req *taskv1.SyncIssuesRequest) (*taskv1.SyncIssuesResponse, error) {
+	if _, err := s.store(); err != nil {
+		return nil, err
+	}
+	if s.issues == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the issue sync is off: list the repositories it may touch in tasks.issues.repos")
+	}
+	return s.issues.Pass(ctx, req.GetTaskId())
 }

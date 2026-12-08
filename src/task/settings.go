@@ -2,9 +2,12 @@ package task
 
 import (
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // Settings say where the node's task store is.
@@ -14,18 +17,45 @@ type Settings struct {
 	// tasks/tasks.duckdb in ahto's data folder ($XDG_DATA_HOME/ahto, or
 	// ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Issues say which forge issues the node reads and writes (atlas/rfc/0046).
+	Issues IssueSettings `yaml:"issues"`
 	// Limits cap the store's DuckDB threads and memory. The node sets them at open time from
 	// lake.Limits.StoreEngine; they are not a setting.
 	Limits duckdb.StoreLimits `yaml:"-"`
 }
 
-// SetDefaults fills the default path.
-func (s *Settings) SetDefaults() { s.Path = datadir.Join("tasks", "tasks.duckdb") }
+// IssueSettings are the settings of the link between tasks and forge issues. They are off
+// until repos names a repository.
+type IssueSettings struct {
+	// Repos are the repositories whose issues the node reads and writes: globs (path.Match)
+	// over the identity key host/owner/repo, such as github.com/acme/*, the form of
+	// agents.dispatch.repos. Empty is off: no request is made. A link on any other
+	// repository is stored and never contacted.
+	Repos []string `yaml:"repos"`
+	// SyncEvery is how often `ahto serve` runs a pass; 0 turns the timer off, and `ahto task
+	// sync` still works.
+	SyncEvery time.Duration `yaml:"sync_every"`
+}
+
+// SetDefaults fills the default path and the sync interval.
+func (s *Settings) SetDefaults() {
+	s.Path = datadir.Join("tasks", "tasks.duckdb")
+	s.Issues.SyncEvery = 5 * time.Minute
+}
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
 	if s.Path == "" {
 		return errors.New("tasks.path is empty and there is no home folder to default to")
 	}
-	return nil
+	var errs []error
+	for i, g := range s.Issues.Repos {
+		if !repoglob.Valid(g) {
+			errs = append(errs, fmt.Errorf("tasks.issues.repos[%d]: %q is not a host/path glob", i, g))
+		}
+	}
+	if s.Issues.SyncEvery < 0 {
+		errs = append(errs, errors.New("tasks.issues.sync_every is negative"))
+	}
+	return errors.Join(errs...)
 }
