@@ -296,9 +296,9 @@ if [[ ${ROWS:-all} == all ]]; then
 	# drop the files that are gone. ahto also leaves out files whose role is generated or vendor,
 	# which git cannot see; the counts can differ by those files, and by .mailmap, which ahto applies.
 	say "lone_maintainer"
-	g_lone="awk 'NR == FNR { t[\$0]; next } /^@/ { a = \$0; next } NF { if (!((\$0, a) in s)) { s[\$0, a]; na[\$0]++ } c[\$0]++ } END { for (f in c) if ((f in t) && c[f] >= 3 && na[f] == 1) print f }' <(git -C '$M' ls-tree -r --name-only $PIN) <(git -C '$M' log --first-parent --no-renames --format=@%ae --name-only $PIN) | grep -Ev '^vendor/|/vendor/' | sort"
+	g_lone="awk 'NR == FNR { t[\$0]; next } /^\\037/ { a = \$0; next } NF { if (!((\$0, a) in s)) { s[\$0, a]; na[\$0]++ } c[\$0]++ } END { for (f in c) if ((f in t) && c[f] >= 3 && na[f] == 1) print f }' <(git -C '$M' ls-tree -r --name-only $PIN) <(git -C '$M' log --first-parent --no-renames --format=%x1f%ae --name-only $PIN) | grep -Ev '^vendor/|/vendor/' | sort"
 	lone_maintainer=$(row "$(lines fn lone_maintainer limit=10000 -o jsonl)" "ahto function call lone_maintainer limit=10000" \
-		"$(gitrow "$(lines bash -c "$g_lone")" "git log --first-parent --no-renames --format=@%ae --name-only $P | awk <files with at least 3 commits, all by one author, still in the tree>" "$(timing bash -c "$g_lone")")" \
+		"$(gitrow "$(lines bash -c "$g_lone")" "git log --first-parent --no-renames --format=%x1f%ae --name-only $P | awk <files with at least 3 commits, all by one author, still in the tree>" "$(timing bash -c "$g_lone")")" \
 		"$(timing "$A" --lake "$L" --log-level error function call lone_maintainer limit=10000)")
 
 	say "dir_reviewers"
