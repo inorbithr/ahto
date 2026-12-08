@@ -89,7 +89,7 @@ export function localhostUrl(loc: Pick<Location, "protocol" | "hostname" | "port
 
 // A browser cannot be asked whether it holds a passkey for this gateway (that would leak which sites a person
 // uses), so this browser remembers that one worked here: made in the account menu, or used to sign in. The
-// sign-in page shows the passkey action only then.
+// sign-in page leads with the passkey only then.
 const PASSKEY_KEY = "ahto.passkey";
 export function passkeyKnown(): boolean {
   try {
@@ -106,11 +106,20 @@ export function rememberPasskey(): void {
   }
 }
 
-/** What the sign-in page offers on this host: the passkey action only when it can work here (a browser with
- *  passkeys, a host name rather than an IP, a passkey known on this browser); on a loopback IP, the link to the
- *  same page on localhost, where one can. */
-export function signInOffer(loc: Parameters<typeof localhostUrl>[0], here = passkeysHere(), known = passkeyKnown()): { passkey: boolean; localhost: string | null } {
-  return { passkey: here && known && passkeyHost(loc.hostname), localhost: here ? localhostUrl(loc) : null };
+/** Whether this page can use a passkey at all: a browser with passkeys and a host name rather than an IP. */
+export const canUsePasskey = (loc: Pick<Location, "hostname">, here = passkeysHere()) => here && passkeyHost(loc.hostname);
+
+/** What the sign-in page offers on this host. `passkey`: a passkey action is shown (a browser with passkeys, a
+ *  host name rather than an IP). `passkeyFirst`: it leads, because this browser has used one here; otherwise the
+ *  code leads and the passkey is the second choice below it, since a passkey synced from another device or a
+ *  cleared browser is not recorded here. On a loopback IP, `localhost` is the link to the same page where one can. */
+export function signInOffer(
+  loc: Parameters<typeof localhostUrl>[0],
+  here = passkeysHere(),
+  known = passkeyKnown(),
+): { passkey: boolean; passkeyFirst: boolean; localhost: string | null } {
+  const passkey = canUsePasskey(loc, here);
+  return { passkey, passkeyFirst: passkey && known, localhost: here ? localhostUrl(loc) : null };
 }
 
 /** Sign in, or sign in again, with a passkey this device or a phone holds. */

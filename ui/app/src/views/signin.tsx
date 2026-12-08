@@ -26,8 +26,7 @@ import {
   leaseText,
   listCredentials,
   listSessions,
-  passkeyHost,
-  passkeysHere,
+  canUsePasskey,
   rememberPasskey,
   signInOffer,
   type Person,
@@ -160,12 +159,19 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   const [busy, setBusy] = useState<"" | "code" | "passkey">("");
   const [error, setError] = useState(failed);
   useEffect(() => setError(failed), [failed]);
-  // One primary action. The passkey action only where it can work (identity.ts signInOffer); otherwise the code
-  // leads. With a passkey, the code is a quiet fallback behind a link.
+  // One primary action (identity.ts signInOffer). A passkey this browser has used leads, with the code behind a
+  // link. Otherwise the code leads and the passkey is a second outline button below it (a passkey synced from
+  // another device is not recorded here). No passkey at all on an IP host or without WebAuthn.
   const offer = signInOffer(location);
-  const canPasskey = offer.passkey;
+  const passkeyFirst = offer.passkeyFirst;
   const [showCode, setShowCode] = useState(false);
-  const codeOpen = !canPasskey || showCode;
+  const codeOpen = !passkeyFirst || showCode;
+  const passkeyButton = (
+    <button type="button" className={cn(outlineButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
+      <KeyRound aria-hidden />
+      {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
+    </button>
+  );
 
   const run = async (kind: "code" | "passkey", f: () => Promise<SessionAnswer>) => {
     setBusy(kind);
@@ -191,7 +197,7 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
           <p className="text-muted-foreground text-[13px] leading-relaxed">
             {again
               ? `This network asks for a fresh sign-in every so often. Sign in again as ${personName(again)} to go on.`
-              : canPasskey
+              : passkeyFirst
                 ? "This gateway is in a private network. Sign in with your passkey."
                 : "This gateway is in a private network. Sign in with a one-time code."}
           </p>
@@ -206,13 +212,8 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
               to use one.
             </p>
           ) : null}
-          {canPasskey ? (
-            <button type="button" className={cn(outlineButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
-              <KeyRound aria-hidden />
-              {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
-            </button>
-          ) : null}
-          {canPasskey && !showCode ? (
+          {passkeyFirst ? passkeyButton : null}
+          {passkeyFirst && !showCode ? (
             <button type="button" className="text-muted-foreground hover:text-foreground mx-auto block text-[12.5px] underline-offset-2 hover:underline" onClick={() => setShowCode(true)}>
               No passkey here? Use a one-time code
             </button>
@@ -235,7 +236,7 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
                   aria-describedby="signin-code-help"
                   className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
                 />
-                <button type="submit" className={cn(canPasskey ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
+                <button type="submit" className={cn(passkeyFirst ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
                   {busy === "code" ? "Signing in…" : "Sign in"}
                 </button>
               </div>
@@ -245,6 +246,7 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
               </p>
             </form>
           ) : null}
+          {offer.passkey && !passkeyFirst ? passkeyButton : null}
           {error ? (
             <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
               {error}
@@ -360,7 +362,7 @@ export function AccountPanel({ me, close }: { me: Identity; close: () => void })
       setBusy("");
     }
   };
-  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+  const canPasskey = canUsePasskey(location);
   const since = me.session.created_at ? Date.parse(me.session.created_at) : NaN;
 
   return (

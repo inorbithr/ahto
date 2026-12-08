@@ -14,6 +14,7 @@ import {
   identityState,
   leaseText,
   localhostUrl,
+  canUsePasskey,
   passkeyHost,
   passkeyKnown,
   rememberPasskey,
@@ -147,14 +148,22 @@ test("a loopback IP is sent to localhost, same port, path, query and hash; nothi
   for (const h of ["localhost", "demo.ahto.dev", "192.168.1.5", "10.0.0.2", "127.0.0.2.example.com", ""]) assert.equal(localhostUrl(at(h)), null, h);
 });
 
-test("the passkey action shows only where it can work: a browser with passkeys, a host name, a passkey known here", () => {
-  assert.deepEqual(signInOffer(at("localhost"), true, true), { passkey: true, localhost: null });
-  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, true), { passkey: true, localhost: null });
-  assert.equal(signInOffer(at("localhost"), true, false).passkey, false, "no passkey known on this browser: no dead button");
+test("the passkey action shows wherever it can work, and leads only where one is known here", () => {
+  assert.deepEqual(signInOffer(at("localhost"), true, true), { passkey: true, passkeyFirst: true, localhost: null });
+  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, true), { passkey: true, passkeyFirst: true, localhost: null });
+  assert.deepEqual(signInOffer(at("demo.ahto.dev"), true, false), { passkey: true, passkeyFirst: false, localhost: null }, "no flag: still offered, second to the code");
   assert.equal(signInOffer(at("localhost"), false, true).passkey, false, "no WebAuthn in this browser");
-  assert.deepEqual(signInOffer(at("127.0.0.1"), true, true), { passkey: false, localhost: "http://localhost:8080/code/x?a=1" });
-  assert.deepEqual(signInOffer(at("192.168.1.5"), true, true), { passkey: false, localhost: null }, "a LAN IP is never rewritten");
+  assert.deepEqual(signInOffer(at("127.0.0.1"), true, true), { passkey: false, passkeyFirst: false, localhost: "http://localhost:8080/code/x?a=1" });
+  assert.deepEqual(signInOffer(at("192.168.1.5"), true, true), { passkey: false, passkeyFirst: false, localhost: null }, "a LAN IP is never rewritten");
   assert.equal(signInOffer(at("127.0.0.1"), false, true).localhost, null, "no notice where passkeys cannot exist at all");
+});
+
+test("canUsePasskey: WebAuthn and a host name", () => {
+  assert.equal(canUsePasskey(at("gw.example.com"), true), true);
+  assert.equal(canUsePasskey(at("localhost"), true), true);
+  assert.equal(canUsePasskey(at("gw.example.com"), false), false);
+  assert.equal(canUsePasskey(at("127.0.0.1"), true), false);
+  assert.equal(canUsePasskey(at("[::1]"), true), false);
 });
 
 test("a passkey is remembered on this browser once one worked, and storage that throws says no", () => {
