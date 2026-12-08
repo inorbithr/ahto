@@ -702,6 +702,7 @@ jobs:
       # as publish, no key file. The values are never printed.
       - if: steps.gate.outputs.run == 'true'
         continue-on-error: true
+        timeout-minutes: 5
         env:
           AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
           AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}

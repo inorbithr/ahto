@@ -145,6 +145,7 @@ curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Typ
 The file also holds a second rule, `expire-bundle-probe-objects`: it deletes keys under
 `objects/probe-` one day after they are written. `ahto bundle probe` leaves those keys, because
 the temporary publish credentials cannot delete. Applying the file once covers both rules.
+The release's probe step leaves the same keys, and `expire-bundle-probe-objects` expires them after one day.
 
 It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
 with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
