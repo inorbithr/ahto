@@ -5009,6 +5009,101 @@ a test in `test/format.test.ts`.
 
 **Proof:** see the pull request.
 
+### Chunk 102: the Security section on big repositories: a failed read says so, feeds are not called failed (2026-12-07)
+
+**Asked:** two live bugs, then a review of every Security tab and control on `torvalds/linux` and `golang/go` on the
+demo. (1) On the Findings tab of Linux, switching the sort or view to Newest or to Package gets stuck and never shows
+results. (2) The Sources tab says "5 failed their last sync" though `GetSources` answers `unchanged` for a feed that
+was fetched fine. The review: desktop 1440 and phone 390, light and dark, every sort, filter, paging, the aside list,
+empty, loading and error states and `?tab=` links; the UI is compared with what the API answers. Out of scope: a
+selftest key listed as a critical private key (an engine fix made elsewhere).
+
+**Found** (public demo and a local gateway, 2026-12-07; the full account is study 0057):
+- Bug 1 is not a slow query. The calls are sent and answered: Newest and Package, for the graded kinds, every kind
+  and each single kind, answered 200 in 0.2 to 0.5 s. The client hid failures: `useRead` keeps the last answer
+  to show it dimmed, and the tabs showed an error only with no last answer, so a read that failed or hung after a
+  table was shown left the old rows with no message and no retry. With the Newest read answered 502 (injected in the
+  browser) the old build still said "5 of 5 shown" and nothing else.
+- Findings "Newest" listed the oldest first: the proto says `FINDING_ORDER_PUBLISHED` is "Oldest published first:
+  left open the longest", and the API returned 2026-08-10 before 2026-10-23, undated first.
+- Bug 2: statuses are `ok`, `unchanged` (304) and `failed`. Five feeds were `unchanged` with an empty error. The
+  same `!== "ok"` rule sat in the Sources card and rows, in `feedsCheck` (Overview "Advisory data: 5 of 8 feeds
+  failed", level held at Needs attention; Home's Advisory feeds).
+- Upkeep: `active_authors[].commits` are each person's commits in all (on golang/go they sum to 42,124 against 3,940
+  in the last year), but the page said "share of 42,124 commits, 12 months", "Bus factor, 12 mo" and "N% of this
+  year's changes".
+- `PyYAML==6.*` was read as version `6.` (the API said so).
+- Dependencies' "Most findings": five bars all labelled "golang.org/x/mod@0…". Sources: "12.6 MB" and "0.9 s"
+  wrapped onto two lines. "0 months ago" and "0 months" for a change this month.
+- The demo's `started_at` moved eight times in 20 minutes and some loads got 502 or 503; the Linux Findings count
+  also went from 5 to 3 (a newer build was deployed), so some of it was a redeploy.
+
+**Two product decisions, 2026-12-07** (added to this chunk): (A) the UI shows no letter grade anywhere, only the
+status ("Needs attention" with the checks to look at, or the all-clear); the API keeps its grade field. (B) every tab
+of the repository page and of the Security lens is in the address, survives a reload and works with Back and Forward,
+by the one existing `?tab=` scheme.
+- Found (A): the letter was drawn in `GradeMark` (Security Overview, Home's posture list), counted in Home's "Lowest
+  grade" tile, and written in the verdict line ("Grade E: ...") and in the Graded findings check ("grade E: ..."). The
+  code lens's Security summary reuses `Verdict`, so it had it too.
+- Found (B): the Security lens's tabs already were `?tab=` links. The repository Overview's tabs (Overview, Activity,
+  Hot spots, People, Security) were component state: a reload went back to Overview and Back did not undo a tab.
+- Decided: one `StatusMark` (the level's icon, colour and words) replaces `GradeMark`; the Home tile "Lowest grade"
+  is "Security status" (worst level, count per level; the saved layout key is unchanged); the grade's reason text
+  stays, the letter goes. The Overview's tabs use `overviewTabAt` / `overviewTabHref` in `code-route.ts`, over
+  `withQuery` and `useHashQuery`; a month pick still moves Overview to Activity without a history entry.
+- Built and proven: `test/code-route.test.ts` (tab address round trips, unknown tab, other query values kept; the
+  Security tabs drop the open advisory) and `test/security-data.test.ts` (the check's `why`). In headless Chrome on
+  the local public gateway, each Overview tab and each Security tab changed the address, a reload kept it, and Back and
+  Forward walked them; Home's Security and health tab and the Security Overview show no letter.
+- Not changed: the grade enum and `grade` field in the API, the CLI and `docs/*.md` (they describe the API); the
+  screenshots `docs/images/*-go-security.webp` are older captures and may still show a letter (to retake).
+
+**Gate review, 2026-12-08** (after main moved; merged, not rebased):
+- "At risk" is gone from the UI: `LEVEL_TEXT.risk` and the verdict line say "Needs attention"; the colour and icon still
+  tell a failed check from an attention one. The words "graded" and "grade" are gone from the pages ("Findings",
+  "counted", "checked", "could not check this commit") and from `docs/security.md`, `mcp.md`, `getting-started.md`,
+  `commands.md` and the README, which name `grade` only as the API's field.
+- Newest is real: `FINDING_ORDER_NEWEST = 4` (proto, regenerated Go, TypeScript, Python and Rust code, descriptor,
+  API catalog) with `sortFindings` in `src/source/posture.go`; oldest and newest both put an undated finding last
+  (before, oldest put it first). A client-side reverse would be wrong past the first page. Test:
+  `TestSortFindingsPublished`. The tab offers Exploit likelihood, Newest, Oldest, Package.
+- A read that never answers ends in `ReadFailed` with Try again: `send` in `api.ts` (from #1207's retry loop) times a
+  read until its answer starts (`REQUEST_TIMEOUT_MS`, 30 s, `timedSignal` in `outage.ts`; a stream's body is not
+  timed, a write is not timed), counts the time out as a retry like a network error, and throws `ReadTimedOut` when
+  the tries are spent; `useRead` wraps `useLoad`, so the tabs show their card. No second timeout in `useRead`. A 503
+  ends in the same card after the retries (checked in headless Chrome with a 503 injected: 10 tries, then the card).
+  Tests: `test/outage.test.ts` (an unanswered read, `timedSignal`). This branch merges #1207's branch and must land
+  after it.
+- Follow-ups filed as issues: #1200 (the dependency list has no aside flag), #1201 (osv:Go record count against the
+  advisory facet), #1202 (retake `docs/images/*-go-security.webp`, which still show the letter), #1174 (the demo's
+  restarts; evidence added).
+
+**Decided:** a read keeps showing the last table but says "Reading…" in the panel header while it loads, and shows
+`ReadFailed` (the same card as everywhere, with Try again) when it fails, for the Findings, Dependencies and
+Advisories tabs; `useRead` keeps each key's own error so the previous question's failure is never shown for the
+next. One rule decides a failed feed (`feedFailed`: an error, or a status other than `ok` or `unchanged`), and the
+Sources row says Unchanged in the ok colour. The label says what the API sorts by: Oldest. The upkeep text says the
+commits are the people's in all. A wildcard pin is a range and is not read.
+
+**Built:** `feedFailed` in `security-data.ts`, used by `feedsCheck`, the Sources tab, the Overview's rows and Home's
+panel (the rule was written three times; Home's dot, which already tested for `failed`, now asks it too); `useRead` returns its own `error`, `last`
+and `reload` (`views/security-advisories.tsx`); `ReadFailed` and the header word in the three tabs; Oldest;
+upkeep wording and "this month"/"Under a month"; version-bearing labels cut to the last two path segments;
+`whitespace-nowrap` on the Size and Took cells; `parseRequirements` skips `==x.*` (`src/deps/parse.go`).
+
+**Proof:** `test/security-data.test.ts` (an `unchanged` row is not a failure, a failed one and one with an error
+are; `feedsCheck` on the demo's rows), `src/deps/deps_test.go` (`PyYAML==6.*` is not read; fails before). Local
+gateways, private and public, on `golang/example` with the feeds synced twice: Sources says "every one synced", two
+feeds Unchanged in green. With the Oldest read answered 502 the new build shows "Could not read this commit's
+findings" and Try again; with it never answered the header says "Reading…". The built UI against the demo's API:
+screenshots in the pull request. Sorts, kinds, severity, search, Clear filters, load more and `?forder=`, `?order=`
+deep links were driven on the local lake.
+
+**Not changed:** the engine's selftest finding; the Dependencies tab counts five flawed Go dependencies in
+generator folders (`_asm`) that the server sets aside while the Overview says no known flaw (the dependency list has
+no aside flag; needs an API field); whether the demo restarts under a Linux page load (no server access); the
+truncated panel descriptions on a phone; the feed record count of `osv:Go` (10,124) against its advisory facet
+(9,939), not explained.
 ### Chunk 105: a docs entry on Home, one Docs link on every page, and one logo link home (2026-12-08)
 
 **Asked:** (issue 1213) on the public demo's Home the docs are hard to find; add a clear way to `/docs` near the top
@@ -5038,6 +5133,13 @@ Home's heading in the board and in Welcome (the empty lake); it says what the do
 **Built:** `HomeLink` (`brand.tsx`), `DocsLink` (`top-menu.tsx`, `TopMenu` loses its `inDocs` prop), `DocsCallout`
 and `DOCS_LINKS` (`views/home-panels.tsx`), the two bars using `HomeLink`, `test/home-docs-logo.test.ts` (renders the
 three and checks the links, the accessible name and `aria-current`).
+
+**Follow-up (2026-12-08):** Home's `DocsCallout` links were plain `<a href>`, so a click reloaded the page while the
+top bar's `DocsLink` moved in place. The card's links now use the same handler, `plainClick` then `go()` from `nav.ts`
+(`plainClick` moved there from `top-menu.tsx`, so there is one copy): a plain left click navigates in the page, a
+modifier-click or middle click opens the link the browser's way. `test/home-docs-logo.test.ts` walks the card's element
+tree and fires each link's `onClick` with plain and modified events. The `<a href="#/...">` links on Home (the `More`
+links, `RepoCard`) are hash-only and never reload the page, so they were left alone.
 
 **Proof:** see the pull request.
 
@@ -5391,6 +5493,60 @@ move into Settings.
 - Sync now, Remove, the sync interval and the add flow need RPCs that the source service does
   not have yet. They go to the backend session as asks.
 - The add dialog's stage counts are an example frame, not measured.
+
+### Chunk 106: one sign-in path, no dead passkey button, a loopback IP goes to localhost (2026-12-08)
+
+**Asked** (RFC 0014, section "2026-12-08: simplified sign-in", the two quick wins): one path, passkey plus link, that
+removes steps and choices and never a protection (log entries stay signed, passkeys stay origin-bound, invites stay
+sealed and single-use). (1) Show the passkey action only when it can work on this device; otherwise lead with the one
+primary action and make the code a quiet fallback. When a passkey does exist, its button is a full outline button with
+its key icon. (2) At `127.0.0.1` or `[::1]` a passkey silently refuses (`passkeyHost` rejects IPs): send the person to
+`localhost` or say so in one line with the link, without touching the public demo host or any other IP.
+
+**Found** (read of `views/signin.tsx`, `identity.ts`, 2026-12-08):
+- The sign-in page showed the passkey button whenever `passkeysHere()` and `passkeyHost(location.hostname)` held, so a
+  browser with WebAuthn and a host name always got a button, also when no passkey had ever been made: dead until one
+  was registered. The code form sat under it as a co-equal block ("or a one-time code").
+- No check for known credentials existed. A browser cannot be asked whether it holds a passkey for a site, and the
+  sign-in page is unauthenticated, so `ListCredentials` cannot be read there either. Availability checks are the only
+  existing probes (`passkeysHere`, `passkeyHost`).
+- On an IP host the page said "Passkeys need a host name" in small print under the code form, with no link.
+- One `ahto ui` link keeps the code in the hash; `takeHashCode` runs when the module loads and strips it, so a redirect
+  that happens later would lose the code, and one that happens first would send the code to a second origin.
+- Duplicates: `passkeysHere() && passkeyHost(location.hostname)` was written twice (the sign-in page and the account
+  menu). The sign-in page now takes its answer from one function, `signInOffer` in `identity.ts`; the account menu keeps
+  its own check on purpose, since adding a passkey needs only availability and a host name, not a known credential.
+
+**Decided:**
+- Item 1: the passkey action shows when the browser has WebAuthn, the host is a name, and a passkey is **known on this
+  browser**. "Known" is one local flag (`ahto.passkey` in localStorage) set when a passkey is made, used to sign in, or
+  seen in the account menu's credential list. This is the smallest honest stand-in for a credential probe the platform
+  does not offer; it asks the person for nothing and reveals nothing to the gateway. A person whose passkey was made
+  elsewhere sees the code first and the flag is set by their first passkey use; the invite-accept flow (RFC item 3) is
+  where a first passkey is made and will set it. With a passkey the page says "Sign in with your passkey", the button is
+  an outline button with the key icon, and the code is a quiet link, "No passkey here? Use a one-time code", that opens
+  the same form. Without one the code form leads as the primary action and no passkey is mentioned.
+- Item 2: a **notice with a link**, not a redirect. A redirect would lose the one-time code (stripped from the hash at
+  load) or carry it to another origin, and a gateway bound to one loopback address may not answer on `localhost`; the
+  notice changes nothing until the person follows it. The link keeps scheme, port, path, query and hash and appears only
+  for `127.0.0.1` and `[::1]` in a browser that has passkeys. The code still signs in on the IP page. Every other host,
+  including a LAN IP and the public demo name, is left alone.
+
+**Review fix (2026-12-08):** a passkey synced to a new browser or profile, or with cleared storage, left no passkey path
+at all, so on a name host with WebAuthn and no flag the code still leads and "Sign in with a passkey" is now a second
+full outline button with the key icon below the form; the flag only decides which leads, and an IP host or no WebAuthn
+hides it. `canUsePasskey(loc)` folds `passkeysHere() && passkeyHost(...)` and is used by `signInOffer` and the account
+menu. WebAuthn conditional mediation was not added: the sign-in call is an explicit challenge with no username field to attach it to.
+
+**Built:** `localhostUrl`, `canUsePasskey`, `passkeyKnown`, `rememberPasskey` and `signInOffer` in `identity.ts`; `SignInPage` uses them;
+the account menu remembers a passkey it lists.
+
+**Proven:** `test/identity.test.ts` (rewrite and refusal cases, the offer for each host and state, the flag with working
+and throwing storage) and `test/outage.test.ts` (the page rendered with the mini-react fixture on an IP host, a name with
+no passkey known, a LAN IP and a name with one known). `tsc --noEmit` is clean. Not run live: no gateway on this machine.
+
+**Follow-ups:** RFC items 3 and 4 are not here: the invite-accept screen as a single "Create passkey" (which will set the
+flag for a first passkey), and the returning-user one-primary-action flow; then `ahto ui` opening signed in with a QR.
 
 ## Status log
 
@@ -5799,5 +5955,7 @@ move into Settings.
   - Overlap: none with #333 and #334 (no Debugger page touched); selection-bar.tsx gains one optional field.
 - 2026-12-04: chunk 98: Networks on a public gateway explain themselves (the Debugger's off page, shared in `off.tsx`); the older-build sentence is kept only for a gateway that lacks the route.
 - 2026-12-06: chunk 101: wording pass over every page (failure phrase, developer-only hints, plural of months, a tile not green while syncing); see chunk 100.
+- 2026-12-07: chunk 102: a failed Security read says so, unchanged feeds are not failed, Findings sort says Oldest (see chunk 102, study 0057).
 - 2026-12-08: chunk 103: the MCP page's "How it works" is a prerendered SVG sequence diagram drawn from its Mermaid fence (see chunk 103).
 - 2026-12-08: chunk 104 (#1174): reads are retried on 502, 503, 504 and network errors with a capped backoff; one "server is restarting" banner; failed reads re-run when the gateway is back.
+- 2026-12-08: chunk 106: the sign-in page shows a passkey action only where it can work, leads with the code otherwise, and links a loopback IP to localhost (see chunk 106).

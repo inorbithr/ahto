@@ -170,6 +170,7 @@ source = { registry = "https://pypi.org/simple" }
 Django==4.2.1
 requests[security] == 2.31.0 ; python_version > "3"
 flask>=2
+PyYAML==6.*
 -r base.txt
 `, "Django@4.2.1* requests@2.31.0*"},
 		{"composer.lock", `{"packages":[{"name":"monolog/monolog","version":"v2.9.1"},{"name":"psr/log","version":"1.1.4"},{"name":"x/y","version":"dev-main"}]}`,

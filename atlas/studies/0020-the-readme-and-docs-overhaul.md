@@ -622,3 +622,22 @@ that order.
 `scripts/docs-public.sh` passes; every relative link in `README.md` and `docs/commands.md`
 resolves; the README renders through GitHub's markdown API with its tables and code blocks
 intact.
+
+### Follow-up, 2026-12-08: IO.md and AGENTS.md (issue 1235)
+
+Asked: a reader of the public repository found `IO.md` confusing, most of all the "IO.md files"
+section and the `?` and `??` commands, and the same text sat in `AGENTS.md`.
+
+Found (git grep on main, ad1a5320): nothing in `scripts/`, `mise.toml`, `.github/`, `src/` or
+the tests reads `IO.md` or the AGENTS.md section. `scripts/docs-public.sh` only strips private
+blocks from `README.md` and `docs/`. The `<!-- iohr:memory -->` comment in `AGENTS.md` looks like
+a marker the `iohr` tool (outside this repository) may use to find its block, so it stays with the
+heading. The same `iohr atlas new` and `iohr sync` text is also in `atlas/README.md` and
+`atlas/adr/0001`; those were left alone.
+
+Decided: `IO.md` says what ahto is, how to build and test, where to read more, and one short
+paragraph that `iohr` is optional. `AGENTS.md` keeps the `atlas/` front matter rule and one line
+each for memory and roles; the `?` and `??` and context lines are gone. No private block was
+needed: the paragraph names only a public tool and says it is optional.
+
+Built: edits to `IO.md` and `AGENTS.md`. `grep -n '??' IO.md AGENTS.md` finds nothing.

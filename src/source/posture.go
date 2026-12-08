@@ -581,17 +581,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		}
 		match = append(match, f)
 	}
-	switch req.GetOrder() {
-	case securityv1.FindingOrder_FINDING_ORDER_EPSS:
-		slices.SortStableFunc(match, func(x, y query.Finding) int { return cmpDesc(x.EPSS, y.EPSS) })
-	case securityv1.FindingOrder_FINDING_ORDER_PUBLISHED:
-		slices.SortStableFunc(match, func(x, y query.Finding) int { return -cmpDesc(x.PublishedTS, y.PublishedTS) })
-	case securityv1.FindingOrder_FINDING_ORDER_PACKAGE:
-		slices.SortStableFunc(match, func(x, y query.Finding) int {
-			return cmp.Or(strings.Compare(x.Ecosystem, y.Ecosystem), strings.Compare(x.Package, y.Package),
-				deps.Compare(x.Ecosystem, x.Version, y.Version))
-		})
-	}
+	sortFindings(match, req.GetOrder())
 	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
 	out.Folders = countFacets(byDir)
 	for _, f := range paging.Slice(match, offset, size) {
@@ -599,6 +589,24 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	}
 	out.NextPageToken = paging.Next(req, offset, size, len(match))
 	return out, nil
+}
+
+// sortFindings orders `match` in place by `order`: the default order is the engine's own (riskiest first).
+// Oldest and newest both put a finding with no published date last, so paging through either never starts with them.
+func sortFindings(match []query.Finding, order securityv1.FindingOrder) {
+	switch order {
+	case securityv1.FindingOrder_FINDING_ORDER_EPSS:
+		slices.SortStableFunc(match, func(x, y query.Finding) int { return cmpDesc(x.EPSS, y.EPSS) })
+	case securityv1.FindingOrder_FINDING_ORDER_PUBLISHED:
+		slices.SortStableFunc(match, func(x, y query.Finding) int { return cmpAsc(x.PublishedTS, y.PublishedTS) })
+	case securityv1.FindingOrder_FINDING_ORDER_NEWEST:
+		slices.SortStableFunc(match, func(x, y query.Finding) int { return cmpDesc(x.PublishedTS, y.PublishedTS) })
+	case securityv1.FindingOrder_FINDING_ORDER_PACKAGE:
+		slices.SortStableFunc(match, func(x, y query.Finding) int {
+			return cmp.Or(strings.Compare(x.Ecosystem, y.Ecosystem), strings.Compare(x.Package, y.Package),
+				deps.Compare(x.Ecosystem, x.Version, y.Version))
+		})
+	}
 }
 
 // findingFilter reads the filters ListFindings and StreamFindings share, but the ecosystem.
@@ -657,6 +665,19 @@ func topFolder(f *query.Finding) (string, bool) {
 		return dir, true
 	}
 	return ".", true
+}
+
+// cmpAsc compares ascending with a nil (unknown) last, as cmpDesc does descending.
+func cmpAsc[T cmp.Ordered](a, b *T) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return 1
+	case b == nil:
+		return -1
+	}
+	return cmp.Compare(*a, *b)
 }
 
 // cmpDesc orders known values high to low, absent ones last.

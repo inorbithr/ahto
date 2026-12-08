@@ -41,3 +41,45 @@ test("Home's docs card links to /docs and the pages a first visitor wants", () =
   const html = renderToStaticMarkup(createElement(panels.DocsCallout));
   for (const href of ["/docs", ...panels.DOCS_LINKS.map(([h]) => h)]) assert.ok(html.includes(`href="${href}"`), href);
 });
+
+// Static markup carries no handlers, so this walks the element tree DocsCallout returns (it uses no hooks, so it can
+// be called as a function) and fires each link's onClick with a fake event: a plain click must be prevented and moved
+// in the page (pushState), a modified or middle click must be left to the browser.
+test("Home's docs card links move in the page on a plain click and leave modified clicks to the browser", () => {
+  type El = { type?: unknown; props?: { href?: string; onClick?: (e: unknown) => void; children?: unknown } };
+  const links: El[] = [];
+  const walk = (n: unknown) => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    const el = n as El;
+    if (!el || typeof el !== "object" || !el.props) return;
+    if (el.type === "a") links.push(el);
+    walk(el.props.children);
+  };
+  walk((panels.DocsCallout as () => unknown)());
+  assert.equal(links.length, 1 + panels.DOCS_LINKS.length);
+  const pushed: string[] = [];
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, history: g.history, dispatchEvent: g.dispatchEvent, PopStateEvent: g.PopStateEvent };
+  g.location = { pathname: "/", search: "", hash: "#/home" };
+  g.history = { pushState: (_s: unknown, _t: string, url: string) => pushed.push(url) };
+  g.dispatchEvent = () => true;
+  g.PopStateEvent = class {};
+  try {
+    for (const a of links) {
+      const mk = (o: object) => ({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault() { (this as { prevented?: boolean }).prevented = true; }, ...o });
+      assert.ok(a.props?.onClick, `${a.props?.href} has a click handler`);
+      for (const o of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+        const e = mk(o) as { prevented?: boolean };
+        a.props.onClick(e);
+        assert.ok(!e.prevented, `${a.props.href} ${JSON.stringify(o)} is left to the browser`);
+      }
+      assert.equal(pushed.length, 0);
+      const e = mk({}) as { prevented?: boolean };
+      a.props.onClick(e);
+      assert.ok(e.prevented, `${a.props.href} plain click is handled`);
+      assert.equal(pushed.pop(), a.props.href);
+    }
+  } finally {
+    Object.assign(g, saved);
+  }
+});
