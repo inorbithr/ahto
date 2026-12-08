@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"

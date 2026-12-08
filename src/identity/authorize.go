@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 
-	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
