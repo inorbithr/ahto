@@ -6,6 +6,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { allowedBy, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
+import { outageNote, useGatewayDown } from "./outage.ts";
 import { EYEBROW, useDismiss } from "./parts.tsx";
 
 /** A step a person takes: a link, or a handler. */
@@ -46,7 +47,7 @@ export function gatewayNeeds(g: { data: Gateway | null; error: string | null }):
         page: "home",
         level: "blocking",
         title: "The gateway is not answering",
-        impact: `${g.error}. Check that ahto is running, then reload the page.`,
+        impact: `${g.error}. It is tried again by itself; if it stays down, check that ahto is running.`,
         act: { label: "Open Home", href: "#/home" },
       },
     ];
@@ -68,6 +69,23 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const needs = gatewayNeeds(gateway);
   const count = (page: string) => needs.filter((n) => n.page === page).length;
   return <NotificationsContext.Provider value={{ needs, count, gateway }}>{children}</NotificationsContext.Provider>;
+}
+
+/** The one app-wide line while the gateway does not answer (502, 503, 504, no connection): reads are being
+ *  tried again (outage.ts), so the panels wait instead of each drawing an error. Gone on the first answer. */
+export function ServerBanner() {
+  const note = outageNote(useGatewayDown());
+  if (!note) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="bg-background text-foreground fixed top-2 left-1/2 z-[60] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] shadow-lg"
+    >
+      <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-[var(--brand-amber)]" />
+      {note}
+    </div>
+  );
 }
 
 /** The one list. */
