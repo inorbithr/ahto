@@ -1062,3 +1062,48 @@ func TestApplyRefusesWorkloadAdmitOfLivePeer(t *testing.T) {
 		t.Fatalf("admit after a revoke: %v", err)
 	}
 }
+
+// An ungrant may name a join, the roles an invite gave (atlas/rfc/0047, P2): it is refused
+// until the log's minimum reader is 6, takes back that join's roles and leaves the person's
+// other grants and the person itself, and a checkpoint keeps the rule.
+func TestUngrantOfAJoin(t *testing.T) {
+	f, _, _ := admitted(t)
+	now := uint64(time.Now().Unix())
+	token := sha256.Sum256([]byte("a token"))
+	key, _ := KeyV2(f.admin)
+	f.add(t, f.admin, Draft{Kind: KindInvite, Arg: uint64(roleRead | 4), Expires: now + 600, F: [][]byte{token[:], []byte("p1")}})
+	join := f.add(t, f.admin, Draft{Kind: KindJoin, F: [][]byte{token[:], []byte("p2"), key, nil, nil}})
+	grant := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: 8, F: [][]byte{[]byte("p2"), nil}})
+	held := func() RoleSet { g, _ := f.log.Snapshot().Credential(key); return g.Roles }
+	if held() != roleRead|4|8 {
+		t.Fatalf("before: %v", held())
+	}
+	ungrantJoin := Draft{Kind: KindUngrant, F: [][]byte{[]byte("p2"), hashOf(join)}}
+	if _, err := f.log.Add(f.admin, ungrantJoin); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("an ungrant of a join before reader %d: %v, want %v", UngrantJoinReader, err, ErrBadEntry)
+	}
+	// An ungrant of a plain grant needs no reader: it never did.
+	f.add(t, f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p2"), hashOf(grant)}})
+	if held() != roleRead|4 {
+		t.Fatalf("after a plain ungrant: %v", held())
+	}
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: UngrantJoinReader})
+	f.add(t, f.admin, ungrantJoin)
+	if g, ok := f.log.Snapshot().Credential(key); !ok || g.Roles != 0 || !g.Live || g.Person != "p2" {
+		t.Fatalf("after the ungrant of the join: %+v %v, want a live person with no roles", g, ok)
+	}
+	if _, err := f.log.Add(f.admin, ungrantJoin); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("a join taken back twice: %v", err)
+	}
+	// A node one reader behind is fenced by the entry that gates the rule: it authorizes
+	// nothing, never more.
+	old, id, _ := admitted(t)
+	old.log.pretend(UngrantJoinReader-1, 0)
+	if !old.log.Authorize(id, "read") {
+		t.Fatal("a node one reader behind authorizes nothing before the gate")
+	}
+	old.add(t, old.admin, Draft{Kind: KindMinReader, Arg: UngrantJoinReader})
+	if old.log.Authorize(id, "read") {
+		t.Fatal("a node that does not know the rule still authorizes")
+	}
+}

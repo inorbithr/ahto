@@ -105,9 +105,11 @@ class SecurityServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetPosture(self, request, context):
-        """Gets how safe a repository is at a commit: a grade from A to F, its findings by
-        severity, its dependencies, its manifests, and what the advisories say of the
-        packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+        """Gets the security status of a repository at a commit, computed from its findings
+        ("Needs attention", or all clear when it has none): its findings by severity, its
+        dependencies, its manifests, and what the advisories say of the packages it uses. The
+        grade field is a summary level kept for API clients; the status is what ahto shows.
+        Pass repo and, optionally, a commit or ref (the default branch head
         when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
         the repository or commit is not in the lake.
         """

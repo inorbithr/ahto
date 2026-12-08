@@ -50,7 +50,7 @@ CONSTANTS
     ChainCheck,  \* apply refuses an entry at another index than the one it signed
     SignCheck,   \* apply refuses a grant not signed by the CA or a delegate
     LastAdmin,   \* the log refuses an ungrant or revoke that leaves no admin
-    UngrantJoin  \* an ungrant may name a join (atlas/rfc/0047, P2; not built yet)
+    UngrantJoin  \* an ungrant may name a join (atlas/rfc/0047, P2; reader 6, p2p.UngrantJoinReader)
 
 Grants == {"admin", "read", "tasks"}
 Needs == Grants
@@ -136,8 +136,9 @@ Join(c, G) ==
     /\ Write([kind |-> "join", id |-> Next1, subj |-> c, bits |-> G, ref |-> 0, signer |-> "ca", at |-> Next1])
     /\ UNCHANGED seen
 
-\* RevokeRole names one grant by its hash; the service finds only grants unless the
-\* ungrant of a join is built.
+\* RevokeRole names one entry by its hash, a grant or a join (UngrantJoin). The code gates
+\* the join case by KindMinReader 6: a node that does not know the rule is fenced, which
+\* the model's Old reader covers as an ungrant it ignores, never as more rights.
 Ungrant(k) ==
     LET e == [kind |-> "ungrant", id |-> Next1, subj |-> log[k].subj, bits |-> {}, ref |-> log[k].id, signer |-> "ca", at |-> Next1]
     IN /\ Room
@@ -241,8 +242,9 @@ ReplayInert ==
     \A n \in Nodes, c \in Creds, g \in Grants :
         g \in Bits(n, c) /\ ~Revoked(n, c) => Earned(n, c, g)
 
-\* Window: a bit a join gave can be taken back without revoking the person. The code finds
-\* grants only (RevokeRole); the ungrant of a join waits for reader 6 (atlas/rfc/0047, P2, D2).
+\* 8. A bit a join gave can be taken back without revoking the person: the ungrant of a
+\* join is enabled for every join that still holds roles (RevokeRole, reader 6;
+\* atlas/rfc/0047, P2, D2). Grants.joinungrant drops it and expects this violated.
 JoinBitsRevocable ==
     \A k \in 1..Len(log) :
         (log[k].kind = "join" /\ Applies(log, k) /\ Room /\ "admin" \notin log[k].bits

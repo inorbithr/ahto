@@ -78,11 +78,33 @@ export function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** One SecurityService read named by its address `key` (null `load` asks nothing), shared through `cached`.
  *  `data` is the answer to this very key or null while it loads; `last` keeps the previous answer meanwhile,
- *  so a table can stay in place, dimmed. */
+ *  so a table can stay in place, dimmed. `error` is this key's own failure (never the previous key's), so a
+ *  read that fails after a table was shown still says so; `reload` asks again (a failed read is not kept). */
 export function useRead<T>(key: string, load: (() => Promise<T>) | null) {
-  const r = useLoad((s) => (load ? abortable(cached(key, load), s).then((d) => ({ key, d })) : Promise.resolve(null)), key || "none");
+  type Got = { key: string; d?: T; e?: string };
+  const r = useLoad<Got | null>(
+    (s) =>
+      load
+        ? abortable(cached(key, load), s).then(
+            (d): Got => ({ key, d }),
+            (e: unknown): Got => {
+              if (s.aborted) throw e;
+              return { key, e: e instanceof Error ? e.message : "failed" };
+            },
+          )
+        : Promise.resolve(null),
+    key || "none",
+  );
+  const good = useRef<T | null>(null);
+  if (r.data && r.data.e === undefined) good.current = r.data.d as T;
   const fresh = !!r.data && r.data.key === key;
-  return { data: fresh && r.data ? r.data.d : null, last: r.data ? r.data.d : null, error: r.error, loading: !fresh };
+  return {
+    data: fresh && r.data && r.data.e === undefined ? (r.data.d as T) : null,
+    last: good.current,
+    error: fresh && r.data ? (r.data.e ?? null) : null,
+    loading: !fresh,
+    reload: r.reload,
+  };
 }
 
 /** SearchAdvisories for `q` (null asks nothing). */
@@ -307,11 +329,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
         ) : null}
       </div>
 
-      {res.error && !shown ? (
-        <Panel title="Advisories" pad>
-          <p className="text-[13px]">ahto could not search the advisory feeds: {res.error}</p>
-        </Panel>
-      ) : null}
+      {res.error ? <ReadFailed title="Could not search the advisory feeds" error={res.error} retry={res.reload} /> : null}
 
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
         <Panel title="Severity" description={shown ? `${num(total)} ${filtered ? "match" : "advisories"}` : "Reading…"} pad>
@@ -358,7 +376,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
 
       <Panel
         title="Advisories"
-        description={shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
+        description={res.loading && !res.error ? "Reading…" : shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ order: v === "epss" ? null : v })} />}
       >
         {!shown && !res.error ? <Note>Searching the feeds…</Note> : null}

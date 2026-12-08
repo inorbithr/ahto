@@ -2136,7 +2136,8 @@ func (x *Person) GetCreatedAt() *timestamppb.Timestamp {
 // A role held by a person or a workload.
 type Grant struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The hash of the grant entry; RevokeRole takes it.
+	// The hash of the grant entry, or of the join entry for the roles an invite gave;
+	// RevokeRole takes it.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// A person or a workload id.
 	PrincipalId string `protobuf:"bytes,2,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
@@ -3975,8 +3976,13 @@ func (x *GrantRoleResponse) GetGrant() *Grant {
 // RevokeRoleRequest is the input of RevokeRole.
 type RevokeRoleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The grant's id.
-	GrantId       string `protobuf:"bytes,1,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	// One entry by its id, as a Grant lists it. Give this or principal_id with grants.
+	GrantId string `protobuf:"bytes,1,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	// A person or a workload id, with grants: take back each of those grants from every entry
+	// that gives it, wherever it came from.
+	PrincipalId string `protobuf:"bytes,2,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
+	// The grants to take back by name (read, tasks.write, ...), with principal_id.
+	Grants        []string `protobuf:"bytes,3,rep,name=grants,proto3" json:"grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4018,9 +4024,25 @@ func (x *RevokeRoleRequest) GetGrantId() string {
 	return ""
 }
 
-// RevokeRoleResponse is the output of RevokeRole. It has no fields.
+func (x *RevokeRoleRequest) GetPrincipalId() string {
+	if x != nil {
+		return x.PrincipalId
+	}
+	return ""
+}
+
+func (x *RevokeRoleRequest) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
+}
+
+// RevokeRoleResponse is the output of RevokeRole.
 type RevokeRoleResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ids of the entries taken back, in the order they were.
+	GrantIds      []string `protobuf:"bytes,1,rep,name=grant_ids,json=grantIds,proto3" json:"grant_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4053,6 +4075,13 @@ func (x *RevokeRoleResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RevokeRoleResponse.ProtoReflect.Descriptor instead.
 func (*RevokeRoleResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *RevokeRoleResponse) GetGrantIds() []string {
+	if x != nil {
+		return x.GrantIds
+	}
+	return nil
 }
 
 // RevokeRequest is the input of Revoke. Name one target.
@@ -6243,10 +6272,13 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\bresource\x18\x03 \x01(\tR\bresource\x12\x16\n" +
 	"\x06grants\x18\x04 \x03(\tR\x06grants\"B\n" +
 	"\x11GrantRoleResponse\x12-\n" +
-	"\x05grant\x18\x01 \x01(\v2\x17.ahto.identity.v1.GrantR\x05grant\".\n" +
+	"\x05grant\x18\x01 \x01(\v2\x17.ahto.identity.v1.GrantR\x05grant\"i\n" +
 	"\x11RevokeRoleRequest\x12\x19\n" +
-	"\bgrant_id\x18\x01 \x01(\tR\agrantId\"\x14\n" +
-	"\x12RevokeRoleResponse\"\xb9\x01\n" +
+	"\bgrant_id\x18\x01 \x01(\tR\agrantId\x12!\n" +
+	"\fprincipal_id\x18\x02 \x01(\tR\vprincipalId\x12\x16\n" +
+	"\x06grants\x18\x03 \x03(\tR\x06grants\"1\n" +
+	"\x12RevokeRoleResponse\x12\x1b\n" +
+	"\tgrant_ids\x18\x01 \x03(\tR\bgrantIds\"\xb9\x01\n" +
 	"\rRevokeRequest\x12\x1d\n" +
 	"\tperson_id\x18\x01 \x01(\tH\x00R\bpersonId\x12%\n" +
 	"\rcredential_id\x18\x02 \x01(\tH\x00R\fcredentialId\x12!\n" +

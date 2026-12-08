@@ -861,3 +861,149 @@ every view, once, in the view's form; a reader, an anonymous caller and an admin
 get nothing added; the call is still decided by Authorize. Built: `identity.Service.Holds`
 (sharing `heldBy` with `Hide`), `protocol.shapeList`; the list syntax that reaches a whole
 group is in ADR 0059 (2026-12-08).
+
+## 2026-12-08: the ungrant of a join, reader 6 (issue #1190)
+
+Asked: let `KindUngrant` name a join so the roles an invite gave can be revoked; `RevokeRole`
+takes a person and a grant name and writes one ungrant per source of the bit; gate it with
+`KindMinReader 6` and a `VerifyVersion` bump; turn the `Grants.joinungrant` window into a kept
+property.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- `apply` of `KindUngrant` already took a join's hash. A join stores its invite's roles as a
+  `roleGrant` under the admission's hash (`snapshot.go`, `KindJoin`), and the ungrant looks the
+  hash up in the principal's grants, so the entry was valid; nothing wrote one, because
+  `RevokeRole` searched `KindGrant` entries only. The "new rule in apply" of P2 is therefore the
+  gate, not the acceptance. The index behind `ListPersons` (`netIndex.track`) already lists the
+  join as a grant with the join's hash, so the id to revoke is already shown.
+- A join and its person share one hash (`principal.adm`), so the join's grant is told from a
+  plain grant by `g.h == p.adm`, with no new field and no checkpoint change (the checkpoint
+  stores each grant's hash, glob and roles).
+
+Decided: `apply` refuses an ungrant whose grant is the person's join until the log's
+`KindMinReader` is 6 (`p2p.UngrantJoinReader`); `ReaderVersion` is 6 and `VerifyVersion` is 4. A
+node that reads 5 is fenced by the `KindMinReader 6` entry and authorizes nothing, never more
+(D2: written only when the first ungrant of a join is made, not before). `RevokeRole` takes
+either `grant_id` (a grant or a join) or `principal_id` with grant names, never both or
+neither. By name it ungrants every entry of the person that gives one of the grants, scoped
+ones too, and first grants again, on the same glob, what else the entry gave (so revoking
+`tasks.write` from an invite that gave `read` and `tasks.write` leaves `read`); if the ungrant is
+then refused (the last admin) nothing was lost. The response lists the ids taken back. A
+workload is not a person in the index, so it is not revoked by name (NotFound).
+
+Built: `p2p.UngrantJoinReader`, the gate in `apply`; `RevokeRole` and `netIndex.sources`;
+proto `RevokeRoleRequest.principal_id` and `grants`, `RevokeRoleResponse.grant_ids`;
+`TestUngrantOfAJoin` (before and after the fence, an old node fenced, a plain ungrant needs no
+reader) and `TestRevokeRoleOfAJoin` (by name, two sources of one bit, by the join's id, the last
+admin, the refusals); `Grants.cfg` now has `UngrantJoin = TRUE` and checks `JoinBitsRevocable`,
+and `Grants.joinungrant` drops the ungrant of a join and expects it broken, so the window is a
+kept property.
+
+## 2026-12-08: `source.write` served (issue #1188), and the follow-ups of the #1197 and #1199 gate
+
+Asked: serve `source.write` (bit 3) for `AddRepository`, `SyncRepository`, `SetSyncSchedule`,
+function `Add`, and the security and dependency syncs, keep the local-folder and redirect
+guards under it with a test each, and add a `source` preset. From the gate of #1197 and #1199:
+(a) a test that an rpc with no `needs` option is refused for everyone but admin; (b) show the
+call log's `Person` and `Grant` in the API; (c) make `NeedName`, `needBit` and `adminNeed` read
+one table.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- The five rpcs already declared `NEED_SOURCE_WRITE` (chunk 3) and were decided as admin only
+  because `needBit` knew `tasks.write` alone. Serving the grant is the table row plus the bit.
+- `NeedName` (`src/protocol/mcp.go`) and `needBit` and `adminNeed` (`src/identity/grants.go`)
+  each re-spelled the same grants, beside the `grants` slice: three places for one fact. The
+  table cannot live in `identity` (it imports `protocol`) nor in `p2p` (it depends on
+  `protocol`), so it is a leaf, `src/internal/grants`: name, bit, need, write or not.
+- The local-folder guard exists and is tested at both entries (`syncer` for `AddRepository`,
+  `function` for `Add` and `Test`: a folder is `PermissionDenied` without
+  `protocol.allow_remote` being off). The redirect guard the RFC listed under "What
+  source.write reaches" did not exist for a function's fetch: the default client followed a
+  redirect to any host. A git URL given to `AddRepository` also follows git's own first
+  redirect (`NoRedirects` is set only for fetches made for another peer); that is a follow-up.
+- `AgentCall` in `debug.proto` did not carry `Person` and `Grant`, which `LoggedCall` has
+  held since #1199.
+
+Decided: the table has a row for every need; a row with no bit (`runs.dispatch` until #1189)
+is declared and not served, so an rpc that declares it is `network.admin` only, as before. A
+scoped `source.write` grant holds only for a call whose request has a `repo` field
+(`SyncRepository`, `SetSyncSchedule`); `AddRepository`, the function add and the syncs name no
+repository, so a scoped holder is refused there (closed, as for `tasks.write` in D3). A
+function's fetch refuses a redirect to another host or scheme: a change for admins too, and
+for a CDN that redirects release assets, whose final address the caller then gives. The
+person and the grant of a call are shown to whoever may read the agent session log, which is
+`network.admin` (`ListAgentSessions`, `GetAgentSession`).
+
+Built: `src/internal/grants`; `RoleSourceWrite`; the `source` preset (`--agent-role source`,
+`--grants source`, key `agent-key-source`); the redirect guard in `function.download`;
+`AgentCall.person` and `AgentCall.grant`; `TestSourceWriteGrant` (rows per credential and rpc,
+the scoped grant, the journal, `Hide` and `Holds`), `TestSourceWriteByName`,
+`TestRpcWithoutANeedIsAdminOnly` (no option, `NEED_UNSPECIFIED` and an unknown value, in public
+mode too), the redirect rows in `TestFetch`, `TestEveryRpcAuthorize` over a source writer. The
+before and after of `Authorize` over every rpc is in the pull request.
+
+## 2026-12-08: `runs.dispatch` and the caller's own runs (issue #1189)
+
+Asked: serve `runs.dispatch` (bit 4) on `AgentService` and on `FunctionService.Call` (read for a
+built-in), with `GetRun`, `ListRuns` and `WatchRuns` limited to the caller's own runs for a
+non-admin. No preset gives it (D4).
+
+Found (stacked on #1188, main `496fa8cb`, 2026-12-08):
+
+- Every `AgentService` rpc declared `NEED_RUNS_DISPATCH` since chunk 3 and was admin only because
+  the bit had no row. The run row already keeps who started it (`runs.started_by`, filled from the
+  gateway's person in `agent.begin`); nothing read it back for `ListRuns`, `GetRun` or
+  `ListRunEvents`, which returned every run to whoever could call them.
+- There is no `AgentService.WatchRuns`. `FunctionService.WatchRuns` streams the runs of one
+  wasm function, with a `read` need, and the function run table keeps no starter; it is not the
+  agent run table and is left as it is. The own-runs rule covers the three agent reads.
+- `Standing` (the answer the run built-ins use) refused a credential with no `read`, and
+  `Recheck` is the long-call check for `AgentService.Dispatch` only.
+- `Authorize` journaled `call.write` for any call whose need is a write grant, which would
+  have made `ListRuns` (a read that declares `runs.dispatch`) a write in the journal.
+
+Decided: `Dispatch`, the call a peer's gateway makes with the node's key, moves from
+`NEED_RUNS_DISPATCH` to `NEED_ADMIN`: it is admin only today and its own comment says so, and
+a holder of the grant starts a run through `Run` or `Ask`, which reach a peer with the node's key
+when `on` is set. So no rpc widens beyond what the owner listed for a holder, and `Recheck`
+stays admin only. A non-admin reads the runs whose `started_by` is its own person; another
+person's run and a run that records no starter are `NOT_FOUND` to it (no tell that the run
+exists), and an admin reads all. A caller whose standing cannot be read gets that error, never
+every run. The grant is network-wide: `GrantRole` refuses a glob with it, as with `tasks.write`.
+`Standing` also lets a `runs.dispatch` holder through. `call.write` is noted only for a call
+that is not read-only.
+
+Built: the row's bit; `runs.Filter.StartedBy`; `agent.Server.SetStanding` (wired in `cli` to
+`identity.Service.Standing`), `ownerOnly` and `readable` in `src/agent/runs.go`;
+`TestRunsDispatchGrant` (every agent rpc per credential, function call per credential and
+function, the journal, `Hide` and `Holds`, `Standing`, `Recheck`), `TestRunsReadOnlyOwn`,
+`TestEveryRpcAuthorize` over a runs holder. The before and after table is in the pull request.
+
+## 2026-12-08: a crawl follows no redirect to another host (issue 1239)
+
+Asked: `AddRepository` takes any git URL, and git's default (`http.followRedirects=initial`)
+follows a redirect on the first request, so a holder of `source.write` could aim a crawl at a
+host it did not name. Wanted: no redirect to another host for `AddRepository` and
+`SyncRepository`, a same-host redirect (http to https on one forge) kept working, and a
+decision on admins.
+
+Found (main `496fa8cb`): `git.Settings.NoRedirects` existed and was set only for the fetch made
+for another peer (`src/agent/sandboxed.go`). `function.download` (issue 1188) refuses a redirect
+to another host or scheme with a `CheckRedirect` rule. git cannot tell the two cases apart:
+`http.followRedirects` is `true`, `initial` or `false`, so `false` would also break
+http to https on the same host. Both server paths (Add, and Sync through `Again`) end in
+`crawl.Discover` with the lake's settings.
+
+Decided: the server's syncer always sets `Git.NoRedirects`, and `Discover` then asks first with
+one request for the refs advertisement (`git.SameHostURL`), following redirects on the same
+host only and never from https to http. It fetches from the address that answers; a redirect
+to another host stops the job with "give the final address". Admins are covered too: the
+syncer does not see who asked, a scheduled sync has no caller at all, and an admin who
+meets the refusal only needs the final address. The local `ahto crawl` command does not go
+through the syncer and keeps git's default. The probe sends no login and sits before the
+git call, so a redirect cannot carry a token anywhere.
+
+Built: `src/git/redirect.go`, a line in `Discover` (`src/crawl/plan.go`) and in `syncer.New`;
+tests `TestSameHostURL` and `TestAddRedirects` (Add and Sync, with a real `git http-backend`).

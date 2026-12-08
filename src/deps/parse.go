@@ -432,7 +432,7 @@ func parsePipfileLock(data []byte, _ Sibling) ([]Dependency, error) {
 var requirement = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.!+_-]+)`)
 
 // parseRequirements reads a pip requirements file. Only exact pins (== or ===) are read: a
-// range does not say which version is installed.
+// range (or a wildcard pin, ==6.*) does not say which version is installed.
 func parseRequirements(data []byte, _ Sibling) ([]Dependency, error) {
 	var out []Dependency
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -446,6 +446,10 @@ func parseRequirements(data []byte, _ Sibling) ([]Dependency, error) {
 			continue
 		}
 		if m := requirement.FindStringSubmatch(line); m != nil {
+			// "==6.*" is a wildcard, a range: it does not say which version is installed.
+			if strings.HasPrefix(line[len(m[0]):], "*") {
+				continue
+			}
 			out = append(out, Dependency{Name: m[1], Version: m[2], Direct: true})
 		}
 	}

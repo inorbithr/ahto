@@ -805,6 +805,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the principal holds no grant by that hash")
 		}
 		g := p.grants[i]
+		if g.h == p.adm && s.minReader < ungrantJoinReader {
+			// The join's own grant is the invite's roles, held under the admission's hash.
+			return fmt.Errorf("an ungrant of a join needs KindMinReader %d first", ungrantJoinReader)
+		}
 		r := p.union(g.glob, g.h)
 		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
 			return ErrLastAdmin
