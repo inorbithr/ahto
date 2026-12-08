@@ -46,7 +46,7 @@ func newFixture(t testing.TB) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{log: p2p.NewLogV2("acme", nil, nil), admin: admin, clock: time.Unix(1_800_000_000, 0)}
+	f := &fixture{log: p2p.NewLogV2("acme", nil), admin: admin, clock: time.Unix(1_800_000_000, 0)}
 	_, gpub := p2ptest.Guardians(4)
 	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
 		t.Fatal(err)

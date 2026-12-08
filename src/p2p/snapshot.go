@@ -28,7 +28,8 @@ import (
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
-// method table (the methods NewLogV2 takes), not this code, except RoleAdmin.
+// method table (the gateway reads the (ahto.options.v1.needs) of each rpc, src/internal/grants), not
+// this code, except RoleAdmin.
 type RoleSet uint32
 
 // RoleAdmin is the one bit the log itself guards: no entry takes it, by an ungrant or a
@@ -66,7 +67,6 @@ type Snapshot struct {
 	creds     layered[string, binding]
 	idle      map[string]uint64
 	profile   string // the session profile the last policy entry names
-	need      map[string]RoleSet
 	cert      Cert
 	guards    []byte // the guardian keys in force, 32 bytes each
 	k         int    // how many guardians sign a certificate
@@ -314,45 +314,6 @@ func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
 	}
 	b, ok := s.peers.get(id)
 	return s.live(s.grant(b, ok), ok), ok
-}
-
-// allows is the one rule: a live, unexpired grant holding every role the method needs. A
-// method the table does not name needs nothing and is denied. It is live and grant read
-// straight off b and its principal, the cheap checks first, without building the Grant:
-// it is the hot path of every call.
-func (s *Snapshot) allows(b binding, ok bool, method string) bool {
-	if !ok || s.blocked {
-		return false
-	}
-	need := s.need[method]
-	if need == 0 {
-		return false
-	}
-	var tmp principal
-	p := s.peek(b.gen, &tmp)
-	if p.roles&need != need || !b.usable(p.live, s.auth) {
-		return false
-	}
-	exp := earliest(b.exp, p.exp)
-	return exp == 0 || time.Now().Unix() < exp
-}
-
-// Authorize reports whether peer may call method. It takes no lock and allocates nothing.
-func (s *Snapshot) Authorize(id peer.ID, method string) bool {
-	if s == nil {
-		return false
-	}
-	b, ok := s.peers.get(id)
-	return s.allows(b, ok, method)
-}
-
-// AuthorizeCredential is Authorize for a credential key (type tag, then key).
-func (s *Snapshot) AuthorizeCredential(key []byte, method string) bool {
-	if s == nil {
-		return false
-	}
-	b, ok := getString(s.creds, key)
-	return s.allows(b, ok, method)
 }
 
 // Credential is the grant of a credential key (type tag, then key) while it counts: live,
@@ -634,9 +595,9 @@ func earliest(a, b uint64) int64 {
 // snapshot is the state as an immutable Snapshot. Its maps are the state's, shared: the
 // state copies a map's small top layer before it next writes it, so an entry costs O(√n),
 // not O(n), and the bindings read their principal when asked, not when copied.
-func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
+func (s *state) snapshot() *Snapshot {
 	n := &Snapshot{rot: Rotation{CA: s.ca, At: s.rekeyAt, Time: s.rekeyTime, MinReader: s.minReader, Fenced: s.fenced},
-		blocked: s.minReader > s.readerV(), need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
+		blocked: s.minReader > s.readerV(), cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: s.nInv, auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
 	if n.idle == nil {
@@ -1021,7 +982,6 @@ func (s *state) invite(h []byte) (int, bool) {
 // snapshot is not. Entries are kept as the bytes they arrived in.
 type LogV2 struct {
 	mu      sync.Mutex
-	methods map[string]RoleSet // the roles each method needs; a method it does not name is denied
 	network string
 	ca      []byte // the CA key the log was opened with, nil to take the genesis's
 	dom     *domainV2
@@ -1168,12 +1128,11 @@ func (l *LogV2) Started() int {
 }
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
-// nil to take the first genesis's; methods names the roles each method needs and is never
-// changed after.
-func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
+// nil to take the first genesis's.
+func NewLogV2(network string, ca []byte) *LogV2 {
 	st := newState()
 	st.network, st.ca = network, ca
-	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: st}
+	return &LogV2{network: network, ca: ca, dom: newDomainV2(network), st: st}
 }
 
 // pretend makes the log read as an older node: reader is the version it claims and maxKind
@@ -1204,9 +1163,6 @@ func (l *LogV2) publish(s *Snapshot) {
 		(*f)()
 	}
 }
-
-// Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
-func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
 
 // Spill moves the log's raw entries into a file at path, so the heap keeps only where each
 // entry starts, and every entry from then on is written there too (RFC 0014, "Raw entries
@@ -1351,7 +1307,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
-	l.publish(l.st.snapshot(l.methods))
+	l.publish(l.st.snapshot())
 	if signed != nil {
 		l.onSigned(*signed)
 	}
@@ -1389,7 +1345,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	if err != nil {
 		return nil
 	}
-	past := NewLogV2(l.network, l.ca, l.methods)
+	past := NewLogV2(l.network, l.ca)
 	past.pretend(l.reader, l.maxKind)
 	for _, raw := range raws {
 		e, err := ParseV2(raw)
@@ -1403,7 +1359,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	if past.ents.len() == 0 {
 		return nil
 	}
-	return past.st.snapshot(past.methods)
+	return past.st.snapshot()
 }
 
 // Add signs d as the next entry with key and appends it, filling index, prev, signer and,
@@ -1440,8 +1396,8 @@ func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
 // signatures, the slow part, are verified on every core; applying stays in order. A
 // missing file is an empty log.
-func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*LogV2, error) {
-	l := NewLogV2(network, ca, methods)
+func LoadLogV2(path, network string, ca []byte) (*LogV2, error) {
+	l := NewLogV2(network, ca)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
@@ -1580,7 +1536,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 		free <- c
 	}
 	if len(raws) > 0 {
-		l.publish(l.st.snapshot(l.methods))
+		l.publish(l.st.snapshot())
 	}
 	return nil
 }
@@ -1664,12 +1620,12 @@ func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
-	n := NewLogV2(l.network, l.ca, l.methods)
+	n := NewLogV2(l.network, l.ca)
 	n.pretend(l.reader, l.maxKind)
 	n.signed.Store(l.signed.Swap(nil))
 	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
 	if err != nil && (n.skipped > 0 || n.started > 0) {
-		n = NewLogV2(l.network, l.ca, l.methods)
+		n = NewLogV2(l.network, l.ca)
 		n.pretend(l.reader, l.maxKind)
 		err = n.load(b, nil, nil)
 	}

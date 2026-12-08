@@ -19,7 +19,7 @@ func TestFoundLapsedRenews(t *testing.T) {
 	_, admin, _ := ed25519.GenerateKey(rand.Reader)
 	g := NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[0])
 	voters := admin.Public().(ed25519.PublicKey)
-	l := p2p.NewLogV2("acme", nil, methods)
+	l := p2p.NewLogV2("acme", nil)
 	err := Found(l, Founding{
 		CA: ca, Guardians: guardianKeys[:ed25519.PublicKeySize], K: 1, Admin: admin,
 		Guardian: g, Voters: voters, Time: time.Now().Add(-2 * p2p.EpochLifetime),
