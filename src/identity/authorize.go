@@ -61,6 +61,26 @@ func (s *Service) Local() protocol.Local {
 // gateway's loopback rule is all there is. It takes no lock and allocates nothing on a
 // call that passes.
 func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Message) (string, error) {
+	return s.authorize(c, rpc, req, true)
+}
+
+// Reauthorize is Authorize for a stream that is still open (protocol.Options.Recheck): the
+// same decision from the current log, with nothing noted in the journal, since the call
+// was noted when it opened (atlas/rfc/0047, P4).
+func (s *Service) Reauthorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Message) error {
+	_, err := s.authorize(c, rpc, req, false)
+	return err
+}
+
+// authorize is the one decision; journal says whether it notes a refusal and an allowed
+// write.
+func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Message, journal bool) (string, error) {
+	deny := func(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
+		if journal {
+			return s.refused(m, person, cred, err)
+		}
+		return err
+	}
 	if !s.on() {
 		return "", nil
 	}
@@ -74,7 +94,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	own := m.Parent().FullName() == service
 	if own && open(m.Name()) {
 		if (c == nil || !c.Loopback) && local(m.Name(), req) {
-			return "", s.refused(m, "", nil, errLocal)
+			return "", deny(m, "", nil, errLocal)
 		}
 		return "", nil
 	}
@@ -137,25 +157,27 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	need := protocol.Needs(rpc)
 	if bit, ok := needBit(need); ok {
 		if roles&(RoleAdmin|bit) == 0 {
-			return "", s.refused(m, g.Person, cur.cred, errNeeds(need, roles))
+			return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 		}
-		s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
+		if journal {
+			s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
+		}
 		return g.Person, nil
 	}
 	if roles&RoleAdmin == 0 && (adminNeed(need) || (need == basev1.Need_NEED_READ && roles&RoleMember == 0)) {
-		return "", s.refused(m, g.Person, cur.cred, errNeeds(need, roles))
+		return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 	}
 	switch {
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
 	case roles&RoleMember == 0, own && adminRead(m.Name()), adminOnly(m):
-		return "", s.refused(m, g.Person, cur.cred, errDenied)
+		return "", deny(m, g.Person, cur.cred, errDenied)
 	case own && !s.yours(g.Person, m.Name(), req):
-		return "", s.refused(m, g.Person, cur.cred, errDenied)
+		return "", deny(m, g.Person, cur.cred, errDenied)
 	case protocol.ChangesNothing(rpc, req, s.Builtin) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
 		return g.Person, nil
 	}
-	return "", s.refused(m, g.Person, cur.cred, errDenied)
+	return "", deny(m, g.Person, cur.cred, errDenied)
 }
 
 // Hide says whether MCP's tools/list leaves rpc out for c (protocol.Options.Hide): with

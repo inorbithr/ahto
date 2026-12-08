@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -36,8 +37,10 @@ type Stream struct {
 	done    bool
 	err     error
 	once    sync.Once
-	claim   *idemClaim    // a keyed write that runs (atlas/rfc/0032)
-	replay  proto.Message // the kept answer of a keyed write sent again
+	req     proto.Message         // what Authorize let through, for Options.Recheck
+	revoked atomic.Pointer[error] // why the recheck ended an open stream
+	claim   *idemClaim            // a keyed write that runs (atlas/rfc/0032)
+	replay  proto.Message         // the kept answer of a keyed write sent again
 }
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
@@ -137,7 +140,47 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		return nil, err
 	}
 	s.call = call
+	if rpc.Streaming() && g.opts.Recheck != nil && s.caller != nil {
+		s.req = req
+		go s.watch(ctx)
+	}
 	return s, nil
+}
+
+// DefaultRecheckEvery is the longest an idle stream goes between rechecks of its caller's
+// grants: the bound within which a revoke or an ungrant that reached this node ends it.
+const DefaultRecheckEvery = 30 * time.Second
+
+// recheck asks Options.Recheck whether the caller may still hold the stream. A refusal is
+// kept as the reason the stream ends, once.
+func (s *Stream) recheck() error {
+	err := s.gateway.opts.Recheck(s.caller, s.rpc, s.req)
+	if err != nil {
+		s.revoked.CompareAndSwap(nil, &err)
+	}
+	return err
+}
+
+// watch rechecks an idle stream every RecheckEvery, until ctx ends, and cancels it with the
+// reason the recheck gave (Recv returns it). The stream rechecks on each message too.
+func (s *Stream) watch(ctx context.Context) {
+	every := s.gateway.opts.RecheckEvery
+	if every <= 0 {
+		every = DefaultRecheckEvery
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if s.recheck() != nil {
+				s.cancel()
+				return
+			}
+		}
+	}
 }
 
 // Recv returns the next answer, or io.EOF when the call ended well. Any other error is
@@ -165,6 +208,13 @@ func (s *Stream) Recv() (proto.Message, error) {
 	}
 	out := dynamicpb.NewMessage(s.rpc.Method.Output())
 	err := s.call.RecvMsg(out)
+	if r := s.revoked.Load(); r != nil {
+		err = *r // the recheck ended the stream: that is its status, not the cancel's
+	} else if err == nil && s.req != nil {
+		if rerr := s.recheck(); rerr != nil {
+			err = rerr
+		}
+	}
 	if err == nil {
 		s.items++
 		if s.rpc.Streaming() {
