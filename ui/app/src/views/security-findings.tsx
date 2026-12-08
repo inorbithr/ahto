@@ -589,6 +589,11 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                             <SevBadge sev={severityKey(d.maxSeverity)} />
                             <span className="font-mono text-[12px] tabular-nums">{num(k)}</span>
                             {d.kev ? <KevMark short /> : null}
+                            {d.aside ? (
+                              <span className="text-muted-foreground border-border rounded border px-1 text-[10.5px]" title={`Not counted as an issue: ${d.aside}`}>
+                                set aside · {d.aside}
+                              </span>
+                            ) : null}
                           </a>
                         ) : (
                           <span className="text-muted-foreground inline-flex items-center gap-1 text-[11.5px]">
