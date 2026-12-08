@@ -198,6 +198,11 @@ change, such as a new command or a breaking change. Start it at the text itself,
 title, because the release already has one. A release tag with no file fails the release's
 first job; a pre-release tag (one with a `-`) may go without it.
 
+A pre-release tag (`v0.2.1-rc.1`) is published as a GitHub pre-release, never as "latest" (found
+2026-12-08): `get.sh`, `ahto upgrade` and the next release's generated notes read the latest
+release, so they keep the last stable one. The container image skips `:latest`, and the Homebrew
+tap and apt jobs, the MSI and nothing else user-facing, skip it too.
+
 The file is an overview, not a list of pull requests (GitHub adds that list below it). Follow
 `docs/releases/v0.1.5.md`: `## Highlights`, one line with the commit count since the last
 release, the few changes that matter most as numbered items, each with what a user gains and

@@ -354,6 +354,9 @@ jobs:
           # whose build failed publishes no release, so its PRs would drop out of the next notes.
           prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
           if [ -n "$prev" ]; then notes+=(--notes-start-tag "$prev"); fi
+          # A tag with a '-' (v0.2.1-rc.1) is a pre-release: never GitHub's "latest", so get.sh,
+          # ahto upgrade and the next release's notes (gh release view above) keep the last stable.
+          case "$TAG" in *-*) notes+=(--prerelease --latest=false) ;; esac
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
 
@@ -748,7 +751,7 @@ jobs:
   tap:
     name: homebrew tap
     needs: publish
-    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    if: github.event_name == 'push' && !contains(github.ref_name, '-') # not in the dry run (workflow_dispatch), no formula or apt index for a pre-release
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -786,7 +789,7 @@ jobs:
   apt:
     name: apt repository
     needs: publish
-    if: github.event_name == 'push' # not in the dry run (workflow_dispatch)
+    if: github.event_name == 'push' && !contains(github.ref_name, '-') # not in the dry run (workflow_dispatch), no formula or apt index for a pre-release
     runs-on: ubuntu-latest
     environment: release
     permissions:
