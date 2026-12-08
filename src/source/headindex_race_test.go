@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -154,5 +155,100 @@ func TestWarmUpWaitsForOldEngine(t *testing.T) {
 	case <-old.retired:
 	case <-time.After(time.Minute):
 		t.Fatal("the old state did not retire")
+	}
+}
+
+// The author and uses warm-ups of indexHeads take the heavy slot, so they never run beside a
+// security warm or an index build (#1174): while the slot is held the head files are still
+// built and indexed closes, and the uses index waits; when the slot frees it is built.
+func TestIndexHeadsWaitsForHeavySlot(t *testing.T) {
+	f := serve(t, fixture(t))
+	var logs lockedBuffer
+	srv, err := New(f.s, "test", zerolog.New(&logs).Level(zerolog.DebugLevel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st := srv.peek()
+	repos := make([]*query.Repo, 0, len(st.live))
+	for _, row := range st.live {
+		r, err := st.engine.Repo(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repos = append(repos, r)
+	}
+	release, err := srv.acquireHeavy(t.Context()) // a security warm or an index build runs
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	defer func() {
+		if held {
+			release()
+		}
+	}()
+	st.users.Add(1)
+	go srv.indexHeads(st, repos)
+	select {
+	case <-st.indexed:
+	case <-time.After(time.Minute):
+		t.Fatal("the head files wait for the heavy slot: a read would wait with them")
+	}
+	if !st.headIdxDone.Load() {
+		t.Fatal("the head index was not built while the slot was held")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if strings.Contains(logs.String(), "head uses warm-up") {
+		t.Fatal("the uses warm-up ran while another heavy step held the slot")
+	}
+	held = false
+	release()
+	deadline := time.Now().Add(time.Minute)
+	for !strings.Contains(logs.String(), "head uses warm-up") {
+		if time.Now().After(deadline) {
+			t.Fatal("the uses warm-up did not run after the slot was freed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestWithHeavyReleasesSlot(t *testing.T) {
+	s := &Server{heavy: make(chan struct{}, 1)}
+	free := func() bool {
+		select {
+		case s.heavy <- struct{}{}:
+			<-s.heavy
+			return true
+		default:
+			return false
+		}
+	}
+	boom := errors.New("boom")
+	if err := s.withHeavy(context.Background(), func() error {
+		if free() {
+			t.Error("slot not held while fn runs")
+		}
+		return boom
+	}); !errors.Is(err, boom) || !free() {
+		t.Fatalf("error path: err=%v free=%v", err, free())
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = s.withHeavy(context.Background(), func() error { panic("x") })
+	}()
+	if !free() {
+		t.Fatal("slot held after panic")
+	}
+	// A taken slot and a done ctx: fn never runs, the ctx error returns.
+	s.heavy <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ran := false
+	if err := s.withHeavy(ctx, func() error { ran = true; return nil }); !errors.Is(err, context.Canceled) || ran {
+		t.Fatalf("ctx path: err=%v ran=%v", err, ran)
 	}
 }

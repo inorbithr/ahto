@@ -955,3 +955,37 @@ func TestRemoveForgetsTheParseMark(t *testing.T) {
 		t.Fatalf("re-add finished as %+v", j)
 	}
 }
+
+// TestStoppedByAnyErrorAfterShutdown: a git child that the shutdown's cancel kills fails with
+// its stderr in a plain error, not context.Canceled; the job still ends as stopped, so the
+// repository does not read as needing attention (#1149).
+func TestStoppedByAnyErrorAfterShutdown(t *testing.T) {
+	y := newSyncer(t, settings(t))
+	plain := errors.New("git fetch: signal: killed")
+	if y.stoppedBy(plain) || y.stoppedBy(nil) {
+		t.Fatal("a running gateway's error, or none, is not a stop")
+	}
+	y.cancel()
+	if !y.stoppedBy(plain) || !y.stoppedBy(context.Canceled) {
+		t.Fatal("an error after the shutdown is a stop, wrapped or not")
+	}
+	if y.stoppedBy(nil) {
+		t.Fatal("a finished job is not a stop")
+	}
+}
+
+// TestStoppedTextKeepsTheCause: a real error that races the cancel ends the job as stopped,
+// with no retry delay, and its text survives in the job's error.
+func TestStoppedTextKeepsTheCause(t *testing.T) {
+	if got := stoppedText(context.Canceled); got != ErrStopped.Error() {
+		t.Fatalf("a bare cancel reads %q", got)
+	}
+	real := errors.New("write blob: no space left on device")
+	got := stoppedText(real)
+	if !IsStopped(got) || !strings.Contains(got, "no space left on device") {
+		t.Fatalf("a real error before the cancel reads %q, want the stop and the cause", got)
+	}
+	if IsStopped("fetch: no route") || !IsStopped(ErrStopped.Error()) {
+		t.Fatal("IsStopped must match only stop texts")
+	}
+}

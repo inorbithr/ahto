@@ -68,6 +68,13 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 	# go build prints nothing until it is done, and a build with an empty cache compiles the
 	# C of DuckDB's driver and the tree-sitter grammars: say so, or it looks stuck.
 	echo "building $1 (${version}); with an empty Go build cache this takes a minute or more"
+	# Build to a temporary file next to the target and rename it over the target at the end:
+	# a rename replaces the directory entry in one step, so a process that runs the old
+	# dist/ahto keeps its inode and no writer ever has the target open (two builds in parallel,
+	# or a build while a probe execs the binary, gave "text file busy", ETXTBSY, 2026-12-07).
+	out="$1"
+	set -- "$1.tmp.$$"
+	trap "rm -f '$1'" EXIT
 	if [ "${AHTO_STATIC:-}" = 1 ]; then
 		# --allow-multiple-definition is global and the first definition wins silently, so a
 		# missing library or a changed link order would build fine and leave musl's slow malloc
@@ -99,7 +106,8 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 			codesign --force --sign - "$1"
 		fi
 	fi
-	echo "built $1 (${version})"
+	mv -f "$1" "$out"
+	echo "built $out (${version})"
 }
 
 # build_light <output> : the tag ahto_light build (entrypoint/main_light.go), uses GOOS and GOARCH
@@ -107,11 +115,15 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 # keeps DuckDB out of it.
 build_light() {
 	echo "building $1 (${version}, light)"
+	out="$1"
+	set -- "$1.tmp.$$" # a temporary file renamed over the target, as in build()
+	trap "rm -f '$1'" EXIT
 	CGO_ENABLED=0 go build -tags ahto_light -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	if [ "$(go env GOOS)" = darwin ] && command -v codesign >/dev/null 2>&1 && ! codesign --verify "$1" 2>/dev/null; then
 		codesign --force --sign - "$1"
 	fi
-	echo "built $1 (${version}, light)"
+	mv -f "$1" "$out"
+	echo "built $out (${version}, light)"
 }
 
 # pack_zip <stage> <dir> <out.zip> zips <stage>/<dir> with whatever this machine has: zip, 7z
@@ -133,11 +145,9 @@ pack_zip() {
 mkdir -p dist
 
 # The web app to embed: only the placeholder stays when there is no build.
-find src/webui/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
-if [ -f ui/app/dist/index.html ]; then
-	cp -R ui/app/dist/. src/webui/dist/
-	echo "embedded the web app from ui/app/dist"
-fi
+. scripts/lib/webui-sync.sh
+sync_webui ui/app/dist src/webui/dist
+if [ -f ui/app/dist/index.html ]; then echo "embedded the web app from ui/app/dist"; fi
 
 if [ "${AHTO_LIGHT:-}" = 1 ]; then
 	build=build_light

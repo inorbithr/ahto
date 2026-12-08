@@ -124,6 +124,14 @@ message GetInfoResponse {
   // build without cgo parses Go only. A client reads which files have code to show here
   // instead of keeping its own list.
   repeated ParsedLanguage parsed_languages = 16;
+  // How many times serve started in the last ten minutes with no clean stop in between,
+  // not counting this start. 3 or more is a restart loop (a kill by the kernel, a crash,
+  // a supervisor that restarts it). 0 after a clean stop, and for a gateway with no data
+  // folder to keep the record in.
+  int32 restarts_recent = 17;
+  // When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
+  // empty when the last stop was clean or there is none on record.
+  string last_unclean_stop = 18;
 }
 
 // ParsedLanguage is one language the build parses.

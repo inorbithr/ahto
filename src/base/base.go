@@ -49,6 +49,11 @@ type Service struct {
 	Denied func() []string
 	// Parsed are the languages the build parses, for GetInfo.
 	Parsed []*basev1.ParsedLanguage
+	// RestartsRecent and LastUncleanStop are what GetInfo says of the restart record
+	// (internal/restartlog): starts with no clean stop in between, and when the last unclean
+	// run was last seen alive (RFC 3339).
+	RestartsRecent  int
+	LastUncleanStop string
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
@@ -95,6 +100,7 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS, Public: s.Public,
 		Local:           !s.Public && !s.AllowRemote && loopback.Addr(s.Listen),
 		ParsedLanguages: s.Parsed,
+		RestartsRecent:  int32(s.RestartsRecent), LastUncleanStop: s.LastUncleanStop,
 	}
 	if s.Public {
 		out.Listen = ""

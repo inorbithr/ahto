@@ -1,0 +1,120 @@
+[
+  {
+    "id": "hard-impact-go-01",
+    "family": "hard",
+    "kind": "impact",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/text/template",
+    "text": "indirectInterface"
+  },
+  {
+    "id": "hard-impact-go-02",
+    "family": "hard",
+    "kind": "impact",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/regexp/syntax",
+    "text": "appendFoldedRange"
+  },
+  {
+    "id": "hard-impact-go-03",
+    "family": "hard",
+    "kind": "impact",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/strconv",
+    "text": "appendEscapedRune"
+  },
+  {
+    "id": "hard-introduced-go-01",
+    "family": "hard",
+    "kind": "introduced",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "text": "cookiejar: internal error in punycode encoding"
+  },
+  {
+    "id": "hard-introduced-go-02",
+    "family": "hard",
+    "kind": "introduced",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "text": "use of builtin %v not in function call"
+  },
+  {
+    "id": "hard-introduced-tokio-01",
+    "family": "hard",
+    "kind": "introduced",
+    "repo": "tokio-rs/tokio",
+    "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+    "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+    "date": "2026-12-02T12:30:24Z",
+    "text": "provided length would overflow after adjustment"
+  },
+  {
+    "id": "hard-who_to_ask-go-01",
+    "family": "hard",
+    "kind": "who_to_ask",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/cmd/link",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  {
+    "id": "hard-who_to_ask-go-02",
+    "family": "hard",
+    "kind": "who_to_ask",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/go/types",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  {
+    "id": "hard-who_to_ask-tokio-01",
+    "family": "hard",
+    "kind": "who_to_ask",
+    "repo": "tokio-rs/tokio",
+    "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+    "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+    "date": "2026-12-02T12:30:24Z",
+    "path": "tokio/src/sync",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  {
+    "id": "hard-co_change-go-01",
+    "family": "hard",
+    "kind": "co_change",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "path": "src/os/exec",
+    "max": 20
+  },
+  {
+    "id": "hard-co_change-tokio-01",
+    "family": "hard",
+    "kind": "co_change",
+    "repo": "tokio-rs/tokio",
+    "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+    "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+    "date": "2026-12-02T12:30:24Z",
+    "path": "tokio/src/time",
+    "max": 20
+  }
+]

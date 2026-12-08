@@ -1,6 +1,8 @@
 package duckdb_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,8 @@ import (
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/adapters/parquet"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 type row struct {
@@ -321,5 +325,38 @@ func TestInstallAndSecret(t *testing.T) {
 	}
 	if name != "lake" || typ != "s3" || strings.Contains(text, "an-example-key") {
 		t.Fatalf("secret %s of type %s: %s", name, typ, text)
+	}
+}
+
+// A store opened with StoreLimits reports them back: the threads and memory_limit it was
+// given, not DuckDB's defaults (one thread per core, 80% of host memory).
+func TestOpenStoreLimits(t *testing.T) {
+	var logged bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logged).Level(zerolog.DebugLevel)
+	defer func() { log.Logger = old }()
+	db, _, err := duckdb.OpenStore(t.Context(), duckdb.StoreFile{
+		Name: "task", Migrations: "tasks", Key: "tasks.path", Path: filepath.Join(t.TempDir(), "s.duckdb"),
+		Limits: duckdb.StoreLimits{Threads: 2, MemoryLimit: "256MiB"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var threads int
+	var mem string
+	if err := db.QueryRowContext(t.Context(), "SELECT current_setting('threads'), current_setting('memory_limit')").Scan(&threads, &mem); err != nil {
+		t.Fatal(err)
+	}
+	if threads != 2 || mem != "256.0 MiB" {
+		t.Errorf("threads = %d, memory_limit = %q, want 2 and 256.0 MiB", threads, mem)
+	}
+	// The open logs one debug line with the values DuckDB reports.
+	var raw map[string]any
+	if err := json.Unmarshal(logged.Bytes(), &raw); err != nil {
+		t.Fatalf("log %q: %v", logged.String(), err)
+	}
+	if raw["level"] != "debug" || raw["store"] != "task" || raw["memory_limit"] != "256.0 MiB" || raw["threads"] != float64(2) {
+		t.Errorf("log line = %s, want debug, store task, threads 2, memory_limit 256.0 MiB", logged.String())
 	}
 }

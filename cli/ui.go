@@ -50,17 +50,79 @@ func UICommand() *ucli.Command {
 	}
 }
 
-var listenFlag = &ucli.StringFlag{Name: "listen", Usage: "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"}
+var listenFlag = gatewayFlag("")
+
+// gatewayFlag is the one flag of a command that dials a running gateway: --listen, with
+// --gateway kept as its older name. usage says what it replaces, and is the default text
+// when empty.
+func gatewayFlag(usage string) ucli.Flag {
+	if usage == "" {
+		usage = "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"
+	}
+	return &ucli.StringFlag{Name: "listen", Aliases: []string{"gateway"}, Usage: usage}
+}
+
+// gatewayDialed reports whether the person named a gateway with --listen (or --gateway).
+func gatewayDialed(cmd *ucli.Command) bool { return cmd.IsSet("listen") }
+
+// gatewayListen is the address of the gateway a client command calls, as written:
+// --listen, else a protocol.listen that is not the default, else the address the running
+// gateway on this machine recorded when it started (restartlog), else the default.
+func gatewayListen(cfg Settings, cmd *ucli.Command) string {
+	if gatewayDialed(cmd) {
+		return cmd.String("listen")
+	}
+	if cfg.Protocol.Listen != "" && cfg.Protocol.Listen != protocol.DefaultListen {
+		return cfg.Protocol.Listen
+	}
+	if rec := recordedListen(cfg); rec != "" {
+		return rec
+	}
+	return cfg.Protocol.Listen
+}
+
+// gatewayTarget is gatewayListen as this machine dials it: the default when empty, a
+// wildcard host on 127.0.0.1. Every client command turns its settings into an address here.
+func gatewayTarget(cfg Settings, cmd *ucli.Command) string {
+	return listenTarget(gatewayListen(cfg, cmd))
+}
+
+// listenTarget is a listen address as this machine dials it: the default when empty, a
+// wildcard host on 127.0.0.1.
+func listenTarget(listen string) string {
+	if listen == "" {
+		listen = protocol.DefaultListen
+	}
+	return gatewayAddr(listen)
+}
+
+// urlDialAddr is the host:port to dial for the URL raw: its host and port, else the port of
+// its scheme (443 for https, 80 for any other), with an IPv6 host kept in brackets. A URL
+// with no host is an error. mcp-proxy, mcp-headers' callers and setup all turn an MCP URL
+// into an address here.
+func urlDialAddr(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("%q is not a URL: %w", raw, err)
+	}
+	if u.Hostname() == "" {
+		return "", fmt.Errorf("%q has no host", raw)
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
+}
 
 // gatewayBase is the running gateway as this machine reaches it: --listen, else
 // protocol.listen.
 func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	addr := cfg.Protocol.Listen
-	if cmd.IsSet("listen") {
-		addr = cmd.String("listen")
-	}
-	return loopbackURL(addr)
+	return loopbackURL(gatewayListen(cfg, cmd))
 }
 
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
@@ -68,7 +130,11 @@ func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 // there is no key or identity is off, since its callers need a session.
 func ownerSession(ctx context.Context, base string) (string, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	s, err := ownerSignIn(cfg, mcpURLHost(base), func(k crypto.Signer, self string) (string, error) {
+	addr, err := urlDialAddr(base)
+	if err != nil {
+		return "", fmt.Errorf("ui: %w", err)
+	}
+	s, err := ownerSignIn(cfg, addr, func(k crypto.Signer, self string) (string, error) {
 		return identity.SignInHTTP(ctx, base, k, "", self)
 	})
 	switch {
@@ -83,13 +149,10 @@ func ownerSession(ctx context.Context, base string) (string, error) {
 // loopbackURL is the gateway at addr as this machine reaches it: a wildcard or empty host
 // is dialed on 127.0.0.1.
 func loopbackURL(addr string) (string, error) {
-	if addr == "" {
-		addr = protocol.DefaultListen
-	}
-	if _, _, err := net.SplitHostPort(addr); err != nil {
+	if _, _, err := net.SplitHostPort(listenTarget(addr)); err != nil {
 		return "", fmt.Errorf("ui: listen %q: %w", addr, err)
 	}
-	return "http://" + gatewayAddr(addr), nil
+	return "http://" + listenTarget(addr), nil
 }
 
 // mintCode asks the gateway at base for a one-time code, signing its challenge with the

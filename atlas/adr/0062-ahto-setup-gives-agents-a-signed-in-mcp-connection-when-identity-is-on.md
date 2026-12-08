@@ -226,3 +226,81 @@ written files and the proxy command from them were checked. Note: the entries ca
 settings or `AHTO_SETTINGS_FILE`); a gateway started with `--config <file>` needs the same
 file for the helper and the proxy.
 
+
+## Amendment 2026-12-07: the helper follows --mcp-url, the entry scope is user, loopback has no exemption
+
+Asked: three bugs found against a gateway in a container started with `--listen 127.0.0.1:8088`
+(#1128, #1129, #1130).
+
+Found and decided:
+
+- #1128. `chooseAuth` built the helper with `--listen` only when there was no `--helper-prefix`,
+  so a prefixed helper fell back to the container's `protocol.listen` (8080). The host and port
+  of `--mcp-url` are now parsed once, before the prefix branch, and both helpers carry them. The
+  proxy already carried `--url`, so it needed no change.
+- #1129. Setup has always written Claude Code's entry at user scope: the table in docs/mcp.md
+  says `--scope user`, the skill goes in the user folder, the tap is in the user config, and
+  `refresh` replaces an entry in whichever of local or user scope it is found. Only the
+  container example in docs/mcp.md said local scope. Code kept, docs fixed: one gateway per
+  machine is the model. Nothing existing breaks, since no scope changed. The page and
+  `ahto setup --help` now say that `--agent-role owner` at user scope puts the owner's rights in
+  every project, and that a folder-only entry is added by hand at local scope.
+- #1130. `Service.Authorize` (src/identity/authorize.go) lets a loopback caller skip only the
+  authority lease check. A session is still required for every call when the node holds a log
+  (`authority.member: true`), and `Service.on()` is just `log != nil`. The code is right and
+  docs/identity.md was wrong; its "When it applies" now has two conditions and says loopback
+  callers need a session too. docs/gateway.md already said so.
+
+Built: `cli/setup.go` (the helper's address from `--mcp-url`, with the scheme's default port when the URL has none; `refresh` replaces an `ahto mcp-headers` helper whose `--listen` is missing or differs, and leaves a helper ahto did not write alone; help text), tests
+`TestSetupHelperPrefixKeepsTheMCPURLPort`, `TestSetupHelperAddressFromTheURL`,
+`TestSetupRepairsAHelperWithTheWrongAddress` and `TestSetupClaudeEntryScope`, and the docs pages
+mcp.md, identity.md and debugger.md (which said a loopback gateway has no sign-in; it now says a
+session is needed when the node holds the authority log). Nothing was left unfixed.
+
+## One check walks the whole path (2026-12-07, #1147)
+
+Asked: every problem found on 2026-12-07 (#1128, #1129, #1130, #1143, #1118) was on the path a new
+user's agent takes, and no check walked that path; features were tested, the path was not.
+
+Decided: one check, `scripts/deploy-check.sh agent-path` (`mise run agent:path`), against a
+gateway started from the image in a container with sign-in on (a one-node members network,
+`authority.member: true`) and the port given as a flag. Its five steps are `ahto setup
+--helper-prefix` with assertions on the entry (scope, url, and that the helper as written prints
+a session); `initialize`, `tools/list` and `source_list_repositories` with that helper's header;
+every JSON example of the SKILL.md that setup installed (so the skill of the image under test,
+not of the tree); a container restart and step 2 again within 60 s; `ahto task` and `ahto p2p
+status` inside the container with no flags. The MCP calls are Go tests in `src/testmcp`
+(`TestAgentPathSession`, `TestAgentPathSkills`), which reuse `CallSkillExamples`, the code
+`TestSkillExamplesCall` (#1143) now calls too, so the skill's examples have one extractor and one
+fence convention (```` ```json <tool> ````). The container steps extend `scripts/deploy-check.sh`
+beside `helm-kind`; no second harness. Every step runs and the last line names the failures; when
+step 1's helper does not work, steps 2 to 4 use the helper with the port by hand, so one defect
+is not reported four times.
+
+Wired in: the release workflow's `image` job runs it on the image before it is pushed (nothing is
+pushed when it fails), and `agent-path.yml` runs it on an image built from the tree every night,
+by hand, and when the script, `src/testmcp`, the skill or `cli/setup.go` change. The release
+rehearsal does not reach the `image` job, so it does not run it; the nightly does. It is not in
+`ci/checks.json`: that file's entries run on every pull request in the CI image, which has no
+Docker, so (like `helm-kind`) it has its own workflow.
+
+Proof: against the image of 89a3d358 it fails at the steps named in the pull request, and on the
+tree with #1137, #1142 and #1144 it passes (both runs are in the pull request).
+
+## Amendment 2026-12-07: one URL-to-dial-address helper (#1146)
+
+Asked: three places turned an MCP URL into the address to dial, each with its own parsing,
+and `mcp-proxy` dropped the default port that setup adds (#1146).
+
+Found: `chooseAuth` parsed `--mcp-url` for the helper address, `probeIdentity` parsed it again
+for the sign-in probe, and `mcpURLHost` in `cli/mcpproxy.go` returned `u.Host` as it was, so
+`--url http://127.0.0.1/mcp` asked the headers helper for `127.0.0.1` with no port. The default
+`--mcp-url` in setup and `loopbackURL` each re-applied the default listen address next to
+`gatewayTarget`.
+
+Decided and built: `urlDialAddr` in `cli/ui.go` (host, then the port or the scheme default,
+`net.JoinHostPort`, IPv6 kept in brackets, an error for a URL with no host or one that does
+not parse). `listenTarget` in the same file is the listen-address half (default when empty,
+wildcard host on 127.0.0.1); `gatewayTarget`, `loopbackURL` and setup's default `--mcp-url`
+use it. `mcpURLHost` is gone. Only change in behaviour: `mcp-proxy` keeps the default port.
+Not folded, on purpose: `tap.go` `isTapURL` (checks a URL is loopback, dials nothing).

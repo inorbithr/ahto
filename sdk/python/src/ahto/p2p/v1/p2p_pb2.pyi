@@ -60,7 +60,7 @@ class GetSelfRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ...) -> None: ...
 
 class GetSelfResponse(_message.Message):
-    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries")
+    __slots__ = ("network", "peer_id", "mode", "listen", "addrs", "reachability", "routing", "bootstrap", "log_entries", "private_only")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     MODE_FIELD_NUMBER: _ClassVar[int]
@@ -70,6 +70,7 @@ class GetSelfResponse(_message.Message):
     ROUTING_FIELD_NUMBER: _ClassVar[int]
     BOOTSTRAP_FIELD_NUMBER: _ClassVar[int]
     LOG_ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    PRIVATE_ONLY_FIELD_NUMBER: _ClassVar[int]
     network: str
     peer_id: str
     mode: str
@@ -79,7 +80,8 @@ class GetSelfResponse(_message.Message):
     routing: int
     bootstrap: _containers.RepeatedCompositeFieldContainer[Bootstrap]
     log_entries: int
-    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ...) -> None: ...
+    private_only: bool
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., mode: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ..., addrs: _Optional[_Iterable[str]] = ..., reachability: _Optional[str] = ..., routing: _Optional[int] = ..., bootstrap: _Optional[_Iterable[_Union[Bootstrap, _Mapping]]] = ..., log_entries: _Optional[int] = ..., private_only: _Optional[bool] = ...) -> None: ...
 
 class Bootstrap(_message.Message):
     __slots__ = ("peer_id", "connected")
@@ -140,7 +142,7 @@ class ListMembersResponse(_message.Message):
     def __init__(self, members: _Optional[_Iterable[_Union[Member, _Mapping]]] = ...) -> None: ...
 
 class Member(_message.Message):
-    __slots__ = ("peer_id", "name", "roles", "expires", "revoked", "live", "connected")
+    __slots__ = ("peer_id", "name", "roles", "expires", "revoked", "live", "connected", "no_dialable_address")
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLES_FIELD_NUMBER: _ClassVar[int]
@@ -148,6 +150,7 @@ class Member(_message.Message):
     REVOKED_FIELD_NUMBER: _ClassVar[int]
     LIVE_FIELD_NUMBER: _ClassVar[int]
     CONNECTED_FIELD_NUMBER: _ClassVar[int]
+    NO_DIALABLE_ADDRESS_FIELD_NUMBER: _ClassVar[int]
     peer_id: str
     name: str
     roles: _containers.RepeatedScalarFieldContainer[str]
@@ -155,7 +158,8 @@ class Member(_message.Message):
     revoked: bool
     live: bool
     connected: bool
-    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., revoked: _Optional[bool] = ..., live: _Optional[bool] = ..., connected: _Optional[bool] = ...) -> None: ...
+    no_dialable_address: bool
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., roles: _Optional[_Iterable[str]] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., revoked: _Optional[bool] = ..., live: _Optional[bool] = ..., connected: _Optional[bool] = ..., no_dialable_address: _Optional[bool] = ...) -> None: ...
 
 class GetMemberAtRequest(_message.Message):
     __slots__ = ("network", "peer_id", "at")

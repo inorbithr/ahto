@@ -94,6 +94,10 @@ pub struct GetSelfResponse {
     /// Entries in the membership log. 0 for an open network.
     #[prost(uint64, tag="9")]
     pub log_entries: u64,
+    /// Whether every address in addrs is private, loopback or link-local, so a peer outside
+    /// this node's network cannot dial it. Set announce to an address they can reach.
+    #[prost(bool, tag="10")]
+    pub private_only: bool,
 }
 /// Bootstrap is one bootstrap peer of a network.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -190,6 +194,10 @@ pub struct Member {
     /// Whether it is connected to this node now.
     #[prost(bool, tag="7")]
     pub connected: bool,
+    /// Whether it is not connected and this node knows no address it may dial: it announces
+    /// only private, loopback or link-local addresses, or none. False for this node itself.
+    #[prost(bool, tag="8")]
+    pub no_dialable_address: bool,
 }
 /// GetMemberAtRequest is the input of GetMemberAt.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

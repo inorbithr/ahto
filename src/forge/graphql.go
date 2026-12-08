@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -30,7 +29,7 @@ func (c *Client) HasToken() bool { return c.token() != "" }
 // left out. It sends loginBatch commits per query and needs a token (ErrNoToken); a name
 // that is not a GitHub repository answers nothing. It reads the login only, never an email.
 func (c *Client) CommitLogins(ctx context.Context, name string, oids []string) (map[string]string, error) {
-	owner, repo, ok := githubRepo(name)
+	owner, repo, ok := GitHubRepo(name)
 	if !ok {
 		return nil, nil
 	}
@@ -65,13 +64,10 @@ func (c *Client) commitLogins(ctx context.Context, token, owner, repo string, oi
 	if api == "" {
 		api = GitHubAPI
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/graphql", bytes.NewReader(body))
+	req, err := request(ctx, http.MethodPost, api+"/graphql", token, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "ahto")
-	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.client().Do(req)
 	if err != nil {
 		return fmt.Errorf("asking GitHub: %w", err)

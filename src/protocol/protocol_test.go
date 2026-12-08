@@ -543,3 +543,20 @@ func TestBackends(t *testing.T) {
 		}
 	}
 }
+
+// /healthz?verbose carries the start time and the restart record; the plain one stays small.
+func TestHealthzVerbose(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{RestartsRecent: 3, LastUncleanStop: "2026-12-07T10:00:12Z"})
+	if code, body := do(t, "GET", url+"/healthz", ""); code != 200 || body != `{"status":"ok"}` {
+		t.Errorf("healthz: %d %s", code, body)
+	}
+	code, body := do(t, "GET", url+"/healthz?verbose", "")
+	if code != 200 {
+		t.Fatalf("verbose: %d %s", code, body)
+	}
+	for _, want := range []string{`"status":"ok"`, `"restarts_recent":3`, `"last_unclean_stop":"2026-12-07T10:00:12Z"`, `"started_at":"20`, `"version":"test"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verbose body %s lacks %s", body, want)
+		}
+	}
+}

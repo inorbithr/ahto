@@ -50,6 +50,9 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "announceHost": {"type": "string", "description": "An IP or DNS name peers outside the cluster dial; becomes config.p2p.announce"},
+        "announcePort": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "0 means p2p.port"},
+        "announce": {"type": "array", "items": {"type": "string", "pattern": "^/"}, "description": "Full multiaddrs; win over announceHost"},
         "service": {
           "type": "object",
           "additionalProperties": false,

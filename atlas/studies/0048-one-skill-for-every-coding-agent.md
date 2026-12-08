@@ -159,3 +159,28 @@ Built: a `## Hard rule` section before `## First call`, and one JSON example per
 `relevant_tests`), inside the numbered list so it still renders as one list. The skill is
 embedded from `skills/ahto-mcp` only; no other copy of its text exists, and no RFC or ADR
 states these rules, so none changed.
+
+## Update 2026-12-07: examples that run, work that is not crawled (issue 1143)
+
+Found (checked 2026-12-07 on main and a live gateway): two examples used the `function_call`
+shape (`args`) for `impact` and `relevant_tests`, which are direct tools; both answered
+`invalid_argument` ("takes no argument args"). The skill also never said that ahto answers
+from crawled commits only: after an edit `source_search` and `source_get_file` still return
+the committed text, and an empty `commit` reads the default branch head, not the branch the
+agent is on.
+
+Decided: every example uses the direct tool shape and `function_call` is mentioned once,
+without an example. For files changed in the session and commits not crawled, read the
+checkout and pass `diff` to `impact` and `relevant_tests`; off the default branch pass
+`commit` (`git rev-parse HEAD`), and on `not_found` read the checkout or ask the person to
+crawl. `repository` everywhere. The hard rule is stated once. A tool answering `sign in
+first`, and the commands `ahto serve` and `ahto setup`, go to the person by default. One
+runner example is kept. Tasks stay out of the skill.
+
+Built: the SKILL.md changes, the matching sentence in AGENTS.md, and
+`TestSkillExamplesCall` (src/protocol): each JSON fence names its tool (`json impact`) and
+the test sends every example as written, placeholders filled, to a test gateway; none may be
+refused. Copies: the text lives only in `skills/ahto-mcp`; `.claude/skills` and
+`.agents/skills` are links, the gateway and `ahto setup` embed that folder.
+Not done: the bench pages saying whether the skill was loaded in the git + ahto arm; the
+generated bench page (PR 1135) is not on main yet.

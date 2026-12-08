@@ -2,9 +2,14 @@ package source
 
 import (
 	"context"
+	"errors"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -42,4 +47,43 @@ func (s *Server) changesSince() function.Builtin {
 		}
 		return r.SinceQuery(ctx, c, not, call.Args["path"], call.Int("limit"))
 	})
+}
+
+// maxPatchBytes is how much of a diff commit_diff answers unless max_bytes says more.
+const maxPatchBytes = 1 << 20
+
+// maxPatchCap is the most max_bytes allows: the gateway's loopback takes a message of at
+// most protocol.MaxBodyBytes, and the row around the patch (names, the commit id, the run
+// record) takes the rest, so a patch of up to this still gets through every surface.
+const maxPatchCap = protocol.MaxBodyBytes - 1<<20
+
+// commitDiff is commit_diff: the diff of the commit against its first parent, read from the
+// repository's mirror with git.
+func (s *Server) commitDiff(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+	st := s.peek()
+	if st == nil {
+		return query.Named{}, errors.New("source: the lake is not open")
+	}
+	dir, err := st.engine.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return query.Named{}, err
+	}
+	commit, err := r.Commit(ctx, c)
+	if err != nil {
+		return query.Named{}, err
+	}
+	var parent git.OID
+	if len(commit.Parents) > 0 {
+		parent = git.OID(commit.Parents[0])
+	}
+	patch, truncated, err := s.runner.Patch(ctx, dir, c, parent, call.Args["path"], call.Int("max_bytes"))
+	if err != nil {
+		if ctx.Err() != nil {
+			return query.Named{}, ctx.Err()
+		}
+		// The git error names the mirror's directory: the log has it, the client not.
+		s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git diff-tree failed")
+		return query.Named{}, status.Errorf(codes.Internal, "git diff of %s failed on the mirror", c)
+	}
+	return query.Named{SQL: `SELECT ? AS commit, ? AS patch, ? AS truncated`, Args: []any{string(c), patch, truncated}, Release: func() {}}, nil
 }

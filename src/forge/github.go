@@ -16,8 +16,8 @@ const pages = 10
 // prRef is the "(#123)" GitHub adds to a squash-merged subject.
 var prRef = regexp.MustCompile(`\(#(\d+)\)\s*$`)
 
-// githubRepo splits github.com/<owner>/<repo>.
-func githubRepo(name string) (owner, repo string, ok bool) {
+// GitHubRepo splits github.com/<owner>/<repo>.
+func GitHubRepo(name string) (owner, repo string, ok bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSuffix(name, ".git"), "github.com/")
 	if !ok {
 		return "", "", false
@@ -190,7 +190,11 @@ func (c *Client) findPull(ctx context.Context, base, sha, message string) (*ghPu
 
 // pagesOf reads every page of a GitHub list into out, up to pages pages.
 func pagesOf[T any](ctx context.Context, c *Client, url string, out *[]T) error {
-	url += "?per_page=100"
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	url += sep + "per_page=100"
 	for i := 0; url != "" && i < pages; i++ {
 		var page []T
 		next, err := GetJSON(ctx, c.client(), url, c.token(), &page)

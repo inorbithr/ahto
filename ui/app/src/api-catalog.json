@@ -999,6 +999,13 @@
   },
   {
     "tag": "task",
+    "name": "CreateTaskIssue",
+    "method": "POST",
+    "path": "/v1/tasks/{id}/issue",
+    "description": "Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the\nbody, the acceptance lines as a checklist and a marker line go to the repository of the\ntask's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue\nan earlier try filed by its marker and links it: one issue per task."
+  },
+  {
+    "tag": "task",
     "name": "Export",
     "method": "GET",
     "path": "/v1/tasks/export",
@@ -1094,6 +1101,13 @@
     "method": "POST",
     "path": "/v1/tasks/{id}/state",
     "description": "Sets a task's state: backlog, ready, doing, review, done or dropped. The rules:\ndoing needs every dependency done; done needs evidence or a pr, and no open\nchildren; dropped, and leaving done, need a reason. force_reason skips them.\nEvidence given here is added to the task's evidence."
+  },
+  {
+    "tag": "task",
+    "name": "SyncIssues",
+    "method": "POST",
+    "path": "/v1/tasks/sync-issues",
+    "description": "Runs one pass of the issue sync (atlas/rfc/0046): reads each linked issue on an\nallowed repository (settings tasks.issues.repos) and moves the task as the issue and\nits pull request moved, and mirrors a dropped or done task back to the issue. With\ntask_id, only that task."
   },
   {
     "tag": "task",

@@ -313,7 +313,7 @@ Reading the debugger from another machine needs sign-in. With `protocol.allow_re
 identity off the debug service is closed and every read is refused. With identity on, the
 debug service opens: reads follow the gateway's roles (an admin reads everything, a member
 the read-only calls, nobody else anything), and approving a probe needs a signed-in person.
-In public mode the debugger stays closed. On a loopback gateway nothing changes: no sign-in.
+In public mode the debugger stays closed. On a loopback gateway with no authority log (`authority.member` unset) nothing changes: no sign-in. When the node holds the log, a caller on loopback needs a session too ([when it applies](identity.md#when-it-applies)).
 
 ## Sending from your program
 

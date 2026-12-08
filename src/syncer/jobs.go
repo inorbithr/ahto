@@ -475,8 +475,7 @@ func (y *Syncer) run(id string) {
 		y.requeue(id)
 		return
 	}
-	// A cancel from the gateway's shutdown, not an error that came with it (a full disk).
-	stopped := err != nil && y.ctx.Err() != nil && errors.Is(err, context.Canceled)
+	stopped := y.stoppedBy(err)
 	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
 	if err == nil && j.interval != nil && res.RepoID != "" {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
@@ -492,7 +491,7 @@ func (y *Syncer) run(id string) {
 			// The gateway is stopping. The job has no state of its own for that: it ends
 			// as failed, with its own error, but it is not a failure of the repository, so
 			// it sets no retry delay and the next sync continues the work.
-			j.State, j.Error = StateFailed, ErrStopped.Error()
+			j.State, j.Error = StateFailed, stoppedText(err)
 			return
 		}
 		if err != nil {
@@ -514,6 +513,25 @@ func (y *Syncer) run(id string) {
 	}
 	ev.Str("job", id).Str("kind", j.Kind).Str("trigger", j.Trigger).Str("repository", j.RepoName).Str("status", res.Status).Msg("sync: job finished")
 }
+
+// stoppedBy says whether err is the gateway's shutdown cutting a job short. A git child the
+// cancel kills reports its stderr or "signal: killed" in a plain error that does not wrap
+// context.Canceled, so once the syncer's context is done any error counts: the job could
+// not have finished anyway, and the next process syncs the repository again.
+func (y *Syncer) stoppedBy(err error) bool { return err != nil && y.ctx.Err() != nil }
+
+// stoppedText is the error of a stopped job: ErrStopped alone when the error is the cancel (wrapped, or
+// a git child's text ending in it), else ErrStopped with the cause after it, so a real failure (a full disk, a bad ref)
+// that came just before the cancel is not lost. The run also logs the cause at warn.
+func stoppedText(err error) string {
+	if errors.Is(err, context.Canceled) || strings.HasSuffix(err.Error(), context.Canceled.Error()) {
+		return ErrStopped.Error()
+	}
+	return ErrStopped.Error() + ": " + err.Error()
+}
+
+// IsStopped says whether a job's error text is a stop (ErrStopped, with or without a cause).
+func IsStopped(msg string) bool { return strings.HasPrefix(msg, ErrStopped.Error()) }
 
 // requeue puts a job that yielded at the back of the queue.
 func (y *Syncer) requeue(id string) {

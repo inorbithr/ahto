@@ -12,7 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 	"github.com/inorbithr/ahto/src/git"
@@ -138,6 +141,10 @@ type Parse struct {
 	// MaxBytes is the largest blob parsed; a larger one gets parse_status skipped_size.
 	// Default 4 MiB, at most 1 GiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+	// Workers is how many blobs the parse stage parses at once. 0 derives it from the
+	// machine's memory and the CPUs (ParseWorkers): a parse worker keeps tree-sitter's C
+	// memory outside the Go heap and outside DuckDB's limit. Default 0.
+	Workers int `yaml:"workers"`
 	// SkipGenerated leaves out blobs go-enry marks generated (parse_status
 	// skipped_generated). Default true.
 	SkipGenerated bool `yaml:"skip_generated"`
@@ -175,6 +182,17 @@ type Limits struct {
 	// crawl process and the gateway each open an engine, and DuckDB's own default of 80%
 	// let a big derive run the machine out of memory (atlas/studies/0007).
 	QueryMemory string `yaml:"query_memory"`
+	// QueryThreads is how many threads each DuckDB engine uses. 0 derives it (EngineThreads):
+	// one per CPU, fewer when the engine's memory holds fewer at EngineThreadBytes each. Every
+	// engine uses all cores otherwise, and DuckDB's memory in a heavy step grows with its threads
+	// (atlas/studies/0007). Default 0.
+	QueryThreads int `yaml:"query_threads"`
+	// StageMemory is the most memory the DuckDB engine of a stage takes (a parse run's
+	// candidates, measure and Supersede, a derive, a compaction), as a size or a share of the
+	// machine's memory. A stage opens one engine at a time next to the one that answers queries.
+	// Empty is half of query_memory. query_memory and stage_memory together are held to half of
+	// the machine's memory, so the Go limit keeps a quarter and a quarter stays free.
+	StageMemory string `yaml:"stage_memory"`
 	// QueryTime is the longest one SQL query a client sends may run in public mode
 	// (gateway.public); a longer timeout the query asks for is cut to it. Off public mode a
 	// query keeps its own timeout, at most query.MaxSelectTime. Default 10 seconds.
@@ -225,22 +243,182 @@ func HostMemory() uint64 { return sysmem.Total() }
 
 // GoMemoryLimit is the soft limit for the Go heap on a host with total bytes of memory
 // (sysmem.Total: the machine's, or its cgroup's memory.max): 75% of it, less the memory
-// DuckDB may take for its queries (query_memory), which lives outside the Go heap, and
-// never less than a quarter of total. 0 when total is unknown. The quarter of total that
-// stays free is for what neither budget counts: DuckDB past its memory_limit, cgo
-// (tree-sitter, index builds) and stacks. search_memory is not taken off: the code and
-// search indexes are Go heap, so they sit under this limit. The indexes, the caches and
-// the garbage between collections all sit under it; without it the heap grows to twice its
-// live size, whatever the host holds.
+// DuckDB may take (DuckDBBytes: the engine that answers queries and the stage engine next to
+// it), which lives outside the Go heap. 0 when total is unknown. DuckDBBytes is held to half
+// of total, so the Go limit is never under a quarter of total, and the quarter that stays
+// free is for what no budget counts: DuckDB past its memory_limit, cgo (tree-sitter, index
+// builds) and stacks. search_memory is not taken off: the code and search indexes are Go heap,
+// so they sit under this limit. The indexes, the caches and the garbage between collections
+// all sit under it; without it the heap grows to twice its live size, whatever the host holds.
 func (l Limits) GoMemoryLimit(total uint64) int64 {
 	if total == 0 {
 		return 0
 	}
-	n := int64(total) / 4 * 3
-	if q, err := MemoryBytes(cmp.Or(l.QueryMemory, "50%"), total); err == nil && q > 0 {
-		n -= q
+	return max(int64(total)/4*3-l.DuckDBBytes(total), int64(total)/4)
+}
+
+// StageDivisor makes the default stage_memory: query_memory divided by it.
+const StageDivisor = 2
+
+// budgets are the bytes of the engine that answers queries (query_memory, default 50%) and of
+// a stage engine (stage_memory, default query_memory divided by StageDivisor), together at
+// most half of total when total is known: both are cut by the same factor when they are
+// over, so Go's limit keeps its quarter. ok is false when query_memory is not a size.
+func (l Limits) budgets(total uint64) (query, stage int64, ok bool) {
+	q, err := MemoryBytes(cmp.Or(l.QueryMemory, "50%"), total)
+	if err != nil || q <= 0 {
+		return 0, 0, false
 	}
-	return max(n, int64(total)/4)
+	st := q / StageDivisor
+	if l.StageMemory != "" {
+		if n, err := MemoryBytes(l.StageMemory, total); err == nil && n > 0 {
+			st = n
+		}
+	}
+	if half := int64(total) / 2; total > 0 && q+st > half {
+		cutQ, cutSt := int64(float64(q)*float64(half)/float64(q+st)), int64(float64(st)*float64(half)/float64(q+st))
+		warnCut(q, cutQ, st, cutSt, total)
+		q, st = cutQ, cutSt
+	}
+	return q, st, true
+}
+
+// warned is the cuts already logged, so a process that asks for its budgets many times says it once.
+var warned sync.Map
+
+// warnCut logs, once per distinct cut, that query_memory and stage_memory were cut to fit half
+// of the host.
+func warnCut(q, cutQ, st, cutSt int64, total uint64) {
+	key := [5]int64{q, cutQ, st, cutSt, int64(total)}
+	if _, dup := warned.LoadOrStore(key, true); dup {
+		return
+	}
+	log.Warn().Int64("query_memory", q).Int64("query_memory_now", cutQ).Int64("stage_memory", st).Int64("stage_memory_now", cutSt).
+		Uint64("host_memory", total).Msg("lake: query_memory and stage_memory are cut so both fit half of the host's memory")
+}
+
+// DuckDBBytes is the memory the DuckDB engines of one process may take together: the engine
+// that answers queries and the one stage engine that runs next to it (a parse run's
+// candidates, measure and Supersede, a derive, a compaction). The stage engines of one run
+// open one after another, never two at once. 0 when query_memory is not a size or a share.
+func (l Limits) DuckDBBytes(total uint64) int64 {
+	q, st, _ := l.budgets(total)
+	return q + st
+}
+
+// QueryLimit is the memory_limit of the engine that answers queries: query_memory, cut when
+// it and the stage share are over half of total; "" when query_memory is empty (DuckDB's own).
+func (l Limits) QueryLimit(total uint64) string {
+	q, _, ok := l.budgets(total)
+	if l.QueryMemory == "" || !ok {
+		return l.QueryMemory
+	}
+	if want, err := MemoryBytes(l.QueryMemory, total); err == nil && want == q {
+		return l.QueryMemory
+	}
+	return fmt.Sprintf("%dKiB", max(q/1024, 1))
+}
+
+// QueryBytes is QueryLimit in bytes; 0 when there is none.
+func (l Limits) QueryBytes(total uint64) int64 {
+	if l.QueryMemory == "" {
+		return 0
+	}
+	q, _, _ := l.budgets(total)
+	return q
+}
+
+// StageLimit is the memory_limit of an engine a stage (parse, derive, compaction, gc) opens
+// next to the one that answers queries: stage_memory, else half of query_memory, as a size.
+// "" when query_memory is empty (DuckDB's own); the setting as it is when it is not a size.
+func (l Limits) StageLimit(total uint64) string {
+	_, st, ok := l.budgets(total)
+	if l.QueryMemory == "" || !ok {
+		return l.QueryMemory
+	}
+	return fmt.Sprintf("%dKiB", max(st/1024, 1))
+}
+
+// EngineThreadBytes is the memory one DuckDB thread gets in EngineThreads.
+const EngineThreadBytes = 256 << 20
+
+// EngineThreads is how many threads a DuckDB engine with the memory limit memory (a size or
+// a share of total, "" for none) uses on procs CPUs, and which rule chose it: "setting"
+// (lake.limits.query_threads), "unknown memory" (no usable limit: procs), "memory" (the
+// limit holds fewer threads than procs at EngineThreadBytes each) or "cpus". At least 1.
+func (l Limits) EngineThreads(procs int, memory string, total uint64) (int, string) {
+	if l.QueryThreads > 0 {
+		return l.QueryThreads, "setting"
+	}
+	n, err := MemoryBytes(memory, total)
+	if memory == "" || err != nil || n <= 0 {
+		return max(procs, 1), "unknown memory"
+	}
+	if t := int(n / EngineThreadBytes); t < procs {
+		return max(1, t), "memory"
+	}
+	return max(procs, 1), "cpus"
+}
+
+// StoreDivisor makes the memory of a metadata store (tasks, runs, debug): query_memory divided by it.
+const StoreDivisor = 8
+
+// StoreMaxThreads is the most threads a metadata store's DuckDB uses.
+const StoreMaxThreads = 4
+
+// StoreMinBytes is the least memory a metadata store gets.
+const StoreMinBytes = 128 << 20
+
+// StoreEngine is the threads and memory_limit of a small DuckDB store (the task store, the
+// run table, the debug store) on procs CPUs and total bytes of host memory: a share of the
+// query budget (query_memory divided by StoreDivisor, at least StoreMinBytes), and the threads
+// EngineThreads gives for that memory, at most StoreMaxThreads. A store has no stage and holds
+// metadata, so it takes no more. When query_memory is not a size it is 0 threads and "": DuckDB's own.
+func (l Limits) StoreEngine(procs int, total uint64) (threads int, memory string) {
+	q, _, ok := l.budgets(total)
+	if !ok {
+		return 0, ""
+	}
+	memory = fmt.Sprintf("%dKiB", max(q/StoreDivisor, StoreMinBytes)/1024)
+	threads, _ = l.EngineThreads(procs, memory, total)
+	return min(threads, StoreMaxThreads), memory
+}
+
+// ParseWorkerBytes is the memory one parse worker keeps outside the Go heap and outside
+// DuckDB's limit: tree-sitter's C allocations and the allocator's arenas (atlas/studies/0007).
+const ParseWorkerBytes = 256 << 20
+
+// ParseWorkers is how many blobs the parse stage parses at once on a host with total bytes
+// of memory (sysmem.Total) and procs CPUs, and which rule chose it: "setting"
+// (lake.parse.workers), "unknown memory" (total 0: procs), "memory" (the memory that the
+// Go limit and query_memory leave free holds fewer workers than procs at ParseWorkerBytes
+// each) or "cpus". goLimit is the Go heap's limit in force (a GOMEMLIMIT the operator set,
+// else what GoMemoryLimit gave); 0 or less means GoMemoryLimit(total). At least 1.
+//
+// The free memory it divides is the host less Go's limit less the gateway's engine
+// (QueryBytes), and not less the stage share that GoMemoryLimit also leaves out. That is
+// consistent because a stage engine (candidates, measure, Supersede) runs before the workers
+// start or after they end, never while they parse, so the workers may use the room kept for it;
+// the gateway's engine is open all the time, so it counts.
+func (s Settings) ParseWorkers(procs int, total uint64, goLimit int64) (int, string) {
+	if s.Parse.Workers > 0 {
+		return s.Parse.Workers, "setting"
+	}
+	if total == 0 {
+		return max(procs, 1), "unknown memory"
+	}
+	if goLimit <= 0 {
+		goLimit = s.Limits.GoMemoryLimit(total)
+	}
+	free := int64(total) - goLimit
+	// The memory of the gateway's engine counts, the stage share does not: a stage engine
+	// (Supersede, candidates, measure) runs before the workers start or after they end, never
+	// while they parse, so the workers may use the room GoMemoryLimit keeps for it.
+	free -= s.Limits.QueryBytes(total)
+	if n := int(free / ParseWorkerBytes); n < procs {
+		return max(1, n), "memory"
+	}
+	return max(procs, 1), "cpus"
 }
 
 // DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage
@@ -372,6 +550,15 @@ func (s Settings) Validate() error {
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
+	}
+	if s.Limits.StageMemory != "" && !memorySize.MatchString(s.Limits.StageMemory) {
+		errs = append(errs, fmt.Errorf("lake.limits.stage_memory: %q is not a size such as 2GB or a share such as 25%%", s.Limits.StageMemory))
+	}
+	if s.Limits.QueryThreads < 0 {
+		errs = append(errs, fmt.Errorf("lake.limits.query_threads: %d is negative", s.Limits.QueryThreads))
+	}
+	if s.Parse.Workers < 0 {
+		errs = append(errs, fmt.Errorf("lake.parse.workers: %d is negative", s.Parse.Workers))
 	}
 	if !slices.Contains([]string{ContentBaseline, ContentAll, ContentNone}, s.Content.Scope) {
 		errs = append(errs, fmt.Errorf("lake.content.scope: %q is not baseline, all or none", s.Content.Scope))
