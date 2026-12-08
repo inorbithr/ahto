@@ -188,3 +188,26 @@ func TestMCPProxyDialsDefaultPort(t *testing.T) {
 		}
 	}
 }
+
+// The proxy forwards to the address it is given as written, so a ?tools=core+task on --url
+// reaches the gateway with its plus (the stdio path lists a group the same way HTTP does).
+func TestMCPProxyKeepsTheToolsQuery(t *testing.T) {
+	var raw string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	defer srv.Close()
+	p, err := newMCPProxy(srv.URL+"/mcp?tools=core+task", func(context.Context) (map[string]string, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := p.serve(t.Context(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if raw != "tools=core+task" {
+		t.Errorf("the gateway got the query %q", raw)
+	}
+}
