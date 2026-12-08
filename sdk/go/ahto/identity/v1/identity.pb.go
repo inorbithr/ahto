@@ -20,6 +20,7 @@
 package identityv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -5992,7 +5993,7 @@ var File_ahto_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
+	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
 	"\x1cCreateSignInChallengeRequest\"\x85\x02\n" +
 	"\x1dCreateSignInChallengeResponse\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x129\n" +
@@ -6430,41 +6431,41 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\fOutagePolicy\x12\x1d\n" +
 	"\x19OUTAGE_POLICY_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OUTAGE_POLICY_FAIL_CLOSED\x10\x01\x12%\n" +
-	"!OUTAGE_POLICY_SERVE_LAST_VERIFIED\x10\x022\xfb \n" +
-	"\x0fIdentityService\x12\xa2\x01\n" +
-	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12}\n" +
-	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\x1e\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x91\x01\n" +
-	"\x11CreateOneTimeCode\x12*.ahto.identity.v1.CreateOneTimeCodeRequest\x1a+.ahto.identity.v1.CreateOneTimeCodeResponse\"#\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/signin/code\x12x\n" +
+	"!OUTAGE_POLICY_SERVE_LAST_VERIFIED\x10\x022\xfb!\n" +
+	"\x0fIdentityService\x12\xa6\x01\n" +
+	"\x15CreateSignInChallenge\x12..ahto.identity.v1.CreateSignInChallengeRequest\x1a/.ahto.identity.v1.CreateSignInChallengeResponse\",\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/signin/challenge\x12\x81\x01\n" +
+	"\fVerifySignIn\x12%.ahto.identity.v1.VerifySignInRequest\x1a&.ahto.identity.v1.VerifySignInResponse\"\"\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/signin\x12\x95\x01\n" +
+	"\x11CreateOneTimeCode\x12*.ahto.identity.v1.CreateOneTimeCodeRequest\x1a+.ahto.identity.v1.CreateOneTimeCodeResponse\"'\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/signin/code\x12|\n" +
 	"\n" +
-	"GetSession\x12#.ahto.identity.v1.GetSessionRequest\x1a$.ahto.identity.v1.GetSessionResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/session\x90\x02\x01\x12\x7f\n" +
-	"\fListSessions\x12%.ahto.identity.v1.ListSessionsRequest\x1a&.ahto.identity.v1.ListSessionsResponse\" \x82\xd3\xe4\x93\x02\x17\x12\x15/v1/identity/sessions\x90\x02\x01\x12\x89\x01\n" +
-	"\rRevokeSession\x12&.ahto.identity.v1.RevokeSessionRequest\x1a'.ahto.identity.v1.RevokeSessionResponse\"'\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/sessions/revoke\x12o\n" +
-	"\aSignOut\x12 .ahto.identity.v1.SignOutRequest\x1a!.ahto.identity.v1.SignOutResponse\"\x1f\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/identity/signout\x12\x92\x01\n" +
-	"\x12GetAuthorityStatus\x12+.ahto.identity.v1.GetAuthorityStatusRequest\x1a,.ahto.identity.v1.GetAuthorityStatusResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/authority\x90\x02\x01\x12{\n" +
-	"\vListPersons\x12$.ahto.identity.v1.ListPersonsRequest\x1a%.ahto.identity.v1.ListPersonsResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/persons\x90\x02\x01\x12z\n" +
-	"\tGetPerson\x12\".ahto.identity.v1.GetPersonRequest\x1a#.ahto.identity.v1.GetPersonResponse\"$\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/persons/{id}\x90\x02\x01\x12\x8b\x01\n" +
-	"\x0fListCredentials\x12(.ahto.identity.v1.ListCredentialsRequest\x1a).ahto.identity.v1.ListCredentialsResponse\"#\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/identity/credentials\x90\x02\x01\x12\x85\x01\n" +
-	"\rAddCredential\x12&.ahto.identity.v1.AddCredentialRequest\x1a'.ahto.identity.v1.AddCredentialResponse\"#\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/credentials\x12\x83\x01\n" +
-	"\rListWorkloads\x12&.ahto.identity.v1.ListWorkloadsRequest\x1a'.ahto.identity.v1.ListWorkloadsResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/workloads\x90\x02\x01\x12\x83\x01\n" +
-	"\rAdmitWorkload\x12&.ahto.identity.v1.AdmitWorkloadRequest\x1a'.ahto.identity.v1.AdmitWorkloadResponse\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/identity/workloads\x12~\n" +
-	"\fCreateInvite\x12%.ahto.identity.v1.CreateInviteRequest\x1a&.ahto.identity.v1.CreateInviteResponse\"\x1f\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/identity/invites\x12{\n" +
-	"\vListInvites\x12$.ahto.identity.v1.ListInvitesRequest\x1a%.ahto.identity.v1.ListInvitesResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/invites\x90\x02\x01\x12\x85\x01\n" +
-	"\fAcceptInvite\x12%.ahto.identity.v1.AcceptInviteRequest\x1a&.ahto.identity.v1.AcceptInviteResponse\"&\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/invites/accept\x12y\n" +
-	"\tGrantRole\x12\".ahto.identity.v1.GrantRoleRequest\x1a#.ahto.identity.v1.GrantRoleResponse\"#\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/roles/grant\x12}\n" +
+	"GetSession\x12#.ahto.identity.v1.GetSessionRequest\x1a$.ahto.identity.v1.GetSessionResponse\"#\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/session\x90\x02\x01\x12\x83\x01\n" +
+	"\fListSessions\x12%.ahto.identity.v1.ListSessionsRequest\x1a&.ahto.identity.v1.ListSessionsResponse\"$\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/identity/sessions\x90\x02\x01\x12\x8d\x01\n" +
+	"\rRevokeSession\x12&.ahto.identity.v1.RevokeSessionRequest\x1a'.ahto.identity.v1.RevokeSessionResponse\"+\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02!:\x01*\"\x1c/v1/identity/sessions/revoke\x12s\n" +
+	"\aSignOut\x12 .ahto.identity.v1.SignOutRequest\x1a!.ahto.identity.v1.SignOutResponse\"#\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/identity/signout\x12\x96\x01\n" +
+	"\x12GetAuthorityStatus\x12+.ahto.identity.v1.GetAuthorityStatusRequest\x1a,.ahto.identity.v1.GetAuthorityStatusResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/authority\x90\x02\x01\x12\x7f\n" +
+	"\vListPersons\x12$.ahto.identity.v1.ListPersonsRequest\x1a%.ahto.identity.v1.ListPersonsResponse\"#\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/persons\x90\x02\x01\x12~\n" +
+	"\tGetPerson\x12\".ahto.identity.v1.GetPersonRequest\x1a#.ahto.identity.v1.GetPersonResponse\"(\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/persons/{id}\x90\x02\x01\x12\x8f\x01\n" +
+	"\x0fListCredentials\x12(.ahto.identity.v1.ListCredentialsRequest\x1a).ahto.identity.v1.ListCredentialsResponse\"'\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/identity/credentials\x90\x02\x01\x12\x89\x01\n" +
+	"\rAddCredential\x12&.ahto.identity.v1.AddCredentialRequest\x1a'.ahto.identity.v1.AddCredentialResponse\"'\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/credentials\x12\x87\x01\n" +
+	"\rListWorkloads\x12&.ahto.identity.v1.ListWorkloadsRequest\x1a'.ahto.identity.v1.ListWorkloadsResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/workloads\x90\x02\x01\x12\x87\x01\n" +
+	"\rAdmitWorkload\x12&.ahto.identity.v1.AdmitWorkloadRequest\x1a'.ahto.identity.v1.AdmitWorkloadResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/identity/workloads\x12\x82\x01\n" +
+	"\fCreateInvite\x12%.ahto.identity.v1.CreateInviteRequest\x1a&.ahto.identity.v1.CreateInviteResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/identity/invites\x12\x7f\n" +
+	"\vListInvites\x12$.ahto.identity.v1.ListInvitesRequest\x1a%.ahto.identity.v1.ListInvitesResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/identity/invites\x90\x02\x01\x12\x89\x01\n" +
+	"\fAcceptInvite\x12%.ahto.identity.v1.AcceptInviteRequest\x1a&.ahto.identity.v1.AcceptInviteResponse\"*\xc8\xf3\x18\x01\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/identity/invites/accept\x12}\n" +
+	"\tGrantRole\x12\".ahto.identity.v1.GrantRoleRequest\x1a#.ahto.identity.v1.GrantRoleResponse\"'\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/identity/roles/grant\x12\x81\x01\n" +
 	"\n" +
-	"RevokeRole\x12#.ahto.identity.v1.RevokeRoleRequest\x1a$.ahto.identity.v1.RevokeRoleResponse\"$\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/roles/revoke\x12k\n" +
-	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\x1e\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x89\x01\n" +
-	"\x10GetNetworkPolicy\x12).ahto.identity.v1.GetNetworkPolicyRequest\x1a*.ahto.identity.v1.GetNetworkPolicyResponse\"\x1e\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/identity/policy\x90\x02\x01\x12\x89\x01\n" +
-	"\x10SetNetworkPolicy\x12).ahto.identity.v1.SetNetworkPolicyRequest\x1a*.ahto.identity.v1.SetNetworkPolicyResponse\"\x1e\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/policy\x12\x83\x01\n" +
-	"\rListGuardians\x12&.ahto.identity.v1.ListGuardiansRequest\x1a'.ahto.identity.v1.ListGuardiansResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/guardians\x90\x02\x01\x12\x80\x01\n" +
-	"\fSetGuardians\x12%.ahto.identity.v1.SetGuardiansRequest\x1a&.ahto.identity.v1.SetGuardiansResponse\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/identity/guardians\x12\xa8\x01\n" +
-	"\x16StartRecoveryRehearsal\x12/.ahto.identity.v1.StartRecoveryRehearsalRequest\x1a0.ahto.identity.v1.StartRecoveryRehearsalResponse\"+\x82\xd3\xe4\x93\x02%:\x01*\" /v1/identity/guardians/rehearsal\x12\x84\x01\n" +
-	"\rCheckpointLog\x12&.ahto.identity.v1.CheckpointLogRequest\x1a'.ahto.identity.v1.CheckpointLogResponse\"\"\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/identity/checkpoint\x12\x96\x01\n" +
-	"\x11SignQuorumRequest\x12*.ahto.identity.v1.SignQuorumRequestRequest\x1a+.ahto.identity.v1.SignQuorumRequestResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/quorum/{id}/sign\x12\x9e\x01\n" +
-	"\x13CancelQuorumRequest\x12,.ahto.identity.v1.CancelQuorumRequestRequest\x1a-.ahto.identity.v1.CancelQuorumRequestResponse\"*\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/identity/quorum/{id}/cancel\x12p\n" +
-	"\aRekeyCA\x12 .ahto.identity.v1.RekeyCARequest\x1a!.ahto.identity.v1.RekeyCAResponse\" \x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/identity/ca/rekey\x12\x85\x01\n" +
-	"\x0fListAuditEvents\x12(.ahto.identity.v1.ListAuditEventsRequest\x1a).ahto.identity.v1.ListAuditEventsResponse\"\x1d\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/identity/audit\x90\x02\x01\x12\x94\x01\n" +
-	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"$\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
+	"RevokeRole\x12#.ahto.identity.v1.RevokeRoleRequest\x1a$.ahto.identity.v1.RevokeRoleResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/identity/roles/revoke\x12o\n" +
+	"\x06Revoke\x12\x1f.ahto.identity.v1.RevokeRequest\x1a .ahto.identity.v1.RevokeResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/revoke\x12\x8d\x01\n" +
+	"\x10GetNetworkPolicy\x12).ahto.identity.v1.GetNetworkPolicyRequest\x1a*.ahto.identity.v1.GetNetworkPolicyResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/identity/policy\x90\x02\x01\x12\x8d\x01\n" +
+	"\x10SetNetworkPolicy\x12).ahto.identity.v1.SetNetworkPolicyRequest\x1a*.ahto.identity.v1.SetNetworkPolicyResponse\"\"\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18:\x01*\"\x13/v1/identity/policy\x12\x87\x01\n" +
+	"\rListGuardians\x12&.ahto.identity.v1.ListGuardiansRequest\x1a'.ahto.identity.v1.ListGuardiansResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/identity/guardians\x90\x02\x01\x12\x84\x01\n" +
+	"\fSetGuardians\x12%.ahto.identity.v1.SetGuardiansRequest\x1a&.ahto.identity.v1.SetGuardiansResponse\"%\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/identity/guardians\x12\xac\x01\n" +
+	"\x16StartRecoveryRehearsal\x12/.ahto.identity.v1.StartRecoveryRehearsalRequest\x1a0.ahto.identity.v1.StartRecoveryRehearsalResponse\"/\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%:\x01*\" /v1/identity/guardians/rehearsal\x12\x88\x01\n" +
+	"\rCheckpointLog\x12&.ahto.identity.v1.CheckpointLogRequest\x1a'.ahto.identity.v1.CheckpointLogResponse\"&\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/identity/checkpoint\x12\x9a\x01\n" +
+	"\x11SignQuorumRequest\x12*.ahto.identity.v1.SignQuorumRequestRequest\x1a+.ahto.identity.v1.SignQuorumRequestResponse\",\xc8\xf3\x18\x02\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/identity/quorum/{id}/sign\x12\xa2\x01\n" +
+	"\x13CancelQuorumRequest\x12,.ahto.identity.v1.CancelQuorumRequestRequest\x1a-.ahto.identity.v1.CancelQuorumRequestResponse\".\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/identity/quorum/{id}/cancel\x12t\n" +
+	"\aRekeyCA\x12 .ahto.identity.v1.RekeyCARequest\x1a!.ahto.identity.v1.RekeyCAResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/identity/ca/rekey\x12\x89\x01\n" +
+	"\x0fListAuditEvents\x12(.ahto.identity.v1.ListAuditEventsRequest\x1a).ahto.identity.v1.ListAuditEventsResponse\"!\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/identity/audit\x90\x02\x01\x12\x98\x01\n" +
+	"\x11ExportAuditEvents\x12*.ahto.identity.v1.ExportAuditEventsRequest\x1a+.ahto.identity.v1.ExportAuditEventsResponse\"(\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/identity/audit/export\x90\x02\x010\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1b\x06proto3"
 
 var (
 	file_ahto_identity_v1_identity_proto_rawDescOnce sync.Once

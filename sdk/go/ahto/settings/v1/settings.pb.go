@@ -15,6 +15,7 @@
 package settingsv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -428,7 +429,7 @@ var File_ahto_settings_v1_settings_proto protoreflect.FileDescriptor
 
 const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/settings/v1/settings.proto\x12\x10ahto.settings.v1\x1a\x1cgoogle/api/annotations.proto\"\x15\n" +
+	"\x1fahto/settings/v1/settings.proto\x12\x10ahto.settings.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\"\x15\n" +
 	"\x13ListSettingsRequest\"\xd9\x01\n" +
 	"\x14ListSettingsResponse\x125\n" +
 	"\bsettings\x18\x01 \x03(\v2\x19.ahto.settings.v1.SettingR\bsettings\x12\x1a\n" +
@@ -463,10 +464,10 @@ const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\x16UpdateSettingsResponse\x12B\n" +
 	"\bsettings\x18\x01 \x01(\v2&.ahto.settings.v1.ListSettingsResponseR\bsettings\x12\x18\n" +
 	"\aapplied\x18\x02 \x03(\tR\aapplied\x12\x18\n" +
-	"\arestart\x18\x03 \x03(\tR\arestart2\x87\x02\n" +
-	"\x0fSettingsService\x12v\n" +
-	"\fListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x17\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/settings\x90\x02\x01\x12|\n" +
-	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x17\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settingsB>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3"
+	"\arestart\x18\x03 \x03(\tR\arestart2\x90\x02\n" +
+	"\x0fSettingsService\x12z\n" +
+	"\fListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/settings\x90\x02\x01\x12\x80\x01\n" +
+	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x1b\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settingsB>Z<github.com/inorbithr/ahto/sdk/go/ahto/settings/v1;settingsv1b\x06proto3"
 
 var (
 	file_ahto_settings_v1_settings_proto_rawDescOnce sync.Once

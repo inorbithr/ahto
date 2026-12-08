@@ -9,13 +9,13 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { AhtoLogo } from "./brand.tsx";
+import { AhtoLogo, HomeLink } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
-import { TopMenu } from "./top-menu.tsx";
+import { DocsLink, TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake } from "./views/lake.tsx";
 import { useRepos } from "./views/code.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
@@ -183,13 +183,15 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   const bodyKey = inDocs ? "docs" : page;
 
   // The top right, in both modes: the bell (what waits on you), then one menu with the gateway's state, the
-  // lake's "updated", the account, Docs and Help (2026-11-30: one by one they were too many to read). Help is
+  // lake's "updated", the account and Help (2026-11-30: one by one they were too many to read). Docs is a link of its own before
+  // the bell, on every page (#1213), since a visitor did not find it inside the menu. Help is
   // Settings › About and system. There is no Reload: the lake reads itself again when it moves.
   const helpHere = page === "settings" && params.get("pane") === "about";
   const menu = (
     <>
+      <DocsLink inDocs={inDocs} />
       <NotifyBell />
-      <TopMenu inDocs={inDocs} helpHere={helpHere} />
+      <TopMenu helpHere={helpHere} />
     </>
   );
 
@@ -219,14 +221,9 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
         {/* The Simple top bar: the logo, the pages as one segmented control in the middle, status and help
             at the right, an amber hairline under. */}
         <header className="bg-background/75 sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pt-3 pb-2.5 backdrop-blur-xl lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-x-6 lg:px-6 lg:py-2.5">
-          <a
-            href="#/home"
-            aria-label="ahto, home"
-            title="ahto gateway"
-            className="focus-visible:ring-ring/50 -m-1 justify-self-start rounded-lg p-1 outline-none focus-visible:ring-[3px]"
-          >
+          <HomeLink className="-m-1 justify-self-start rounded-lg p-1">
             <AhtoLogo />
-          </a>
+          </HomeLink>
           {/* Its own centred row below lg (full width on a phone); the grid's middle column from lg. */}
           <div className="order-last flex w-full min-w-0 justify-center lg:contents">
             <nav

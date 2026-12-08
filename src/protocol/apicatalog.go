@@ -26,7 +26,7 @@ type CatalogOp struct {
 // order the explorer shows them (by backend, then path, then verb).
 func Catalog() []CatalogOp {
 	var out []CatalogOp
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		for _, b := range rpc.Bindings {
 			out = append(out, CatalogOp{
 				Tag: rpc.Backend, Name: string(rpc.Method.Name()), Method: strings.ToUpper(b.Verb),

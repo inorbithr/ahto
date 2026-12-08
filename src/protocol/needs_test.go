@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
@@ -34,13 +34,13 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 		rpc := &rpcs[i]
 		n := Needs(rpc)
 		switch n {
-		case basev1.Need_NEED_UNSPECIFIED:
-			t.Errorf("%s declares no (ahto.base.v1.needs)", rpc.Method.FullName())
-		case basev1.Need_NEED_READ:
+		case optionsv1.Need_NEED_UNSPECIFIED:
+			t.Errorf("%s declares no (ahto.options.v1.needs)", rpc.Method.FullName())
+		case optionsv1.Need_NEED_READ:
 			if !ReadOnly(rpc) {
 				t.Errorf("%s needs read but is not read-only", rpc.Method.FullName())
 			}
-		case basev1.Need_NEED_TASKS_WRITE:
+		case optionsv1.Need_NEED_TASKS_WRITE:
 			writes++
 			if ReadOnly(rpc) {
 				t.Errorf("%s needs tasks.write but is read-only", rpc.Method.FullName())
@@ -53,8 +53,8 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 	if writes != 7 {
 		t.Errorf("%d rpcs need tasks.write, want the 7 the RFC names", writes)
 	}
-	for v := range basev1.Need_name {
-		if n := basev1.Need(v); n != basev1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {
+	for v := range optionsv1.Need_name {
+		if n := optionsv1.Need(v); n != optionsv1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {
 			t.Errorf("%v has no name", n)
 		}
 	}
@@ -91,5 +91,27 @@ func TestMCPHideTools(t *testing.T) {
 	s := testmcp.Session(t, url+"/mcp?tools=full", signedIn)
 	if res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{}}); err != nil || res.IsError {
 		t.Errorf("a hidden tool called by name: %v %+v", err, res)
+	}
+}
+
+// A caller that holds the grant of a tool the view does not list sees it: the core list
+// adds the write tools Options.Holds says the caller may call, briefly, once, and a caller
+// without the grant (or without a session) sees the plain core list.
+func TestMCPListsHeldTools(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}, Holds: func(c *Caller, rpc *transcode.Rpc) bool {
+		return c != nil && c.HasSession && rpc.Tool == "echo_say"
+	}})
+	signedIn := &http.Client{Transport: sessionHeader{strings.Repeat("ab", 32)}}
+	for _, view := range []string{"/mcp", "/mcp?tools=core+echo", "/mcp?tools=all"} {
+		anon := toolNames(t, connectTo(t, url+view))
+		mine := toolNames(t, testmcp.Session(t, url+view, signedIn))
+		held := slices.Contains(mine, "echo_say")
+		if !held || slices.Contains(anon, "echo_say") != (view != "/mcp") || strings.Count(strings.Join(mine, ","), "echo_say") != 1 {
+			t.Errorf("%s: without a session %v; with one %v", view, anon, mine)
+		}
+	}
+	s := testmcp.Session(t, url+"/mcp", signedIn)
+	if res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "hi"}}); err != nil || res.IsError {
+		t.Errorf("a held tool called: %v %+v", err, res)
 	}
 }

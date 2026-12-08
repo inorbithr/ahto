@@ -15,6 +15,16 @@ export function AhtoMark({ className }: { className?: string }) {
   );
 }
 
+/** The one link home (#1214): wraps the mark and the name of either top bar, so a click, a keyboard Enter and a
+ *  middle click all open /#/home. A real <a href>, named "ahto home" for a screen reader. */
+export function HomeLink({ className, children }: { className?: string; children: React.ReactNode }) {
+  return (
+    <a href="#/home" aria-label="ahto home" title="ahto home" className={cn("focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px]", className)}>
+      {children}
+    </a>
+  );
+}
+
 /** The mark and the word, for the Simple top bar. */
 export function AhtoLogo({ className }: { className?: string }) {
   return (

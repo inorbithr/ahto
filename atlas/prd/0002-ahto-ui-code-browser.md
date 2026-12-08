@@ -5104,6 +5104,37 @@ generator folders (`_asm`) that the server sets aside while the Overview says no
 no aside flag; needs an API field); whether the demo restarts under a Linux page load (no server access); the
 truncated panel descriptions on a phone; the feed record count of `osv:Go` (10,124) against its advisory facet
 (9,939), not explained.
+### Chunk 105: a docs entry on Home, one Docs link on every page, and one logo link home (2026-12-08)
+
+**Asked:** (issue 1213) on the public demo's Home the docs are hard to find; add a clear way to `/docs` near the top
+and make it reachable from every page the same way. (Issue 1214) the logo in the top left does nothing; it should go
+home as a real link.
+
+**Found** (code read on main, the running app on the demo's read API, 2026-12-08):
+- Docs was only a row inside the top bar's menu (`top-menu.tsx`), behind a button: no visible entry on any page, and
+  Home had no mention of the docs at all.
+- Both top bars already had an `<a href="#/home">` around the logo, written twice: the Simple bar (`app.tsx`,
+  `AhtoLogo`, label "ahto, home") and the workbench bar (`views/workbench.tsx` `TopBar`, label "ahto home"). In the
+  workbench bar only the 22 px mark was inside the link; the name beside it ("ahto", "code lake") was plain text, so
+  a click on the name did nothing. The two links also differed in label, title and focus ring.
+- The restart banner of issue 1207 is not on main yet; Home's card is page content, so it does not share a slot with
+  a shell-level banner.
+- No test harness renders components except `test/networks-screens.test.ts` (Vite SSR plus `react-dom/server`); the
+  UI's tests are `node --test`, not Vitest.
+
+**Decided:** one `HomeLink` in `brand.tsx` wraps the mark and the name in both bars (one label, "ahto home", one
+focus ring), instead of two copies of the anchor. Docs becomes one `DocsLink` in `top-menu.tsx`, placed in the `menu`
+fragment of `app.tsx` that both bars already share, so it sits before the bell on every page; below 640 px it keeps
+the icon and its name for a screen reader. The Docs row inside the menu is removed so there is one entry, not two.
+Home gets one `DocsCallout` in `views/home-panels.tsx` (the card style `CARD` and the chip look of Home), shown under
+Home's heading in the board and in Welcome (the empty lake); it says what the docs give and links `/docs`,
+`/docs/mcp`, `/docs/commands` and `/docs/api`. Not dismissible: it is small, and a first visitor is who it is for.
+
+**Built:** `HomeLink` (`brand.tsx`), `DocsLink` (`top-menu.tsx`, `TopMenu` loses its `inDocs` prop), `DocsCallout`
+and `DOCS_LINKS` (`views/home-panels.tsx`), the two bars using `HomeLink`, `test/home-docs-logo.test.ts` (renders the
+three and checks the links, the accessible name and `aria-current`).
+
+**Proof:** see the pull request.
 
 ### Chunk 103: real diagrams in the docs, starting with "How it works" on the MCP page (2026-12-08)
 

@@ -367,3 +367,26 @@ func TestAgentGrantsFlags(t *testing.T) {
 		t.Errorf("credential files: %q %q", k, m)
 	}
 }
+
+// A machine with no network key (the CLI on a host, the gateway in a container) that asks a
+// gateway with identity on for headers gets an error that says what to run, not a write
+// token the gateway ignores; and a gateway with identity off still gets its write token.
+func TestMCPHeadersWithoutAKeyNamesTheFix(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, _ *member, h http.Handler) {
+		srv := httptest.NewUnstartedServer(h)
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		t.Setenv("XDG_DATA_HOME", t.TempDir()) // an empty home: no config, no key
+		for name, agent := range map[string]*identity.AgentGrants{"owner": nil, "member": &memberGrants} {
+			hdr, err := mcpHeaders(ctx, Settings{}, addr, agent)
+			if err == nil || len(hdr) != 0 || !strings.Contains(err.Error(), "--helper-prefix") || !strings.Contains(err.Error(), "asks for a sign-in") {
+				t.Errorf("%s: %v, %v", name, hdr, err)
+			}
+		}
+	})
+}

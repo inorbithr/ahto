@@ -200,8 +200,10 @@ type MCP struct {
 	// them in full, and HTTP briefly with ?tools=brief.
 	Brief *bool `yaml:"brief"`
 	// DefaultTools is what a client that names no ?tools= lists (stdio, and HTTP /mcp):
-	// "core" (unset) is the core tools and describe_tools, "all" every tool. Either way
-	// every tool that Allow and Deny keep can be called by name, listed or not.
+	// "core" (unset) is the core tools and describe_tools, "all" every tool, and core
+	// plus groups (core+task: the core tools and the task group) lists those too. Either way
+	// every tool that Allow and Deny keep can be called by name, but a client that calls
+	// only listed tools reaches only the list, so a stdio server names its groups here.
 	DefaultTools string `yaml:"default_tools"`
 }
 
@@ -210,7 +212,13 @@ func (m MCP) brief() bool { return m.Brief == nil || *m.Brief }
 
 // defaultView is the view of a client that names no ?tools=: DefaultTools, core when unset.
 func (m MCP) defaultView() view {
-	return view{brief: m.brief(), core: m.DefaultTools != DefaultToolsAll}
+	def := view{brief: m.brief(), core: m.DefaultTools != DefaultToolsAll}
+	if d := m.DefaultTools; d != "" && d != DefaultToolsCore && d != DefaultToolsAll {
+		if v, err := parseTools(d, def); err == nil {
+			return v
+		}
+	}
+	return def
 }
 
 // The values of protocol.mcp.default_tools.
@@ -313,7 +321,9 @@ func (s Settings) Validate() error {
 		errs = append(errs, errors.New("protocol.mcp.stream_timeout is negative"))
 	}
 	if d := s.MCP.DefaultTools; d != "" && d != DefaultToolsCore && d != DefaultToolsAll {
-		errs = append(errs, fmt.Errorf("protocol.mcp.default_tools is %q, not core or all", d))
+		if v, err := parseTools(d, view{}); err != nil || !v.core {
+			errs = append(errs, fmt.Errorf("protocol.mcp.default_tools is %q, not core, all or core plus groups such as core+task", d))
+		}
 	}
 	errs = append(errs, s.Rpcs.validate("protocol.rpcs")...)
 	errs = append(errs, Policy{Allow: s.MCP.Allow, Deny: s.MCP.Deny}.validate("protocol.mcp")...)

@@ -49,6 +49,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.identity.v1)
         }
     }
+    pub mod options {
+        // @@protoc_insertion_point(attribute:ahto.options.v1)
+        pub mod v1 {
+            include!("ahto/options/v1/ahto.options.v1.rs");
+            // @@protoc_insertion_point(ahto.options.v1)
+        }
+    }
     pub mod p2p {
         // @@protoc_insertion_point(attribute:ahto.p2p.v1)
         pub mod v1 {

@@ -183,7 +183,7 @@ says when files are parsed again.
 | Start | [Getting started](docs/getting-started.md), [What you get](#what-you-get), [How to](docs/how-to.md) |
 | MCP and APIs | [The MCP server](docs/mcp.md), [The gateway](docs/gateway.md), [The API](#the-api) |
 | Core features | [Querying](docs/querying.md), [Parsing](docs/parsing.md), [Languages](#languages), [The lake](docs/lake.md), [Security](docs/security.md), [Agents](docs/agents.md), [Checks and the build cache](docs/checks.md), [Commands](docs/commands.md) |
-| Configuration | [Configuration](docs/configuration.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
+| Configuration | [Configuration](docs/configuration.md), [Sign-in and recovery](docs/identity.md), [Grants per rpc](docs/grants.md), [Private repositories](docs/private-repositories.md) |
 | Operations | [Networking and peers](docs/networking.md), [Organizations](docs/p2p.md), [Storage adapters](docs/adapters.md), [Debugger](docs/debugger.md) |
 | Development | [Development](docs/development.md), [Formal specs](docs/specs.md), [History bench baseline](docs/bench-baseline.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
 

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	ucli "github.com/urfave/cli/v3"
@@ -57,6 +58,15 @@ func MCPProxyCommand() *ucli.Command {
 			}
 			p.headers = func(ctx context.Context) (map[string]string, error) {
 				return proxyHeaders(ctx, cfg, addr, agent)
+			}
+			// Say at start, on stderr, when this proxy cannot sign in, with what to run, so a
+			// "sign in first" on every call has a reason beside it.
+			if _, err := p.headers(ctx); err != nil {
+				w := cmd.Root().ErrWriter
+				if w == nil {
+					w = os.Stderr
+				}
+				_, _ = fmt.Fprintf(w, "ahto mcp-proxy: %v\n", err)
 			}
 			return p.serve(ctx, cmd.Root().Reader, cmd.Root().Writer)
 		},

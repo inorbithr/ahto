@@ -296,7 +296,7 @@ func newLogID() string {
 // secretTools are the tools whose rpc is Secret, from the catalog.
 var secretTools = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		if Secret(rpc) {
 			out[rpc.Tool] = true
 		}

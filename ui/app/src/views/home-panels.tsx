@@ -5,7 +5,7 @@
 // The boards (which boxes each tab shows, in what order and how wide) are at the end; views/home-board.tsx lays
 // them out and lets a person rearrange them.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Plus, Settings2 } from "lucide-react";
+import { BookOpen, Plus, Settings2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
 import { RPC, useLoad } from "../api.ts";
@@ -45,6 +45,37 @@ import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
 import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
+
+// ── The docs entry ──────────────────────────────────────────────────────────────────────────────────────
+
+/** The pages a first visitor wants most; each is a docs page (src/docs-data.ts LAYOUT) or the API explorer. */
+export const DOCS_LINKS: [string, string][] = [
+  ["/docs/mcp", "Connect your agent over MCP"],
+  ["/docs/commands", "The CLI"],
+  ["/docs/api", "API explorer"],
+];
+
+/** A card at the top of Home (and of Welcome) that says what the docs give and links to them (#1213). */
+export function DocsCallout() {
+  return (
+    <aside aria-label="Docs" className={cn(CARD, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")}>
+      <BookOpen aria-hidden className="size-5 shrink-0 text-[var(--brand-amber)]" />
+      <div className="min-w-0 flex-1 basis-60">
+        <a href="/docs" className="text-[14px] font-semibold hover:underline underline-offset-2">
+          Read the docs
+        </a>
+        <p className="text-muted-foreground text-[12.5px] leading-snug">Connect a coding agent, use the CLI and call the API, with every page also as plain Markdown.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {DOCS_LINKS.map(([href, label]) => (
+          <a key={href} href={href} className="bg-muted/40 hover:border-foreground/25 inline-flex h-7 items-center rounded-full border px-3 text-[12.5px] transition-colors">
+            {label}
+          </a>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
 // ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
 // Each goes through `cached`, so the tiles and panels that read the same thing share one request a minute.

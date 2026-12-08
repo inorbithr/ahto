@@ -49,7 +49,7 @@ func (g *Gateway) OpenAPI() map[string]any {
 		backends[b.name] = b
 	}
 	denied := g.Denied()
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		if served[rpc.FullMethod()] {
 			continue
 		}
@@ -77,10 +77,10 @@ type apiRpc struct {
 	reason string
 }
 
-// catalogRpcs lists every rpc of ahto's own protos, a backend per package ("ahto.source.v1" is
+// CatalogRpcs lists every rpc of ahto's own protos, a backend per package ("ahto.source.v1" is
 // "source"), in the order of the descriptor set. It is what a gateway could serve with every
 // service on; the live table is what it does.
-func catalogRpcs() []*transcode.Rpc {
+func CatalogRpcs() []*transcode.Rpc {
 	files, err := pb.Files()
 	if err != nil {
 		return nil

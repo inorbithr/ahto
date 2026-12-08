@@ -139,6 +139,11 @@ func TestRequestView(t *testing.T) {
 		{"task, source ,TASK", true, view{brief: true, groups: "source,task"}},
 		{"core", false, view{core: true}},
 		{"core,brief,source", false, view{brief: true, core: true, groups: "source"}},
+		{"core+task", false, view{core: true, plus: "task"}},
+		{"Core + Task+base,brief", false, view{brief: true, core: true, plus: "base,task"}},
+		{"core+task,source", false, view{core: true, plus: "task", groups: "source"}},
+		{"source+task", false, view{groups: "source,task"}}, // no core: a plus is a comma
+		{"full,core%2Btask", false, view{core: true, plus: "task"}},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?tools="+strings.ReplaceAll(c.query, " ", "%20"), nil)
 		if got, err := requestView(r, view{brief: c.brief, core: true}); err != nil || got != c.want {
@@ -177,6 +182,28 @@ func TestRequestView(t *testing.T) {
 			t.Errorf("?%.20s: no error", q)
 		}
 	}
+	// A plus in the raw query is a plus, not the space a query string reads it as.
+	for _, q := range []string{"tools=core+task", "tools=core%2Btask", "repo=x&tools=core+task"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?"+q, nil)
+		if got, err := requestView(r, view{brief: true, core: true}); err != nil || got.plus != "task" || !got.core {
+			t.Errorf("?%s: %+v, %v", q, got, err)
+		}
+	}
+	for _, w := range []string{"core+", "+task", "core++task", "core+a-b", "core+1x", "core+source_get_file", "core+full", "core+%00", "core+%zz"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?tools="+w, nil)
+		if _, err := requestView(r, view{}); err == nil {
+			t.Errorf("?tools=%s: no error", w)
+		}
+	}
+	if err := ValidateTools("core+task"); err != nil {
+		t.Error(err)
+	}
+	if ValidateTools("core+") == nil {
+		t.Error("core+ is valid")
+	}
+	if v := (view{core: true, plus: "task"}); !v.has("task_get_task") || !v.has("source_run_query") || v.has("source_stream_history") || v.has("security_get_posture") {
+		t.Error("core plus has")
+	}
 	if v := (view{groups: "source,task"}); !v.has("task_get_task") || v.has("security_get_posture") || !(view{}).has("x") {
 		t.Error("has")
 	}
@@ -185,6 +212,76 @@ func TestRequestView(t *testing.T) {
 	}
 	if v := (view{core: true, groups: "function"}); v.has("source_run_query") || !v.has("function_call") {
 		t.Error("core with groups has")
+	}
+}
+
+// One connection lists the core tools and the groups a plus names: core+task is the core
+// list and the task group (here the echo group), the comma form still narrows, and a
+// malformed plus is refused with a 400.
+func TestMCPCorePlusGroups(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	bare := toolNames(t, connectTo(t, url+"/mcp"))
+	plus := toolNames(t, connectTo(t, url+"/mcp?tools=core+echo"))
+	if slices.Contains(bare, "echo_say") || !slices.Contains(plus, "echo_say") || !slices.Contains(plus, DescribeTools) {
+		t.Fatalf("bare %v, core+echo %v", bare, plus)
+	}
+	if len(plus) != len(bare)+1 {
+		t.Errorf("core+echo is the core list and echo_say only: %v", plus)
+	}
+	for _, n := range bare {
+		if !slices.Contains(plus, n) {
+			t.Errorf("core+echo lost %s", n)
+		}
+	}
+	// The comma form keeps narrowing: core,echo is the core tools in the echo group, none.
+	if got := toolNames(t, connectTo(t, url+"/mcp?tools=core,echo")); slices.Contains(got, "echo_say") || len(got) != 1 {
+		t.Errorf("core,echo: %v", got)
+	}
+	// An added tool is listed briefly and calls.
+	s := connectTo(t, url+"/mcp?tools=core%2Becho")
+	if res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "hi"}}); err != nil || res.IsError {
+		t.Errorf("echo_say on core+echo: %+v, %v", res, err)
+	}
+	for _, q := range []string{"core+", "+echo", "core++echo", "core+a-b"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+"/mcp?tools="+q, strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("?tools=%s: status %d, want 400", q, resp.StatusCode)
+		}
+	}
+	// describe_tools tells the truth about an unlisted tool.
+	res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: DescribeTools})
+	if err != nil || !strings.Contains(text(t, res), "cannot call it") || !strings.Contains(text(t, res), "core+task") {
+		t.Errorf("describe_tools note: %v %v", err, res)
+	}
+}
+
+// protocol.mcp.default_tools (the list of stdio) reads a ?tools= value too.
+func TestDefaultToolsPlus(t *testing.T) {
+	if v := (MCP{DefaultTools: "core+task"}).defaultView(); !v.core || v.plus != "task" || !v.brief {
+		t.Errorf("core+task: %+v", v)
+	}
+	for _, d := range []string{"core+task", "core", "all", ""} {
+		s := Settings{MCP: MCP{DefaultTools: d}}
+		s.SetDefaults()
+		if err := s.Validate(); err != nil {
+			t.Errorf("%q: %v", d, err)
+		}
+	}
+	for _, d := range []string{"core+", "most", "source+task", "core+full"} {
+		s := Settings{MCP: MCP{DefaultTools: d}}
+		s.SetDefaults()
+		if s.Validate() == nil {
+			t.Errorf("%q passed validation", d)
+		}
 	}
 }
 

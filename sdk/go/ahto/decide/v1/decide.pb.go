@@ -25,6 +25,7 @@
 package decidev1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -544,7 +545,7 @@ var File_ahto_decide_v1_decide_proto protoreflect.FileDescriptor
 
 const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
+	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
 	"\rDecideRequest\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12O\n" +
 	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0A\x02R\tquestions\x12\x1a\n" +
@@ -599,11 +600,11 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\x19QUESTION_TYPE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14QUESTION_TYPE_CHOICE\x10\x01\x12\x17\n" +
 	"\x13QUESTION_TYPE_SCORE\x10\x02\x12\x16\n" +
-	"\x12QUESTION_TYPE_BOOL\x10\x032\xfb\x01\n" +
-	"\rDecideService\x12^\n" +
-	"\x06Decide\x12\x1d.ahto.decide.v1.DecideRequest\x1a\x1e.ahto.decide.v1.DecideResponse\"\x15\x82\xd3\xe4\x93\x02\x0f:\x01*\"\n" +
-	"/v1/decide\x12\x89\x01\n" +
-	"\rRecordOutcome\x12$.ahto.decide.v1.RecordOutcomeRequest\x1a%.ahto.decide.v1.RecordOutcomeResponse\"+\x82\xd3\xe4\x93\x02%:\x01*\" /v1/decide/{decision_id}/outcomeB:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3"
+	"\x12QUESTION_TYPE_BOOL\x10\x032\x83\x02\n" +
+	"\rDecideService\x12b\n" +
+	"\x06Decide\x12\x1d.ahto.decide.v1.DecideRequest\x1a\x1e.ahto.decide.v1.DecideResponse\"\x19\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x0f:\x01*\"\n" +
+	"/v1/decide\x12\x8d\x01\n" +
+	"\rRecordOutcome\x12$.ahto.decide.v1.RecordOutcomeRequest\x1a%.ahto.decide.v1.RecordOutcomeResponse\"/\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02%:\x01*\" /v1/decide/{decision_id}/outcomeB:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3"
 
 var (
 	file_ahto_decide_v1_decide_proto_rawDescOnce sync.Once

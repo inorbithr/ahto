@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/hex"
 
-	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
@@ -18,34 +19,13 @@ import (
 // service is IdentityService's full name, as a method's parent names it.
 const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 
-// agentService, decideService and p2pService are the services only an admin may call (adminOnly).
-const (
-	agentService  protoreflect.FullName = "ahto.agent.v1.AgentService"
-	decideService protoreflect.FullName = "ahto.decide.v1.DecideService"
-	p2pService    protoreflect.FullName = "ahto.p2p.v1.P2PService"
-)
-
-// The debug methods only an admin may call. GetNodeStats names the machine's size and use,
-// and the key of the node (atlas/rfc/0037); the agent traffic carries the headers, tools
-// and, with bodies on, the prompts of every local agent's model calls, as the agent
-// service's run table does; the agent session log keeps every MCP call an agent made and
-// its arguments.
-const (
-	nodeStats       protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
-	agentTraffic    protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentTraffic"
-	agentWatching   protoreflect.FullName = "ahto.debug.v1.DebugService.WatchAgentTraffic"
-	agentSessions   protoreflect.FullName = "ahto.debug.v1.DebugService.ListAgentSessions"
-	agentSessionGet protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentSession"
-	agentTurn       protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentTurn"
-	agentEfficiency protoreflect.FullName = "ahto.debug.v1.DebugService.GetAgentEfficiency"
-)
-
 var (
 	errLease = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
 	// errNotVoter is for a node outside authority.voters: only voters sign and answer lease
 	// renewals, so it never holds a lease, however well the authority is reachable.
 	errNotVoter = status.Error(codes.FailedPrecondition, "this node is not an authority voter, so it holds no lease and serves no remote calls; add its peer ID to authority.voters when the network is founded (p2p ca init), or call a voter")
 	errDenied   = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
+	errYours    = status.Error(codes.PermissionDenied, "this call names another person: you may make it for yourself only")
 	errLocal    = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 	errReauth   = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
 )
@@ -92,7 +72,10 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	m := rpc.Method
 	own := m.Parent().FullName() == service
-	if own && open(m.Name()) {
+	// The need the rpc declares (atlas/rfc/0047), lowered for a built-in function call. An rpc
+	// that declares none, or whose option cannot be read, is decided as admin only.
+	need := protocol.NeedFor(rpc, req, s.Builtin)
+	if own && need == optionsv1.Need_NEED_PUBLIC {
 		if (c == nil || !c.Loopback) && local(m.Name(), req) {
 			return "", deny(m, "", nil, errLocal)
 		}
@@ -108,7 +91,8 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		cur, stale = s.session(c.Session, idle, life)
 	}
 	if cur == nil {
-		if s.Public && !own && !adminOnly(m) && protocol.ChangesNothing(rpc, req, s.Builtin) {
+		// A visitor of a public gateway may call what only reads and needs only read.
+		if s.Public && !own && need == optionsv1.Need_NEED_READ && protocol.ChangesNothing(rpc, req, s.Builtin) {
 			return "", nil
 		}
 		return "", errNoSession
@@ -118,7 +102,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		_, _ = s.sessions.end(cur.id)
 		return "", errNoSession
 	}
-	if own && (m.Name() == "GetSession" || m.Name() == "SignOut") {
+	if own && idleOK(m.Name()) {
 		return g.Person, nil
 	}
 	if stale {
@@ -151,67 +135,93 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			}
 		}
 	}
-	// An rpc that declares what it needs (atlas/rfc/0047) is decided by it: a write grant
-	// below admin is met by its bit, and an allowed call of one is journaled, so the
-	// journal says who moved a task (D7). The other rpcs keep the rules below.
-	need := protocol.Needs(rpc)
-	if bit, ok := needBit(need); ok {
+	// One rule for every rpc: admin may call everything; a write grant is met by its bit and
+	// an allowed call of one is journaled, so the journal says who moved a task (D7); a read
+	// by read; a session need by any grant, for the caller's own person; the rest, and an rpc
+	// that declares nothing, by admin only.
+	switch bit, write := needBit(need); {
+	case write:
 		if roles&(RoleAdmin|bit) == 0 {
 			return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 		}
 		// A task write that also files a forge issue (AddTask's issue_create) writes outside
 		// the node with its credentials: that part needs admin (atlas/rfc/0047, chunk 1).
 		if roles&RoleAdmin == 0 && flag(req, "issue_create") {
-			return "", deny(m, g.Person, cur.cred, errNeeds(basev1.Need_NEED_ADMIN, roles))
+			return "", deny(m, g.Person, cur.cred, errNeeds(optionsv1.Need_NEED_ADMIN, roles))
 		}
 		if journal {
 			s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
 		}
 		return g.Person, nil
-	}
-	if roles&RoleAdmin == 0 && (adminNeed(need) || (need == basev1.Need_NEED_READ && roles&RoleMember == 0)) {
-		return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
-	}
-	switch {
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
-	case roles&RoleMember == 0, own && adminRead(m.Name()), adminOnly(m):
-		return "", deny(m, g.Person, cur.cred, errDenied)
-	case own && !s.yours(g.Person, m.Name(), req):
-		return "", deny(m, g.Person, cur.cred, errDenied)
-	case protocol.ChangesNothing(rpc, req, s.Builtin) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
+	case need == optionsv1.Need_NEED_READ && roles&RoleMember != 0, need == optionsv1.Need_NEED_SESSION && roles != 0:
+		if own && !s.yours(g.Person, m.Name(), req) {
+			return "", deny(m, g.Person, cur.cred, errYours)
+		}
 		return g.Person, nil
 	}
-	return "", deny(m, g.Person, cur.cred, errDenied)
+	return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 }
+
+// idleOK is the identity rpcs a session may call after it went idle: it reads what the
+// session is and ends it, nothing else.
+func idleOK(name protoreflect.Name) bool { return name == "GetSession" || name == "SignOut" }
 
 // Hide says whether MCP's tools/list leaves rpc out for c (protocol.Options.Hide): with
 // identity on, for a signed-in caller whose grants, network-wide or on any glob, do not
 // meet what rpc declares it needs (atlas/rfc/0047, D6). Only a write grant or admin need
 // hides a tool. It hides only, and journals nothing: Authorize decides the call.
 func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
-	if !s.on() || c == nil || !c.HasSession {
+	held, ok := s.heldBy(c)
+	if !ok {
 		return false
+	}
+	if protocol.LowersToRead(rpc) {
+		return false // a built-in call needs only read, which the request decides
 	}
 	need := protocol.Needs(rpc)
 	bit, write := needBit(need)
 	if !write && !adminNeed(need) {
 		return false
 	}
+	return held&RoleAdmin == 0 && (!write || held&bit == 0)
+}
+
+// Holds says whether MCP's tools/list adds rpc for c (protocol.Options.Holds): with
+// identity on, a signed-in caller that holds the write grant rpc declares it needs, network-
+// wide or on any glob, so a tool the short list does not show, such as task_add_task, is
+// listed for the credential that may call it. A caller without the grant, an admin-only
+// tool and a read tool are not added. It lists only: Authorize decides the call.
+func (s *Service) Holds(c *protocol.Caller, rpc *transcode.Rpc) bool {
+	held, ok := s.heldBy(c)
+	if !ok {
+		return false
+	}
+	bit, write := needBit(protocol.Needs(rpc))
+	return write && held&bit != 0
+}
+
+// heldBy is every role the signed-in caller c holds, network-wide or on any glob; false
+// with identity off, for a caller with no live session, or one whose credential is gone.
+func (s *Service) heldBy(c *protocol.Caller) (p2p.RoleSet, bool) {
+	if !s.on() || c == nil || !c.HasSession {
+		return 0, false
+	}
 	idle, life := s.limits()
 	cur, _ := s.session(c.Session, idle, life)
 	if cur == nil {
-		return false
+		return 0, false
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	if !ok {
-		return false
+		return 0, false
 	}
 	held := g.Roles
 	for _, sc := range g.Scoped {
 		held |= sc.Roles
 	}
-	return held&RoleAdmin == 0 && (!write || held&bit == 0)
+	return held, true
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the
@@ -252,47 +262,6 @@ func (s *Service) Standing(ctx context.Context) (person string, admin bool, err 
 		return "", false, errDenied
 	}
 	return g.Person, false, nil
-}
-
-// adminRead is the fixed list of identity calls only an admin session may make, not a member
-// on their own session: reads that show other people's invites, workloads and actions and the
-// guardians who can recover the network, and two that also write, RekeyCA (an admin opens a
-// rekey, redelegates) and CheckpointLog (an admin signs a checkpoint). The name stays for
-// the reads it began with. A guardian's own signed step skips this check (rekeyByKey).
-func adminRead(name protoreflect.Name) bool {
-	switch name {
-	case "ListInvites", "ListWorkloads", "ListAuditEvents", "ExportAuditEvents", "ListGuardians", "RekeyCA", "CheckpointLog":
-		return true
-	}
-	return false
-}
-
-// adminOnly is the fixed list of services only an admin may call, reads included. The
-// agent service runs models with the server's keys and keeps every prompt, tool call and
-// answer in its run table, so a member may neither start a run nor read one. The decide
-// service spends the same keys, may send a state to a hosted model and keeps a log of every
-// call, so it is admin only too. The p2p
-// service names this node's peer ID, addresses and peers in every network it is in, which
-// links it across organizations (RFC 0034), so a member may not read it either. So are
-// the debug service's GetNodeStats, the signed snapshot of what this node uses, and its
-// agent traffic, which keeps what the agent service keeps for runs ahto did not start,
-// and its agent session log, which keeps every MCP call a local agent made, and the
-// efficiency report, which names every tool and model the local agents used.
-func adminOnly(m protoreflect.MethodDescriptor) bool {
-	switch m.Parent().FullName() {
-	case agentService, decideService, p2pService:
-		return true
-	}
-	switch m.FullName() {
-	case nodeStats, agentTraffic, agentWatching, agentSessions, agentSessionGet, agentTurn, agentEfficiency:
-		return true
-	}
-	return false
-}
-
-// open is the fixed list of identity methods a caller without a session may call.
-func open(name protoreflect.Name) bool {
-	return name == "CreateSignInChallenge" || name == "VerifySignIn" || name == "CreateOneTimeCode" || name == "AcceptInvite"
 }
 
 // local reports whether a call deals in the one-time code of `ahto ui`, which only a
