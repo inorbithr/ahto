@@ -730,3 +730,22 @@ On macOS (no KVM): the unit tests for each check, built on files the test makes,
 `TestDoctor` pass; `Preflight` reports "not available on darwin" and no problem.
 `GOOS=linux go vet` of the package and its tests is clean. Not proven live: a run on a Linux
 host with and without KVM (the live Firecracker tests need one).
+
+## TestLiveHost flake: show the host's log (2026-12-09, issue 1310)
+
+Asked: find why "firecracker root tests" sometimes fails in TestLiveHost / TestLiveHostGateway
+with "the sandbox host could not create the sandbox (error TPAAUSTB in its log)".
+
+Found: run 48183678080 (PR 1307, head 20c142c2, 2026-12-08). The gateway's first Create failed
+1.48s into the gateway run; the same check passed on the next head and on two other PRs, and
+PR 1307 did not touch the sandbox host. The error text is by design: `Host.shown` keeps the
+backend's error (paths, jailer and Firecracker output) in the host's log and gives the gateway
+only an id. The test collects that log in `syncBuf` but printed it only when it asserted on it
+after a successful run, so on this failure the CI log has the id and nothing to look it up in.
+The cause cannot be found from the CI log. Not ruled out: a leftover socket, tap or cgroup from
+the test before it, jailer readiness timing, runner limits.
+
+Decided: no retry, skip or longer timeout. When TestLiveHost fails for any reason, it now prints
+the host's log (after the host has stopped), so the next failure names its cause.
+
+Built: a cleanup in `live_host_linux_test.go`. Not proven live (needs a KVM host and the flake).

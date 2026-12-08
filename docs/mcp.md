@@ -308,13 +308,6 @@ so a comma is refused with 400, as is a value longer than 200 bytes. It combines
 gateway keeps. A repository the lake does not have answers `not_found` on the call, as the
 same argument would.
 
-`/mcp?repo=<repository>&pin=1` makes the scope a limit, not a default: a call that names
-another repository is refused with `invalid_argument`, and so is a tool that takes no
-repository (`source_list_repositories`, `source_run_query`, `task_*`), because it would read
-across the lake. `describe_tools` still works. `pin=1` without `repo` is refused with 400, as
-is any `pin` value but `1`, `true`, `0` or `false`. The pin is for a caller the gateway cannot
-scope by a grant, such as an agent in a sandbox on a gateway with identity off.
-
 A tool's name starts with its group, the part before the first `_`: `source`, `function`,
 `security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
 some groups names them in the same parameter, `/mcp?tools=source,function` (or

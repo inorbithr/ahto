@@ -250,7 +250,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		UI:              webApp(cmd),
 		Calls:           calls,
 		Builtin:         fns.IsBuiltin,
-		ResolveRepo:     src.ResolveRepo,
+		ResolveRepo:     src.ResolveRepo, // the one hook: identity's scoped roles and the pin both use it
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -258,7 +258,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
 		m.svc.Builtin = fns.IsBuiltin
-		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
+		m.svc.Resolve = opts.ResolveRepo // a scoped role holds for the repository a call resolves to
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Hide, opts.Holds, opts.Recheck, opts.Authority, opts.Grants = m.svc.Authorize, m.svc.Hide, m.svc.Holds, m.svc.Reauthorize, m.svc.AuthorityStatus, m.svc.Grants
 	}

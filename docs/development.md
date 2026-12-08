@@ -104,7 +104,7 @@ image built from `main` every night. It needs Docker, so run it on a Linux machi
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
 It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and
-the secrets `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`,
+the secrets `AHTO_PUBLISH_R2_API_TOKEN`,
 `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY` in the `release` environment. Without
 them the job logs that it skipped and ends green. `CREDENTIALS.md` in the repository root
 is the one inventory: what each secret and variable is, where it lives, what it may do, when it
@@ -117,7 +117,7 @@ is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R
 is `eu`, which `ahto doctor` sends as `cf-r2-jurisdiction` on its lifecycle read
 (the release workflow sets it for the apt and bundle jobs). Publish itself signs S3 requests against the endpoint and sends no header. Unset, nothing is sent, the default
 jurisdiction. `ahto bundle probe` proves publish works without a tag: it writes, reads and deletes under `objects/probe-<random>/`.
-Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor`.
+Publish signs with the R2 token's own S3 key pair (access key id = `AHTO_PUBLISH_R2_PARENT_KEY_ID`, secret = SHA-256 hex of `AHTO_PUBLISH_R2_API_TOKEN`; Cloudflare R2 docs, developers.cloudflare.com/r2/api/tokens/, read 2026-12-08), so the token must have Object Read and Write on the bucket. `AHTO_PUBLISH_R2_ACCOUNT_ID` is only read by `ahto doctor` in the environment of whoever runs it (no workflow sets it since #1261); its lifecycle read needs an admin credential, not the publisher token.
 
 The signing key file is binary, so the secret holds it as base64. To make the pair: run
 `AHTO_PUBLISH_KEY_FILE=<path> ahto bundle key`, which creates the file if it is missing and
