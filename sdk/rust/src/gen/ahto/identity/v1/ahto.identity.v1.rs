@@ -359,6 +359,11 @@ pub struct Grant {
     /// A glob over the request's resource (a repo name); empty for the whole network.
     #[prost(string, tag="4")]
     pub resource: ::prost::alloc::string::String,
+    /// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write.
+    /// role says ROLE_ADMIN or ROLE_MEMBER for the same grant; this field names every
+    /// grant it gives, so a grant of tasks.write alone shows here and not in role.
+    #[prost(string, repeated, tag="5")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ListPersonsRequest is the input of ListPersons.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -662,16 +667,25 @@ pub struct Invite {
     /// Who joined with it, once used.
     #[prost(string, tag="8")]
     pub used_by_person_id: ::prost::alloc::string::String,
+    /// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. Every
+    /// grant the person who accepts it gets.
+    #[prost(string, repeated, tag="9")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// CreateInviteRequest is the input of CreateInvite.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateInviteRequest {
-    /// The role the person who accepts it gets.
+    /// The role the person who accepts it gets. May be left out when grants names what
+    /// the person gets.
     #[prost(enumeration="Role", tag="1")]
     pub role: i32,
     /// How long it is valid; 0 means 7 days.
     #[prost(message, optional, tag="3")]
     pub ttl: ::core::option::Option<::prost_types::Duration>,
+    /// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The person
+    /// who accepts it gets role and these together.
+    #[prost(string, repeated, tag="4")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// CreateInviteResponse is the output of CreateInvite.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -738,12 +752,16 @@ pub struct GrantRoleRequest {
     /// A person or a workload id.
     #[prost(string, tag="1")]
     pub principal_id: ::prost::alloc::string::String,
-    /// The role to grant.
+    /// The role to grant. May be left out when grants names what to grant.
     #[prost(enumeration="Role", tag="2")]
     pub role: i32,
     /// A glob over the request's resource (a repo name); empty for the whole network.
     #[prost(string, tag="3")]
     pub resource: ::prost::alloc::string::String,
+    /// The grants by name (atlas/rfc/0047): network.admin, read, tasks.write. The grant
+    /// gives role and these together. A write grant does not imply read: name both.
+    #[prost(string, repeated, tag="4")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// GrantRoleResponse is the output of GrantRole.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

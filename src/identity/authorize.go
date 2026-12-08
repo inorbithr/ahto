@@ -4,22 +4,15 @@ import (
 	"context"
 	"encoding/hex"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
-	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-)
-
-// The application roles the gateway reads, one bit each of a grant (RFC 0014). A
-// network's method table names them the same way.
-const (
-	RoleAdmin              = p2p.RoleAdmin // may call everything; the log keeps one live admin
-	RoleMember p2p.RoleSet = 1 << 1        // reads, and its own sessions and credentials
 )
 
 // service is IdentityService's full name, as a method's parent names it.
@@ -138,6 +131,20 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 			}
 		}
 	}
+	// An rpc that declares what it needs (atlas/rfc/0047) is decided by it: a write grant
+	// below admin is met by its bit, and an allowed call of one is journaled, so the
+	// journal says who moved a task (D7). The other rpcs keep the rules below.
+	need := protocol.Needs(rpc)
+	if bit, ok := needBit(need); ok {
+		if roles&(RoleAdmin|bit) == 0 {
+			return "", s.refused(m, g.Person, cur.cred, errNeeds(need, roles))
+		}
+		s.note("call.write", g.Person, hex.EncodeToString(cur.cred), string(m.FullName()), nil)
+		return g.Person, nil
+	}
+	if roles&RoleAdmin == 0 && (adminNeed(need) || (need == basev1.Need_NEED_READ && roles&RoleMember == 0)) {
+		return "", s.refused(m, g.Person, cur.cred, errNeeds(need, roles))
+	}
 	switch {
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
@@ -149,6 +156,35 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return g.Person, nil
 	}
 	return "", s.refused(m, g.Person, cur.cred, errDenied)
+}
+
+// Hide says whether MCP's tools/list leaves rpc out for c (protocol.Options.Hide): with
+// identity on, for a signed-in caller whose grants, network-wide or on any glob, do not
+// meet what rpc declares it needs (atlas/rfc/0047, D6). Only a write grant or admin need
+// hides a tool. It hides only, and journals nothing: Authorize decides the call.
+func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
+	if !s.on() || c == nil || !c.HasSession {
+		return false
+	}
+	need := protocol.Needs(rpc)
+	bit, write := needBit(need)
+	if !write && !adminNeed(need) {
+		return false
+	}
+	idle, life := s.limits()
+	cur, _ := s.session(c.Session, idle, life)
+	if cur == nil {
+		return false
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		return false
+	}
+	held := g.Roles
+	for _, sc := range g.Scoped {
+		held |= sc.Roles
+	}
+	return held&RoleAdmin == 0 && (!write || held&bit == 0)
 }
 
 // Recheck says whether the caller of a call that is still running, by the session the

@@ -332,6 +332,12 @@ cannot change the network. If an owner removes the credential, it is not admitte
 `agent-key` to make a new one. `--agent-role owner` signs in with the node key as before, with
 the owner's rights, which whoever can run the helper then has too.
 
+An agent that must move tasks does not need `owner`: an admin grants its person `tasks.write`
+next to `read` (see [Grants](identity.md#grants)). The task writes then pass, everything
+else a member cannot do is still refused, and each task write is noted in the audit journal.
+With sign-in on, the tool list leaves out the task writes an agent may not call. A setup
+preset for this (`--agent-role tasks`) is planned in RFC 0047.
+
 For a gateway in a container, the key and config are inside it, so the helper must run there:
 
 ```sh

@@ -288,16 +288,18 @@ class Person(_message.Message):
     def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Grant(_message.Message):
-    __slots__ = ("id", "principal_id", "role", "resource")
+    __slots__ = ("id", "principal_id", "role", "resource", "grants")
     ID_FIELD_NUMBER: _ClassVar[int]
     PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     id: str
     principal_id: str
     role: Role
     resource: str
-    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ...) -> None: ...
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListPersonsRequest(_message.Message):
     __slots__ = ("page_size", "page_token", "include_revoked")
@@ -486,7 +488,7 @@ class AdmitWorkloadResponse(_message.Message):
     def __init__(self, workload: _Optional[_Union[Workload, _Mapping]] = ...) -> None: ...
 
 class Invite(_message.Message):
-    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id")
+    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id", "grants")
     ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     CREATED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
@@ -494,6 +496,7 @@ class Invite(_message.Message):
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     USED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     id: str
     role: Role
     created_by_person_id: str
@@ -501,15 +504,18 @@ class Invite(_message.Message):
     expires_at: _timestamp_pb2.Timestamp
     state: State
     used_by_person_id: str
-    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ...) -> None: ...
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CreateInviteRequest(_message.Message):
-    __slots__ = ("role", "ttl")
+    __slots__ = ("role", "ttl", "grants")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TTL_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     role: Role
     ttl: _duration_pb2.Duration
-    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CreateInviteResponse(_message.Message):
     __slots__ = ("invite", "token")
@@ -558,14 +564,16 @@ class AcceptInviteResponse(_message.Message):
     def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ...) -> None: ...
 
 class GrantRoleRequest(_message.Message):
-    __slots__ = ("principal_id", "role", "resource")
+    __slots__ = ("principal_id", "role", "resource", "grants")
     PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     principal_id: str
     role: Role
     resource: str
-    def __init__(self, principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ...) -> None: ...
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GrantRoleResponse(_message.Message):
     __slots__ = ("grant",)
