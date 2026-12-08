@@ -683,6 +683,32 @@ be read is admin only now (the RFC's rule), where a read-only one was open to a 
 `Recheck` and `Standing` keep their admin check for the agent dispatcher until `runs.dispatch`
 (#1189).
 
+### Chunk 4: `GetInfo.grants`, who and which grant in the call log (2026-12-08, issue #1186)
+
+Asked: `GetInfoResponse.grants` (what the caller holds; `network.admin` lists all), `Person` and
+`Grant` on the MCP call log for allowed and refused calls, and `rolePB` and the `Role` enum
+comments stop showing a write-only person as a plain member (P5, P7).
+
+Built, stacked on chunk 3 (#1197):
+
+- `GetInfoResponse.grants` (field 19), filled by `identity.Service.Grants` through
+  `protocol.Options.Grants` into `base.Service.Grants`, the way `Authority` is. It reads the
+  caller's credential network-wide and on any glob; empty with no session, a stale session or
+  identity off. It is information, not a check.
+- Found: P4 planned a second result of `Options.Authorize`; 73 call sites use the old shape,
+  and a refused call returns no person. Built instead: `protocol.CallNote` (person, grant),
+  which the call log asks for in the call's context and `Invoke` hands to `Authorize` on a copy of
+  the `Caller` (`WithNote`; a MQTT `Caller` is a whole connection's, so the note is per call).
+  `authorize` calls `c.Note` for every decision: the grant relied on for an allowed call
+  (`network.admin` for an admin, else the need's grant, `read`, `session` or `public`), the person
+  and no grant for a refusal. `LoggedCall` gains `Person` and `Grant`.
+- `rolePB`: write grants alone are `ROLE_UNSPECIFIED`; the `Role` comments say so and name
+  `grants` as the truth.
+
+Tests: `TestGrantsOfCallerAndCallNote` (each preset's list, the admin's expansion, no session,
+the note of a read, a refusal and an admin write), `TestCallLogNotesPersonAndGrant` (the plumbing
+over MCP), `TestGrantByName` (a write-only grant shows no role).
+
 ## Not built
 
 - Time-limited grants (an expiry on a grant). The log has no expiry per grant; see D9.

@@ -100,6 +100,9 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
 	}
 	var err error
+	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil && s.caller != nil {
+		s.caller = s.caller.WithNote(n)
+	}
 	if g.opts.Authorize != nil {
 		s.person, err = g.opts.Authorize(s.caller, rpc, req)
 	}

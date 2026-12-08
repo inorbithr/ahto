@@ -352,10 +352,12 @@ enum KeyType {
 
 // A role in the network. The owner (the CA holder) is a flag on the person, not a role.
 enum Role {
+  // No role: a grant of write grants only (see the grants of the same message), such as
+  // tasks.write without read.
   ROLE_UNSPECIFIED = 0;
-  // Every method.
+  // Every method (network.admin).
   ROLE_ADMIN = 1;
-  // Read methods, and the member's own sessions and credentials.
+  // Read methods, and the member's own sessions and credentials (read).
   ROLE_MEMBER = 2;
 }
 

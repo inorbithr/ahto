@@ -63,6 +63,9 @@ type LoggedCall struct {
 	Arguments, Result       string
 	ArgumentsCut, ResultCut bool
 	ResultBytes             int
+	// Person and Grant are who made the call and the grant that let it through ("" with
+	// identity off, and no grant for a refused call): atlas/rfc/0047, P7.
+	Person, Grant string
 }
 
 type logSession struct {
@@ -123,6 +126,7 @@ func (l *CallLog) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 			return next(ctx, method, req)
 		}
 		start := l.now()
+		ctx = WithCallNote(ctx, &CallNote{})
 		res, err := next(ctx, method, req)
 		l.record(ctx, call, start, l.now().Sub(start), res, err)
 		return res, err
@@ -133,6 +137,9 @@ func (l *CallLog) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start time.Time, took time.Duration, res mcp.Result, err error) {
 	transport, key, client := sessionOf(ctx, req)
 	c := &logCall{LoggedCall: LoggedCall{Time: start, Tool: req.Params.Name, Duration: took}}
+	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil {
+		c.Person, c.Grant = n.Person, n.Grant
+	}
 	text := ""
 	if err != nil {
 		text = err.Error()

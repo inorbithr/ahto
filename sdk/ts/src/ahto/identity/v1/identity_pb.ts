@@ -3284,19 +3284,22 @@ export const KeyTypeSchema: GenEnum<KeyType> = /*@__PURE__*/
  */
 export const Role = {
   /**
+   * No role: a grant of write grants only (see the grants of the same message), such as
+   * tasks.write without read.
+   *
    * @generated from enum value: ROLE_UNSPECIFIED = 0;
    */
   UNSPECIFIED: 0,
 
   /**
-   * Every method.
+   * Every method (network.admin).
    *
    * @generated from enum value: ROLE_ADMIN = 1;
    */
   ADMIN: 1,
 
   /**
-   * Read methods, and the member's own sessions and credentials.
+   * Read methods, and the member's own sessions and credentials (read).
    *
    * @generated from enum value: ROLE_MEMBER = 2;
    */

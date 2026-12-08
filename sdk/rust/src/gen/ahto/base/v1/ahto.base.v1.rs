@@ -175,6 +175,12 @@ pub struct GetInfoResponse {
     /// empty when the last stop was clean or there is none on record.
     #[prost(string, tag="18")]
     pub last_unclean_stop: ::prost::alloc::string::String,
+    /// The grants the caller holds, by name ("read", "tasks.write", ...; atlas/rfc/0047),
+    /// network-wide or on a resource pattern; network.admin lists every grant. Empty for a
+    /// call with no session and when the gateway serves no identity. It is per caller:
+    /// denied_rpcs stays the operator's list.
+    #[prost(string, repeated, tag="19")]
+    pub grants: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ParsedLanguage is one language the build parses.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
