@@ -110,7 +110,7 @@ them the job logs that it skipped and ends green. `CREDENTIALS.md` in the reposi
 is the one inventory: what each secret and variable is, where it lives, what it may do, when it
 was last set and how to rotate it. A secret cannot be read back, so run checks that need one in
 the workflow that holds it. `.github/workflows/ops-check.yml` is that workflow for the one-off checks (bucket lifecycle,
-bundle probe and doctor, tap token); run it with `gh workflow run ops-check.yml --ref main`. `-f build=true` builds ahto from the checked-out ref and runs the probe and doctor with that binary, so a fix is proven before its tag; `-f apt_dry=true` also builds the .deb, signs the apt repository and verifies it, uploading nothing.
+bundle probe and doctor, tap token: its own Contents write is proven by a ref create at an all-zero sha that GitHub must refuse, so nothing is written); run it with `gh workflow run ops-check.yml --ref main`. `-f build=true` builds ahto from the checked-out ref and runs the probe and doctor with that binary, so a fix is proven before its tag; `-f apt_dry=true` also builds the .deb, signs the apt repository and verifies it, uploading nothing.
 
 An EU bucket needs two things (Cloudflare R2 docs, read 2026-12-08): `AHTO_PUBLISH_S3_ENDPOINT`
 is the `https://<account>.eu.r2.cloudflarestorage.com` host, and `AHTO_PUBLISH_R2_JURISDICTION`

@@ -2,8 +2,8 @@
 # run where the secrets live (the `release` environment), so none of them needs a person's
 # terminal. Nothing here publishes or changes a setting, and the tap check writes nothing. The
 # bundle probe does write: it uploads about 20 MiB under probe-<random>/ in the bucket, which the
-# temporary credentials cannot always delete; the lifecycle rule expire-bundle-probe-objects
-# (scripts/r2-lifecycle.json) removes them after a day.
+# publisher token cannot always delete (R2 signs with the API token's own key pair); the
+# lifecycle rule expire-bundle-probe-objects (scripts/r2-lifecycle.json) removes them after a day.
 #   gh workflow run ops-check.yml --ref main            (optional: -f version=v0.2.0)
 # Three checks, each its own step and its own section of the step summary; a failed one does
 # not hide the others. Values are never printed: the secrets are in the env of the step that
@@ -18,8 +18,9 @@
 #      upload leg is NOT run: `ahto bundle upload-apt` writes only under apt/, which users read, and
 #      has no other prefix, so a dry upload would publish. The credential exchange it needs is the
 #      one the bundle probe already exercises.
-#   3. whether AHTO_TAP_TOKEN can push to inorbithr/homebrew-tap, read only: the repository's
-#      permissions.push, the main ref and the pull request list (Pull requests read).
+#   3. whether AHTO_TAP_TOKEN can push to inorbithr/homebrew-tap, writing nothing: a ref create
+#      at an all-zero sha (422 "Object does not exist" proves the token's own Contents write; 403
+#      or 404 means none), the main ref and the pull request list (Pull requests read).
 # The `release` environment only lets the tags v* and the branches named in its deployment
 # rules in (#597): `main` must be one of them for this run to start (CREDENTIALS.md).
 name: ops-check
@@ -183,9 +184,10 @@ jobs:
             echo "- ok: .deb built from the built binary, repository signed, InRelease and Release.gpg verify against ahto.gpg"
           } >>"$GITHUB_STEP_SUMMARY"
 
-      # 3. The tap token, read only: nothing is written to the tap. The repository answer lists the
-      # token's permissions (push must be true: Contents write), the main ref is read, and the pull
-      # request list is read (Pull requests read). Only HTTP statuses and yes/no go to the summary.
+      # 3. The tap token: nothing is written to the tap. Contents write is proven by a ref create
+      # at the all-zero sha that GitHub must refuse (422 Object does not exist = the right is
+      # there; 403 or 404 = it is not), the main ref is read, and the pull request list is read
+      # (Pull requests read). Only HTTP statuses, GitHub's error text and yes/no go to the summary.
       - id: tap
         if: ${{ !cancelled() && steps.gate-tap.outputs.run == 'true' }}
         timeout-minutes: 3
@@ -200,16 +202,43 @@ jobs:
             exit 1
           }
           {
-            echo "### Tap token check ($TAP_REPO, read only)"
+            echo "### Tap token check ($TAP_REPO, nothing written)"
             echo
           } >>"$GITHUB_STEP_SUMMARY"
-          push="$(gh api "repos/$TAP_REPO" --jq .permissions.push 2>"$err")" || fail "read the repository"
-          if [ "$push" != true ]; then
-            echo "- FAILED: the token has no push permission on the tap (permissions.push=$push)" >>"$GITHUB_STEP_SUMMARY"
-            echo "::error::AHTO_TAP_TOKEN has no push permission on $TAP_REPO"
+          # The token's own Contents write, proven without writing (#1273). permissions.push on the
+          # repository answers for the token OWNER's role, so a Contents-read fine-grained token
+          # would still show true. Instead ask for a write that must fail for another reason:
+          # create a ref at the all-zero sha. GitHub checks the right first: 422 "Object does not
+          # exist" means the right was there and only the sha was refused (nothing is created);
+          # 403 or 404 means no write right. Any other answer is not proof and fails the step.
+          ref="refs/heads/ops-check-probe"
+          zero="0000000000000000000000000000000000000000"
+          out="$(gh api -i -X POST "repos/$TAP_REPO/git/refs" -f ref="$ref" -f sha="$zero" 2>"$err")" && {
+            echo "::error::the zero-sha ref probe was ACCEPTED on $TAP_REPO; this must never happen, check the tap for $ref"
+            echo "- FAILED: the zero-sha probe was accepted (unexpected, check the tap for $ref)" >>"$GITHUB_STEP_SUMMARY"
             exit 1
+          }
+          code="$(printf '%s\n' "$out" | sed -n '1s/^HTTP[^ ]* \([0-9]*\).*/\1/p')"
+          msg="$(printf '%s\n' "$out" | tail -n 1 | jq -r '.message // empty' 2>/dev/null || true)"
+          accepted="$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Xx]-[Aa]ccepted-[Gg]ithub-[Pp]ermissions: *//p' | head -1)"
+          if [ -n "$accepted" ]; then
+            echo "- GitHub says this call needs: $accepted" >>"$GITHUB_STEP_SUMMARY"
           fi
-          echo "- ok: the token has push permission (Contents write)" >>"$GITHUB_STEP_SUMMARY"
+          case "$code:$msg" in
+            "422:Object does not exist")
+              echo "- ok: the token has Contents write (the write probe was refused only for its all-zero sha: $code $msg)" >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            403:* | 404:*)
+              echo "- FAILED: the token has no Contents write on the tap (probe answered $code: $msg)" >>"$GITHUB_STEP_SUMMARY"
+              echo "::error::AHTO_TAP_TOKEN has no Contents write on $TAP_REPO (probe answered $code)"
+              exit 1
+              ;;
+            *)
+              echo "- FAILED: the write probe answered $code: $msg (not the expected 422 Object does not exist, so no proof either way)" >>"$GITHUB_STEP_SUMMARY"
+              echo "::error::tap write probe inconclusive: $code $msg"
+              exit 1
+              ;;
+          esac
           gh api "repos/$TAP_REPO/git/ref/heads/main" --jq .object.sha >/dev/null 2>"$err" || fail "read main"
           echo "- ok: read main of the tap" >>"$GITHUB_STEP_SUMMARY"
           gh pr list --repo "$TAP_REPO" --state all --limit 1 --json number >/dev/null 2>"$err" || fail "list pull requests"
