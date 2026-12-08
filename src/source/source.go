@@ -431,7 +431,7 @@ func (s *Server) swap(st *state) {
 		// A one-shot command (ahto function call, query sql) opens the lake on its first call
 		// and never Starts: it reads one repository and exits, so walking the heads of every
 		// repository beside its query only slows it (a CPU profile of explain_symbol
-		// section=definition, 2026-12-07, Study 0055). Only Start warms.
+		// section=definition, 2026-12-07, Study 0058). Only Start warms.
 		if s.warming.Load() {
 			st.users.Add(1) // retire waits for the warm-up as for a call
 			go func() {
