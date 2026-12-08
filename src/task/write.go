@@ -44,8 +44,8 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 			if p == nil {
 				return refusal(ruleMissing, "there is no parent task "+parent, parent)
 			}
-			if isClosed(p.State) {
-				return refusal(ruleParentClosed, "the parent task is "+p.State+"; a new task under it would be open work in a closed task: reopen the parent with SetState first", parent)
+			if err := openParent(p); err != nil {
+				return err
 			}
 		}
 		id := ulid.New(time.Now())
@@ -71,6 +71,15 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		return nil, err
 	}
 	return &taskv1.AddTaskResponse{Task: out.proto()}, nil
+}
+
+// openParent is the parent_closed guard: open work does not go under a done or dropped
+// parent, whether it is added there (AddTask) or moved there (MoveTask).
+func openParent(p *row) error {
+	if isClosed(p.State) {
+		return refusal(ruleParentClosed, "the parent task is "+p.State+"; open work under it would sit in a closed task: reopen the parent with SetState first", p.ID)
+	}
+	return nil
 }
 
 func list(l []string) []string {
@@ -181,6 +190,12 @@ func (st *Store) MoveTask(ctx context.Context, req *taskv1.MoveTaskRequest) (*ta
 			}
 			if p == nil {
 				return refusal(ruleMissing, "there is no parent task "+parent, parent)
+			}
+			// A closed task may sit under a closed parent, and a reorder under the same parent is no new placement.
+			if !isClosed(r.State) && parent != r.ParentID {
+				if err := openParent(p); err != nil {
+					return err
+				}
 			}
 			cyc, err := under(w.m, parent, r.ID)
 			if err != nil {
