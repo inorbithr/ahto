@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -45,46 +46,40 @@ func TestListenTarget(t *testing.T) {
 	}
 }
 
-func TestPresentLink(t *testing.T) {
+func TestOpenLink(t *testing.T) {
 	const link = "http://127.0.0.1:8088/#abc123"
 	orig := openBrowser
 	t.Cleanup(func() { openBrowser = orig })
 
-	t.Run("print only prints a QR and opens nothing", func(t *testing.T) {
-		openBrowser = func(string) error { t.Fatal("opened a browser"); return nil }
-		var b strings.Builder
-		presentLink(&b, link, true, false)
-		if !strings.Contains(b.String(), "scan to sign in") || !strings.ContainsAny(b.String(), "█▀▄") {
-			t.Errorf("no QR in %q", b.String())
-		}
-	})
-	t.Run("no QR when stdout is not a terminal", func(t *testing.T) {
-		openBrowser = func(string) error { return nil }
-		var b strings.Builder
-		presentLink(&b, link, false, true)
-		if strings.Contains(b.String(), "scan to sign in") || strings.ContainsAny(b.String(), "█▀▄") {
-			t.Errorf("QR printed to a non-terminal: %q", b.String())
-		}
-	})
-	t.Run("opens the link", func(t *testing.T) {
+	t.Run("opens the link and prints no QR", func(t *testing.T) {
 		var got string
 		openBrowser = func(l string) error { got = l; return nil }
-		presentLink(&strings.Builder{}, link, true, true)
-		if got != link {
-			t.Errorf("opened %q, want %q", got, link)
+		var b strings.Builder
+		openLink(&b, link)
+		if got != link || b.Len() != 0 {
+			t.Errorf("opened %q, printed %q", got, b.String())
 		}
 	})
 	t.Run("a failed open is a note, not an error", func(t *testing.T) {
 		openBrowser = func(string) error { return errors.New("no xdg-open") }
 		var b strings.Builder
-		presentLink(&b, link, true, true)
+		openLink(&b, link)
 		if !strings.Contains(b.String(), "could not open a browser: no xdg-open") {
 			t.Errorf("no note in %q", b.String())
 		}
 	})
-	t.Run("not a terminal means no auto-open", func(t *testing.T) {
-		if canOpenBrowser() {
-			t.Skip("tests run on a terminal")
+	t.Run("a pipe is not a terminal, so no auto-open", func(t *testing.T) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		defer w.Close()
+		orig := os.Stdout
+		os.Stdout = w
+		defer func() { os.Stdout = orig }()
+		if stdoutIsTerminal() || canOpenBrowser() {
+			t.Error("a pipe counted as a terminal")
 		}
 	})
 }

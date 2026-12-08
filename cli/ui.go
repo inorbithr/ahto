@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	qrcode "github.com/skip2/go-qrcode"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/protobuf/proto"
 
@@ -39,12 +38,12 @@ func UICommand() *ucli.Command {
 			"challenge with this node's key, over loopback, and prints a code that works once, for " +
 			"five minutes, from this machine only. A new code replaces the last. A gateway with " +
 			"protocol.allow_remote set mints none. It opens the sign-in address in the default " +
-			"browser when it can (best effort, never an error), and prints the code, the address and " +
-			"a QR of it for a phone. --print only prints; --url puts another origin in the address " +
-			"and the QR.",
+			"browser when it can (best effort, never an error), and prints the code and the address. " +
+			"It signs this machine's browser in; a phone signs in through an invite link (planned). " +
+			"--print only prints; --url puts another origin in the address.",
 		Flags: []ucli.Flag{listenFlag,
-			&ucli.BoolFlag{Name: "print", Usage: "print the code, address and QR; do not open a browser"},
-			&ucli.StringFlag{Name: "url", Usage: "origin a phone or browser reaches the gateway at (default: the address this machine dials)"},
+			&ucli.BoolFlag{Name: "print", Usage: "print the code and address; do not open a browser"},
+			&ucli.StringFlag{Name: "url", Usage: "origin the browser reaches the gateway at (default: the address this machine dials)"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			base, err := gatewayBase(ctx, cmd)
@@ -63,36 +62,23 @@ func UICommand() *ucli.Command {
 			link := origin + "/#" + res.GetCode()
 			_, _ = fmt.Fprintf(w, "code: %s (works once, until %s)\nopen: %s\n",
 				res.GetCode(), res.GetExpiresAt().AsTime().Local().Format(time.TimeOnly), link)
-			presentLink(w, link, stdoutIsTerminal(), !cmd.Bool("print") && canOpenBrowser())
+			if !cmd.Bool("print") && canOpenBrowser() {
+				openLink(w, link)
+			}
 			return nil
 		},
 	}
 }
 
-// presentLink prints the QR of link when qr is set (a terminal) and, when open is set, tries
-// the browser: a failure is a note, never an error.
-func presentLink(w io.Writer, link string, qr, open bool) {
-	if qr {
-		printQR(w, link)
-	}
-	if open {
-		if err := openBrowser(link); err != nil {
-			_, _ = fmt.Fprintf(w, "(could not open a browser: %v)\n", err)
-		}
+// openLink tries the browser on link: a failure is a note, never an error.
+func openLink(w io.Writer, link string) {
+	if err := openBrowser(link); err != nil {
+		_, _ = fmt.Fprintf(w, "(could not open a browser: %v)\n", err)
 	}
 }
 
-// printQR writes a terminal QR of link to w, and nothing when it cannot be encoded.
-func printQR(w io.Writer, link string) {
-	q, err := qrcode.New(link, qrcode.Low)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintf(w, "\nscan to sign in on a phone:\n%s", q.ToSmallString(false))
-}
-
-// stdoutIsTerminal reports whether stdout is a terminal: a QR is drawn for a person, not
-// for a pipe, a log or `docker exec` without a tty.
+// stdoutIsTerminal reports whether stdout is a terminal, not a pipe, a log or `docker exec`
+// without a tty.
 func stdoutIsTerminal() bool {
 	fi, err := os.Stdout.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
