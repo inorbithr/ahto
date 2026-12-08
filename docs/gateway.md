@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are eleven backends, all inside the process, and 121 rpcs (`/readyz`
+With no configuration there are eleven backends, all inside the process, and 122 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a twelfth backend, the identity service (`cli/settings.go`). The
@@ -400,6 +400,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `UpdateTask` | `PATCH /v1/tasks/{id}` | the fields in `update_mask` |
 | `MoveTask` | `POST /v1/tasks/{id}/move` | to another parent or place among siblings |
 | `SetState` | `POST /v1/tasks/{id}/state` | the state, with evidence, a pull request or a reason |
+| `CreateTaskIssue` | `POST /v1/tasks/{id}/issue` | files a GitHub issue for a task on request and links it; `AddTask` does the same with `issue_create` |
 | `SyncIssues` | `POST /v1/tasks/sync-issues` | one pass of the issue sync: linked tasks and their GitHub issues kept in step |
 | `AddLink`, `RemoveLink` | `POST /v1/tasks/{from_id}/links`, `.../links/remove` | `depends_on`, `relates`, `duplicates` |
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |

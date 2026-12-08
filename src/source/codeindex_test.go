@@ -1,11 +1,13 @@
 package source
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -167,5 +169,47 @@ func TestCodeIndexCacheKeepsALargeIndex(t *testing.T) {
 	}
 	if _, ok := c.get("big2"); !ok {
 		t.Fatal("the newest index was not kept")
+	}
+}
+
+// TestCodeIndexTooBigStopsAtLimit: a build that hits its limit on a head whose blobs fill
+// git's pipe ends at once, not when git's timeout does, and keeps nothing (#1174).
+func TestCodeIndexTooBigStopsAtLimit(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	for i := range 24 {
+		b := make([]byte, 256<<10)
+		for j := range b {
+			b[j] = byte(((j*131 + i*17) ^ (j >> 5)) | 1) // text: no NUL, no repeat for git to delta
+		}
+		if err := os.WriteFile(filepath.Join(w, fmt.Sprintf("f%02d.txt", i)), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Git(t, w, "add", "-A")
+	gittest.Git(t, w, "commit", "-q", "-m", "big")
+	bare := gittest.Bare(t, w)
+	var s git.Settings
+	s.SetDefaults()
+	r, err := git.NewRunner(s, git.Target{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := git.OID(gittest.Git(t, bare, "rev-parse", "HEAD"))
+	done := make(chan *codeIndex, 1)
+	go func() {
+		x, err := buildCodeIndex(t.Context(), r, bare, head, 1<<20, nil)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- x
+	}()
+	select {
+	case x := <-done:
+		if x == nil || !x.tooBig || len(x.text) != 0 {
+			t.Fatalf("index over the limit: %+v", x)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the build did not end at its limit: it waits for a git nobody reads")
 	}
 }

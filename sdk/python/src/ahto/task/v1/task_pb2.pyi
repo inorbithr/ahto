@@ -302,7 +302,7 @@ class TreeNode(_message.Message):
     def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., depth: _Optional[int] = ..., rollup: _Optional[_Union[Rollup, _Mapping]] = ...) -> None: ...
 
 class AddTaskRequest(_message.Message):
-    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id", "issue")
+    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id", "issue", "issue_create")
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
@@ -318,6 +318,7 @@ class AddTaskRequest(_message.Message):
     BEFORE_ID_FIELD_NUMBER: _ClassVar[int]
     AFTER_ID_FIELD_NUMBER: _ClassVar[int]
     ISSUE_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_CREATE_FIELD_NUMBER: _ClassVar[int]
     parent_id: str
     title: str
     body: str
@@ -333,13 +334,30 @@ class AddTaskRequest(_message.Message):
     before_id: str
     after_id: str
     issue: IssueRef
-    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ...) -> None: ...
+    issue_create: bool
+    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ..., issue: _Optional[_Union[IssueRef, _Mapping]] = ..., issue_create: _Optional[bool] = ...) -> None: ...
 
 class AddTaskResponse(_message.Message):
-    __slots__ = ("task",)
+    __slots__ = ("task", "issue_error")
     TASK_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_ERROR_FIELD_NUMBER: _ClassVar[int]
     task: Task
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+    issue_error: str
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., issue_error: _Optional[str] = ...) -> None: ...
+
+class CreateTaskIssueRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class CreateTaskIssueResponse(_message.Message):
+    __slots__ = ("task", "created")
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    CREATED_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    created: bool
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., created: _Optional[bool] = ...) -> None: ...
 
 class UpdateTaskRequest(_message.Message):
     __slots__ = ("id", "expected_version", "task", "update_mask")

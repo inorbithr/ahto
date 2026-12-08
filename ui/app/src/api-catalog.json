@@ -995,7 +995,14 @@
     "name": "AddTask",
     "method": "POST",
     "path": "/v1/tasks",
-    "description": "Adds a task. Without parent_id it is a new project. It goes last among its\nsiblings unless before_id or after_id names a sibling to stand next to. The state\nis backlog unless given; it cannot start as done or dropped."
+    "description": "Adds a task. Without parent_id it is a new project. It goes last among its\nsiblings unless before_id or after_id names a sibling to stand next to. The state\nis backlog unless given; it cannot start as done or dropped. With issue_create it\nalso files a GitHub issue with the node's credentials, which needs network.admin."
+  },
+  {
+    "tag": "task",
+    "name": "CreateTaskIssue",
+    "method": "POST",
+    "path": "/v1/tasks/{id}/issue",
+    "description": "Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the\nbody, the acceptance lines as a checklist and a marker line go to the repository of the\ntask's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue\nan earlier try filed by its marker and links it: one issue per task."
   },
   {
     "tag": "task",

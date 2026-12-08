@@ -30,26 +30,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TaskService_ListTasks_FullMethodName   = "/ahto.task.v1.TaskService/ListTasks"
-	TaskService_GetTask_FullMethodName     = "/ahto.task.v1.TaskService/GetTask"
-	TaskService_GetTree_FullMethodName     = "/ahto.task.v1.TaskService/GetTree"
-	TaskService_AddTask_FullMethodName     = "/ahto.task.v1.TaskService/AddTask"
-	TaskService_UpdateTask_FullMethodName  = "/ahto.task.v1.TaskService/UpdateTask"
-	TaskService_MoveTask_FullMethodName    = "/ahto.task.v1.TaskService/MoveTask"
-	TaskService_SetState_FullMethodName    = "/ahto.task.v1.TaskService/SetState"
-	TaskService_AddLink_FullMethodName     = "/ahto.task.v1.TaskService/AddLink"
-	TaskService_RemoveLink_FullMethodName  = "/ahto.task.v1.TaskService/RemoveLink"
-	TaskService_AddComment_FullMethodName  = "/ahto.task.v1.TaskService/AddComment"
-	TaskService_RemoveTask_FullMethodName  = "/ahto.task.v1.TaskService/RemoveTask"
-	TaskService_ListHistory_FullMethodName = "/ahto.task.v1.TaskService/ListHistory"
-	TaskService_ListNext_FullMethodName    = "/ahto.task.v1.TaskService/ListNext"
-	TaskService_PlanTasks_FullMethodName   = "/ahto.task.v1.TaskService/PlanTasks"
-	TaskService_GetChain_FullMethodName    = "/ahto.task.v1.TaskService/GetChain"
-	TaskService_ListLate_FullMethodName    = "/ahto.task.v1.TaskService/ListLate"
-	TaskService_WatchTasks_FullMethodName  = "/ahto.task.v1.TaskService/WatchTasks"
-	TaskService_SyncIssues_FullMethodName  = "/ahto.task.v1.TaskService/SyncIssues"
-	TaskService_Export_FullMethodName      = "/ahto.task.v1.TaskService/Export"
-	TaskService_Import_FullMethodName      = "/ahto.task.v1.TaskService/Import"
+	TaskService_ListTasks_FullMethodName       = "/ahto.task.v1.TaskService/ListTasks"
+	TaskService_GetTask_FullMethodName         = "/ahto.task.v1.TaskService/GetTask"
+	TaskService_GetTree_FullMethodName         = "/ahto.task.v1.TaskService/GetTree"
+	TaskService_AddTask_FullMethodName         = "/ahto.task.v1.TaskService/AddTask"
+	TaskService_UpdateTask_FullMethodName      = "/ahto.task.v1.TaskService/UpdateTask"
+	TaskService_MoveTask_FullMethodName        = "/ahto.task.v1.TaskService/MoveTask"
+	TaskService_SetState_FullMethodName        = "/ahto.task.v1.TaskService/SetState"
+	TaskService_AddLink_FullMethodName         = "/ahto.task.v1.TaskService/AddLink"
+	TaskService_RemoveLink_FullMethodName      = "/ahto.task.v1.TaskService/RemoveLink"
+	TaskService_AddComment_FullMethodName      = "/ahto.task.v1.TaskService/AddComment"
+	TaskService_RemoveTask_FullMethodName      = "/ahto.task.v1.TaskService/RemoveTask"
+	TaskService_ListHistory_FullMethodName     = "/ahto.task.v1.TaskService/ListHistory"
+	TaskService_ListNext_FullMethodName        = "/ahto.task.v1.TaskService/ListNext"
+	TaskService_PlanTasks_FullMethodName       = "/ahto.task.v1.TaskService/PlanTasks"
+	TaskService_GetChain_FullMethodName        = "/ahto.task.v1.TaskService/GetChain"
+	TaskService_ListLate_FullMethodName        = "/ahto.task.v1.TaskService/ListLate"
+	TaskService_WatchTasks_FullMethodName      = "/ahto.task.v1.TaskService/WatchTasks"
+	TaskService_SyncIssues_FullMethodName      = "/ahto.task.v1.TaskService/SyncIssues"
+	TaskService_CreateTaskIssue_FullMethodName = "/ahto.task.v1.TaskService/CreateTaskIssue"
+	TaskService_Export_FullMethodName          = "/ahto.task.v1.TaskService/Export"
+	TaskService_Import_FullMethodName          = "/ahto.task.v1.TaskService/Import"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -73,7 +74,8 @@ type TaskServiceClient interface {
 	GetTree(ctx context.Context, in *GetTreeRequest, opts ...grpc.CallOption) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
-	// is backlog unless given; it cannot start as done or dropped.
+	// is backlog unless given; it cannot start as done or dropped. With issue_create it
+	// also files a GitHub issue with the node's credentials, which needs network.admin.
 	AddTask(ctx context.Context, in *AddTaskRequest, opts ...grpc.CallOption) (*AddTaskResponse, error)
 	// Changes the fields update_mask names, to their values in task. Fields the mask does
 	// not name keep their values. The state, the parent and the place are changed with
@@ -130,6 +132,11 @@ type TaskServiceClient interface {
 	// its pull request moved, and mirrors a dropped or done task back to the issue. With
 	// task_id, only that task.
 	SyncIssues(ctx context.Context, in *SyncIssuesRequest, opts ...grpc.CallOption) (*SyncIssuesResponse, error)
+	// Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+	// body, the acceptance lines as a checklist and a marker line go to the repository of the
+	// task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+	// an earlier try filed by its marker and links it: one issue per task.
+	CreateTaskIssue(ctx context.Context, in *CreateTaskIssueRequest, opts ...grpc.CallOption) (*CreateTaskIssueResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
 	// another node, and the tree, the links and the history come back the same.
 	Export(ctx context.Context, in *ExportRequest, opts ...grpc.CallOption) (*ExportResponse, error)
@@ -336,6 +343,16 @@ func (c *taskServiceClient) SyncIssues(ctx context.Context, in *SyncIssuesReques
 	return out, nil
 }
 
+func (c *taskServiceClient) CreateTaskIssue(ctx context.Context, in *CreateTaskIssueRequest, opts ...grpc.CallOption) (*CreateTaskIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateTaskIssueResponse)
+	err := c.cc.Invoke(ctx, TaskService_CreateTaskIssue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) Export(ctx context.Context, in *ExportRequest, opts ...grpc.CallOption) (*ExportResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ExportResponse)
@@ -377,7 +394,8 @@ type TaskServiceServer interface {
 	GetTree(context.Context, *GetTreeRequest) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
-	// is backlog unless given; it cannot start as done or dropped.
+	// is backlog unless given; it cannot start as done or dropped. With issue_create it
+	// also files a GitHub issue with the node's credentials, which needs network.admin.
 	AddTask(context.Context, *AddTaskRequest) (*AddTaskResponse, error)
 	// Changes the fields update_mask names, to their values in task. Fields the mask does
 	// not name keep their values. The state, the parent and the place are changed with
@@ -434,6 +452,11 @@ type TaskServiceServer interface {
 	// its pull request moved, and mirrors a dropped or done task back to the issue. With
 	// task_id, only that task.
 	SyncIssues(context.Context, *SyncIssuesRequest) (*SyncIssuesResponse, error)
+	// Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+	// body, the acceptance lines as a checklist and a marker line go to the repository of the
+	// task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+	// an earlier try filed by its marker and links it: one issue per task.
+	CreateTaskIssue(context.Context, *CreateTaskIssueRequest) (*CreateTaskIssueResponse, error)
 	// Exports the node's op log: every op, oldest first. Import reads it back, here or on
 	// another node, and the tree, the links and the history come back the same.
 	Export(context.Context, *ExportRequest) (*ExportResponse, error)
@@ -504,6 +527,9 @@ func (UnimplementedTaskServiceServer) WatchTasks(*WatchTasksRequest, grpc.Server
 }
 func (UnimplementedTaskServiceServer) SyncIssues(context.Context, *SyncIssuesRequest) (*SyncIssuesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SyncIssues not implemented")
+}
+func (UnimplementedTaskServiceServer) CreateTaskIssue(context.Context, *CreateTaskIssueRequest) (*CreateTaskIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateTaskIssue not implemented")
 }
 func (UnimplementedTaskServiceServer) Export(context.Context, *ExportRequest) (*ExportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Export not implemented")
@@ -849,6 +875,24 @@ func _TaskService_SyncIssues_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_CreateTaskIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateTaskIssueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).CreateTaskIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_CreateTaskIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).CreateTaskIssue(ctx, req.(*CreateTaskIssueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_Export_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExportRequest)
 	if err := dec(in); err != nil {
@@ -959,6 +1003,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SyncIssues",
 			Handler:    _TaskService_SyncIssues_Handler,
+		},
+		{
+			MethodName: "CreateTaskIssue",
+			Handler:    _TaskService_CreateTaskIssue_Handler,
 		},
 		{
 			MethodName: "Export",

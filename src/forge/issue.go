@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Issue is a GitHub issue as the task sync reads it.
@@ -32,6 +34,7 @@ type ghIssue struct {
 	Number      int64  `json:"number"`
 	HTMLURL     string `json:"html_url"`
 	Title       string `json:"title"`
+	Body        string `json:"body"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason"`
 	PullRequest *struct {
@@ -179,4 +182,66 @@ func ParseIssueRef(s string) (repo string, n int64, err error) {
 // IssueURL is the web address of issue n of the repository key.
 func IssueURL(repo string, n int64) string {
 	return "https://" + repo + "/issues/" + strconv.FormatInt(n, 10)
+}
+
+// NewIssue is an issue to file.
+type NewIssue struct {
+	Title  string
+	Body   string
+	Labels []string
+}
+
+// CreateIssue files an issue in the repository key and returns its number and web address.
+// It is the one create call ahto makes; the caller looks for an earlier try first
+// (FindIssue).
+func (c *Client) CreateIssue(ctx context.Context, repo string, in NewIssue) (int64, string, error) {
+	owner, name, ok := GitHubRepo(repo)
+	if !ok {
+		return 0, "", fmt.Errorf("%q is not a GitHub repository", repo)
+	}
+	req := map[string]any{"title": in.Title, "body": in.Body}
+	if len(in.Labels) > 0 {
+		req["labels"] = in.Labels
+	}
+	body, _ := json.Marshal(req)
+	var out ghIssue
+	if _, err := send(ctx, c.client(), http.MethodPost, c.api()+"/repos/"+owner+"/"+name+"/issues", c.token(), body, &out); err != nil {
+		return 0, "", err
+	}
+	return out.Number, out.HTMLURL, nil
+}
+
+// FindIssue is the issue of the repository key whose body holds marker, or 0. It asks the
+// search index first, and, because the index lags a new issue by seconds, scans the
+// issues changed since since as well. A pull request is never the answer.
+func (c *Client) FindIssue(ctx context.Context, repo, marker, term string, since time.Time) (int64, string, error) {
+	owner, name, ok := GitHubRepo(repo)
+	if !ok {
+		return 0, "", fmt.Errorf("%q is not a GitHub repository", repo)
+	}
+	match := func(items []ghIssue) (int64, string) {
+		for _, it := range items {
+			if it.PullRequest == nil && strings.Contains(it.Body, marker) {
+				return it.Number, it.HTMLURL
+			}
+		}
+		return 0, ""
+	}
+	var found struct {
+		Items []ghIssue `json:"items"`
+	}
+	q := url.QueryEscape(term + " repo:" + owner + "/" + name + " in:body is:issue")
+	if _, err := GetJSON(ctx, c.client(), c.api()+"/search/issues?per_page=10&q="+q, c.token(), &found); err != nil {
+		return 0, "", err
+	}
+	if n, u := match(found.Items); n != 0 {
+		return n, u, nil
+	}
+	var recent []ghIssue
+	list := c.api() + "/repos/" + owner + "/" + name + "/issues?state=all&since=" + url.QueryEscape(since.UTC().Format(time.RFC3339))
+	if err := pagesOf(ctx, c, list, &recent); err != nil {
+		return 0, "", err
+	}
+	n, u := match(recent)
+	return n, u, nil
 }

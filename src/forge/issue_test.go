@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseIssueRef(t *testing.T) {
@@ -85,5 +87,46 @@ func TestGetIssueAndWrites(t *testing.T) {
 	}
 	if _, err := c.GetIssue(context.Background(), "gitlab.com/acme/app", 7); err == nil {
 		t.Error("a GitLab repository was read as GitHub")
+	}
+}
+
+// TestFindIssueSurvivesSearchLag: the search index has not seen the new issue yet, the
+// scan of recently changed issues has, and a pull request that carries the marker is
+// never the answer.
+func TestFindIssueSurvivesSearchLag(t *testing.T) {
+	const marker = "<!-- ahto-task:01ABC -->"
+	var created map[string]any
+	var searches, lists int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/search/issues", func(w http.ResponseWriter, r *http.Request) {
+		searches++
+		if q := r.URL.Query().Get("q"); !strings.Contains(q, "repo:acme/app") || !strings.Contains(q, "01ABC") {
+			t.Errorf("search q = %q", q)
+		}
+		_, _ = io.WriteString(w, `{"items":[]}`) // the index lags
+	})
+	mux.HandleFunc("/repos/acme/app/issues", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&created)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"number":5,"html_url":"https://github.com/acme/app/issues/5"}`)
+			return
+		}
+		lists++
+		if r.URL.Query().Get("since") == "" || r.URL.Query().Get("state") != "all" {
+			t.Errorf("list query = %q", r.URL.RawQuery)
+		}
+		_, _ = io.WriteString(w, `[{"number":4,"html_url":"p","body":"`+marker+`","pull_request":{"url":"x"}},{"number":5,"html_url":"https://github.com/acme/app/issues/5","body":"text\n`+marker+`"}]`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), GitHubAPI: srv.URL, GitHubToken: "t0ken"}
+	n, url, err := c.CreateIssue(context.Background(), "github.com/acme/app", NewIssue{Title: "t", Body: "b", Labels: []string{"docs"}})
+	if err != nil || n != 5 || url == "" || created["title"] != "t" || created["labels"] == nil {
+		t.Fatalf("create: %d %q %v %v", n, url, err, created)
+	}
+	n, _, err = c.FindIssue(context.Background(), "github.com/acme/app", marker, "01ABC", time.Now().Add(-time.Hour))
+	if err != nil || n != 5 || searches != 1 || lists != 1 {
+		t.Errorf("find = %d %v (searches %d, lists %d), want issue 5 through the scan", n, err, searches, lists)
 	}
 }

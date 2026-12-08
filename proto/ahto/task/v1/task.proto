@@ -49,7 +49,8 @@ service TaskService {
   }
   // Adds a task. Without parent_id it is a new project. It goes last among its
   // siblings unless before_id or after_id names a sibling to stand next to. The state
-  // is backlog unless given; it cannot start as done or dropped.
+  // is backlog unless given; it cannot start as done or dropped. With issue_create it
+  // also files a GitHub issue with the node's credentials, which needs network.admin.
   rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
     option (ahto.base.v1.needs) = NEED_TASKS_WRITE;
     option (google.api.http) = {
@@ -188,6 +189,21 @@ service TaskService {
     };
     option (google.api.http) = {
       post: "/v1/tasks/sync-issues"
+      body: "*"
+    };
+  }
+  // Files a GitHub issue for an existing task and links it (atlas/rfc/0046). The title, the
+  // body, the acceptance lines as a checklist and a marker line go to the repository of the
+  // task's repository_id, which must be listed in tasks.issues.repos. A retry finds the issue
+  // an earlier try filed by its marker and links it: one issue per task.
+  rpc CreateTaskIssue(CreateTaskIssueRequest) returns (CreateTaskIssueResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}/issue"
       body: "*"
     };
   }
@@ -542,12 +558,33 @@ message AddTaskRequest {
   // Link an existing forge issue: set kind, repo and number (the CLI parses owner/repo#123
   // and an issue URL). A link that does not parse is refused and no task is made.
   IssueRef issue = 15;
+  // File a GitHub issue for the task on the repository of repository_id and link it
+  // (atlas/rfc/0046). Only when asked: nothing files an issue by itself. The task is made
+  // even when the issue cannot be (see issue_error). Not with issue. Needs network.admin:
+  // tasks.write alone does not file issues (atlas/rfc/0047).
+  bool issue_create = 16;
 }
 
 // AddTaskResponse is the output of AddTask.
 message AddTaskResponse {
   // The task as it is now.
   Task task = 1;
+  // Why issue_create filed nothing, in words that carry no secret. The task is made anyway.
+  string issue_error = 2;
+}
+
+// CreateTaskIssueRequest is the input of CreateTaskIssue.
+message CreateTaskIssueRequest {
+  // The task. It must have a repository_id and no issue link.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CreateTaskIssueResponse is the output of CreateTaskIssue.
+message CreateTaskIssueResponse {
+  // The task as it is now, with its issue link.
+  Task task = 1;
+  // True when this call filed the issue; false when it found the one an earlier try filed.
+  bool created = 2;
 }
 
 // UpdateTaskRequest is the input of UpdateTask.
