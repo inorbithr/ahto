@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -72,8 +73,8 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
-	if g.opts.Hide != nil {
-		s.AddReceivingMiddleware(g.hideTools)
+	if g.opts.Hide != nil || g.opts.Holds != nil {
+		s.AddReceivingMiddleware(g.shapeList(v))
 	}
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
@@ -96,49 +97,65 @@ const NeedsMeta = "ahto/needs"
 // NeedName is the grant a need names, as the API, the refusal text and the docs spell it
 // (atlas/rfc/0047): "tasks.write" for NEED_TASKS_WRITE; "public" and "session" for the two
 // needs that are not grants.
-func NeedName(n basev1.Need) string {
+func NeedName(n optionsv1.Need) string {
 	switch n {
-	case basev1.Need_NEED_PUBLIC:
+	case optionsv1.Need_NEED_PUBLIC:
 		return "public"
-	case basev1.Need_NEED_SESSION:
+	case optionsv1.Need_NEED_SESSION:
 		return "session"
-	case basev1.Need_NEED_READ:
+	case optionsv1.Need_NEED_READ:
 		return "read"
-	case basev1.Need_NEED_TASKS_WRITE:
+	case optionsv1.Need_NEED_TASKS_WRITE:
 		return "tasks.write"
-	case basev1.Need_NEED_SOURCE_WRITE:
+	case optionsv1.Need_NEED_SOURCE_WRITE:
 		return "source.write"
-	case basev1.Need_NEED_RUNS_DISPATCH:
+	case optionsv1.Need_NEED_RUNS_DISPATCH:
 		return "runs.dispatch"
-	case basev1.Need_NEED_ADMIN:
+	case optionsv1.Need_NEED_ADMIN:
 		return "network.admin"
 	}
 	return ""
 }
 
-// hideTools leaves out of tools/list the tools Options.Hide says the caller may not call
-// (atlas/rfc/0047, D6), so an agent does not try what it would be refused. It hides only:
-// a call by name still reaches Options.Authorize, which decides it.
-func (g *Gateway) hideTools(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		res, err := next(ctx, method, req)
-		list, ok := res.(*mcp.ListToolsResult)
-		if method != "tools/list" || err != nil || !ok {
+// shapeList makes tools/list fit the caller (atlas/rfc/0047, D6): it leaves out the tools
+// Options.Hide says the caller may not call, so an agent does not try what it would be
+// refused, and adds the tools the view does not list that Options.Holds says the caller
+// holds the grant for (task_add_task for a credential with tasks.write), so a client that
+// calls only listed tools can call what it may. A call by name still reaches
+// Options.Authorize, which decides it.
+func (g *Gateway) shapeList(v view) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			list, ok := res.(*mcp.ListToolsResult)
+			if method != "tools/list" || err != nil || !ok {
+				return res, err
+			}
+			c := CallerOf(ctx)
+			hide := map[string]bool{}
+			var add []*mcp.Tool
+			g.viewsMu.Lock()
+			for _, e := range g.entries {
+				switch {
+				case e.rpc == nil:
+				case g.opts.Hide != nil && g.opts.Hide(c, e.rpc):
+					hide[e.full.Name] = true
+				case g.opts.Holds != nil && !v.has(e.full.Name) && g.opts.Holds(c, e.rpc):
+					t, _ := v.form(e)
+					add = append(add, t)
+				}
+			}
+			g.viewsMu.Unlock()
+			if len(hide) > 0 || len(add) > 0 {
+				tools := slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool { return hide[t.Name] })
+				tools = append(tools, add...)
+				slices.SortFunc(tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
+				out := *list
+				out.Tools = tools
+				return &out, nil
+			}
 			return res, err
 		}
-		c := CallerOf(ctx)
-		hide := map[string]bool{}
-		g.viewsMu.Lock()
-		for _, e := range g.entries {
-			if e.rpc != nil && g.opts.Hide(c, e.rpc) {
-				hide[e.full.Name] = true
-			}
-		}
-		g.viewsMu.Unlock()
-		if len(hide) > 0 {
-			list.Tools = slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool { return hide[t.Name] })
-		}
-		return res, err
 	}
 }
 
@@ -217,7 +234,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	if over.Idempotent != nil {
 		tool.Annotations.IdempotentHint = *over.Idempotent
 	}
-	if n := Needs(rpc); n != basev1.Need_NEED_UNSPECIFIED {
+	if n := Needs(rpc); n != optionsv1.Need_NEED_UNSPECIFIED {
 		// What a caller must hold to call it with identity on (atlas/rfc/0047, D6).
 		tool.Meta = mcp.Meta{NeedsMeta: NeedName(n)}
 	}
@@ -490,24 +507,24 @@ func hints(rpc *transcode.Rpc) *basev1.ToolHints {
 }
 
 // Needs is what a caller must hold to call rpc when identity is on: its
-// (ahto.base.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
+// (ahto.options.v1.needs) option, NEED_UNSPECIFIED when it declares none (atlas/rfc/0047).
 // An rpc whose options cannot be read declares none, and the gateway's older rules
 // decide it. It reads the option as hints does, so a backend served by reflection,
 // whose options arrive as unknown bytes, is read the same way.
-func Needs(rpc *transcode.Rpc) basev1.Need {
+func Needs(rpc *transcode.Rpc) optionsv1.Need {
 	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
 	if opts == nil {
-		return basev1.Need_NEED_UNSPECIFIED
+		return optionsv1.Need_NEED_UNSPECIFIED
 	}
-	if !proto.HasExtension(opts, basev1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+	if !proto.HasExtension(opts, optionsv1.E_Needs) && len(opts.ProtoReflect().GetUnknown()) > 0 {
 		b, err := proto.Marshal(opts)
 		again := &descriptorpb.MethodOptions{}
 		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
-			return basev1.Need_NEED_UNSPECIFIED
+			return optionsv1.Need_NEED_UNSPECIFIED
 		}
 		opts = again
 	}
-	n, _ := proto.GetExtension(opts, basev1.E_Needs).(basev1.Need)
+	n, _ := proto.GetExtension(opts, optionsv1.E_Needs).(optionsv1.Need)
 	return n
 }
 

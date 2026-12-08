@@ -15,6 +15,9 @@ export function go(href: string) {
   dispatchEvent(new PopStateEvent("popstate"));
 }
 
+/** A plain left click, which the page handles itself; any other opens the link the browser's way. */
+export const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
 /** The address's path and hash, kept current on back, forward and `go`. */
 export function useLocation() {
   const read = () => ({ path: location.pathname, hash: decodeURIComponent(location.hash.slice(1)) });

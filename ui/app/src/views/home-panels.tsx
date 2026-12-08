@@ -5,7 +5,7 @@
 // The boards (which boxes each tab shows, in what order and how wide) are at the end; views/home-board.tsx lays
 // them out and lets a person rearrange them.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Plus, Settings2 } from "lucide-react";
+import { BookOpen, Plus, Settings2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
 import { RPC, useLoad } from "../api.ts";
@@ -16,6 +16,7 @@ import { agoText, bytesText, dayText, num, plural } from "../format.ts";
 import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
 import type { Board, View } from "../home-layout.ts";
 import { hostOf, hotSpotsOf, lakeMonths, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
+import { go as goTo, plainClick } from "../nav.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
@@ -25,7 +26,9 @@ import {
   feedsState,
   feedsCheck,
   findingsCheck,
+  feedFailed,
   gradeLetter,
+  LEVELS,
   LEVEL_TEXT,
   postureNumbers,
   underFeeds,
@@ -41,8 +44,45 @@ import { AgentMark, useAgents } from "./agent-picker.tsx";
 import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, useJobs } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import { FeedsBanner, GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { FeedsBanner, StatusMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { shortName } from "./workbench.tsx";
+
+// ── The docs entry ──────────────────────────────────────────────────────────────────────────────────────
+
+/** The pages a first visitor wants most; each is a docs page (src/docs-data.ts LAYOUT) or the API explorer. */
+export const DOCS_LINKS: [string, string][] = [
+  ["/docs/mcp", "Connect your agent over MCP"],
+  ["/docs/commands", "The CLI"],
+  ["/docs/api", "API explorer"],
+];
+
+/** A card at the top of Home (and of Welcome) that says what the docs give and links to them (#1213). */
+export function DocsCallout() {
+  // The same handler as the top bar's DocsLink: a plain click moves in the page, any other opens the link the browser's way.
+  const inApp = (href: string) => (e: React.MouseEvent) => {
+    if (!plainClick(e)) return;
+    e.preventDefault();
+    goTo(href);
+  };
+  return (
+    <aside aria-label="Docs" className={cn(CARD, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")}>
+      <BookOpen aria-hidden className="size-5 shrink-0 text-[var(--brand-amber)]" />
+      <div className="min-w-0 flex-1 basis-60">
+        <a href="/docs" onClick={inApp("/docs")} className="text-[14px] font-semibold hover:underline underline-offset-2">
+          Read the docs
+        </a>
+        <p className="text-muted-foreground text-[12.5px] leading-snug">Connect a coding agent, use the CLI and call the API, with every page also as plain Markdown.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {DOCS_LINKS.map(([href, label]) => (
+          <a key={href} href={href} onClick={inApp(href)} className="bg-muted/40 hover:border-foreground/25 inline-flex h-7 items-center rounded-full border px-3 text-[12.5px] transition-colors">
+            {label}
+          </a>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
 // ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
 // Each goes through `cached`, so the tiles and panels that read the same thing share one request a minute.
@@ -111,7 +151,7 @@ const useFunctions = () => useLoad((s) => abortable(cached("home:functions", () 
 
 function useFeeds() {
   const sources = useSources();
-  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
+  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, error: s.error, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
 }
 
 /** The sync state of each repository: syncing now, failed last time, or fine; and the next sync due. */
@@ -180,10 +220,10 @@ function KFindings({ repos }: { repos: RepoLake[] }) {
   const s = postureSum(all.data);
   return (
     <Kpi
-      label="Graded findings"
+      label="Findings"
       value={all.data ? num(s.findings) : "…"}
       level={all.data ? s.level : undefined}
-      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories graded` : "Reading the postures"}
+      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories checked` : "Reading the postures"}
       chart={s.findings ? <SeverityBar counts={s.counts} height={6} what="findings" /> : null}
       onOpen={go(securityAt(repos))}
     />
@@ -248,34 +288,32 @@ function KCrashes() {
   );
 }
 
-const GRADES = ["A", "B", "C", "D", "E", "F"];
-
-/** The first posture whose advisory feeds never synced or are stale (the grades beside it cannot be trusted), if any. */
+/** The first posture whose advisory feeds never synced or are stale (the status beside it cannot be trusted), if any. */
 const feedPosture = (all: readonly RepoPosture[] | null | undefined) => {
   const state = feedsState((all ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds }] : [])))?.feeds;
   return (state && feedNotice(state) && all?.find((x) => x.p?.feeds === state)?.p) || null;
 };
 
 /** The repositories' feeds state as one, the same one the Security lens reads (the postures are cached, so no
- *  new request): what the feeds tiles, Lowest grade and Known exploited agree on. */
+ *  new request): what the feeds tiles, Security status and Known exploited agree on. */
 function useFeedState(repos: RepoLake[]) {
   const all = usePostures(repos);
   return feedsState((all.data ?? []).flatMap((x) => (x.p ? [{ feeds: x.p.feeds, synced: ms(x.p.feedsSynced) }] : [])));
 }
 
-function KGrades({ repos }: { repos: RepoLake[] }) {
+function KStatus({ repos }: { repos: RepoLake[] }) {
   const all = usePostures(repos);
-  const letters = (all.data ?? []).map((x) => (x.p ? gradeLetter(x.p.grade) : "")).filter(Boolean);
-  const worst = [...GRADES].reverse().find((g) => letters.includes(g)) ?? "";
+  const levels = (all.data ?? []).filter((x) => x.p && gradeLetter(x.p.grade)).map((x) => findingsCheck(postureNumbers(x.p)).level);
   const notice = feedPosture(all.data);
-  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) || notice ? "watch" : "good";
-  const spread = GRADES.map((g) => [g, letters.filter((l) => l === g).length] as const).filter(([, n]) => n);
+  const worst = levels.length ? worstOf(levels) : "unchecked";
+  const level: Level = worst === "good" && notice ? "watch" : worst;
+  const spread = LEVELS.map((l) => [l, levels.filter((x) => x === l).length] as const).filter(([, n]) => n);
   return (
     <Kpi
-      label="Lowest grade"
-      value={all.data ? worst || "—" : "…"}
+      label="Security status"
+      value={all.data ? (levels.length ? LEVEL_TEXT[level] : "—") : "…"}
       level={all.data ? level : undefined}
-      sub={[spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
+      sub={[spread.length ? spread.map(([l, n]) => `${n} ${LEVEL_TEXT[l].toLowerCase()}`).join(" · ") : all.data ? "No repository checked yet" : "Reading the postures", notice ? feedNotice(notice.feeds)?.title : ""].filter(Boolean).join(" · ")}
       onOpen={go(securityAt(repos))}
     />
   );
@@ -319,12 +357,12 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
       {!all.data ? (
         <Quiet>Reading the postures…</Quiet>
       ) : !s.graded.length ? (
-        <Quiet>No repository graded yet. Security grades one from its manifests once the advisory feeds are in.</Quiet>
+        <Quiet>No repository checked yet. Security checks one from its manifests once the advisory feeds are in.</Quiet>
       ) : (
         <div className="flex flex-col gap-3">
           <p className="text-[12.5px]">
             <b className="text-[20px] font-semibold tabular-nums">{num(s.findings)}</b>
-            <span className="text-muted-foreground"> graded findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
+            <span className="text-muted-foreground"> findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
           </p>
           <SeverityBar counts={s.counts} what="findings" />
           <SeverityLegend counts={s.counts} />
@@ -348,18 +386,18 @@ function PPosture({ repos }: { repos: RepoLake[] }) {
             {rows.map(({ repo, p, error }) => {
               const n = postureNumbers(p);
               const check = findingsCheck(n);
-              const letter = p ? gradeLetter(p.grade) : "";
+              const checked = !!p && !!gradeLetter(p.grade);
               return (
                 <li key={repo}>
                   <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
-                    {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                    {checked ? <StatusMark level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
-                      <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
-                        {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+                      <span className={cn("truncate text-[11.5px]", checked ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
+                        {error ? "Not read" : checked ? LEVEL_TEXT[check.level] : check.answer}
                       </span>
                     </span>
-                    {n && letter ? (
+                    {n && checked ? (
                       <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
                         {num(n.findings)}
                         {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
@@ -641,7 +679,7 @@ function PSources({ repos }: { repos: RepoLake[] }) {
         <ul className="divide-y">
           {feeds.map((f) => (
             <li key={f.name} className="flex items-center gap-2.5 py-1.5 text-[12.5px]">
-              <Dot tone={f.status === "failed" ? "bad" : "ok"} title={f.status} />
+              <Dot tone={feedFailed(f) ? "bad" : "ok"} title={f.status} />
               <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{f.name}</span>
               <span className="text-muted-foreground shrink-0 font-mono text-[11.5px]">{num(f.records)}</span>
               <span className="text-muted-foreground w-20 shrink-0 text-right text-[11.5px]">{f.fetched ? agoText(f.fetched, now) : "never"}</span>
@@ -793,13 +831,13 @@ export const BOXES: Record<string, BoxDef> = {
   ask: { title: "Ask bar", kind: "top", Body: Ask },
   "k:commits": { title: "Commits this month", kind: "kpi", Body: KCommits },
   "k:authors": { title: "Active people", kind: "kpi", Body: KAuthors },
-  "k:findings": { title: "Graded findings", kind: "kpi", Body: KFindings },
+  "k:findings": { title: "Findings", kind: "kpi", Body: KFindings },
   "k:kev": { title: "Known exploited", kind: "kpi", Body: KKev },
   "k:sync": { title: "In sync", kind: "kpi", Body: KSync },
   "k:lake": { title: "Lake size", kind: "kpi", Body: KLake },
   "k:repos": { title: "Repositories", kind: "kpi", Body: KRepos },
   "k:crashes": { title: "Crashes", kind: "kpi", Body: KCrashes },
-  "k:grades": { title: "Lowest grade", kind: "kpi", Body: KGrades },
+  "k:grades": { title: "Security status", kind: "kpi", Body: KStatus },
   "k:sources": { title: "Advisory feeds", kind: "kpi", Body: KSources },
   "p:commits": { title: "Commits by month", kind: "panel", Body: PCommits },
   "p:security": { title: "Findings by severity", kind: "panel", Body: PSecurity },

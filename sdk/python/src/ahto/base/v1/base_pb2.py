@@ -22,11 +22,12 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from ahto.options.v1 import options_pb2 as ahto_dot_options_dot_v1_dot_options__pb2
 from ahto.identity.v1 import identity_pb2 as ahto_dot_identity_dot_v1_dot_identity__pb2
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17\x61hto/base/v1/base.proto\x12\x0c\x61hto.base.v1\x1a\x1f\x61hto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"\'\n\x0bPingRequest\x12\x18\n\x07message\x18\x01 \x01(\tR\x07message\"<\n\x0cPingResponse\x12\x18\n\x07message\x18\x01 \x01(\tR\x07message\x12\x12\n\x04time\x18\x02 \x01(\tR\x04time\"\x10\n\x0eGetInfoRequest\"\xd3\x04\n\x0fGetInfoResponse\x12\x18\n\x07version\x18\x01 \x01(\tR\x07version\x12 \n\x0b\x65nvironment\x18\x02 \x01(\tR\x0b\x65nvironment\x12\x1d\n\ngo_version\x18\x03 \x01(\tR\tgoVersion\x12\x0e\n\x02os\x18\x04 \x01(\tR\x02os\x12\x12\n\x04\x61rch\x18\x05 \x01(\tR\x04\x61rch\x12\x1d\n\nstarted_at\x18\x06 \x01(\tR\tstartedAt\x12\x16\n\x06\x63ommit\x18\x07 \x01(\tR\x06\x63ommit\x12\x1d\n\nbuild_time\x18\x08 \x01(\tR\tbuildTime\x12\x16\n\x06listen\x18\t \x01(\tR\x06listen\x12!\n\x0c\x61llow_remote\x18\n \x01(\x08R\x0b\x61llowRemote\x12\x10\n\x03tls\x18\x0b \x01(\x08R\x03tls\x12\x31\n\x08surfaces\x18\x0c \x03(\x0b\x32\x15.ahto.base.v1.SurfaceR\x08surfaces\x12\x16\n\x06public\x18\r \x01(\x08R\x06public\x12\x14\n\x05local\x18\x0e \x01(\x08R\x05local\x12\x1f\n\x0b\x64\x65nied_rpcs\x18\x0f \x03(\tR\ndeniedRpcs\x12G\n\x10parsed_languages\x18\x10 \x03(\x0b\x32\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\x12\'\n\x0frestarts_recent\x18\x11 \x01(\x05R\x0erestartsRecent\x12*\n\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\"\\\n\x0eParsedLanguage\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n\x06parser\x18\x02 \x01(\tR\x06parser\x12\x1e\n\nextensions\x18\x03 \x03(\tR\nextensions\"1\n\x07Surface\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04path\x18\x02 \x01(\tR\x04path\"\x15\n\x13ListServicesRequest\"I\n\x14ListServicesResponse\x12\x31\n\x08\x62\x61\x63kends\x18\x01 \x03(\x0b\x32\x15.ahto.base.v1.BackendR\x08\x62\x61\x63kends\"\x7f\n\x07\x42\x61\x63kend\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n\x07\x61\x64\x64ress\x18\x02 \x01(\tR\x07\x61\x64\x64ress\x12\x1a\n\x08services\x18\x03 \x03(\tR\x08services\x12\x14\n\x05ready\x18\x04 \x01(\x08R\x05ready\x12\x14\n\x05\x65rror\x18\x05 \x01(\tR\x05\x65rror\"E\n\x0cWatchRequest\x12\x14\n\x05\x63ount\x18\x01 \x01(\x05R\x05\x63ount\x12\x1f\n\x0binterval_ms\x18\x02 \x01(\x05R\nintervalMs\"?\n\rWatchResponse\x12\x1a\n\x08sequence\x18\x01 \x01(\x05R\x08sequence\x12\x12\n\x04time\x18\x02 \x01(\tR\x04time\"\x14\n\x12WatchStatusRequest\"\xc7\x01\n\x13WatchStatusResponse\x12\x31\n\x04info\x18\x01 \x01(\x0b\x32\x1d.ahto.base.v1.GetInfoResponseR\x04info\x12\x31\n\x08\x62\x61\x63kends\x18\x02 \x03(\x0b\x32\x15.ahto.base.v1.BackendR\x08\x62\x61\x63kends\x12J\n\tauthority\x18\x03 \x01(\x0b\x32,.ahto.identity.v1.GetAuthorityStatusResponseR\tauthority\".\n\x12\x43heckUpdateRequest\x12\x18\n\x07refresh\x18\x01 \x01(\x08R\x07refresh\"\xfc\x01\n\x13\x43heckUpdateResponse\x12\x18\n\x07\x63urrent\x18\x01 \x01(\tR\x07\x63urrent\x12\x16\n\x06latest\x18\x02 \x01(\tR\x06latest\x12\x1f\n\x0blatest_time\x18\x03 \x01(\tR\nlatestTime\x12)\n\x10update_available\x18\x04 \x01(\x08R\x0fupdateAvailable\x12\x14\n\x05known\x18\x05 \x01(\x08R\x05known\x12\x18\n\x07install\x18\x06 \x01(\tR\x07install\x12!\n\x0c\x63hecked_time\x18\x07 \x01(\tR\x0b\x63heckedTime\x12\x14\n\x05\x65rror\x18\x08 \x01(\tR\x05\x65rror2\xf8\x04\n\x0b\x42\x61seService\x12T\n\x04Ping\x12\x19.ahto.base.v1.PingRequest\x1a\x1a.ahto.base.v1.PingResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/ping\x12]\n\x07GetInfo\x12\x1c.ahto.base.v1.GetInfoRequest\x1a\x1d.ahto.base.v1.GetInfoResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/info\x12p\n\x0cListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12k\n\x0b\x43heckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12s\n\x0bWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12`\n\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x1c\x90\x02\x01\x82\xd3\xe4\x93\x02\x13\"\x0e/v1/base/watch:\x01*0\x01\x42\x36Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x17\x61hto/base/v1/base.proto\x12\x0c\x61hto.base.v1\x1a\x1d\x61hto/options/v1/options.proto\x1a\x1f\x61hto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"\'\n\x0bPingRequest\x12\x18\n\x07message\x18\x01 \x01(\tR\x07message\"<\n\x0cPingResponse\x12\x18\n\x07message\x18\x01 \x01(\tR\x07message\x12\x12\n\x04time\x18\x02 \x01(\tR\x04time\"\x10\n\x0eGetInfoRequest\"\xeb\x04\n\x0fGetInfoResponse\x12\x18\n\x07version\x18\x01 \x01(\tR\x07version\x12 \n\x0b\x65nvironment\x18\x02 \x01(\tR\x0b\x65nvironment\x12\x1d\n\ngo_version\x18\x03 \x01(\tR\tgoVersion\x12\x0e\n\x02os\x18\x04 \x01(\tR\x02os\x12\x12\n\x04\x61rch\x18\x05 \x01(\tR\x04\x61rch\x12\x1d\n\nstarted_at\x18\x06 \x01(\tR\tstartedAt\x12\x16\n\x06\x63ommit\x18\x07 \x01(\tR\x06\x63ommit\x12\x1d\n\nbuild_time\x18\x08 \x01(\tR\tbuildTime\x12\x16\n\x06listen\x18\t \x01(\tR\x06listen\x12!\n\x0c\x61llow_remote\x18\n \x01(\x08R\x0b\x61llowRemote\x12\x10\n\x03tls\x18\x0b \x01(\x08R\x03tls\x12\x31\n\x08surfaces\x18\x0c \x03(\x0b\x32\x15.ahto.base.v1.SurfaceR\x08surfaces\x12\x16\n\x06public\x18\r \x01(\x08R\x06public\x12\x14\n\x05local\x18\x0e \x01(\x08R\x05local\x12\x1f\n\x0b\x64\x65nied_rpcs\x18\x0f \x03(\tR\ndeniedRpcs\x12G\n\x10parsed_languages\x18\x10 \x03(\x0b\x32\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\x12\'\n\x0frestarts_recent\x18\x11 \x01(\x05R\x0erestartsRecent\x12*\n\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\x12\x16\n\x06grants\x18\x13 \x03(\tR\x06grants\"\\\n\x0eParsedLanguage\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n\x06parser\x18\x02 \x01(\tR\x06parser\x12\x1e\n\nextensions\x18\x03 \x03(\tR\nextensions\"1\n\x07Surface\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04path\x18\x02 \x01(\tR\x04path\"\x15\n\x13ListServicesRequest\"I\n\x14ListServicesResponse\x12\x31\n\x08\x62\x61\x63kends\x18\x01 \x03(\x0b\x32\x15.ahto.base.v1.BackendR\x08\x62\x61\x63kends\"\x7f\n\x07\x42\x61\x63kend\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n\x07\x61\x64\x64ress\x18\x02 \x01(\tR\x07\x61\x64\x64ress\x12\x1a\n\x08services\x18\x03 \x03(\tR\x08services\x12\x14\n\x05ready\x18\x04 \x01(\x08R\x05ready\x12\x14\n\x05\x65rror\x18\x05 \x01(\tR\x05\x65rror\"E\n\x0cWatchRequest\x12\x14\n\x05\x63ount\x18\x01 \x01(\x05R\x05\x63ount\x12\x1f\n\x0binterval_ms\x18\x02 \x01(\x05R\nintervalMs\"?\n\rWatchResponse\x12\x1a\n\x08sequence\x18\x01 \x01(\x05R\x08sequence\x12\x12\n\x04time\x18\x02 \x01(\tR\x04time\"\x14\n\x12WatchStatusRequest\"\xc7\x01\n\x13WatchStatusResponse\x12\x31\n\x04info\x18\x01 \x01(\x0b\x32\x1d.ahto.base.v1.GetInfoResponseR\x04info\x12\x31\n\x08\x62\x61\x63kends\x18\x02 \x03(\x0b\x32\x15.ahto.base.v1.BackendR\x08\x62\x61\x63kends\x12J\n\tauthority\x18\x03 \x01(\x0b\x32,.ahto.identity.v1.GetAuthorityStatusResponseR\tauthority\".\n\x12\x43heckUpdateRequest\x12\x18\n\x07refresh\x18\x01 \x01(\x08R\x07refresh\"\xfc\x01\n\x13\x43heckUpdateResponse\x12\x18\n\x07\x63urrent\x18\x01 \x01(\tR\x07\x63urrent\x12\x16\n\x06latest\x18\x02 \x01(\tR\x06latest\x12\x1f\n\x0blatest_time\x18\x03 \x01(\tR\nlatestTime\x12)\n\x10update_available\x18\x04 \x01(\x08R\x0fupdateAvailable\x12\x14\n\x05known\x18\x05 \x01(\x08R\x05known\x12\x18\n\x07install\x18\x06 \x01(\tR\x07install\x12!\n\x0c\x63hecked_time\x18\x07 \x01(\tR\x0b\x63heckedTime\x12\x14\n\x05\x65rror\x18\x08 \x01(\tR\x05\x65rror2\x90\x05\n\x0b\x42\x61seService\x12X\n\x04Ping\x12\x19.ahto.base.v1.PingRequest\x1a\x1a.ahto.base.v1.PingResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/ping\x12\x61\n\x07GetInfo\x12\x1c.ahto.base.v1.GetInfoRequest\x1a\x1d.ahto.base.v1.GetInfoResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/info\x12t\n\x0cListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12o\n\x0b\x43heckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12w\n\x0bWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"!\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12\x64\n\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\" \x90\x02\x01\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\"\x0e/v1/base/watch:\x01*0\x01\x42\x36Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,47 +36,47 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1'
   _globals['_BASESERVICE'].methods_by_name['Ping']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['Ping']._serialized_options = b'\202\323\344\223\002\017\022\r/v1/base/ping'
+  _globals['_BASESERVICE'].methods_by_name['Ping']._serialized_options = b'\310\363\030\003\202\323\344\223\002\017\022\r/v1/base/ping'
   _globals['_BASESERVICE'].methods_by_name['GetInfo']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['GetInfo']._serialized_options = b'\202\323\344\223\002\017\022\r/v1/base/info'
+  _globals['_BASESERVICE'].methods_by_name['GetInfo']._serialized_options = b'\310\363\030\003\202\323\344\223\002\017\022\r/v1/base/info'
   _globals['_BASESERVICE'].methods_by_name['ListServices']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['ListServices']._serialized_options = b'\202\323\344\223\002\023\022\021/v1/base/services'
+  _globals['_BASESERVICE'].methods_by_name['ListServices']._serialized_options = b'\310\363\030\003\202\323\344\223\002\023\022\021/v1/base/services'
   _globals['_BASESERVICE'].methods_by_name['CheckUpdate']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['CheckUpdate']._serialized_options = b'\202\323\344\223\002\021\022\017/v1/base/update'
+  _globals['_BASESERVICE'].methods_by_name['CheckUpdate']._serialized_options = b'\310\363\030\003\202\323\344\223\002\021\022\017/v1/base/update'
   _globals['_BASESERVICE'].methods_by_name['WatchStatus']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['WatchStatus']._serialized_options = b'\202\323\344\223\002\027\022\025/v1/base/status/watch'
+  _globals['_BASESERVICE'].methods_by_name['WatchStatus']._serialized_options = b'\310\363\030\003\202\323\344\223\002\027\022\025/v1/base/status/watch'
   _globals['_BASESERVICE'].methods_by_name['Watch']._loaded_options = None
-  _globals['_BASESERVICE'].methods_by_name['Watch']._serialized_options = b'\220\002\001\202\323\344\223\002\023\"\016/v1/base/watch:\001*'
-  _globals['_PINGREQUEST']._serialized_start=104
-  _globals['_PINGREQUEST']._serialized_end=143
-  _globals['_PINGRESPONSE']._serialized_start=145
-  _globals['_PINGRESPONSE']._serialized_end=205
-  _globals['_GETINFOREQUEST']._serialized_start=207
-  _globals['_GETINFOREQUEST']._serialized_end=223
-  _globals['_GETINFORESPONSE']._serialized_start=226
-  _globals['_GETINFORESPONSE']._serialized_end=821
-  _globals['_PARSEDLANGUAGE']._serialized_start=823
-  _globals['_PARSEDLANGUAGE']._serialized_end=915
-  _globals['_SURFACE']._serialized_start=917
-  _globals['_SURFACE']._serialized_end=966
-  _globals['_LISTSERVICESREQUEST']._serialized_start=968
-  _globals['_LISTSERVICESREQUEST']._serialized_end=989
-  _globals['_LISTSERVICESRESPONSE']._serialized_start=991
-  _globals['_LISTSERVICESRESPONSE']._serialized_end=1064
-  _globals['_BACKEND']._serialized_start=1066
-  _globals['_BACKEND']._serialized_end=1193
-  _globals['_WATCHREQUEST']._serialized_start=1195
-  _globals['_WATCHREQUEST']._serialized_end=1264
-  _globals['_WATCHRESPONSE']._serialized_start=1266
-  _globals['_WATCHRESPONSE']._serialized_end=1329
-  _globals['_WATCHSTATUSREQUEST']._serialized_start=1331
-  _globals['_WATCHSTATUSREQUEST']._serialized_end=1351
-  _globals['_WATCHSTATUSRESPONSE']._serialized_start=1354
-  _globals['_WATCHSTATUSRESPONSE']._serialized_end=1553
-  _globals['_CHECKUPDATEREQUEST']._serialized_start=1555
-  _globals['_CHECKUPDATEREQUEST']._serialized_end=1601
-  _globals['_CHECKUPDATERESPONSE']._serialized_start=1604
-  _globals['_CHECKUPDATERESPONSE']._serialized_end=1856
-  _globals['_BASESERVICE']._serialized_start=1859
-  _globals['_BASESERVICE']._serialized_end=2491
+  _globals['_BASESERVICE'].methods_by_name['Watch']._serialized_options = b'\220\002\001\310\363\030\003\202\323\344\223\002\023\"\016/v1/base/watch:\001*'
+  _globals['_PINGREQUEST']._serialized_start=135
+  _globals['_PINGREQUEST']._serialized_end=174
+  _globals['_PINGRESPONSE']._serialized_start=176
+  _globals['_PINGRESPONSE']._serialized_end=236
+  _globals['_GETINFOREQUEST']._serialized_start=238
+  _globals['_GETINFOREQUEST']._serialized_end=254
+  _globals['_GETINFORESPONSE']._serialized_start=257
+  _globals['_GETINFORESPONSE']._serialized_end=876
+  _globals['_PARSEDLANGUAGE']._serialized_start=878
+  _globals['_PARSEDLANGUAGE']._serialized_end=970
+  _globals['_SURFACE']._serialized_start=972
+  _globals['_SURFACE']._serialized_end=1021
+  _globals['_LISTSERVICESREQUEST']._serialized_start=1023
+  _globals['_LISTSERVICESREQUEST']._serialized_end=1044
+  _globals['_LISTSERVICESRESPONSE']._serialized_start=1046
+  _globals['_LISTSERVICESRESPONSE']._serialized_end=1119
+  _globals['_BACKEND']._serialized_start=1121
+  _globals['_BACKEND']._serialized_end=1248
+  _globals['_WATCHREQUEST']._serialized_start=1250
+  _globals['_WATCHREQUEST']._serialized_end=1319
+  _globals['_WATCHRESPONSE']._serialized_start=1321
+  _globals['_WATCHRESPONSE']._serialized_end=1384
+  _globals['_WATCHSTATUSREQUEST']._serialized_start=1386
+  _globals['_WATCHSTATUSREQUEST']._serialized_end=1406
+  _globals['_WATCHSTATUSRESPONSE']._serialized_start=1409
+  _globals['_WATCHSTATUSRESPONSE']._serialized_end=1608
+  _globals['_CHECKUPDATEREQUEST']._serialized_start=1610
+  _globals['_CHECKUPDATEREQUEST']._serialized_end=1656
+  _globals['_CHECKUPDATERESPONSE']._serialized_start=1659
+  _globals['_CHECKUPDATERESPONSE']._serialized_end=1911
+  _globals['_BASESERVICE']._serialized_start=1914
+  _globals['_BASESERVICE']._serialized_end=2570
 # @@protoc_insertion_point(module_scope)

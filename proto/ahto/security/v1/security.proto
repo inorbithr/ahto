@@ -12,6 +12,7 @@ syntax = "proto3";
 // There is no sign-in. A sync writes the lake, so it is refused in public mode.
 package ahto.security.v1;
 
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
@@ -24,6 +25,7 @@ service SecurityService {
   // arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
   // lake is not open.
   rpc GetSources(GetSourcesRequest) returns (GetSourcesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/sources"};
   }
   // Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
@@ -34,6 +36,7 @@ service SecurityService {
   // INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
   // Over REST it is a server-sent event stream.
   rpc SyncAdvisories(SyncAdvisoriesRequest) returns (stream SyncAdvisoriesResponse) {
+    option (ahto.options.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/security/sync"
       body: "*"
@@ -45,6 +48,7 @@ service SecurityService {
   // advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
   // size or token, and with UNAVAILABLE while the lake is not open.
   rpc SearchAdvisories(SearchAdvisoriesRequest) returns (SearchAdvisoriesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/advisories"};
   }
   // Gets one advisory by its id or any alias, with its affected ranges, references, the
@@ -52,14 +56,18 @@ service SecurityService {
   // Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
   // that id or alias.
   rpc GetAdvisory(GetAdvisoryRequest) returns (GetAdvisoryResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/advisories/{id}"};
   }
-  // Gets how safe a repository is at a commit: a grade from A to F, its findings by
-  // severity, its dependencies, its manifests, and what the advisories say of the
-  // packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+  // Gets the security status of a repository at a commit, computed from its findings
+  // ("Needs attention", or all clear when it has none): its findings by severity, its
+  // dependencies, its manifests, and what the advisories say of the packages it uses. The
+  // grade field is a summary level kept for API clients; the status is what ahto shows.
+  // Pass repo and, optionally, a commit or ref (the default branch head
   // when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
   // the repository or commit is not in the lake.
   rpc GetPosture(GetPostureRequest) returns (GetPostureResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/posture"};
   }
   // Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
@@ -68,6 +76,7 @@ service SecurityService {
   // Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
   // or commit is not in the lake.
   rpc ListDependencies(ListDependenciesRequest) returns (ListDependenciesResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/dependencies"};
   }
   // Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
@@ -77,6 +86,7 @@ service SecurityService {
   // at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
   // with NOT_FOUND when the repository or commit is not in the lake.
   rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/findings"};
   }
   // Streams the findings of a repository at a commit as they are found, with the filters
@@ -84,6 +94,7 @@ service SecurityService {
   // the files are scanned, then a last message with phase done and the counts. Fails like
   // ListFindings. Over REST it is a server-sent event stream.
   rpc StreamFindings(StreamFindingsRequest) returns (stream StreamFindingsResponse) {
+    option (ahto.options.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/security/findings/stream"};
   }
 }
@@ -398,7 +409,8 @@ message GetAdvisoryResponse {
   repeated CommitInLake commits = 7;
 }
 
-// Grade is a repository's safety level at a glance, from its worst finding.
+// Grade is a summary level of a repository's findings, from its worst one, kept for API
+// clients. ahto shows the status ("Needs attention" or all clear), not these values.
 enum Grade {
   GRADE_UNSPECIFIED = 0;
   // No finding.
@@ -415,16 +427,16 @@ enum Grade {
   GRADE_F = 6;
 }
 
-// FeedState is whether the advisory feeds a grade is matched against have ever synced.
+// FeedState is whether the advisory feeds the findings are matched against have ever synced.
 enum FeedState {
   FEED_STATE_UNSPECIFIED = 0;
   // No feed has ever synced. Nothing was compared against, so a repository with no
-  // finding is unknown (grade unspecified), not clean. Run `ahto security sync`.
+  // finding is unknown (summary level unspecified), not clean. Run `ahto security sync`.
   FEED_STATE_NEVER_SYNCED = 1;
   // At least one feed has synced; no finding means no match in the feeds.
   FEED_STATE_SYNCED = 2;
   // The latest sync is older than lake.security.feed_max_age (default 7 days). Like
-  // never synced, a repository with no finding is unknown, not clean; findings still grade.
+  // never synced, a repository with no finding is unknown, not clean; findings still count.
   FEED_STATE_STALE = 3;
 }
 
@@ -479,9 +491,10 @@ message GetPostureResponse {
   string repo = 1;
   // The full commit id read.
   string commit = 2;
-  // The safety level, A (no finding) to F (a known exploited flaw).
+  // The summary level, kept for API clients: GRADE_A (no finding) up to GRADE_F (a known
+  // exploited flaw). Unspecified when the status is unknown.
   Grade grade = 3;
-  // Why the grade, in words.
+  // Why the summary level, in words.
   string grade_reason = 4;
   // Findings, one per flaw and package version, or per flaw for the commit itself.
   int64 findings = 5;
@@ -510,16 +523,16 @@ message GetPostureResponse {
   // secret, dangerous_call, sensitive_file).
   repeated Facet by_kind = 16;
   // The scan of the files for code findings. Dangerous calls are counted in findings but
-  // not graded: a call that is often a flaw is not a flaw found.
+  // not counted in the summary level: a call that is often a flaw is not a flaw found.
   CodeScan code = 17;
-  // What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+  // What the repository's .ahto/security.vex.yaml did: findings listed but not counted
   // because a record says they are not affected or accepted, with its evidence.
   VexSummary vex = 18;
-  // How many findings were set aside, not counted in findings or the grade, because they
+  // How many findings were set aside, not counted in findings or the summary level, because they
   // are in tests, examples or a generator folder. List them with ListFindings aside.
   int64 aside = 19;
   // Whether any advisory feed has synced. While never synced, a repository with no
-  // finding has no grade (grade unspecified, with the reason), never GRADE_A.
+  // finding has an unknown status (summary level unspecified, with the reason), never GRADE_A.
   FeedState feeds = 20;
   // When the most recent feed was last checked; unset when never synced.
   google.protobuf.Timestamp feeds_synced = 21;
@@ -636,6 +649,8 @@ enum FindingOrder {
   FINDING_ORDER_PUBLISHED = 2;
   // By ecosystem, package and version.
   FINDING_ORDER_PACKAGE = 3;
+  // Newest published first: the latest advisories; a finding with no date last.
+  FINDING_ORDER_NEWEST = 4;
 }
 
 // ListFindingsRequest is the input of ListFindings.
@@ -729,7 +744,7 @@ message Finding {
   string fingerprint = 21;
   // The record in the repository's .ahto/security.vex.yaml that says this advisory does
   // not apply or is accepted. The finding is listed either way; one with a record that
-  // has not lapsed is not graded. Not set when there is no record.
+  // has not lapsed is not counted. Not set when there is no record.
   Vex vex = 22;
   // Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
   // code generator's folder) or vendored. Empty for a finding in the product.
@@ -754,20 +769,20 @@ message Vex {
   string date = 5;
   // The file and line of the record.
   string source = 6;
-  // An accepted record lapses once a fix is known: the finding is graded again. A
+  // An accepted record lapses once a fix is known: the finding is counted again. A
   // not_affected record does not lapse.
   bool lapsed = 7;
 }
 
-// VexSummary is what the repository's VEX file did to the grade.
+// VexSummary is what the repository's VEX file did to the findings counted.
 message VexSummary {
   // The file read; empty when the repository has none.
   string source = 1;
-  // Findings with a not_affected record, listed and not graded.
+  // Findings with a not_affected record, listed and not counted.
   int64 not_affected = 2;
-  // Findings with an accepted record, listed and not graded.
+  // Findings with an accepted record, listed and not counted.
   int64 accepted = 3;
-  // Findings with an accepted record that lapsed because a fix is known: graded again.
+  // Findings with an accepted record that lapsed because a fix is known: counted again.
   int64 lapsed = 4;
   // Why the file was refused, with the file and line of each fault. When set, none of its
   // records apply.

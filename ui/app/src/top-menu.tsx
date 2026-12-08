@@ -1,6 +1,6 @@
 // The top bar's menu: one button at the right end of the top bar, in both modes, that holds what used to
-// sit there one by one (the gateway's state, the lake's "updated", the account or "Sign-in is off", Docs
-// and Help). The bell (what waits on the person, notifications.tsx) sits beside it, not inside it. The
+// sit there one by one (the gateway's state, the lake's "updated", the account or "Sign-in is off" and
+// Help; Docs is the link beside it, DocsLink). The bell (what waits on the person, notifications.tsx) sits beside it, not inside it. The
 // button carries the gateway's dot and a short amber ring when the lake moves, so nothing is lost by
 // folding them in. Written for ahto on 2026-11-30 (atlas/prd/0005, chunk 2). The panel's position on a phone and on a desktop is the account
 // menu's (views/signin.tsx); its rows are the repository menu's (MENU_ITEM in parts.tsx).
@@ -8,7 +8,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, ChevronLeft, ChevronRight, KeyRound, LifeBuoy, Menu } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { personName, roleOf } from "./identity.ts";
-import { go } from "./nav.ts";
+import { go, plainClick } from "./nav.ts";
 import { useNotifications } from "./notifications.tsx";
 import { Avatar, MENU_ITEM, Pill, useDismiss } from "./parts.tsx";
 import { useLakeMoved } from "./views/code.tsx";
@@ -20,11 +20,33 @@ const DOCS = "/docs";
 
 type View = "main" | "account" | "signin";
 
-/** A plain left click, which the page handles itself; any other opens the link the browser's way. */
-const plainClick = (e: React.MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+/** The Docs link of the top bar, on every page (#1213). A plain left click is handled by the page; any other opens
+ *  /docs the browser's way. `inDocs` marks it as the page you are on. */
+export function DocsLink({ inDocs }: { inDocs: boolean }) {
+  return (
+    <a
+      href={DOCS}
+      aria-current={inDocs ? "page" : undefined}
+      aria-label="Docs"
+      title="Docs: guides, reference, API"
+      onClick={(e) => {
+        if (!plainClick(e)) return;
+        e.preventDefault();
+        go(DOCS);
+      }}
+      className={cn(
+        "text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring/50 inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium outline-none focus-visible:ring-[3px] sm:px-2.5",
+        inDocs && "bg-muted text-foreground [&>svg]:text-[var(--brand-amber)]",
+      )}
+    >
+      <BookOpen className="size-4" aria-hidden />
+      <span className="max-sm:sr-only">Docs</span>
+    </a>
+  );
+}
 
-/** The top bar's menu. `inDocs` and `helpHere` mark Docs or Help as the page you are on. */
-export function TopMenu({ inDocs, helpHere }: { inDocs: boolean; helpHere: boolean }) {
+/** The top bar's menu. `helpHere` marks Help as the page you are on. */
+export function TopMenu({ helpHere }: { helpHere: boolean }) {
   const { gateway } = useNotifications();
   const me = useIdentity();
   const off = useSignInOff();
@@ -146,21 +168,6 @@ export function TopMenu({ inDocs, helpHere }: { inDocs: boolean; helpHere: boole
               ) : null}
 
               <nav className="p-2" aria-label="Docs and help">
-                <a
-                  href={DOCS}
-                  aria-current={inDocs ? "page" : undefined}
-                  onClick={(e) => {
-                    if (!plainClick(e)) return;
-                    e.preventDefault();
-                    close();
-                    go(DOCS);
-                  }}
-                  className={cn(MENU_ITEM, "text-[13px]", inDocs && "bg-muted [&>svg]:text-[var(--brand-amber)]")}
-                >
-                  <BookOpen />
-                  <span className="flex-1">Docs</span>
-                  <span className="text-muted-foreground text-[11.5px]">Guides, reference, API</span>
-                </a>
                 <a href={ABOUT} aria-current={helpHere ? "page" : undefined} onClick={close} className={cn(MENU_ITEM, "text-[13px]", helpHere && "bg-muted")}>
                   <LifeBuoy />
                   <span className="flex-1">Help</span>

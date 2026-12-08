@@ -58,7 +58,7 @@ A tool's name starts with its group.
 |---|---|---|
 | `source` | Reads the lake: repositories, history, blame, files, search, commits, authors and SQL over every table. Also adds and syncs repositories. | `source_list_history` with `{"repo": "<id>", "path": "src/main.go", "limit": 10}` |
 | `function` | Calls built-in and added functions: `explain_symbol`, `impact`, `relevant_tests`, `explain_change`, `hot_files`, `symbol_history`, `similar_code` and more. | `explain_symbol` with `{"repository": "<id>", "name": "Server.Close"}` |
-| `security` | Advisories, dependency findings and a grade from A to F per repository and commit. | `security_get_posture` with `{"repo": "<id>"}` |
+| `security` | Advisories, dependency findings and a safety status per repository and commit (the API's `grade` field carries it). | `security_get_posture` with `{"repo": "<id>"}` |
 | `task` | A task tree kept in the lake: add, move, link, plan and export tasks. | `task_list_tasks` with `{"repository_id": "<id>"}` |
 | `agent` | Runs and lists the agents that ahto can start. Off by default; see [agents](agents.md). | `agent_list_agents` with `{}` |
 | `debug` | Crashes, traces, logs and probes of the debugger. See [the debugger](debugger.md). | `debug_list_crashes` with `{}` |
@@ -137,7 +137,7 @@ does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
 ### The default list
 
 By default `/mcp` and stdio list the 16 [core tools](#the-core-tools), each with its title, the first sentence of its description and the names and types of its fields, and `describe_tools`. The five built-ins `explain_symbol`, `explain_change`, `impact`, `relevant_tests` and `hot_files` are tools of their own: read-only tools that take `repository`, `commit`, `name`, `path`, `paths`, `diff`, `section`, `last`, `since`, `until` and `limit` as top-level arguments and call the same built-in as `function_call` with that name. A call of a built-in needs no write token on a loopback gateway that has one; a call of a function you added with `function add` still does.
-The full list of every tool is about 60 KB, which every session would read before its first call. `describe_tools` with `names` gives those tools in full (schema and description), and with no names it answers the name of every tool the gateway serves. Every tool that `protocol.mcp.allow` and `deny` keep can be called by name on every list, listed or not; a tool `deny` drops is unknown everywhere.
+The full list of every tool is about 60 KB, which every session would read before its first call. `describe_tools` with `names` gives those tools in full (schema and description), and with no names it answers the name of every tool the gateway serves. Every tool that `protocol.mcp.allow` and `deny` keep answers when it is called by name on every list, listed or not, and a tool `deny` drops is unknown everywhere. A client that offers the model only the tools the list shows (Claude Code is one) cannot call a tool the list leaves out, whatever `describe_tools` says of it: for that client an unlisted tool does not exist. List the group you need with `/mcp?tools=core+task` (see [Choose a list](#choose-a-list)).
 
 ### Choose a list
 
@@ -148,6 +148,17 @@ core list. `protocol.mcp.brief: false` makes every list full unless it says `bri
 `/mcp?tools=core` names the core list explicitly. It combines with `schema` (the brief
 list's output schemas) and with groups, which narrow it: `?tools=core,source` lists the core
 tools of the `source` group.
+
+A plus adds: `/mcp?tools=core+task` lists the core tools, `describe_tools` and every tool of
+the `task` group on one connection, so one `ahto` entry in Claude Code reaches `source_search`
+and `task_set_state`. Several groups are `core+task+debug`. A comma still narrows, as above, so
+`core,task` is the core tools that are in the `task` group, which is none: a list of one tool.
+Write the plus as `+` or `%2B`; `core+`, `+task`, `core++task` and a keyword after a plus
+(`core+full`) are refused with 400. Without `core` a plus is a comma, so `source+task` is
+`source,task`. `protocol.mcp.default_tools` takes the same value (`core+task`), which is how
+the stdio server (`ahto mcp`) lists a group, since stdio has no query. `ahto setup --tools
+core+task` writes the address with `?tools=core+task` for each agent, and `ahto mcp-proxy
+--url 'http://127.0.0.1:8080/mcp?tools=core+task'` forwards it as written.
 
 `/mcp?repo=<repository>` scopes a client to one repository: on `tools/call`, a tool whose
 input has a `repo` or `repository` argument gets the scope when the call leaves that
@@ -298,9 +309,18 @@ ahto setup --dry-run              # say what it would do, change nothing
 ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
+ahto setup --tools core+task      # one entry lists the core tools and the task group (?tools=core+task)
 ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
 ahto setup --identity on --helper-prefix "docker exec ahto"   # identity on, gateway in a container
 ```
+
+`--tools` writes `?tools=` on the address (`ahto setup --tools core+task`), so an agent that
+calls only listed tools, Claude Code among them, reaches the task tools through the one `ahto`
+entry; see [Choose a list](#choose-a-list). An `ahto` entry already at the same gateway, with
+no `?tools=` or another, is updated in place (Claude Code's removed and added again in its
+scope, a Codex, Grok, Cursor, Gemini CLI or VS Code `mcp-proxy` entry rewritten, an `http`
+entry replaced by the proxy), never added a second time; one at another gateway is left.
+Run without `--tools`, setup leaves an entry's list as it is.
 
 Each server gets the `Ahto-Write` header with the write token; the token is never printed,
 and the files that hold it are written 0600. An agent that already has a server named `ahto`
@@ -330,6 +350,14 @@ VS Code, Gemini CLI and Grok Build cannot run a command for their headers, so th
 `/mcp` with the same headers (Codex and Grok in `config.toml`, Cursor and Gemini in their JSON,
 VS Code through `code --add-mcp`). An old plain HTTP entry at the gateway is replaced by it;
 one that points elsewhere is left alone.
+A machine that cannot sign in (the gateway runs in a container and this host has no network
+key) is told so: `ahto mcp-headers` and `ahto mcp-proxy` ask the gateway whether it wants a
+sign-in and, when it does, fail with the command to run (`ahto setup --identity on
+--helper-prefix "docker exec <container>"`) instead of sending a write token the gateway ignores;
+the proxy prints that on stderr at start, and `ahto setup` signs in once before it writes an
+entry and writes none when that fails. Grok Build installed as its app (`Grok Build.app`, no
+`grok` command) keeps its data in `~/.cursor`, so setup serves it through the Cursor entry and
+skill folder.
 
 `--agent-role member` (the default) gives the agents a credential of their own: a device key
 in `agent-key` (0600, in the data folder), admitted as a member the first time the helper or
@@ -342,7 +370,7 @@ the owner's rights, which whoever can run the helper then has too.
 An agent that must move tasks does not need `owner`: `--agent-role tasks` gives it a credential
 holding `read` and `tasks.write` (see [Grants](identity.md#grants)). The task writes then pass,
 everything else a member cannot do is still refused, and each task write is noted in the audit
-journal. With sign-in on, the tool list leaves out the task writes an agent may not call.
+journal. With sign-in on, the tool list leaves out the task writes an agent may not call, and lists the task writes it holds the grant for: a `tasks` credential sees `task_add_task` in `tools/list` on the bare `/mcp` as well as on `?tools=core+task`, and a `member` credential does not.
 
 | `--agent-role` | Grants | Credential key | Session file |
 |---|---|---|---|

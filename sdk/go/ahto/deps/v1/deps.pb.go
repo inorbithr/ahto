@@ -20,6 +20,7 @@
 package depsv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -732,7 +733,7 @@ var File_ahto_deps_v1_deps_proto protoreflect.FileDescriptor
 
 const file_ahto_deps_v1_deps_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/deps/v1/deps.proto\x12\fahto.deps.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"[\n" +
+	"\x17ahto/deps/v1/deps.proto\x12\fahto.deps.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"[\n" +
 	"\x13ListOutdatedRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x18\n" +
@@ -792,10 +793,10 @@ const file_ahto_deps_v1_deps_proto_rawDesc = "" +
 	"\tunchanged\x18\x05 \x01(\x03R\tunchanged\x12\x18\n" +
 	"\askipped\x18\x06 \x01(\x03R\askipped\x12\x16\n" +
 	"\x06failed\x18\a \x01(\x03R\x06failed\x12\x16\n" +
-	"\x06errors\x18\b \x03(\tR\x06errors2\xf0\x01\n" +
-	"\vDepsService\x12p\n" +
-	"\fListOutdated\x12!.ahto.deps.v1.ListOutdatedRequest\x1a\".ahto.deps.v1.ListOutdatedResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/deps/outdated\x12o\n" +
-	"\fSyncVersions\x12!.ahto.deps.v1.SyncVersionsRequest\x1a\".ahto.deps.v1.SyncVersionsResponse\"\x18\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/deps/syncB6Z4github.com/inorbithr/ahto/sdk/go/ahto/deps/v1;depsv1b\x06proto3"
+	"\x06errors\x18\b \x03(\tR\x06errors2\xf8\x01\n" +
+	"\vDepsService\x12t\n" +
+	"\fListOutdated\x12!.ahto.deps.v1.ListOutdatedRequest\x1a\".ahto.deps.v1.ListOutdatedResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/deps/outdated\x12s\n" +
+	"\fSyncVersions\x12!.ahto.deps.v1.SyncVersionsRequest\x1a\".ahto.deps.v1.SyncVersionsResponse\"\x1c\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/deps/syncB6Z4github.com/inorbithr/ahto/sdk/go/ahto/deps/v1;depsv1b\x06proto3"
 
 var (
 	file_ahto_deps_v1_deps_proto_rawDescOnce sync.Once

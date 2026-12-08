@@ -11,6 +11,7 @@ package basev1
 
 import (
 	v1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -223,8 +224,13 @@ type GetInfoResponse struct {
 	// When the last run that ended with no clean stop was last seen alive, RFC 3339 in UTC;
 	// empty when the last stop was clean or there is none on record.
 	LastUncleanStop string `protobuf:"bytes,18,opt,name=last_unclean_stop,json=lastUncleanStop,proto3" json:"last_unclean_stop,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The grants the caller holds, by name ("read", "tasks.write", ...; atlas/rfc/0047),
+	// network-wide or on a resource pattern; network.admin lists every grant. Empty for a
+	// call with no session and when the gateway serves no identity. It is per caller:
+	// denied_rpcs stays the operator's list.
+	Grants        []string `protobuf:"bytes,19,rep,name=grants,proto3" json:"grants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -381,6 +387,13 @@ func (x *GetInfoResponse) GetLastUncleanStop() string {
 		return x.LastUncleanStop
 	}
 	return ""
+}
+
+func (x *GetInfoResponse) GetGrants() []string {
+	if x != nil {
+		return x.Grants
+	}
+	return nil
 }
 
 // ParsedLanguage is one language the build parses.
@@ -1044,13 +1057,13 @@ var File_ahto_base_v1_base_proto protoreflect.FileDescriptor
 
 const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1fahto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"'\n" +
+	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1fahto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"'\n" +
 	"\vPingRequest\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"<\n" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xd3\x04\n" +
+	"\x0eGetInfoRequest\"\xeb\x04\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -1074,7 +1087,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"deniedRpcs\x12G\n" +
 	"\x10parsed_languages\x18\x10 \x03(\v2\x1c.ahto.base.v1.ParsedLanguageR\x0fparsedLanguages\x12'\n" +
 	"\x0frestarts_recent\x18\x11 \x01(\x05R\x0erestartsRecent\x12*\n" +
-	"\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\"\\\n" +
+	"\x11last_unclean_stop\x18\x12 \x01(\tR\x0flastUncleanStop\x12\x16\n" +
+	"\x06grants\x18\x13 \x03(\tR\x06grants\"\\\n" +
 	"\x0eParsedLanguage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06parser\x18\x02 \x01(\tR\x06parser\x12\x1e\n" +
@@ -1116,14 +1130,14 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x05known\x18\x05 \x01(\bR\x05known\x12\x18\n" +
 	"\ainstall\x18\x06 \x01(\tR\ainstall\x12!\n" +
 	"\fchecked_time\x18\a \x01(\tR\vcheckedTime\x12\x14\n" +
-	"\x05error\x18\b \x01(\tR\x05error2\xf8\x04\n" +
-	"\vBaseService\x12T\n" +
-	"\x04Ping\x12\x19.ahto.base.v1.PingRequest\x1a\x1a.ahto.base.v1.PingResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/ping\x12]\n" +
-	"\aGetInfo\x12\x1c.ahto.base.v1.GetInfoRequest\x1a\x1d.ahto.base.v1.GetInfoResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/info\x12p\n" +
-	"\fListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12k\n" +
-	"\vCheckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12s\n" +
-	"\vWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12`\n" +
-	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x1c\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch\x90\x02\x010\x01B6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
+	"\x05error\x18\b \x01(\tR\x05error2\x90\x05\n" +
+	"\vBaseService\x12X\n" +
+	"\x04Ping\x12\x19.ahto.base.v1.PingRequest\x1a\x1a.ahto.base.v1.PingResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/ping\x12a\n" +
+	"\aGetInfo\x12\x1c.ahto.base.v1.GetInfoRequest\x1a\x1d.ahto.base.v1.GetInfoResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/info\x12t\n" +
+	"\fListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12o\n" +
+	"\vCheckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12w\n" +
+	"\vWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"!\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12d\n" +
+	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch\x90\x02\x010\x01B6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
 
 var (
 	file_ahto_base_v1_base_proto_rawDescOnce sync.Once

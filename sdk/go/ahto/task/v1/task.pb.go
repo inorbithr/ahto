@@ -19,6 +19,7 @@ package taskv1
 
 import (
 	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -4256,7 +4257,7 @@ var File_ahto_task_v1_task_proto protoreflect.FileDescriptor
 
 const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x05\n" +
+	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x05\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x12\n" +

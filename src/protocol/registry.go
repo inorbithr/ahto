@@ -71,6 +71,11 @@ type Options struct {
 	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
 	// Nil lists every tool.
 	Hide func(c *Caller, rpc *transcode.Rpc) bool
+	// Holds, when set, says whether MCP's tools/list adds rpc, a tool the view does not
+	// list, for the caller c: c holds the write grant rpc needs, so it may call it. Without
+	// it a core list never shows task_add_task to a credential with tasks.write, and a client
+	// that calls only listed tools cannot call it. Nil adds nothing.
+	Holds func(c *Caller, rpc *transcode.Rpc) bool
 	// Recheck, when set, asks again whether the caller of a stream that is still open may
 	// still call its rpc, with the request Authorize let through. It runs on every message
 	// the stream sends and at least every RecheckEvery while it is idle, and a refusal ends
@@ -83,6 +88,8 @@ type Options struct {
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse
+	// Grants names the grants the caller of a GetInfo holds (identity.Service.Grants).
+	Grants func(ctx context.Context) []string
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
 	// Nil serves the gateway alone.
 	UI fs.FS
@@ -198,7 +205,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied, Authority: opts.Authority, Parsed: opts.Parsed,
+			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
 		},
 		Files: files,

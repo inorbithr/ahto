@@ -45,7 +45,8 @@ const (
 // Caller is who sent a call, as the gateway's guard saw the request. A call with no
 // Caller (one the program makes itself) has no session and is not loopback.
 type Caller struct {
-	Session    [32]byte // SHA-256 of the session secret the caller sent
+	note       *CallNote // set per call by Invoke, when the call log asked
+	Session    [32]byte  // SHA-256 of the session secret the caller sent
 	HasSession bool
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
@@ -62,6 +63,34 @@ type Caller struct {
 type Authorize func(c *Caller, rpc *transcode.Rpc, req proto.Message) (string, error)
 
 type callerKey struct{}
+
+// CallNote is what Options.Authorize learned about one call, for the MCP call log (atlas/rfc/0047,
+// P7): the person the call was made as and the grant it relied on, "" for none. It is set
+// for refused calls too, with no grant.
+type CallNote struct{ Person, Grant string }
+
+type noteKey struct{}
+
+// WithCallNote is ctx asking Invoke to fill n for the call made under it.
+func WithCallNote(ctx context.Context, n *CallNote) context.Context {
+	return context.WithValue(ctx, noteKey{}, n)
+}
+
+// WithNote is a copy of c that notes into n: the note is per call, and a Caller can be a
+// whole connection's.
+func (c *Caller) WithNote(n *CallNote) *Caller {
+	own := *c
+	own.note = n
+	return &own
+}
+
+// Note records who c is and the grant a decision relied on, for the call log. It does
+// nothing for a call that asked for no note, and c may be nil.
+func (c *Caller) Note(person, grant string) {
+	if c != nil && c.note != nil {
+		c.note.Person, c.note.Grant = person, grant
+	}
+}
 
 // WithCaller is ctx carrying c.
 func WithCaller(ctx context.Context, c *Caller) context.Context {

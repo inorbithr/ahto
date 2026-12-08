@@ -46,11 +46,7 @@ func TestAdmitListWorkloads(t *testing.T) {
 		w.GetState() != identityv1.State_STATE_ACTIVE || w.GetTransportRole() != identityv1.TransportRole_TRANSPORT_ROLE_RELAY || len(w.GetGrants()) != 0 {
 		t.Fatalf("workload %v", w)
 	}
-	// The gateway keeps a member out; here the service itself is called, so the check is
-	// the gateway rule: ListWorkloads is an admin read.
-	if !adminRead("ListWorkloads") {
-		t.Fatal("ListWorkloads is open to a member")
-	}
+	// The gateway keeps a member out of ListWorkloads (an admin need, see TestEveryRpcAuthorize).
 	if g, _ := f.log.Snapshot().Lookup(pid); !g.Live {
 		t.Fatal("the workload is not admitted")
 	}

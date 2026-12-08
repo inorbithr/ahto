@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc/codes"
@@ -29,15 +29,15 @@ const (
 type grant struct {
 	name string
 	bit  p2p.RoleSet
-	need basev1.Need
+	need optionsv1.Need
 }
 
 // grants is the one table of the grants this node serves, in the order a list of them is
 // shown. No other file spells a bit (atlas/rfc/0047, P1).
 var grants = []grant{
-	{"network.admin", RoleAdmin, basev1.Need_NEED_ADMIN},
-	{"read", RoleMember, basev1.Need_NEED_READ},
-	{"tasks.write", RoleTasksWrite, basev1.Need_NEED_TASKS_WRITE},
+	{"network.admin", RoleAdmin, optionsv1.Need_NEED_ADMIN},
+	{"read", RoleMember, optionsv1.Need_NEED_READ},
+	{"tasks.write", RoleTasksWrite, optionsv1.Need_NEED_TASKS_WRITE},
 }
 
 // grantBits is the role set the grant names name, or an InvalidArgument that lists the
@@ -69,19 +69,20 @@ func grantNames(set p2p.RoleSet) []string {
 // needBit is the bit a write grant need asks for: tasks.write for NEED_TASKS_WRITE. ok is
 // false for every other need, which the older rules of Authorize decide (read, public,
 // session, admin, and none declared).
-func needBit(n basev1.Need) (p2p.RoleSet, bool) {
-	if n == basev1.Need_NEED_TASKS_WRITE {
+func needBit(n optionsv1.Need) (p2p.RoleSet, bool) {
+	if n == optionsv1.Need_NEED_TASKS_WRITE {
 		return RoleTasksWrite, true
 	}
 	return 0, false
 }
 
-// adminNeed says whether a declared need is met by network.admin only: NEED_ADMIN, and
-// the grants this node does not serve yet (source.write, runs.dispatch), so an rpc that
-// declares one before its grant is served is closed, never open.
-func adminNeed(n basev1.Need) bool {
+// adminNeed says whether a need is met by network.admin only: NEED_ADMIN, no need declared
+// (or an option that cannot be read), and the grants this node does not serve yet
+// (source.write, runs.dispatch), so an rpc that declares one before its grant is served is
+// closed, never open.
+func adminNeed(n optionsv1.Need) bool {
 	switch n {
-	case basev1.Need_NEED_ADMIN, basev1.Need_NEED_SOURCE_WRITE, basev1.Need_NEED_RUNS_DISPATCH:
+	case optionsv1.Need_NEED_UNSPECIFIED, optionsv1.Need_NEED_ADMIN, optionsv1.Need_NEED_SOURCE_WRITE, optionsv1.Need_NEED_RUNS_DISPATCH:
 		return true
 	}
 	return false
@@ -89,9 +90,9 @@ func adminNeed(n basev1.Need) bool {
 
 // errNeeds is the refusal of a signed-in caller that holds roles but not what n needs. It
 // names the grant needed and the caller's own grants, nothing about anyone else's.
-func errNeeds(n basev1.Need, roles p2p.RoleSet) error {
+func errNeeds(n optionsv1.Need, roles p2p.RoleSet) error {
 	if adminNeed(n) {
-		n = basev1.Need_NEED_ADMIN
+		n = optionsv1.Need_NEED_ADMIN
 	}
 	held := "nothing"
 	if names := grantNames(roles); len(names) > 0 {

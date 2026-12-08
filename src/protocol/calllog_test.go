@@ -10,6 +10,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 func TestKeep(t *testing.T) {
@@ -169,5 +174,32 @@ func TestCallLogKeepsNoInvite(t *testing.T) {
 	}
 	if calls[4].Result == "" {
 		t.Errorf("a read lost its result: %+v", calls[2])
+	}
+}
+
+// The call log keeps who made a call and the grant it relied on, for a call that was allowed
+// and for one that was refused (atlas/rfc/0047, P7): what Options.Authorize notes.
+func TestCallLogNotesPersonAndGrant(t *testing.T) {
+	l := NewCallLog()
+	var s Settings
+	s.SetDefaults()
+	_, url := serveWith(t, s, Options{Calls: l, Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+		if rpc.Tool == "base_ping" {
+			c.Note("p1", "read")
+			return "p1", nil
+		}
+		c.Note("p1", "")
+		return "", status.Error(codes.PermissionDenied, "needs network.admin; you hold read")
+	}})
+	session := connect(t, url)
+	_, _ = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{}})
+	_, _ = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_get_info", Arguments: map[string]any{}})
+	list := l.Sessions()
+	if len(list) != 1 {
+		t.Fatalf("sessions: %+v", list)
+	}
+	_, calls, _ := l.Session(list[0].ID)
+	if len(calls) != 2 || calls[0].Person != "p1" || calls[0].Grant != "read" || calls[1].Person != "p1" || calls[1].Grant != "" || calls[1].Error == "" {
+		t.Fatalf("calls: %+v", calls)
 	}
 }

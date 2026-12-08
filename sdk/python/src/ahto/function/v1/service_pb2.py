@@ -22,13 +22,14 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from ahto.options.v1 import options_pb2 as ahto_dot_options_dot_v1_dot_options__pb2
 from ahto.function.v1 import function_pb2 as ahto_dot_function_dot_v1_dot_function__pb2
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1e\x61hto/function/v1/service.proto\x12\x10\x61hto.function.v1\x1a\x1f\x61hto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n\x0c\x46unctionInfo\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n\x07version\x18\x02 \x01(\tR\x07version\x12\x33\n\x07trigger\x18\x03 \x01(\x0e\x32\x19.ahto.function.v1.TriggerR\x07trigger\x12#\n\rinput_columns\x18\x04 \x03(\tR\x0cinputColumns\x12\'\n\x0fmatch_languages\x18\x05 \x03(\tR\x0ematchLanguages\x12\x1f\n\x0bmatch_paths\x18\x06 \x03(\tR\nmatchPaths\x12&\n\x0fmatch_max_bytes\x18\x07 \x01(\x03R\rmatchMaxBytes\x12!\n\x0coutput_table\x18\x08 \x01(\tR\x0boutputTable\x12\x45\n\x0eoutput_columns\x18\t \x03(\x0b\x32\x1e.ahto.function.v1.OutputColumnR\routputColumns\x12\x16\n\x06grants\x18\n \x03(\tR\x06grants\x12!\n\x0cmemory_bytes\x18\x0b \x01(\x03R\x0bmemoryBytes\x12\x1f\n\x0b\x64\x65\x61\x64line_ms\x18\x0c \x01(\x03R\ndeadlineMs\x12\x1d\n\nbatch_rows\x18\r \x01(\x05R\tbatchRows\x12!\n\x0cmodule_bytes\x18\x0e \x01(\x03R\x0bmoduleBytes\x12\x35\n\x08\x61\x64\x64\x65\x64_at\x18\x0f \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x61\x64\x64\x65\x64\x41t\x12\x36\n\x06inputs\x18\x10 \x03(\x0b\x32\x1e.ahto.function.v1.OutputColumnR\x06inputs\x12\x12\n\x04kind\x18\x11 \x01(\tR\x04kind\x12\x1a\n\x08\x63\x61tegory\x18\x12 \x01(\tR\x08\x63\x61tegory\x12\x12\n\x04tags\x18\x13 \x03(\tR\x04tags\x12\x14\n\x05title\x18\x14 \x01(\tR\x05title\x12 \n\x0b\x64\x65scription\x18\x15 \x01(\tR\x0b\x64\x65scription\x12/\n\x06params\x18\x16 \x03(\x0b\x32\x17.ahto.function.v1.ParamR\x06params\"\xa1\x01\n\x05Param\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04type\x18\x02 \x01(\tR\x04type\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x18\n\x07\x64\x65\x66\x61ult\x18\x04 \x01(\tR\x07\x64\x65\x66\x61ult\x12\x1a\n\x08required\x18\x05 \x01(\x08R\x08required\x12\x18\n\x07\x63hoices\x18\x06 \x03(\tR\x07\x63hoices\"v\n\x0cOutputColumn\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x30\n\x04type\x18\x02 \x01(\x0e\x32\x1c.ahto.function.v1.ColumnTypeR\x04type\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\"e\n\x0bListRequest\x12\x14\n\x05query\x18\x01 \x01(\tR\x05query\x12\x1a\n\x08\x63\x61tegory\x18\x02 \x01(\tR\x08\x63\x61tegory\x12\x12\n\x04kind\x18\x03 \x01(\tR\x04kind\x12\x10\n\x03tag\x18\x04 \x01(\tR\x03tag\"}\n\x0cListResponse\x12<\n\tfunctions\x18\x01 \x03(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\tfunctions\x12/\n\x06\x66\x61\x63\x65ts\x18\x02 \x03(\x0b\x32\x17.ahto.function.v1.FacetR\x06\x66\x61\x63\x65ts\"I\n\x05\x46\x61\x63\x65t\x12\x14\n\x05\x66ield\x18\x01 \x01(\tR\x05\x66ield\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value\x12\x14\n\x05\x63ount\x18\x03 \x01(\x05R\x05\x63ount\"%\n\nGetRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"I\n\x0bGetResponse\x12:\n\x08\x66unction\x18\x01 \x01(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\x08\x66unction\"<\n\x06Upload\x12\x1a\n\x08manifest\x18\x01 \x01(\x0cR\x08manifest\x12\x16\n\x06module\x18\x02 \x01(\x0cR\x06module\"g\n\x05\x46\x65tch\x12\x1a\n\x08manifest\x18\x01 \x01(\x0cR\x08manifest\x12\x1d\n\nmodule_url\x18\x02 \x01(\tR\tmoduleUrl\x12#\n\rmodule_sha256\x18\x03 \x01(\tR\x0cmoduleSha256\"\xaf\x01\n\nAddRequest\x12\x18\n\x06\x66older\x18\x01 \x01(\tH\x00R\x06\x66older\x12\x32\n\x06upload\x18\x02 \x01(\x0b\x32\x18.ahto.function.v1.UploadH\x00R\x06upload\x12/\n\x05\x66\x65tch\x18\x04 \x01(\x0b\x32\x17.ahto.function.v1.FetchH\x00R\x05\x66\x65tch\x12\x18\n\x07replace\x18\x03 \x01(\x08R\x07replaceB\x08\n\x06source\"e\n\x0b\x41\x64\x64Response\x12:\n\x08\x66unction\x18\x01 \x01(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\x08\x66unction\x12\x1a\n\x08replaced\x18\x02 \x01(\x08R\x08replaced\"(\n\rRemoveRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"\x10\n\x0eRemoveResponse\"\xc2\x02\n\x0b\x43\x61llRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\x12\x1e\n\nrepository\x18\x02 \x01(\tR\nrepository\x12\x1d\n\ncommit_oid\x18\x03 \x01(\tR\tcommitOid\x12;\n\x04\x61rgs\x18\x04 \x03(\x0b\x32\'.ahto.function.v1.CallRequest.ArgsEntryR\x04\x61rgs\x12+\n\x04rows\x18\x05 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x14\n\x05input\x18\x06 \x01(\x0cR\x05input\x12\"\n\x0crepositories\x18\x07 \x03(\tR\x0crepositories\x1a\x37\n\tArgsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x8e\x03\n\x0bTestRequest\x12\x18\n\x06\x66older\x18\x01 \x01(\tH\x00R\x06\x66older\x12\x32\n\x06upload\x18\x02 \x01(\x0b\x32\x18.ahto.function.v1.UploadH\x00R\x06upload\x12/\n\x05\x66\x65tch\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.FetchH\x00R\x05\x66\x65tch\x12\x1e\n\nrepository\x18\x04 \x01(\tR\nrepository\x12\x1d\n\ncommit_oid\x18\x05 \x01(\tR\tcommitOid\x12;\n\x04\x61rgs\x18\x06 \x03(\x0b\x32\'.ahto.function.v1.TestRequest.ArgsEntryR\x04\x61rgs\x12+\n\x04rows\x18\x07 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x14\n\x05input\x18\x08 \x01(\x0cR\x05input\x1a\x37\n\tArgsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\x42\x08\n\x06source\"\xc7\x01\n\x0c\x43\x61llResponse\x12+\n\x04rows\x18\x01 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x12\n\x04logs\x18\x02 \x03(\tR\x04logs\x12-\n\x05\x65rror\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x16\n\x06\x63\x61\x63hed\x18\x04 \x01(\x08R\x06\x63\x61\x63hed\x12/\n\x03run\x18\x05 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run\"\xc7\x01\n\x0cTestResponse\x12+\n\x04rows\x18\x01 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x12\n\x04logs\x18\x02 \x03(\tR\x04logs\x12-\n\x05\x65rror\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x16\n\x06\x63\x61\x63hed\x18\x04 \x01(\x08R\x06\x63\x61\x63hed\x12/\n\x03run\x18\x05 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run\"\xf6\x02\n\x0b\x46unctionRun\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n\x08\x66unction\x18\x02 \x01(\tR\x08\x66unction\x12\x18\n\x07version\x18\x03 \x01(\tR\x07version\x12\x16\n\x06status\x18\x04 \x01(\tR\x06status\x12-\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x12\n\x04logs\x18\x06 \x03(\tR\x04logs\x12\x17\n\x07rows_in\x18\x07 \x01(\x03R\x06rowsIn\x12\x19\n\x08rows_out\x18\x08 \x01(\x03R\x07rowsOut\x12\x16\n\x06\x63\x61\x63hed\x18\t \x01(\x08R\x06\x63\x61\x63hed\x12\x39\n\nstarted_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1f\n\x0b\x64uration_ms\x18\x0b \x01(\x03R\ndurationMs\x12\x1e\n\nrepository\x18\x0c \x01(\tR\nrepository\"*\n\x0fListRunsRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"E\n\x10ListRunsResponse\x12\x31\n\x04runs\x18\x01 \x03(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x04runs\"+\n\x10WatchRunsRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"\\\n\x11WatchRunsResponse\x12\x14\n\x05reset\x18\x01 \x01(\x08R\x05reset\x12\x31\n\x04runs\x18\x02 \x03(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x04runs\"=\n\rGetRunRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\x12\x13\n\x02id\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x02id\"A\n\x0eGetRunResponse\x12/\n\x03run\x18\x01 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run2\xdc\x07\n\x0f\x46unctionService\x12\\\n\x04List\x12\x1d.ahto.function.v1.ListRequest\x1a\x1e.ahto.function.v1.ListResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/functions\x12`\n\x03Get\x12\x1c.ahto.function.v1.GetRequest\x1a\x1d.ahto.function.v1.GetResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/functions/{name}\x12\\\n\x03\x41\x64\x64\x12\x1c.ahto.function.v1.AddRequest\x1a\x1d.ahto.function.v1.AddResponse\"\x18\x82\xd3\xe4\x93\x02\x12\"\r/v1/functions:\x01*\x12i\n\x06Remove\x12\x1f.ahto.function.v1.RemoveRequest\x1a .ahto.function.v1.RemoveResponse\"\x1c\x82\xd3\xe4\x93\x02\x16*\x14/v1/functions/{name}\x12k\n\x04\x43\x61ll\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"$\x82\xd3\xe4\x93\x02\x1e\"\x19/v1/functions/{name}/call:\x01*\x12t\n\x08ListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x7f\n\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"\'\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12s\n\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12g\n\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\" \x90\x02\x01\x82\xd3\xe4\x93\x02\x17\"\x12/v1/functions:test:\x01*B>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1e\x61hto/function/v1/service.proto\x12\x10\x61hto.function.v1\x1a\x1d\x61hto/options/v1/options.proto\x1a\x1f\x61hto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n\x0c\x46unctionInfo\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n\x07version\x18\x02 \x01(\tR\x07version\x12\x33\n\x07trigger\x18\x03 \x01(\x0e\x32\x19.ahto.function.v1.TriggerR\x07trigger\x12#\n\rinput_columns\x18\x04 \x03(\tR\x0cinputColumns\x12\'\n\x0fmatch_languages\x18\x05 \x03(\tR\x0ematchLanguages\x12\x1f\n\x0bmatch_paths\x18\x06 \x03(\tR\nmatchPaths\x12&\n\x0fmatch_max_bytes\x18\x07 \x01(\x03R\rmatchMaxBytes\x12!\n\x0coutput_table\x18\x08 \x01(\tR\x0boutputTable\x12\x45\n\x0eoutput_columns\x18\t \x03(\x0b\x32\x1e.ahto.function.v1.OutputColumnR\routputColumns\x12\x16\n\x06grants\x18\n \x03(\tR\x06grants\x12!\n\x0cmemory_bytes\x18\x0b \x01(\x03R\x0bmemoryBytes\x12\x1f\n\x0b\x64\x65\x61\x64line_ms\x18\x0c \x01(\x03R\ndeadlineMs\x12\x1d\n\nbatch_rows\x18\r \x01(\x05R\tbatchRows\x12!\n\x0cmodule_bytes\x18\x0e \x01(\x03R\x0bmoduleBytes\x12\x35\n\x08\x61\x64\x64\x65\x64_at\x18\x0f \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x61\x64\x64\x65\x64\x41t\x12\x36\n\x06inputs\x18\x10 \x03(\x0b\x32\x1e.ahto.function.v1.OutputColumnR\x06inputs\x12\x12\n\x04kind\x18\x11 \x01(\tR\x04kind\x12\x1a\n\x08\x63\x61tegory\x18\x12 \x01(\tR\x08\x63\x61tegory\x12\x12\n\x04tags\x18\x13 \x03(\tR\x04tags\x12\x14\n\x05title\x18\x14 \x01(\tR\x05title\x12 \n\x0b\x64\x65scription\x18\x15 \x01(\tR\x0b\x64\x65scription\x12/\n\x06params\x18\x16 \x03(\x0b\x32\x17.ahto.function.v1.ParamR\x06params\"\xa1\x01\n\x05Param\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04type\x18\x02 \x01(\tR\x04type\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x18\n\x07\x64\x65\x66\x61ult\x18\x04 \x01(\tR\x07\x64\x65\x66\x61ult\x12\x1a\n\x08required\x18\x05 \x01(\x08R\x08required\x12\x18\n\x07\x63hoices\x18\x06 \x03(\tR\x07\x63hoices\"v\n\x0cOutputColumn\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x30\n\x04type\x18\x02 \x01(\x0e\x32\x1c.ahto.function.v1.ColumnTypeR\x04type\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\"e\n\x0bListRequest\x12\x14\n\x05query\x18\x01 \x01(\tR\x05query\x12\x1a\n\x08\x63\x61tegory\x18\x02 \x01(\tR\x08\x63\x61tegory\x12\x12\n\x04kind\x18\x03 \x01(\tR\x04kind\x12\x10\n\x03tag\x18\x04 \x01(\tR\x03tag\"}\n\x0cListResponse\x12<\n\tfunctions\x18\x01 \x03(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\tfunctions\x12/\n\x06\x66\x61\x63\x65ts\x18\x02 \x03(\x0b\x32\x17.ahto.function.v1.FacetR\x06\x66\x61\x63\x65ts\"I\n\x05\x46\x61\x63\x65t\x12\x14\n\x05\x66ield\x18\x01 \x01(\tR\x05\x66ield\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value\x12\x14\n\x05\x63ount\x18\x03 \x01(\x05R\x05\x63ount\"%\n\nGetRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"I\n\x0bGetResponse\x12:\n\x08\x66unction\x18\x01 \x01(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\x08\x66unction\"<\n\x06Upload\x12\x1a\n\x08manifest\x18\x01 \x01(\x0cR\x08manifest\x12\x16\n\x06module\x18\x02 \x01(\x0cR\x06module\"g\n\x05\x46\x65tch\x12\x1a\n\x08manifest\x18\x01 \x01(\x0cR\x08manifest\x12\x1d\n\nmodule_url\x18\x02 \x01(\tR\tmoduleUrl\x12#\n\rmodule_sha256\x18\x03 \x01(\tR\x0cmoduleSha256\"\xaf\x01\n\nAddRequest\x12\x18\n\x06\x66older\x18\x01 \x01(\tH\x00R\x06\x66older\x12\x32\n\x06upload\x18\x02 \x01(\x0b\x32\x18.ahto.function.v1.UploadH\x00R\x06upload\x12/\n\x05\x66\x65tch\x18\x04 \x01(\x0b\x32\x17.ahto.function.v1.FetchH\x00R\x05\x66\x65tch\x12\x18\n\x07replace\x18\x03 \x01(\x08R\x07replaceB\x08\n\x06source\"e\n\x0b\x41\x64\x64Response\x12:\n\x08\x66unction\x18\x01 \x01(\x0b\x32\x1e.ahto.function.v1.FunctionInfoR\x08\x66unction\x12\x1a\n\x08replaced\x18\x02 \x01(\x08R\x08replaced\"(\n\rRemoveRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"\x10\n\x0eRemoveResponse\"\xc2\x02\n\x0b\x43\x61llRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\x12\x1e\n\nrepository\x18\x02 \x01(\tR\nrepository\x12\x1d\n\ncommit_oid\x18\x03 \x01(\tR\tcommitOid\x12;\n\x04\x61rgs\x18\x04 \x03(\x0b\x32\'.ahto.function.v1.CallRequest.ArgsEntryR\x04\x61rgs\x12+\n\x04rows\x18\x05 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x14\n\x05input\x18\x06 \x01(\x0cR\x05input\x12\"\n\x0crepositories\x18\x07 \x03(\tR\x0crepositories\x1a\x37\n\tArgsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"\x8e\x03\n\x0bTestRequest\x12\x18\n\x06\x66older\x18\x01 \x01(\tH\x00R\x06\x66older\x12\x32\n\x06upload\x18\x02 \x01(\x0b\x32\x18.ahto.function.v1.UploadH\x00R\x06upload\x12/\n\x05\x66\x65tch\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.FetchH\x00R\x05\x66\x65tch\x12\x1e\n\nrepository\x18\x04 \x01(\tR\nrepository\x12\x1d\n\ncommit_oid\x18\x05 \x01(\tR\tcommitOid\x12;\n\x04\x61rgs\x18\x06 \x03(\x0b\x32\'.ahto.function.v1.TestRequest.ArgsEntryR\x04\x61rgs\x12+\n\x04rows\x18\x07 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x14\n\x05input\x18\x08 \x01(\x0cR\x05input\x1a\x37\n\tArgsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\x42\x08\n\x06source\"\xc7\x01\n\x0c\x43\x61llResponse\x12+\n\x04rows\x18\x01 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x12\n\x04logs\x18\x02 \x03(\tR\x04logs\x12-\n\x05\x65rror\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x16\n\x06\x63\x61\x63hed\x18\x04 \x01(\x08R\x06\x63\x61\x63hed\x12/\n\x03run\x18\x05 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run\"\xc7\x01\n\x0cTestResponse\x12+\n\x04rows\x18\x01 \x01(\x0b\x32\x17.ahto.function.v1.BatchR\x04rows\x12\x12\n\x04logs\x18\x02 \x03(\tR\x04logs\x12-\n\x05\x65rror\x18\x03 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x16\n\x06\x63\x61\x63hed\x18\x04 \x01(\x08R\x06\x63\x61\x63hed\x12/\n\x03run\x18\x05 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run\"\xf6\x02\n\x0b\x46unctionRun\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n\x08\x66unction\x18\x02 \x01(\tR\x08\x66unction\x12\x18\n\x07version\x18\x03 \x01(\tR\x07version\x12\x16\n\x06status\x18\x04 \x01(\tR\x06status\x12-\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x17.ahto.function.v1.ErrorR\x05\x65rror\x12\x12\n\x04logs\x18\x06 \x03(\tR\x04logs\x12\x17\n\x07rows_in\x18\x07 \x01(\x03R\x06rowsIn\x12\x19\n\x08rows_out\x18\x08 \x01(\x03R\x07rowsOut\x12\x16\n\x06\x63\x61\x63hed\x18\t \x01(\x08R\x06\x63\x61\x63hed\x12\x39\n\nstarted_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x1f\n\x0b\x64uration_ms\x18\x0b \x01(\x03R\ndurationMs\x12\x1e\n\nrepository\x18\x0c \x01(\tR\nrepository\"*\n\x0fListRunsRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"E\n\x10ListRunsResponse\x12\x31\n\x04runs\x18\x01 \x03(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x04runs\"+\n\x10WatchRunsRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\"\\\n\x11WatchRunsResponse\x12\x14\n\x05reset\x18\x01 \x01(\x08R\x05reset\x12\x31\n\x04runs\x18\x02 \x03(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x04runs\"=\n\rGetRunRequest\x12\x17\n\x04name\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x04name\x12\x13\n\x02id\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x02id\"A\n\x0eGetRunResponse\x12/\n\x03run\x18\x01 \x01(\x0b\x32\x1d.ahto.function.v1.FunctionRunR\x03run2\x81\x08\n\x0f\x46unctionService\x12`\n\x04List\x12\x1d.ahto.function.v1.ListRequest\x1a\x1e.ahto.function.v1.ListResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/functions\x12\x64\n\x03Get\x12\x1c.ahto.function.v1.GetRequest\x1a\x1d.ahto.function.v1.GetResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/functions/{name}\x12`\n\x03\x41\x64\x64\x12\x1c.ahto.function.v1.AddRequest\x1a\x1d.ahto.function.v1.AddResponse\"\x1c\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02\x12\"\r/v1/functions:\x01*\x12m\n\x06Remove\x12\x1f.ahto.function.v1.RemoveRequest\x1a .ahto.function.v1.RemoveResponse\" \xc8\xf3\x18\x07\x82\xd3\xe4\x93\x02\x16*\x14/v1/functions/{name}\x12o\n\x04\x43\x61ll\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"(\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1e\"\x19/v1/functions/{name}/call:\x01*\x12x\n\x08ListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x83\x01\n\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"+\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12w\n\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"*\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12k\n\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\"$\x90\x02\x01\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17\"\x12/v1/functions:test:\x01*B>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -55,77 +56,77 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETRUNREQUEST'].fields_by_name['id']._loaded_options = None
   _globals['_GETRUNREQUEST'].fields_by_name['id']._serialized_options = b'\340A\002'
   _globals['_FUNCTIONSERVICE'].methods_by_name['List']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['List']._serialized_options = b'\202\323\344\223\002\017\022\r/v1/functions'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['List']._serialized_options = b'\310\363\030\003\202\323\344\223\002\017\022\r/v1/functions'
   _globals['_FUNCTIONSERVICE'].methods_by_name['Get']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['Get']._serialized_options = b'\202\323\344\223\002\026\022\024/v1/functions/{name}'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['Get']._serialized_options = b'\310\363\030\003\202\323\344\223\002\026\022\024/v1/functions/{name}'
   _globals['_FUNCTIONSERVICE'].methods_by_name['Add']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['Add']._serialized_options = b'\202\323\344\223\002\022\"\r/v1/functions:\001*'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['Add']._serialized_options = b'\310\363\030\005\202\323\344\223\002\022\"\r/v1/functions:\001*'
   _globals['_FUNCTIONSERVICE'].methods_by_name['Remove']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['Remove']._serialized_options = b'\202\323\344\223\002\026*\024/v1/functions/{name}'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['Remove']._serialized_options = b'\310\363\030\007\202\323\344\223\002\026*\024/v1/functions/{name}'
   _globals['_FUNCTIONSERVICE'].methods_by_name['Call']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['Call']._serialized_options = b'\202\323\344\223\002\036\"\031/v1/functions/{name}/call:\001*'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['Call']._serialized_options = b'\310\363\030\006\202\323\344\223\002\036\"\031/v1/functions/{name}/call:\001*'
   _globals['_FUNCTIONSERVICE'].methods_by_name['ListRuns']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['ListRuns']._serialized_options = b'\202\323\344\223\002\033\022\031/v1/functions/{name}/runs'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['ListRuns']._serialized_options = b'\310\363\030\003\202\323\344\223\002\033\022\031/v1/functions/{name}/runs'
   _globals['_FUNCTIONSERVICE'].methods_by_name['WatchRuns']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['WatchRuns']._serialized_options = b'\202\323\344\223\002!\022\037/v1/functions/{name}/runs/watch'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['WatchRuns']._serialized_options = b'\310\363\030\003\202\323\344\223\002!\022\037/v1/functions/{name}/runs/watch'
   _globals['_FUNCTIONSERVICE'].methods_by_name['GetRun']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['GetRun']._serialized_options = b'\202\323\344\223\002 \022\036/v1/functions/{name}/runs/{id}'
+  _globals['_FUNCTIONSERVICE'].methods_by_name['GetRun']._serialized_options = b'\310\363\030\003\202\323\344\223\002 \022\036/v1/functions/{name}/runs/{id}'
   _globals['_FUNCTIONSERVICE'].methods_by_name['Test']._loaded_options = None
-  _globals['_FUNCTIONSERVICE'].methods_by_name['Test']._serialized_options = b'\220\002\001\202\323\344\223\002\027\"\022/v1/functions:test:\001*'
-  _globals['_FUNCTIONINFO']._serialized_start=182
-  _globals['_FUNCTIONINFO']._serialized_end=994
-  _globals['_PARAM']._serialized_start=997
-  _globals['_PARAM']._serialized_end=1158
-  _globals['_OUTPUTCOLUMN']._serialized_start=1160
-  _globals['_OUTPUTCOLUMN']._serialized_end=1278
-  _globals['_LISTREQUEST']._serialized_start=1280
-  _globals['_LISTREQUEST']._serialized_end=1381
-  _globals['_LISTRESPONSE']._serialized_start=1383
-  _globals['_LISTRESPONSE']._serialized_end=1508
-  _globals['_FACET']._serialized_start=1510
-  _globals['_FACET']._serialized_end=1583
-  _globals['_GETREQUEST']._serialized_start=1585
-  _globals['_GETREQUEST']._serialized_end=1622
-  _globals['_GETRESPONSE']._serialized_start=1624
-  _globals['_GETRESPONSE']._serialized_end=1697
-  _globals['_UPLOAD']._serialized_start=1699
-  _globals['_UPLOAD']._serialized_end=1759
-  _globals['_FETCH']._serialized_start=1761
-  _globals['_FETCH']._serialized_end=1864
-  _globals['_ADDREQUEST']._serialized_start=1867
-  _globals['_ADDREQUEST']._serialized_end=2042
-  _globals['_ADDRESPONSE']._serialized_start=2044
-  _globals['_ADDRESPONSE']._serialized_end=2145
-  _globals['_REMOVEREQUEST']._serialized_start=2147
-  _globals['_REMOVEREQUEST']._serialized_end=2187
-  _globals['_REMOVERESPONSE']._serialized_start=2189
-  _globals['_REMOVERESPONSE']._serialized_end=2205
-  _globals['_CALLREQUEST']._serialized_start=2208
-  _globals['_CALLREQUEST']._serialized_end=2530
-  _globals['_CALLREQUEST_ARGSENTRY']._serialized_start=2475
-  _globals['_CALLREQUEST_ARGSENTRY']._serialized_end=2530
-  _globals['_TESTREQUEST']._serialized_start=2533
-  _globals['_TESTREQUEST']._serialized_end=2931
-  _globals['_TESTREQUEST_ARGSENTRY']._serialized_start=2475
-  _globals['_TESTREQUEST_ARGSENTRY']._serialized_end=2530
-  _globals['_CALLRESPONSE']._serialized_start=2934
-  _globals['_CALLRESPONSE']._serialized_end=3133
-  _globals['_TESTRESPONSE']._serialized_start=3136
-  _globals['_TESTRESPONSE']._serialized_end=3335
-  _globals['_FUNCTIONRUN']._serialized_start=3338
-  _globals['_FUNCTIONRUN']._serialized_end=3712
-  _globals['_LISTRUNSREQUEST']._serialized_start=3714
-  _globals['_LISTRUNSREQUEST']._serialized_end=3756
-  _globals['_LISTRUNSRESPONSE']._serialized_start=3758
-  _globals['_LISTRUNSRESPONSE']._serialized_end=3827
-  _globals['_WATCHRUNSREQUEST']._serialized_start=3829
-  _globals['_WATCHRUNSREQUEST']._serialized_end=3872
-  _globals['_WATCHRUNSRESPONSE']._serialized_start=3874
-  _globals['_WATCHRUNSRESPONSE']._serialized_end=3966
-  _globals['_GETRUNREQUEST']._serialized_start=3968
-  _globals['_GETRUNREQUEST']._serialized_end=4029
-  _globals['_GETRUNRESPONSE']._serialized_start=4031
-  _globals['_GETRUNRESPONSE']._serialized_end=4096
-  _globals['_FUNCTIONSERVICE']._serialized_start=4099
-  _globals['_FUNCTIONSERVICE']._serialized_end=5087
+  _globals['_FUNCTIONSERVICE'].methods_by_name['Test']._serialized_options = b'\220\002\001\310\363\030\003\202\323\344\223\002\027\"\022/v1/functions:test:\001*'
+  _globals['_FUNCTIONINFO']._serialized_start=213
+  _globals['_FUNCTIONINFO']._serialized_end=1025
+  _globals['_PARAM']._serialized_start=1028
+  _globals['_PARAM']._serialized_end=1189
+  _globals['_OUTPUTCOLUMN']._serialized_start=1191
+  _globals['_OUTPUTCOLUMN']._serialized_end=1309
+  _globals['_LISTREQUEST']._serialized_start=1311
+  _globals['_LISTREQUEST']._serialized_end=1412
+  _globals['_LISTRESPONSE']._serialized_start=1414
+  _globals['_LISTRESPONSE']._serialized_end=1539
+  _globals['_FACET']._serialized_start=1541
+  _globals['_FACET']._serialized_end=1614
+  _globals['_GETREQUEST']._serialized_start=1616
+  _globals['_GETREQUEST']._serialized_end=1653
+  _globals['_GETRESPONSE']._serialized_start=1655
+  _globals['_GETRESPONSE']._serialized_end=1728
+  _globals['_UPLOAD']._serialized_start=1730
+  _globals['_UPLOAD']._serialized_end=1790
+  _globals['_FETCH']._serialized_start=1792
+  _globals['_FETCH']._serialized_end=1895
+  _globals['_ADDREQUEST']._serialized_start=1898
+  _globals['_ADDREQUEST']._serialized_end=2073
+  _globals['_ADDRESPONSE']._serialized_start=2075
+  _globals['_ADDRESPONSE']._serialized_end=2176
+  _globals['_REMOVEREQUEST']._serialized_start=2178
+  _globals['_REMOVEREQUEST']._serialized_end=2218
+  _globals['_REMOVERESPONSE']._serialized_start=2220
+  _globals['_REMOVERESPONSE']._serialized_end=2236
+  _globals['_CALLREQUEST']._serialized_start=2239
+  _globals['_CALLREQUEST']._serialized_end=2561
+  _globals['_CALLREQUEST_ARGSENTRY']._serialized_start=2506
+  _globals['_CALLREQUEST_ARGSENTRY']._serialized_end=2561
+  _globals['_TESTREQUEST']._serialized_start=2564
+  _globals['_TESTREQUEST']._serialized_end=2962
+  _globals['_TESTREQUEST_ARGSENTRY']._serialized_start=2506
+  _globals['_TESTREQUEST_ARGSENTRY']._serialized_end=2561
+  _globals['_CALLRESPONSE']._serialized_start=2965
+  _globals['_CALLRESPONSE']._serialized_end=3164
+  _globals['_TESTRESPONSE']._serialized_start=3167
+  _globals['_TESTRESPONSE']._serialized_end=3366
+  _globals['_FUNCTIONRUN']._serialized_start=3369
+  _globals['_FUNCTIONRUN']._serialized_end=3743
+  _globals['_LISTRUNSREQUEST']._serialized_start=3745
+  _globals['_LISTRUNSREQUEST']._serialized_end=3787
+  _globals['_LISTRUNSRESPONSE']._serialized_start=3789
+  _globals['_LISTRUNSRESPONSE']._serialized_end=3858
+  _globals['_WATCHRUNSREQUEST']._serialized_start=3860
+  _globals['_WATCHRUNSREQUEST']._serialized_end=3903
+  _globals['_WATCHRUNSRESPONSE']._serialized_start=3905
+  _globals['_WATCHRUNSRESPONSE']._serialized_end=3997
+  _globals['_GETRUNREQUEST']._serialized_start=3999
+  _globals['_GETRUNREQUEST']._serialized_end=4060
+  _globals['_GETRUNRESPONSE']._serialized_start=4062
+  _globals['_GETRUNRESPONSE']._serialized_end=4127
+  _globals['_FUNCTIONSERVICE']._serialized_start=4130
+  _globals['_FUNCTIONSERVICE']._serialized_end=5155
 # @@protoc_insertion_point(module_scope)

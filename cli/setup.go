@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	ucli "github.com/urfave/cli/v3"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -24,12 +26,13 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/ui"
 )
 
 // setupAgents are the agents ahto setup knows, in the order it reports them.
-var setupAgents = []string{"claude", "codex", "grok", "gemini", "cursor", "vscode"}
+var setupAgents = []string{"claude", "codex", "grok", "gemini", "antigravity", "cursor", "vscode"}
 
 // skillRoot is the user skill folder each agent reads, under home. Codex, Gemini CLI and VS
 // Code read the open standard's ~/.agents/skills. Cursor reads that too, but only
@@ -41,8 +44,11 @@ var skillRoot = map[string]string{
 	"codex":  ".agents/skills",
 	"grok":   ".grok/skills",
 	"gemini": ".agents/skills",
-	"cursor": ".cursor/skills",
-	"vscode": ".agents/skills",
+	// Antigravity (the Gemini CLI's replacement) reads ~/.gemini/config/skills (its docs and the
+	// installed app, read 2026-12-08, issue 1234).
+	"antigravity": ".gemini/config/skills",
+	"cursor":      ".cursor/skills",
+	"vscode":      ".agents/skills",
 }
 
 // SetupCommand registers the gateway's MCP server with the coding agents on this machine
@@ -51,14 +57,17 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "connect Claude Code, Codex, Grok, Gemini, Cursor and VS Code to ahto",
+		Usage:    "connect Claude Code, Codex, Grok, Gemini, Antigravity, Cursor, VS Code to ahto",
 		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
 			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.grok/skills (Grok Build),\n" +
 			"~/.cursor/skills (Cursor) or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already\n" +
 			"named ahto is left as it is, unless it points at --mcp-url and lacks the auth the gateway needs\n" +
-			"(Claude Code only): then it is replaced in the same scope. Run it again after an upgrade to bring the skill up to date.\n" +
+			"(Claude Code only): then it is replaced in the same scope. --tools core+task writes the address with\n" +
+			"?tools=core+task, so one entry lists the core tools and the task group (a client that offers only\n" +
+			"listed tools cannot call the rest); an ahto entry at the same gateway with another ?tools= is\n" +
+			"updated in place, never added twice. Run it again after an upgrade to bring the skill up to date.\n" +
 			"With identity on (see --identity) Claude Code gets a headersHelper, ahto mcp-headers, that signs in\n" +
 			"with the node's key on each connection, instead of a fixed header; the session carries the network\n" +
 			"owner's rights. Codex, Grok, Gemini CLI, Cursor and VS Code cannot run a command for headers, so\n" +
@@ -81,8 +90,9 @@ func SetupCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
+			&ucli.StringFlag{Name: "tools", Usage: "the tools each agent's list shows: core+task is the core tools and the task group, written as ?tools= on the address (agents that call only listed tools, such as Claude Code, reach no others). An ahto entry already there is updated in place. Default: the gateway's own list (core)"},
 			&ucli.StringFlag{Name: "identity", Value: "auto", Usage: "does the gateway ask for a sign-in: auto (ask the gateway at --mcp-url), on or off"},
-			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it)"},
+			&ucli.StringFlag{Name: "helper-prefix", Usage: "run the headers helper through this command, for a gateway in a container (for example \"docker exec ahto\", which then runs ahto mcp-headers inside it). The stdio proxy runs through it too, so a docker or podman exec gets -i for it; any other prefix must pass stdin, which setup checks with an MCP handshake before it writes"},
 			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
@@ -121,7 +131,14 @@ func SetupCommand() *ucli.Command {
 				},
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
+			if t := strings.TrimSpace(cmd.String("tools")); t != "" {
+				if err := protocol.ValidateTools(t); err != nil {
+					return fmt.Errorf("--tools: %w", plain(err))
+				}
+				s.tools = strings.ToLower(strings.Join(strings.Fields(t), ""))
+			}
 			s.probe = probeIdentity
+			s.prove = proveStdioMCP
 			if r := cmd.String("agent-role"); r != "owner" {
 				g, err := identity.ParseAgentGrants(r)
 				if err != nil {
@@ -131,6 +148,13 @@ func SetupCommand() *ucli.Command {
 			}
 			if err := s.chooseAuth(ctx, cmd.String("identity"), cmd.String("helper-prefix")); err != nil {
 				return err
+			}
+			if s.identity && cmd.String("helper-prefix") == "" && !s.dry {
+				// One real sign-in, as the entry will make it, before anything is written or
+				// reported as added: an entry that cannot sign in is a failure, not a success.
+				if _, err := mcpHeaders(ctx, cfg, s.listen, s.agent); err != nil {
+					return fmt.Errorf("an ahto entry written now could not sign in, so none was written: %w", err)
+				}
 			}
 			if !s.identity && cmd.IsSet("agent-role") {
 				s.say("agent-role: ignored, identity is off on this gateway (the agents use the write token)")
@@ -163,17 +187,21 @@ type agentSetup struct {
 	out             io.Writer
 	home, configDir string
 	url             string
+	appDirs         []string // where Grok Build.app is looked for; nil is /Applications and ~/Applications
+	tools           string   // --tools: the ?tools= value the agents' address carries ("" leaves the address as --mcp-url)
 	dry             bool
 	lookPath        func(string) (string, error)
 	run             func(name string, args ...string) error
 	capture         func(name string, args ...string) (string, error) // run, answering its output
 	token           func() string
 	tok             *string
-	identity        bool                  // the gateway asks every call for a sign-in
-	helper          string                // the command that prints the headers when identity is on
-	listen          string                // host:port of --mcp-url, which the helper and the proxy dial
-	proxy           []string              // the command and arguments of the stdio proxy, for agents that cannot run a helper
-	agent           *identity.AgentGrants // the sessions are this agent credential's; nil is the node key's (owner)
+	identity        bool                                          // the gateway asks every call for a sign-in
+	helper          string                                        // the command that prints the headers when identity is on
+	listen          string                                        // host:port of --mcp-url, which the helper and the proxy dial
+	proxy           []string                                      // the command and arguments of the stdio proxy, for agents that cannot run a helper
+	prefixed        bool                                          // --helper-prefix is set: the proxy runs through it, and an entry that runs it another way is rewritten
+	prove           func(ctx context.Context, cmd []string) error // drives cmd as an MCP server on stdio (initialize, tools/list); nil skips the check
+	agent           *identity.AgentGrants                         // the sessions are this agent credential's; nil is the node key's (owner)
 	claudeEntry     claudeEntry
 	cwd             string // the folder a local-scope entry belongs to; "" is the working folder
 	probe           func(ctx context.Context, mcpURL string) (bool, error)
@@ -182,6 +210,25 @@ type agentSetup struct {
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
 	tapAddr         string       // the tap's address, as the agents reach it
 	codexAuth       string       // how codex signs in, which picks its tap route
+}
+
+// endpoint is the address an agent's ahto server is written with: s.url, with ?tools= when
+// --tools names the groups the agent's list shows (core+task: the core tools and the task
+// group; a client that calls only listed tools reaches no others).
+func (s *agentSetup) endpoint() string {
+	if s.tools == "" {
+		return s.url
+	}
+	return baseURL(s.url) + "?tools=" + s.tools
+}
+
+// baseURL is u without its query.
+func baseURL(u string) string { b, _, _ := strings.Cut(u, "?"); return b }
+
+// staleTools says whether an entry's address u is this gateway's with another ?tools= than
+// --tools writes: ahto setup --tools updates it in place instead of adding a second entry.
+func (s *agentSetup) staleTools(u string) bool {
+	return s.tools != "" && u != s.endpoint() && baseURL(u) == baseURL(s.url)
 }
 
 func (s *agentSetup) say(format string, a ...any) { _, _ = fmt.Fprintf(s.out, format+"\n", a...) }
@@ -201,6 +248,9 @@ func (s *agentSetup) setup(ctx context.Context, only []string) error {
 			return fmt.Errorf("unknown agent %q: ahto setup knows %s", a, strings.Join(setupAgents, ", "))
 		}
 	}
+	if err := s.proveProxy(ctx, only); err != nil {
+		return err
+	}
 	// The bundle step does not depend on an agent being found, and its failure does not
 	// undo the agents already set up.
 	return errors.Join(s.connect(only), s.offerBundle(ctx))
@@ -212,6 +262,13 @@ func (s *agentSetup) connect(only []string) error {
 	found, added := 0, 0
 	for _, a := range setupAgents {
 		if len(only) > 0 && !slices.Contains(only, a) {
+			continue
+		}
+		if a == "grok" && s.grokBuildOnly() {
+			// The Grok Build app has no grok command and keeps its data in ~/.cursor (its
+			// product.json dataFolderName, read 2026-12-08), so its ahto server and skill
+			// are the ones of the cursor entry below.
+			s.say("grok: Grok Build.app has no grok command and keeps its data in ~/.cursor; set up with the cursor entry")
 			continue
 		}
 		if !s.present(a) {
@@ -255,13 +312,48 @@ func (s *agentSetup) connect(only []string) error {
 
 // present says whether an agent is installed: its command on PATH, or Cursor's folder.
 func (s *agentSetup) present(agent string) bool {
+	if agent == "antigravity" {
+		// The app puts no command on PATH: look for the bundle, or the terminal client's commands.
+		for _, c := range []string{"antigravity", "agy", "antigravity-cli"} {
+			if _, err := s.lookPath(c); err == nil {
+				return true
+			}
+		}
+		return s.hasApp("Antigravity.app")
+	}
 	bin := map[string]string{"claude": "claude", "codex": "codex", "grok": "grok", "gemini": "gemini", "cursor": "cursor", "vscode": "code"}[agent]
 	if _, err := s.lookPath(bin); err == nil {
 		return true
 	}
 	if agent == "cursor" {
+		if s.grokBuildOnly() {
+			return true // the Grok Build app reads ~/.cursor
+		}
 		_, err := os.Stat(filepath.Join(s.home, ".cursor"))
 		return err == nil
+	}
+	return false
+}
+
+// grokBuildOnly says whether Grok Build is installed as its app only: no grok command on
+// PATH, but Grok Build.app in /Applications or ~/Applications (macOS).
+func (s *agentSetup) grokBuildOnly() bool {
+	if _, err := s.lookPath("grok"); err == nil {
+		return false
+	}
+	return s.hasApp("Grok Build.app")
+}
+
+// hasApp says whether a macOS app bundle is in /Applications or ~/Applications.
+func (s *agentSetup) hasApp(name string) bool {
+	dirs := s.appDirs
+	if dirs == nil {
+		dirs = []string{"/Applications", filepath.Join(s.home, "Applications")}
+	}
+	for _, dir := range dirs {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
 	}
 	return false
 }
@@ -281,7 +373,7 @@ func (s *agentSetup) register(agent string) (bool, error) {
 		return s.refresh(agent)
 	}
 	if s.dry {
-		s.say("%s: would add the MCP server ahto at %s with %s", agent, s.url, s.authName())
+		s.say("%s: would add the MCP server ahto at %s with %s", agent, s.endpoint(), s.authName())
 		return false, nil
 	}
 	tok := s.writeToken()
@@ -293,13 +385,16 @@ func (s *agentSetup) register(agent string) (bool, error) {
 	case "claude", "gemini", "grok":
 		err = s.run(agent, s.addArgs(agent, tok, "user")...)
 	case "vscode":
-		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.url, "headers": headers})
+		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.endpoint(), "headers": headers})
 		err = s.run("code", "--add-mcp", string(b))
 	case "codex":
 		err = s.addCodex(headers)
 	case "cursor":
 		path, key := s.jsonAgent("cursor")
-		err = editJSON(path, key, map[string]any{"url": s.url, "headers": headers})
+		err = editJSON(path, key, map[string]any{"url": s.endpoint(), "headers": headers})
+	case "antigravity":
+		path, key := s.jsonAgent("antigravity")
+		err = editJSON(path, key, map[string]any{"serverUrl": s.endpoint(), "headers": headers})
 	}
 	if err != nil {
 		return false, err
@@ -329,14 +424,14 @@ func (s *agentSetup) helperShown() string { return s.helper }
 // (Claude Code only) the server is JSON with a headersHelper; else it carries the write token.
 func (s *agentSetup) addArgs(agent, tok, scope string) []string {
 	if s.identity {
-		b, _ := json.Marshal(map[string]any{"type": "http", "url": s.url, "headersHelper": s.helper})
+		b, _ := json.Marshal(map[string]any{"type": "http", "url": s.endpoint(), "headersHelper": s.helper})
 		return []string{"mcp", "add-json", "--scope", scope, "ahto", string(b)}
 	}
 	args := []string{"mcp", "add"}
 	if agent != "grok" { // grok mcp add writes the user config and has no --scope
 		args = append(args, "--scope", scope)
 	}
-	args = append(args, "--transport", "http", "ahto", s.url)
+	args = append(args, "--transport", "http", "ahto", s.endpoint())
 	if tok != "" {
 		args = append(args, "--header", "Ahto-Write: "+tok) // variadic: last, or it swallows the name and URL
 	}
@@ -362,20 +457,21 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if e.url == "" {
 		return keep(" (its address could not be read)")
 	}
-	if e.url != s.url {
+	stale := s.staleTools(e.url)
+	if e.url != s.url && !stale {
 		return keep(" (it points at " + e.url + ", not " + s.url + ")")
 	}
 	if h := s.keptHelper(e.scope); s.identity && h != "" {
-		switch kind, why := s.checkHelper(h); kind {
-		case helperCurrent:
+		switch kind, why := s.checkHelper(h); {
+		case kind == helperCurrent && !stale:
 			return keep(" (it already has a headers helper)")
-		case helperOther:
+		case kind == helperOther:
 			return keep(" (it has a headers helper, kept: " + why + ")")
 		}
 	}
 	tok := ""
 	if !s.identity {
-		if tok = s.writeToken(); tok == "" || e.headers["Ahto-Write"] == tok {
+		if tok = s.writeToken(); !stale && (tok == "" || e.headers["Ahto-Write"] == tok) {
 			return keep("")
 		}
 	}
@@ -385,7 +481,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 		return keep(" (it is in the " + e.scope + " scope, a file you share: edit it there)")
 	}
 	if s.dry {
-		s.say("%s: would replace the MCP server ahto in the %s scope with %s", agent, e.scope, s.authName())
+		s.say("%s: would replace the MCP server ahto in the %s scope with %s at %s", agent, e.scope, s.authName(), s.endpoint())
 		return false, nil
 	}
 	args := s.addArgs(agent, tok, e.scope)
@@ -395,7 +491,7 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	if err := s.run("claude", args...); err != nil {
 		return false, fmt.Errorf("removed the old ahto server from the %s scope but could not add the new one; add it again with ahto setup: %w", e.scope, err)
 	}
-	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s", agent, e.scope, s.authName())
+	s.say("%s: replaced the MCP server ahto in the %s scope; it now has %s at %s", agent, e.scope, s.authName(), s.endpoint())
 	return true, nil
 }
 
@@ -527,7 +623,7 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	for _, a := range s.roleArgs() {
 		role += " " + shellQuote(a)
 	}
-	proxy := append([]string{"mcp-proxy", "--url", s.url}, s.roleArgs()...)
+	proxy := append([]string{"mcp-proxy", "--url", s.endpoint()}, s.roleArgs()...)
 	// The helper dials the gateway at the host and port of --mcp-url, with or without a
 	// prefix: a prefixed one runs where the gateway is, but that gateway may listen on
 	// another port than its own protocol.listen.
@@ -539,7 +635,8 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	listen := " --listen " + shellQuote(s.listen) + role
 	if prefix != "" {
 		s.helper = prefix + " ahto mcp-headers" + listen
-		s.proxy = append(append(strings.Fields(prefix), "ahto"), proxy...)
+		s.proxy = append(append(interactivePrefix(strings.Fields(prefix)), "ahto"), proxy...)
+		s.prefixed = true
 		return nil
 	}
 	exe, err := os.Executable()
@@ -549,6 +646,46 @@ func (s *agentSetup) chooseAuth(ctx context.Context, mode, prefix string) error 
 	s.helper = shellQuote(exe) + " mcp-headers" + listen
 	s.proxy = append([]string{exe}, proxy...)
 	return nil
+}
+
+// interactivePrefix adds -i to a prefix that is `docker exec` or `podman exec` without it. The
+// proxy speaks MCP on stdin, and an exec without -i gives it none: the client then waits for
+// answers that never come (issue 1223). The headers helper needs no stdin, so it keeps the
+// prefix as written. Any other prefix is left alone: setup's check of the written command
+// (proveProxy) fails for one that drops stdin.
+func interactivePrefix(f []string) []string {
+	if len(f) < 2 || f[1] != "exec" || (filepath.Base(f[0]) != "docker" && filepath.Base(f[0]) != "podman") {
+		return f
+	}
+	valued := map[string]bool{"--user": true, "--env": true, "--workdir": true, "--env-file": true, "--detach-keys": true}
+	for i := 2; i < len(f); i++ {
+		a := f[i]
+		switch {
+		case a == "--interactive":
+			return f
+		case strings.HasPrefix(a, "--"):
+			if valued[a] {
+				i++ // its value is the next word
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			// A cluster of short flags: -i anywhere before a flag that takes a value (-u, -e, -w,
+			// whose value is the rest of the word or the next one) is interactive.
+			for j := 1; j < len(a); j++ {
+				if a[j] == 'i' {
+					return f
+				}
+				if strings.IndexByte("euw", a[j]) >= 0 {
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
+			}
+		default:
+			i = len(f) // the container name: flags end here
+		}
+	}
+	return append([]string{f[0], "exec", "-i"}, f[2:]...)
 }
 
 // shellQuote leaves a plain word as it is and single-quotes anything else.
@@ -627,7 +764,7 @@ func (s *agentSetup) has(agent string) (bool, error) {
 		b, err := readIfAny(s.tomlPath(agent))
 		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
 		return t != "", err
-	case "gemini", "cursor", "vscode":
+	case "gemini", "antigravity", "cursor", "vscode":
 		if path, key := s.jsonAgent(agent); path != "" {
 			return jsonHas(path, key)
 		}
@@ -637,7 +774,7 @@ func (s *agentSetup) has(agent string) (bool, error) {
 
 // addCodex appends the server to ~/.codex/config.toml: codex mcp add takes no header.
 func (s *agentSetup) addCodex(headers map[string]string) error {
-	body := fmt.Sprintf("url = %s\n", agent.TOMLString(s.url))
+	body := fmt.Sprintf("url = %s\n", agent.TOMLString(s.endpoint()))
 	if t, ok := headers["Ahto-Write"]; ok {
 		body += fmt.Sprintf("http_headers = { %s = %s }\n", agent.TOMLString("Ahto-Write"), agent.TOMLString(t))
 	}
@@ -827,7 +964,7 @@ func (s *agentSetup) registerProxy(agent string, has bool) (bool, error) {
 		return false, errors.New("no proxy command (chooseAuth was not run with identity on)")
 	}
 	if has {
-		kind, err := s.proxyEntry(agent)
+		kind, at, have, err := s.proxyEntry(agent)
 		if err != nil {
 			return false, err
 		}
@@ -838,12 +975,12 @@ func (s *agentSetup) registerProxy(agent string, has bool) (bool, error) {
 		switch {
 		case s.unsure:
 			return keep(" (gateway unreachable, entry kept; use --identity on|off to choose)")
-		case kind == "proxy":
+		case kind == "proxy" && !s.staleTools(at) && !s.relaunch(have):
 			return keep(" (it already signs in through ahto mcp-proxy)")
-		case kind != "http":
+		case kind != "http" && kind != "proxy":
 			return keep(" (it points elsewhere, or its address could not be read)")
 		case s.dry:
-			s.say("%s: would replace the MCP server ahto at %s with ahto mcp-proxy, which signs in", agent, s.url)
+			s.say("%s: would replace the MCP server ahto at %s with ahto mcp-proxy, which signs in, at %s", agent, at, s.endpoint())
 			return false, nil
 		}
 		if err := s.writeProxy(agent, true); err != nil {
@@ -861,6 +998,52 @@ func (s *agentSetup) registerProxy(agent string, has bool) (bool, error) {
 	}
 	s.say("%s: added the MCP server ahto as ahto mcp-proxy, which signs in (%s)", agent, s.proxyShown())
 	return true, nil
+}
+
+// relaunch says whether an entry's proxy command (command and arguments) runs the proxy
+// another way than this run's --helper-prefix does, with the same role: a host `ahto
+// mcp-proxy` where the prefix says the gateway's container, or a `docker exec` with no -i. The
+// role is never changed, so an entry with another one is kept.
+func (s *agentSetup) relaunch(have []string) bool {
+	if !s.prefixed {
+		return false
+	}
+	h, _, r := proxyParts(have)
+	wh, _, wr := proxyParts(s.proxy)
+	return !slices.Equal(h, wh) && slices.Equal(r, wr)
+}
+
+// proxyParts splits a proxy command (command and arguments) into what runs it (everything
+// before mcp-proxy), its --url value, and the other arguments after mcp-proxy (the role).
+func proxyParts(c []string) (head []string, url string, role []string) {
+	i := slices.Index(c, "mcp-proxy")
+	if i < 0 {
+		return c, "", nil
+	}
+	role = slices.Clone(c[i+1:])
+	if j := slices.Index(role, "--url"); j >= 0 && j+1 < len(role) {
+		url = role[j+1]
+		role = slices.Delete(role, j, j+2)
+	}
+	return c[:i], url, role
+}
+
+// proveProxy drives the exact proxy command setup will write, as an MCP client would:
+// initialize, then one read (tools/list). A command that does not answer is a failure, so
+// nothing is written for it.
+func (s *agentSetup) proveProxy(ctx context.Context, only []string) error {
+	if s.prove == nil || !s.identity || s.dry || len(s.proxy) == 0 {
+		return nil
+	}
+	for _, a := range setupAgents {
+		if a != "claude" && (len(only) == 0 || slices.Contains(only, a)) && s.present(a) {
+			if err := s.prove(ctx, s.proxy); err != nil {
+				return fmt.Errorf("the entry setup would write (%s) did not answer an MCP handshake, so none was written: %w", s.proxyShown(), err)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // proxyShown is the proxy command for the output: it holds no secret.
@@ -882,6 +1065,10 @@ func (s *agentSetup) jsonAgent(agent string) (path, key string) {
 		return filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers"
 	case "gemini":
 		return filepath.Join(s.home, ".gemini", "settings.json"), "mcpServers"
+	case "antigravity":
+		// antigravity.google/docs/mcp and the installed app, read 2026-12-08: the global config is
+		// ~/.gemini/config/mcp_config.json, not Gemini CLI's settings.json.
+		return filepath.Join(s.home, ".gemini", "config", "mcp_config.json"), "mcpServers"
 	case "vscode":
 		if s.configDir != "" {
 			return filepath.Join(s.configDir, "Code", "User", "mcp.json"), "servers"
@@ -924,41 +1111,141 @@ func (s *agentSetup) writeProxyTOML(path string) error {
 }
 
 // proxyEntry says what an agent's ahto server is: "proxy" (ahto mcp-proxy on stdio), "http"
-// (the plain server at s.url) or "other".
-func (s *agentSetup) proxyEntry(name string) (string, error) {
+// (the plain server at s.url, or at it with another ?tools= when --tools is set) or "other",
+// the gateway address it holds (a proxy's --url, an http entry's url) and, for a proxy, its
+// command and arguments.
+func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err error) {
+	plain := func(u string) (string, string, []string, error) {
+		if u == s.url || s.staleTools(u) {
+			return "http", u, nil, nil
+		}
+		return "other", u, nil, nil
+	}
 	switch name {
 	case "codex", "grok":
 		b, err := readIfAny(s.tomlPath(name))
 		if err != nil {
-			return "", err
+			return "", "", nil, err
 		}
 		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
-		switch {
-		case strings.Contains(t, "mcp-proxy"):
-			return "proxy", nil
-		case strings.Contains(t, "url = "+agent.TOMLString(s.url)):
-			return "http", nil
+		if strings.Contains(t, "mcp-proxy") {
+			var doc struct {
+				Servers map[string]struct {
+					Command string   `toml:"command"`
+					Args    []string `toml:"args"`
+				} `toml:"mcp_servers"`
+			}
+			_ = toml.Unmarshal([]byte(t), &doc)
+			e := doc.Servers["ahto"]
+			cmd = append([]string{e.Command}, e.Args...)
+			_, at, _ = proxyParts(cmd)
+			return "proxy", at, cmd, nil
 		}
-		return "other", nil
+		for _, l := range strings.Split(t, "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "url = "); ok {
+				return plain(strings.Trim(v, `"`))
+			}
+		}
+		return "other", "", nil, nil
 	}
 	path, key := s.jsonAgent(name)
 	if path == "" {
-		return "other", nil
+		return "other", "", nil, nil
 	}
 	m, err := readJSON(path)
 	if err != nil {
-		return "", err
+		return "", "", nil, err
 	}
 	servers, _ := m[key].(map[string]any)
 	e, _ := servers["ahto"].(map[string]any)
-	if cmd, _ := e["command"].(string); cmd != "" {
+	if cmdName, _ := e["command"].(string); cmdName != "" {
 		if a, _ := e["args"].([]any); slices.Contains(a, any("mcp-proxy")) {
-			return "proxy", nil
+			cmd = []string{cmdName}
+			for _, x := range a {
+				str, _ := x.(string)
+				cmd = append(cmd, str)
+			}
+			_, at, _ = proxyParts(cmd)
+			return "proxy", at, cmd, nil
 		}
-		return "other", nil
+		return "other", "", nil, nil
 	}
-	if u, _ := e["url"].(string); u == s.url {
-		return "http", nil
+	u, _ := e["url"].(string)
+	if u == "" {
+		u, _ = e["serverUrl"].(string) // Antigravity's key for a remote server
 	}
-	return "other", nil
+	return plain(u)
+}
+
+// proveTimeout is how long the handshake may take (a variable so a test can shorten it).
+var proveTimeout = 30 * time.Second
+
+// proveStdioMCP runs cmd as an MCP server on stdio and drives it as a client would: initialize,
+// the initialized notification, then tools/list. It succeeds when tools/list is answered with
+// a result, and otherwise returns what the command said on stderr.
+func proveStdioMCP(ctx context.Context, cmd []string) error {
+	ctx, cancel := context.WithTimeout(ctx, proveTimeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...) //nolint:gosec // the command setup is about to write, run as the agent would
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	c.WaitDelay = 2 * time.Second // a grandchild that keeps the pipes open must not hold Wait past the kill
+	in, err := c.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	defer func() { _ = in.Close(); cancel(); _ = c.Wait() }()
+	_, _ = io.WriteString(in, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ahto-setup","version":"0"}}}`+"\n"+
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"+
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
+	type verdict struct{ err error }
+	done := make(chan verdict, 1)
+	go func() {
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+		for sc.Scan() {
+			var m struct {
+				ID     json.Number     `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID.String() != "2" {
+				continue
+			}
+			switch {
+			case m.Error != nil:
+				done <- verdict{fmt.Errorf("tools/list: %s", m.Error.Message)}
+			case len(m.Result) == 0:
+				done <- verdict{errors.New("tools/list: no result")}
+			default:
+				done <- verdict{}
+			}
+			return
+		}
+		done <- verdict{errors.New("")}
+	}()
+	var v verdict
+	select {
+	case v = <-done:
+	case <-ctx.Done():
+		return errors.New("no answer to initialize and tools/list within " + proveTimeout.String())
+	}
+	if v.err == nil || v.err.Error() != "" {
+		return v.err
+	}
+	_ = c.Wait() // stdout closed: the command is gone, so stderr is complete
+	why := strings.TrimSpace(stderr.String())
+	if why == "" {
+		why = "no answer to initialize and tools/list (a prefix that runs the proxy must pass stdin, as docker exec -i does)"
+	}
+	return errors.New(why)
 }

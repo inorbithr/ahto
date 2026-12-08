@@ -304,3 +304,57 @@ not parse). `listenTarget` in the same file is the listen-address half (default 
 wildcard host on 127.0.0.1); `gatewayTarget`, `loopbackURL` and setup's default `--mcp-url`
 use it. `mcpURLHost` is gone. Only change in behaviour: `mcp-proxy` keeps the default port.
 Not folded, on purpose: `tap.go` `isTapURL` (checks a URL is loopback, dials nothing).
+
+## 2026-12-08: the proxy no longer mistakes "cannot sign in" for "identity off" (issue 1223)
+
+Asked and found: on a Mac with the gateway in a container and identity on, `ahto setup` wrote
+`mcp-proxy` entries for Cursor and Gemini that answered "sign in first" on every call. The
+host has no network key, so `memberSession` returned no session and `headersWith` read that as
+identity off and sent the write token. Grok Build 3.33.23 (app only, data folder `.cursor`)
+was not detected because `present()` looked for a `grok` command (issue text, 2026-12-08).
+Decided: with no session, `headersWith` asks the gateway (`identityOn`, the probe setup
+uses); if identity is on it returns `errNoSignIn`, which names `--helper-prefix`. The proxy
+prints that error at start; `ahto setup` signs in once before writing and writes nothing when
+that fails. Grok Build as an app is set up through the cursor entry. Built: tests
+`TestMCPHeadersWithoutAKeyNamesTheFix`, `TestSetupFindsGrokBuildApp`. Not done: Gemini CLI's
+replacement `antigravity-cli` (its command and config path are unread).
+
+## 2026-12-08: setup proves the proxy command it writes, and rewrites a broken entry (issue 1223, reopened)
+
+Asked and found: after the fix above, `ahto setup --helper-prefix "docker exec ahto"` still wrote
+`command: docker`, `args: [exec, ahto, ahto, mcp-proxy, ...]`. `docker exec` without `-i` gives
+the proxy no stdin, so a client got no answer and no error; with `-i` the same handshake returns
+27 tools (issue comment, 2026-12-08). The headers helper needs no stdin, the proxy does. Setup's
+one real call signed in but did not go through the command it writes. An existing proxy entry
+that ran on the host was "left as it is (it already signs in through ahto mcp-proxy)".
+Decided: (1) `interactivePrefix` adds `-i` to a `docker exec` or `podman exec` prefix for the
+proxy only (smaller and safer than refusing: the user's intent is clear, and the helper keeps
+the prefix as written); any other prefix is not guessed at. (2) `proveStdioMCP` runs the exact
+proxy command, sends `initialize`, `notifications/initialized` and `tools/list`, and setup
+writes nothing when `tools/list` gets no result (`proveProxy`, only when an agent that takes the
+proxy is in scope). A prefix that drops stdin fails here with a message saying so. (3) An
+existing proxy entry whose command differs from this run's under `--helper-prefix`, with the
+same role, is rewritten in place (`relaunch`, `proxyEntry` now returns the command it read for
+JSON and TOML); another role is kept, as before. Built: tests `TestInteractivePrefix`,
+`TestSetupProvesTheProxyItWrites`, `TestProveStdioMCPFailsWithoutStdin`,
+`TestSetupRewritesAProxyEntryThatRunsTheOtherWay` in `cli/setup_test.go`, with a fake `docker`
+that passes stdin only when given `-i`. Not done: the Claude Code headers helper behind a
+prefix is still not driven before writing; Gemini CLI's replacement `antigravity-cli`.
+
+## 2026-12-08: Antigravity replaces Gemini CLI in setup (issue 1234)
+
+Asked and found: Gemini CLI is deprecated; Antigravity (`/Applications/Antigravity.app`,
+`com.google.antigravity` 2.39.0) puts no command on PATH and its folders do not exist until the
+first run. Its docs (antigravity.google/docs/mcp) and the installed app's text, read 2026-12-08,
+give the global MCP config as `~/.gemini/config/mcp_config.json` (top-level `mcpServers`; a stdio
+entry has `command` and `args`; a remote one uses `serverUrl`) and skills in
+`~/.gemini/config/skills/`. One user report says `env` is not passed through, so the entry keeps
+everything in `command` and `args`.
+Decided and built: a new agent `antigravity`, found by the app bundle (`hasApp`, which
+`grokBuildOnly` now shares) or an `antigravity`, `agy` or `antigravity-cli` command. With identity
+on it takes the same stdio proxy entry as Cursor through `registerProxy`, `writeProxy`,
+`proxyEntry` and `jsonAgent`, after the same MCP handshake proof; `proxyEntry` also reads
+`serverUrl`. Gemini CLI stays for those who still have it. Test: `TestSetupAntigravity`.
+Not verified live: the app has not been opened here, so the file path is from the docs, not from
+a first run; with identity off the plain entry (`serverUrl` and `headers`) is written from the
+docs' remote format and its `headers` key is unconfirmed.

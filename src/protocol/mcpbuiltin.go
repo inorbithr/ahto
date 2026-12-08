@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	"slices"
 	"sort"
 	"strconv"
@@ -221,4 +222,19 @@ func ChangesNothing(rpc *transcode.Rpc, req proto.Message, builtin func(string) 
 	m := req.ProtoReflect()
 	f := m.Descriptor().Fields().ByName("name")
 	return f != nil && builtin(m.Get(f).String())
+}
+
+// LowersToRead says whether rpc is the one whose declared need the request lowers: a call of
+// a function (NEED_RUNS_DISPATCH) that only reads the lake, a built-in, needs only read.
+func LowersToRead(rpc *transcode.Rpc) bool { return rpc.FullMethod() == functionCall }
+
+// NeedFor is the need a call of rpc with req must meet: the rpc's declared need (Needs),
+// lowered to NEED_READ for a function call the builtin hook names. The failure direction is
+// closed: a request that is not clearly a built-in keeps the stronger need.
+func NeedFor(rpc *transcode.Rpc, req proto.Message, builtin func(string) bool) optionsv1.Need {
+	n := Needs(rpc)
+	if n == optionsv1.Need_NEED_RUNS_DISPATCH && LowersToRead(rpc) && ChangesNothing(rpc, req, builtin) {
+		return optionsv1.Need_NEED_READ
+	}
+	return n
 }

@@ -19,6 +19,7 @@ syntax = "proto3";
 // provider abstains under the threshold, and the agent's confidence comes from its probabilities.
 package ahto.decide.v1;
 
+import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 
@@ -38,6 +39,7 @@ service DecideService {
   // when it cannot be reached; ABORTED when it answered something that does not match the
   // questions; PERMISSION_DENIED on a public gateway.
   rpc Decide(DecideRequest) returns (DecideResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/decide"
       body: "*"
@@ -52,6 +54,7 @@ service DecideService {
   // NOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on
   // a public gateway.
   rpc RecordOutcome(RecordOutcomeRequest) returns (RecordOutcomeResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/decide/{decision_id}/outcome"
       body: "*"

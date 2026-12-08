@@ -1,3 +1,4 @@
+from ahto.options.v1 import options_pb2 as _options_pb2
 from ahto.identity.v1 import identity_pb2 as _identity_pb2
 from google.api import annotations_pb2 as _annotations_pb2
 from google.protobuf.internal import containers as _containers
@@ -27,7 +28,7 @@ class GetInfoRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class GetInfoResponse(_message.Message):
-    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop")
+    __slots__ = ("version", "environment", "go_version", "os", "arch", "started_at", "commit", "build_time", "listen", "allow_remote", "tls", "surfaces", "public", "local", "denied_rpcs", "parsed_languages", "restarts_recent", "last_unclean_stop", "grants")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ENVIRONMENT_FIELD_NUMBER: _ClassVar[int]
     GO_VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -46,6 +47,7 @@ class GetInfoResponse(_message.Message):
     PARSED_LANGUAGES_FIELD_NUMBER: _ClassVar[int]
     RESTARTS_RECENT_FIELD_NUMBER: _ClassVar[int]
     LAST_UNCLEAN_STOP_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
     version: str
     environment: str
     go_version: str
@@ -64,7 +66,8 @@ class GetInfoResponse(_message.Message):
     parsed_languages: _containers.RepeatedCompositeFieldContainer[ParsedLanguage]
     restarts_recent: int
     last_unclean_stop: str
-    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ...) -> None: ...
+    grants: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, version: _Optional[str] = ..., environment: _Optional[str] = ..., go_version: _Optional[str] = ..., os: _Optional[str] = ..., arch: _Optional[str] = ..., started_at: _Optional[str] = ..., commit: _Optional[str] = ..., build_time: _Optional[str] = ..., listen: _Optional[str] = ..., allow_remote: _Optional[bool] = ..., tls: _Optional[bool] = ..., surfaces: _Optional[_Iterable[_Union[Surface, _Mapping]]] = ..., public: _Optional[bool] = ..., local: _Optional[bool] = ..., denied_rpcs: _Optional[_Iterable[str]] = ..., parsed_languages: _Optional[_Iterable[_Union[ParsedLanguage, _Mapping]]] = ..., restarts_recent: _Optional[int] = ..., last_unclean_stop: _Optional[str] = ..., grants: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ParsedLanguage(_message.Message):
     __slots__ = ("name", "parser", "extensions")
