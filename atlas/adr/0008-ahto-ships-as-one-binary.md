@@ -958,3 +958,7 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   key pair (see the decision above).
 - **Not proven.** The step with the real `AHTO_TAP_TOKEN`, and the 403 answer of a read-only
   fine-grained token. The first ops-check run after merge shows both.
+
+### The tap PR body carries the Docs and Monitors lines (2026-12-08)
+
+- **Found, decided, built.** The v0.2.1 tap PR (inorbithr/homebrew-tap#59) needed the `Docs in inorbithr/ahto` and `Monitors` lines by hand, as #55 had. `scripts/tap.sh` now writes both into the body (from a temp file) and `scripts/tap-test.sh` checks them (issue #1278).
