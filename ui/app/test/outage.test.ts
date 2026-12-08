@@ -379,6 +379,78 @@ test("the sign-in page leads with the code unless a passkey is known here, offer
   }
 });
 
+test("a cancelled passkey shows the hint and a gateway error its own text, both open the code form; the offer after a code sign-in is dismissible and remembered", async () => {
+  const { mount } = mini;
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, localStorage: g.localStorage, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+  const store = new Map<string, string>();
+  g.location = { protocol: "https:", hostname: "gw.example.com", port: "", pathname: "/", search: "", hash: "" };
+  g.window = { PublicKeyCredential: class {} };
+  Object.defineProperty(globalThis, "navigator", { value: { credentials: {}, userAgent: "x" }, configurable: true });
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  type El = { type: unknown; props: { children?: unknown; onClick?: () => void } };
+  const find = (n: unknown, pick: (e: El) => boolean, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach((c) => find(c, pick, out));
+    else if (n && typeof n === "object") {
+      const e = n as El;
+      if (pick(e)) out.push(e);
+      find(e.props.children, pick, out);
+    }
+    return out;
+  };
+  const textOf = (k: unknown): string => (Array.isArray(k) ? k.map(textOf).join("") : typeof k === "string" ? k : k && typeof k === "object" ? textOf((k as El).props.children) : "");
+  try {
+    // The page: no flag, so the code form is already open. A cancelled passkey keeps it open, with the hint.
+    const challenge = { nonce: "AAAA", expires_at: null, network_fingerprint: "", rp_id: "gw.example.com", attestation_required: false };
+    const signinStatus = 500;
+    globalThis.fetch = (async (url: unknown) =>
+      String(url).endsWith("/signin/challenge")
+        ? new Response(JSON.stringify(challenge), { status: 200, headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify({ message: "signature rejected" }), { status: signinStatus, headers: { "content-type": "application/json" } })) as typeof fetch;
+    const nav = globalThis.navigator as unknown as { credentials: { get?: () => Promise<unknown> } };
+    nav.credentials.get = async () => {
+      throw new DOMException("x", "NotAllowedError");
+    };
+    const h = mount(gate.SignInPage as unknown as (p: { failed: string; onIn: () => void }) => unknown, { failed: "", onIn: () => undefined });
+    const key = find(h.out, (e) => e.type === "button" && textOf(e.props.children) === "Sign in with a passkey")[0];
+    assert.ok(key, "the passkey button is there");
+    key.props.onClick?.();
+    await settle();
+    const alert = find(h.out, (e) => e.type === "p" && textOf(e.props.children).startsWith("This browser may not have a passkey"));
+    assert.equal(textOf(alert[0]?.props.children), "This browser may not have a passkey for this gateway yet. Sign in with a one-time code instead.");
+    assert.equal(find(h.out, (e) => e.type === "form").length, 1, "the code form is shown");
+    h.unmount();
+
+    // A passkey the browser gives, then a gateway 500 on the sign-in call: its own text, not the hint; the code form still opens.
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+    nav.credentials.get = async () => ({ rawId: bytes, response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes, userHandle: null } });
+    const h2 = mount(gate.SignInPage as unknown as (p: { failed: string; onIn: () => void }) => unknown, { failed: "", onIn: () => undefined });
+    find(h2.out, (e) => e.type === "button" && textOf(e.props.children) === "Sign in with a passkey")[0].props.onClick?.();
+    await settle();
+    const all = find(h2.out, (e) => e.type === "p").map((e) => textOf(e.props.children));
+    assert.ok(all.some((t) => t.includes("signature rejected")), "the gateway's own text shows");
+    assert.ok(!all.some((t) => t.startsWith("This browser may not have a passkey")), "not the hint");
+    assert.equal(find(h2.out, (e) => e.type === "form").length, 1, "the code form is shown");
+    h2.unmount();
+
+    // The notice: names the host, dismissal is remembered, and it does not touch the passkey flag.
+    const offer = mount(gate.PasskeyOffer as unknown as (p: { person: unknown; done: () => void }) => unknown, { person: { id: "p1" }, done: () => undefined });
+    const said = textOf((offer.out as El).props.children);
+    assert.match(said, /saved for gw\.example\.com/);
+    assert.match(said, /only through your password manager's sync/);
+    find(offer.out, (e) => e.type === "button" && textOf(e.props.children) === "Not now")[0].props.onClick?.();
+    assert.equal(store.get("ahto.passkey.offer"), "dismissed");
+    assert.equal(store.has("ahto.passkey"), false);
+    offer.unmount();
+  } finally {
+    for (const k of ["location", "window", "localStorage"] as const) {
+      if (saved[k] === undefined) delete g[k];
+      else g[k] = saved[k];
+    }
+    if (saved.navigator) Object.defineProperty(globalThis, "navigator", saved.navigator);
+  }
+});
+
 test("a read the gateway never answers is timed out, tried again, and ends in ReadTimedOut; a write is not timed", async () => {
   const waits = fast();
   let calls = 0;
