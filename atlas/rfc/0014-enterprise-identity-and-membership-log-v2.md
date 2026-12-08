@@ -4052,3 +4052,51 @@ A coding agent can sign in as a member of its own: a device key (`agent-key`) ad
 through the normal invite path (`CreateInvite` by the owner, `AcceptInvite` with a key
 possession proof, `identity.JoinWithKey`). No new role or route. A member reads and is
 refused invites and writes. A removed credential is not admitted again by the helper.
+
+## 2026-12-08: simplified sign-in, one path (passkey + link)
+
+Asked: sign-in must be simple and safe for a P2P network, with one way in for the owner,
+another device, a teammate or anyone else. The current flow has too many choices. Decision:
+**passkey + link**. One way in for everyone — owner, another of your own devices, a teammate,
+anyone — and the machinery underneath is hidden, not removed.
+
+Found: every primitive already exists (this RFC and ADR 0062) — the membership log, passkeys
+(`src/identity/webauthn.go`), one-time codes (`ahto ui`, loopback-only), single-use sealed
+invites (`CreateInvite`/`AcceptInvite`), device/agent keys, session profiles. Nothing new to
+build at the protocol layer. The over-engineering is in what the human is shown: the sign-in
+screen offers passkey **and** code as co-equal with a passkey button that is dead until one is
+registered; the code needs a terminal command; the host must be `localhost`, never an IP
+(`identity.ts` `passkeyHost` rejects IPs; `127.0.0.1` silently fails); "device key or passkey"
+wording and session knobs leak out. So this is a UX/flow layer, not a redesign.
+
+The one path (what the human sees):
+
+- **You, first run** — `ahto ui` opens the browser **already signed in** as owner. The code
+  stays an internal detail; you never type it. Planned, not built: on a second device or
+  phone it shows a **QR** of a sign-in URL that device can reach (see Smoothed edges).
+- **Anyone else (your other device, a teammate, "any other")** — one **invite link** (with a
+  QR). Open it → **Create passkey** (Face ID / fingerprint) → in. Same screen and flow for
+  everyone; the only difference is the grant the invite carries (RFC 0047).
+- **Returning** — one primary action: **Sign in** (passkey). The code/QR is only an
+  unobtrusive fallback ("no passkey yet?"), never a co-equal dead button.
+
+Kept (safety unchanged): every sign-in is still a signed log entry; passkeys stay
+phishing-resistant and origin-bound; invites stay single-use and sealed; the one-time code
+stays loopback-only (minting and redeeming); device keys stay automatic for nodes/agents and are never shown to a
+human. We remove steps and choices, not protections. A bare magic-link (link signs you in,
+no passkey) was considered and rejected: a shared link is phishable/replayable, the wrong
+weak option for a P2P net.
+
+Smoothed edges: the `localhost`-vs-IP trap — the UI normalizes `127.0.0.1`→`localhost`
+(or redirects) so a passkey is never silently refused; a phone cannot reach a loopback gateway,
+and today the one-time code is minted and redeemed over loopback only, so a QR of it cannot
+sign a phone in. Plan: the QR carries an origin the phone can open, and how the code may be
+redeemed from there is an open security decision (not part of this change). The hosted HTTPS
+path (demo) stays the zero-friction remote case.
+
+Split by area (ADR 0012): **core/CLI** — `cli/ui.go` opens the browser
+signed in and prints a QR; any `src/identity` origin normalization. **UI** —
+`ui/app/src/views/signin.tsx` + `identity.ts`: one primary action, hide the dead passkey
+button until one exists, the `127.0.0.1`→`localhost` fix, and the invite-accept screen = a
+single "Create passkey". Quick wins first (dead button, IP trap); then QR + auto-open.
+Build each as its own PR; this section is the shared contract.
