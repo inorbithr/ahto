@@ -83,6 +83,20 @@ func dropGrant(gs []grantRow, h []byte) []grantRow {
 	return slices.DeleteFunc(gs, func(g grantRow) bool { return bytes.Equal(g.h[:], h) })
 }
 
+// sources is the entries that give the person id roles now, in log order: its grants and, for
+// a person who joined by an invite, the join (the row whose hash is adm, the admission's).
+// False when the log has no such person. The rows are a copy.
+func (x *netIndex) sources(log *p2p.LogV2, id string) (rows []grantRow, adm [32]byte, ok bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.read(log)
+	p := x.persons[id]
+	if p == nil {
+		return nil, adm, false
+	}
+	return slices.Clone(p.grants), p.adm, true
+}
+
 // grantsPB is gs as the API's grants of the principal id.
 func grantsPB(gs []grantRow, id string) (out []*identityv1.Grant) {
 	for _, g := range gs {

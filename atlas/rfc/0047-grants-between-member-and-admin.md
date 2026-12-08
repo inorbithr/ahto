@@ -861,3 +861,41 @@ every view, once, in the view's form; a reader, an anonymous caller and an admin
 get nothing added; the call is still decided by Authorize. Built: `identity.Service.Holds`
 (sharing `heldBy` with `Hide`), `protocol.shapeList`; the list syntax that reaches a whole
 group is in ADR 0059 (2026-12-08).
+
+## 2026-12-08: the ungrant of a join, reader 6 (issue #1190)
+
+Asked: let `KindUngrant` name a join so the roles an invite gave can be revoked; `RevokeRole`
+takes a person and a grant name and writes one ungrant per source of the bit; gate it with
+`KindMinReader 6` and a `VerifyVersion` bump; turn the `Grants.joinungrant` window into a kept
+property.
+
+Found (main `496fa8cb`, 2026-12-08):
+
+- `apply` of `KindUngrant` already took a join's hash. A join stores its invite's roles as a
+  `roleGrant` under the admission's hash (`snapshot.go`, `KindJoin`), and the ungrant looks the
+  hash up in the principal's grants, so the entry was valid; nothing wrote one, because
+  `RevokeRole` searched `KindGrant` entries only. The "new rule in apply" of P2 is therefore the
+  gate, not the acceptance. The index behind `ListPersons` (`netIndex.track`) already lists the
+  join as a grant with the join's hash, so the id to revoke is already shown.
+- A join and its person share one hash (`principal.adm`), so the join's grant is told from a
+  plain grant by `g.h == p.adm`, with no new field and no checkpoint change (the checkpoint
+  stores each grant's hash, glob and roles).
+
+Decided: `apply` refuses an ungrant whose grant is the person's join until the log's
+`KindMinReader` is 6 (`p2p.UngrantJoinReader`); `ReaderVersion` is 6 and `VerifyVersion` is 4. A
+node that reads 5 is fenced by the `KindMinReader 6` entry and authorizes nothing, never more
+(D2: written only when the first ungrant of a join is made, not before). `RevokeRole` takes
+either `grant_id` (a grant or a join) or `principal_id` with grant names, never both or
+neither. By name it ungrants every entry of the person that gives one of the grants, scoped
+ones too, and first grants again, on the same glob, what else the entry gave (so revoking
+`tasks.write` from an invite that gave `read` and `tasks.write` leaves `read`); if the ungrant is
+then refused (the last admin) nothing was lost. The response lists the ids taken back. A
+workload is not a person in the index, so it is not revoked by name (NotFound).
+
+Built: `p2p.UngrantJoinReader`, the gate in `apply`; `RevokeRole` and `netIndex.sources`;
+proto `RevokeRoleRequest.principal_id` and `grants`, `RevokeRoleResponse.grant_ids`;
+`TestUngrantOfAJoin` (before and after the fence, an old node fenced, a plain ungrant needs no
+reader) and `TestRevokeRoleOfAJoin` (by name, two sources of one bit, by the join's id, the last
+admin, the refusals); `Grants.cfg` now has `UngrantJoin = TRUE` and checks `JoinBitsRevocable`,
+and `Grants.joinungrant` drops the ungrant of a join and expects it broken, so the window is a
+kept property.
