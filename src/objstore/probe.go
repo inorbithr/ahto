@@ -31,7 +31,7 @@ func (r ProbeResult) String() string {
 
 // Questions Probe answers (issue #551). They are the lines a run prints.
 const (
-	QuestionListChecksum = "ListParts returns ChecksumSHA256"
+	QuestionListChecksum = "ListParts returns each part's md5 as its ETag"
 	QuestionIfNoneMatch  = "CompleteMultipartUpload honours If-None-Match: *"
 	QuestionCompleteFail = "a failed Complete answers with a refusal the client maps"
 	QuestionCleanup      = "probe objects removed"
@@ -100,21 +100,20 @@ func errText(err error) string {
 }
 
 // openPart uploads one part-sized part to a fresh upload of key; the upload is left open.
-func openPart(ctx context.Context, c *Client, key string) (id string, sum string, etag string, err error) {
-	b, _, b64 := probeData(probeSize)
+func openPart(ctx context.Context, c *Client, key string) (id string, data []byte, etag string, err error) {
+	b, _, _ := probeData(probeSize)
 	if id, err = c.createUpload(ctx, key, PutOptions{}); err != nil {
-		return "", "", "", err
+		return "", nil, "", err
 	}
-	s := sha256.Sum256(b)
-	if etag, err = c.uploadPart(ctx, key, id, 1, b, s[:], b64); err != nil {
+	if etag, err = c.uploadPart(ctx, key, id, 1, b); err != nil {
 		_ = c.Abort(context.WithoutCancel(ctx), key, id)
-		return "", "", "", err
+		return "", nil, "", err
 	}
-	return id, b64, etag, nil
+	return id, b, etag, nil
 }
 
 func probeListChecksum(ctx context.Context, c *Client, key string) ProbeResult {
-	id, b64, _, err := openPart(ctx, c, key)
+	id, data, _, err := openPart(ctx, c, key)
 	if err != nil {
 		return unknown(QuestionListChecksum, err)
 	}
@@ -125,12 +124,10 @@ func probeListChecksum(ctx context.Context, c *Client, key string) ProbeResult {
 		return unknown(QuestionListChecksum, err)
 	case len(parts) != 1:
 		return ProbeResult{QuestionListChecksum, "unknown", fmt.Sprintf("ListParts returned %d parts, want 1", len(parts))}
-	case parts[0].Checksum == b64:
+	case sameETag(parts[0].ETag, data):
 		return ProbeResult{QuestionListChecksum, "yes", "resume can skip parts it already holds"}
-	case parts[0].Checksum == "":
-		return ProbeResult{QuestionListChecksum, "no", "resume would resend every part (safe, slower)"}
 	}
-	return ProbeResult{QuestionListChecksum, "no", "ChecksumSHA256 present but not the one sent"}
+	return ProbeResult{QuestionListChecksum, "no", "ETag is not the part's md5: resume would resend every part (safe, slower)"}
 }
 
 // probeIfNoneMatch stores an object by multipart, then stores another under the same key
@@ -160,12 +157,12 @@ func probeIfNoneMatch(ctx context.Context, c *Client, key string) (ProbeResult, 
 // probeCompleteFail forces a failed Complete (a wrong ETag for part 1) and reports what the
 // client received. The client maps a refusal (4xx) to an error that aborts the upload.
 func probeCompleteFail(ctx context.Context, c *Client, key string) (ProbeResult, string) {
-	id, b64, _, err := openPart(ctx, c, key)
+	id, _, _, err := openPart(ctx, c, key)
 	if err != nil {
 		return unknown(QuestionCompleteFail, err), ""
 	}
 	defer func() { _ = c.Abort(context.WithoutCancel(ctx), key, id) }()
-	err = c.complete(ctx, key, id, []partInfo{{Number: 1, ETag: `"00000000000000000000000000000000"`, Checksum: b64}}, PutOptions{})
+	err = c.complete(ctx, key, id, []partInfo{{Number: 1, ETag: `"00000000000000000000000000000000"`}}, PutOptions{})
 	var e *Error
 	switch {
 	case err == nil:
