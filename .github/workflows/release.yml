@@ -695,6 +695,38 @@ jobs:
           chmod +x "$bin"
           export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
           "$bin" crawl --tag "$TAG" --baseline "refs/tags/$TAG" "https://github.com/$REPO"
+      # The live write-gate check of issue #551 (`ahto bundle probe`, atlas/rfc/0044): three
+      # answers about the real bucket, written to the step summary. It informs and never gates:
+      # a "no", an "unknown" or a failed run warns, the step itself still exits non-zero so its
+      # mark is honest, and `continue-on-error` keeps the publish step running. Same R2 settings
+      # as publish, no key file. The values are never printed.
+      - if: steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+        run: |
+          . scripts/assets.txt
+          out="$RUNNER_TEMP/bundle-probe.txt"
+          rc=0
+          "dist/$asset_prefix-linux-amd64" bundle probe >"$out" 2>&1 || rc=$?
+          {
+            echo "### Bundle write-gate probe (issue #551)"
+            echo
+            echo '```'
+            cat "$out"
+            echo '```'
+            echo
+            echo "Exit code: $rc"
+          } >>"$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::ahto bundle probe exited $rc: a probe answer is not yes, or the probe failed; see the step summary"
+          fi
+          exit "$rc"
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
