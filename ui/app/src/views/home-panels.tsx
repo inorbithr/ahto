@@ -16,6 +16,7 @@ import { agoText, bytesText, dayText, num, plural } from "../format.ts";
 import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
 import type { Board, View } from "../home-layout.ts";
 import { hostOf, hotSpotsOf, lakeMonths, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
+import { go as goTo, plainClick } from "../nav.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
@@ -57,18 +58,24 @@ export const DOCS_LINKS: [string, string][] = [
 
 /** A card at the top of Home (and of Welcome) that says what the docs give and links to them (#1213). */
 export function DocsCallout() {
+  // The same handler as the top bar's DocsLink: a plain click moves in the page, any other opens the link the browser's way.
+  const inApp = (href: string) => (e: React.MouseEvent) => {
+    if (!plainClick(e)) return;
+    e.preventDefault();
+    goTo(href);
+  };
   return (
     <aside aria-label="Docs" className={cn(CARD, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")}>
       <BookOpen aria-hidden className="size-5 shrink-0 text-[var(--brand-amber)]" />
       <div className="min-w-0 flex-1 basis-60">
-        <a href="/docs" className="text-[14px] font-semibold hover:underline underline-offset-2">
+        <a href="/docs" onClick={inApp("/docs")} className="text-[14px] font-semibold hover:underline underline-offset-2">
           Read the docs
         </a>
         <p className="text-muted-foreground text-[12.5px] leading-snug">Connect a coding agent, use the CLI and call the API, with every page also as plain Markdown.</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {DOCS_LINKS.map(([href, label]) => (
-          <a key={href} href={href} className="bg-muted/40 hover:border-foreground/25 inline-flex h-7 items-center rounded-full border px-3 text-[12.5px] transition-colors">
+          <a key={href} href={href} onClick={inApp(href)} className="bg-muted/40 hover:border-foreground/25 inline-flex h-7 items-center rounded-full border px-3 text-[12.5px] transition-colors">
             {label}
           </a>
         ))}

@@ -8,7 +8,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { BookOpen, ChevronLeft, ChevronRight, KeyRound, LifeBuoy, Menu } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { personName, roleOf } from "./identity.ts";
-import { go } from "./nav.ts";
+import { go, plainClick } from "./nav.ts";
 import { useNotifications } from "./notifications.tsx";
 import { Avatar, MENU_ITEM, Pill, useDismiss } from "./parts.tsx";
 import { useLakeMoved } from "./views/code.tsx";
@@ -19,9 +19,6 @@ export const ABOUT = "#/settings?pane=about";
 const DOCS = "/docs";
 
 type View = "main" | "account" | "signin";
-
-/** A plain left click, which the page handles itself; any other opens the link the browser's way. */
-const plainClick = (e: React.MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 /** The Docs link of the top bar, on every page (#1213). A plain left click is handled by the page; any other opens
  *  /docs the browser's way. `inDocs` marks it as the page you are on. */

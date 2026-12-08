@@ -5134,6 +5134,13 @@ Home's heading in the board and in Welcome (the empty lake); it says what the do
 and `DOCS_LINKS` (`views/home-panels.tsx`), the two bars using `HomeLink`, `test/home-docs-logo.test.ts` (renders the
 three and checks the links, the accessible name and `aria-current`).
 
+**Follow-up (2026-12-08):** Home's `DocsCallout` links were plain `<a href>`, so a click reloaded the page while the
+top bar's `DocsLink` moved in place. The card's links now use the same handler, `plainClick` then `go()` from `nav.ts`
+(`plainClick` moved there from `top-menu.tsx`, so there is one copy): a plain left click navigates in the page, a
+modifier-click or middle click opens the link the browser's way. `test/home-docs-logo.test.ts` walks the card's element
+tree and fires each link's `onClick` with plain and modified events. The `<a href="#/...">` links on Home (the `More`
+links, `RepoCard`) are hash-only and never reload the page, so they were left alone.
+
 **Proof:** see the pull request.
 
 ### Chunk 103: real diagrams in the docs, starting with "How it works" on the MCP page (2026-12-08)
