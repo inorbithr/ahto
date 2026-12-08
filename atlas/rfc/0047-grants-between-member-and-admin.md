@@ -942,3 +942,30 @@ Built: the row's bit; `runs.Filter.StartedBy`; `agent.Server.SetStanding` (wired
 `TestRunsDispatchGrant` (every agent rpc per credential, function call per credential and
 function, the journal, `Hide` and `Holds`, `Standing`, `Recheck`), `TestRunsReadOnlyOwn`,
 `TestEveryRpcAuthorize` over a runs holder. The before and after table is in the pull request.
+
+## 2026-12-08: a crawl follows no redirect to another host (issue 1239)
+
+Asked: `AddRepository` takes any git URL, and git's default (`http.followRedirects=initial`)
+follows a redirect on the first request, so a holder of `source.write` could aim a crawl at a
+host it did not name. Wanted: no redirect to another host for `AddRepository` and
+`SyncRepository`, a same-host redirect (http to https on one forge) kept working, and a
+decision on admins.
+
+Found (main `496fa8cb`): `git.Settings.NoRedirects` existed and was set only for the fetch made
+for another peer (`src/agent/sandboxed.go`). `function.download` (issue 1188) refuses a redirect
+to another host or scheme with a `CheckRedirect` rule. git cannot tell the two cases apart:
+`http.followRedirects` is `true`, `initial` or `false`, so `false` would also break
+http to https on the same host. Both server paths (Add, and Sync through `Again`) end in
+`crawl.Discover` with the lake's settings.
+
+Decided: the server's syncer always sets `Git.NoRedirects`, and `Discover` then asks first with
+one request for the refs advertisement (`git.SameHostURL`), following redirects on the same
+host only and never from https to http. It fetches from the address that answers; a redirect
+to another host stops the job with "give the final address". Admins are covered too: the
+syncer does not see who asked, a scheduled sync has no caller at all, and an admin who
+meets the refusal only needs the final address. The local `ahto crawl` command does not go
+through the syncer and keeps git's default. The probe sends no login and sits before the
+git call, so a redirect cannot carry a token anywhere.
+
+Built: `src/git/redirect.go`, a line in `Discover` (`src/crawl/plan.go`) and in `syncer.New`;
+tests `TestSameHostURL` and `TestAddRedirects` (Add and Sync, with a real `git http-backend`).
