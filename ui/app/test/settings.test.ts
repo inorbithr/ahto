@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Setting, SettingsList } from "../src/agents-settings.ts";
-import { HIDDEN, HIDDEN_ON_PUBLIC, differs, isBool, matchesQuery, rowsFor, show, valueText, yamlOf } from "../src/settings-data.ts";
+import { HIDDEN, HIDDEN_ON_PUBLIC, differs, hiddenKeys, isBool, matchesQuery, rowsFor, show, valueText, yamlOf } from "../src/settings-data.ts";
 
 const api = (key: string, value: string, o: Partial<Setting> = {}): Setting => ({
   key,
@@ -158,5 +158,32 @@ test("yamlOf: only keys from the API rows, nested, defaults marked, secrets left
 test("yamlOf: a public server's hidden keys are left out too", () => {
   const y = yamlOf(list.settings, HIDDEN_ON_PUBLIC);
   assert.doesNotMatch(y, /listen:|dir:/);
+  assert.match(y, /allow_remote: true/);
+});
+
+test("a gateway-marked hidden row (value '' and its locked_reason) is out of the YAML and shows hidden", () => {
+  const marked = list.settings.map((s) => (s.key === "protocol.tls.cert_file" || s.key === "protocol.listen" ? { ...s, value: "", default_value: "", locked_reason: HIDDEN } : s));
+  const l = { ...list, settings: marked };
+  const y = yamlOf(l.settings);
+  assert.doesNotMatch(y, /listen:|cert_file:/);
+  assert.match(y, /allow_remote: true/);
+  // Whatever the page thinks of public: the mark alone hides the row.
+  for (const pub of [false, true, null]) {
+    const r = rowsFor(l, pub).find((x) => x.key === "protocol.tls.cert_file")!;
+    assert.equal(r.hidden, true);
+    assert.equal(valueText(r), HIDDEN);
+  }
+  assert.equal(rowsFor(l, false).find((x) => x.key === "log.level")!.hidden, false);
+});
+
+test("while public is unknown (null) no listen or path value shows and none is in the YAML", () => {
+  for (const k of ["protocol.listen", "lake.dir"]) {
+    const r = rowsFor(list, null).find((x) => x.key === k)!;
+    assert.equal(r.hidden, true);
+    assert.equal(valueText(r), "");
+  }
+  const y = yamlOf(list.settings, hiddenKeys(list.settings, null));
+  assert.doesNotMatch(y, /listen:|dir:|path:/);
+  assert.doesNotMatch(y, /0\.0\.0\.0/);
   assert.match(y, /allow_remote: true/);
 });

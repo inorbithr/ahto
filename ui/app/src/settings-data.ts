@@ -40,8 +40,16 @@ export const EXTRA: Record<PaneId, string> = {
 
 /** What a public server does not show (ADR 0005): the listen address and the lake's directory. GetInfo.listen is
  *  empty there, so the page says "hidden", never a default. */
-export const HIDDEN_ON_PUBLIC = ["protocol.listen", "lake.dir"];
 export const HIDDEN = "hidden on a public server";
+/** The gateway marks every hidden row with value "" and this locked_reason (issue 1292); that is the signal. The list
+ *  below is the fallback for an older gateway that does not mark them, and the rows kept back while `public` is unknown. */
+export const HIDDEN_ON_PUBLIC = ["protocol.listen", "lake.dir"];
+const PATHLIKE = /(^|\.)(listen|dir|path)$/;
+/** True for a row the gateway marks hidden on a public server. */
+export const marked = (s: { locked_reason: string }) => s.locked_reason === HIDDEN;
+/** The keys to keep out of the file view and out of sight: `pub` is null until GetInfo has answered. */
+export const hiddenKeys = (list: { key: string }[], pub: boolean | null): string[] =>
+  pub === null ? list.map((s) => s.key).filter((k) => PATHLIKE.test(k)).concat(HIDDEN_ON_PUBLIC) : pub ? HIDDEN_ON_PUBLIC : [];
 
 /** The page's own words for a key: the pane, a label, a help line, and the values of an enum. */
 type Meta = { pane: PaneId; label: string; help: string; options?: string[] };
@@ -87,7 +95,7 @@ export const SURFACES: { name: string; label: string; path: string; help: string
 ];
 
 /** A setting: the API's row and the page's words for it. `source` is "" until the gateway has answered. */
-export type SettingRow = Setting & Meta & { hidden: boolean };
+export type SettingRow = Setting & Meta & { hidden: boolean; wait: boolean };
 
 const blank = (key: string): Setting => ({
   key,
@@ -107,13 +115,18 @@ const blank = (key: string): Setting => ({
 
 /** The rows with a label: each META key as GET /v1/settings lists it (blank before it has answered). On a public
  *  server the hidden keys carry no value. */
-export function rowsFor(list: SettingsList | null, pub: boolean): SettingRow[] {
+export function rowsFor(list: SettingsList | null, pub: boolean | null): SettingRow[] {
   const api = new Map((list?.settings ?? []).map((s) => [s.key, s]));
-  return Object.entries(META).map(([key, m]) => ({ ...(api.get(key) ?? blank(key)), ...m, hidden: pub && HIDDEN_ON_PUBLIC.includes(key) }));
+  const hide = hiddenKeys(list?.settings ?? [], pub);
+  return Object.entries(META).map(([key, m]) => {
+    const r = api.get(key) ?? blank(key);
+    const kept = hide.includes(key);
+    return { ...r, ...m, hidden: marked(r) || kept, wait: pub === null && kept && !marked(r) };
+  });
 }
 
 /** What a row's field says: the value as one line, or that a public server hides it. */
-export const valueText = (s: SettingRow) => (s.hidden ? HIDDEN : show(s.value));
+export const valueText = (s: SettingRow) => (s.wait ? "" : s.hidden ? HIDDEN : show(s.value));
 
 /** True once the gateway has reported this row. */
 export const known = (s: SettingRow) => s.source !== "";
@@ -150,7 +163,7 @@ type Tree = { [k: string]: Tree | { leaf: Setting } };
 export function yamlOf(list: Setting[], hide: string[] = []): string {
   const root: Tree = {};
   for (const r of list) {
-    if (r.secret || hide.includes(r.key)) continue;
+    if (r.secret || marked(r) || hide.includes(r.key)) continue;
     const parts = r.key.split(".");
     let at = root;
     for (const p of parts.slice(0, -1)) {

@@ -21,7 +21,7 @@ import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications, usePublic } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
-import { ALL, EXTRA, type Pane, type PaneId, HIDDEN, HIDDEN_ON_PUBLIC, type SettingRow, differs, isBool, known, matchesQuery, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
+import { ALL, EXTRA, type Pane, type PaneId, HIDDEN, type SettingRow, differs, isBool, known, matchesQuery, hiddenKeys, rowsFor, show, valueText, yamlOf } from "../settings-data.ts";
 import { PICK_KEY } from "../agents.ts";
 import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
@@ -91,9 +91,9 @@ export function SettingsPage({ pane }: { pane: string }) {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const pub = usePublic() === true;
+  const publicState = usePublic();
   const list = useLoad(listSettings, "settings-page");
-  const rows = useMemo(() => rowsFor(list.data ?? null, pub), [list.data, pub]);
+  const rows = useMemo(() => rowsFor(list.data ?? null, publicState), [list.data, publicState]);
   const go = (key: string) => {
     const s = rows.find((x) => x.key === key);
     if (!s) return;
@@ -242,7 +242,7 @@ export function SettingsPage({ pane }: { pane: string }) {
                   <PaneTitle pane={p} onOpen={needle ? () => (setQ(""), setOpen(p.id)) : undefined} />
                   {(!needle || !items.length) && <PaneLive id={p.id} g={gateway.data} error={gateway.error} />}
                   {items.length > 0 && <Rows items={items} focus={focus} dev={dev} />}
-                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={pub} g={gateway.data} error={gateway.error} />}
+                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} list={list.data?.settings ?? []} pub={publicState} g={gateway.data} error={gateway.error} />}
                 </section>
               ))
             ) : (
@@ -327,7 +327,7 @@ function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: stri
 }
 
 /** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
-function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean; g: Gateway | null; error: string | null }) {
+function PaneExtra({ id, dev, list, pub, g, error }: { id: PaneId; dev: boolean; list: Setting[]; pub: boolean | null; g: Gateway | null; error: string | null }) {
   if (id === "lake") return <LakePane />;
   if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
   if (id === "interface") return <InterfacePane />;
@@ -479,9 +479,9 @@ function InterfacePane() {
   );
 }
 
-function DeveloperPane({ list, pub }: { list: Setting[]; pub: boolean }) {
+function DeveloperPane({ list, pub }: { list: Setting[]; pub: boolean | null }) {
   const [asText, setAsText] = useState(true);
-  const file = useMemo(() => yamlOf(list, pub ? HIDDEN_ON_PUBLIC : []), [list, pub]);
+  const file = useMemo(() => yamlOf(list, hiddenKeys(list, pub)), [list, pub]);
   return (
     <>
       <Card className={GLASS} bodyClass="p-0">
@@ -544,7 +544,7 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
                 className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]"
               />
             )}
-            {s.hidden ? <Tag className="text-muted-foreground">hidden</Tag> : known(s) && s.source === "default" && <Tag className="text-muted-foreground">default</Tag>}
+            {s.hidden ? !s.wait && <Tag className="text-muted-foreground">hidden</Tag> : known(s) && s.source === "default" && <Tag className="text-muted-foreground">default</Tag>}
             {dev && <span className="text-muted-foreground truncate font-mono text-[11px]">{s.key}</span>}
           </p>
           <p className="text-muted-foreground truncate text-[12.5px]" title={s.help}>

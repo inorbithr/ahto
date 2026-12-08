@@ -5663,12 +5663,16 @@ in" read `adapters.duckdb.path`, but the lake's directory is `lake.dir`. `GetInf
 - The 41 phantom rows are dropped. The live "Surfaces on" row stays for the surfaces; `lake.dir` replaces "Kept in".
 - On a public server (`usePublic()`) the listen address and the lake directory read "hidden on a public server", carry no
   default, and are left out of the YAML.
+- Follow-up (2026-12-08, issue #1292): the gateway marks every hidden row with value `""` and `locked_reason` "hidden on a
+  public server" (about 20 rows: paths, `*_file` keys, token sources, listens). The page hides on that mark, one constant
+  `HIDDEN`, in `rowsFor` and `yamlOf`. The client list `HIDDEN_ON_PUBLIC` stays only as a fallback for an older gateway.
+  While `usePublic()` is null the listen, dir and path rows show no value and stay out of the YAML.
 
 **Built:** `src/settings-data.ts` (model, `rowsFor(list, pub)`, `yamlOf(list, hide)`, `valueText`), `views/settings.tsx`
 (loads `listSettings`, Info panel says source, live or restart, locked reason).
 
 **Proven:** `test/settings.test.ts` (every row and every YAML key is an API key; a public list shows the hidden address),
-`tsc --noEmit`, `node --test test/*.test.ts` (606 tests, 605 pass, 1 skipped, 0 fail), screenshots of Settings before and
+`tsc --noEmit`, `node --test test/*.test.ts` (608 tests, 607 pass, 1 skipped, 0 fail; with the marked-row and public-unknown tests), screenshots of Settings before and
 after against the public demo's API (read only). Not run: a local writable gateway.
 
 ## Status log
