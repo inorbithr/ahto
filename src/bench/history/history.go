@@ -20,9 +20,15 @@ const Usage = `bench history: the History bench
   bench history check  [-lake DIR] [-tasks FILE]           compute every task's truth;
                                                            fail on any without one
   bench history run    [flags]                             run the arms, one JSON line per run
-  bench history report [-in FILE] [-tasks FILE] [-json]    pass@1, pass^k, tokens, time,
+  bench history claude-code [flags]                        Claude Code arms, billing-guarded
+                                                           (arms of the History bench)
+  bench history report [-in FILE] [-tasks FILE] [-json] [-mcp URL]  pass@1, pass^k, tokens, time,
                                                            dollars, paired CIs; -json writes
                                                            the ahto.bench.history/v1 document
+  bench history config [-in FILE] [-mcp URL] [-json]       the baseline every arm runs under
+                                                           (prompts, tools, limits, rates)
+  bench history diagnose [-in FILE] [-tries]               where saved runs' tokens and tool
+                                                           calls went, per arm
   bench history grade  [-lake DIR] -task ID -answer TEXT   grade one answer
 
 ahto bench run --repo picks the tasks from any repository at run time and runs them.
@@ -40,6 +46,14 @@ run flags:
   -out FILE       the JSON lines (default history-runs.jsonl); runs already in it are skipped
   -max-usd X      stop before the runs in -out could cost more than X dollars (default no cap)
   -run-usd X      the most one run may spend, and the cap's reserve per run (default no limit)
+
+claude-code runs the questions inside Claude Code (claude -p) on a subscription login:
+  claude-code             print the number of claude -p runs and stop
+  claude-code -first-call make one trivial call, to check the Console shows no API usage
+  claude-code -confirm    record that it was checked (no model call)
+  claude-code -go         run the tries one at a time; a rerun skips the finished ones
+  It refuses to start with an API or cloud credential in the environment or without a
+  claude.ai login, and stops at a rate or usage limit. -mcp defaults to the public demo.
 `
 
 // Main runs a subcommand and returns the exit status.
@@ -56,8 +70,14 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = cmdCheck(ctx, args[1:], stdout)
 	case "run":
 		err = cmdRun(ctx, args[1:], stdout, stderr)
+	case "claude-code":
+		err = cmdClaudeCode(ctx, args[1:], stdout, stderr)
 	case "report":
-		err = cmdReport(args[1:], stdout)
+		err = cmdReport(ctx, args[1:], stdout)
+	case "config":
+		err = cmdConfig(ctx, args[1:], stdout)
+	case "diagnose":
+		err = cmdDiagnose(args[1:], stdout)
 	case "grade":
 		err = cmdGrade(ctx, args[1:], stdout)
 	default:

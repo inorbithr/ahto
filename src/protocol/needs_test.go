@@ -93,3 +93,25 @@ func TestMCPHideTools(t *testing.T) {
 		t.Errorf("a hidden tool called by name: %v %+v", err, res)
 	}
 }
+
+// A caller that holds the grant of a tool the view does not list sees it: the core list
+// adds the write tools Options.Holds says the caller may call, briefly, once, and a caller
+// without the grant (or without a session) sees the plain core list.
+func TestMCPListsHeldTools(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}, Holds: func(c *Caller, rpc *transcode.Rpc) bool {
+		return c != nil && c.HasSession && rpc.Tool == "echo_say"
+	}})
+	signedIn := &http.Client{Transport: sessionHeader{strings.Repeat("ab", 32)}}
+	for _, view := range []string{"/mcp", "/mcp?tools=core+echo", "/mcp?tools=all"} {
+		anon := toolNames(t, connectTo(t, url+view))
+		mine := toolNames(t, testmcp.Session(t, url+view, signedIn))
+		held := slices.Contains(mine, "echo_say")
+		if !held || slices.Contains(anon, "echo_say") != (view != "/mcp") || strings.Count(strings.Join(mine, ","), "echo_say") != 1 {
+			t.Errorf("%s: without a session %v; with one %v", view, anon, mine)
+		}
+	}
+	s := testmcp.Session(t, url+"/mcp", signedIn)
+	if res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "hi"}}); err != nil || res.IsError {
+		t.Errorf("a held tool called: %v %+v", err, res)
+	}
+}

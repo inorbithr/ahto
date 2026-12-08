@@ -92,6 +92,21 @@ ahto ui
 ```
 
 Open the web UI and enter the code; you are the network's owner. A newer code replaces the last.
+
+```mermaid
+sequenceDiagram
+    participant Y as You
+    participant C as ahto ui
+    participant G as Gateway
+    participant W as Web UI
+    Y->>C: run it on the node
+    C->>G: signed challenge
+    G-->>C: one-time code
+    C-->>Y: code and address
+    Y->>W: enter the code
+    W->>G: sign in with code
+    G-->>W: owner session
+```
 A gateway with `protocol.allow_remote` set mints none, so on one of those, sign in with a
 device key or a passkey you added earlier.
 

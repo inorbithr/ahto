@@ -36,5 +36,26 @@
         "no_mailmap": true
       }
     ]
+  },
+  {
+    "id": "cross_repo-go-tokio-03",
+    "family": "cross_repo",
+    "kind": "shared_people",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "no_mailmap": true,
+    "with": [
+      {
+        "repo": "tokio-rs/tokio",
+        "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+        "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+        "date": "2026-12-02T12:30:24Z",
+        "no_mailmap": true
+      }
+    ],
+    "supersedes": "cross_repo-go-tokio-02",
+    "fold_case": true
   }
 ]

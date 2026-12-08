@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 
 // cmdReport sums the runs up per arm and family, with a paired bootstrap interval for
 // each pair of arms. Tasks are the clusters: the seeds of one task are not independent.
-func cmdReport(args []string, stdout io.Writer) error {
+func cmdReport(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	in := fs.String("in", "history-runs.jsonl", "the runs")
 	k := fs.Int("k", 5, "k of pass^k")
@@ -26,6 +27,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 	index := fs.String("index", "", "how long ahto took to index the repositories, printed on its own line")
 	asJSON := fs.Bool("json", false, "write the "+docSchema+" document the site reads as bench/latest.json, not the tables")
 	tasks := fs.String("tasks", "", "the tasks, for -json's questions (default the embedded set)")
+	mcpURL := fs.String("mcp", "", "with -json, ahto's MCP: the document then carries the baseline configuration with ahto's tool definitions")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -42,7 +44,16 @@ func cmdReport(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		out, err := json.MarshalIndent(r.document(ts), "", " ")
+		d := r.document(ts)
+		if *mcpURL != "" {
+			defs, notes, err := ToolDefs(ctx, *mcpURL)
+			if err != nil {
+				return err
+			}
+			c := BuildConfig(recs, defs, notes)
+			d.Config = &c
+		}
+		out, err := json.MarshalIndent(d, "", " ")
 		if err != nil {
 			return err
 		}
@@ -65,6 +76,9 @@ func cmdReport(args []string, stdout io.Writer) error {
 			s.cost/float64(s.runs), s.cost, s.errors)
 	}
 	_ = w.Flush()
+	if note := notionalNote(r.arms); note != "" {
+		_, _ = fmt.Fprintln(stdout, note)
+	}
 	if *index != "" {
 		_, _ = fmt.Fprintf(stdout, "\nindex time (ahto arms, once, not in the per-run numbers): %s\n", *index)
 	}
@@ -89,6 +103,29 @@ func cmdReport(args []string, stdout io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// usdNote labels an arm's dollars: the claude-code arms run on a subscription, so Claude
+// Code's price is notional, not billed.
+func usdNote(arm string) string {
+	if contains(ClaudeArms, arm) {
+		return Notional
+	}
+	return ""
+}
+
+// notionalNote is the table's footnote for the claude-code arms among arms, or "".
+func notionalNote(arms []string) string {
+	var of []string
+	for _, a := range arms {
+		if usdNote(a) != "" {
+			of = append(of, a)
+		}
+	}
+	if len(of) == 0 {
+		return ""
+	}
+	return "dollars for " + strings.Join(of, ", ") + " are " + Notional + ": Claude Code's price for the tokens, not a bill"
 }
 
 // armStats are the stats of some runs: one arm's, or one arm's on a family or a task.
@@ -332,6 +369,7 @@ type benchDoc struct {
 	Arms       []armDoc    `json:"arms"`
 	Families   []perArmDoc `json:"families"`
 	Questions  []perArmDoc `json:"questions"`
+	Config     *Config     `json:"config,omitempty"` // the baseline, when report -mcp is given
 }
 
 type armDoc struct {
@@ -349,6 +387,8 @@ type armDoc struct {
 	TokensInMean     int64   `json:"tokens_in_mean"`
 	TokensOutMean    int64   `json:"tokens_out_mean"`
 	TokensCachedMean int64   `json:"tokens_cached_mean"`
+	// USDNote says the dollars are not a bill: set on the claude-code arms (Notional).
+	USDNote string `json:"usd_note,omitempty"`
 }
 
 type familyArm struct {
@@ -373,6 +413,10 @@ type questionHead struct {
 	Repo     string `json:"repo"`
 	Commit   string `json:"commit"`
 	Question string `json:"question"`
+	// Supersedes and SupersededBy tie a reworded question to the one it replaces; both
+	// stay listed with their runs.
+	Supersedes   string `json:"supersedes,omitempty"`
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // perArmDoc is a JSON object of fixed fields (head) followed by one field per arm, in
@@ -430,6 +474,7 @@ func (r summary) document(ts []Task) benchDoc {
 			SecondsP50: round(s.percentile(50), 1), SecondsP95: round(s.percentile(95), 1), SecondsP99: round(s.percentile(99), 1),
 			CallsMean:    round(s.mean(s.calls), 2),
 			TokensInMean: whole(s.mean(s.in)), TokensOutMean: whole(s.mean(s.out)), TokensCachedMean: whole(s.mean(s.cached)),
+			USDNote: usdNote(arm),
 		})
 	}
 	for _, f := range r.families() {
@@ -445,11 +490,13 @@ func (r summary) document(ts []Task) benchDoc {
 		}
 		d.Families = append(d.Families, e)
 	}
+	old := SupersededBy(ts)
 	for _, t := range ts {
 		if !r.tasks[t.ID] {
 			continue
 		}
-		e := perArmDoc{head: questionHead{ID: t.ID, Family: t.Family, Repo: t.Repo, Commit: t.Commit[:min(12, len(t.Commit))], Question: t.Question()}}
+		e := perArmDoc{head: questionHead{ID: t.ID, Family: t.Family, Repo: t.Repo, Commit: t.Commit[:min(12, len(t.Commit))], Question: t.Question(),
+			Supersedes: t.Supersedes, SupersededBy: old[t.ID]}}
 		for _, arm := range r.arms {
 			if s := r.byTask[arm][t.ID]; s != nil {
 				e.arms = append(e.arms, arm)

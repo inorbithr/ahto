@@ -99,6 +99,7 @@ func checkBucket(ctx context.Context, getenv func(string) string) (check, bool) 
 	days, err := objstore.AbortRule(ctx, objstore.LifecycleRequest{
 		APIBase: publishAPIBase, APIToken: getenv(envPublishAPIToken),
 		AccountID: getenv(envPublishAccountID), Bucket: getenv(envPublishBucket),
+		Jurisdiction: getenv(envPublishJurisdiction),
 	})
 	switch {
 	case err != nil:

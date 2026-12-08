@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";
 import { App } from "./app.tsx";
-import { NotificationsProvider } from "./notifications.tsx";
+import { NotificationsProvider, ServerBanner } from "./notifications.tsx";
 import { IdentityGate } from "./views/signin.tsx";
 import "./styles.css";
 // index.html set the first theme; theme.ts follows the system when it switches, unless a theme was picked.
@@ -50,6 +50,8 @@ window.addEventListener("vite:preloadError", (e) => {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    {/* Above the gate: the sign-in check is the first read to meet a gateway that is down. */}
+    <ServerBanner />
     <IdentityGate>
       <NotificationsProvider>
         <Root />

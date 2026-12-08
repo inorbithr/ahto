@@ -24,6 +24,13 @@
   when a call to the gateway proves it.
 - **Say what is proven and how,** and never mark your own pull request ready for review: follow
   the pull request rules in `CONTRIBUTING.md`.
+- **Credentials: read `CREDENTIALS.md` first.** Before any step that needs a secret, token or key,
+  look it up there. If it is listed, run the work where it lives: a workflow step in the
+  environment that holds it (the `release` environment for the publish, tap and APT secrets), or
+  a manual `workflow_dispatch` job. GitHub does not give a secret back, so never ask the
+  maintainer to re-enter or paste a value that exists. A credential listed nowhere is one ask,
+  and the ask says where it will be stored. A workflow change that reads a new `secrets.X` or
+  `vars.X` adds its row in the same PR (`src/upgrade/credentials_test.go` fails otherwise).
 - `mise run lint` and `mise run test` must pass. Commits follow Conventional Commits.
 - **A protocol change changes its TLA+ spec** in `atlas/specs/` in the same PR, and
   `mise run spec:check` passes (opt-in, needs Java; `docs/specs.md`, RFC 0036).

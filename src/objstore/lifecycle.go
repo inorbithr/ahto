@@ -26,7 +26,9 @@ type LifecycleRequest struct {
 	APIToken  string
 	AccountID string
 	Bucket    string
-	HTTP      *http.Client
+	// Jurisdiction is the bucket's jurisdiction, as in TempRequest.
+	Jurisdiction string
+	HTTP         *http.Client
 }
 
 // AbortRule returns the days after which the first enabled, bucket-wide rule aborts
@@ -49,7 +51,7 @@ func AbortRule(ctx context.Context, r LifecycleRequest) (days int, err error) {
 		} `json:"rules"`
 	}
 	path := "/accounts/" + url.PathEscape(r.AccountID) + "/r2/buckets/" + url.PathEscape(r.Bucket) + "/lifecycle"
-	if err := cloudflareCall(ctx, r.HTTP, http.MethodGet, r.APIBase, r.APIToken, path, nil, &out); err != nil {
+	if err := cloudflareCall(ctx, r.HTTP, http.MethodGet, r.APIBase, r.APIToken, r.Jurisdiction, path, nil, &out); err != nil {
 		return 0, fmt.Errorf("objstore: bucket lifecycle: %w", err)
 	}
 	for _, rule := range out.Rules {

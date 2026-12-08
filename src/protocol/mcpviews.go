@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -27,6 +28,7 @@ type view struct {
 	core   bool   // keeps only coreTools, with the short coreInstructions and coreDescriptions
 	schema bool   // a brief list that also has each tool's outputSchema and sends structuredContent (?tools=schema)
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
+	plus   string // groups added to the view whatever core and groups keep (?tools=core+task), sorted and comma-joined
 	repo   string // ?repo=: the repository a call that names none reads (scopeRepo)
 }
 
@@ -78,6 +80,9 @@ func toolGroup(name string) string {
 
 // has says whether the view lists the tool.
 func (v view) has(name string) bool {
+	if v.plus != "" && slices.Contains(strings.Split(v.plus, ","), toolGroup(name)) {
+		return true
+	}
 	if v.core && !slices.Contains(coreTools, name) {
 		return false
 	}
@@ -110,14 +115,64 @@ const maxRepoArg = 200
 
 // toolsView is the view of a request's ?tools=, as requestView says.
 func toolsView(r *http.Request, def view) (view, error) {
-	words := strings.Split(r.URL.Query().Get("tools"), ",")
+	return parseTools(toolsParam(r), def)
+}
+
+// toolsParam is the value of ?tools= with a plus kept as a plus: a query string reads an
+// unescaped + as a space, but ?tools=core+task means core and task, so + is read as the
+// character it is (%2B is the same). "" when the request has none.
+func toolsParam(r *http.Request) string {
+	for _, kv := range strings.Split(r.URL.RawQuery, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		if k, err := url.QueryUnescape(k); err != nil || k != "tools" {
+			continue
+		}
+		v, err := url.QueryUnescape(strings.ReplaceAll(v, "+", "%2B"))
+		if err != nil {
+			return "\x00" // not readable: parseTools refuses it
+		}
+		return v
+	}
+	return ""
+}
+
+// ValidateTools says whether raw is a ?tools= value the gateway reads, for the tools that
+// write one (ahto setup --tools). A value that names nothing is valid: it is the default view.
+func ValidateTools(raw string) error {
+	_, err := parseTools(raw, view{})
+	return err
+}
+
+// parseTools reads a ?tools= value: comma-separated words, each a keyword or a group, or
+// several joined with + (core+task): a plus adds what follows core to the core list, so one
+// connection lists the core tools and the groups named. Where no core is among the joined
+// words a plus is a comma, the groups of a list. A comma narrows, as it always has.
+func parseTools(raw string, def view) (view, error) {
+	words := strings.Split(raw, ",")
 	if !slices.ContainsFunc(words, func(w string) bool { return strings.TrimSpace(w) != "" }) {
 		return def, nil
 	}
 	v := view{brief: def.brief}
-	var groups []string
+	var groups, plus []string
 	for _, w := range words {
-		switch w = strings.ToLower(strings.TrimSpace(w)); {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if strings.Contains(w, "+") {
+			parts := strings.Split(w, "+")
+			for i, p := range parts {
+				if parts[i] = strings.TrimSpace(p); !plusWord(parts[i]) {
+					return v, fmt.Errorf("tools: %q is not core+group (a plus joins core and tool groups, such as core+task)", w)
+				}
+			}
+			added := slices.DeleteFunc(parts, func(p string) bool { return p == "core" })
+			if len(added) < len(parts) {
+				v.core = true
+				plus = append(plus, added...)
+			} else {
+				groups = append(groups, added...)
+			}
+			continue
+		}
+		switch {
 		case w == "", w == DefaultToolsAll:
 		case w == "brief":
 			v.brief = true
@@ -130,13 +185,26 @@ func toolsView(r *http.Request, def view) (view, error) {
 		case groupWord.MatchString(w):
 			groups = append(groups, w)
 		default:
-			return v, fmt.Errorf("tools: %q is not brief, full, core, all, schema or a tool group (the part of a tool name before the first _, such as source)", w)
+			return v, fmt.Errorf("tools: %q is not brief, full, core, all, schema or a tool group (the part of a tool name before the first _, such as source); join core and groups with a plus: core+task", w)
 		}
 	}
 	v.schema = v.schema && v.brief // the full list has the outputSchemas already
-	slices.Sort(groups)
-	v.groups = strings.Join(slices.Compact(groups), ",")
+	v.groups, v.plus = sortedJoin(groups), sortedJoin(plus)
 	return v, nil
+}
+
+// plusWord says whether w can be joined with a plus: core, or a group name (not another keyword).
+func plusWord(w string) bool {
+	return w == "core" || (groupWord.MatchString(w) && !slices.Contains(toolsKeywords, w))
+}
+
+// toolsKeywords are the ?tools= words that are not groups.
+var toolsKeywords = []string{"brief", "full", "core", "all", "schema"}
+
+// sortedJoin is the words sorted, without repeats, comma-joined.
+func sortedJoin(words []string) string {
+	slices.Sort(words)
+	return strings.Join(slices.Compact(words), ",")
 }
 
 // server is the MCP server of a view, made and filled on its first request.
@@ -182,16 +250,7 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 		if !v.has(e.full.Name) {
 			continue
 		}
-		tool, call := e.full, e.fullCall
-		if v.brief {
-			tool, call = e.brief, e.call
-			if v.schema {
-				tool, call = e.briefOut, e.fullCall
-			}
-		}
-		if v.core {
-			tool = coreTool(tool)
-		}
+		tool, call := v.form(e)
 		s.AddTool(tool, call)
 		listed[tool.Name] = e.rpc
 	}
@@ -203,6 +262,21 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 	}
 	s.RemoveTools(gone...)
 	g.addResources(s, grouped)
+}
+
+// form is the tool of e as the view lists it, with its handler.
+func (v view) form(e toolEntry) (*mcp.Tool, mcp.ToolHandler) {
+	tool, call := e.full, e.fullCall
+	if v.brief {
+		tool, call = e.brief, e.call
+		if v.schema {
+			tool, call = e.briefOut, e.fullCall
+		}
+	}
+	if v.core {
+		tool = coreTool(tool)
+	}
+	return tool, call
 }
 
 // viewHandler serves an MCP transport, refusing a ?tools= it cannot read with the reason.

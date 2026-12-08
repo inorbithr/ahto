@@ -304,3 +304,17 @@ not parse). `listenTarget` in the same file is the listen-address half (default 
 wildcard host on 127.0.0.1); `gatewayTarget`, `loopbackURL` and setup's default `--mcp-url`
 use it. `mcpURLHost` is gone. Only change in behaviour: `mcp-proxy` keeps the default port.
 Not folded, on purpose: `tap.go` `isTapURL` (checks a URL is loopback, dials nothing).
+
+## 2026-12-08: the proxy no longer mistakes "cannot sign in" for "identity off" (issue 1223)
+
+Asked and found: on a Mac with the gateway in a container and identity on, `ahto setup` wrote
+`mcp-proxy` entries for Cursor and Gemini that answered "sign in first" on every call. The
+host has no network key, so `memberSession` returned no session and `headersWith` read that as
+identity off and sent the write token. Grok Build 3.33.23 (app only, data folder `.cursor`)
+was not detected because `present()` looked for a `grok` command (issue text, 2026-12-08).
+Decided: with no session, `headersWith` asks the gateway (`identityOn`, the probe setup
+uses); if identity is on it returns `errNoSignIn`, which names `--helper-prefix`. The proxy
+prints that error at start; `ahto setup` signs in once before writing and writes nothing when
+that fails. Grok Build as an app is set up through the cursor entry. Built: tests
+`TestMCPHeadersWithoutAKeyNamesTheFix`, `TestSetupFindsGrokBuildApp`. Not done: Gemini CLI's
+replacement `antigravity-cli` (its command and config path are unread).

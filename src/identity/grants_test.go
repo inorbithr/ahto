@@ -144,6 +144,27 @@ func TestTasksWriteGrant(t *testing.T) {
 	if !f.svc.Hide(reader, admit()) || f.svc.Hide(admin, admit()) {
 		t.Error("an admin-only rpc is hidden from a reader and not from an admin")
 	}
+
+	// tools/list adds a write tool for the caller that holds its grant (task_add_task for
+	// tasks.write): not for a reader, an admin without the bit, nor without a session, and
+	// not a read tool, which the list shows by its view.
+	for _, h := range []struct {
+		name string
+		c    *protocol.Caller
+		rpc  string
+		adds bool
+	}{
+		{"read add", reader, "AddTask", false},
+		{"tasks add", tasks, "AddTask", true},
+		{"tasks remove", tasks, "RemoveTask", false},
+		{"tasks list", tasks, "ListTasks", false},
+		{"anon add", anon, "AddTask", false},
+		{"no caller", nil, "AddTask", false},
+	} {
+		if got := f.svc.Holds(h.c, taskRpc(t, h.rpc)); got != h.adds {
+			t.Errorf("holds %s: %v, want %v", h.name, got, h.adds)
+		}
+	}
 }
 
 // GrantRole and CreateInvite take grants by name; the log keeps their bits in the grant

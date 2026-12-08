@@ -194,7 +194,8 @@ func idleOK(name protoreflect.Name) bool { return name == "GetSession" || name =
 // meet what rpc declares it needs (atlas/rfc/0047, D6). Only a write grant or admin need
 // hides a tool. It hides only, and journals nothing: Authorize decides the call.
 func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
-	if !s.on() || c == nil || !c.HasSession {
+	held, ok := s.heldBy(c)
+	if !ok {
 		return false
 	}
 	if protocol.LowersToRead(rpc) {
@@ -205,20 +206,43 @@ func (s *Service) Hide(c *protocol.Caller, rpc *transcode.Rpc) bool {
 	if !write && !adminNeed(need) {
 		return false
 	}
+	return held&RoleAdmin == 0 && (!write || held&bit == 0)
+}
+
+// Holds says whether MCP's tools/list adds rpc for c (protocol.Options.Holds): with
+// identity on, a signed-in caller that holds the write grant rpc declares it needs, network-
+// wide or on any glob, so a tool the short list does not show, such as task_add_task, is
+// listed for the credential that may call it. A caller without the grant, an admin-only
+// tool and a read tool are not added. It lists only: Authorize decides the call.
+func (s *Service) Holds(c *protocol.Caller, rpc *transcode.Rpc) bool {
+	held, ok := s.heldBy(c)
+	if !ok {
+		return false
+	}
+	bit, write := needBit(protocol.Needs(rpc))
+	return write && held&bit != 0
+}
+
+// heldBy is every role the signed-in caller c holds, network-wide or on any glob; false
+// with identity off, for a caller with no live session, or one whose credential is gone.
+func (s *Service) heldBy(c *protocol.Caller) (p2p.RoleSet, bool) {
+	if !s.on() || c == nil || !c.HasSession {
+		return 0, false
+	}
 	idle, life := s.limits()
 	cur, _ := s.session(c.Session, idle, life)
 	if cur == nil {
-		return false
+		return 0, false
 	}
 	g, ok := s.log.Snapshot().Credential(cur.cred)
 	if !ok {
-		return false
+		return 0, false
 	}
 	held := g.Roles
 	for _, sc := range g.Scoped {
 		held |= sc.Roles
 	}
-	return held&RoleAdmin == 0 && (!write || held&bit == 0)
+	return held, true
 }
 
 // Grants names the grants the caller of ctx holds, for GetInfo (atlas/rfc/0047, P5): those

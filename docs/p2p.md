@@ -178,6 +178,19 @@ Joining used to mean copying the network id, the CA key and the bootstrap addres
 new node's config by hand. An invite carries them, signed by the CA, and a fingerprint sent
 apart lets the new node check it.
 
+```mermaid
+sequenceDiagram
+    participant N as New node
+    participant A as Admin
+    participant B as Bootstrap peers
+    A->>N: invite, signed by the CA
+    A->>N: fingerprint, apart
+    Note over N: checks the invite
+    N-->>A: its peer ID
+    Note over A: p2p admit signs it in
+    A->>B: p2p publish, the log
+```
+
 **1. On the machine with the CA key**, after `ahto p2p ca init`:
 
 ```sh
