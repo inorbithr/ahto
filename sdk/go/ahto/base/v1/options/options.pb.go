@@ -7,7 +7,7 @@
 // Options an ahto proto sets on its methods. The gateway reads them where it would
 // otherwise guess from the method's name or its HTTP verb.
 
-package basev1
+package optionsv1
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -240,7 +240,7 @@ const file_ahto_base_v1_options_proto_rawDesc = "" +
 	"\n" +
 	"NEED_ADMIN\x10\a:M\n" +
 	"\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\v2\x17.ahto.base.v1.ToolHintsR\x04tool:J\n" +
-	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x12.ahto.base.v1.NeedR\x05needsB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
+	"\x05needs\x12\x1e.google.protobuf.MethodOptions\x18\xb9\x8e\x03 \x01(\x0e2\x12.ahto.base.v1.NeedR\x05needsBAZ?github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options;optionsv1b\x06proto3"
 
 var (
 	file_ahto_base_v1_options_proto_rawDescOnce sync.Once

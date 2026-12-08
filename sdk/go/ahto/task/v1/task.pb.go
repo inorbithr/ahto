@@ -18,7 +18,7 @@
 package taskv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"

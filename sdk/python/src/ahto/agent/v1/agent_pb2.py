@@ -22,12 +22,13 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from ahto.base.v1 import options_pb2 as ahto_dot_base_dot_v1_dot_options__pb2
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19\x61hto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n\x05\x41gent\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n\x04\x61uth\x18\x03 \x01(\tR\x04\x61uth\x12\x14\n\x05model\x18\x04 \x01(\tR\x05model\x12\x18\n\x07sandbox\x18\x05 \x01(\tR\x07sandbox\x12\x18\n\x07\x65nabled\x18\x06 \x01(\x08R\x07\x65nabled\x12\x14\n\x05ready\x18\x07 \x01(\x08R\x05ready\x12\x16\n\x06reason\x18\x08 \x01(\tR\x06reason\x12\x18\n\x07version\x18\t \x01(\tR\x07version\"\x13\n\x11ListAgentsRequest\"g\n\x12ListAgentsResponse\x12,\n\x06\x61gents\x18\x01 \x03(\x0b\x32\x14.ahto.agent.v1.AgentR\x06\x61gents\x12#\n\rdefault_agent\x18\x02 \x01(\tR\x0c\x64\x65\x66\x61ultAgent\"\xbb\x02\n\nRunRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n\x06prompt\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x06prompt\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n\x03\x64ir\x18\x05 \x01(\tR\x03\x64ir\x12\x1b\n\tmax_turns\x18\x06 \x01(\x05R\x08maxTurns\x12\x0e\n\x02on\x18\x07 \x01(\tR\x02on\x12\x1a\n\x08provider\x18\x08 \x01(\tR\x08provider\x12\x19\n\x08repo_url\x18\t \x01(\tR\x07repoUrl\x12\x16\n\x06\x63ommit\x18\n \x01(\tR\x06\x63ommit\x12!\n\x0c\x65gress_hosts\x18\x0b \x03(\tR\x0b\x65gressHosts\x12\x1d\n\nedit_paths\x18\x0c \x03(\tR\teditPaths\"P\n\x0bRunResponse\x12*\n\x05\x65vent\x18\x01 \x01(\x0b\x32\x14.ahto.agent.v1.EventR\x05\x65vent\x12\x15\n\x06run_id\x18\x02 \x01(\tR\x05runId\"\xbb\x02\n\nAskRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n\x06prompt\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x06prompt\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n\x03\x64ir\x18\x05 \x01(\tR\x03\x64ir\x12\x1b\n\tmax_turns\x18\x06 \x01(\x05R\x08maxTurns\x12\x0e\n\x02on\x18\x07 \x01(\tR\x02on\x12\x1a\n\x08provider\x18\x08 \x01(\tR\x08provider\x12\x19\n\x08repo_url\x18\t \x01(\tR\x07repoUrl\x12\x16\n\x06\x63ommit\x18\n \x01(\tR\x06\x63ommit\x12!\n\x0c\x65gress_hosts\x18\x0b \x03(\tR\x0b\x65gressHosts\x12\x1d\n\nedit_paths\x18\x0c \x03(\tR\teditPaths\"\x92\x01\n\x0b\x41skResponse\x12\x12\n\x04text\x18\x01 \x01(\tR\x04text\x12*\n\x05usage\x18\x02 \x01(\x0b\x32\x14.ahto.agent.v1.UsageR\x05usage\x12,\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x14.ahto.agent.v1.EventR\x06\x65vents\x12\x15\n\x06run_id\x18\x04 \x01(\tR\x05runId\"\x94\x02\n\x05\x45vent\x12\x12\n\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n\x04text\x18\x02 \x01(\tR\x04text\x12+\n\x04tool\x18\x03 \x01(\x0b\x32\x17.ahto.agent.v1.ToolCallR\x04tool\x12*\n\x05usage\x18\x04 \x01(\x0b\x32\x14.ahto.agent.v1.UsageR\x05usage\x12.\n\x04time\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x04time\x12 \n\texit_code\x18\x06 \x01(\x05H\x00R\x08\x65xitCode\x88\x01\x01\x12*\n\x05patch\x18\x07 \x01(\x0b\x32\x14.ahto.agent.v1.PatchR\x05patchB\x0c\n\n_exit_code\"\x85\x02\n\x05Patch\x12\x14\n\x05\x66iles\x18\x01 \x03(\tR\x05\x66iles\x12\x1a\n\x08\x63ommands\x18\x02 \x03(\tR\x08\x63ommands\x12\x14\n\x05hosts\x18\x03 \x03(\tR\x05hosts\x12\x1f\n\x0b\x62\x61se_commit\x18\x04 \x01(\tR\nbaseCommit\x12\x1f\n\x0b\x64iff_sha256\x18\x05 \x01(\tR\ndiffSha256\x12\x12\n\x04\x64iff\x18\x06 \x01(\x0cR\x04\x64iff\x12\x1c\n\ttruncated\x18\x07 \x01(\x08R\ttruncated\x12#\n\rrefused_hosts\x18\x08 \x03(\tR\x0crefusedHosts\x12\x1b\n\tlists_cut\x18\t \x01(\x08R\x08listsCut\"\xb1\x01\n\x0f\x44ispatchRequest\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.ahto.agent.v1.RunRequestR\x03run\x12;\n\x0blease_until\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nleaseUntil\x12\"\n\rcaller_run_id\x18\x03 \x01(\tR\x0b\x63\x61llerRunId\x12\x10\n\x03job\x18\x04 \x01(\tR\x03job\"\x9b\x01\n\x10\x44ispatchResponse\x12\x1a\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x08R\x08\x61\x63\x63\x65pted\x12\x15\n\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x12\n\x04peer\x18\x03 \x01(\tR\x04peer\x12*\n\x05\x65vent\x18\x04 \x01(\x0b\x32\x14.ahto.agent.v1.EventR\x05\x65vent\x12\x14\n\x05model\x18\x05 \x01(\tR\x05model\"\x80\x01\n\x08ToolCall\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n\ninput_json\x18\x03 \x01(\tR\tinputJson\x12\x16\n\x06output\x18\x04 \x01(\tR\x06output\x12\x19\n\x08is_error\x18\x05 \x01(\x08R\x07isError\"\xa5\x01\n\x05Usage\x12!\n\x0cinput_tokens\x18\x01 \x01(\x03R\x0binputTokens\x12#\n\routput_tokens\x18\x02 \x01(\x03R\x0coutputTokens\x12#\n\rcached_tokens\x18\x03 \x01(\x03R\x0c\x63\x61\x63hedTokens\x12\x19\n\x08\x63ost_usd\x18\x04 \x01(\x01R\x07\x63ostUsd\x12\x14\n\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc6\x06\n\x03Run\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n\x05\x61gent\x18\x02 \x01(\tR\x05\x61gent\x12\x12\n\x04peer\x18\x03 \x01(\tR\x04peer\x12\x14\n\x05state\x18\x04 \x01(\tR\x05state\x12\x39\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x37\n\tqueued_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08queuedAt\x12;\n\x0b\x61ssigned_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nassignedAt\x12\x39\n\nstarted_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x35\n\x08\x65nded_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65ndedAt\x12;\n\x0blease_until\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nleaseUntil\x12 \n\texit_code\x18\x0b \x01(\x05H\x00R\x08\x65xitCode\x88\x01\x01\x12\x14\n\x05\x65rror\x18\x0c \x01(\tR\x05\x65rror\x12\x10\n\x03seq\x18\r \x01(\x03R\x03seq\x12\x17\n\x07task_id\x18\x0e \x01(\tR\x06taskId\x12\x1f\n\x0b\x62\x61se_commit\x18\x0f \x01(\tR\nbaseCommit\x12\x14\n\x05model\x18\x10 \x01(\tR\x05model\x12!\n\x0cinput_tokens\x18\x11 \x01(\x03R\x0binputTokens\x12#\n\routput_tokens\x18\x12 \x01(\x03R\x0coutputTokens\x12#\n\rcached_tokens\x18\x13 \x01(\x03R\x0c\x63\x61\x63hedTokens\x12\x19\n\x08\x63ost_usd\x18\x14 \x01(\x01R\x07\x63ostUsd\x12\x14\n\x05turns\x18\x15 \x01(\x05R\x05turns\x12\x1d\n\ntool_calls\x18\x16 \x01(\x05R\ttoolCalls\x12*\n\x11\x66\x61iled_tool_calls\x18\x17 \x01(\x05R\x0f\x66\x61iledToolCallsB\x0c\n\n_exit_code\"\xc3\x01\n\x08RunEvent\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x10\n\x03seq\x18\x02 \x01(\x03R\x03seq\x12.\n\x04time\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x04time\x12\x12\n\x04kind\x18\x04 \x01(\tR\x04kind\x12\x12\n\x04\x66rom\x18\x05 \x01(\tR\x04\x66rom\x12\x0e\n\x02to\x18\x06 \x01(\tR\x02to\x12\x12\n\x04peer\x18\x07 \x01(\tR\x04peer\x12\x12\n\x04text\x18\x08 \x01(\tR\x04text\"\x8f\x01\n\x0fListRunsRequest\x12\x14\n\x05\x61gent\x18\x01 \x01(\tR\x05\x61gent\x12\x16\n\x06states\x18\x02 \x03(\tR\x06states\x12\x1b\n\tpage_size\x18\x03 \x01(\x05R\x08pageSize\x12\x1d\n\npage_token\x18\x04 \x01(\tR\tpageToken\x12\x12\n\x04peer\x18\x05 \x01(\tR\x04peer\"b\n\x10ListRunsResponse\x12&\n\x04runs\x18\x01 \x03(\x0b\x32\x12.ahto.agent.v1.RunR\x04runs\x12&\n\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n\rGetRunRequest\x12\x13\n\x02id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x02id\"6\n\x0eGetRunResponse\x12$\n\x03run\x18\x01 \x01(\x0b\x32\x12.ahto.agent.v1.RunR\x03run\"^\n\x14ListRunEventsRequest\x12\x13\n\x02id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x02id\x12\x1b\n\tafter_seq\x18\x02 \x01(\x03R\x08\x61\x66terSeq\x12\x14\n\x05limit\x18\x03 \x01(\x05R\x05limit\"H\n\x15ListRunEventsResponse\x12/\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x17.ahto.agent.v1.RunEventR\x06\x65vents2\x80\x06\n\x0c\x41gentService\x12h\n\nListAgents\x12 .ahto.agent.v1.ListAgentsRequest\x1a!.ahto.agent.v1.ListAgentsResponse\"\x15\x90\x02\x01\x82\xd3\xe4\x93\x02\x0c\x12\n/v1/agents\x12\x61\n\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\"!\x82\xd3\xe4\x93\x02\x1b\"\x16/v1/agents/{name}/runs:\x01*0\x01\x12^\n\x03\x41sk\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\" \x82\xd3\xe4\x93\x02\x1a\"\x15/v1/agents/{name}/ask:\x01*\x12g\n\x08ListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1a\x90\x02\x01\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x12\x66\n\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"\x1f\x90\x02\x01\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x12\x82\x01\n\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"&\x90\x02\x01\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x12m\n\x08\x44ispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\"\x13/v1/agents/dispatch:\x01*0\x01\x42\x38Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19\x61hto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1a\x61hto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n\x05\x41gent\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n\x04\x61uth\x18\x03 \x01(\tR\x04\x61uth\x12\x14\n\x05model\x18\x04 \x01(\tR\x05model\x12\x18\n\x07sandbox\x18\x05 \x01(\tR\x07sandbox\x12\x18\n\x07\x65nabled\x18\x06 \x01(\x08R\x07\x65nabled\x12\x14\n\x05ready\x18\x07 \x01(\x08R\x05ready\x12\x16\n\x06reason\x18\x08 \x01(\tR\x06reason\x12\x18\n\x07version\x18\t \x01(\tR\x07version\"\x13\n\x11ListAgentsRequest\"g\n\x12ListAgentsResponse\x12,\n\x06\x61gents\x18\x01 \x03(\x0b\x32\x14.ahto.agent.v1.AgentR\x06\x61gents\x12#\n\rdefault_agent\x18\x02 \x01(\tR\x0c\x64\x65\x66\x61ultAgent\"\xbb\x02\n\nRunRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n\x06prompt\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x06prompt\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n\x03\x64ir\x18\x05 \x01(\tR\x03\x64ir\x12\x1b\n\tmax_turns\x18\x06 \x01(\x05R\x08maxTurns\x12\x0e\n\x02on\x18\x07 \x01(\tR\x02on\x12\x1a\n\x08provider\x18\x08 \x01(\tR\x08provider\x12\x19\n\x08repo_url\x18\t \x01(\tR\x07repoUrl\x12\x16\n\x06\x63ommit\x18\n \x01(\tR\x06\x63ommit\x12!\n\x0c\x65gress_hosts\x18\x0b \x03(\tR\x0b\x65gressHosts\x12\x1d\n\nedit_paths\x18\x0c \x03(\tR\teditPaths\"P\n\x0bRunResponse\x12*\n\x05\x65vent\x18\x01 \x01(\x0b\x32\x14.ahto.agent.v1.EventR\x05\x65vent\x12\x15\n\x06run_id\x18\x02 \x01(\tR\x05runId\"\xbb\x02\n\nAskRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n\x06prompt\x18\x02 \x01(\tB\x03\xe0\x41\x02R\x06prompt\x12\x14\n\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n\x03\x64ir\x18\x05 \x01(\tR\x03\x64ir\x12\x1b\n\tmax_turns\x18\x06 \x01(\x05R\x08maxTurns\x12\x0e\n\x02on\x18\x07 \x01(\tR\x02on\x12\x1a\n\x08provider\x18\x08 \x01(\tR\x08provider\x12\x19\n\x08repo_url\x18\t \x01(\tR\x07repoUrl\x12\x16\n\x06\x63ommit\x18\n \x01(\tR\x06\x63ommit\x12!\n\x0c\x65gress_hosts\x18\x0b \x03(\tR\x0b\x65gressHosts\x12\x1d\n\nedit_paths\x18\x0c \x03(\tR\teditPaths\"\x92\x01\n\x0b\x41skResponse\x12\x12\n\x04text\x18\x01 \x01(\tR\x04text\x12*\n\x05usage\x18\x02 \x01(\x0b\x32\x14.ahto.agent.v1.UsageR\x05usage\x12,\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x14.ahto.agent.v1.EventR\x06\x65vents\x12\x15\n\x06run_id\x18\x04 \x01(\tR\x05runId\"\x94\x02\n\x05\x45vent\x12\x12\n\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n\x04text\x18\x02 \x01(\tR\x04text\x12+\n\x04tool\x18\x03 \x01(\x0b\x32\x17.ahto.agent.v1.ToolCallR\x04tool\x12*\n\x05usage\x18\x04 \x01(\x0b\x32\x14.ahto.agent.v1.UsageR\x05usage\x12.\n\x04time\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x04time\x12 \n\texit_code\x18\x06 \x01(\x05H\x00R\x08\x65xitCode\x88\x01\x01\x12*\n\x05patch\x18\x07 \x01(\x0b\x32\x14.ahto.agent.v1.PatchR\x05patchB\x0c\n\n_exit_code\"\x85\x02\n\x05Patch\x12\x14\n\x05\x66iles\x18\x01 \x03(\tR\x05\x66iles\x12\x1a\n\x08\x63ommands\x18\x02 \x03(\tR\x08\x63ommands\x12\x14\n\x05hosts\x18\x03 \x03(\tR\x05hosts\x12\x1f\n\x0b\x62\x61se_commit\x18\x04 \x01(\tR\nbaseCommit\x12\x1f\n\x0b\x64iff_sha256\x18\x05 \x01(\tR\ndiffSha256\x12\x12\n\x04\x64iff\x18\x06 \x01(\x0cR\x04\x64iff\x12\x1c\n\ttruncated\x18\x07 \x01(\x08R\ttruncated\x12#\n\rrefused_hosts\x18\x08 \x03(\tR\x0crefusedHosts\x12\x1b\n\tlists_cut\x18\t \x01(\x08R\x08listsCut\"\xb1\x01\n\x0f\x44ispatchRequest\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.ahto.agent.v1.RunRequestR\x03run\x12;\n\x0blease_until\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nleaseUntil\x12\"\n\rcaller_run_id\x18\x03 \x01(\tR\x0b\x63\x61llerRunId\x12\x10\n\x03job\x18\x04 \x01(\tR\x03job\"\x9b\x01\n\x10\x44ispatchResponse\x12\x1a\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x08R\x08\x61\x63\x63\x65pted\x12\x15\n\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x12\n\x04peer\x18\x03 \x01(\tR\x04peer\x12*\n\x05\x65vent\x18\x04 \x01(\x0b\x32\x14.ahto.agent.v1.EventR\x05\x65vent\x12\x14\n\x05model\x18\x05 \x01(\tR\x05model\"\x80\x01\n\x08ToolCall\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n\ninput_json\x18\x03 \x01(\tR\tinputJson\x12\x16\n\x06output\x18\x04 \x01(\tR\x06output\x12\x19\n\x08is_error\x18\x05 \x01(\x08R\x07isError\"\xa5\x01\n\x05Usage\x12!\n\x0cinput_tokens\x18\x01 \x01(\x03R\x0binputTokens\x12#\n\routput_tokens\x18\x02 \x01(\x03R\x0coutputTokens\x12#\n\rcached_tokens\x18\x03 \x01(\x03R\x0c\x63\x61\x63hedTokens\x12\x19\n\x08\x63ost_usd\x18\x04 \x01(\x01R\x07\x63ostUsd\x12\x14\n\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc6\x06\n\x03Run\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n\x05\x61gent\x18\x02 \x01(\tR\x05\x61gent\x12\x12\n\x04peer\x18\x03 \x01(\tR\x04peer\x12\x14\n\x05state\x18\x04 \x01(\tR\x05state\x12\x39\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x37\n\tqueued_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08queuedAt\x12;\n\x0b\x61ssigned_at\x18\x07 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nassignedAt\x12\x39\n\nstarted_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x35\n\x08\x65nded_at\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65ndedAt\x12;\n\x0blease_until\x18\n \x01(\x0b\x32\x1a.google.protobuf.TimestampR\nleaseUntil\x12 \n\texit_code\x18\x0b \x01(\x05H\x00R\x08\x65xitCode\x88\x01\x01\x12\x14\n\x05\x65rror\x18\x0c \x01(\tR\x05\x65rror\x12\x10\n\x03seq\x18\r \x01(\x03R\x03seq\x12\x17\n\x07task_id\x18\x0e \x01(\tR\x06taskId\x12\x1f\n\x0b\x62\x61se_commit\x18\x0f \x01(\tR\nbaseCommit\x12\x14\n\x05model\x18\x10 \x01(\tR\x05model\x12!\n\x0cinput_tokens\x18\x11 \x01(\x03R\x0binputTokens\x12#\n\routput_tokens\x18\x12 \x01(\x03R\x0coutputTokens\x12#\n\rcached_tokens\x18\x13 \x01(\x03R\x0c\x63\x61\x63hedTokens\x12\x19\n\x08\x63ost_usd\x18\x14 \x01(\x01R\x07\x63ostUsd\x12\x14\n\x05turns\x18\x15 \x01(\x05R\x05turns\x12\x1d\n\ntool_calls\x18\x16 \x01(\x05R\ttoolCalls\x12*\n\x11\x66\x61iled_tool_calls\x18\x17 \x01(\x05R\x0f\x66\x61iledToolCallsB\x0c\n\n_exit_code\"\xc3\x01\n\x08RunEvent\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x10\n\x03seq\x18\x02 \x01(\x03R\x03seq\x12.\n\x04time\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x04time\x12\x12\n\x04kind\x18\x04 \x01(\tR\x04kind\x12\x12\n\x04\x66rom\x18\x05 \x01(\tR\x04\x66rom\x12\x0e\n\x02to\x18\x06 \x01(\tR\x02to\x12\x12\n\x04peer\x18\x07 \x01(\tR\x04peer\x12\x12\n\x04text\x18\x08 \x01(\tR\x04text\"\x8f\x01\n\x0fListRunsRequest\x12\x14\n\x05\x61gent\x18\x01 \x01(\tR\x05\x61gent\x12\x16\n\x06states\x18\x02 \x03(\tR\x06states\x12\x1b\n\tpage_size\x18\x03 \x01(\x05R\x08pageSize\x12\x1d\n\npage_token\x18\x04 \x01(\tR\tpageToken\x12\x12\n\x04peer\x18\x05 \x01(\tR\x04peer\"b\n\x10ListRunsResponse\x12&\n\x04runs\x18\x01 \x03(\x0b\x32\x12.ahto.agent.v1.RunR\x04runs\x12&\n\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n\rGetRunRequest\x12\x13\n\x02id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x02id\"6\n\x0eGetRunResponse\x12$\n\x03run\x18\x01 \x01(\x0b\x32\x12.ahto.agent.v1.RunR\x03run\"^\n\x14ListRunEventsRequest\x12\x13\n\x02id\x18\x01 \x01(\tB\x03\xe0\x41\x02R\x02id\x12\x1b\n\tafter_seq\x18\x02 \x01(\x03R\x08\x61\x66terSeq\x12\x14\n\x05limit\x18\x03 \x01(\x05R\x05limit\"H\n\x15ListRunEventsResponse\x12/\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x17.ahto.agent.v1.RunEventR\x06\x65vents2\x9c\x06\n\x0c\x41gentService\x12l\n\nListAgents\x12 .ahto.agent.v1.ListAgentsRequest\x1a!.ahto.agent.v1.ListAgentsResponse\"\x19\x90\x02\x01\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x0c\x12\n/v1/agents\x12\x65\n\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\"%\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1b\"\x16/v1/agents/{name}/runs:\x01*0\x01\x12\x62\n\x03\x41sk\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\"$\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1a\"\x15/v1/agents/{name}/ask:\x01*\x12k\n\x08ListRuns\x12\x1e.ahto.agent.v1.ListRunsRequest\x1a\x1f.ahto.agent.v1.ListRunsResponse\"\x1e\x90\x02\x01\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agents/runs\x12j\n\x06GetRun\x12\x1c.ahto.agent.v1.GetRunRequest\x1a\x1d.ahto.agent.v1.GetRunResponse\"#\x90\x02\x01\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/runs/{id}\x12\x86\x01\n\rListRunEvents\x12#.ahto.agent.v1.ListRunEventsRequest\x1a$.ahto.agent.v1.ListRunEventsResponse\"*\x90\x02\x01\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/agents/runs/{id}/events\x12q\n\x08\x44ispatch\x12\x1e.ahto.agent.v1.DispatchRequest\x1a\x1f.ahto.agent.v1.DispatchResponse\"\"\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x18\"\x13/v1/agents/dispatch:\x01*0\x01\x42\x38Z6github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -44,61 +45,61 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LISTRUNEVENTSREQUEST'].fields_by_name['id']._loaded_options = None
   _globals['_LISTRUNEVENTSREQUEST'].fields_by_name['id']._serialized_options = b'\340A\002'
   _globals['_AGENTSERVICE'].methods_by_name['ListAgents']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['ListAgents']._serialized_options = b'\220\002\001\202\323\344\223\002\014\022\n/v1/agents'
+  _globals['_AGENTSERVICE'].methods_by_name['ListAgents']._serialized_options = b'\220\002\001\310\363\030\006\202\323\344\223\002\014\022\n/v1/agents'
   _globals['_AGENTSERVICE'].methods_by_name['Run']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['Run']._serialized_options = b'\202\323\344\223\002\033\"\026/v1/agents/{name}/runs:\001*'
+  _globals['_AGENTSERVICE'].methods_by_name['Run']._serialized_options = b'\310\363\030\006\202\323\344\223\002\033\"\026/v1/agents/{name}/runs:\001*'
   _globals['_AGENTSERVICE'].methods_by_name['Ask']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['Ask']._serialized_options = b'\202\323\344\223\002\032\"\025/v1/agents/{name}/ask:\001*'
+  _globals['_AGENTSERVICE'].methods_by_name['Ask']._serialized_options = b'\310\363\030\006\202\323\344\223\002\032\"\025/v1/agents/{name}/ask:\001*'
   _globals['_AGENTSERVICE'].methods_by_name['ListRuns']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['ListRuns']._serialized_options = b'\220\002\001\202\323\344\223\002\021\022\017/v1/agents/runs'
+  _globals['_AGENTSERVICE'].methods_by_name['ListRuns']._serialized_options = b'\220\002\001\310\363\030\006\202\323\344\223\002\021\022\017/v1/agents/runs'
   _globals['_AGENTSERVICE'].methods_by_name['GetRun']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['GetRun']._serialized_options = b'\220\002\001\202\323\344\223\002\026\022\024/v1/agents/runs/{id}'
+  _globals['_AGENTSERVICE'].methods_by_name['GetRun']._serialized_options = b'\220\002\001\310\363\030\006\202\323\344\223\002\026\022\024/v1/agents/runs/{id}'
   _globals['_AGENTSERVICE'].methods_by_name['ListRunEvents']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['ListRunEvents']._serialized_options = b'\220\002\001\202\323\344\223\002\035\022\033/v1/agents/runs/{id}/events'
+  _globals['_AGENTSERVICE'].methods_by_name['ListRunEvents']._serialized_options = b'\220\002\001\310\363\030\006\202\323\344\223\002\035\022\033/v1/agents/runs/{id}/events'
   _globals['_AGENTSERVICE'].methods_by_name['Dispatch']._loaded_options = None
-  _globals['_AGENTSERVICE'].methods_by_name['Dispatch']._serialized_options = b'\202\323\344\223\002\030\"\023/v1/agents/dispatch:\001*'
-  _globals['_AGENT']._serialized_start=141
-  _globals['_AGENT']._serialized_end=354
-  _globals['_LISTAGENTSREQUEST']._serialized_start=356
-  _globals['_LISTAGENTSREQUEST']._serialized_end=375
-  _globals['_LISTAGENTSRESPONSE']._serialized_start=377
-  _globals['_LISTAGENTSRESPONSE']._serialized_end=480
-  _globals['_RUNREQUEST']._serialized_start=483
-  _globals['_RUNREQUEST']._serialized_end=798
-  _globals['_RUNRESPONSE']._serialized_start=800
-  _globals['_RUNRESPONSE']._serialized_end=880
-  _globals['_ASKREQUEST']._serialized_start=883
-  _globals['_ASKREQUEST']._serialized_end=1198
-  _globals['_ASKRESPONSE']._serialized_start=1201
-  _globals['_ASKRESPONSE']._serialized_end=1347
-  _globals['_EVENT']._serialized_start=1350
-  _globals['_EVENT']._serialized_end=1626
-  _globals['_PATCH']._serialized_start=1629
-  _globals['_PATCH']._serialized_end=1890
-  _globals['_DISPATCHREQUEST']._serialized_start=1893
-  _globals['_DISPATCHREQUEST']._serialized_end=2070
-  _globals['_DISPATCHRESPONSE']._serialized_start=2073
-  _globals['_DISPATCHRESPONSE']._serialized_end=2228
-  _globals['_TOOLCALL']._serialized_start=2231
-  _globals['_TOOLCALL']._serialized_end=2359
-  _globals['_USAGE']._serialized_start=2362
-  _globals['_USAGE']._serialized_end=2527
-  _globals['_RUN']._serialized_start=2530
-  _globals['_RUN']._serialized_end=3368
-  _globals['_RUNEVENT']._serialized_start=3371
-  _globals['_RUNEVENT']._serialized_end=3566
-  _globals['_LISTRUNSREQUEST']._serialized_start=3569
-  _globals['_LISTRUNSREQUEST']._serialized_end=3712
-  _globals['_LISTRUNSRESPONSE']._serialized_start=3714
-  _globals['_LISTRUNSRESPONSE']._serialized_end=3812
-  _globals['_GETRUNREQUEST']._serialized_start=3814
-  _globals['_GETRUNREQUEST']._serialized_end=3850
-  _globals['_GETRUNRESPONSE']._serialized_start=3852
-  _globals['_GETRUNRESPONSE']._serialized_end=3906
-  _globals['_LISTRUNEVENTSREQUEST']._serialized_start=3908
-  _globals['_LISTRUNEVENTSREQUEST']._serialized_end=4002
-  _globals['_LISTRUNEVENTSRESPONSE']._serialized_start=4004
-  _globals['_LISTRUNEVENTSRESPONSE']._serialized_end=4076
-  _globals['_AGENTSERVICE']._serialized_start=4079
-  _globals['_AGENTSERVICE']._serialized_end=4847
+  _globals['_AGENTSERVICE'].methods_by_name['Dispatch']._serialized_options = b'\310\363\030\006\202\323\344\223\002\030\"\023/v1/agents/dispatch:\001*'
+  _globals['_AGENT']._serialized_start=169
+  _globals['_AGENT']._serialized_end=382
+  _globals['_LISTAGENTSREQUEST']._serialized_start=384
+  _globals['_LISTAGENTSREQUEST']._serialized_end=403
+  _globals['_LISTAGENTSRESPONSE']._serialized_start=405
+  _globals['_LISTAGENTSRESPONSE']._serialized_end=508
+  _globals['_RUNREQUEST']._serialized_start=511
+  _globals['_RUNREQUEST']._serialized_end=826
+  _globals['_RUNRESPONSE']._serialized_start=828
+  _globals['_RUNRESPONSE']._serialized_end=908
+  _globals['_ASKREQUEST']._serialized_start=911
+  _globals['_ASKREQUEST']._serialized_end=1226
+  _globals['_ASKRESPONSE']._serialized_start=1229
+  _globals['_ASKRESPONSE']._serialized_end=1375
+  _globals['_EVENT']._serialized_start=1378
+  _globals['_EVENT']._serialized_end=1654
+  _globals['_PATCH']._serialized_start=1657
+  _globals['_PATCH']._serialized_end=1918
+  _globals['_DISPATCHREQUEST']._serialized_start=1921
+  _globals['_DISPATCHREQUEST']._serialized_end=2098
+  _globals['_DISPATCHRESPONSE']._serialized_start=2101
+  _globals['_DISPATCHRESPONSE']._serialized_end=2256
+  _globals['_TOOLCALL']._serialized_start=2259
+  _globals['_TOOLCALL']._serialized_end=2387
+  _globals['_USAGE']._serialized_start=2390
+  _globals['_USAGE']._serialized_end=2555
+  _globals['_RUN']._serialized_start=2558
+  _globals['_RUN']._serialized_end=3396
+  _globals['_RUNEVENT']._serialized_start=3399
+  _globals['_RUNEVENT']._serialized_end=3594
+  _globals['_LISTRUNSREQUEST']._serialized_start=3597
+  _globals['_LISTRUNSREQUEST']._serialized_end=3740
+  _globals['_LISTRUNSRESPONSE']._serialized_start=3742
+  _globals['_LISTRUNSRESPONSE']._serialized_end=3840
+  _globals['_GETRUNREQUEST']._serialized_start=3842
+  _globals['_GETRUNREQUEST']._serialized_end=3878
+  _globals['_GETRUNRESPONSE']._serialized_start=3880
+  _globals['_GETRUNRESPONSE']._serialized_end=3934
+  _globals['_LISTRUNEVENTSREQUEST']._serialized_start=3936
+  _globals['_LISTRUNEVENTSREQUEST']._serialized_end=4030
+  _globals['_LISTRUNEVENTSRESPONSE']._serialized_start=4032
+  _globals['_LISTRUNEVENTSRESPONSE']._serialized_end=4104
+  _globals['_AGENTSERVICE']._serialized_start=4107
+  _globals['_AGENTSERVICE']._serialized_end=4903
 # @@protoc_insertion_point(module_scope)

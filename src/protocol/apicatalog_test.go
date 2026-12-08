@@ -58,7 +58,7 @@ func TestOpenAPIListsEveryMethod(t *testing.T) {
 		}
 	}
 	want := 0
-	for _, o := range catalogRpcs() {
+	for _, o := range CatalogRpcs() {
 		want += len(o.Bindings)
 	}
 	if len(ids) != want || off == 0 {

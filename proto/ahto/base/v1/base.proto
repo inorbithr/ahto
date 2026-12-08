@@ -4,6 +4,7 @@ syntax = "proto3";
 // gateway started with an empty config still answers these calls on every surface.
 package ahto.base.v1;
 
+import "ahto/base/v1/options.proto";
 import "ahto/identity/v1/identity.proto";
 import "google/api/annotations.proto";
 
@@ -13,18 +14,21 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1";
 service BaseService {
   // Checks that the gateway is up. Returns the message it was given and the server time.
   rpc Ping(PingRequest) returns (PingResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/base/ping"};
   }
 
   // Returns the version, the environment, the build, the runtime and the listen
   // settings of the running gateway.
   rpc GetInfo(GetInfoRequest) returns (GetInfoResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/base/info"};
   }
 
   // Lists the backends the gateway forwards to, with the services each one serves and
   // whether its descriptors are loaded.
   rpc ListServices(ListServicesRequest) returns (ListServicesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/base/services"};
   }
 
@@ -35,6 +39,7 @@ service BaseService {
   // not public, it answers the error, not a failure. A gateway in public mode refuses it
   // (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.
   rpc CheckUpdate(CheckUpdateRequest) returns (CheckUpdateResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/base/update"};
   }
 
@@ -43,12 +48,14 @@ service BaseService {
   // fails. The gateway compares once a second in the process and sends only a change. It
   // never ends; a surface without streaming gets what protocol.streams collects.
   rpc WatchStatus(WatchStatusRequest) returns (stream WatchStatusResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/base/status/watch"};
   }
 
   // Streams one tick per interval until the count is reached. Use it to check that
   // streaming works end to end.
   rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/base/watch"

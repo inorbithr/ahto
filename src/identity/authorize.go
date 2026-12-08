@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 
-	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -164,7 +164,7 @@ func (s *Service) authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		}
 		return g.Person, nil
 	}
-	if roles&RoleAdmin == 0 && (adminNeed(need) || (need == basev1.Need_NEED_READ && roles&RoleMember == 0)) {
+	if roles&RoleAdmin == 0 && (adminNeed(need) || (need == optionsv1.Need_NEED_READ && roles&RoleMember == 0)) {
 		return "", deny(m, g.Person, cur.cred, errNeeds(need, roles))
 	}
 	switch {

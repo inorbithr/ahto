@@ -19,7 +19,7 @@ import (
 func TestMCPToolSchemas(t *testing.T) {
 	g, url := serve(t, Settings{})
 	var fullBytes, briefBytes, briefWithOutput, withRequired, withOutput int
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		full := g.tool(rpc)
 		brief := briefTool(full)
 		fb, _ := json.Marshal(full)
@@ -72,13 +72,13 @@ func TestMCPToolSchemas(t *testing.T) {
 	}
 	t.Logf("tools/list over the catalog: full %d B, brief %d B (%d B with outputSchemas); %d tools with required, %d with an outputSchema",
 		fullBytes, briefBytes, briefWithOutput, withRequired, withOutput)
-	if withRequired < 40 || withOutput != len(catalogRpcs()) {
+	if withRequired < 40 || withOutput != len(CatalogRpcs()) {
 		t.Errorf("%d tools with required, %d with an outputSchema", withRequired, withOutput)
 	}
 
 	// The names an enum lists are the names the server takes: "doing" and "depends_on".
 	rpcs := map[string]*transcode.Rpc{}
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		rpcs[rpc.Tool] = rpc
 	}
 	for tool, want := range map[string]struct{ arg, name, body string }{
@@ -123,7 +123,7 @@ func TestStructuredResult(t *testing.T) {
 func TestMCPRowsSchemaTyped(t *testing.T) {
 	g, _ := serve(t, Settings{})
 	seen := 0
-	for _, rpc := range catalogRpcs() {
+	for _, rpc := range CatalogRpcs() {
 		if rpc.Tool != "function_call" && rpc.Tool != "function_test" && rpc.Tool != "source_run_query" {
 			continue
 		}

@@ -17,6 +17,7 @@
 package functionv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -1955,7 +1956,7 @@ var File_ahto_function_v1_service_proto protoreflect.FileDescriptor
 
 const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
+	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
 	"\fFunctionInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x123\n" +
@@ -2105,17 +2106,17 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\x12\x13\n" +
 	"\x02id\x18\x02 \x01(\tB\x03\xe0A\x02R\x02id\"A\n" +
 	"\x0eGetRunResponse\x12/\n" +
-	"\x03run\x18\x01 \x01(\v2\x1d.ahto.function.v1.FunctionRunR\x03run2\xdc\a\n" +
-	"\x0fFunctionService\x12\\\n" +
-	"\x04List\x12\x1d.ahto.function.v1.ListRequest\x1a\x1e.ahto.function.v1.ListResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/functions\x12`\n" +
-	"\x03Get\x12\x1c.ahto.function.v1.GetRequest\x1a\x1d.ahto.function.v1.GetResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/functions/{name}\x12\\\n" +
-	"\x03Add\x12\x1c.ahto.function.v1.AddRequest\x1a\x1d.ahto.function.v1.AddResponse\"\x18\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/functions\x12i\n" +
-	"\x06Remove\x12\x1f.ahto.function.v1.RemoveRequest\x1a .ahto.function.v1.RemoveResponse\"\x1c\x82\xd3\xe4\x93\x02\x16*\x14/v1/functions/{name}\x12k\n" +
-	"\x04Call\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"$\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/functions/{name}/call\x12t\n" +
-	"\bListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x7f\n" +
-	"\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"'\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12s\n" +
-	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12g\n" +
-	"\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\" \x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/functions:test\x90\x02\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3"
+	"\x03run\x18\x01 \x01(\v2\x1d.ahto.function.v1.FunctionRunR\x03run2\x81\b\n" +
+	"\x0fFunctionService\x12`\n" +
+	"\x04List\x12\x1d.ahto.function.v1.ListRequest\x1a\x1e.ahto.function.v1.ListResponse\"\x19\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/functions\x12d\n" +
+	"\x03Get\x12\x1c.ahto.function.v1.GetRequest\x1a\x1d.ahto.function.v1.GetResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/functions/{name}\x12`\n" +
+	"\x03Add\x12\x1c.ahto.function.v1.AddRequest\x1a\x1d.ahto.function.v1.AddResponse\"\x1c\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/functions\x12m\n" +
+	"\x06Remove\x12\x1f.ahto.function.v1.RemoveRequest\x1a .ahto.function.v1.RemoveResponse\" \xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16*\x14/v1/functions/{name}\x12o\n" +
+	"\x04Call\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"(\xc8\xf3\x18\x06\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/functions/{name}/call\x12x\n" +
+	"\bListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x83\x01\n" +
+	"\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"+\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12w\n" +
+	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"*\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12k\n" +
+	"\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\"$\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/functions:test\x90\x02\x01B>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3"
 
 var (
 	file_ahto_function_v1_service_proto_rawDescOnce sync.Once

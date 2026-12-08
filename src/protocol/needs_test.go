@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	optionsv1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/testmcp"
@@ -34,13 +34,13 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 		rpc := &rpcs[i]
 		n := Needs(rpc)
 		switch n {
-		case basev1.Need_NEED_UNSPECIFIED:
+		case optionsv1.Need_NEED_UNSPECIFIED:
 			t.Errorf("%s declares no (ahto.base.v1.needs)", rpc.Method.FullName())
-		case basev1.Need_NEED_READ:
+		case optionsv1.Need_NEED_READ:
 			if !ReadOnly(rpc) {
 				t.Errorf("%s needs read but is not read-only", rpc.Method.FullName())
 			}
-		case basev1.Need_NEED_TASKS_WRITE:
+		case optionsv1.Need_NEED_TASKS_WRITE:
 			writes++
 			if ReadOnly(rpc) {
 				t.Errorf("%s needs tasks.write but is read-only", rpc.Method.FullName())
@@ -53,8 +53,8 @@ func TestTaskRpcsDeclareANeed(t *testing.T) {
 	if writes != 7 {
 		t.Errorf("%d rpcs need tasks.write, want the 7 the RFC names", writes)
 	}
-	for v := range basev1.Need_name {
-		if n := basev1.Need(v); n != basev1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {
+	for v := range optionsv1.Need_name {
+		if n := optionsv1.Need(v); n != optionsv1.Need_NEED_UNSPECIFIED && NeedName(n) == "" {
 			t.Errorf("%v has no name", n)
 		}
 	}

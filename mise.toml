@@ -162,13 +162,13 @@ run = "scripts/grammars.sh"
 # ---- protos ----
 
 [tasks.proto]
-description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method)"
+description = "Generate sdk/go from proto/: Go code and the embedded descriptor set, and ui/app/src/api-catalog.json (the explorer's list of every method) and docs/grants.md (the need of every rpc)"
 dir = "proto"
 run = [
   "buf generate",
   "buf build --path ahto -o ../sdk/go/descriptor.binpb",
   # The API explorer's page for crawlers lists every method (atlas/rfc/0026); its file is rewritten from the new descriptors.
-  "cd .. && go test ./src/protocol -run TestAPICatalog -update -count=1",
+  "cd .. && go test ./src/protocol -run "TestAPICatalog|TestGrantsDoc" -update -count=1",
 ]
 
 [tasks."proto:sdk"]

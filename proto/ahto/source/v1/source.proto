@@ -16,6 +16,7 @@ syntax = "proto3";
 // streams under /arrow/v1/.
 package ahto.source.v1;
 
+import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/duration.proto";
@@ -30,6 +31,7 @@ service SourceService {
   // and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
   // with the stats of each when stats is true (stats is null without it).
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
 
@@ -39,6 +41,7 @@ service SourceService {
   // NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
   // a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
   rpc ListRefs(ListRefsRequest) returns (ListRefsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/refs"};
   }
 
@@ -46,6 +49,7 @@ service SourceService {
   // the commit id, the id of what the path names, its kind and the snapshot. Call it once
   // per page, then call the other rpcs with the commit id.
   rpc Resolve(ResolveRequest) returns (ResolveResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/resolve"};
   }
 
@@ -53,6 +57,7 @@ service SourceService {
   // language and flags, and its first-parent history up to the commit: the number of
   // commits and authors that changed it and the last of those commits.
   rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/tree"};
   }
 
@@ -61,6 +66,7 @@ service SourceService {
   // content set the text is in the answer too, whole or a range of lines, so a client
   // that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
   rpc GetFile(GetFileRequest) returns (GetFileResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/file"};
   }
 
@@ -69,6 +75,7 @@ service SourceService {
   // syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
   // A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
   rpc GetSyntax(GetSyntaxRequest) returns (GetSyntaxResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/syntax"};
   }
 
@@ -76,12 +83,14 @@ service SourceService {
   // of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
   // one page at a time.
   rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/history"};
   }
 
   // Returns a commit: its author, committer, message, parents, and the files it changed
   // against its first parent.
   rpc GetCommit(GetCommitRequest) returns (GetCommitResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/commit"};
   }
 
@@ -89,6 +98,7 @@ service SourceService {
   // "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
   // reviewers, conversation and inline comments. Public forges only; names, never emails.
   rpc GetReview(GetReviewRequest) returns (GetReviewResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/review"};
   }
 
@@ -96,6 +106,7 @@ service SourceService {
   // file when the text is empty. It answers the first page and the total; the whole list
   // is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
   rpc FindFiles(FindFilesRequest) returns (FindFilesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/files/find"};
   }
 
@@ -103,6 +114,7 @@ service SourceService {
   // of a commit, and their distinct authors, per hour, day, week, month or year of author time,
   // oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
   rpc GetActivity(GetActivityRequest) returns (GetActivityResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/activity"};
   }
 
@@ -111,6 +123,7 @@ service SourceService {
   // commits changed it, by how many authors, and its last change. It is the data of the
   // code city; every row is at /arrow/v1/<repo>/stats as Arrow.
   rpc ListFileStats(ListFileStatsRequest) returns (ListFileStatsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/files/stats"};
   }
 
@@ -118,6 +131,7 @@ service SourceService {
   // how many files, bytes, lines and folders there are, and the files changed by the
   // most commits. For a page that shows totals, without sending every file.
   rpc GetFileSummary(GetFileSummaryRequest) returns (GetFileSummaryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/files/summary"};
   }
 
@@ -125,6 +139,7 @@ service SourceService {
   // history reachable from a commit (not only its first-parent chain), merges left out,
   // the most commits first, with the author times of their first and last such commit.
   rpc ListAuthors(ListAuthorsRequest) returns (ListAuthorsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/authors"};
   }
 
@@ -134,6 +149,7 @@ service SourceService {
   // person with several emails is one author (merged by name, the email they used most).
   // Its answer changes with the moment, so it carries no immutable cache headers.
   rpc GetUpkeep(GetUpkeepRequest) returns (GetUpkeepResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/upkeep"};
   }
 
@@ -145,6 +161,7 @@ service SourceService {
   // (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
   // immutable cache headers.
   rpc Search(SearchRequest) returns (SearchResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/search"};
   }
 
@@ -157,6 +174,7 @@ service SourceService {
   // INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
   // is DuckDB's and the error carries a QueryError detail with where it points.
   rpc RunQuery(RunQueryRequest) returns (RunQueryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/source/query"
@@ -171,6 +189,7 @@ service SourceService {
   // repository has them. The tables the lake's functions
   // wrote (fn_<name>) come last, with the columns their manifests gave them.
   rpc GetSchema(GetSchemaRequest) returns (GetSchemaResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/schema"};
   }
 
@@ -180,12 +199,14 @@ service SourceService {
   // they had then. With authors_only it answers only how many lines each author last
   // changed, most first: who owns a file, in a few lines.
   rpc GetBlame(GetBlameRequest) returns (GetBlameResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/blame"};
   }
 
   // Streams the state of the lake: first the current one, then one message each time a
   // crawl publishes. A page that receives one resolves its refs again.
   rpc WatchSnapshots(WatchSnapshotsRequest) returns (stream WatchSnapshotsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/snapshots/watch"};
   }
 
@@ -194,6 +215,7 @@ service SourceService {
   // last file is read. Each message says how many files were sent and how many there are;
   // the last one has done set. Over REST it is a server-sent event stream.
   rpc StreamFileStats(StreamFileStatsRequest) returns (stream StreamFileStatsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/files/stats/stream"};
   }
 
@@ -201,6 +223,7 @@ service SourceService {
   // how many files it changed, added and deleted against its first parent. The last
   // message has done set. Over REST it is a server-sent event stream.
   rpc StreamHistory(StreamHistoryRequest) returns (stream StreamHistoryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/history/stream"};
   }
 
@@ -211,6 +234,7 @@ service SourceService {
   // the last part has frame_end set. The last message has done set. Over REST it is a
   // server-sent event stream.
   rpc StreamTimeLapse(StreamTimeLapseRequest) returns (stream StreamTimeLapseResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/timelapse/stream"};
   }
 
@@ -218,6 +242,7 @@ service SourceService {
   // with the buckets GetActivity answers for it. The last message has done set. Over REST
   // it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
   rpc StreamActivity(StreamActivityRequest) returns (stream StreamActivityResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/activity/stream"};
   }
 
@@ -226,6 +251,7 @@ service SourceService {
   // done set. Over REST it is a server-sent event stream; repeat paths in the query
   // (?paths=a&paths=b).
   rpc StreamUpkeep(StreamUpkeepRequest) returns (stream StreamUpkeepResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/upkeep/stream"};
   }
 
@@ -236,6 +262,7 @@ service SourceService {
   // says it. ahto never logs the SQL. Over REST it is a server-sent event stream:
   // ?sql=<sql>&limit=<n>&timeout=10s.
   rpc StreamQuery(StreamQueryRequest) returns (stream StreamQueryResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/query/stream"};
   }
 
@@ -244,6 +271,7 @@ service SourceService {
   // once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
   // is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
   rpc AddRepository(AddRepositoryRequest) returns (AddRepositoryResponse) {
+    option (ahto.base.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/source/repositories"
       body: "*"
@@ -255,6 +283,7 @@ service SourceService {
   // sorted by name, at most 2000. PermissionDenied while the gateway accepts remote
   // clients (protocol.allow_remote), as a folder in AddRepository is.
   rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/folders"};
   }
 
@@ -262,6 +291,7 @@ service SourceService {
   // refs and depth, then derives the read models and parses the new Go files. It returns
   // the job at once; a repository with a job already waiting or running gets that job.
   rpc SyncRepository(SyncRepositoryRequest) returns (SyncRepositoryResponse) {
+    option (ahto.base.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/source/repositories/{repo}/sync"
       body: "*"
@@ -271,12 +301,14 @@ service SourceService {
   // Removes a repository from the lake, as `ahto repo rm` does, and drops its sync
   // interval. Its rows stay in the files until `ahto storage gc`; it no longer lists.
   rpc RemoveRepository(RemoveRepositoryRequest) returns (RemoveRepositoryResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {delete: "/v1/source/repositories/{repo}"};
   }
 
   // Sets how often the server syncs a repository while it runs: 0 turns it off, else from
   // one minute to 30 days. ListRepositories reads it back with the next sync time.
   rpc SetSyncSchedule(SetSyncScheduleRequest) returns (SetSyncScheduleResponse) {
+    option (ahto.base.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       put: "/v1/source/repositories/{repo}/schedule"
       body: "*"
@@ -289,17 +321,20 @@ service SourceService {
   // step, at most about ten times a second. Over REST it is a server-sent event stream.
   // It is declared before GetSyncJob so that its route wins over sync-jobs/{id}.
   rpc WatchSyncJobs(WatchSyncJobsRequest) returns (stream WatchSyncJobsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/sync-jobs/watch"};
   }
 
   // Returns one add or sync job: its state, its stage while it runs, and the counts of
   // the crawl when it is done. The server remembers the last 200 jobs until it restarts.
   rpc GetSyncJob(GetSyncJobRequest) returns (GetSyncJobResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/sync-jobs/{id}"};
   }
 
   // Lists the add and sync jobs the server remembers, newest first.
   rpc ListSyncJobs(ListSyncJobsRequest) returns (ListSyncJobsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/source/sync-jobs"};
   }
 }

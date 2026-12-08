@@ -30,6 +30,7 @@ service DebugService {
   // counts, and whether the OTLP listener is on and where. Takes no input; it also tells
   // how many days the store keeps what it got.
   rpc ListTargets(ListTargetsRequest) returns (ListTargetsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/targets"};
   }
@@ -42,6 +43,7 @@ service DebugService {
   // sign-in off, loopback only; a public or remote gateway without sign-in does not serve
   // it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
   rpc GetNodeStats(GetNodeStatsRequest) returns (GetNodeStatsResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/node/stats"};
   }
@@ -49,6 +51,7 @@ service DebugService {
   // error. All filters are optional and combine; page_size 0 is 50, at most 500, and
   // next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
   rpc FindTraces(FindTracesRequest) returns (FindTracesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/traces"};
   }
@@ -56,6 +59,7 @@ service DebugService {
   // carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
   // NOT_FOUND when the store no longer has it.
   rpc GetTrace(GetTraceRequest) returns (GetTraceResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/traces/{trace_id}"};
   }
@@ -63,6 +67,7 @@ service DebugService {
   // are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
   // on. INVALID_ARGUMENT for a min_severity that is not a severity name.
   rpc ListLogs(ListLogsRequest) returns (ListLogsResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/logs"};
   }
@@ -71,6 +76,7 @@ service DebugService {
   // count). Pass service, version and text. Writes to the debug store only; it runs
   // nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
   rpc ReportCrash(ReportCrashRequest) returns (ReportCrashResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/debug/crashes"
       body: "*"
@@ -80,6 +86,7 @@ service DebugService {
   // Lists crash groups (one per crashing stack and build), newest first. Filter by
   // service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
   rpc ListCrashes(ListCrashesRequest) returns (ListCrashesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/crashes"};
   }
@@ -87,6 +94,7 @@ service DebugService {
   // its last crash grouped by state and stack. Pass the id from ListCrashes or
   // ReportCrash; NOT_FOUND when the store no longer has it.
   rpc GetCrash(GetCrashRequest) returns (GetCrashResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/crashes/{id}"};
   }
@@ -102,6 +110,7 @@ service DebugService {
   // build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
   // already has 2 probes pending or live.
   rpc CreateProbe(CreateProbeRequest) returns (CreateProbeResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/debug/probes"
       body: "*"
@@ -114,6 +123,7 @@ service DebugService {
   // FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
   // live probes.
   rpc ApproveProbe(ApproveProbeRequest) returns (ApproveProbeResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/debug/probes/{id}:approve"
       body: "*"
@@ -125,6 +135,7 @@ service DebugService {
   // next_page_token reads on. A probe's hits are the log records ListLogs returns for
   // its probe_id.
   rpc ListProbes(ListProbesRequest) returns (ListProbesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/probes"};
   }
@@ -135,6 +146,7 @@ service DebugService {
   // path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
   // of it matches.
   rpc GetProbeSites(GetProbeSitesRequest) returns (GetProbeSitesResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/probes/sites"};
   }
@@ -142,6 +154,7 @@ service DebugService {
   // poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
   // probe returns it unchanged.
   rpc RemoveProbe(RemoveProbeRequest) returns (RemoveProbeResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {delete: "/v1/debug/probes/{id}"};
     option (ahto.base.v1.tool) = {
       destructive: false
@@ -154,6 +167,7 @@ service DebugService {
   // SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
   // grouped into a session until 30 minutes pass with no call.
   rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/sessions"};
   }
@@ -161,6 +175,7 @@ service DebugService {
   // results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
   // masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
   rpc GetAgentSession(GetAgentSessionRequest) returns (GetAgentSessionResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/sessions/{id}"};
   }
@@ -171,6 +186,7 @@ service DebugService {
   // masked; bodies are kept only when the tap was started with them. The summary gives
   // P50, P95 and P99 over the replies listed. MCP clients never see this rpc.
   rpc ListAgentTraffic(ListAgentTrafficRequest) returns (ListAgentTrafficResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/traffic"};
   }
@@ -180,6 +196,7 @@ service DebugService {
   // fails with FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never
   // see this rpc.
   rpc WatchAgentTraffic(WatchAgentTrafficRequest) returns (stream WatchAgentTrafficResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/traffic/watch"};
   }
@@ -190,6 +207,7 @@ service DebugService {
   // of it; FAILED_PRECONDITION on a gateway that runs no agent tap. MCP clients never see
   // this rpc.
   rpc GetAgentTurn(GetAgentTurnRequest) returns (GetAgentTurnResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/traffic/turns/{turn}"};
   }
@@ -201,6 +219,7 @@ service DebugService {
   // and retries; per model, the summary of its replies. It fails with FAILED_PRECONDITION
   // on a gateway that runs no agent tap. MCP clients never see this rpc.
   rpc GetAgentEfficiency(GetAgentEfficiencyRequest) returns (GetAgentEfficiencyResponse) {
+    option (ahto.base.v1.needs) = NEED_ADMIN;
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/agent/efficiency"};
   }

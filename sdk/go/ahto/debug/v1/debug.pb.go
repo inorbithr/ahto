@@ -22,7 +22,7 @@
 package debugv1
 
 import (
-	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -5492,29 +5492,29 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary\"j\n" +
 	"\x14AgentRouteEfficiency\x12\x14\n" +
 	"\x05route\x18\x01 \x01(\tR\x05route\x12<\n" +
-	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary2\xee\x12\n" +
-	"\fDebugService\x12r\n" +
-	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12x\n" +
-	"\fGetNodeStats\x12\".ahto.debug.v1.GetNodeStatsRequest\x1a#.ahto.debug.v1.GetNodeStatsResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/debug/node/stats\x90\x02\x01\x12n\n" +
+	"\asummary\x18\x02 \x01(\v2\".ahto.debug.v1.AgentTrafficSummaryR\asummary2\xbb\x13\n" +
+	"\fDebugService\x12v\n" +
+	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12|\n" +
+	"\fGetNodeStats\x12\".ahto.debug.v1.GetNodeStatsRequest\x1a#.ahto.debug.v1.GetNodeStatsResponse\"#\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/debug/node/stats\x90\x02\x01\x12r\n" +
 	"\n" +
-	"FindTraces\x12 .ahto.debug.v1.FindTracesRequest\x1a!.ahto.debug.v1.FindTracesResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/traces\x90\x02\x01\x12s\n" +
-	"\bGetTrace\x12\x1e.ahto.debug.v1.GetTraceRequest\x1a\x1f.ahto.debug.v1.GetTraceResponse\"&\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/debug/traces/{trace_id}\x90\x02\x01\x12f\n" +
-	"\bListLogs\x12\x1e.ahto.debug.v1.ListLogsRequest\x1a\x1f.ahto.debug.v1.ListLogsResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/debug/logs\x90\x02\x01\x12x\n" +
-	"\vReportCrash\x12!.ahto.debug.v1.ReportCrashRequest\x1a\".ahto.debug.v1.ReportCrashResponse\"\"\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/debug/crashes\x12r\n" +
-	"\vListCrashes\x12!.ahto.debug.v1.ListCrashesRequest\x1a\".ahto.debug.v1.ListCrashesResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/crashes\x90\x02\x01\x12n\n" +
-	"\bGetCrash\x12\x1e.ahto.debug.v1.GetCrashRequest\x1a\x1f.ahto.debug.v1.GetCrashResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/crashes/{id}\x90\x02\x01\x12w\n" +
-	"\vCreateProbe\x12!.ahto.debug.v1.CreateProbeRequest\x1a\".ahto.debug.v1.CreateProbeResponse\"!\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/debug/probes\x12\x87\x01\n" +
-	"\fApproveProbe\x12\".ahto.debug.v1.ApproveProbeRequest\x1a#.ahto.debug.v1.ApproveProbeResponse\".\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/debug/probes/{id}:approve\x12n\n" +
+	"FindTraces\x12 .ahto.debug.v1.FindTracesRequest\x1a!.ahto.debug.v1.FindTracesResponse\"\x1f\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/traces\x90\x02\x01\x12w\n" +
+	"\bGetTrace\x12\x1e.ahto.debug.v1.GetTraceRequest\x1a\x1f.ahto.debug.v1.GetTraceResponse\"*\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/debug/traces/{trace_id}\x90\x02\x01\x12j\n" +
+	"\bListLogs\x12\x1e.ahto.debug.v1.ListLogsRequest\x1a\x1f.ahto.debug.v1.ListLogsResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/debug/logs\x90\x02\x01\x12|\n" +
+	"\vReportCrash\x12!.ahto.debug.v1.ReportCrashRequest\x1a\".ahto.debug.v1.ReportCrashResponse\"&\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/debug/crashes\x12v\n" +
+	"\vListCrashes\x12!.ahto.debug.v1.ListCrashesRequest\x1a\".ahto.debug.v1.ListCrashesResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/crashes\x90\x02\x01\x12r\n" +
+	"\bGetCrash\x12\x1e.ahto.debug.v1.GetCrashRequest\x1a\x1f.ahto.debug.v1.GetCrashResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/crashes/{id}\x90\x02\x01\x12{\n" +
+	"\vCreateProbe\x12!.ahto.debug.v1.CreateProbeRequest\x1a\".ahto.debug.v1.CreateProbeResponse\"%\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/debug/probes\x12\x8b\x01\n" +
+	"\fApproveProbe\x12\".ahto.debug.v1.ApproveProbeRequest\x1a#.ahto.debug.v1.ApproveProbeResponse\"2\xc2\xf3\x18\x02\x10\x00\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/debug/probes/{id}:approve\x12r\n" +
 	"\n" +
-	"ListProbes\x12 .ahto.debug.v1.ListProbesRequest\x1a!.ahto.debug.v1.ListProbesResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/probes\x90\x02\x01\x12}\n" +
-	"\rGetProbeSites\x12#.ahto.debug.v1.GetProbeSitesRequest\x1a$.ahto.debug.v1.GetProbeSitesResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/probes/sites\x90\x02\x01\x12{\n" +
-	"\vRemoveProbe\x12!.ahto.debug.v1.RemoveProbeRequest\x1a\".ahto.debug.v1.RemoveProbeResponse\"%\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x17*\x15/v1/debug/probes/{id}\x12\x8b\x01\n" +
-	"\x11ListAgentSessions\x12'.ahto.debug.v1.ListAgentSessionsRequest\x1a(.ahto.debug.v1.ListAgentSessionsResponse\"#\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/debug/agent/sessions\x90\x02\x01\x12\x8a\x01\n" +
-	"\x0fGetAgentSession\x12%.ahto.debug.v1.GetAgentSessionRequest\x1a&.ahto.debug.v1.GetAgentSessionResponse\"(\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/sessions/{id}\x90\x02\x01\x12\x87\x01\n" +
-	"\x10ListAgentTraffic\x12&.ahto.debug.v1.ListAgentTrafficRequest\x1a'.ahto.debug.v1.ListAgentTrafficResponse\"\"\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/debug/agent/traffic\x90\x02\x01\x12\x92\x01\n" +
-	"\x11WatchAgentTraffic\x12'.ahto.debug.v1.WatchAgentTrafficRequest\x1a(.ahto.debug.v1.WatchAgentTrafficResponse\"(\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/traffic/watch\x90\x02\x010\x01\x12\x88\x01\n" +
-	"\fGetAgentTurn\x12\".ahto.debug.v1.GetAgentTurnRequest\x1a#.ahto.debug.v1.GetAgentTurnResponse\"/\x82\xd3\xe4\x93\x02&\x12$/v1/debug/agent/traffic/turns/{turn}\x90\x02\x01\x12\x90\x01\n" +
-	"\x12GetAgentEfficiency\x12(.ahto.debug.v1.GetAgentEfficiencyRequest\x1a).ahto.debug.v1.GetAgentEfficiencyResponse\"%\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/debug/agent/efficiency\x90\x02\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
+	"ListProbes\x12 .ahto.debug.v1.ListProbesRequest\x1a!.ahto.debug.v1.ListProbesResponse\"\x1f\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/probes\x90\x02\x01\x12\x81\x01\n" +
+	"\rGetProbeSites\x12#.ahto.debug.v1.GetProbeSitesRequest\x1a$.ahto.debug.v1.GetProbeSitesResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/probes/sites\x90\x02\x01\x12\x7f\n" +
+	"\vRemoveProbe\x12!.ahto.debug.v1.RemoveProbeRequest\x1a\".ahto.debug.v1.RemoveProbeResponse\")\xc2\xf3\x18\x04\x10\x00\x18\x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x17*\x15/v1/debug/probes/{id}\x12\x8f\x01\n" +
+	"\x11ListAgentSessions\x12'.ahto.debug.v1.ListAgentSessionsRequest\x1a(.ahto.debug.v1.ListAgentSessionsResponse\"'\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/debug/agent/sessions\x90\x02\x01\x12\x8e\x01\n" +
+	"\x0fGetAgentSession\x12%.ahto.debug.v1.GetAgentSessionRequest\x1a&.ahto.debug.v1.GetAgentSessionResponse\",\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/sessions/{id}\x90\x02\x01\x12\x8b\x01\n" +
+	"\x10ListAgentTraffic\x12&.ahto.debug.v1.ListAgentTrafficRequest\x1a'.ahto.debug.v1.ListAgentTrafficResponse\"&\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/debug/agent/traffic\x90\x02\x01\x12\x96\x01\n" +
+	"\x11WatchAgentTraffic\x12'.ahto.debug.v1.WatchAgentTrafficRequest\x1a(.ahto.debug.v1.WatchAgentTrafficResponse\",\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/debug/agent/traffic/watch\x90\x02\x010\x01\x12\x8c\x01\n" +
+	"\fGetAgentTurn\x12\".ahto.debug.v1.GetAgentTurnRequest\x1a#.ahto.debug.v1.GetAgentTurnResponse\"3\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02&\x12$/v1/debug/agent/traffic/turns/{turn}\x90\x02\x01\x12\x94\x01\n" +
+	"\x12GetAgentEfficiency\x12(.ahto.debug.v1.GetAgentEfficiencyRequest\x1a).ahto.debug.v1.GetAgentEfficiencyResponse\")\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/debug/agent/efficiency\x90\x02\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
 
 var (
 	file_ahto_debug_v1_debug_proto_rawDescOnce sync.Once

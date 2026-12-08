@@ -22,6 +22,7 @@
 package sourcev1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1/options"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -9138,7 +9139,7 @@ var File_ahto_source_v1_source_proto protoreflect.FileDescriptor
 
 const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/source/v1/source.proto\x12\x0eahto.source.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe9\x01\n" +
+	"\x1bahto/source/v1/source.proto\x12\x0eahto.source.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe9\x01\n" +
 	"\x14AddRepositoryRequest\x12\x15\n" +
 	"\x03url\x18\x01 \x01(\tB\x03\xe0A\x02R\x03url\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12\x1a\n" +
@@ -9859,43 +9860,43 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x12SEARCH_KIND_SYMBOL\x10\x02\x12\x16\n" +
 	"\x12SEARCH_KIND_COMMIT\x10\x03\x12\x16\n" +
 	"\x12SEARCH_KIND_PERSON\x10\x04\x12\x14\n" +
-	"\x10SEARCH_KIND_CODE\x10\x052\xaf \n" +
-	"\rSourceService\x12\x86\x01\n" +
-	"\x10ListRepositories\x12'.ahto.source.v1.ListRepositoriesRequest\x1a(.ahto.source.v1.ListRepositoriesResponse\"\x1f\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/source/repositories\x12f\n" +
-	"\bListRefs\x12\x1f.ahto.source.v1.ListRefsRequest\x1a .ahto.source.v1.ListRefsResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/refs\x12f\n" +
-	"\aResolve\x12\x1e.ahto.source.v1.ResolveRequest\x1a\x1f.ahto.source.v1.ResolveResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/resolve\x12c\n" +
-	"\aGetTree\x12\x1e.ahto.source.v1.GetTreeRequest\x1a\x1f.ahto.source.v1.GetTreeResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/tree\x12c\n" +
-	"\aGetFile\x12\x1e.ahto.source.v1.GetFileRequest\x1a\x1f.ahto.source.v1.GetFileResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/file\x12k\n" +
-	"\tGetSyntax\x12 .ahto.source.v1.GetSyntaxRequest\x1a!.ahto.source.v1.GetSyntaxResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/syntax\x12r\n" +
-	"\vListHistory\x12\".ahto.source.v1.ListHistoryRequest\x1a#.ahto.source.v1.ListHistoryResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/history\x12k\n" +
-	"\tGetCommit\x12 .ahto.source.v1.GetCommitRequest\x1a!.ahto.source.v1.GetCommitResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/commit\x12k\n" +
-	"\tGetReview\x12 .ahto.source.v1.GetReviewRequest\x1a!.ahto.source.v1.GetReviewResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/review\x12o\n" +
-	"\tFindFiles\x12 .ahto.source.v1.FindFilesRequest\x1a!.ahto.source.v1.FindFilesResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/source/files/find\x12s\n" +
-	"\vGetActivity\x12\".ahto.source.v1.GetActivityRequest\x1a#.ahto.source.v1.GetActivityResponse\"\x1b\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/source/activity\x12|\n" +
-	"\rListFileStats\x12$.ahto.source.v1.ListFileStatsRequest\x1a%.ahto.source.v1.ListFileStatsResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/source/files/stats\x12\x81\x01\n" +
-	"\x0eGetFileSummary\x12%.ahto.source.v1.GetFileSummaryRequest\x1a&.ahto.source.v1.GetFileSummaryResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/source/files/summary\x12r\n" +
-	"\vListAuthors\x12\".ahto.source.v1.ListAuthorsRequest\x1a#.ahto.source.v1.ListAuthorsResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/authors\x12k\n" +
-	"\tGetUpkeep\x12 .ahto.source.v1.GetUpkeepRequest\x1a!.ahto.source.v1.GetUpkeepResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/upkeep\x12b\n" +
-	"\x06Search\x12\x1d.ahto.source.v1.SearchRequest\x1a\x1e.ahto.source.v1.SearchResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/search\x12m\n" +
-	"\bRunQuery\x12\x1f.ahto.source.v1.RunQueryRequest\x1a .ahto.source.v1.RunQueryResponse\"\x1e\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/source/query\x90\x02\x01\x12k\n" +
-	"\tGetSchema\x12 .ahto.source.v1.GetSchemaRequest\x1a!.ahto.source.v1.GetSchemaResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/schema\x12g\n" +
-	"\bGetBlame\x12\x1f.ahto.source.v1.GetBlameRequest\x1a .ahto.source.v1.GetBlameResponse\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/source/blame\x12\x85\x01\n" +
-	"\x0eWatchSnapshots\x12%.ahto.source.v1.WatchSnapshotsRequest\x1a&.ahto.source.v1.WatchSnapshotsResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/snapshots/watch0\x01\x12\x8b\x01\n" +
-	"\x0fStreamFileStats\x12&.ahto.source.v1.StreamFileStatsRequest\x1a'.ahto.source.v1.StreamFileStatsResponse\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/source/files/stats/stream0\x01\x12\x81\x01\n" +
-	"\rStreamHistory\x12$.ahto.source.v1.StreamHistoryRequest\x1a%.ahto.source.v1.StreamHistoryResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/history/stream0\x01\x12\x89\x01\n" +
-	"\x0fStreamTimeLapse\x12&.ahto.source.v1.StreamTimeLapseRequest\x1a'.ahto.source.v1.StreamTimeLapseResponse\"#\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/source/timelapse/stream0\x01\x12\x85\x01\n" +
-	"\x0eStreamActivity\x12%.ahto.source.v1.StreamActivityRequest\x1a&.ahto.source.v1.StreamActivityResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/activity/stream0\x01\x12}\n" +
-	"\fStreamUpkeep\x12#.ahto.source.v1.StreamUpkeepRequest\x1a$.ahto.source.v1.StreamUpkeepResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/source/upkeep/stream0\x01\x12y\n" +
-	"\vStreamQuery\x12\".ahto.source.v1.StreamQueryRequest\x1a#.ahto.source.v1.StreamQueryResponse\"\x1f\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/source/query/stream0\x01\x12\x80\x01\n" +
-	"\rAddRepository\x12$.ahto.source.v1.AddRepositoryRequest\x1a%.ahto.source.v1.AddRepositoryResponse\"\"\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/source/repositories\x12r\n" +
-	"\vListFolders\x12\".ahto.source.v1.ListFoldersRequest\x1a#.ahto.source.v1.ListFoldersResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/folders\x12\x8f\x01\n" +
-	"\x0eSyncRepository\x12%.ahto.source.v1.SyncRepositoryRequest\x1a&.ahto.source.v1.SyncRepositoryResponse\".\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/source/repositories/{repo}/sync\x12\x8d\x01\n" +
-	"\x10RemoveRepository\x12'.ahto.source.v1.RemoveRepositoryRequest\x1a(.ahto.source.v1.RemoveRepositoryResponse\"&\x82\xd3\xe4\x93\x02 *\x1e/v1/source/repositories/{repo}\x12\x96\x01\n" +
-	"\x0fSetSyncSchedule\x12&.ahto.source.v1.SetSyncScheduleRequest\x1a'.ahto.source.v1.SetSyncScheduleResponse\"2\x82\xd3\xe4\x93\x02,:\x01*\x1a'/v1/source/repositories/{repo}/schedule\x12\x82\x01\n" +
-	"\rWatchSyncJobs\x12$.ahto.source.v1.WatchSyncJobsRequest\x1a%.ahto.source.v1.WatchSyncJobsResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/sync-jobs/watch0\x01\x12v\n" +
+	"\x10SEARCH_KIND_CODE\x10\x052\xb9!\n" +
+	"\rSourceService\x12\x8a\x01\n" +
+	"\x10ListRepositories\x12'.ahto.source.v1.ListRepositoriesRequest\x1a(.ahto.source.v1.ListRepositoriesResponse\"#\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/source/repositories\x12j\n" +
+	"\bListRefs\x12\x1f.ahto.source.v1.ListRefsRequest\x1a .ahto.source.v1.ListRefsResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/refs\x12j\n" +
+	"\aResolve\x12\x1e.ahto.source.v1.ResolveRequest\x1a\x1f.ahto.source.v1.ResolveResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/resolve\x12g\n" +
+	"\aGetTree\x12\x1e.ahto.source.v1.GetTreeRequest\x1a\x1f.ahto.source.v1.GetTreeResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/tree\x12g\n" +
+	"\aGetFile\x12\x1e.ahto.source.v1.GetFileRequest\x1a\x1f.ahto.source.v1.GetFileResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/source/file\x12o\n" +
+	"\tGetSyntax\x12 .ahto.source.v1.GetSyntaxRequest\x1a!.ahto.source.v1.GetSyntaxResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/syntax\x12v\n" +
+	"\vListHistory\x12\".ahto.source.v1.ListHistoryRequest\x1a#.ahto.source.v1.ListHistoryResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/history\x12o\n" +
+	"\tGetCommit\x12 .ahto.source.v1.GetCommitRequest\x1a!.ahto.source.v1.GetCommitResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/commit\x12o\n" +
+	"\tGetReview\x12 .ahto.source.v1.GetReviewRequest\x1a!.ahto.source.v1.GetReviewResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/review\x12s\n" +
+	"\tFindFiles\x12 .ahto.source.v1.FindFilesRequest\x1a!.ahto.source.v1.FindFilesResponse\"!\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/source/files/find\x12w\n" +
+	"\vGetActivity\x12\".ahto.source.v1.GetActivityRequest\x1a#.ahto.source.v1.GetActivityResponse\"\x1f\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/source/activity\x12\x80\x01\n" +
+	"\rListFileStats\x12$.ahto.source.v1.ListFileStatsRequest\x1a%.ahto.source.v1.ListFileStatsResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/source/files/stats\x12\x85\x01\n" +
+	"\x0eGetFileSummary\x12%.ahto.source.v1.GetFileSummaryRequest\x1a&.ahto.source.v1.GetFileSummaryResponse\"$\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/source/files/summary\x12v\n" +
+	"\vListAuthors\x12\".ahto.source.v1.ListAuthorsRequest\x1a#.ahto.source.v1.ListAuthorsResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/authors\x12o\n" +
+	"\tGetUpkeep\x12 .ahto.source.v1.GetUpkeepRequest\x1a!.ahto.source.v1.GetUpkeepResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/upkeep\x12f\n" +
+	"\x06Search\x12\x1d.ahto.source.v1.SearchRequest\x1a\x1e.ahto.source.v1.SearchResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/search\x12q\n" +
+	"\bRunQuery\x12\x1f.ahto.source.v1.RunQueryRequest\x1a .ahto.source.v1.RunQueryResponse\"\"\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/source/query\x90\x02\x01\x12o\n" +
+	"\tGetSchema\x12 .ahto.source.v1.GetSchemaRequest\x1a!.ahto.source.v1.GetSchemaResponse\"\x1d\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/source/schema\x12k\n" +
+	"\bGetBlame\x12\x1f.ahto.source.v1.GetBlameRequest\x1a .ahto.source.v1.GetBlameResponse\"\x1c\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/source/blame\x12\x89\x01\n" +
+	"\x0eWatchSnapshots\x12%.ahto.source.v1.WatchSnapshotsRequest\x1a&.ahto.source.v1.WatchSnapshotsResponse\"&\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/snapshots/watch0\x01\x12\x8f\x01\n" +
+	"\x0fStreamFileStats\x12&.ahto.source.v1.StreamFileStatsRequest\x1a'.ahto.source.v1.StreamFileStatsResponse\")\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/source/files/stats/stream0\x01\x12\x85\x01\n" +
+	"\rStreamHistory\x12$.ahto.source.v1.StreamHistoryRequest\x1a%.ahto.source.v1.StreamHistoryResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/history/stream0\x01\x12\x8d\x01\n" +
+	"\x0fStreamTimeLapse\x12&.ahto.source.v1.StreamTimeLapseRequest\x1a'.ahto.source.v1.StreamTimeLapseResponse\"'\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/source/timelapse/stream0\x01\x12\x89\x01\n" +
+	"\x0eStreamActivity\x12%.ahto.source.v1.StreamActivityRequest\x1a&.ahto.source.v1.StreamActivityResponse\"&\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/activity/stream0\x01\x12\x81\x01\n" +
+	"\fStreamUpkeep\x12#.ahto.source.v1.StreamUpkeepRequest\x1a$.ahto.source.v1.StreamUpkeepResponse\"$\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/source/upkeep/stream0\x01\x12}\n" +
+	"\vStreamQuery\x12\".ahto.source.v1.StreamQueryRequest\x1a#.ahto.source.v1.StreamQueryResponse\"#\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x19\x12\x17/v1/source/query/stream0\x01\x12\x84\x01\n" +
+	"\rAddRepository\x12$.ahto.source.v1.AddRepositoryRequest\x1a%.ahto.source.v1.AddRepositoryResponse\"&\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/source/repositories\x12v\n" +
+	"\vListFolders\x12\".ahto.source.v1.ListFoldersRequest\x1a#.ahto.source.v1.ListFoldersResponse\"\x1e\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/source/folders\x12\x93\x01\n" +
+	"\x0eSyncRepository\x12%.ahto.source.v1.SyncRepositoryRequest\x1a&.ahto.source.v1.SyncRepositoryResponse\"2\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/source/repositories/{repo}/sync\x12\x91\x01\n" +
+	"\x10RemoveRepository\x12'.ahto.source.v1.RemoveRepositoryRequest\x1a(.ahto.source.v1.RemoveRepositoryResponse\"*\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02 *\x1e/v1/source/repositories/{repo}\x12\x9a\x01\n" +
+	"\x0fSetSyncSchedule\x12&.ahto.source.v1.SetSyncScheduleRequest\x1a'.ahto.source.v1.SetSyncScheduleResponse\"6\xc8\xf3\x18\x05\x82\xd3\xe4\x93\x02,:\x01*\x1a'/v1/source/repositories/{repo}/schedule\x12\x86\x01\n" +
+	"\rWatchSyncJobs\x12$.ahto.source.v1.WatchSyncJobsRequest\x1a%.ahto.source.v1.WatchSyncJobsResponse\"&\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/source/sync-jobs/watch0\x01\x12z\n" +
 	"\n" +
-	"GetSyncJob\x12!.ahto.source.v1.GetSyncJobRequest\x1a\".ahto.source.v1.GetSyncJobResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/sync-jobs/{id}\x12w\n" +
-	"\fListSyncJobs\x12#.ahto.source.v1.ListSyncJobsRequest\x1a$.ahto.source.v1.ListSyncJobsResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/source/sync-jobsB:Z8github.com/inorbithr/ahto/sdk/go/ahto/source/v1;sourcev1b\x06proto3"
+	"GetSyncJob\x12!.ahto.source.v1.GetSyncJobRequest\x1a\".ahto.source.v1.GetSyncJobResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/source/sync-jobs/{id}\x12{\n" +
+	"\fListSyncJobs\x12#.ahto.source.v1.ListSyncJobsRequest\x1a$.ahto.source.v1.ListSyncJobsResponse\" \xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/source/sync-jobsB:Z8github.com/inorbithr/ahto/sdk/go/ahto/source/v1;sourcev1b\x06proto3"
 
 var (
 	file_ahto_source_v1_source_proto_rawDescOnce sync.Once

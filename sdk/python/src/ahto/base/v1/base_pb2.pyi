@@ -1,3 +1,4 @@
+from ahto.base.v1 import options_pb2 as _options_pb2
 from ahto.identity.v1 import identity_pb2 as _identity_pb2
 from google.api import annotations_pb2 as _annotations_pb2
 from google.protobuf.internal import containers as _containers

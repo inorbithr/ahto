@@ -14,6 +14,7 @@ syntax = "proto3";
 // There is no sign-in. A sync writes the lake, so it is refused in public mode.
 package ahto.deps.v1;
 
+import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -30,6 +31,7 @@ service DepsService {
   // the pending updates too. Fails with INVALID_ARGUMENT for a bad argument and with
   // NOT_FOUND when the repository or commit is not in the lake.
   rpc ListOutdated(ListOutdatedRequest) returns (ListOutdatedResponse) {
+    option (ahto.base.v1.needs) = NEED_READ;
     option (google.api.http) = {get: "/v1/deps/outdated"};
   }
   // Reads the registries for the direct dependencies of the repositories at their default
@@ -38,6 +40,7 @@ service DepsService {
   // read fails keeps its versions from the last sync. This writes the lake. Fails with
   // NOT_FOUND for a repository not in the lake, and with PERMISSION_DENIED in public mode.
   rpc SyncVersions(SyncVersionsRequest) returns (SyncVersionsResponse) {
+    option (ahto.base.v1.needs) = NEED_SOURCE_WRITE;
     option (google.api.http) = {
       post: "/v1/deps/sync"
       body: "*"
