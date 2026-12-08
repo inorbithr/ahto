@@ -73,8 +73,7 @@ func TestOpenLink(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer r.Close()
-		defer w.Close()
+		t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
 		orig := os.Stdout
 		os.Stdout = w
 		defer func() { os.Stdout = orig }()
