@@ -2178,29 +2178,27 @@ commits behind main) answering again, for a test of the `dogfood` p2p network.
 
 Found, 2026-12-07 about 19:10 to 19:20 UTC:
 
-- The container had restarted 1,896 times since it was made at 03:34 UTC. `docker events` showed
-  `oom` then `die` with exit code 137 every 11 to 14 seconds; `docker inspect` showed
-  `OOMKilled=false` and exit code 0 on the running container, so the loop does not show there.
-  The VM's kernel log named the cause: `global_oom`, `Killed process (ahto) anon-rss:5734676kB`.
-  The container had no memory limit, so the gateway sized its shares from the VM's 6 GiB and
-  reached 5.7 GiB of resident memory within about 12 seconds of starting, 1 to 4 seconds after
-  `gateway is listening`. The lake holds 10 repositories (10.4 GB on disk), golang/go and
-  tokio among them. Which part grew was not measured.
-- Mitigation: the old container was stopped and renamed `ahto-oom-89a3d358` (kept), and the
-  same image, volume, mounts and command were started with `--memory 4500m --memory-swap
-  4500m`, `GOMEMLIMIT=1536MiB`, `AHTO_LAKE_LIMITS_QUERY_MEMORY=1500MB` and
-  `AHTO_LAKE_LIMITS_SEARCH_MEMORY=512MiB`. Result: healthy after 20 seconds, 0 restarts and
-  no OOM kill in the next 5 minutes, resident memory between 1.9 and 3.7 GiB while warming
-  and 3.05 GiB at rest. The three limits add up to 3.5 GiB and the peak was 3.68 GiB, so
-  some memory sits outside them. With `search_memory` at 512 MiB the log repeats `the code
-  and search indexes do not fit in search_memory` for four repositories.
+- The restart loop itself (1,896 restarts, every 11 to 14 s, `OOMKilled=false`, exit 0) is
+  recorded in "A restart loop of serve was invisible (#1148)". New here: the VM's kernel log
+  named the cause, `global_oom`, `Killed process (ahto) anon-rss:5734676kB`. The container had no
+  memory limit, so the gateway sized its shares from the VM's 6 GiB and reached 5.7 GiB of
+  resident memory within about 12 seconds, 1 to 4 seconds after `gateway is listening`.
+- Mitigation: the old container was renamed `ahto-oom-89a3d358` (kept) and the same image,
+  volume, mounts and command were started with `--memory 4500m --memory-swap 4500m` and the
+  limits of "Dev gateway memory on a laptop", except `GOMEMLIMIT=1536MiB` and
+  `AHTO_LAKE_LIMITS_QUERY_MEMORY=1500MB` (that section has 2GB; `search_memory` is the same
+  512MiB). Result: healthy after 20 seconds, 0 restarts in 5 minutes, resident memory 3.05 GiB at
+  rest and 3.68 GiB at the peak, above the 3.5 GiB the three limits add up to, so some memory
+  sits outside them. With 512 MiB the log repeats `the code and search indexes do not fit in
+  search_memory` for four repositories.
 - With `authority.member: true` every call needs a session, on loopback too: REST and MCP
   tool calls from inside the container at `127.0.0.1:8088` answered 401 `sign in first`
   (`tools/list` and `initialize` answer without one). docs/identity.md ("When it applies")
   says a loopback gateway without `allow_remote` never asks; docs/mcp.md ("When the gateway
   has sign-in on") says every call needs a session. The gateway does what mcp.md says.
-- `ahto setup --agent claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec
-  ahto" --agent-role owner` (host binary v0.2.0-30-gd2ae2e34) wrote the helper `docker exec
+- Observed on the older binary (v0.2.0-30-gd2ae2e34), fixed by #1150: `ahto setup --agent
+  claude --mcp-url http://127.0.0.1:8088/mcp --helper-prefix "docker exec ahto" --agent-role
+  owner` wrote the helper `docker exec
   ahto ahto mcp-headers`. Inside the container that command dials `protocol.listen`, which is
   the default 127.0.0.1:8080 because the port is given to `serve` as a flag, and fails with
   `the gateway at 127.0.0.1:8080 did not answer`. Claude Code still shows the server as
@@ -2219,8 +2217,8 @@ Decided: keep the limits on the local container as the mitigation, and register 
 hand with the corrected helper (`claude mcp add-json -s user ahto` with `headersHelper`
 `docker exec ahto ahto mcp-headers --listen 127.0.0.1:8088`).
 
-Not done: no code change. Open: `ahto setup --helper-prefix` should pass the host and port of
-`--mcp-url` to the helper as `--listen`; the setup scope against the docs; docs/identity.md
+Not done: no code change. The helper's `--listen` gap is fixed on main by #1150 (the helper now
+finds the gateway's port). Open: the setup scope against the docs; docs/identity.md
 against docs/mcp.md on loopback; a cluster node announcing an address peers outside its cluster
 can dial; the local image is still 37 commits behind main; what holds the memory outside the
 three limits.
