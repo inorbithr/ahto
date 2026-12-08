@@ -69,6 +69,8 @@ type Fake struct {
 	partSizes map[string][]int
 	// token, when set, is the session token every request must carry and sign.
 	token string
+	// creds, when set, replace Creds as the pair the fake accepts.
+	creds *objstore.Credentials
 	// tokens counts the session tokens requests carried; seen the requests that matched token.
 	tokens map[string]int
 	seen   int
@@ -103,6 +105,13 @@ func (f *Fake) Seen() int {
 // New returns an empty bucket that reports signature and checksum faults on t.
 func New(t *testing.T) *Fake {
 	return &Fake{t: t, failStatus: http.StatusForbidden, objects: map[string][]byte{}, uploads: map[string]*upload{}, partSizes: map[string][]int{}}
+}
+
+// SetCreds makes the fake accept this key pair instead of Creds (a pair derived from a token).
+func (f *Fake) SetCreds(c objstore.Credentials) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.creds = &c
 }
 
 // Creds are the credentials the fake accepts.
@@ -499,6 +508,10 @@ func (f *Fake) verify(r *http.Request, body []byte) bool {
 		f.tokens[tok]++
 	}
 	need := f.token
+	c := Creds()
+	if f.creds != nil {
+		c = *f.creds
+	}
 	f.mu.Unlock()
 	if need != "" {
 		if tok != need || !strings.Contains(auth, "x-amz-security-token") {
@@ -522,7 +535,6 @@ func (f *Fake) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	u := &url.URL{Host: r.Host, Path: r.URL.Path, RawQuery: r.URL.RawQuery}
-	c := Creds()
 	c.SessionToken = tok
 	return auth == objstore.Authorization(c, "auto", "s3", r.Method, u, h, hash, ts)
 }

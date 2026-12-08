@@ -19,10 +19,10 @@ func bundleProbe(ctx context.Context, cmd *ucli.Command) error {
 		out = os.Stdout
 	}
 	if err := needSettings(os.Getenv, envPublishEndpoint, envPublishBucket,
-		envPublishAPIToken, envPublishAccountID, envPublishParentKey); err != nil {
+		envPublishAPIToken, envPublishParentKey); err != nil {
 		return err
 	}
-	client, src, err := publishClient(ctx, "objects/")
+	client, err := publishClient()
 	if err != nil {
 		return err
 	}
@@ -32,12 +32,12 @@ func bundleProbe(ctx context.Context, cmd *ucli.Command) error {
 			return err
 		}
 	}
-	return src.Wrap(probeVerdict(res))
+	return probeVerdict(res)
 }
 
 // probeVerdict is an error when any answer is "no" or "unknown" for a question whose
 // answer the publisher relies on, so a release job can fail on it. Cleanup left-overs are
-// reported but do not fail the run: temporary credentials cannot delete.
+// reported but do not fail the run: a token without delete rights leaves them.
 func probeVerdict(res []objstore.ProbeResult) error {
 	for _, r := range res {
 		if r.Question == objstore.QuestionCleanup {
